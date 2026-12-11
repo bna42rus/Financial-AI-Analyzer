@@ -4,6 +4,9 @@ import {financialMetric} from '../financial-metrics.ts';
 import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
 import {cohortRefundFacts,validRefundCohortResult} from './aggregate-read.ts';
 import {specializedFacts,specializedFields,validSpecializedResult} from './specialized-read.ts';
+import {contractFact,contractField,contractScenarioMatches,contractTermsFact,isContractTerms} from './composition-contract-terms.ts';
+import {goalPlan} from './goal-context.ts';
+import {canonicalFinancial} from './financial-equality.ts';
 import {cohortRefundFactDescriptors} from './composition-fact-registry.ts';
 /** Bounded report fact dependencies. The model names a semantic fact;
  * only the existing financial executor supplies its value. No inferred
@@ -48,6 +51,13 @@ function completedMonths(query:Query,asOf:string):number|null{
  * Generic money is not automatically an available balance or monthly flow. */
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
+ if(section.kind==='contract_terms')return null;
+ if(section.kind==='goal'){
+  const outputs=calculatorCompositionFacts(section.draft.values.months===undefined?'goal_term':'savings_goal');
+  const d=fact==='goal_monthly_capacity'?{key:fact,label:'Расчётная сумма для накоплений в месяц',unit:'money',role:'monthly_money'} as const:
+   outputs&&Object.hasOwn(outputs,fact)?outputs[fact]:null;
+  return d&&compositionFactAccepts(d,field)?d:null;
+ }
  if(section.kind==='refund_cohort'){
   const d=Object.hasOwn(cohortRefundFactDescriptors,fact)?cohortRefundFactDescriptors[fact]:null;
   return d&&compositionFactAccepts(d,field)?d:null;
@@ -99,6 +109,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  return result&&compositionFactAccepts(result,field)?result:null;
 }
 export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
+ if(binding.field===contractField)return section.kind==='contract_terms'&&binding.fact===contractFact;
  return binding.field==='entries'?(runtimeCalendarScheduleFacts as readonly string[]).includes(binding.fact)&&supportsCalendarSchedule(section,binding.fact):descriptor(section,binding,asOf)!==null;
 }
 /** Explicitly selected monetary amount, not evidence of affordability,
@@ -107,7 +118,19 @@ export function supportsReadCompositionBinding(section:CompositionDraftSection,b
  return (compositionReadBindingFields as readonly string[]).includes(binding.field)&&descriptor(section,{...binding,field:'baseRubles'},asOf)!==null;
 }
 export function supportsLoanCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
+ if(binding.field===contractField)return section.kind==='contract_terms'&&section.terms.kind==='loan'&&binding.fact===contractFact;
  return ['principalRubles','months'].includes(binding.field)&&descriptor(section,binding,asOf)!==null;
+}
+const goalBindingFields={targetRubles:'baseRubles',monthlyIncomeRubles:'monthlyIncomeRubles',monthlyLivingRubles:'monthlyExpensesRubles'} as const;
+function goalBinding(binding:CompositionBinding){
+ const field=goalBindingFields[binding.field as keyof typeof goalBindingFields];
+ return Object.hasOwn(goalBindingFields,binding.field)?{...binding,field}:null;
+}
+export function supportsGoalCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
+ const mapped=goalBinding(binding);
+ const output=mapped&&descriptor(section,mapped,asOf);
+ return !!output&&(binding.field!=='targetRubles'||!isMonthlyCompositionFact(output)&&
+  (section.kind!=='specialized_read'||specializedFields(section.request.mode)[binding.fact]?.flowRole!=='daily_rate'));
 }
 const unavailable=():never=>{throw new TypeError('TASK_COMPOSITION_FACT_UNAVAILABLE');};
 function sourceFact(section:CompositionSection,result:CompositionResult,binding:CompositionBinding,index:number,asOf:string):Fact{
@@ -139,6 +162,10 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
    evidence.push(quality);
   }
   report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query,result:result.result}};
+ }else if(section.kind==='goal'&&result.kind==='goal'){
+  if(binding.fact==='goal_monthly_capacity')return {ref:prefix+binding.fact,label:d.label,unit:'money',value:result.execution.monthlyAvailableMinor,display:factDisplay(result.execution.monthlyAvailableMinor,'money'),flow:true,flowRole:'monthly_rate',periodMonths:1};
+  report={index,label:d.label,calculation:result.result};
+  evidence=result.facts.flatMap(fact=>fact.monthlyFlowEvidence??[]);
  }else if(result.kind==='bound_loan'){
   if(section.kind!=='bound_loan')return unavailable();
   report={index,label:d.label,calculation:result.result};
@@ -193,7 +220,40 @@ function boundValues(section:BoundCalculationSection|BoundLoanSection,previous:r
  }
  return {bindings,facts};
 }
+export function resolveGoalCompositionInput(section:Extract<CompositionSection,{kind:'goal'}>,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const draft=structuredClone(section.draft),facts:Fact[]=[],fields=new Set<string>();
+ for(const binding of section.bindings){
+  const mapped=goalBinding(binding),index=previous.findIndex(node=>node.key===binding.step),node=previous[index],result=results[index];
+  if(!mapped||!node||!result||fields.has(binding.field)||Object.hasOwn(draft.values,binding.field)||!supportsGoalCompositionBinding(node,binding,section.asOf))return unavailable();
+  const fact=sourceFact(node,result,mapped,index+1,section.asOf);
+  if(fact.monthlyFlowEvidence?.some(evidence=>evidence.status!=='reconciled'))return unavailable();
+  if(BigInt(fact.value)<0n||binding.field==='targetRubles'&&(fact.flowRole==='daily_rate'||fact.flowRole==='monthly_rate'))
+   throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  const scalar=bindReportValues({},[{field:mapped.field,ref:fact.ref}],[fact]) as Record<string,unknown>;
+  Object.assign(draft.values,{[binding.field]:scalar[mapped.field]});
+  fields.add(binding.field);
+  facts.push(fact);
+ }
+ const plan=goalPlan(draft);
+ if('missing' in plan)throw new TypeError('TASK_COMPOSITION_GOAL_UNAVAILABLE');
+ return {draft,execution:plan.execution,facts};
+}
+
+function boundContract(section:BoundLoanSection|BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const binding=section.bindings.find(binding=>binding.field===contractField);
+ if(!binding)return null;
+ const index=previous.findIndex(node=>node.key===binding.step),source=previous[index],result=results[index];
+ if(section.bindings.length!==1||binding.fact!==contractFact||source?.kind!=='contract_terms'||result?.kind!=='contract_terms'||result.key!==source.key)return unavailable();
+ const input=parseCalculatorInput({kind:section.calculator,...section.input});
+ if(!isContractTerms(input)||!contractScenarioMatches(source.terms,input)||canonicalFinancial(source.terms)!==canonicalFinancial(result.terms))return unavailable();
+ return {input,facts:[contractTermsFact(index+1)]};
+}
 export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const contract=boundContract(section,previous,results);
+ if(contract){
+  if(contract.input.kind==='loan')return unavailable();
+  return {...contract,input:contract.input};
+ }
  const schedules=section.bindings.filter(binding=>binding.field==='entries');
  const scalar=section.bindings.filter(binding=>binding.field!=='entries');
  // The same declared future deposit cannot also be opening liquid capital
@@ -219,6 +279,11 @@ export function resolveBoundCompositionInput(section:BoundCalculationSection,pre
 }
 
 export function resolveBoundLoanInput(section:BoundLoanSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const contract=boundContract(section,previous,results);
+ if(contract){
+  if(contract.input.kind!=='loan')return unavailable();
+  return {...contract,input:contract.input};
+ }
  const {bindings,facts}=boundValues(section,previous,results);
  try{
   const input=parseCalculatorInput(bindReportValues({kind:'loan',...section.input,prepayments:section.input.prepayments??[],rateChanges:section.input.rateChanges??[]},bindings,facts));

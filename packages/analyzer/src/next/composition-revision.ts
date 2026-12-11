@@ -14,9 +14,10 @@ import {independentReportClauses,sourceQuotedClauses,maxCompositionSections,merg
 import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
 import {expressionPatch,expressionRevisionSignal} from './financial-expression.ts';
 import {scalarCorrectionSignal} from './clarification-scalars.ts';
+import {goalProjection} from './goal-context.ts';
 
 export type SavedCompositionGraph={sections:CompositionSection[];savingsSources?:SavedGraphSavingsSource[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];groupFilterRevision?:true;alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
-export type CompositionRevisionInfo={mode:'edit'|'retry';edited:number[];affected:number[];refreshed:boolean};
+export type CompositionRevisionInfo={mode:'edit'|'retry'|'replace';edited:number[];affected:number[];refreshed:boolean};
 export const revisionPresentation={format:'auto',detail:'normal'} as const;
 const clean=(question:string)=>foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim();
 // Resolve all explicit ordinal mentions outside quoted names. The prefix
@@ -49,6 +50,14 @@ export function revisionTarget(question:string){
 }
 export function revisionRetry(question:string){
  return !!historicalReportHandle(question)||/^(?:(?:повтори|пересчитай|обнови)(?: весь| этот| последний| прежний)? составной (?:расчет|отчет|план)|(?:повтори|пересчитай) (?:нерассчитанные|неудавшиеся|ошибочные) разделы)(?: заново)?$/u.test(clean(question));
+}
+export function reportReplacementSignal(question:string){
+ const q=mask(clean(question));
+ return revisionOrdinals(q).length>0&&/(?<!\p{L})(?:замени(?:те)?|заменить|вместо|подставь(?:те)?)(?!\p{L})/u.test(q);
+}
+export function replacementBody(quote:string){
+ const match=/^(?:(?:в (?:отч[её]те|расч[её]те) t[1-9]\d*[,:]?\s+))?(?:замени(?:те)?\s+)?(?:в\s+)?(?:раздел\p{L}*|пункт\p{L}*)\s*(?:№\s*)?[1-9]\d?\s*(?::|\sна\s)\s*(?=\S)/iu.exec(quote);
+ return match?quote.slice(match[0].length):quote;
 }
 const correction=/(?<!\p{L})(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|замени(?:те)?|увеличь(?:те)?|уменьши(?:те)?|сократи(?:те)?|пересчитай(?:те)?|установи(?:те)?)(?!\p{L})/u;
 const namedTerms=(question:string)=>{const q=mask(clean(question));return analyzerLexicon.filter(e=>['calculator','metric'].includes(e.family)&&e.forms.some(f=>sourceOccurrences(f,q).length));};
@@ -99,7 +108,7 @@ export function sectionCalculator(section:CompositionDraftSection){
  return section.kind==='loan'||section.kind==='bound_loan'||section.kind==='pending_loan'?'loan':section.kind==='calculation'?section.input.kind:section.kind==='bound_calculation'?section.calculator:null;
 }
 export function sectionBindings(section:CompositionDraftSection){
- return section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?section.bindings??[]:[];
+ return section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'||section.kind==='goal'?section.bindings??[]:[];
 }
 function sectionDependencies(section:CompositionSection){
  if(section.kind==='blocked')return section.after;
@@ -114,6 +123,7 @@ export function commonLoanInput(section:Extract<CompositionSection,{kind:'loan'}
  return {...other,...(section.inputs.every(input=>input.payment===payment)?{payment}:{})};
 }
 export function revisionCalculatorInput(section:CompositionSection){
+ if(section.kind==='goal')return goalProjection(section.draft);
  if(section.kind==='calculation'){const {kind,...input}=section.input;return section.obligationSource?.registryDraft??input;}
  if(section.kind==='bound_calculation')return section.obligationSource?.registryDraft??section.input;
  if(section.kind==='bound_loan')return section.input;

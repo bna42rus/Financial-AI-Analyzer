@@ -38,7 +38,7 @@ IDs не передаются: selectedCount/selected отражают толь�
 
 function publicFields(raw:unknown):unknown{
  if(Array.isArray(raw))return raw.map(publicFields);
- if(raw&&typeof raw==='object')return Object.fromEntries(Object.entries(raw).map(([key,value])=>[/Ids$/.test(key)?key.replace(/Ids$/,'Selection'):/Id$/.test(key)?key.replace(/Id$/,'Selection'):key,
+ if(raw&&typeof raw==='object')return Object.fromEntries(Object.entries(raw).filter(([key])=>key!=='deferred').map(([key,value])=>[/Ids$/.test(key)?key.replace(/Ids$/,'Selection'):/Id$/.test(key)?key.replace(/Id$/,'Selection'):key,
   /Ids$/.test(key)?{selectedCount:Array.isArray(value)?value.length:0}:/Id$/.test(key)?{selected:value!==null&&value!==undefined}:publicFields(value)]));
  if(typeof raw==='string'&&/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu.test(raw))throw new TypeError('NEXT_REVIEW_IDENTIFIER');
  return raw;
@@ -313,19 +313,25 @@ function semanticGraphReview(call:CompletionInput,reply:Understanding):Completio
  const aggregate=children.some(child=>child?.action==='explain'&&child.parameters.subject.kind==='aggregate_read');
  const specialized=children.some(child=>child?.action==='explain'&&child.parameters.subject.kind==='specialized_read');
  const cohortEdit=children.some(child=>child?.action==='explain'&&child.parameters.subject.kind==='cohort_edit');
+ const plan=steps.some(step=>step.intent.action==='goal'||step.intent.action==='contract');
+ const replacement=intent?.action==='report'&&intent.parameters.revision==='replace';
  const unavailable=steps.filter(step=>step.intent.action==='unavailable');
  const partial=unavailable.length>0;
  const blocked=partial&&steps.some(step=>step.after.some(key=>unavailable.some(source=>source.key===key)));
- if(!grouped&&!partial&&!rowSelection&&!aggregate&&!specialized&&!cohortEdit)return call;
- const requiredReportEvidence=partial?steps.flatMap(step=>step.sourceQuote?[step.sourceQuote]:[]):[];
+ if(!grouped&&!partial&&!rowSelection&&!aggregate&&!specialized&&!cohortEdit&&!plan&&!replacement)return call;
+ const separateEvidence=partial||plan||replacement;
+ const requiredReportEvidence=separateEvidence?steps.flatMap(step=>step.sourceQuote?[step.sourceQuote]:[]):[];
  const groupGuide=grouped?'\nСверь условия на группы с question. Проверь каждую альтернативу, статистику, порог, включительность сравнения и единицу. Сверь область целых покупок или выбранной метрики и каждый фильтр до группировки. Итог относится к исходной выборке.':'';
  const rowGuide=rowSelection?'\nДля rowSelection проверь все пары измерений, отрицания и расположение условий в ветвях И/ИЛИ. Общие условия остаются в conditions. Условия применяются к частям операций, которые проходят хотя бы одну полную ветвь.':'';
  const aggregateGuide=aggregate?'\nСверь analytics: для доли возвратов знаменатель — валовые покупки из period, числитель — подтверждённые связанные возвраты из next. Для исключения проверь одну покупку, область текущего отчёта и требование сохранить возвраты. Для среднего проверь деление на все календарные дни месяца и исключение одной крупнейшей целой покупки. Отклони несовместимые цели и область.':'';
  const specializedGuide=specialized?'\nПроверь вид чтения, все периоды, направление переводов и требование исключить собственные счета. Сверь условие на общую сумму магазина отдельно от максимальной покупки, категории и проценты каждого сценария отдельно, карточку и границу подтверждённого переименования. Проверь назначение каждого значения в зависимых расчётах. Соблюдай ограничения фильтров и просьбы об изменениях данных.':'';
  const cohortGuide=cohortEdit?'\nПроверь, к какой стороне относится каждая новая дата. purchaseQuote меняет покупки, refundWindow меняет возвраты. Если меняется одна сторона, другая остаётся прежней. Для обеих сторон проверь отдельные исходные цитаты.':'';
- const partialGuide=partial?(blocked?'\nДля каждого requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь причину и отсутствие входящих связей. Проверь каждую связь after: исходная реплика должна требовать результат именно этого шага. Проверь все доступные действия и общие условия. Отклони план, если имеется нужный инструмент, требуется уточнение или независимое действие отмечено как зависимое.':
+ const planGuide=plan?'\nПроверь каждый шаг requiredReportEvidence отдельной цитатой. Для договора проверь точные условия, годовую ставку, графики и правило закрытия. Рекламный диапазон не является подтверждением. Для цели сверь назначение суммы, накопления, доход после или до налогов, бюджет и все связи. Фактический остаток не выводи из оборотов.':'';
+ const replacementGuide=replacement?'\nСверь номер и новый смысл каждого заменяемого раздела. Независимые разделы и их условия остаются сохранёнными. Для каждого requiredReportEvidence верни отдельную цитату.':'';
+ const deferred=blocked&&steps.some(step=>step.after.length&&step.bindings.length&&step.after.some(key=>unavailable.some(source=>source.key===key)));
+ const partialGuide=partial?(blocked?'\nДля каждого requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь причину и отсутствие входящих связей. Проверь каждую связь after: исходная реплика должна требовать результат именно этого шага. Проверь все доступные действия и общие условия. Отклони план, если имеется нужный инструмент, требуется уточнение или независимое действие отмечено как зависимое.'+(deferred?' Проверь назначение каждого отложенного поля и названный факт. Не разрешай подстановку выдуманных чисел.':''):
   '\nДля каждого раздела requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь указанную причину и независимость этого действия от всех остальных. Отклони план, если для такого раздела подходит имеющийся инструмент или требуется уточнение. Отклони план, если пропуск раздела меняет смысл остальных.'):'';
- return {...call,prompt:call.prompt+groupGuide+rowGuide+partialGuide+aggregateGuide+specializedGuide+cohortGuide,input:partial?{...call.input as object,requiredReportEvidence}:call.input};
+ return {...call,prompt:call.prompt+groupGuide+rowGuide+partialGuide+aggregateGuide+specializedGuide+cohortGuide+planGuide+replacementGuide,input:separateEvidence?{...call.input as object,requiredReportEvidence}:call.input};
 }
 function coversSeparateEvidence(required:readonly string[]|undefined,conditions:readonly {quote:string;covered:boolean}[]){
  if(!required?.length)return true;

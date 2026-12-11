@@ -11,7 +11,7 @@ import {maxCompositionSections} from './independent-composition.ts';
 import {budgetViews,budgetReadSchema} from '../budget-read.ts';
 import type {BudgetTaskRequest} from '../budget-read.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {expressionCapabilities,extendedDecisionCapabilities,explicitDecisionCapabilities,depositContractCapabilities,legacyCalculatorCapabilities,baseWireCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities,cashflowCalendarCapabilities,cashflowCalendarRuntimeCapabilities} from '../calculators.ts';
+import {calculatorCapabilities,expressionCapabilities,extendedDecisionCapabilities,explicitDecisionCapabilities,depositContractCapabilities,legacyCalculatorCapabilities,baseWireCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities,cashflowCalendarCapabilities,cashflowCalendarRuntimeCapabilities} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema,legacyLocalChangeSchema} from './change.ts';
@@ -76,6 +76,7 @@ const standaloneInvestmentCalculationSchema=calculatorEdits(standaloneInvestment
 type Envelope<A extends string,P> = {version:typeof intentVersion; action:A; binding:Binding; parameters:P; presentation:Presentation};
 export type SimpleIntent =
   | Envelope<'goal',GoalParameters>
+  | Envelope<'contract',CalculationParameters>
   | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions; groupFilter?:GroupFilterEdit;rowSelection?:RowSelectionEdit}>
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'monthly_report',{requestQuote:string}>
@@ -91,7 +92,7 @@ export type SimpleIntent =
   | Envelope<'unavailable',{reason:'outside_finance'|'capability_unavailable'}>
   | Envelope<'unrelated',{message:string}>;
 export type ReportStep = {key:string; sourceQuote?:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
-export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[];revision?:'edit'|'retry'}>;
+export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[];revision?:'edit'|'retry'|'replace'}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
 export const aggregateReadIntentSchema=envelope('explain',closed({subject:aggregateReadSubjectSchema}));
 export const cohortReadIntentSchema=envelope('explain',closed({subject:cohortReadSubjectSchema}));
@@ -109,6 +110,7 @@ export const expressionIntentSchema=envelope('calculate',calculatorEdits(express
 export const extendedDecisionIntentSchema=envelope('calculate',calculatorEdits(extendedDecisionCapabilities));
 export const explicitDecisionIntentSchema=envelope('calculate',calculatorEdits(explicitDecisionCapabilities));
 export const depositContractIntentSchema=envelope('calculate',calculatorEdits(depositContractCapabilities));
+export const contractTermsIntentSchema=envelope('contract',calculatorEdits([...depositContractCapabilities,...calculatorCapabilities.filter(capability=>capability.kind==='loan')]));
 export const registryCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities));
 const registryCalendarRuntimeIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarRuntimeCapabilities));
 export const cashflowCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities.map(c=>({...c,schema:{...c.schema,properties:Object.fromEntries(Object.entries(c.schema.properties).filter(([field])=>field!=='registrySelection'))}}))));
@@ -154,9 +156,9 @@ const reportSchema = (stepIntent:unknown,quoted=false) => envelope('report',clos
 }),12,1)}));
 export const intentSchema = {anyOf:[...simpleSchemas,reportSchema({anyOf:simpleSchemas})]};
 // Separate continuation frame. Legacy report wire and paid receipts stay unchanged.
-export function reportRevisionSchema(stepIntent:unknown,mode:'edit'|'retry',limit=5){
+export function reportRevisionSchema(stepIntent:unknown,mode:'edit'|'retry'|'replace',limit=5){
  const binding={anyOf:[closed({mode:en(['continue']),conditions:en(['pin'])}),closed({mode:en(['reference']),handle:alias,conditions:en(['pin'])})]};
- const step=closed({key:alias,sourceQuote:text,after:list({type:'null'},0),bindings:list({type:'null'},0),intent:stepIntent});
+ const step=closed({key:alias,sourceQuote:text,after:mode==='replace'?list(alias,maxCompositionSections-1):list({type:'null'},0),bindings:mode==='replace'?list(closed({field:fieldName,step:alias,fact:fieldName}),20):list({type:'null'},0),intent:stepIntent});
  const frame=envelope('report',closed({revision:en([mode]),steps:list(step,mode==='retry'?0:limit,mode==='retry'?0:1)}));
  return {...frame,properties:{...frame.properties,binding,presentation:closed({format:en(['auto']),detail:en(['normal'])})}};
 }
@@ -173,7 +175,7 @@ export const independentReadReportSchema=closed({
 function invalid():never {throw new TypeError('INTENT_PROTOTYPE_INVALID');}
 function unique(values:string[]) {if(new Set(values).size!==values.length) invalid();}
 function checkSimple(intent:SimpleIntent) {
-  if(intent.action==='calculate'||intent.action==='goal') unique(intent.parameters.edits.map(e=>e.field));
+  if(intent.action==='calculate'||intent.action==='goal'||intent.action==='contract') unique(intent.parameters.edits.map(e=>e.field));
   if(intent.action==='read') unique(intent.parameters.conditions.map(e=>e.field));
   if(intent.action==='compare') unique(intent.parameters.scenarios);
 }
@@ -189,11 +191,11 @@ export function parseIntent(raw:unknown):Intent {
         if(step && typeof step==='object') (step as Record<string,unknown>).intent=null;
       const quoted=!!params?.steps?.some(step=>step&&typeof step==='object'&&Object.hasOwn(step,'sourceQuote'));
       if(params&&Object.hasOwn(params,'revision')){
-       if(params.revision!=='edit'&&params.revision!=='retry')invalid();
+       if(params.revision!=='edit'&&params.revision!=='retry'&&params.revision!=='replace')invalid();
        assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision,maxCompositionSections));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===readSchema?groupFilterReadSchema:s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,cohortEditIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,...(quoted?[unavailableReportStepSchema,aggregateReadIntentSchema,specializedReadIntentSchema]:[])]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision&&params.revision!=='replace'?[...reportRevisionChildSchemas.map(s=>s===readSchema?groupFilterReadSchema:s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,cohortEditIntentSchema,goalIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,...(quoted?[unavailableReportStepSchema,aggregateReadIntentSchema,specializedReadIntentSchema,contractTermsIntentSchema,goalIntentSchema]:[])]});
     } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,aggregateReadIntentSchema,specializedReadIntentSchema,cohortEditIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
@@ -204,14 +206,14 @@ export function parseIntent(raw:unknown):Intent {
     checkSimple(step.intent); unique(step.after);
     const calendar=step.intent.action==='calculate'&&step.intent.parameters.calculator==='cashflow_calendar';
     unique(step.bindings.map(b=>calendar&&b.field==='entries'?'entries:'+b.step+':'+b.fact:b.field));
-    if(step.after.some(key=>key===step.key||!byKey.has(key))) invalid();
+    if(step.after.some(key=>key===step.key||!byKey.has(key)&&intent.parameters.revision!=='replace')) invalid();
     // Facts can only originate in an explicitly declared prerequisite.
     if(step.bindings.some(b=>!step.after.includes(b.step))) invalid();
   }
   const visiting = new Set<string>(), complete = new Set<string>();
   const visit = (key:string) => {
     if(visiting.has(key)) invalid(); if(complete.has(key)) return;
-    visiting.add(key); for(const dep of byKey.get(key)!.after) visit(dep);
+    visiting.add(key); for(const dep of byKey.get(key)?.after??[]) visit(dep);
     visiting.delete(key); complete.add(key);
   };
   for(const step of steps) visit(step.key);

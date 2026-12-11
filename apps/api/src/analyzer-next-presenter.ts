@@ -1,4 +1,5 @@
 import {specializedFacts} from '../../../packages/analyzer/src/next/specialized-read.ts';
+import {contractTermsFact} from '../../../packages/analyzer/src/next/composition-contract-terms.ts';
 import {specialReportFacts} from '../../../packages/analyzer/src/next/special-report-facts.ts';
 import {cohortRefundFacts} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {savingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
@@ -15,7 +16,7 @@ import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
-import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,resolveGoalCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {compositionResultsValid,compositionErrorText,compositionErrorCodes,compositionReadError,partitionReadReportResults,readReportResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import type {CompositionErrorCode} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
@@ -165,6 +166,25 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      specialFacts.push(...specializedFacts(expected.request.mode,result.result,sections.length+1));
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Аналитика'});
      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.result.text});
+    }else if(result.kind==='contract_terms'){
+     specialFacts.push(contractTermsFact(sections.length+1));
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Условия договора'});
+     const used=prepared.sections.some(section=>(section.kind==='bound_calculation'||section.kind==='bound_loan')&&section.bindings.some(binding=>binding.step===result.key&&binding.field==='contract'));
+     narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. Условия проверены по фрагментам запроса.'+(used?' Они использованы в зависимом расчёте.':'')});
+    }else if(result.kind==='goal'){
+     if(expected.kind!=='goal'||!('metrics'in result.result))throw new TypeError('NEXT_RESULT_INVALID');
+     const resolved=resolveGoalCompositionInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i));
+     if(!isDeepStrictEqual(resolved.execution,result.execution)||!isDeepStrictEqual(resolved.draft,result.draft)||!isDeepStrictEqual(resolved.facts,result.facts)||
+      !isDeepStrictEqual(result.result.input,resolved.execution.input))throw new TypeError('NEXT_RESULT_INVALID');
+     const value=result.execution.monthlyAvailableMinor,ref='s'+displayIndexes[i]+'.goal_monthly_capacity';
+     specialFacts.push({ref,label:'Расчётная сумма для накоплений в месяц',value,unit:'money',display:factDisplay(value,'money'),flow:true,flowRole:'monthly_rate',periodMonths:1});
+     for(const fact of result.facts){
+      const sourceIndex=Number(/^s(\d+)\./u.exec(fact.ref)?.[1])-1;
+      if(!displayIndexes[sourceIndex])throw new TypeError('NEXT_RESULT_INVALID');
+      boundFacts.push({...fact,ref:fact.ref.replace(/^s\d+\./u,'s'+displayIndexes[sourceIndex]+'.')});
+     }
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Финансовая цель',calculation:structuredClone(result.result)});
+     narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+goalResultText(result.draft,result.execution,result.result)});
     }else if(result.kind==='monthly_report'){
      specialFacts.push(...specialReportFacts(result,sections.length+1));
      if(!result.answer.report)throw new TypeError('NEXT_RESULT_INVALID');
@@ -341,6 +361,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='waiting'&&result.preparation.status==='waiting'){
   const {composition,missing,code,goalMessage}=result.preparation;
   if(goalMessage)return unavailable(goalMessage,code,true);
+  if(composition&&'action'in composition&&composition.action==='goal'){
+   const goalFields:Record<string,string>={targetRubles:'сколько всего нужно накопить',initialRubles:'сколько уже накоплено',monthlyIncomeRubles:'доход в месяц',monthlyLivingRubles:'сумма на жизнь в месяц',goal_net_income:'доход на руки',goal_budget_choice:'какое условие бюджета или срока можно изменить',goal_terms_role:'к чему относятся ставка и срок',goal_terms_amount:'что означает указанная сумма'};
+   return unavailable('Для финансовой цели в разделе '+composition.step+' уточните, '+missing.map(field=>goalFields[field]??'какое условие нужно применить').join(', ')+'. Остальные условия и связи сохранены.',code,true);
+  }
   if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage+' Остальные условия сохранены.',code,true);
   const calculator=composition&&'calculator' in composition?composition.calculator:pendingCalculator;
   if(calculator==='salary_allocation'&&missing.length===5)return unavailable('Укажите чистый ежемесячный доход, обязательные расходы, желаемые взносы в резерв и на цель, а также сумму на отдых. Без сумм не назначаю произвольные доли. Условия сохраняются в расчётном черновике.',code,true);

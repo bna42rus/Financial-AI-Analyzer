@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {isDeepStrictEqual} from 'node:util';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
-import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,emptyState,executeTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -42,6 +42,73 @@ async function strongBytes(c:CompletionInput){
  assert.ok(bytes>0);return bytes;
 }
 const actions=(c:CompletionInput)=>(c.schema as any).anyOf[0].properties.intent.anyOf as any[];
+
+test('a saved partial report exposes only explicitly replaced nodes on both transports',async t=>{
+ const state=emptyState(scope);state.active='t1';
+ state.history.push({kind:'composed_report',handle:'t1',requestId:id(2506),dataRevision:env.dataRevision,count:3,partial:true,graph:{
+  sections:[{key:'source',kind:'unavailable',code:'TASK_COMPOSITION_CAPABILITY_UNAVAILABLE',presentation:{format:'auto',detail:'normal'}},
+   {key:'share',kind:'blocked',after:['source'],presentation:{format:'auto',detail:'normal'}},
+   {key:'kept',kind:'explanation',subject:{kind:'concept',question:'Что такое резерв?'},presentation:{format:'auto',detail:'normal'}}],
+  presentation:{format:'auto',detail:'normal'},date:env.date,timezone:null,generation:scope.generation,global:env.global,accessRevision:env.accessRevision,
+  errors:[{key:'source',code:'TASK_COMPOSITION_CAPABILITY_UNAVAILABLE'},{key:'share',code:'TASK_COMPOSITION_DEPENDENCY_FAILED'}],
+ }});
+ const q='Замени раздел 1 на расходы за октябрь 2025',i={...input(q,state),context:taskProjection(state,q)};
+ const read=envelope('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}});
+ const step={key:'source',sourceQuote:q,intent:read,after:[],bindings:[]};
+ const raw=envelope('report',{revision:'replace',steps:[step]},{mode:'continue',conditions:'pin'});
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i),schema=c.schema as any,body=schema.anyOf[0].properties.intent;
+  assert.equal(body.properties.parameters.properties.revision.enum[0],'replace');
+  assert.doesNotThrow(()=>assertClosedSchema(step,body.properties.parameters.properties.steps.items));
+  assert.throws(()=>assertClosedSchema({...step,key:'kept'},body.properties.parameters.properties.steps.items));
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  t.diagnostic('REPLACEMENT_WIRE '+bytes);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
+ }
+ const next=compileTask(state,{...env,question:q},raw).preparation;
+ assert.equal(next.status,'ready');
+ if(next.status!=='ready'||next.task.kind!=='composed_report')assert.fail('expected composed report');
+ assert.deepEqual(next.task.sections.map(s=>s.kind),['read','blocked','explanation']);
+ assert.equal(next.task.revisionInfo?.mode,'replace');
+ assert.equal(compileTask(state,{...env,question:q},envelope('report',{revision:'replace',steps:[{...step,key:'kept'}]},{mode:'continue',conditions:'pin'})).preparation.status,'unsupported');
+});
+
+test('a disclosed deposit contract is checked once and its calculation may change only the proposed closure',async t=>{
+ const terms='Проверь условия договора вклада: начальная сумма 100000 рублей, срок 12 месяцев, прошло 2 месяца, без капитализации, без пересчёта, 1 месяц: 12% годовых, пополнений нет, выплат нет, комиссий нет, налога нет';
+ const evaluation='Рассчитай закрытие через 3 месяца по условиям из раздела 1 (условия договора)';
+ const q=terms+'. '+evaluation+'.';
+ const edit=(field:string,value:unknown,quote:string)=>({field,op:'set',value,quote});
+ const steps=[
+  {key:'contract',sourceQuote:terms,after:[],bindings:[],intent:envelope('contract',{calculator:'deposit_contract_monthly',edits:[
+   edit('principalRubles','100000','100000 рублей'),edit('months',12,'12 месяцев'),edit('elapsedMonths',2,'2 месяца'),edit('capitalizationType','none','без капитализации'),
+   edit('closePolicy','preserve','без пересчёта'),edit('rateSchedule',[{month:1,annualRatePercent:'12'}],'1 месяц: 12% годовых'),
+   edit('contributionSchedule',[],'пополнений нет'),edit('paidInterestRubles','0','выплат нет'),edit('feesRubles','0','комиссий нет'),edit('taxRubles','0','налога нет'),
+  ]})},
+  {key:'evaluation',sourceQuote:evaluation,after:['contract'],bindings:[{field:'contract',step:'contract',fact:'verified_contract_terms'}],
+   intent:envelope('calculate',{calculator:'deposit_contract_monthly',edits:[edit('elapsedMonths',3,'3 месяца')]})},
+ ];
+ const e={...env,question:q},raw=envelope('report',{steps});
+ const prepared=compileTask(emptyState(scope),e,raw).preparation;
+ assert.equal(prepared.status,'ready');
+ if(prepared.status!=='ready')assert.fail('expected contract report');
+ const result=await executeTask(prepared.task,{async guard(){},async read(){return assert.fail('unexpected ledger read');}});
+ if(result.kind!=='composed_report'||result.sections[1]?.kind!=='bound_calculation')assert.fail('expected deposit calculation');
+ assert.equal(result.sections[1].result.input.kind,'deposit_contract_monthly');
+ assert.ok('metrics'in result.sections[1].result&&result.sections[1].result.metrics.some(metric=>metric.metricId==='ending'&&metric.value==='10300000'));
+ const wrong=structuredClone(steps) as any;
+ wrong[1].intent.parameters.edits=[edit('feesRubles','3','3 месяца')];
+ assert.equal(compileTask(emptyState(scope),e,envelope('report',{steps:wrong})).preparation.status,'unsupported');
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(input(q));
+  const offered=actions(c).filter(a=>a.properties.action.enum[0]==='report');
+  assert.ok(offered.some(branch=>{
+   try{for(const s of steps)assertClosedSchema(s,branch.properties.parameters.properties.steps.items);return true;}catch{return false;}
+  }));
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  t.diagnostic('CONTRACT_GRAPH_WIRE '+bytes);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
+ }
+});
 
 test('both model transports expose specialized sources in a dependent graph and reject a count as money',async t=>{
  const quotes=[

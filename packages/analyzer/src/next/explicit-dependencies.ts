@@ -6,16 +6,18 @@ import {explicitNewTaskBody} from './independent-composition.ts';
  * Natural requests outside this narrow proof keep the reviewed graph path. */
 import {intentVersion} from './intent.ts';
 import type {Intent,ReportStep} from './intent.ts';
-import type {Environment,State} from './tasks.ts';
+import type {CompositionDraftSection,Environment,State} from './tasks.ts';
 import {runtimeExplicitGraphSignal,explicitDependencyReference,explicitDependencyReferences,compositionReference,runtimeReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {localBoundCalculation,localCalculatorIntent} from './local-calculators.ts';
 import {localLoanIntent} from './local-loan.ts';
 import {localReportIntent} from './local-report.ts';
 import {explicitFactKey} from './composition-fact-registry.ts';
 import {canonicalFinancial} from './financial-equality.ts';
+import {sectionCalculator} from './composition-revision.ts';
 
 function referencedFact(source:ReportStep|undefined,factPhrase:string){
  const intent=source?.intent;
+ if(intent?.action==='goal'||intent?.action==='contract')return explicitFactKey(intent.action==='goal'?'goal':'contract_terms',factPhrase);
  if(intent?.action==='explain'){
   const {subject}=intent.parameters;
   if(subject.kind==='specialized_read'||subject.kind==='aggregate_read')return explicitFactKey(subject.analysis.mode==='cohort_refund_share'?'refund_cohort':subject.analysis.mode,factPhrase);
@@ -49,12 +51,13 @@ export function blockedReportSteps(question:string,steps:readonly ReportStep[]):
   }else{
    const causes=step.after.filter(key=>unavailable.has(key));
    if(causes.length){
-    if(step.bindings.length||step.after.some(key=>!earlier.has(key))||!compositionReference(clause))return null;
+    if(step.after.some(key=>!earlier.has(key))||!compositionReference(clause))return null;
     const references=explicitDependencyReferences(clause);
     if(references.length){
+     if(step.bindings.length)return null;
      const named=new Set(references.map(ref=>ref.index>=0&&ref.index<index?steps[ref.index]?.key:undefined));
      if(named.has(undefined)||named.size!==step.after.length||step.after.some(key=>!named.has(key)))return null;
-    }
+    }else if(step.bindings.length&&step.after.some(key=>!step.bindings.some(binding=>binding.step===key)))return null;
     blocked.set(step.key,[...step.after]);
     unavailable.add(step.key);
    }
@@ -62,6 +65,40 @@ export function blockedReportSteps(question:string,steps:readonly ReportStep[]):
   earlier.add(step.key);
  }
  return unavailable.size<steps.length?blocked:null;
+}
+
+function restoredFact(section:CompositionDraftSection|undefined,phrase:string){
+ if(!section)return null;
+ if(section.kind==='read')return explicitFactKey('read',phrase,section.query.metric,!!section.query.options?.groupFilter);
+ if(section.kind==='specialized_read')return explicitFactKey(section.request.mode,phrase);
+ return explicitFactKey(sectionCalculator(section)??section.kind,phrase);
+}
+
+/** Re-prove numbered edges against the actual replacement output. Missing
+ * bindings can be reconstructed only when the destination has a complete
+ * deterministic parse. Other expressions need reviewed, typed edges. */
+export function restoreReportStep(step:ReportStep,quote:string,sections:readonly CompositionDraftSection[]):{step:ReportStep;capitalProof?:ReadonlySet<string>}|null{
+ const references=explicitDependencyReferences(quote);
+ if(!references.length)return step.after.length&&step.intent.action!=='explain'&&!step.bindings.length?null:{step};
+ const expected=references.map(ref=>{
+  const source=sections[ref.index],fact=restoredFact(source,ref.factPhrase);
+  return source&&fact?{step:source.key,fact}:null;
+ });
+ if(expected.some(value=>!value))return null;
+ const local=localBoundCalculation(quote);
+ if(local){
+  if(step.intent.action!=='calculate'||local.intent.parameters.calculator!==step.intent.parameters.calculator)return null;
+  const bindings=local.references.map(ref=>({field:ref.field,step:sections[ref.index]?.key??'',fact:restoredFact(sections[ref.index],ref.factPhrase)??''}));
+  if(bindings.some(binding=>!binding.step||!binding.fact))return null;
+  const edges=new Set(bindings.map(binding=>binding.step));
+  if(edges.size!==step.after.length||step.after.some(key=>!edges.has(key)))return null;
+  if(step.bindings.length&&canonicalFinancial(step.bindings)!==canonicalFinancial(bindings))return null;
+  if(step.bindings.length&&canonicalFinancial(step.intent.parameters)!==canonicalFinancial(local.intent.parameters))return null;
+  return {step:{...step,bindings,intent:local.intent},capitalProof:new Set([step.key])};
+ }
+ const fields=step.bindings.map(({step,fact})=>({step,fact}));
+ const sorted=(items:unknown[])=>items.map(canonicalFinancial).sort();
+ return canonicalFinancial(sorted(fields))===canonicalFinancial(sorted(expected))?{step}:null;
 }
 
 /** Prove source ordinal and fact independently from the model's target field.

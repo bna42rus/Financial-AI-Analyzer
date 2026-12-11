@@ -7,7 +7,7 @@ import type {Answer} from '../types.ts';
 import {localExplicitDecisionProof} from './explicit-decision-proof.ts';
 import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,canOpenUnresolvedRead} from './read-refresh.ts';
-import {blockedReportSteps,explicitDependencyIntent,reviewedExplicitBindings} from './explicit-dependencies.ts';
+import {blockedReportSteps,explicitDependencyIntent,restoreReportStep,reviewedExplicitBindings} from './explicit-dependencies.ts';
 import {explicitDependencyReference,runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
@@ -17,7 +17,7 @@ import {freshScenarioSignal,freshScenarioCandidate,localFreshChild,freshChildPar
 import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,validatesCompatibleSwitch} from './compatible-calculation.ts';
 import {preservesScalarContext} from './scalar-context.ts';
-import {graphRevisionTarget,revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection,revisionProofQuestion} from './composition-revision.ts';
+import {graphRevisionTarget,revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportReplacementSignal,replacementBody,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection,revisionProofQuestion} from './composition-revision.ts';
 import type {SavedCompositionGraph,CompositionRevisionInfo} from './composition-revision.ts';
 import {resolveRegistryReadSubject} from './registry-read.ts';
 import {selectRegistry} from '../obligations.ts';
@@ -30,6 +30,8 @@ import {resolveAggregateSubject,resolveCohortEdit,validRefundCohortResult} from 
 import type {AggregateResult,RefundCohortRead} from './aggregate-read.ts';
 import {resolveSpecializedRead,validSpecializedResult} from './specialized-read.ts';
 import type {SpecializedRead,SpecializedResult} from './specialized-read.ts';
+import {compositionPlanRequirements,contractEvidenceSignal,contractFact,contractField,contractScenarioField,contractScenarioMatches,isContractTerms,validContractTerms} from './composition-contract-terms.ts';
+import type {ContractTerms} from './composition-contract-terms.ts';
 import {purchaseContextProjection,purchaseClearEvidence,ledgerPairMode,localScopedHistorySubject,delegatedHistoryPeriod} from './purchase-analytics.ts';
 import type {PurchaseAnalyticsRequest,PurchaseContext,PurchasePeriod,PurchaseSubject,SingleLedgerMode} from './purchase-analytics.ts';
 /** Isolated deterministic prototype. No provider, persistence, mutations or API route.
@@ -41,7 +43,7 @@ import {similarPurchaseCategoryRequest} from './similar-category.ts';
 import type {NextChange} from './change.ts';
 import type {AssistantProposal} from '../assistant-changes.ts';
 import {parseIntent} from './intent.ts';
-import type {Intent,SimpleIntent,Presentation,Binding,CalculationParameters} from './intent.ts';
+import type {Intent,SimpleIntent,ReportStep,Presentation,Binding,CalculationParameters} from './intent.ts';
 import {emptyTaskBook,globalSnapshot,resolveTaskDecision,acceptTaskResult,conditionFields} from '../task-context.ts';
 import type {TaskBook,TaskNode,TaskScope,GlobalSnapshot,ConditionEdit,TaskDecision,Condition} from '../task-context.ts';
 import {parseTool} from '../registry.ts';
@@ -76,7 +78,7 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-s
 import {reportFollowUp} from './report-followup.ts';
 import {localComposedReadClarification,analyticalReadSpec,dailyMeanSourceSignal} from './local-report.ts';
 import {compositionReference,dependentAmountFilterRoles,explicitNewCompositionTask,sourceQuotedClauses} from './independent-composition.ts';
-import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
+import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,resolveGoalCompositionInput,supportsCompositionBinding,supportsGoalCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionReadError,assertReadResultScope,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes,unavailableSectionCodes} from './composition-errors.ts';
 import type {ReadReportFailure} from './composition-errors.ts';
 import type {CompositionBinding} from './composition-bindings.ts';
@@ -134,7 +136,9 @@ export type GraphReader=((read:ReportRead)=>Promise<WidgetResult>)&{reviewSaving
 export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|EducationSection|({key:string;presentation:Presentation}&(
  {kind:'unavailable';code:UnavailableSectionCode}|
- {kind:'blocked';after:string[]}|
+ {kind:'blocked';after:string[];deferred?:{quote:string;step:ReportStep}}|
+ {kind:'contract_terms';terms:ContractTerms}|
+ {kind:'goal';draft:GoalDraft;bindings:CompositionBinding[];asOf:string}|
  {kind:'refund_cohort';request:RefundCohortRead}|
  {kind:'specialized_read';request:SpecializedRead}|
  {kind:'monthly_report';request:MonthlyReportRequest;global:GlobalSnapshot}|{kind:'savings_review';request:SavingsFollowup;prior:SavingsReviewPrior|null;date:string;sourceStep?:string;sourceSteps?:string[]}|{kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource}|{kind:'loan';inputs:LoanInput[]}));
@@ -144,9 +148,10 @@ export type PendingReadSection={kind:'pending_read';key:string;draft:ReadDraft;p
 export type CompositionDraftSection=CompositionSection|PendingLoanSection|PendingReadSection;
 export type CompositionDraft={kind:'composed_report';version:'cashneuro-composition-draft/1';sections:CompositionDraftSection[];
  presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;parent?:string|null;revisionInfo?:CompositionRevisionInfo;alternatives?:true;scenarioCriterion?:ScenarioCriterionSelection};
-export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'});
+export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'|'goal'});
 export type CompositionResult={key:string}&(
  {kind:'error';code:CompositionErrorCode}|{kind:'explanation';text:string}|{kind:'refund_cohort';result:AggregateResult}|{kind:'specialized_read';result:SpecializedResult}|{kind:'monthly_report';answer:Answer}|{kind:'savings_review';review:SavingsReviewResult}|
+ {kind:'contract_terms';terms:ContractTerms}|{kind:'goal';draft:GoalDraft;execution:GoalExecution;result:GeneralCalculatorResult;facts:Fact[]}|
  {kind:'read';result:WidgetResult;query?:Query;facts?:Fact[];savingsPlan?:SavingsReviewBaseline[]}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
  {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult;savingsPlan?:SavingsReviewBaseline[]}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
@@ -212,6 +217,12 @@ function compositionMissing(section:BoundCalculationSection):string[]{
 export function compositionPendingTarget(draft:CompositionDraft){
  for(const [index,section]of draft.sections.entries()){
   if(section.kind==='pending_read')return {section,missing:['metric'],step:index+1,count:draft.sections.length};
+  if(section.kind==='goal'){
+   const plan=section.bindings.length?null:goalPlan(section.draft);
+   const missing=plan?'missing' in plan?plan.missing:[]:goalMissing(section.draft).filter(field=>!section.bindings.some(binding=>binding.field===field));
+   if(missing.length)return {section,missing,step:index+1,count:draft.sections.length};
+   continue;
+  }
   if(section.kind!=='bound_calculation'&&section.kind!=='pending_loan'&&section.kind!=='bound_loan')continue;
   const missing=section.kind==='pending_loan'?[...missingLoanFields(section.input),...(section.requirePayment&&!section.input.payment?['payment']:[])]:section.kind==='bound_loan'?
    missingLoanFields(section.input).filter(field=>!section.bindings.some(binding=>binding.field===field)):compositionMissing(section);
@@ -220,7 +231,7 @@ export function compositionPendingTarget(draft:CompositionDraft){
  return null;
 }
 function compositionQuestion(target:NonNullable<ReturnType<typeof compositionPendingTarget>>):CompositionQuestion{
- return {step:target.step,count:target.count,...(target.section.kind==='pending_read'?{action:'read' as const}:{calculator:target.section.calculator})};
+ return {step:target.step,count:target.count,...(target.section.kind==='pending_read'?{action:'read' as const}:target.section.kind==='goal'?{action:'goal' as const}:{calculator:target.section.calculator})};
 }
 function pendingComposition(state:State,env:Environment,draft:CompositionDraft):Preparation{
  const target=compositionPendingTarget(draft);
@@ -265,9 +276,9 @@ function compositionBindingsValid(draft:CompositionDraft){
   const keys=savingsReviewSourceSteps(section);
   return !!keys.length&&(section.prior!==null||!!section.sourceSteps&&!!section.sourceStep||canonical(keys)!==canonical(freshSavingsReviewSteps(draft.sections.slice(0,index),section.request)));
  }))return false;
- return !draft.sections.some((section,index)=>(section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'&&section.bindings?.length)&&section.bindings!.some(binding=>{
+ return !draft.sections.some((section,index)=>(section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='goal'||section.kind==='read'&&section.bindings?.length)&&section.bindings!.some(binding=>{
   const source=draft.sections.slice(0,index).find(part=>part.key===binding.step);
-  return !source||!(section.kind==='bound_loan'?supportsLoanCompositionBinding(source,binding,draft.date):section.kind==='read'?supportsReadCompositionBinding(source,binding,draft.date):supportsCompositionBinding(source,binding,draft.date));
+  return !source||!(section.kind==='goal'?supportsGoalCompositionBinding(source,binding,draft.date):section.kind==='bound_loan'?supportsLoanCompositionBinding(source,binding,draft.date):section.kind==='read'?supportsReadCompositionBinding(source,binding,draft.date):supportsCompositionBinding(source,binding,draft.date));
  }));
 }
 function resumeComposition(state:State,env:Environment,intent:Intent,draft:CompositionDraft):Preparation{
@@ -279,6 +290,15 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
   return unsupported('TASK_COMPOSITION_CONTEXT_CHANGED');
  if(intent.binding.mode!=='answer'||intent.binding.clarification!==state.pending?.handle||intent.binding.option!==null)
   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
+ if(target.section.kind==='goal'){
+  if(intent.action!=='goal'||intent.parameters.purpose!==null||intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')
+   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
+  const section=target.section,resolved=mergeGoal(intent.parameters,env.question,section.draft);
+  if(section.bindings.some(binding=>Object.hasOwn(resolved.values,binding.field))||canonical(resolved)===canonical(section.draft))return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
+  const next=clone(draft);
+  next.sections[target.step-1]={...section,draft:resolved};
+  return finishComposition(state,env,next);
+ }
  if(target.section.kind==='pending_read'){
   if(intent.action!=='read'||!intent.parameters.metric||intent.parameters.grouping!==null||intent.parameters.comparison!==null||
      intent.parameters.conditions.length||Object.keys(intent.parameters.options).length||
@@ -377,6 +397,178 @@ function trimCompositionGraphs(state:State){
  }
  if(state.failedComposition&&bytes>limit)delete state.failedComposition;
 }
+type ReportCompilationOptions={quoted:boolean;dependent:boolean;financialDependency:boolean;education?:ReturnType<typeof educationCompositionParts>;blocked?:ReadonlyMap<string,string[]>;capitalProof?:ReadonlySet<string>|null};
+function appendCompositionSteps(state:State,env:Environment,sections:CompositionDraftSection[],steps:readonly ReportStep[],clauses:readonly string[],options:ReportCompilationOptions):Extract<Preparation,{status:'unsupported'}>|null{
+ const {quoted,dependent,financialDependency,education,blocked,capitalProof}=options;
+ for(const [index,step] of steps.entries()){
+  const question=clauses[index]!;
+  if(education?.roles[index]&&step.intent.action!=='explain')
+   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+  if(step.intent.action==='unavailable'){
+   sections.push({key:step.key,kind:'unavailable',code:unavailableSectionCodes[step.intent.parameters.reason],presentation:step.intent.presentation});continue;
+  }
+  const prerequisites=blocked?.get(step.key);
+  if(prerequisites){sections.push({key:step.key,kind:'blocked',after:prerequisites,deferred:{quote:question,step:clone(step)},presentation:step.intent.presentation});continue;}
+  if(step.intent.action==='contract'){
+   if(!quoted||step.after.length||step.bindings.length||!contractEvidenceSignal(question)||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')
+    return {status:'unsupported',state:clone(state),code:'TASK_EVIDENCE_MISSING'};
+   const compiled=prepareTask(emptyState(env.scope),{...env,question},{...step.intent,action:'calculate'});
+   const term=compiled.status==='ready'&&compiled.task.parent===null?(compiled.task.kind==='calculation'?compiled.task.input:
+    compiled.task.kind==='loan'&&compiled.task.inputs.length===1?compiled.task.inputs[0]:null):null;
+   if(!term||!isContractTerms(term)||!validContractTerms(term))
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
+   sections.push({key:step.key,kind:'contract_terms',terms:term,presentation:step.intent.presentation});continue;
+  }
+  if(step.intent.action==='goal'){
+   if(!quoted||!goalRequestSignal(question)||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
+    compositionReference(question)!==!!step.bindings.length)
+    return {status:'unsupported',state:clone(state),code:'TASK_GOAL_SCOPE_UNRESOLVED'};
+   const draft=mergeGoal(step.intent.parameters,question),edges=new Set(step.bindings.map(binding=>binding.step));
+   if(edges.size!==step.after.length||step.after.some(key=>!edges.has(key))||step.bindings.some(binding=>{
+    const source=sections.find(node=>node.key===binding.step);
+    return !source||Object.hasOwn(draft.values,binding.field)||binding.field==='monthlyIncomeRubles'&&!!draft.netIncome||!supportsGoalCompositionBinding(source,binding,env.date);
+   }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+   sections.push({key:step.key,kind:'goal',draft,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});continue;
+  }
+  if(step.bindings.some(binding=>binding.field===contractField)){
+   const binding=step.bindings[0]!,source=sections.find(node=>node.key===binding.step);
+   if(!quoted||step.intent.action!=='calculate'||step.after.length!==1||step.after[0]!==binding.step||step.bindings.length!==1||
+    binding.fact!==contractFact||source?.kind!=='contract_terms'||step.intent.parameters.calculator!==source.terms.kind||!compositionReference(question)||
+    step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+   const {kind,...input}=source.terms,scenarioField=contractScenarioField(source.terms);
+   if(step.intent.parameters.edits.some(edit=>edit.op!=='set'||edit.field!==scenarioField))
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_CONFLICT'};
+   if(kind==='loan'){
+    const {kind:_,...loan}=source.terms as LoanInput;
+    sections.push({key:step.key,kind:'bound_loan',calculator:kind,input:loan,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});continue;
+   }
+   const compiled=calculatorDraft(step.intent.parameters,question,{kind:'calculation',calculator:kind,input});
+   const terms=compiled.input;
+   if(!terms||!isContractTerms(terms)||!contractScenarioMatches(source.terms,terms))
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_CONFLICT'};
+   sections.push({key:step.key,kind:'bound_calculation',calculator:kind,input:compiled.draft.input,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});continue;
+  }
+  if(step.intent.action==='monthly_report'||step.intent.action==='savings_review'){
+   const fresh=step.intent.action==='savings_review'?freshSavingsFollowup(question):null;
+   if(step.intent.action==='savings_review'&&fresh){
+    const keys=freshSavingsReviewSteps(sections,fresh);
+    if(!keys.length||step.after.length||step.bindings.length||step.intent.binding.mode!=='new'||step.intent.parameters.requestQuote!==question||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+    sections.push({key:step.key,kind:'savings_review',request:fresh,prior:null,...(keys.length===1?{sourceStep:keys[0]!}:{sourceSteps:keys}),date:env.date,presentation:step.intent.presentation});continue;
+   }
+   if(step.after.length||step.bindings.length)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+   const p=prepareTask(state,{...env,question},step.intent);
+   if(p.status!=='ready'||p.task.kind!==step.intent.action)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+   const t=p.task;
+   sections.push(t.kind==='monthly_report'?{key:step.key,kind:t.kind,request:t.request,global:t.global,presentation:t.presentation}:{key:step.key,kind:t.kind,request:t.request,prior:t.prior,date:t.date,presentation:t.presentation});continue;
+  }
+  if(step.intent.action==='explain'){
+   const subject=step.intent.parameters.subject;
+   if(subject.kind==='aggregate_read'||subject.kind==='specialized_read'){
+    if(!quoted||step.after.length||step.bindings.length||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')
+     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+    if(subject.kind==='specialized_read'){
+     const request=resolveSpecializedRead(subject,{...env,question});
+     sections.push({key:step.key,kind:'specialized_read',request,presentation:step.intent.presentation});continue;
+    }
+    const request=resolveAggregateSubject(subject,{...env,question});
+    if(request.mode==='cohort_refund_share'){
+     sections.push({key:step.key,kind:'refund_cohort',request,presentation:step.intent.presentation});continue;
+    }
+    if(request.mode!=='daily_without_largest')return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
+    sections.push({key:step.key,kind:'specialized_read',request:{kind:'scoped_selection',...request},presentation:step.intent.presentation});continue;
+   }
+   const section=compileEducationSection(question,step,sections);
+   if(!section)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+   sections.push(section);continue;
+  }
+  if((financialDependency||quoted)&&compositionReference(question)!==!!step.bindings.length)
+   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
+  if(step.after.length||step.bindings.length){
+   // Only a locally proved destination can use an explicit capital edge.
+   const checkedBindings:CompositionBinding[]=step.bindings.map(b=>capitalProof?.has(step.key)&&(explicitCapitalFields as readonly string[]).includes(b.field)?{...b,explicitCapital:true as const}:b);
+   const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
+   if(!step.bindings.length||dependencies.length!==step.after.length||step.after.some(key=>!dependencies.includes(key))||
+     !['calculate','read'].includes(step.intent.action)||
+     step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
+     checkedBindings.some(binding=>{
+      const source=sections.find(section=>section.key===binding.step);
+      return !source||!(step.intent.action==='read'?supportsReadCompositionBinding(source,binding,env.date):step.intent.action==='calculate'&&step.intent.parameters.calculator==='loan'?
+       supportsLoanCompositionBinding(source,binding,env.date):supportsCompositionBinding(source,binding,env.date));
+     }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+   if(step.intent.action==='read'){
+    const roles=dependentAmountFilterRoles(question);
+    const p=prepareTask(state,{...env,question},step.intent);
+    if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null||p.task.node.query.filter.amountBasis==='signed_operation'||
+     roles.length!==step.bindings.length||step.bindings.some(binding=>!roles.includes(binding.field)))
+     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+    // Independently compiled literal/global bounds remain in the base filter.
+    sections.push({key:step.key,kind:'read',query:p.task.node.query,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
+    continue;
+   }
+   if(step.intent.action!=='calculate')fail('TASK_COMPOSITION_BINDING_UNSUPPORTED');
+   const boundFields=step.bindings.map(binding=>binding.field);
+   if(step.intent.parameters.edits.some(edit=>boundFields.includes(edit.field)))
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_CONFLICT'};
+   const p=prepareTask(state,{...env,question},step.intent);
+   if(step.intent.parameters.calculator==='loan'){
+    const d=p.status==='waiting'?p.state.pending?.draft:null;
+    if(p.status!=='waiting'||p.code!=='TASK_INPUT_REQUIRED'||d?.kind!=='loan'||!d.input.payment||
+       d.unresolvedFields?.length||p.state.pending?.parent!==null||boundFields.some(field=>!p.missing.includes(field)))
+     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
+    sections.push({key:step.key,kind:'bound_loan',calculator:'loan',input:{...d.input,payment:d.input.payment},bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
+    continue;
+   }
+   // Bind a declared scalar input even when it is optional. For example,
+   // a deposit without a literal addition is otherwise already executable.
+   // No existing value or explicit zero may be replaced by a dependency.
+   const calculator=step.intent.parameters.calculator;
+   const capability=calculatorCapabilities.find(entry=>entry.kind===calculator);
+   const fields=capability?.schema.properties??{};
+   let draft:CalculationDraft|undefined,registrySource:RegistrySource|undefined;
+   if(p.status==='waiting'&&p.code==='TASK_INPUT_REQUIRED'&&p.state.pending?.draft.kind==='calculation'&&
+     p.state.pending.parent===null&&!p.state.pending.draft.unresolvedFields?.length)draft=p.state.pending.draft;
+   else if(p.status==='ready'&&p.task.kind==='calculation'&&p.task.parent===null){
+    const {kind,...input}=p.task.input;draft={kind:'calculation',calculator:kind,input};registrySource=p.task.obligationSource;
+   }
+   if(!draft||draft.calculator!==step.intent.parameters.calculator||
+     boundFields.some(field=>!Object.hasOwn(fields,field)||Object.hasOwn(draft!.input,field)))
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
+   sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(checkedBindings),asOf:env.date,presentation:step.intent.presentation,...(registrySource?{obligationSource:registrySource}:{})});
+   continue;
+  }
+  const p=prepareTask(state,{...env,question},step.intent);
+  if(p.status==='waiting'){
+   const draft=p.state.pending?.draft;
+   if(!dependent&&p.code==='TASK_INPUT_REQUIRED'&&draft?.kind==='read'&&draft.metric===null&&
+     p.state.pending?.parent===null&&step.intent.action==='read'&&p.missing.length===1&&p.missing[0]==='metric'){
+    sections.push({key:step.key,kind:'pending_read',draft,presentation:step.intent.presentation});
+    continue;
+   }
+   if(p.code==='TASK_INPUT_REQUIRED'&&draft?.kind==='loan'&&(!dependent||!!draft.input.payment)&&!draft.unresolvedFields?.length&&
+     p.state.pending?.parent===null&&step.intent.action==='calculate'&&step.intent.presentation.format==='auto'&&step.intent.presentation.detail==='normal'){
+    sections.push({key:step.key,kind:'pending_loan',calculator:'loan',input:draft.input,presentation:step.intent.presentation});
+    continue;
+   }
+   if(p.code!=='TASK_INPUT_REQUIRED'||draft?.kind!=='calculation'||draft.unresolvedFields?.length||
+     p.state.pending?.parent!==null||step.intent.action!=='calculate'||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
+   sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:[],asOf:env.date,presentation:step.intent.presentation});
+   continue;
+  }
+  if(p.status!=='ready'||p.task.parent!==null)
+   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+  const task=p.task,header={key:step.key,presentation:task.presentation};
+  if(step.intent.action==='read'&&task.kind==='read')sections.push({...header,kind:'read',query:task.node.query});
+  else if(step.intent.action==='calculate'&&(task.kind==='calculation'||task.kind==='loan')){
+   if(task.presentation.format!=='auto'||task.presentation.detail!=='normal')
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'};
+   sections.push(task.kind==='calculation'?{...header,kind:'calculation',input:task.input,...(task.obligationSource?{obligationSource:task.obligationSource}:{})}:{...header,kind:'loan',inputs:task.inputs});
+  }else return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+ }
+ return null;
+}
+
 function prepareCompositionRevision(state:State,env:Environment,intent:Extract<Intent,{action:'report'}>):Preparation{
  const unsupported=(code='TASK_COMPOSITION_REVISION_TARGET'):Preparation=>({status:'unsupported',state:clone(state),code});
  const {revision,steps}=intent.parameters,binding=intent.binding;
@@ -398,7 +590,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
  // Preserve raw registry selections, not previously materialized dated
  // flows or matched bank operations. Recompile them at the new revision.
  for(const [i,s] of sections.entries()){
-  if(s.kind==='read'&&s.bindings?.length||s.kind==='bound_loan'||s.kind==='bound_calculation')s.asOf=env.date;
+  if(s.kind==='read'&&s.bindings?.length||s.kind==='bound_loan'||s.kind==='bound_calculation'||s.kind==='goal')s.asOf=env.date;
   if(s.kind==='monthly_report')s.request.observedThrough=s.request.through<env.date?s.request.through:env.date;
   if(s.kind==='savings_review')s.date=env.date;
   if((s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource){
@@ -410,6 +602,49 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
  const edited:string[]=[];
  if(revision==='retry'){
   if(steps.length||!revisionRetry(env.question))return unsupported();
+ }else if(revision==='replace'){
+  const quotes=revisionQuotes(env.question,steps);
+  if(graph.alternatives||!reportReplacementSignal(env.question)||!quotes?.length)return unsupported();
+  const replacements=new Map<string,{step:ReportStep;quote:string}>();
+  for(const [index,step] of steps.entries()){
+   const quote=quotes[index]!,target=resolveRevisionSection(quote,graph),section=target&&source[target.index];
+   if(!section||(section.kind!=='unavailable'&&section.kind!=='blocked')||section.key!==step.key||target.handle&&target.handle!==saved.handle||
+    step.intent.binding.mode!=='new'||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
+    !['read','calculate','explain','monthly_report','savings_review','goal','contract'].includes(step.intent.action)||
+    canonical([...step.after].sort())!==canonical(section.kind==='blocked'?[...section.after].sort():[]))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
+   replacements.set(step.key,{step,quote:replacementBody(quote)});
+  }
+  const compiled:CompositionDraftSection[]=[];
+  const affected=new Set(affectedCompositionSections(source,[...replacements.keys()]).map(index=>source[index-1]!.key));
+  // All original reads remain pinned. Fresh sections use the ordinary
+  // compiler and can only depend on preceding sections of this same graph.
+  const isolated=emptyState(env.scope);
+  for(const section of sections){
+   const replacement=replacements.get(section.key);
+   const deferred=section.kind==='blocked'&&affected.has(section.key)?section.deferred:null;
+   const candidate=replacement??deferred;
+   if(!candidate){compiled.push(section);continue;}
+   if(!replacement&&section.kind==='blocked'&&section.after.some(key=>compiled.some(s=>s.key===key&&(s.kind==='blocked'||s.kind==='unavailable')))){
+    compiled.push(section);continue;
+   }
+   const restored=restoreReportStep(candidate.step,candidate.quote,compiled);
+   if(!restored){if(replacement)return unsupported('TASK_COMPOSITION_BINDING_UNSUPPORTED');compiled.push(section);continue;}
+   const count=compiled.length;
+   let rejected:ReturnType<typeof appendCompositionSteps>;
+   try{rejected=appendCompositionSteps(isolated,env,compiled,[restored.step],[candidate.quote],{
+    quoted:true,dependent:restored.step.after.length>0,financialDependency:restored.step.bindings.length>0,capitalProof:restored.capitalProof,
+   });}catch(error){
+    if(replacement||!(error instanceof TypeError)||!/^TASK_|^CALCULATOR_/u.test(error.message))throw error;
+    rejected=unsupported('TASK_COMPOSITION_BINDING_UNSUPPORTED') as Extract<Preparation,{status:'unsupported'}>;
+   }
+   if(rejected){
+    compiled.length=count;
+    if(replacement)return rejected;
+    compiled.push(section);continue;
+   }
+   if(replacement)edited.push(section.key);
+  }
+  sections.splice(0,sections.length,...compiled);
  }else if(revision==='edit'){
   const quotes=revisionQuotes(env.question,steps);
   if(!quotes||!steps.length)return unsupported();
@@ -431,11 +666,22 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
     const touched=new Set(p.conditions.map(c=>c.field));
     for(const f of Object.keys(conditionFields) as Condition[])if(!touched.has(f)&&canonicalFilter(pick(query.filter,f))!==canonicalFilter(pick(section.query.filter,f)))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
     sections[target.index]={...section,query};
+   }else if(section.kind==='goal'){
+    if(change.action!=='goal'||change.parameters.purpose!==null||!change.parameters.edits.length)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
+    const updated=mergeGoal(change.parameters,replacementBody(quote),section.draft);
+    if(section.bindings.some(binding=>Object.hasOwn(updated.values,binding.field)))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
+    sections[target.index]={...section,draft:updated};
    }else if(section.kind==='refund_cohort'){
     if(change.action!=='explain'||change.parameters.subject.kind!=='cohort_edit')return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
     const request=resolveCohortEdit(change.parameters.subject,section.request,{...env,question:quote});
     sections[target.index]={...section,request};
    }else{
+    const contractBinding=sectionBindings(section).find(binding=>binding.field===contractField);
+    if(contractBinding){
+     const contract=sections.find(node=>node.key===contractBinding.step);
+     if(contract?.kind!=='contract_terms'||change.action!=='calculate'||change.parameters.edits.some(edit=>edit.field!==contractScenarioField(contract.terms)))
+      return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
+    }
     const calculator=sectionCalculator(section);
     if(!calculator||change.action!=='calculate'||change.parameters.calculator!==calculator||!change.parameters.edits.length)return unsupported();
     const prior=revisionCalculatorInput(original);
@@ -868,6 +1114,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   return start(state,env,{kind:'read',node},intent.presentation,active.handle);
  }
  const open=state.pending?.draft;
+ if(intent.action==='report'&&intent.parameters.revision==='replace')return prepareCompositionRevision(state,env,intent);
+ if(open?.kind==='composed_report'&&intent.action==='goal'&&intent.binding.mode==='answer')return resumeComposition(state,env,intent,open);
+ if(!open&&intent.action!=='report'&&intent.action!=='clarify'&&compositionPlanRequirements(env.question))
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
  const metricReply=localComposedReadClarification(env.question,state);
  if(metricReply?.action==='read'&&intent.action!=='clarify'&&
     (intent.action!=='read'||intent.binding.mode!=='answer'||intent.binding.clarification!==state.pending?.handle||
@@ -1074,14 +1324,14 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(!blocked)
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>maxCompositionSections||
-     steps.some(step=>!['read','calculate','explain','monthly_report','savings_review','unavailable'].includes(step.intent.action)||step.intent.binding.mode!=='new'&&step.intent.action!=='savings_review')||
+     steps.some(step=>!['read','calculate','explain','monthly_report','savings_review','unavailable','goal','contract'].includes(step.intent.action)||step.intent.binding.mode!=='new'&&step.intent.action!=='savings_review')||
      steps.some(step=>step.intent.action==='explain'&&!blocked.has(step.key)&&!isFinancialRead(step.intent))&&!education)
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
   if(hasDependency&&!dependent)
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
   if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!hasDependency||!financialDependency&&!education&&!blocked.size))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-  if(unavailable||steps.some(step=>['calculate','explain','monthly_report','savings_review'].includes(step.intent.action))||dependent){
+  if(unavailable||steps.some(step=>['calculate','explain','monthly_report','savings_review','goal','contract'].includes(step.intent.action))||dependent){
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
@@ -1092,132 +1342,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'};
    const sections:CompositionDraftSection[]=[];
-   for(const [index,step] of steps.entries()){
-    const question=clauses[index]!;
-    if(education?.roles[index]&&step.intent.action!=='explain')
-     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-    if(step.intent.action==='unavailable'){
-     sections.push({key:step.key,kind:'unavailable',code:unavailableSectionCodes[step.intent.parameters.reason],presentation:step.intent.presentation});continue;
-    }
-    const prerequisites=blocked.get(step.key);
-    if(prerequisites){sections.push({key:step.key,kind:'blocked',after:prerequisites,presentation:step.intent.presentation});continue;}
-    if(step.intent.action==='monthly_report'||step.intent.action==='savings_review'){
-     const fresh=step.intent.action==='savings_review'?freshSavingsFollowup(question):null;
-     if(step.intent.action==='savings_review'&&fresh){
-      const keys=freshSavingsReviewSteps(sections,fresh);
-      if(!keys.length||step.after.length||step.bindings.length||step.intent.binding.mode!=='new'||step.intent.parameters.requestQuote!==question||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
-      sections.push({key:step.key,kind:'savings_review',request:fresh,prior:null,...(keys.length===1?{sourceStep:keys[0]!}:{sourceSteps:keys}),date:env.date,presentation:step.intent.presentation});continue;
-     }
-     if(step.after.length||step.bindings.length)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
-     const p=prepareTask(state,{...env,question},step.intent);
-     if(p.status!=='ready'||p.task.kind!==step.intent.action)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-     const t=p.task;
-     sections.push(t.kind==='monthly_report'?{key:step.key,kind:t.kind,request:t.request,global:t.global,presentation:t.presentation}:{key:step.key,kind:t.kind,request:t.request,prior:t.prior,date:t.date,presentation:t.presentation});continue;
-    }
-    if(step.intent.action==='explain'){
-     const subject=step.intent.parameters.subject;
-     if(subject.kind==='aggregate_read'||subject.kind==='specialized_read'){
-      if(!sourceClauses||step.after.length||step.bindings.length||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')
-       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-      if(subject.kind==='specialized_read'){
-       const request=resolveSpecializedRead(subject,{...env,question});
-       sections.push({key:step.key,kind:'specialized_read',request,presentation:step.intent.presentation});continue;
-      }
-      const request=resolveAggregateSubject(subject,{...env,question});
-      if(request.mode==='cohort_refund_share'){
-       sections.push({key:step.key,kind:'refund_cohort',request,presentation:step.intent.presentation});continue;
-      }
-      if(request.mode!=='daily_without_largest')return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
-      sections.push({key:step.key,kind:'specialized_read',request:{kind:'scoped_selection',...request},presentation:step.intent.presentation});continue;
-     }
-     const section=compileEducationSection(question,step,sections);
-     if(!section)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-     sections.push(section);continue;
-    }
-    if((financialDependency||quoted)&&reference(question)!==!!step.bindings.length)
-     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
-    if(step.after.length||step.bindings.length){
-     // Only a locally proved destination can use an explicit capital edge.
-     const checkedBindings:CompositionBinding[]=step.bindings.map(b=>capitalProof?.has(step.key)&&(explicitCapitalFields as readonly string[]).includes(b.field)?{...b,explicitCapital:true as const}:b);
-     const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
-     if(!step.bindings.length||dependencies.length!==step.after.length||step.after.some(key=>!dependencies.includes(key))||
-       !['calculate','read'].includes(step.intent.action)||
-       step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
-       checkedBindings.some(binding=>{
-        const source=sections.find(section=>section.key===binding.step);
-        return !source||!(step.intent.action==='read'?supportsReadCompositionBinding(source,binding,env.date):step.intent.action==='calculate'&&step.intent.parameters.calculator==='loan'?
-         supportsLoanCompositionBinding(source,binding,env.date):supportsCompositionBinding(source,binding,env.date));
-       }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
-     if(step.intent.action==='read'){
-      const roles=dependentAmountFilterRoles(question);
-      const p=prepareTask(state,{...env,question},step.intent);
-      if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null||p.task.node.query.filter.amountBasis==='signed_operation'||
-       roles.length!==step.bindings.length||step.bindings.some(binding=>!roles.includes(binding.field)))
-       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
-      // Independently compiled literal/global bounds remain in the base filter.
-      sections.push({key:step.key,kind:'read',query:p.task.node.query,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
-      continue;
-     }
-     if(step.intent.action!=='calculate')fail('TASK_COMPOSITION_BINDING_UNSUPPORTED');
-     const boundFields=step.bindings.map(binding=>binding.field);
-     if(step.intent.parameters.edits.some(edit=>boundFields.includes(edit.field)))
-      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_CONFLICT'};
-     const p=prepareTask(state,{...env,question},step.intent);
-     if(step.intent.parameters.calculator==='loan'){
-      const d=p.status==='waiting'?p.state.pending?.draft:null;
-      if(p.status!=='waiting'||p.code!=='TASK_INPUT_REQUIRED'||d?.kind!=='loan'||!d.input.payment||
-         d.unresolvedFields?.length||p.state.pending?.parent!==null||boundFields.some(field=>!p.missing.includes(field)))
-       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
-      sections.push({key:step.key,kind:'bound_loan',calculator:'loan',input:{...d.input,payment:d.input.payment},bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
-      continue;
-     }
-     // Bind a declared scalar input even when it is optional. For example,
-     // a deposit without a literal addition is otherwise already executable.
-     // No existing value or explicit zero may be replaced by a dependency.
-     const calculator=step.intent.parameters.calculator;
-     const capability=calculatorCapabilities.find(entry=>entry.kind===calculator);
-     const fields=capability?.schema.properties??{};
-     let draft:CalculationDraft|undefined,registrySource:RegistrySource|undefined;
-     if(p.status==='waiting'&&p.code==='TASK_INPUT_REQUIRED'&&p.state.pending?.draft.kind==='calculation'&&
-       p.state.pending.parent===null&&!p.state.pending.draft.unresolvedFields?.length)draft=p.state.pending.draft;
-     else if(p.status==='ready'&&p.task.kind==='calculation'&&p.task.parent===null){
-      const {kind,...input}=p.task.input;draft={kind:'calculation',calculator:kind,input};registrySource=p.task.obligationSource;
-     }
-     if(!draft||draft.calculator!==step.intent.parameters.calculator||
-       boundFields.some(field=>!Object.hasOwn(fields,field)||Object.hasOwn(draft!.input,field)))
-      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
-     sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(checkedBindings),asOf:env.date,presentation:step.intent.presentation,...(registrySource?{obligationSource:registrySource}:{})});
-     continue;
-    }
-    const p=prepareTask(state,{...env,question},step.intent);
-    if(p.status==='waiting'){
-     const draft=p.state.pending?.draft;
-     if(!dependent&&p.code==='TASK_INPUT_REQUIRED'&&draft?.kind==='read'&&draft.metric===null&&
-       p.state.pending?.parent===null&&step.intent.action==='read'&&p.missing.length===1&&p.missing[0]==='metric'){
-      sections.push({key:step.key,kind:'pending_read',draft,presentation:step.intent.presentation});
-      continue;
-     }
-     if(p.code==='TASK_INPUT_REQUIRED'&&draft?.kind==='loan'&&(!dependent||!!draft.input.payment)&&!draft.unresolvedFields?.length&&
-       p.state.pending?.parent===null&&step.intent.action==='calculate'&&step.intent.presentation.format==='auto'&&step.intent.presentation.detail==='normal'){
-      sections.push({key:step.key,kind:'pending_loan',calculator:'loan',input:draft.input,presentation:step.intent.presentation});
-      continue;
-     }
-     if(p.code!=='TASK_INPUT_REQUIRED'||draft?.kind!=='calculation'||draft.unresolvedFields?.length||
-       p.state.pending?.parent!==null||step.intent.action!=='calculate'||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')
-      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
-     sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:[],asOf:env.date,presentation:step.intent.presentation});
-     continue;
-    }
-    if(p.status!=='ready'||p.task.parent!==null)
-     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-    const task=p.task,header={key:step.key,presentation:task.presentation};
-    if(step.intent.action==='read'&&task.kind==='read')sections.push({...header,kind:'read',query:task.node.query});
-    else if(step.intent.action==='calculate'&&(task.kind==='calculation'||task.kind==='loan')){
-     if(task.presentation.format!=='auto'||task.presentation.detail!=='normal')
-      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'};
-     sections.push(task.kind==='calculation'?{...header,kind:'calculation',input:task.input,...(task.obligationSource?{obligationSource:task.obligationSource}:{})}:{...header,kind:'loan',inputs:task.inputs});
-    }else return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-   }
+   const rejected=appendCompositionSteps(state,env,sections,steps,clauses,{quoted,dependent,financialDependency,education,blocked,capitalProof});
+   if(rejected)return rejected;
    // For dependent reports each graph key has exactly one visible section.
    // Multi-variant loans require an explicit variant reference, not a guess.
    if(financialDependency&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1||section.kind==='pending_loan'&&!section.input.payment))
@@ -1550,7 +1676,7 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   return {kind:'read_report',...clone(partition)};
  }
  if(task.kind==='composed_report'){
-  const monthlySources=new Set(task.sections.flatMap(section=>section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?(section.bindings??[]).filter(binding=>binding.fact==='monthly_average').map(binding=>binding.step):[]));
+  const monthlySources=new Set(task.sections.flatMap(section=>section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='goal'||section.kind==='read'?(section.bindings??[]).filter(binding=>binding.fact==='monthly_average').map(binding=>binding.step):[]));
   const graphRead=(section:Extract<CompositionSection,{kind:'read'}>,query=section.query):ReportRead=>({query,presentation:section.presentation,...(monthlySources.has(section.key)?{monthlyEvidence:true as const}:{})});
   const queries=task.sections.flatMap(section=>section.kind==='read'?[graphRead(section)]:[]);
   const specialized=task.sections.some(section=>section.kind==='refund_cohort'||section.kind==='specialized_read');
@@ -1590,7 +1716,9 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
    if(section.kind==='unavailable'){
     sections.push({key:section.key,kind:'error',code:section.code});continue;
    }
-   if(section.kind==='blocked')fail('TASK_RESULT_KIND_MISMATCH');
+   if(section.kind==='blocked'){
+    sections.push({key:section.key,kind:'error',code:'TASK_COMPOSITION_RECOVERY_INPUT_REQUIRED'});continue;
+   }
    if(section.kind==='savings_review'&&savingsReviewSourceSteps(section).length){
     const source=resolveFreshSavingsReviewSource(savingsReviewSourceSteps(section),section.request,task.sections.slice(0,index),sections);
     if(!source){sections.push({key:section.key,kind:'error',code:'TASK_SAVINGS_PLAN_SELECTION_REQUIRED'});continue;}
@@ -1617,6 +1745,10 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
     if(!validSpecializedResult(section.request.mode,result))fail('TASK_RESULT_KIND_MISMATCH');
     sections.push({key:section.key,kind:section.kind,result:clone(result)});continue;
    }
+   if(section.kind==='contract_terms'){
+    if(!validContractTerms(section.terms))fail('TASK_RESULT_KIND_MISMATCH');
+    sections.push({key:section.key,kind:section.kind,terms:clone(section.terms)});continue;
+   }
    if(section.kind==='read'){
     let bound:ReturnType<typeof resolveBoundRead>|undefined;
     if(section.bindings?.length){try{bound=resolveBoundRead(section,task.sections.slice(0,index),sections);}catch(error){const code=compositionDomainError(error);if(!code)throw error;sections.push({key:section.key,kind:'error',code});continue;}}
@@ -1632,6 +1764,10 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
     sections.push({key:section.key,kind:'read',result:clone(result),...(savingsPlan?{savingsPlan:clone(savingsPlan)}:{}),...(bound?{query:bound.query,facts:bound.facts}:{})});continue;
    }
    try{
+    if(section.kind==='goal'){
+     const resolved=resolveGoalCompositionInput(section,task.sections.slice(0,index),sections);
+     sections.push({key:section.key,kind:section.kind,...resolved,result:calculateFinancial(resolved.execution.input) as GeneralCalculatorResult});continue;
+    }
     if(section.kind==='calculation'){
      sections.push({key:section.key,kind:'calculation',result:calculateFinancial(section.input) as GeneralCalculatorResult});continue;
     }
@@ -1867,7 +2003,7 @@ export function taskProjection(state:State,question?:string){
  const composition=pending?.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
  const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...calculationMissing(pending.draft.calculator,pending.draft.input),...pending.draft.unresolvedFields??[]])]:['metric'];
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
-  pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
+  pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='goal'?{goal:goalProjection(composition.section.draft)}:composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
  return {active:state.active,pending:pendingProjection,...(cohort?{cohort:{period:clone(cohort.period),next:clone(cohort.next)}}:{}),...(state.purchaseContext&&state.purchaseContext.generation===state.scope.generation?{purchaseAnalytics:purchaseContextProjection(state.purchaseContext)}:{}),...(state.eventExpenseDraft?{eventExpenseDraft:{eventDate:state.eventExpenseDraft.eventDate??null,days:state.eventExpenseDraft.days??null}}:{}),...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through},...(task.node.query.options?.groupFilter&&(task.handle===state.active||question?.includes(task.handle))?{groupFilter:clone(task.node.query.options.groupFilter)}:{}),...(task.node.query.filter.rowSelection?{logicalSelection:true as const}:{})}:
   task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.graph?.alternatives?{alternatives:true,...(task.graph.scenarioCriterion?{scenarioCriterion:task.graph.scenarioCriterion}:{}),variants:scenarioVariantProjection(task,state.active,question)}:{}),...(revision&&task.graph?{graph:savedGraphProjection(task.graph,selectedGraph?.handle===task.handle?targets:[])}:{}),...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
   task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.monthly?{monthlyReport:{from:task.monthly.request.from,through:task.monthly.request.through,observedThrough:task.monthly.request.observedThrough}}:{}),...(task.savingsReview?{savingsReview:{planHandle:task.savingsReview.planHandle,kind:task.savingsReview.evidence.kind}}:{}),...(task.partial?{partial:true as const}:{})}:

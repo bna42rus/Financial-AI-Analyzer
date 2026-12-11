@@ -7,7 +7,7 @@ import {freshScenarioSignal,freshScenarioRequest,unlabelledScenarioFrame,localFr
 import {scenarioPlan} from '../../../packages/analyzer/src/next/scenario-alternatives.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch} from '../../../packages/analyzer/src/next/compatible-calculation.ts';
 import {scalarContextIntent,scalarContextResolution} from '../../../packages/analyzer/src/next/scalar-context.ts';
-import {localReportRevision,reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
+import {localReportRevision,reportReplacementSignal,reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {needsSourceComposition} from '../../../packages/analyzer/src/next/education-composition.ts';
 /** Ordinary turn assembly, shared by HTTP and synthetic acceptance. No DB
  * driver or acceptance oracle; callers provide guarded transaction callbacks. */
@@ -211,7 +211,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const dependent=!explicitCalculatorLocal&&runtimeDependencySignal(localText);
   const extended=explicitCalculatorLocal?null:longReportClauses(localText);
   const registryTask=!explicitCalculatorLocal&&registryReferenceSignal(localText);
-  const explicitGraph=!explicitCalculatorLocal&&runtimeExplicitGraphSignal(localText);
+  const replacing=reportReplacementSignal(localText)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question));
+  const explicitGraph=!explicitCalculatorLocal&&!replacing&&runtimeExplicitGraphSignal(localText);
   const revisionTask=!refreshLocal&&!explicitCalculatorLocal&&!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
   const classification=!hasRoute&&!explicitCalculatorLocal&&!dependent&&!registryTask&&!revisionTask&&!initialState?.running&&additional?.classification?classificationDialogRequest(localText,env.date):null;
    if(classification){

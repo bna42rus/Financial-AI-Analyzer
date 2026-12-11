@@ -408,6 +408,81 @@ test('R11 semantically reviewed specialized reads share one graph and preserve t
  assert.equal((await within(db=>financeView(db,'first'))).revision,revision);
  assert.equal(calls,2);
 });
+test('R11 replacement of an unavailable report section restores the proven numbered dependency',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body();
+ const expenses=(period:string)=>intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:period}],options:{}}).intent;
+ const source='Замени раздел 1 на расходы за октябрь 2026';
+ for(const numbered of [true,false]){
+  const quotes=['Получи из банка решение по моей заявке',numbered?'Процент от суммы: сумма из раздела 1 (итог), процент 10%':'Посчитай 10% от полученной суммы',
+   'Сколько потратил за ноябрь 2026'];
+  const chat=numbered?b:await body();
+  outputs=[intent('report',{steps:[
+   {key:'source',sourceQuote:quotes[0],after:[],bindings:[],intent:intent('unavailable',{reason:'capability_unavailable'}).intent},
+   {key:'percent',sourceQuote:quotes[1],after:['source'],bindings:numbered?[]:[{field:'baseRubles',step:'source',fact:'total'}],intent:intent('calculate',{calculator:'percentage',edits:[setLoan('percent','10','10%')]}).intent},
+   {key:'november',sourceQuote:quotes[2],after:[],bindings:[],intent:expenses('ноябрь 2026')},
+  ]})];
+  reviewEvidence=quotes;
+  const first=await run({...chat,text:quotes.join('. ')+'.'});
+  assert.equal(first.statusCode,200,first.body);
+  assert.equal(first.json().answer.report.sections[1].error.code,'TASK_COMPOSITION_DEPENDENCY_FAILED');
+  outputs=[intent('report',{revision:'replace',steps:[{key:'source',sourceQuote:source,after:[],bindings:[],intent:expenses('октябрь 2026')}]},{mode:'continue',conditions:'pin'})];
+  reviewEvidence=[source];
+  const after=await run({...chat,id:randomUUID(),text:source});
+  assert.equal(after.statusCode,200,after.body);
+  assert.equal(after.json().result.status,'completed',after.body);
+  const sections=after.json().answer.report.sections;
+  assert.equal(sections[0].answer.analysis.value,'610000');
+  assert.equal(sections[1].calculation.metrics[1].value,'61000');
+  assert.equal(sections[2].answer.analysis.value,'740000');
+  assert.deepEqual(outgoing.at(-1).effect.revision,{mode:'replace',edited:[1],affected:[1,2],refreshed:false});
+ }
+ assert.equal(calls,8);
+});
+test('R11 checked contract terms feed the registered loan calculation and an independently named saving goal',async()=>{
+ const b=await body();
+ const quotes=['Проверь условия договора: аннуитетный кредит 3000 рублей под 0% годовых на 3 месяца',
+  'Построй график кредита, используя условия из раздела 1 (условия договора)',
+  'Используя сумму из раздела 2 (всего выплат), хочу накопить эту сумму, доход на руки 10000 рублей в месяц, на жизнь оставляю 9000 рублей в месяц'];
+ const terms=intent('contract',{calculator:'loan',edits:[setLoan('principalRubles','3000','3000 рублей'),
+  setLoan('annualRatePercent','0','0% годовых'),setLoan('months',3,'3 месяца'),setLoan('payment','annuity','аннуитетный')]});
+ outputs=[intent('report',{steps:[
+  {key:'terms',sourceQuote:quotes[0],after:[],bindings:[],intent:terms.intent},
+  {key:'loan',sourceQuote:quotes[1],after:['terms'],bindings:[{field:'contract',step:'terms',fact:'verified_contract_terms'}],intent:loan([]).intent},
+  {key:'goal',sourceQuote:quotes[2],after:['loan'],bindings:[{field:'targetRubles',step:'loan',fact:'total_paid'}],intent:intent('goal',{purpose:null,edits:[]}).intent},
+ ]})];
+ reviewEvidence=quotes;
+ const started=await run({...b,text:quotes.join('. ')+'.'});
+ assert.equal(started.statusCode,200,started.body);
+ assert.equal(started.json().result.status,'waiting',started.body);
+ const pending=(await saved(b)).pending;
+ assert.equal(pending?.draft.kind,'composed_report');
+ const correction='Уже накоплено 1000 рублей.';
+ outputs=[intent('goal',{purpose:null,edits:[{field:'initialRubles',value:'1000',quote:'накоплено 1000 рублей'}]},{mode:'answer',clarification:pending!.handle,option:null})];
+ reviewEvidence=[correction];
+ const response=await run({...b,id:randomUUID(),text:correction});
+ assert.equal(response.statusCode,200,response.body);
+ assert.equal(response.json().result.status,'completed',response.body);
+ const report=response.json().answer.report;
+ assert.equal(report.sections[1].calculation.totalPaidMinor,'300000');
+ assert.equal(report.sections[2].calculation.kind,'goal_term');
+ assert.equal(report.sections[2].calculation.input.targetRubles,'3000.00');
+ assert.equal(report.sections[2].calculation.input.initialRubles,'1000.00');
+ assert.ok(report.facts.some((fact:any)=>fact.ref==='s3.goal_monthly_capacity'&&fact.value==='100000'&&fact.flowRole==='monthly_rate'));
+ const state=await saved(b);
+ assert.equal(state.history.at(-1)?.kind,'composed_report');
+ assert.equal(calls,4);
+ const amend='В разделе 3: измени бюджет, на жизнь оставляю 8000 рублей в месяц';
+ outputs=[intent('report',{revision:'edit',steps:[{key:'goal',sourceQuote:amend,after:[],bindings:[],intent:intent('goal',{purpose:null,edits:[
+  {field:'monthlyLivingRubles',value:'8000',quote:'на жизнь оставляю 8000 рублей'},
+ ]}).intent}]},{mode:'continue',conditions:'pin'})];
+ reviewEvidence=[amend];
+ const changed=await run({...b,id:randomUUID(),text:amend});
+ assert.equal(changed.statusCode,200,changed.body);
+ assert.equal(changed.json().result.status,'completed',changed.body);
+ assert.ok(changed.json().answer.report.facts.some((fact:any)=>fact.ref==='s3.goal_monthly_capacity'&&fact.value==='200000'));
+ assert.equal(changed.json().answer.report.sections[1].calculation.totalPaidMinor,'300000');
+});
 test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
  const october=['2026-10-01','2026-10-31'] as const, november=['2026-11-01','2026-11-30'] as const;

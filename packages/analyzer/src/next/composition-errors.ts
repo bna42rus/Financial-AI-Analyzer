@@ -7,6 +7,7 @@ import {validateSavingsReviewResult,validateSavingsPlanSnapshot,savingsReviewSou
 import {resolveEducationSection} from './education-composition.ts';
 import {validRefundCohortResult} from './aggregate-read.ts';
 import {validSpecializedResult} from './specialized-read.ts';
+import {validContractTerms} from './composition-contract-terms.ts';
 
 /** Explicit, audited input/domain failures only. Database, transport,
  * access, stale revisions, invariant failures and unknown errors stay atomic. */
@@ -35,15 +36,16 @@ const calculatorErrors={
 type CalculatorErrorCode=keyof typeof calculatorErrors;
 const savingsReviewError='TASK_SAVINGS_REVIEW_INPUT_REQUIRED' as const;
 const savingsSelectionError='TASK_SAVINGS_PLAN_SELECTION_REQUIRED' as const;
-const bindingErrors=['TASK_COMPOSITION_FACT_UNAVAILABLE','TASK_COMPOSITION_VALUE_INVALID'] as const;
+const bindingErrors=['TASK_COMPOSITION_FACT_UNAVAILABLE','TASK_COMPOSITION_VALUE_INVALID','TASK_COMPOSITION_GOAL_UNAVAILABLE'] as const;
 type BindingErrorCode=typeof bindingErrors[number];
 const readComparisonError='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE' as const;
 const dependencyError='TASK_COMPOSITION_DEPENDENCY_FAILED' as const;
+const recoveryError='TASK_COMPOSITION_RECOVERY_INPUT_REQUIRED' as const;
 export const unavailableSectionCodes={outside_finance:'TASK_COMPOSITION_OUTSIDE_FINANCE',capability_unavailable:'TASK_COMPOSITION_CAPABILITY_UNAVAILABLE'} as const;
 export type UnavailableSectionCode=typeof unavailableSectionCodes[keyof typeof unavailableSectionCodes];
-export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof savingsReviewError|typeof savingsSelectionError|UnavailableSectionCode;
+export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof recoveryError|typeof savingsReviewError|typeof savingsSelectionError|UnavailableSectionCode;
 export const compositionErrorCodes:readonly CompositionErrorCode[]=[
- ...bindingErrors,dependencyError,readComparisonError,savingsReviewError,savingsSelectionError,...Object.values(unavailableSectionCodes),...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
+ ...bindingErrors,dependencyError,recoveryError,readComparisonError,savingsReviewError,savingsSelectionError,...Object.values(unavailableSectionCodes),...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
 ];
 function isCalculatorError(code:string):code is CalculatorErrorCode{return Object.hasOwn(calculatorErrors,code);}
 function isBindingError(code:string):code is BindingErrorCode{return (bindingErrors as readonly string[]).includes(code);}
@@ -86,7 +88,7 @@ export function compositionDependencyFailed(section:CompositionSection,previous:
   const step=section.subject.step;return previous.some(result=>result.key===step&&result.kind==='error');
  }
  if(section.kind==='savings_review')return previous.some(result=>savingsReviewSourceSteps(section).includes(result.key)&&result.kind==='error');
- const bindings=section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?section.bindings:undefined;
+ const bindings=section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'||section.kind==='goal'?section.bindings:undefined;
  return !!bindings?.some(binding=>previous.some(result=>result.key===binding.step&&result.kind==='error'));
 }
 /** Shared result contract for execution, checkpoint and presentation. A
@@ -98,10 +100,11 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   if(section.key!==result.key)return false;
   const blocked=compositionDependencyFailed(section,results.slice(0,index));
   if(blocked)return result.kind==='error'&&result.code===dependencyError;
-  if(section.kind==='blocked')return false;
+  if(section.kind==='blocked')return result.kind==='error'&&result.code===recoveryError;
   if(section.kind==='unavailable')return result.kind==='error'&&result.code===section.code;
   if(section.kind==='refund_cohort')return result.kind==='refund_cohort'&&validRefundCohortResult(result.result);
   if(section.kind==='specialized_read')return result.kind==='specialized_read'&&validSpecializedResult(section.request.mode,result.result);
+  if(section.kind==='contract_terms')return result.kind==='contract_terms'&&validContractTerms(result.terms)&&JSON.stringify(section.terms)===JSON.stringify(result.terms);
   if(section.kind==='explanation'){
    if(result.kind!=='explanation')return false;
    try{return result.text===resolveEducationSection(section,sections.slice(0,index),results.slice(0,index));}catch{return false;}
@@ -119,10 +122,12 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   if(section.kind==='read')return result.code===readComparisonError?section.query.comparison!=='none':
    !!section.bindings?.length&&isBindingError(result.code);
   return isCalculatorError(result.code)||
-   (section.kind==='bound_calculation'||section.kind==='bound_loan')&&isBindingError(result.code);
+   (section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='goal')&&isBindingError(result.code);
  });
 }
 export function compositionErrorText(code:CompositionErrorCode):string{
+ if(code===recoveryError)return 'Источник восстановлен. Уточните, какой его показатель и для какого расчёта нужен этому разделу.';
+ if(code==='TASK_COMPOSITION_GOAL_UNAVAILABLE')return 'При проверенных исходных значениях срок или бюджет цели требуют уточнения.';
  if(code===unavailableSectionCodes.outside_finance)return 'Запрошенное действие находится вне финансовых возможностей анализатора.';
  if(code===unavailableSectionCodes.capability_unavailable)return 'Для этого шага нет доступного финансового инструмента.';
  if(code===savingsSelectionError)return 'Не удалось однозначно выбрать новый план экономии. Укажите номер плана (в порядке их расчёта) и, если нужно, категорию. Ни один другой план не подставлен.';

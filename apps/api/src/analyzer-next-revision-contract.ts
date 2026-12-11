@@ -2,9 +2,47 @@ import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/nex
 import {maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
-import {reportRevisionSignal,revisionReportHandle,variantRevisionTarget,variantRevisionParts} from '../../../packages/analyzer/src/next/composition-revision.ts';
-import {cohortEditIntentSchema,reportRevisionSchema,reportRevisionChildSchemas} from '../../../packages/analyzer/src/next/intent.ts';
+import {reportReplacementSignal,reportRevisionSignal,revisionOrdinals,revisionReportHandle,variantRevisionTarget,variantRevisionParts} from '../../../packages/analyzer/src/next/composition-revision.ts';
+import {aggregateReadIntentSchema,cohortEditIntentSchema,contractTermsIntentSchema,goalIntentSchema,groupFilterReadSchema,reportRevisionSchema,reportRevisionChildSchemas,specializedReadIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {boundedExtendedUnderstandingContract} from './analyzer-next-capability-contract.ts';
 const cohortGuide='\nДля refund_cohort меняй только указанные даты через explain/cohort_edit. purchaseQuote — новый период покупок, refundWindow — новое окно возвратов, null сохраняет прежний период соответствующей стороны. following_month разрешён для явно запрошенного месяца после периода покупок.';
+export function compositionReplacementContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!reportReplacementSignal(input.question))return call;
+ const handle=revisionReportHandle(input.question);
+ const selected=input.context.tasks.find(task=>task.handle===(handle??input.context.active));
+ const graph=selected?.kind==='composed_report'&&selected.graph?selected.graph:!handle?input.context.failedComposition:undefined;
+ const targets=revisionOrdinals(input.question).map(index=>graph?.[index]);
+ if(!graph||!targets.length||targets.some(s=>s?.kind!=='unavailable'&&s?.kind!=='blocked'))return call;
+ const schema=structuredClone(call.schema) as any;
+ const financial=schema.anyOf?.[0]?.properties;
+ if(!financial?.intent)return call;
+ const frame=reportRevisionSchema({type:'null'},'replace',maxCompositionSections) as any;
+ const steps=frame.properties.parameters.properties.steps;
+ const children=[groupFilterReadSchema,runtimeCalculationIntentSchema,aggregateReadIntentSchema,specializedReadIntentSchema,goalIntentSchema,contractTermsIntentSchema].map(child=>{
+  const next=structuredClone(child) as any;
+  next.properties.binding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};
+  return next;
+ });
+ const variants=targets.map(target=>{
+  const s=target!,step=structuredClone(steps.items);
+  step.properties.key={...step.properties.key,enum:[s.key]};
+  step.properties.intent={anyOf:children};
+  step.properties.after.items={...step.properties.after.items,enum:s.dependsOn};
+  step.properties.after.minItems=step.properties.after.maxItems=s.dependsOn.length;
+  step.properties.bindings.maxItems=s.dependsOn.length?20:0;
+  step.properties.bindings.items.properties.step={...step.properties.bindings.items.properties.step,enum:s.dependsOn};
+  return step;
+ });
+ steps.items={anyOf:variants};
+ const bindings=frame.properties.binding.anyOf;
+ frame.properties.binding=handle?bindings[1]:bindings[0];
+ if(handle)frame.properties.binding.properties.handle.enum=[handle];
+ financial.intent={anyOf:[frame]};
+ const compacted=boundedExtendedUnderstandingContract({...call,schema,prompt:'CashNeuro. Верни JSON relevance и intent. Замени только прямо указанные недоступные разделы сохранённого отчёта. Используй report, revision=replace; sourceQuote — полная дословная просьба для каждого заменяемого раздела в порядке реплики. key и after — ключ и связи из context. bindings — только явно названные роли и факты допустимых предшественников. Не меняй независимые разделы, фильтры экрана или журнал. Заполненные числа и условия подтверждай цитатами текущей реплики. Для недостающего существенного условия используй уточнение. Допустимые замены описаны в JSON Schema. Не выполняй действия с данными.'},input);
+ const projected=(compacted.schema as any).anyOf[0].properties;
+ projected.intent=projected.intent.anyOf[0];
+ return compacted;
+}
 export function compositionRevisionContract(call:CompletionInput,input:ProviderInput,includeCohort=false):CompletionInput{
  if(input.context.pending||!reportRevisionSignal(input.question,true))return call;
  const handle=revisionReportHandle(input.question),selected=input.context.tasks.find(t=>t.handle===(handle??input.context.active));
@@ -20,6 +58,11 @@ export function compositionRevisionContract(call:CompletionInput,input:ProviderI
   let intent:any;
   if(includeCohort&&s.kind==='refund_cohort'){
    intent=structuredClone(cohortEditIntentSchema);
+  }else if(!includeCohort&&s.kind==='goal'){
+   intent=structuredClone(goalIntentSchema);
+   const parameters=intent.properties.parameters.properties;
+   parameters.purpose={type:'null'};
+   for(const edit of parameters.edits.items.anyOf)edit.properties.field.enum=edit.properties.field.enum.filter((field:string)=>!s.boundFields.includes(field));
   }else if(!includeCohort&&s.kind==='read'){
    intent=structuredClone(actions.find(a=>a.properties.action.enum[0]==='read'));
    if(s.boundFields.length){

@@ -11,6 +11,16 @@
     "scope": "Синтетические операции, локальный PostgreSQL и запрограммированные ответы модели. Без независимой языковой и Staging-приёмки.",
     "cases": [
       {
+        "tasks": [],
+        "test": "R11 replacement of an unavailable report section restores the proven numbered dependency",
+        "verified": "Адресная замена восстанавливает числовую связь по номеру раздела и по проверенной естественной формулировке. Независимый раздел сохраняет период и точный результат."
+      },
+      {
+        "tasks": [],
+        "test": "R11 checked contract terms feed the registered loan calculation and an independently named saving goal",
+        "verified": "Реестр получает подтверждённые условия кредита, граф передаёт точную сумму выплат в финансовую цель, сохраняет уточнение о накоплениях и применяет адресную правку бюджета."
+      },
+      {
         "tasks": ["A07-04"],
         "test": "R11 semantically reviewed specialized reads share one graph and preserve transfer, catalog and scenario roles",
         "verified": "Граф читает исходящие переводы, проверяет дерево категорий, рассчитывает условную экономию и передаёт денежный факт в калькулятор. Собственные переводы исключены, версия финансовых данных сохранена."

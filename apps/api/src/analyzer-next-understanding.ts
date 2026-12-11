@@ -8,7 +8,7 @@ import {depositContractUnderstanding} from './analyzer-next-deposit-contract.ts'
 import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract,scopedSourceGraphContract,compactScopedSourceGraphContract,registeredProposalContract,boundedMixedUnderstandingContract,boundedExtendedUnderstandingContract,boundedIndependentActionContract,completeIndependentActionContract,understandingEnvelopeBytes} from './analyzer-next-capability-contract.ts';
 import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
-import {compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
+import {compositionReplacementContract,compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
@@ -25,7 +25,7 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
 import {projectExplicitNewTask,specializedUnderstanding,understandingFamily,independentFreshModelInput,availableTopLevelBindings} from './analyzer-next-contract.ts';
-import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses,explicitNewTaskBody,longReportClauses,maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses,explicitNewTaskBody,longReportClauses,maxCompositionSections,runtimeDependencySignal,runtimeExplicitGraphSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionBindingFields,compositionFactKeys,compositionReadBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract,educationalCompositionContract} from './analyzer-next-composition-contract.ts';
@@ -34,13 +34,14 @@ import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 import {reportRevisionSignal} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {purchaseSubjectSchema,purchaseModelSignal,ledgerAnalysisGuide} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {extendTypedAnalysisContract} from './analyzer-next-analysis-contract.ts';
+import {compositionPlanContract} from './analyzer-next-plan-contract.ts';
 
 // Keep the pre-extension contracts available by their original receipt
 // fingerprints. Both providers use the same schema for ordinary and graph reads.
-export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,version:'filters'|'group_facts'|'cohorts'|'blocked_edges'='blocked_edges'):CompletionInput{
+export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,version:'filters'|'group_facts'|'cohorts'|'blocked_edges'|'restorable_edges'='restorable_edges'):CompletionInput{
  if(input.context.pending)return call;
  const schema=structuredClone(call.schema);
- const legacy=version==='filters',blockedEdges=version==='blocked_edges',cohorts=version==='cohorts'||blockedEdges;
+ const legacy=version==='filters',blockedEdges=version==='blocked_edges'||version==='restorable_edges',cohorts=version==='cohorts'||blockedEdges;
  const continuing=input.context.tasks.some(task=>task.kind==='read'&&task.groupFilter);
  const revision=!legacy&&reportRevisionSignal(input.question,true)&&!!(input.context.failedComposition||input.context.tasks.some(task=>task.kind==='composed_report'&&task.graph));
  let grouped=false,partial=false,groupedBindings=false,aggregate=false,cohort=false;
@@ -101,7 +102,9 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,ver
   '\nread.groupFilter — агрегаты metric или whole_purchase, valueQuote — порог с единицей. rowSelection — условия на части операций, negated означает НЕ. Общие область и даты в conditions. set.anyOf — ИЛИ между списками, И внутри списка. quote — полное условие или явное снятие для clear.'):'';
  const continuationGuide=grouped&&continuing?'\nДля изменения одного сохранённого порога используй continue/reference и replace_threshold: alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote дословно из текущей реплики. Остальные условия сохраняются.':'';
  const revisionGuide=grouped&&revision?'\nВ revision/edit меняй порог выбранного раздела через groupFilter.replace_threshold. alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote из текущей реплики.':'';
- const partialGuide=partial?(blockedEdges?'\nunavailable — шаг вне финансов или без инструмента. Его зависимые шаги укажи с after, без bindings. Сохрани sourceQuote каждого шага и все доступные действия. При нехватке данных уточни.':
+ const restorable=version==='restorable_edges'&&runtimeDependencySignal(input.question)&&!runtimeExplicitGraphSignal(input.question);
+ const partialGuide=partial?(restorable?'\nunavailable — шаг вне финансов или без инструмента. Для зависимых — after и bindings при ясных ролях. Сохрани sourceQuote всех шагов и доступные действия. При нехватке данных уточни.':
+  blockedEdges?'\nunavailable — шаг вне финансов или без инструмента. Его зависимые шаги укажи с after, без bindings. Сохрани sourceQuote каждого шага и все доступные действия. При нехватке данных уточни.':
   !cohorts?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':
   '\nunavailable — независимый шаг без инструмента либо вне финансов, только при наличии доступных шагов. sourceQuote охватывает каждый шаг. Нехватка данных и неоднозначность требуют уточнения.'):'';
  const factGuide=groupedBindings?(cohorts?'\nselected_group_total — итог отобранных групп. cohort_refund_share — доля подтверждённых возвратов в процентах.':'\nДля суммы по всем отобранным группам свяжи read с groupFilter через selected_group_total. Это не общий итог исходной выборки.'):'';
@@ -219,13 +222,17 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
     const semantic=semanticExpressionUnderstanding(operators,input);
     if(matches(semantic))return semantic;
     if(stored?.phase==='understand'){
-     for(const version of ['cohorts','group_facts','filters'] as const){
+     for(const version of ['blocked_edges','cohorts','group_facts','filters'] as const){
       const previousGraph=extendSemanticGraph(semantic,input,version);
       if(matches(previousGraph))return previousGraph;
      }
     }
     const analytical=extendSemanticGraph(semantic,input);
-    return matches(analytical)?analytical:extendTypedAnalysisContract(analytical,input);
+    if(matches(analytical))return analytical;
+    const typedAnalysis=extendTypedAnalysisContract(analytical,input);
+    if(matches(typedAnalysis))return typedAnalysis;
+    const replacement=compositionReplacementContract(typedAnalysis,input);
+    return matches(replacement)?replacement:compositionPlanContract(previous,replacement,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

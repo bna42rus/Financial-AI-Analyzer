@@ -362,11 +362,21 @@ export function boundedMixedUnderstandingContract(call:CompletionInput,input:Pro
  * Preserve every action, binding, field type and calculator kind. Grouping
  * equivalent edit branches does not change the closed runtime contract.
  * Historical receipts continue to match their original logical envelope. */
+function calculationActionLists(actions:Schema[]){
+ return [actions,...actions.flatMap(entry=>{
+  if(action(entry)!=='report')return [];
+  const steps=entry.properties?.parameters?.properties?.steps?.items;
+  return (steps?.anyOf??[steps]).flatMap(step=>{
+   const children=step?.properties?.intent?.anyOf;
+   return children?[children]:[];
+  });
+ })];
+}
 export function boundedExtendedUnderstandingContract(call:CompletionInput,input:ProviderInput,limit=deepSeekStrongPilotProfile.maxRequestBytes-(call.protocol==='cashneuro-strong-direct/1'?0:512)):CompletionInput{
  if(understandingEnvelopeBytes(call)<=limit)return call;
  const schema=structuredClone(call.schema) as Schema,actions=financialIntent(schema)?.anyOf;
  if(!actions)return call;
- const lists=[actions,...actions.flatMap(a=>action(a)==='report'&&a.properties?.parameters?.properties?.steps?.items?.properties?.intent?.anyOf?[a.properties.parameters.properties.steps.items.properties.intent.anyOf]:[])];
+ const lists=calculationActionLists(actions);
  for(const list of lists)for(const a of list)if(action(a)==='calculate'){
   const params=a.properties?.parameters;
   if(params?.anyOf)params.anyOf=params.anyOf.map(b=>b.properties?.calculator?.enum&&b.properties?.edits?.items?.anyOf?.every(e=>e.properties?.field?.enum?.length)?groupEdits(b):b);
@@ -377,7 +387,7 @@ export function boundedExtendedUnderstandingContract(call:CompletionInput,input:
  // handle and missing-field list. The runtime still checks those fields.
  if(input.context.pending)return understandingEnvelopeBytes(perKind)<understandingEnvelopeBytes(call)?perKind:call;
  const merged=structuredClone(perKind),mergedActions=financialIntent(merged.schema as Schema)?.anyOf??[];
- const mergedLists=[mergedActions,...mergedActions.flatMap(a=>action(a)==='report'&&a.properties?.parameters?.properties?.steps?.items?.properties?.intent?.anyOf?[a.properties.parameters.properties.steps.items.properties.intent.anyOf]:[])];
+ const mergedLists=calculationActionLists(mergedActions);
  const inventory=new Map<string,Set<string>>();
  for(const list of mergedLists)for(const a of list)if(action(a)==='calculate'){
   const params=a.properties?.parameters;if(!params?.anyOf)continue;

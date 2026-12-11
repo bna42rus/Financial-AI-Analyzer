@@ -8,6 +8,7 @@ import type {FinancialFactRole} from '../financial-metrics.ts';
 import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
 import {cohortRefundFactFields} from './aggregate-read.ts';
 import {isSpecializedMode,specializedFields} from './specialized-read.ts';
+import {contractFact,contractLabel} from './composition-contract-terms.ts';
 export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
 const money=(key:string,label:string,role:D['role']='money'):D=>({key,label,role,unit:'money'});
@@ -128,6 +129,8 @@ export const specialReportFactDescriptors:Record<'monthly_report'|'savings_revie
 };
 export const specialReportFactKeys=Object.values(specialReportFactDescriptors).flatMap(f=>Object.keys(f));
 const factAliases:Readonly<Record<string,readonly string[]>>={
+ [contractFact]:['условия договора','условия банковского договора'],
+ goal_monthly_capacity:['доступно для накоплений в месяц'],
  cohort_refund_share:['доля возвратов'],cohort_purchase_total:['валовая сумма покупок'],cohort_refund_total:['сумма связанных возвратов'],
  leading_transfer_total:['сумма переводов лидеру','сумма переводов получателю с наибольшим количеством'],
  transfers_before_rename:['сумма переводов до переименования'],transfers_after_rename:['сумма переводов после переименования'],
@@ -170,7 +173,8 @@ export function explicitFactKey(kind:string,phrase:string,metric?:string|null,gr
   total:{label:'Сумма по выбранным операциям'},
   ...(groupFiltered?{[selectedGroupTotalFact]:{label:selectedGroupTotalLabel}}:{}),
   ...(['income','expenses','gross_expenses'].includes(metric??'')?{monthly_average:{label:metric==='income'?'Среднемесячные доходы':'Среднемесячные расходы'}}:{})
- }:kind==='loan'?compositionLoanFacts:kind==='refund_cohort'?cohortRefundFactDescriptors:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:isSpecializedMode(kind)?specializedFields(kind):calculatorCompositionFacts(kind as GeneralCalculatorKind);
+ }:kind==='contract_terms'?{[contractFact]:{label:contractLabel}}:kind==='goal'?{...goalFacts,goal_monthly_capacity:{label:'Расчётная сумма для накоплений в месяц'}}:
+  kind==='loan'?compositionLoanFacts:kind==='refund_cohort'?cohortRefundFactDescriptors:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:isSpecializedMode(kind)?specializedFields(kind):calculatorCompositionFacts(kind as GeneralCalculatorKind);
  if(!facts)return null;
  const matches=Object.entries(facts).filter(([key,d])=>{
   // A named income average must not read an expense average and vice versa.
