@@ -1,9 +1,10 @@
+import {groupFilterEditSchema} from '../../../packages/analyzer/src/group-filter.ts';
 import {expressionUnderstanding,extendedExpressionOperatorGuide,semanticExpressionUnderstanding} from './analyzer-next-expression-contract.ts';
 import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-contract.ts';
 import {specialReportUnderstanding,freshSavingsGraphUnderstanding} from './analyzer-next-special-report-contract.ts';
 import {explicitDecisionUnderstanding} from './analyzer-next-explicit-decision-contract.ts';
 import {depositContractUnderstanding} from './analyzer-next-deposit-contract.ts';
-import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract,scopedSourceGraphContract,compactScopedSourceGraphContract,registeredProposalContract,boundedMixedUnderstandingContract,boundedExtendedUnderstandingContract,boundedIndependentActionContract,completeIndependentActionContract} from './analyzer-next-capability-contract.ts';
+import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract,scopedSourceGraphContract,compactScopedSourceGraphContract,registeredProposalContract,boundedMixedUnderstandingContract,boundedExtendedUnderstandingContract,boundedIndependentActionContract,completeIndependentActionContract,understandingEnvelopeBytes} from './analyzer-next-capability-contract.ts';
 import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
@@ -12,7 +13,7 @@ import {registryUnderstandingContract} from './analyzer-next-registry-contract.t
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
 import {cashflowCalendarContract,calendarFundingContract} from './analyzer-next-cashflow-contract.ts';
 import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract,historicalDepositTaxContract,investmentDiagnosticContract} from './analyzer-next-investment-contract.ts';
-import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas,purchaseIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas,purchaseIntentSchema,unavailableReportStepSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -29,6 +30,42 @@ import {compactCompositionContract,extendedCompositionFactContract,boundLoanComp
 
 import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 import {purchaseSubjectSchema,purchaseModelSignal,ledgerAnalysisGuide} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+
+// Keep the pre-extension contracts available by their original receipt
+// fingerprints. Both providers use the same schema for ordinary and graph reads.
+export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const schema=structuredClone(call.schema);
+ let grouped=false,partial=false;
+ type StepSchema={properties:{sourceQuote?:unknown;intent:{anyOf?:unknown[];properties?:unknown}}};
+ type Parameters=Record<string,unknown>&{steps?:{items?:StepSchema}};
+ const visit=(value:unknown)=>{
+  if(value===null||typeof value!=='object')return;
+  if(Array.isArray(value)){value.forEach(visit);return;}
+  const entry=value as {properties?:{action?:{enum?:unknown[]};parameters?:{properties?:Parameters}}};
+  const action=entry.properties?.action?.enum,fields=entry.properties?.parameters?.properties;
+  if(action?.length===1&&action[0]==='read'&&fields&&Object.hasOwn(fields,'conditions')){
+   fields.groupFilter=groupFilterEditSchema;
+   grouped=true;
+  }
+  if(action?.length===1&&action[0]==='report'&&fields&&!fields.revision&&!dependentCompositionSignal(input.question)){
+   const step=fields.steps?.items?.properties;
+   if(step?.intent&&(step.intent.anyOf||step.intent.properties)){
+    step.sourceQuote??={type:'string',minLength:1,maxLength:1000};
+    step.intent={anyOf:[...(step.intent.anyOf??[step.intent]),unavailableReportStepSchema]};
+    partial=true;
+   }
+  }
+  Object.values(value).forEach(visit);
+ };
+ visit(schema);
+ if(!grouped&&!partial)return call;
+ const groupGuide=grouped?'\nДля условий после группировки используй read.groupFilter: set, anyOf — список альтернатив, внутри каждой все условия обязательны. Для каждого условия: statistic, operator, population, дословная quote всего условия и valueQuote дословного порога с единицей. metric относится к выбранному показателю, whole_purchase — к целым покупкам. Обычные условия отдельных строк остаются в read.conditions. Для явного снятия отбора групп используй clear с цитатой. Итог относится к исходной выборке.':'';
+ const partialGuide=partial?'\nДля нескольких полностью независимых действий, хотя бы одно из которых доступно, report может включать шаг unavailable. Сохрани полный исходный текст каждого действия в sourceQuote. reason=outside_finance для действия вне финансовой области, capability_unavailable при отсутствии финансового инструмента. При недостатке обязательных данных или неоднозначности используй уточнение. При зависимостях между шагами нельзя применять unavailable.':'';
+ const expanded={...call,schema,prompt:call.prompt+groupGuide+partialGuide};
+ const compacted=boundedExtendedUnderstandingContract(expanded,input,Math.min(understandingEnvelopeBytes(call),64500));
+ return boundedIndependentActionContract(compacted,input);
+}
 
 /** Reconstruct every historical stage before applying the current scope
  * projection. Used by both model profiles with the same extension chain. */
@@ -131,7 +168,8 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
     if(matches(saving))return saving;
     const operators=extendedExpressionOperatorGuide(saving,input);
     if(matches(operators))return operators;
-    return semanticExpressionUnderstanding(operators,input);
+    const semantic=semanticExpressionUnderstanding(operators,input);
+    return matches(semantic)?semantic:extendSemanticGraph(semantic,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

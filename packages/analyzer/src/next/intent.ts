@@ -1,3 +1,5 @@
+import {groupFilterEditSchema} from '../group-filter.ts';
+import type {GroupFilterEdit} from '../group-filter.ts';
 import {maxCompositionSections} from './independent-composition.ts';
 /** Next semantic wire contract. Parsing proves structure only. Preparation, semantic review and authorization
  * remain separate gates; never execute this value as a Registry command.
@@ -70,7 +72,7 @@ const standaloneInvestmentCalculationSchema=calculatorEdits(standaloneInvestment
 type Envelope<A extends string,P> = {version:typeof intentVersion; action:A; binding:Binding; parameters:P; presentation:Presentation};
 export type SimpleIntent =
   | Envelope<'goal',GoalParameters>
-  | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions}>
+  | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions; groupFilter?:GroupFilterEdit}>
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'monthly_report',{requestQuote:string}>
   | Envelope<'savings_review',{requestQuote:string}>
@@ -82,10 +84,14 @@ export type SimpleIntent =
   | Envelope<'source',FinancialSourceRequest>
   | Envelope<'interface',{command:string}>
   | Envelope<'clarify',{question:string; missing:string[]}>
+  | Envelope<'unavailable',{reason:'outside_finance'|'capability_unavailable'}>
   | Envelope<'unrelated',{message:string}>;
 export type ReportStep = {key:string; sourceQuote?:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
 export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[];revision?:'edit'|'retry'}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
+const unavailableIntent=envelope('unavailable',closed({reason:en(['outside_finance','capability_unavailable'])}));
+export const unavailableReportStepSchema={...unavailableIntent,properties:{...unavailableIntent.properties,
+ binding:closed({mode:en(['new'])}),presentation:closed({format:en(['auto']),detail:en(['normal'])})}};
 const legacyCalculationIntentSchema=envelope('calculate',calculationSchema);
 export const runtimeCalculationIntentSchema=envelope('calculate',runtimeCalculationSchema);
 export const goalIntentSchema=envelope('goal',goalParametersSchema);
@@ -107,6 +113,10 @@ export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
 export const bankOfferIntentSchema=envelope('source',bankOfferSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(readCapability.metrics)), grouping:nullable(en(readCapability.groupings)), comparison:nullable(en(readCapability.comparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
+export const groupFilterReadSchema={...readSchema,properties:{...readSchema.properties,parameters:{
+ ...readSchema.properties.parameters as ReturnType<typeof closed>,
+ properties:{...(readSchema.properties.parameters as ReturnType<typeof closed>).properties,groupFilter:groupFilterEditSchema}
+}}};
 export const ledgerSubjectSchemas=[
   closed({kind:en(['scoped_selection']),questionQuote:text}),
   closed({kind:en(['category_children']),categoryQuote:text}),
@@ -130,7 +140,7 @@ const simpleSchemas = [
   envelope('clarify',closed({question:text, missing:list(text,20,1)})),
   envelope('unrelated',closed({message:text})),
 ];
-const runtimeSimpleSchemas=simpleSchemas.map(schema=>schema===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:schema===legacyLocalProposalIntentSchema?envelope('propose',localChangeSchema):schema);
+const runtimeSimpleSchemas=simpleSchemas.map(schema=>schema===readSchema?groupFilterReadSchema:schema===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:schema===legacyLocalProposalIntentSchema?envelope('propose',localChangeSchema):schema);
 const reportSchema = (stepIntent:unknown,quoted=false) => envelope('report',closed({steps:list(closed({
   key:alias, after:list(alias,12), intent:stepIntent, bindings:list(closed({field:fieldName,step:alias,fact:fieldName}),20),...(quoted?{sourceQuote:text}:{}) ,
 }),12,1)}));
@@ -175,7 +185,7 @@ export function parseIntent(raw:unknown):Intent {
        assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision,maxCompositionSections));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===readSchema?groupFilterReadSchema:s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,...(quoted?[unavailableReportStepSchema]:[])]});
     } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;

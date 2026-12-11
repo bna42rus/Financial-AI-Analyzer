@@ -50,7 +50,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  }
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields,...explicitCapitalFields].includes(field as never)||
     ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys,...depositContractFactKeys,...explicitDecisionFactKeys,...extendedDecisionFactKeys,...expressionFactKeys].includes(fact))return null;
- if(section.kind==='pending_read'||section.kind==='explanation')return null;
+ if(section.kind==='pending_read'||section.kind==='explanation'||section.kind==='unavailable')return null;
  if(section.kind==='read'){
   const q=section.query;
   if(q.grouping!=='none'||q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||

@@ -4,7 +4,7 @@ import {emptyState,taskProjection} from '../../../packages/analyzer/src/next/tas
 import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
-import {expandedUnderstandingCall,nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {expandedUnderstandingCall,nextUnderstandingCall,extendSemanticGraph} from '../src/analyzer-next-understanding.ts';
 import {specializedUnderstanding,understandingFamily,independentFreshModelInput} from '../src/analyzer-next-contract.ts';
 import {strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
 import {assistantWireBody} from '../src/assistant-transport.ts';
@@ -38,7 +38,7 @@ test('specialized contracts reduce the actual HTTP body and retain pre-change fi
 test('mixed, unclassified and open clarification requests retain the expanded contract',()=>{
  for(const question of ['Сравни кредит с вкладом с ежемесячными взносами.', 'Посчитай расходы и доходы за октябрь.', 'Найди план на осень; потом напиши вывод.', 'А со следующего месяца?']){
   const i=input(question),base=expandedUnderstandingCall(i);
-  assert.deepEqual(nextUnderstandingCall(i).schema,registeredProposalContract(registeredCalculatorContract(base,i),i).schema);
+  assert.deepEqual(nextUnderstandingCall(i).schema,extendSemanticGraph(registeredProposalContract(registeredCalculatorContract(base,i),i),i).schema);
   assert.deepEqual(nextUnderstandingCall(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(base)}),base);
  }
  const pending=input('Покажи расходы за ноябрь');
@@ -76,7 +76,8 @@ test('classification separates framing and conditions from additional actions',(
   ' и хочу понять, что значит капитализация.','. Сравни с другим вкладом под 8%.','. Пополнять можно не всегда.']){
   const question=deposit+extra, base=expandedUnderstandingCall(input(question));
   assert.equal(understandingFamily(question),'expanded',question);
-  assert.deepEqual(nextUnderstandingCall(input(question)).schema,registeredProposalContract(registeredCalculatorContract(base,input(question)),input(question)).schema);
+  const i=input(question);
+  assert.deepEqual(nextUnderstandingCall(i).schema,extendSemanticGraph(registeredProposalContract(registeredCalculatorContract(base,i),i),i).schema);
   assert.deepEqual(nextUnderstandingCall(input(question),{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(base)}),base);
  }
  const old=input(deposit+' и объясни условия.');

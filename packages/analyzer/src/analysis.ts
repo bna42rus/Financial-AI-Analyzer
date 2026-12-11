@@ -1,3 +1,5 @@
+import {groupFilterSchema,parseGroupFilter} from './group-filter.ts';
+import type {GroupFilter} from './group-filter.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import {dateFact,operationDay} from '../../finance-core/src/model.ts';
 import {createOperationSelector,operationPartMatches,temporalInformationKnown} from '../../finance-core/src/operations.ts';
@@ -19,10 +21,14 @@ export const analysisOptionsSchema=closed({
  comparisonPeriod:closed({from:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},through:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['from','through']),
 });
 export type AnalysisMode='calendar_daily_mean'|'category_declines'|'expense_month_ranking'|'top_category_share';
-export type AnalysisOptions={analysisMode?:AnalysisMode;weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
-const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,analysisMode:enumeration(['calendar_daily_mean','category_declines','expense_month_ranking','top_category_share']),regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
+export type AnalysisOptions={groupFilter?:GroupFilter;analysisMode?:AnalysisMode;weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,groupFilter:groupFilterSchema,analysisMode:enumeration(['calendar_daily_mean','category_declines','expense_month_ranking','top_category_share']),regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
 export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  assertClosedSchema(raw,resolvedAnalysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
+ if(r.groupFilter!==undefined){
+  r.groupFilter=parseGroupFilter(r.groupFilter);
+  if(r.analysisMode||r.purpose&&r.purpose!=='summary'||r.statistic&&r.statistic!=='sum')throw new TypeError('ANALYSIS_GROUP_SCOPE_CONFLICT');
+ }
  if(r.regularOnly!==undefined&&r.purpose!=='recurring')throw new TypeError('ANALYSIS_RECURRING_REQUIRED');
  if(r.analysisMode!==undefined&&(r.analysisMode==='calendar_daily_mean'?r.statistic!=='mean':r.statistic!==undefined&&r.statistic!=='sum'))throw new TypeError('ANALYSIS_MODE_STATISTIC_CONFLICT');
  if(r.savingsProtectedCategoryIds!==undefined&&r.purpose!=='savings')throw new TypeError('ANALYSIS_SAVINGS_REQUIRED');
@@ -268,7 +274,7 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
   const previous=analysis.previousValue===undefined?result.previousTotals[query.metric]??'0':analysis.previousValue;
   if(previous!==null){
    analysis.comparison={previousValue:previous,difference:(BigInt(analysis.value)-BigInt(previous)).toString(),...(query.options?.analysisMode?{percentageChange:percentageChange(analysis.value,previous)}:{})};
-   if(analysis.statistic==='sum'&&!['none','operation','time'].includes(query.grouping)){
+   if(analysis.statistic==='sum'&&!query.options?.groupFilter&&!['none','operation','time'].includes(query.grouping)){
     // The complete server-side groups include comparison-only buckets and
     // groups outside the chart's top-N. Never infer maxima from a preview.
     const points=result.tablePoints??(result.points.length===result.groupCount?result.points:[]);
@@ -279,6 +285,7 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
    }
   }
  }
+ if(query.options?.groupFilter)analysis.notes.push('Условия применены к группам после расчёта. Итог по исходной выборке не является суммой показанных групп.');
  const mode=query.options?.analysisMode;
  if(mode==='category_declines'){
   if(query.metric!=='expenses'||query.grouping!=='category'||!result.comparisonFilter||!result.tablePoints)throw new TypeError('ANALYSIS_DECLINE_SCOPE_REQUIRED');

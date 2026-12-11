@@ -1,3 +1,4 @@
+import {groupPredicate} from '../../../packages/analyzer/src/group-filter.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {connectedDependencies} from '../../../packages/analyzer/src/dependencies.ts';
 import {decorateAnalysis,operationExtremum} from '../../../packages/analyzer/src/analysis.ts';
@@ -139,6 +140,7 @@ export async function analyzerPropose(db:PoolClient,userId:string,value:unknown)
   return {status:'previewed',actionId,intent:existing.intent.canonical,impact:existing.preview,generation:state.generation,requiresConfirmation:existing.intent.analyzer.confirmation};
  }
  const answer=message.answer as Answer,query=answer.query,proposal=answer.proposal;
+ if(query?.options?.groupFilter&&!proposal)throw new HttpError(409,'ANALYZER_SCOPE_CHANGED');
  if(proposal&&(proposal.version!=='cashneuro-change-proposal/1'||tool.name!=='finance_action'||stableJSON(tool.intent)!==stableJSON(proposal.intent)))throw new HttpError(409,'ANALYZER_PROPOSAL_CHANGED');
  if(state.generation!==answer.generation||state.revision!==answer.revision)throw new HttpError(409,'FINANCE_CHANGED');
  let raw:unknown;
@@ -176,15 +178,15 @@ export async function analyzerPropose(db:PoolClient,userId:string,value:unknown)
 /** Shared exact financial execution for both HTTP contracts. No model arithmetic. */
 export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Query,now:Date,options:{mode:Answer['mode'];periodFromQuestion:boolean;followUp:boolean;timezone?:string;provider?:Answer['provider'];monthlyEvidence?:true},dataset?:Awaited<ReturnType<typeof operationsDataset>>){
  await assertReferences(db,userId,query.filter);const {state,operations,links}=dataset??await operationsDataset(db,userId);
-  const widget=parseWidget({id:randomUUID(),name:metricNames[query.metric],metrics:[query.metric],grouping:query.grouping,filter:query.filter,period:query.grouping==='time'&&(options.periodFromQuestion||query.options?.analysisMode==='expense_month_ranking'||query.options?.analysisMode==='calendar_daily_mean')&&query.filter.from&&query.filter.through?'fixed':'global',comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:query.options?.chart??(query.grouping==='time'?'line':query.grouping==='none'?'table':'bar'),topN:query.options?.topN??10,granularity:query.options?.granularity??'auto',direction:query.options?.direction??'desc'});
+  const widget=parseWidget({id:randomUUID(),name:metricNames[query.metric],metrics:[query.metric],grouping:query.grouping,filter:query.filter,period:query.grouping==='time'&&(options.periodFromQuestion||query.options?.analysisMode==='expense_month_ranking'||query.options?.analysisMode==='calendar_daily_mean')&&query.filter.from&&query.filter.through?'fixed':'global',comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:query.options?.chart??(query.grouping==='time'?'line':query.grouping==='none'||query.options?.groupFilter?'table':'bar'),topN:query.options?.topN??10,granularity:query.options?.granularity??'auto',direction:query.options?.direction??'desc'});
   const timezone=options.timezone??await financialTimezone(db,userId)??'Etc/UTC';
   const select=createOperationSelector(operations,state);
-  const result=calculateWidget(widget,operations,state,{},now,timezone,operationExtremum(query)||query.options?.purpose==='savings'||!!query.options?.analysisMode||query.comparison!=='none'&&!['none','operation','time'].includes(query.grouping),options.monthlyEvidence===true,select);
+  const result=calculateWidget(widget,operations,state,{},now,timezone,operationExtremum(query)||query.options?.purpose==='savings'||!!query.options?.analysisMode||query.comparison!=='none'&&!['none','operation','time'].includes(query.grouping),options.monthlyEvidence===true,select,query.options?.groupFilter?groupPredicate(query.options.groupFilter,query.metric):undefined);
   const selected=select(query.filter);
   let dependencyIds=selected.map(o=>o.id);if(result.comparisonFilter)dependencyIds=[...new Set([...dependencyIds,...select(result.comparisonFilter).map(o=>o.id)])];
   // Linked source facts outside the visible period contribute to terminal allocations.
   dependencyIds=connectedDependencies(dependencyIds,links);
-  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
+  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:query.options?.groupFilter?0:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
  answer.analysis=decorateAnalysis(query,operations,state,result,query.options?.purpose==='recurring'?calendarDay(now,timezone):undefined,select);
  if(result.tablePoints)delete result.tablePoints;
  return {answer,dependencyIds};
@@ -203,7 +205,7 @@ export async function analyzerAnswerRows(db:PoolClient,userId:string,input:unkno
  if(a.generation!==state.generation||a.revision!==state.revision)throw new HttpError(409,'FINANCE_CHANGED');
  await assertReferences(db,userId,a.query.filter);
  const select=createOperationSelector(operations,state);
- const result=calculateWidget(a.widget,operations,state,{},new Date(a.computedAt!),a.timezone??await financialTimezone(db,userId)??'Etc/UTC',true,false,select);
+ const result=calculateWidget(a.widget,operations,state,{},new Date(a.computedAt!),a.timezone??await financialTimezone(db,userId)??'Etc/UTC',true,false,select,a.query.options?.groupFilter?groupPredicate(a.query.options.groupFilter,a.query.metric):undefined);
  decorateAnalysis(a.query,operations,state,result,undefined,select);
  const offset=Number(r.offset),points=result.tablePoints??[],next=offset+50;
  // Recomputed pages must match the saved visible prefix and exact total.

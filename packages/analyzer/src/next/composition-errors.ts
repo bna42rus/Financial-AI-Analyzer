@@ -37,9 +37,11 @@ const bindingErrors=['TASK_COMPOSITION_FACT_UNAVAILABLE','TASK_COMPOSITION_VALUE
 type BindingErrorCode=typeof bindingErrors[number];
 const readComparisonError='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE' as const;
 const dependencyError='TASK_COMPOSITION_DEPENDENCY_FAILED' as const;
-export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof savingsReviewError|typeof savingsSelectionError;
+export const unavailableSectionCodes={outside_finance:'TASK_COMPOSITION_OUTSIDE_FINANCE',capability_unavailable:'TASK_COMPOSITION_CAPABILITY_UNAVAILABLE'} as const;
+export type UnavailableSectionCode=typeof unavailableSectionCodes[keyof typeof unavailableSectionCodes];
+export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof savingsReviewError|typeof savingsSelectionError|UnavailableSectionCode;
 export const compositionErrorCodes:readonly CompositionErrorCode[]=[
- ...bindingErrors,dependencyError,readComparisonError,savingsReviewError,savingsSelectionError,...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
+ ...bindingErrors,dependencyError,readComparisonError,savingsReviewError,savingsSelectionError,...Object.values(unavailableSectionCodes),...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
 ];
 function isCalculatorError(code:string):code is CalculatorErrorCode{return Object.hasOwn(calculatorErrors,code);}
 function isBindingError(code:string):code is BindingErrorCode{return (bindingErrors as readonly string[]).includes(code);}
@@ -91,6 +93,7 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   if(section.key!==result.key)return false;
   const blocked=compositionDependencyFailed(section,results.slice(0,index));
   if(blocked)return result.kind==='error'&&result.code===dependencyError;
+  if(section.kind==='unavailable')return result.kind==='error'&&result.code===section.code;
   if(section.kind==='explanation'){
    if(result.kind!=='explanation')return false;
    try{return result.text===resolveEducationSection(section,sections.slice(0,index),results.slice(0,index));}catch{return false;}
@@ -112,6 +115,8 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
  });
 }
 export function compositionErrorText(code:CompositionErrorCode):string{
+ if(code===unavailableSectionCodes.outside_finance)return 'Запрошенное действие находится вне финансовых возможностей анализатора.';
+ if(code===unavailableSectionCodes.capability_unavailable)return 'Для этого шага нет доступного финансового инструмента.';
  if(code===savingsSelectionError)return 'Не удалось однозначно выбрать новый план экономии. Укажите номер плана (в порядке их расчёта) и, если нужно, категорию. Ни один другой план не подставлен.';
  if(code===savingsReviewError)return 'Для проверки экономии нужен подтверждённый исходный план и одна сопоставимая статья за полный месяц.';
  if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE')return 'Для расчёта не подтверждено необходимое значение из предыдущего раздела. Отсутствие данных не заменено нулём.';

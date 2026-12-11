@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {isDeepStrictEqual} from 'node:util';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -7,7 +8,7 @@ import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {account,catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
-import {nextUnderstandingCall,previousNextUnderstandingCall,unprojectedNextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {nextUnderstandingCall,previousNextUnderstandingCall,unprojectedNextUnderstandingCall,extendSemanticGraph} from '../src/analyzer-next-understanding.ts';
 import {strongPilotUnderstanding,previousStrongPilotUnderstanding,unprojectedStrongPilotUnderstanding,createStrongSyntheticModel} from '../src/analyzer-next-strong-pilot.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract} from '../src/analyzer-next-composition-contract.ts';
@@ -90,10 +91,25 @@ test('dependent graph retains all prior child capabilities and omits impossible 
  fields.enum=fields.enum.filter((field:string)=>oldFields.includes(field));
  facts.enum=facts.enum.filter((fact:string)=>oldFacts.includes(fact));
  const child=graphWithoutLoan.properties.steps.items.properties.intent;
- const registeredKinds=new Set<string>(registeredExtensionCapabilities.map(c=>c.kind));
+ const oldStep=oldGraph.properties.parameters.properties.steps.items.properties;
+ if(!oldStep.sourceQuote)delete graphWithoutLoan.properties.steps.items.properties.sourceQuote;
+ child.anyOf=child.anyOf.filter((a:any)=>a.properties.action.enum[0]!=='unavailable');
  for(const action of child.anyOf??[child]){
-  const branches=action.properties?.parameters?.anyOf;
-  if(Array.isArray(branches))action.properties.parameters.anyOf=branches.filter((b:any)=>!(b.properties?.calculator?.enum??[]).some((k:string)=>registeredKinds.has(k)));
+  if(action.properties.action.enum[0]==='read')delete action.properties.parameters.properties.groupFilter;
+  if(action.properties.action.enum[0]!=='calculate')continue;
+  const oldParameters=oldStep.intent.anyOf.find((a:any)=>a.properties.action.enum[0]==='calculate').properties.parameters;
+  const branchFrame=(branch:any,kind:string)=>({...branch,properties:{...branch.properties,
+   calculator:{...branch.properties.calculator,enum:[kind]},edits:{...branch.properties.edits,items:null}}});
+  const editFor=(edit:any,field:string)=>({...edit,properties:{...edit.properties,field:{...edit.properties.field,enum:[field]}}});
+  for(const prior of oldParameters.anyOf)for(const kind of prior.properties.calculator.enum){
+   const current=action.properties.parameters.anyOf.find((b:any)=>b.properties.calculator.enum.includes(kind));
+   assert.ok(current,kind);
+   assert.deepEqual(branchFrame(current,kind),branchFrame(prior,kind));
+   for(const edit of prior.properties.edits.items.anyOf)for(const field of edit.properties.field.enum){
+    assert.ok(current.properties.edits.items.anyOf.some((e:any)=>e.properties.field.enum.includes(field)&&isDeepStrictEqual(editFor(e,field),editFor(edit,field))),kind+'.'+field);
+   }
+  }
+  action.properties.parameters=oldParameters;
  }
  assert.deepEqual(graphWithoutLoan,oldGraph.properties.parameters);
  assert.match(fresh.prompt,/reserve\.shortfall, savings_goal\.target/);
@@ -123,7 +139,7 @@ test('both model roles reconstruct exact pre-optimization and new fingerprints',
    assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(legacy)}),legacy);
    const prior=registeredGraphContract(registeredCalculatorContract(legacy,i),i);
    const current=registeredProposalContract(prior,i);
-   assert.deepEqual(build(i),boundedMixedUnderstandingContract(current,i));
+   assert.deepEqual(build(i),extendSemanticGraph(boundedMixedUnderstandingContract(current,i),i));
    assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(prior)}),prior);
    const beforeSimilar=registeredProposalContract(prior,i,true);
    for(const historical of [beforeSimilar,boundedMixedUnderstandingContract(beforeSimilar,i),current,build(i)])for(const state of ['sent','received','unknown'] as const){

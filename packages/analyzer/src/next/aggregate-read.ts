@@ -72,7 +72,7 @@ export function resolveReportExclusion(literal:string,state:State,env:Environmen
  if(!task||state.pending||state.running||state.failure||task.dataRevision!==env.dataRevision||canonicalGlobal(task.node.global)!==canonicalGlobal(env.global))
   return fail('TASK_REPORT_EXCLUSION_STALE');
  const q=task.node.query,o=q.options,f=task.result.filter,total=task.result.totals.expenses;
- if(q.metric!=='expenses'||q.comparison!=='none'||task.result.comparisonFilter!==null||o?.statistic&&o.statistic!=='sum'||o?.purpose&&o.purpose!=='summary'||o?.analysisMode||o?.dateBasis==='posted'||o?.topN||!f.from||!f.through||f.calendarBasis==='posted'||f.postedFrom||f.postedThrough||total===undefined)
+ if(q.metric!=='expenses'||q.comparison!=='none'||task.result.comparisonFilter!==null||o?.statistic&&o.statistic!=='sum'||o?.purpose&&o.purpose!=='summary'||o?.analysisMode||o?.groupFilter||o?.dateBasis==='posted'||o?.topN||!f.from||!f.through||f.calendarBasis==='posted'||f.postedFrom||f.postedThrough||total===undefined)
   return fail('TASK_REPORT_EXCLUSION_SCOPE');
  const minor=amount(literal);if(BigInt(minor)<=0n)return fail('TASK_AMOUNT_LITERAL_REQUIRED');
  return {mode:'report_exclude_purchase',period:{from:f.from,through:f.through},scopeFilter:structuredClone(f),expectedTotalMinor:total,expectedCount:task.result.operationCount,amountMinor:minor};

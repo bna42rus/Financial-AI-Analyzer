@@ -34,7 +34,7 @@ import {inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/ana
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
 let wireBytes:number[]=[];
-let activePlan:any;let reviewAccepted=true;let conceptAnswer:string|undefined;
+let activePlan:any;let reviewAccepted=true;let reviewEvidence:string[]|undefined;let conceptAnswer:string|undefined;
 let onDispatch: (() => Promise<void>) | undefined;
 const password = 'Synthetic Assistant password 123!';
 const set = (field: string, value: unknown) => ({ field, op: 'set', value });
@@ -52,7 +52,7 @@ const fetcher: typeof fetch = async (_url, options) => {
   if (behavior === 'timeout') throw Error('synthetic-timeout');
   if (behavior === 'unavailable') return new Response(null,{status:503});
   let value: any;
-  if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:[{quote:input.question,covered:reviewAccepted}],...(input.mode==='cashneuro-open-concept/1'?{explanation:conceptAnswer??''}:{})};}
+  if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:(reviewEvidence??[input.question]).map(quote=>({quote,covered:reviewAccepted})),...(input.mode==='cashneuro-open-concept/1'?{explanation:conceptAnswer??''}:{})};}
   else if (input.candidate) {
     const next: any = outputs[0];
     if (next?.plan) value = outputs.shift();
@@ -78,7 +78,7 @@ async function within<T>(action: (db: PoolClient) => Promise<T>, user = 'first')
 }
 const request = (path: string, payload: unknown = {}, target = server) => target.fastify.inject({ method: 'POST', url: path, payload: payload as Record<string, unknown>, headers: { origin: config.origin, cookie, 'content-type': 'application/json' } });
 beforeEach(async () => {
-  reviewAccepted=true;conceptAnswer=undefined;calls = 0; outputs = []; outgoing = []; wireBytes=[]; behavior = 'normal'; onDispatch = undefined; activePlan = undefined;
+  reviewAccepted=true;reviewEvidence=undefined;conceptAnswer=undefined;calls = 0; outputs = []; outgoing = []; wireBytes=[]; behavior = 'normal'; onDispatch = undefined; activePlan = undefined;
   await pg.owner.query('TRUNCATE identity.auth_user,identity.rate_limit,finance.workspace,commerce.access_cycle,commerce.ai_project_budget CASCADE');
   for (const user of ['first', 'second']) {
     await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic user',$2,true,now(),now())", [user, user + '@example.test']);
@@ -114,6 +114,75 @@ const loanBody=async()=>({...await body(),text:'Сколько в итоге в�
 const initialLoan=()=>loan([setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','10','10%'),setLoan('months',24,'24 месяца')]);
 const saved=async(b:Awaited<ReturnType<typeof body>>)=>restoreNextSession({ownerId:'first',chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation},(await pg.owner.query("SELECT conversation FROM finance.assistant_conversation WHERE user_id='first' AND chat_id=$1",[b.chatId])).rows[0].conversation,config.wrappingKey).snapshot();
 
+test('R11 semantic group filters compose thresholds, preserve scope on continuation and page exact results',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body();
+ const period=(name:string)=>({field:'period',op:'set',expression:name});
+ const groupFilter={operation:'set',anyOf:[
+  [{statistic:'sum',operator:'gt',population:'metric',quote:'расход перевалил за 2000 рублей',valueQuote:'2000 рублей'},
+   {statistic:'max',operator:'lte',population:'whole_purchase',quote:'чек не дороже 2500 рублей',valueQuote:'2500 рублей'}],
+  [{statistic:'sum',operator:'eq',population:'metric',quote:'сумма по магазину ровно 600 рублей',valueQuote:'600 рублей'}]
+ ]};
+ const text='Среди магазинов за октябрь 2026 оставь те, где расход перевалил за 2000 рублей, но самый дорогой чек не дороже 2500 рублей. Или сумма по магазину ровно 600 рублей.';
+ outputs=[intent('read',{metric:'expenses',grouping:'merchant',comparison:'none',conditions:[period('октябрь 2026')],options:{topN:1},groupFilter})];
+ const first=await run({...b,text});
+ assert.equal(first.statusCode,200,first.body);
+ const reply=first.json();
+ assert.equal(reply.result.status,'completed',first.body);
+ assert.equal(reply.answer.result.groupCount,2);
+ assert.equal(reply.answer.analysis.value,'610000');
+ assert.deepEqual(reply.answer.result.points.map((point:any)=>point.values.expenses),['240000']);
+ assert.equal(reply.answer.actionOperationCount,0);
+ assert.equal(calls,2);
+
+ const next=await request('/finance/analyzer-answer-rows',{answerId:b.id,offset:1});
+ assert.equal(next.statusCode,200,next.body);
+ assert.equal(next.json().total,2);
+ assert.deepEqual(next.json().points.map((point:any)=>point.values.expenses),['60000']);
+ const action=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:{answerId:b.id,name:'set_inclusion',value:'exclude'}});
+ assert.equal(action.statusCode,409,action.body);
+
+ const priorCalls=calls;
+ const a=await run({...b,id:randomUUID(),text:'А теперь за ноябрь'});
+ assert.equal(a.statusCode,200,a.body);
+ assert.equal(a.json().result.status,'completed',a.body);
+ assert.equal(a.json().answer.result.groupCount,0);
+ assert.deepEqual(a.json().answer.query.options.groupFilter,reply.answer.query.options.groupFilter);
+ assert.equal(calls,priorCalls);
+});
+test('R11 partial report executes a reviewed group read and records an unavailable independent request',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const first='По магазинам за октябрь 2026 оставь только тех, где расход перевалил за 2000 рублей';
+ const second='Забронируй стол на четверых в пятницу';
+ const read=intent('read',{metric:'expenses',grouping:'merchant',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'}],options:{},
+  groupFilter:{operation:'set',anyOf:[[{statistic:'sum',operator:'gt',population:'metric',quote:'расход перевалил за 2000 рублей',valueQuote:'2000 рублей'}]]}}).intent;
+ const candidate=intent('report',{steps:[
+  {key:'ledger',sourceQuote:first,after:[],bindings:[],intent:read},
+  {key:'booking',sourceQuote:second,after:[],bindings:[],intent:intent('unavailable',{reason:'outside_finance'}).intent},
+ ]});
+ const text=first+'. '+second+'.';
+ const b=await body();outputs=[candidate];
+ const unreviewed=await run({...b,text});
+ assert.equal(unreviewed.statusCode,200,unreviewed.body);
+ assert.equal(unreviewed.json().result.status,'failed',unreviewed.body);
+ assert.equal((await saved(b)).history.length,0);
+
+ reviewEvidence=[first,second];outputs=[candidate];
+ const requestId=randomUUID();
+ const accepted=await run({...b,id:requestId,text});
+ assert.equal(accepted.statusCode,200,accepted.body);
+ const response=accepted.json();
+ assert.equal(response.result.status,'completed',accepted.body);
+ const sections=response.answer.report.sections;
+ assert.deepEqual(sections.map((part:any)=>part.error?.code??[part.answer.result.groupCount,part.answer.result.points[0]?.values.expenses]),[[1,'240000'],'TASK_COMPOSITION_OUTSIDE_FINANCE']);
+ const state=await saved(b),last=state.history.at(-1);
+ assert.ok(last?.kind==='composed_report'&&last.partial);
+ const beforeReplay=calls;
+ const replay=await run({...b,id:requestId,text});
+ assert.equal(replay.statusCode,200,replay.body);
+ assert.deepEqual(replay.json().answer.report.sections,sections);
+ assert.equal(calls,beforeReplay);
+});
 test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
  const october=['2026-10-01','2026-10-31'] as const, november=['2026-11-01','2026-11-30'] as const;

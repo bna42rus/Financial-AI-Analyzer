@@ -40,7 +40,9 @@ export const readCapability=Object.freeze({
 function parseReadQuery(value:unknown):Query {
  const r=object(value,['name','metric','grouping','comparison','filter','options']);if(r.name!=='query_finances')throw new TypeError('UNKNOWN_ANALYZER_TOOL');
  const filter=parseOperationsFilter(r.filter??{});if(filter.metric)throw new TypeError('METRIC_FILTER_CONFLICT');
- return {name:r.name,metric:choice(r.metric,queryMetrics),grouping:choice(r.grouping??'none',queryGroupings),comparison:choice(r.comparison??'none',queryComparisons),filter,...(r.options!==undefined?{options:parseAnalysisOptions(r.options)}:{})};
+ const grouping=choice(r.grouping??'none',queryGroupings),options=r.options===undefined?undefined:parseAnalysisOptions(r.options);
+ if(options?.groupFilter&&['none','operation'].includes(grouping))throw new TypeError('ANALYSIS_GROUP_SCOPE_CONFLICT');
+ return {name:r.name,metric:choice(r.metric,queryMetrics),grouping,comparison:choice(r.comparison??'none',queryComparisons),filter,...(options?{options}:{})};
 }
 export function parseTool(value:unknown):Tool {
  if(value&&typeof value==='object'&&!Array.isArray(value)&&(value as {name?:unknown}).name!=='query_finances')return parseActionTool(value);

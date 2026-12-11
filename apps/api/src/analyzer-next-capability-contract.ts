@@ -362,8 +362,7 @@ export function boundedMixedUnderstandingContract(call:CompletionInput,input:Pro
  * Preserve every action, binding, field type and calculator kind. Grouping
  * equivalent edit branches does not change the closed runtime contract.
  * Historical receipts continue to match their original logical envelope. */
-export function boundedExtendedUnderstandingContract(call:CompletionInput,input:ProviderInput):CompletionInput{
- const limit=deepSeekStrongPilotProfile.maxRequestBytes-(call.protocol==='cashneuro-strong-direct/1'?0:512);
+export function boundedExtendedUnderstandingContract(call:CompletionInput,input:ProviderInput,limit=deepSeekStrongPilotProfile.maxRequestBytes-(call.protocol==='cashneuro-strong-direct/1'?0:512)):CompletionInput{
  if(understandingEnvelopeBytes(call)<=limit)return call;
  const schema=structuredClone(call.schema) as Schema,actions=financialIntent(schema)?.anyOf;
  if(!actions)return call;

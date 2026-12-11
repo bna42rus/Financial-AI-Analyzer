@@ -69,7 +69,10 @@ function timeBounds(filter:OperationsFilter,rows:OperationRow[]):OperationsFilte
 function timeGranularity(w:Widget,f:OperationsFilter){const chosen=granularity(w,f);if(!f.from||!f.through)return chosen;const days=daysBetween(f.from,f.through),step=chosen==='day'?1:chosen==='week'?7:chosen==='month'?28:chosen==='quarter'?84:365;return days/step>20000/Math.max(1,w.metrics.length)?'year':chosen;}
 const clipped=(a:string|undefined,b:string,maximum:boolean)=>a?(maximum?(a>b?a:b):(a<b?a:b)):b;
 function selectedRows(select:OperationSelector,f:OperationsFilter,excludedIds:string[]){const filter={...f,...(excludedIds.length?{excludedCategoryIds:[...new Set([...(f.excludedCategoryIds??[]),...excludedIds])]}:{})};return select(filter).map(o=>({...o,parts:o.parts.filter(p=>operationPartMatches(p,o,filter))})).filter(o=>o.parts.length);}
-export function calculateWidget(w:Widget,rows:OperationRow[],catalog:OverviewCatalog,global:OperationsFilter,now=new Date(),timezone='Europe/Moscow',includeTable=false,includeMonthlyEvidence=false,select:OperationSelector=createOperationSelector(rows,catalog)):WidgetResult{
+/** Analyzer-only post-aggregation filtering. Receives exact terminal parts
+ * of one group from the same authorized selection as the widget. */
+export type WidgetGroupPredicate=(rows:readonly OperationRow[],includeExcluded:boolean)=>boolean|null;
+export function calculateWidget(w:Widget,rows:OperationRow[],catalog:OverviewCatalog,global:OperationsFilter,now=new Date(),timezone='Europe/Moscow',includeTable=false,includeMonthlyEvidence=false,select:OperationSelector=createOperationSelector(rows,catalog),groupPredicate?:WidgetGroupPredicate):WidgetResult{
  const inherited={...global};for(const reset of w.filterReset??[]){const keys=reset==='categories'?['categoryIds','subcategoryIds','excludedCategoryIds','uncategorized','noSubcategory']:reset==='accounts'?['accountIds']:reset==='bank'?['bankId']:['search'];for(const key of keys)delete (inherited as Record<string,unknown>)[key];}
  let filter:OperationsFilter={...inherited,...w.filter,...(w.excludedCategoryIds.length?{excludedCategoryIds:[...new Set([...(w.filter.excludedCategoryIds??global.excludedCategoryIds??[]),...w.excludedCategoryIds])]}:{})};if(w.period!=='global')filter=overviewPeriod(filter,w.period,now,timezone);
  if(w.metrics.includes('budget')){
@@ -111,6 +114,7 @@ export function calculateWidget(w:Widget,rows:OperationRow[],catalog:OverviewCat
   return [...buckets.values()].sort((a,b)=>a.key.localeCompare(b.key));
  };
  const a=group(current,filter),b=previousFilter?group(previous,previousFilter):[],comparisonByKey=new Map(b.map(p=>[p.key,p])),result:OverviewPoint[]=[];
+ const groupDecisions=groupPredicate?new Map(a.map(bucket=>[bucket.key,groupPredicate([...bucket.rows.values()],filter.includeExcluded===true)])):null;
  // Time series compare the first interval to the first, independently of
  // calendar weekday/month lengths. Retain the longer side instead of dropping
  // comparison-only intervals; their current drill is explicitly empty.
@@ -118,18 +122,26 @@ export function calculateWidget(w:Widget,rows:OperationRow[],catalog:OverviewCat
  const previousBucket=(point:typeof a[number],index:number)=>w.grouping==='time'?b[index]:comparisonByKey.get(point.key);
  for(let i=0;i<a.length;i++){const point=a[i]!,prev=previousBucket(point,i);if(prev)comparisonByKey.delete(prev.key);result.push({key:point.key,label:point.label,values:measure([...point.rows.values()],w.metrics,filter.includeExcluded===true),previous:measure([...(prev?.rows.values()??[])],w.metrics,filter.includeExcluded===true),filter:{...point.filter,...(w.metrics.length===1?{metric:w.metrics[0]}:{})},previousFilter:prev?{...prev.filter,...(w.metrics.length===1?{metric:w.metrics[0]}:{})}:null,...(w.grouping==='operation'?{operationId:point.key}:{})});}
  if(w.grouping!=='time')for(const prev of comparisonByKey.values())result.push({key:prev.key,label:prev.label,values:measure([],w.metrics,false),previous:measure([...prev.rows.values()],w.metrics,filter.includeExcluded===true),filter:{...prev.filter,...(filter.from?{from:filter.from}:{}),...(filter.through?{through:filter.through}:{}),...(w.metrics.length===1?{metric:w.metrics[0]}:{})},previousFilter:{...prev.filter,...(w.metrics.length===1?{metric:w.metrics[0]}:{})}});
- const first=w.metrics[0]!,sorted=w.grouping==='time'?result:result.sort((a,b)=>{if(w.sort==='label')return (w.direction==='desc'?-1:1)*a.label.localeCompare(b.label,'ru');const x=BigInt(a.values[first]??'0'),y=BigInt(b.values[first]??'0');return (w.direction==='desc'?-1:1)*(x<y?-1:x>y?1:0)||a.key.localeCompare(b.key);});
+ // Filter before sorting and preview truncation. Totals retain the full
+ // pre-group selection, so they cannot be mistaken for a sum of top groups.
+ const visible=groupDecisions?result.filter(point=>groupDecisions.get(point.key)===true):result;
+ const first=w.metrics[0]!,sorted=w.grouping==='time'?visible:visible.sort((a,b)=>{if(w.sort==='label')return (w.direction==='desc'?-1:1)*a.label.localeCompare(b.label,'ru');const x=BigInt(a.values[first]??'0'),y=BigInt(b.values[first]??'0');return (w.direction==='desc'?-1:1)*(x<y?-1:x>y?1:0)||a.key.localeCompare(b.key);});
  const totals=measure(current,w.metrics,filter.includeExcluded===true),previousTotals=measure(previous,w.metrics,filter.includeExcluded===true),unit=(m:Metric,n:string)=>['operation_count','attention'].includes(m)?n+' операций':format(n),n=totals[first]??'0',prior=previousTotals[first]??'0',change=percentageChange(n,prior);
  let analysis=w.metrics.map(m=>metricNames[m]+': '+unit(m,totals[m]??'0')).join('. ')+'. Операций в контексте: '+current.length+'.';if(previousFilter&&previous.length===0)analysis+=' В периоде сравнения нет операций по условиям. Это не подтверждает отсутствие расходов; процент не рассчитывается.';else if(previousFilter)analysis+=' Сравнение: '+unit(first,prior)+'. Изменение: '+unit(first,(BigInt(n)-BigInt(prior)).toString())+(change===null?' (процент не рассчитывается при нулевой или отрицательной базе).':' ('+change.replace('.',',')+'%).');
  const countMetric=w.metrics.some(m=>['operation_count','attention'].includes(m)),moneyMetric=w.metrics.some(m=>!['operation_count','attention'].includes(m)),negative=result.some(p=>w.metrics.some(m=>BigInt(p.values[m]??'0')<0n));let chart=w.chart,chartNotice:string|null=w.grouping==='time'&&w.granularity!=='auto'&&w.granularity!==g?'Для такого большого периода шаг времени увеличен, чтобы график оставался читаемым.':null;
  if(w.chart==='donut'&&(negative||w.metrics.length!==1||previousFilter||w.grouping==='time')){chart='bar';chartNotice='Для времени, отрицательных значений, сравнения или нескольких метрик используется столбчатый график.';}if(countMetric&&moneyMetric)chart=w.chart==='line'?'line':'bar';
  const points=w.grouping==='time'?sorted:sorted.slice(0,w.topN||50);
- if(w.grouping!=='time'&&result.length>points.length)analysis+=' Показаны '+points.length+' из '+result.length+' групп. Итог учитывает все группы.';
+ if(groupDecisions){
+  const undetermined=[...groupDecisions.values()].filter(decision=>decision===null).length;
+  analysis+=' Условия после группировки прошли '+visible.length+' из '+groupDecisions.size+' групп. Общий итог относится к исходной выборке.';
+  if(undetermined)analysis+=' Недостаточно данных для оценки условий в '+undetermined+' группах.';
+ }
+ if(w.grouping!=='time'&&visible.length>points.length)analysis+=' Показаны '+points.length+' из '+visible.length+' групп.'+(groupDecisions?'':' Итог учитывает все группы.');
  const observationMonths=new Map<string,number>();
  if(includeMonthlyEvidence)for(const row of current){
   const at=operationDay(row.date).slice(0,7);observationMonths.set(at,(observationMonths.get(at)??0)+1);
  }
- return {id:w.id,filter,comparisonFilter:previousFilter,granularity:g,points,...(includeMonthlyEvidence?{monthlyObservations:[...observationMonths].sort(([a],[b])=>a.localeCompare(b)).map(([month,count])=>({month,count}))}:{}),...(includeTable?{tablePoints:sorted}:{}),totals,previousTotals,operationCount:current.length,previousOperationCount:previous.length,groupCount:result.length,chart,chartNotice,analysis,warning:w.comparison.kind!=='none'&&!previousFilter?'Для этого сравнения задайте начало и конец периода.':null};
+ return {id:w.id,filter,comparisonFilter:previousFilter,granularity:g,points,...(includeMonthlyEvidence?{monthlyObservations:[...observationMonths].sort(([a],[b])=>a.localeCompare(b)).map(([month,count])=>({month,count}))}:{}),...(includeTable?{tablePoints:sorted}:{}),totals,previousTotals,operationCount:current.length,previousOperationCount:previous.length,groupCount:visible.length,chart,chartNotice,analysis,warning:w.comparison.kind!=='none'&&!previousFilter?'Для этого сравнения задайте начало и конец периода.':null};
 }
 export function calculateOverview(rows:OperationRow[],catalog:OverviewCatalog,filter:OperationsFilter,widgets:Widget[],now=new Date(),timezone='Europe/Moscow',includeTable=false){
  const select=createOperationSelector(rows,catalog),f={...filter},result=queryOperations(rows,catalog,{filter:f,sort:'date',direction:'desc',group:'none'}),selected=selectedRows(select,f,[]),totals=measure(selected,['refunds','reimbursements'],f.includeExcluded===true);

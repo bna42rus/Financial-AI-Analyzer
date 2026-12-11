@@ -35,7 +35,7 @@ export function exactReadRefreshIntent(intent:Intent):boolean{
 /** Only a complete, additive partition of the exact totals is evidence of
  * where the observed difference occurred. Truncated top-N never qualifies. */
 export function readRefreshBreakdown(query:Query,previous:WidgetResult,current:WidgetResult){
- if(query.grouping==='none'||query.comparison!=='none'||query.options?.statistic&&query.options.statistic!=='sum'||query.options?.purpose&&query.options.purpose!=='summary'||query.options?.analysisMode)return null;
+ if(query.grouping==='none'||query.comparison!=='none'||query.options?.statistic&&query.options.statistic!=='sum'||query.options?.purpose&&query.options.purpose!=='summary'||query.options?.analysisMode||query.options?.groupFilter)return null;
  const collect=(r:WidgetResult)=>{
   if(r.groupCount!==r.points.length||r.points.length>200||r.totals[query.metric]===undefined)return null;
   const rows=new Map<string,{label:string;value:bigint}>();

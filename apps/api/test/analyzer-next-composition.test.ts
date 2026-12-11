@@ -11,7 +11,7 @@ import {account,catalog,id,rows,scope} from '../../../packages/analyzer/test/fix
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
 import {proveLocalComposition} from '../src/analyzer-next-verification.ts';
-import {nextUnderstandingCall,expandedUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {nextUnderstandingCall,expandedUnderstandingCall,extendSemanticGraph} from '../src/analyzer-next-understanding.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 import {nextReviewInput} from '../src/analyzer-next-review.ts';
 import {assistantWireBody} from '../src/assistant-transport.ts';
@@ -109,7 +109,7 @@ test('expanded wire exposes independent calculate steps and retains exact earlie
  assert.match(call.prompt,/read и calculate/u);
  const schema=call.schema as any;
  const step=schema.anyOf[0].properties.intent.anyOf.find((action:any)=>action.properties.action.enum[0]==='report').properties.parameters.properties.steps.items.properties.intent;
- assert.deepEqual(step.anyOf.map((action:any)=>action.properties.action.enum[0]),['read','calculate']);
+ assert.deepEqual(step.anyOf.map((action:any)=>action.properties.action.enum[0]),['read','calculate','unavailable']);
  const body=assistantWireBody(call,{modelVersion:'openai/gpt-oss-120b',outputTokens:2400},'cashneuro-intent-prototype/1');
  assert.ok(Buffer.byteLength(body)<=65536);
  assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
@@ -125,7 +125,7 @@ test('parameter sentences and contextual comparisons do not open independent com
  ]){
   const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
   const base=expandedUnderstandingCall(input);
-  assert.deepEqual(nextUnderstandingCall(input).schema,registeredProposalContract(registeredCalculatorContract(base,input),input).schema,question);
+  assert.deepEqual(nextUnderstandingCall(input).schema,extendSemanticGraph(registeredProposalContract(registeredCalculatorContract(base,input),input),input).schema,question);
   assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(base)}),base,question);
  }
 });

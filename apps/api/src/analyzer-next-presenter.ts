@@ -391,6 +391,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_DEPENDENCY_REQUIRED'||code==='TASK_COMPOSITION_BINDING_UNSUPPORTED'||code==='TASK_COMPOSITION_BINDING_CONFLICT')
   return unavailable('Не удалось безопасно связать исходный показатель и следующий расчёт. Уточните, какой результат использовать и в каком качестве.',code,true);
  if(code==='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE')return unavailable(compositionErrorText(code),code,true);
+ if(code==='TASK_GROUP_FILTER_CONTEXT_REQUIRED')return unavailable('В выбранном отчёте нет сохранённого отбора групп.',code,true);
+ if(code==='TASK_GROUP_SCOPE_CONFLICT')return unavailable('Для отбора по агрегатам укажите показатель и разрез групп, например магазины или категории.',code,true);
+ if(code==='TASK_GROUP_THRESHOLD_LITERAL_REQUIRED'||code==='TASK_GROUP_COMPARATOR_CONFLICT'||code==='TASK_GROUP_THRESHOLD_UNIT_CONFLICT')
+  return unavailable('Уточните условие на группу, направление сравнения и порог с единицей измерения.',code,true);
  if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE'||code==='TASK_COMPOSITION_VALUE_INVALID')
   return unavailable('Не удалось получить подходящее подтверждённое значение для следующего расчёта. Уточните исходные данные или период; связанный расчёт не выполнен.',code,true);
  if(code==='TASK_OBLIGATION_SELECTION_UNRESOLVED')return unavailable('Не удалось однозначно выбрать сохранённые обязательства. Уточните названия, область и учёт фактических платежей. Проверьте записи в панели «Обязательства».',code,true);

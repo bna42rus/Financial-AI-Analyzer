@@ -292,8 +292,18 @@ function formulaEvidenceReview(call:CompletionInput,reply:Understanding):Complet
  if(!required.length||required.length>32)return call;
  return {...call,input:{...call.input as object,requiredFormulaEvidence:required},prompt:call.prompt+'\nДля переведённого из слов правила requiredFormulaEvidence содержит исходные фразы расчёта. При accept каждая фраза должна быть целиком покрыта отдельной дословной цитатой conditions. Не объединяй несколько фраз одной общей цитатой. Для reject укажи непокрытое условие. Это проверка полноты, а не разрешение соглашаться с неверной формулой.'};
 }
-function coversFormulaEvidence(call:CompletionInput,conditions:readonly {quote:string;covered:boolean}[]){
- const required=(call.input as {requiredFormulaEvidence?:string[]}).requiredFormulaEvidence;
+function semanticGraphReview(call:CompletionInput,reply:Understanding):CompletionInput{
+ const intent=reply.intent;
+ const steps=intent?.action==='report'?intent.parameters.steps:[];
+ const grouped=(steps.length?steps.map(step=>step.intent):[intent]).some(child=>child?.action==='read'&&child.parameters.groupFilter);
+ const partial=steps.some(step=>step.intent.action==='unavailable');
+ if(!grouped&&!partial)return call;
+ const requiredReportEvidence=partial?steps.flatMap(step=>step.sourceQuote?[step.sourceQuote]:[]):[];
+ const groupGuide=grouped?'\nСверь условия на группы с question. Проверь каждую альтернативу, статистику, порог, включительность сравнения и единицу. Сверь область целых покупок или выбранной метрики и каждый фильтр до группировки. Итог относится к исходной выборке.':'';
+ const partialGuide=partial?'\nДля каждого раздела requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь указанную причину и независимость этого действия от всех остальных. Отклони план, если для такого раздела подходит имеющийся инструмент или требуется уточнение. Отклони план, если пропуск раздела меняет смысл остальных.':'';
+ return {...call,prompt:call.prompt+groupGuide+partialGuide,input:partial?{...call.input as object,requiredReportEvidence}:call.input};
+}
+function coversSeparateEvidence(required:readonly string[]|undefined,conditions:readonly {quote:string;covered:boolean}[]){
  if(!required?.length)return true;
  const normalize=(s:string)=>foldSource(s).replace(/[.!?;]+$/u,'').trim();
  const owner=new Map<number,number>();
@@ -316,7 +326,9 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(savings))return savings;
  const semantic=semanticFormulaReview(savings,input,reply);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(semantic))return semantic;
- return formulaEvidenceReview(semantic,reply);
+ const formula=formulaEvidenceReview(semantic,reply);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(formula))return formula;
+ return semanticGraphReview(formula,reply);
 }
 /** Independent review of another model's prepared plan, not a second
  * interpretation. Never includes the malformed first verdict. */
@@ -332,7 +344,9 @@ export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(savings))return savings;
  const semantic=semanticFormulaReview(savings,input,reply);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(semantic))return semantic;
- return formulaEvidenceReview(semantic,reply);
+ const formula=formulaEvidenceReview(semantic,reply);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(formula))return formula;
+ return semanticGraphReview(formula,reply);
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary',onExplanation?:(text:string)=>void):Promise<boolean>{
  const ordinary=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null,journal.receipt.calls[index]):
@@ -349,5 +363,7 @@ export async function reviewNextUnderstanding(input:ProviderInput,reply:Understa
   verdict=checkedVerdict(checked.value,input.question);
  }
  catch(error){if(error instanceof TypeError)throw new TypeError('NEXT_REVIEW_EVIDENCE_INVALID');throw error;}
- return verdict.decision==='accept'&&verdict.conditions.every(c=>c.covered)&&coversFormulaEvidence(call,verdict.conditions);
+ const evidence=call.input as {requiredFormulaEvidence?:string[];requiredReportEvidence?:string[]};
+ return verdict.decision==='accept'&&verdict.conditions.every(c=>c.covered)&&
+  coversSeparateEvidence(evidence.requiredFormulaEvidence,verdict.conditions)&&coversSeparateEvidence(evidence.requiredReportEvidence,verdict.conditions);
 }
