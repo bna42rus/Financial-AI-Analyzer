@@ -5,6 +5,7 @@ import { readAcceptanceBytes } from './analyzer-acceptance-input.ts';
 const revision = /^[a-f0-9]{40}$/u;
 const digest = /^[a-f0-9]{64}$/u;
 const key = /^[a-z0-9][a-z0-9-]{0,99}$/u;
+const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 const statuses = ['PASS', 'FAIL', 'BLOCKED', 'NOT_RUN'];
 const atom = v => typeof v === 'string' && /^\d{1,40}$/u.test(v);
 const count = v => Number.isSafeInteger(v) && v >= 0;
@@ -14,13 +15,14 @@ function readReport(path) {
  return JSON.parse(readAcceptanceBytes(path, 16_000_000, 'LIVE_COMPARISON_REPORT_INVALID').text);
 }
 function cases(report) {
- if (report?.version !== 'cashneuro-verified-live-batch/1' || !revision.test(report.deployedSha) ||
-     !digest.test(report.fixtureSha) || !key.test(report.fixture) || !Array.isArray(report.rows) ||
+ if (report?.version !== 'cashneuro-verified-live-batch/1' || !matches(revision, report.deployedSha) ||
+     !matches(digest, report.fixtureSha) || !matches(key, report.fixture) || !Array.isArray(report.rows) ||
      report.rows.length < 1 || report.planned !== report.rows.length) throw Error('LIVE_COMPARISON_REPORT_INVALID');
  const rows = new Map();
  for (const row of report.rows) {
-  if (!key.test(row.case) || !key.test(row.scenario) || rows.has(row.case) ||
+  if (!matches(key, row.case) || !matches(key, row.scenario) || rows.has(row.case) ||
       !statuses.includes(row.status) || !count(row.turn) ||
+      !(row.actualRoute === null || matches(/^[a-z_]{1,60}$/u, row.actualRoute)) ||
       !metrics.every(name => row[name] === null || count(row[name])) ||
       !(row.spentAtoms === null || atom(row.spentAtoms))) throw Error('LIVE_COMPARISON_REPORT_INVALID');
   rows.set(row.case, row);

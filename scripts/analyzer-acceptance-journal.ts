@@ -105,14 +105,17 @@ export function acceptanceJournalStatus(path:string,runId:string){
   const lines=contents.slice(0,contents.lastIndexOf('\n')+1).trimEnd().split('\n');
   const [binding,...events]=lines.map(line=>JSON.parse(line));
   if(binding.version!=='cashneuro-acceptance-journal/1'||binding.runId!==runId||
-     !sha.test(binding.deployedSha)||!Array.isArray(binding.planned))throw Error('ACCEPTANCE_JOURNAL_BINDING_INVALID');
+     !sha.test(binding.deployedSha)||!Array.isArray(binding.planned)||
+     !binding.planned.every((value:unknown)=>typeof value==='string'&&scenarioId.test(value))||
+     new Set(binding.planned).size!==binding.planned.length)throw Error('ACCEPTANCE_JOURNAL_BINDING_INVALID');
   const submitted=new Map<string,string>(),finished=new Set<string>();
   const planned=new Set(binding.planned);
   let state='incomplete',passed=0,failed=0;
   for(const event of events){
+   if(state!=='incomplete')throw Error('ACCEPTANCE_JOURNAL_EVENT_INVALID');
    if(event.event==='request'&&planned.has(event.case)&&uuid.test(event.requestId)&&!submitted.has(event.case)){
     submitted.set(event.case,event.requestId);
-   }else if(event.event==='result'&&submitted.get(event.case)===event.requestId&&!finished.has(event.case)&&
+   }else if(event.event==='result'&&submitted.has(event.case)&&submitted.get(event.case)===event.requestId&&!finished.has(event.case)&&
       ['PASS','FAIL'].includes(event.status)){
     finished.add(event.case);
     if(event.status==='PASS')passed++;else failed++;
@@ -122,6 +125,7 @@ export function acceptanceJournalStatus(path:string,runId:string){
     throw Error('ACCEPTANCE_JOURNAL_EVENT_INVALID');
    }
   }
+  if(state==='runner_complete'&&passed!==planned.size)throw Error('ACCEPTANCE_JOURNAL_EVENT_INVALID');
   return {version:'cashneuro-acceptance-journal-status/1',runId,deployedSha:binding.deployedSha,state,
    planned:planned.size,submitted:submitted.size,passed,failed,unknownDelivery:submitted.size-finished.size,
    acceptance:'VERIFY_TRANSCRIPT_AND_POSTCHECK_REQUIRED'};

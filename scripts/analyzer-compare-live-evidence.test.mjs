@@ -23,3 +23,8 @@ test('rejects a different scenario or a different calendar anchor', () => {
   assert.throws(() => compareLiveEvidence(base, { ...base, rows: [{ ...row, ...mutation }] }),
    /LIVE_COMPARISON_WORKLOAD_MISMATCH/u);
 });
+
+test('requires explicit case identifiers in both reports', () => {
+ const invalid = { ...base, rows: [{ ...row, case: undefined }] };
+ assert.throws(() => compareLiveEvidence(invalid, invalid), /LIVE_COMPARISON_REPORT_INVALID/u);
+});
