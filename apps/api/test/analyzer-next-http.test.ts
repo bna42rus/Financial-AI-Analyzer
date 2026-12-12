@@ -29,7 +29,7 @@ import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from '../../../scripts/analyzer-live-cases.ts';
-import {inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/analyzer-routing-preflight.ts';
+import {assertUnchangedRoutingWorkspace,inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/analyzer-routing-preflight.ts';
 import type {AcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
@@ -1104,7 +1104,10 @@ test('staging routing preparation verifies the cookie session and checks capacit
   return response.json();
  };
  const get=(url:string)=>secondRequest('GET',url);
- const post=(url:string,payload:unknown)=>secondRequest('POST',url,payload as Record<string,unknown>);
+ const post=async(url:string,payload:unknown)=>{
+  const response=await secondRequest('POST',url,payload as Record<string,unknown>);
+  return url==='/finance/analyzer-state'?{...response,syntheticStrongEligible:true}:response;
+ };
  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) SELECT 'second-account','second','second',provider_id,password,now(),now() FROM identity.auth_account WHERE id='first-account'");
  await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) SELECT 'second',anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy FROM commerce.access_cycle WHERE user_id='first'");
  await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT 'second',starts_at,ends_at,kind,quota,allowance_anchor FROM commerce.access_paid_window WHERE user_id='first'");
@@ -1122,6 +1125,10 @@ test('staging routing preparation verifies the cookie session and checks capacit
  assert.equal((await post('/finance/analyzer-state',{})).chats.length,97);
  await pg.owner.query("DELETE FROM finance.analyzer_chat WHERE user_id='second' AND NOT(id=ANY($1::uuid[]))",[oldIds]);
  const before=await inspectRoutingWorkspace(post,funded);
+ const outsideAcceptance=async(url:string,payload:unknown)=>url==='/finance/analyzer-state'?
+  {...await post(url,payload),syntheticStrongEligible:false}:post(url,payload);
+ await assert.rejects(inspectRoutingWorkspace(outsideAcceptance,funded),/ROUTING_SYNTHETIC_WORKSPACE_REQUIRED/);
+ await assert.rejects(assertUnchangedRoutingWorkspace(outsideAcceptance,before.summary,undefined),/ROUTING_WORKSPACE_CHANGED/);
  assert.deepEqual(new Set(before.state.chats.map((chat:{id:string})=>chat.id)),new Set(oldIds));
  const foreign=(await request('/finance/analyzer-state')).json();
  assert(foreign.chats.some((chat:{id:string})=>chat.id===firstChat.chatId));

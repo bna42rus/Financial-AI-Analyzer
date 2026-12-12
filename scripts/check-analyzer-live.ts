@@ -163,7 +163,6 @@ try{
      needsStrong&&health.models?.strong!=='ready'||!canary&&needsWeak&&health.models?.strong!=='disabled')throw Error('ROUTING_MODEL_NOT_READY');
  }
  const prepared=routing?await inspectRoutingWorkspace(post,accounting,new Set(virtual.map(c=>c.chat.chatId)).size,acceptanceFixture?.dataSet??'empty_workspace'):null;
- if((needsStrong||acceptanceFixture)&&prepared?.state.syntheticStrongEligible!==true)throw Error('ROUTING_STRONG_WORKSPACE_DENIED');
  if(prepared){
   const weak=tokenCost(accounting.price,131072,2400);
   const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);

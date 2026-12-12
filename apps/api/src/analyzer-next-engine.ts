@@ -51,7 +51,7 @@ function checksFirstRequestStatus(question:string):boolean{
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
-export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,email?:string){
+export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
  const received=performance.now();
  return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,strong,within})=>{
   const timings:NextTimings={version:'cashneuro-next-timings/2',understandMs:0,reviewMs:0,readMs:0,
@@ -276,5 +276,5 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    'strong_escalated':timings.calls.length||journal.receipt.calls.length?'primary':'server';
   if(execution.result.status==='failed')timings.failureCode=execution.result.code;
   return {...execution,timings};
- },email);
+ });
 }

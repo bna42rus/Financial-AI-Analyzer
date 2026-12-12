@@ -34,8 +34,10 @@ export async function assertUnchangedRoutingWorkspace(post:Post,summary:any,seal
  const workspace=await post('/finance/operations-page',{limit:1});
  if(workspace.generation!==summary.generation||workspace.revision!==summary.revision||workspace.workspaceTotal!==(seal?.workspaceTotal??0))
   throw Error('ROUTING_WORKSPACE_CHANGED');
+ const state=await post('/finance/analyzer-state',{});
+ if(state.syntheticStrongEligible!==true)throw Error('ROUTING_WORKSPACE_CHANGED');
  if(seal){
-  const current=verifiedRoutingSeal(workspace,await post('/finance/analyzer-state',{}),seal.dataSet);
+  const current=verifiedRoutingSeal(workspace,state,seal.dataSet);
   if(current.sealSha256!==seal.sealSha256||current.labels.some((id,i)=>id!==seal.labels[i]))throw Error('ROUTING_WORKSPACE_CHANGED');
  }
 }
@@ -46,6 +48,7 @@ export async function inspectRoutingWorkspace(post:Post,budget:ProjectBudget,cha
  if(BigInt(budget.heldAtoms)!==0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
  const summary=await post('/finance/summary',{compact:true});
  const state=await post('/finance/analyzer-state',{});
+ if(state.syntheticStrongEligible!==true)throw Error('ROUTING_SYNTHETIC_WORKSPACE_REQUIRED');
  if(!state.assistantProtocol||!state.taskProtocol||state.providerAvailable!==true)throw Error('ROUTING_PROVIDER_UNAVAILABLE');
  if(!state.customerBudget||state.customerBudget.remaining+state.customerBudget.extra<=0||
   BigInt(budget.spentAtoms)>=BigInt(budget.limitAtoms))throw Error('ROUTING_AI_BUDGET_EXHAUSTED');

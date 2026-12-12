@@ -38,6 +38,7 @@ import {cancelAccessCheckout,checkoutAccountState,disableAutoRenewal,firstChecko
 export async function createServer(config: Config) {
   if (config.assistantProvider && (config.profile !== 'finance' || !['test','staging'].includes(config.environment) || !isAssistantProvider(config.assistantProvider) || config.environment !== config.assistantProvider.environment || config.assistantProvider.pool !== config.pool || config.taskProvider || config.yandexAnalyzer || config.analyzerAdapter)) throw new Error('Assistant provider requires explicit matching acceptance configuration');
   const nextEmails=validateNextConfiguration(config.analyzerNextEmails,config.profile,config.environment,config.assistantProvider,config.analyzerNextAll??false);
+  const allStagingAnalyzer=config.environment==='staging'&&config.analyzerNextAll===true;
   if (config.taskProvider && (config.profile !== 'finance' || config.environment !== 'test' || !isCloudTaskProvider(config.taskProvider) || config.taskProvider.pool !== config.pool)) throw new Error('Task provider requires isolated test acceptance');
   if (config.accessPayments && (config.profile!=='finance'||config.accessPayments.test!==true||!['test','staging'].includes(config.environment)))throw Error('Access checkout requires an isolated test shop');
   if (!['development', 'test', 'staging'].includes(config.environment)) throw new Error('Production requires separate security and release acceptance');
@@ -344,8 +345,7 @@ export async function createServer(config: Config) {
         if(request.url.includes('?')||!methodAllowed)throw new HttpError(404,'NOT_FOUND');
         const s=await current(auth,request);if(!s||!s.user.emailVerified)throw new HttpError(401,'AUTH_REQUIRED');
         await finance.prepareFinance(db,s.user.id);
-        if(config.assistantProvider&&path.startsWith('/finance/analyzer')&&!(await analyzerAccess(db,s.user.id,s.user.email,config.assistantProvider)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
-        if(config.assistantProvider&&path==='/finance/assistant-profile'&&!(await analyzerAccess(db,s.user.id,s.user.email,config.assistantProvider)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+        if(config.assistantProvider&&(path.startsWith('/finance/analyzer')||path==='/finance/assistant-profile')&&!(await analyzerAccess(db,s.user.id,s.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
         if(tasks&&path==='/finance/analyzer-task'){
           const nextSelected=!!assistant&&await nextRequestRoute(db,s.user.id,request.body,!!nextEngine&&nextAccountEnabled(s.user.email,nextEmails,config.analyzerNextAll===true));
           // Release the outer global/auth/workspace transaction before ANY network.
@@ -353,11 +353,11 @@ export async function createServer(config: Config) {
           const authorize=async (connection:PoolClient)=>{
             const session=await current(makeAuth(config,connection,seal),request);
             if(!session||!session.user.emailVerified||session.user.id!==s.user.id||session.user.email!==s.user.email)throw new HttpError(401,'AUTH_REQUIRED');
-            if(config.assistantProvider&&!(await analyzerAccess(connection,session.user.id,session.user.email,config.assistantProvider)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+            if(config.assistantProvider&&!(await analyzerAccess(connection,session.user.id,session.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
             if(nextSelected&&!nextAccountEnabled(session.user.email,nextEmails,config.analyzerNextAll===true))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
           };
           const result=nextSelected
-            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,config.assistantProvider!,config.wrappingKey,authorize,s.user.email)
+            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,config.assistantProvider!,config.wrappingKey,authorize)
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)
             :await tasks.executeAnalyzerTask(config.pool,s.user.id,request.body,config.taskProvider!,authorize);
@@ -373,8 +373,8 @@ export async function createServer(config: Config) {
         else if(path==='/finance/ai-topup')result=await checkout!.aiTopup(db,s.user,request.body,config.testPayments,seal);
         else if(path==='/finance/analyzer-answer-rows')result=await analyzer!.analyzerAnswerRows(db,s.user.id,request.body);
         else if(path==='/finance/analyzer-state')result={...(assistant?{assistantProtocol:assistantWorkflowVersion,assistantProfile:await assistant.assistantProfile(db,s.user.id,{}),modelAvailability:config.assistantProvider?.readiness,
-          ...(config.assistantProvider?.environment==='staging'&&config.assistantProvider.strongForNextRequest?.(s.user.email)?
-            await syntheticAcceptanceState(config.assistantProvider,db,s.user.id,s.user.email):{})}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...await analyzer!.analyzerState(db,s.user.id,request.body,!!tasks||!!config.analyzerAdapter||!!config.yandexAnalyzer?.transport.allowed(s.user.email),!!tasks||!!config.yandexAnalyzer)};
+          ...(config.assistantProvider?.environment==='staging'&&config.assistantProvider.acceptanceWorkspace?
+            await syntheticAcceptanceState(config.assistantProvider,db,s.user.id):{})}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...await analyzer!.analyzerState(db,s.user.id,request.body,!!tasks||!!config.analyzerAdapter||!!config.yandexAnalyzer?.transport.allowed(s.user.email),!!tasks||!!config.yandexAnalyzer)};
         else if(path==='/finance/analyzer-chat')result=await analyzer!.analyzerChat(db,s.user.id,request.body);
         else if(path==='/finance/analyzer-query')result=await analyzer!.analyzerQuery(db,s.user.id,request.body,config.analyzerAdapter,config.yandexAnalyzer,s.user.email);
         else if(path==='/finance/analyzer-propose')result=await analyzer!.analyzerPropose(db,s.user.id,request.body);

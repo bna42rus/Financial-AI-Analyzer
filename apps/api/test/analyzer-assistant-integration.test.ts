@@ -274,7 +274,7 @@ test('a one-connection pool can complete a request without waiting for a second 
 });
 
 
-async function stagingConfig(t: any, maximumCalls = 2, allowedEmails = ['first@example.test'], clock = () => new Date(), monthly = false) {
+async function stagingConfig(t: any, maximumCalls = 2, allowedEmails = ['first@example.test'], clock = () => new Date(), monthly = false, strong = false) {
   const at = clock(), metadata = { id: 'openai/gpt-oss-120b', context_length: 131072, max_model_len: 131072 };
   const raw = { ...(monthly ? { monthly: { version:'cashneuro-staging-monthly/1',limitRub:'100',activatedAt:at.toISOString() } } : {}), realm:'staging/finance',apiKey:'synthetic-staging-key-for-tests-only',allowedEmails,
     sourceSha256:'a'.repeat(64),modelMetadataSha256:createHash('sha256').update(JSON.stringify(metadata)).digest('hex'),maximumCalls,
@@ -284,10 +284,10 @@ async function stagingConfig(t: any, maximumCalls = 2, allowedEmails = ['first@e
       price:{version:'test-staging',currency:'RUB',inputRubPerMillion:'15.86',outputRubPerMillion:'61'}},
   };
   const provider = await createStagingAssistantProvider(pg.finance,raw,async (url,options) => {
-    if(String(url).endsWith('/models'))return new Response(JSON.stringify({data:[metadata]}));
+    if(String(url).endsWith('/models'))return new Response(JSON.stringify({data:[metadata,...(strong?[{id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576}]:[])]}));
     if(String(url)===assistantTariffSource&&options?.method==='GET')return new Response(syntheticTariffPdf(),{headers:{'content-type':'application/pdf'}});
     return fetcher(url,options);
-  },raw.sourceSha256,clock);
+  },raw.sourceSha256,clock,undefined,strong,{sealedAcceptance:strong});
   assert.equal(JSON.stringify(provider.binding).includes(raw.apiKey),false); assert.equal(JSON.stringify(provider.binding).includes(allowedEmails[0]!),false);
   const dir=await mkdtemp(join(tmpdir(),'assistant-staging-kms-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const realm='staging/finance',rsa=generateKeyPairSync('rsa',{modulusLength:2048}),auth=join(dir,'auth.json'),wrapped=join(dir,'wrapped.json');
@@ -298,6 +298,33 @@ async function stagingConfig(t: any, maximumCalls = 2, allowedEmails = ['first@e
   return { config:{...config,environment:'staging' as const,baseURL:'https://test.cashneuro.ru',origin:'https://test.cashneuro.ru',assistantProvider:provider,wrappingKey:key.bytes,kmsKey:key},raw };
 }
 const stageRun = (target: Awaited<ReturnType<typeof createServer>>, b: Awaited<ReturnType<typeof body>>) => target.fastify.inject({method:'POST',url:'/finance/analyzer-task',payload:b,headers:{origin:'https://test.cashneuro.ru',cookie,'content-type':'application/json'}});
+
+test('all-Staging analyzer admits a verified account outside the legacy email list and keeps its non-synthetic workspace private',async t=>{
+  const stage=await stagingConfig(t,2,['second@example.test'],undefined,true,true);
+  assert.equal(stage.config.assistantProvider.allowed('first@example.test'),false);
+  const target=await createServer({...stage.config,analyzerNextAll:true});
+  const post=(path:string,payload:unknown)=>target.fastify.inject({method:'POST',url:path,payload:payload as Record<string,unknown>,headers:{origin:'https://test.cashneuro.ru',cookie,'content-type':'application/json'}});
+  try{
+    const state=await post('/finance/analyzer-state',{});
+    assert.equal(state.statusCode,200,state.body);
+    assert.equal(state.json().modelAvailability.strong,'ready');
+    assert.equal(state.json().syntheticStrongEligible,false);
+    assert.equal(state.json().syntheticAcceptance,undefined);
+    const chat=await post('/finance/analyzer-chat',{id:randomUUID(),create:true});
+    assert.equal(chat.statusCode,200,chat.body);
+    const context=await post('/finance/analyzer-context',{generation});
+    assert.equal(context.statusCode,200,context.body);
+    const local=await stageRun(target,{id:randomUUID(),chatId:chat.json().id,chatEpoch:chat.json().chatEpoch,
+      generation,globalRevision:context.json().revision,text:'Покажи расходы за сентябрь 2026'});
+    assert.equal(local.statusCode,200,local.body);
+    assert.equal(local.json().result.status,'completed',local.body);
+    assert.equal(local.json().result.understandingCalls,0);
+    await pg.owner.query("UPDATE identity.security_state SET status='suspended' WHERE user_id='first'");
+    const denied=await post('/finance/analyzer-state',{});
+    assert.ok([401,403].includes(denied.statusCode),denied.body);
+    assert.equal(calls,0);
+  }finally{await target.close();}
+});
 
 for (const scenario of ['prior-reported', 'current-reported', 'prior-unknown'] as const) {
   test(`monthly Staging ledger separates access quota and preserves legacy history: ${scenario}`, async t => {

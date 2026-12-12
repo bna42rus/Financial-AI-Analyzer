@@ -20,22 +20,21 @@ export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
 export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy,parallel?:boolean): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy,parallel?:boolean): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
  readonly readiness?:Readonly<{weak:ModelReadiness;strong:ModelReadiness}>;
- strongForNextRequest?(email:string|undefined):StrongNextProvider|undefined;
- /** undefined = no designated permit; null = configured but rejected. */
- acceptanceWorkspace?(db:PoolClient,userId:string,email:string|undefined):Promise<AcceptanceWorkspace|null|undefined>; };
+ strongForNextRequest?():StrongNextProvider|undefined;
+ /** Only for acceptance diagnostics. undefined = no own seal; null = failed verification. */
+ acceptanceWorkspace?(db:PoolClient,userId:string):Promise<AcceptanceWorkspace|null|undefined>; };
 const providers = new WeakSet<object>();
 export class AssistantModelAdmissionError extends AssistantError {
   readonly diagnostic: unknown;
   constructor(diagnostic: unknown) { super('ASSISTANT_MODEL_CHANGED'); this.diagnostic=diagnostic; }
 }
-export async function syntheticAcceptanceState(provider:AssistantProvider,db:PoolClient,userId:string,email:string){
- const permit=await provider.acceptanceWorkspace?.(db,userId,email);
+export async function syntheticAcceptanceState(provider:AssistantProvider,db:PoolClient,userId:string){
+ const permit=await provider.acceptanceWorkspace?.(db,userId);
+ // Retain the wire name for deployed SSH preflight bundles. Routing does not use it.
  return {syntheticStrongEligible:permit===undefined?await syntheticStrongWorkspace(db,userId):permit!==null,...(permit?{syntheticAcceptance:permit}:{})};
 }
 export const isAssistantProvider = (value: unknown): value is AssistantProvider => !!value && typeof value === 'object' && providers.has(value);
-/** Used both at dispatch and by the authorized synthetic preflight. Built-in
- * categories are allowed. A ledger, custom domain records or settings are
- * never inferred to be synthetic from their labels. */
+/** Legacy empty-workspace acceptance. Built-in categories are allowed. */
 export async function syntheticStrongWorkspace(db:PoolClient,userId:string){
  return !(await db.query(`SELECT 1 WHERE EXISTS(SELECT 1 FROM finance.transaction WHERE user_id=$1)
     OR EXISTS(SELECT 1 FROM finance.account WHERE user_id=$1)
@@ -66,16 +65,10 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
 
 /** Explicit, short-lived Staging pilot. It cannot be constructed from a test
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
-export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string, allStagingNext=false,options:{isolateCatalog?:boolean;invalidStrongConfig?:boolean;sealedAcceptance?:boolean}={}): Promise<AssistantProvider> {
+export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEnabled=false,options:{isolateCatalog?:boolean;invalidStrongConfig?:boolean;sealedAcceptance?:boolean}={}): Promise<AssistantProvider> {
   const settings = checkAssistantStagingSettings(raw,now());
   if (sourceSha256 !== settings.sourceSha256) throw new AssistantError('ASSISTANT_RELEASE_CHANGED');
-  // The historical single-account permit remains unchanged. In explicit
-  // all-Staging v2 mode, a root-configured canary email may instead use
-  // its existing customer entitlement. It does NOT gain provider.allowed
-  // access: HTTP authorization and the empty-workspace guard still run.
-  const strongConfigDenied=options.invalidStrongConfig===true||strongEmail!==undefined&&(!settings.monthly||
-      strongEmail!==strongEmail.toLowerCase()||!/^[^\s@]{1,100}@[^\s@]{1,150}\.[^\s@]{1,50}$/u.test(strongEmail)||
-      (!settings.allowedEmails.includes(strongEmail)&&allStagingNext!==true));
+  const strongConfigDenied=options.invalidStrongConfig===true||strongEnabled&&!settings.monthly;
   if(strongConfigDenied&&!options.isolateCatalog)throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
   const identity = (await pool.query('SELECT current_user AS role,current_database() AS name')).rows[0];
   if (identity?.role !== 'finance_api' || identity.name !== 'finance_staging') throw new AssistantError('ASSISTANT_DATABASE_DENIED');
@@ -85,11 +78,11 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
   // Operator probes retain strict, shared admission. The serving API checks
   // each configured model separately so a rejected partner card cannot hide
   // a valid primary card. No paid transport is admitted on a failed check.
-  const catalog=!options.isolateCatalog&&strongEmail&&inspectModel===inspectCloudTaskModel?strongPilotCatalogInspector(()=>{}):inspectModel;
+  const catalog=!options.isolateCatalog&&strongEnabled&&inspectModel===inspectCloudTaskModel?strongPilotCatalogInspector(()=>{}):inspectModel;
   const model = createCloudAssistantModel(credentials,fetcher), snapshot = structuredClone(settings);
   const classification = createCloudAssistantModel(credentials,fetcher,'classification');
   let weakReadiness:ModelReadiness='ready';
-  let strongReadiness:ModelReadiness=strongConfigDenied?'config_denied':strongEmail?'unavailable':'disabled';
+  let strongReadiness:ModelReadiness=strongConfigDenied?'config_denied':strongEnabled?'unavailable':'disabled';
   let modelAdmission;
   try{
     const metadata=await catalog(credentials,fetcher);
@@ -109,7 +102,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     weakReadiness=failure;
   }
   let strong:Awaited<ReturnType<typeof admitStrongPilot>>|undefined;
-  if(strongEmail&&!strongConfigDenied&&(options.isolateCatalog||weakReadiness==='ready')){
+  if(strongEnabled&&!strongConfigDenied&&(options.isolateCatalog||weakReadiness==='ready')){
     try{strong=await admitStrongPilot(credentials,fetcher,catalog);strongReadiness='ready';}
     catch(error){
       const failure=admissionFailure(error);
@@ -131,15 +124,13 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     allowed: (email: string) => settings.allowedEmails.includes(email.toLowerCase()),
     async budgetState(db: PoolClient) { return settings.monthly ? monthlyBudgetState(db, provider.policy) : undefined; },
     forRequest: requestModel,
-    ...(options.sealedAcceptance&&strongEmail?{async acceptanceWorkspace(db:PoolClient,userId:string,email:string|undefined){
-      if(email?.toLowerCase()!==strongEmail)return undefined;
-      try{const permits=(await Promise.all([readAcceptanceSeal('standard_ledger'),readAcceptanceSeal('goal_history'),readAcceptanceSeal('credit_ledger')])).filter(p=>p!==undefined);
-       const matching=permits.filter(p=>p.userId===userId);
-       return matching.length===1?await inspectAcceptanceSeal(db,userId,sourceSha256,matching[0]!,now()):permits.length?null:undefined;}
+    ...(options.sealedAcceptance?{async acceptanceWorkspace(db:PoolClient,userId:string){
+      try{const permits=(await Promise.all([readAcceptanceSeal('standard_ledger',userId),readAcceptanceSeal('goal_history',userId),readAcceptanceSeal('credit_ledger',userId)])).filter(p=>p!==undefined);
+       return permits.length===1?await inspectAcceptanceSeal(db,userId,sourceSha256,permits[0]!,now()):permits.length?null:undefined;}
       catch{return null;}
     }}:{}),
-    strongForNextRequest(email:string|undefined) {
-      if(!strong||email?.toLowerCase()!==strongEmail)return undefined;
+    strongForNextRequest() {
+      if(!strong)return undefined;
       return {model:()=>strong.model,policy:costPolicy({...provider.policy,price:strong.profile.price})};
     },
     forNextRequest:()=>admitted(createCloudAssistantModel(credentials,fetcher,'assistant','cashneuro-intent-prototype/1')),

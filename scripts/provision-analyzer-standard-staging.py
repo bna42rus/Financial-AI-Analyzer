@@ -60,8 +60,8 @@ def main():
         raise RuntimeError('ACCEPTANCE_ACTIVE_PROCESS_REQUIRED')
     # Read the active process configuration without printing it.
     env = dict(item.split(b'=', 1) for item in Path('/proc', pid, 'environ').read_bytes().split(b'\0') if b'=' in item)
-    if env.get(b'APP_ENV') != b'staging' or env.get(b'API_PROFILE') != b'finance' or env.get(b'CASHNEURO_ANALYZER_DEEPSEEK') != b'1' or env.get(b'CASHNEURO_ANALYZER_DEEPSEEK_EMAIL', b'').decode().lower() != email:
-        raise RuntimeError('ACCEPTANCE_STRONG_ACCOUNT_NOT_CONFIGURED')
+    if env.get(b'APP_ENV') != b'staging' or env.get(b'API_PROFILE') != b'finance':
+        raise RuntimeError('ACCEPTANCE_STAGING_PROFILE_REQUIRED')
     db_url = env.get(b'DATABASE_URL', b'').decode()
     url = urlsplit(db_url)
     if url.scheme not in ('postgres', 'postgresql') or url.hostname not in ('127.0.0.1', 'localhost') or url.port != 5411 or url.username != 'finance_api' or url.path != '/finance_staging' or url.query or url.fragment:

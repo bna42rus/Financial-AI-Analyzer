@@ -17,7 +17,7 @@ import {checkedAssistantReceipt} from './assistant-journal.ts';
 import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
 import {nextReceiptPhases,strongDispatchIndex,strongUnderstandingIndex,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
-import {isAssistantProvider,syntheticStrongWorkspace} from './analyzer-assistant-provider.ts';
+import {isAssistantProvider} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
 import type {NextDiagnosticCode,NextReviewDecision} from './analyzer-next-turn.ts';
 import type {DispatchBound} from '../../../packages/analyzer/src/cost.ts';
@@ -43,7 +43,7 @@ type Expected={checkpointMac:string|null;globalRevision:number;dataRevision:stri
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)fail('TASK_REVISION_INVALID');return value as number;};
 
-export async function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,execute:(context:NextStoreContext)=>Promise<NextExecution>,email?:string):Promise<NextReply>{
+export async function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,execute:(context:NextStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
  if(!isAssistantProvider(provider)||provider.pool!==pool)throw new HttpError(503,'AI_UNAVAILABLE');
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),text:cleanAssistantQuestion(b.text)};
@@ -173,8 +173,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    if(((await savedContext(db))?.mac??null)!==expected.checkpointMac)fail('AI_STATE_CHANGED');
    const cycle=await analyzerCycle(db,userId);if(cycle?.anchorExact!==claim.row.anchorExact||cycle?.startExact!==claim.row.periodExact)fail('AI_QUOTA_PERIOD_CHANGED');
   };
-  const admittedStrong=provider.strongForNextRequest?.(email);
-  const emptyForStrong=(db:PoolClient)=>provider.environment==='test'||syntheticStrongWorkspace(db,userId);
+  const strong=provider.strongForNextRequest?.();
   const initial=await within(async db=>{
    await guard(db);
    const run=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
@@ -202,12 +201,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
        u.inputTokens>row.quoted_input_tokens||u.outputTokens>row.quoted_output_tokens))fail('AI_COST_RECONCILIATION_REQUIRED');
     }
    }
-   const acceptance=await provider.acceptanceWorkspace?.(db,userId,email);
-   if(acceptance===null)fail('ASSISTANT_PILOT_ACCESS_DENIED');
-   return {acceptance,strong:admittedStrong&&(acceptance!==undefined||await emptyForStrong(db))?admittedStrong:undefined,checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),receipt:recovered};
+   return {checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),receipt:recovered};
   });
   const receipt=initial.receipt;
-  const strong=initial.strong;
   const assertReceipt=()=>{
    if(!validNextReceiptRoute(receipt)||receipt.route&&!strong||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
@@ -233,9 +229,6 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    assertReceipt();
    const strongIndex=strongDispatchIndex(receipt);
    if(index!==receipt.calls.length||index>=nextReceiptPhases(receipt).length)fail('ASSISTANT_CALL_LIMIT');
-   const acceptance=await provider.acceptanceWorkspace?.(db,userId,email);
-   if(acceptance===null||!isDeepStrictEqual(acceptance,initial.acceptance))fail('ASSISTANT_PILOT_ACCESS_DENIED');
-   if(index===strongIndex&&acceptance===undefined&&!await emptyForStrong(db))fail('ASSISTANT_PILOT_ACCESS_DENIED');
    const policy=index===strongIndex?strong?.policy:provider.policy;
    const expectedBound=index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
     inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:provider.model.bound;

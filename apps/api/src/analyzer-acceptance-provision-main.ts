@@ -28,7 +28,8 @@ try{
   typeof input.databaseUrl!=='string'||typeof input.sourceSha256!=='string')throw Error('ACCEPTANCE_PREPARATION_INPUT_INVALID');
  const dataSet:SealedDataSet=input.dataSet??'standard_ledger';
  if(dataSet!=='standard_ledger'&&dataSet!=='goal_history'&&dataSet!=='credit_ledger')throw Error('ACCEPTANCE_DATASET_INVALID');
- const acceptanceSealPath=acceptanceSealPathFor(dataSet),pending=acceptanceSealDirectory+'/.pending-'+dataSet.replaceAll('_','-')+'.json';
+ const acceptanceSealPath=acceptanceSealPathFor(dataSet,input.userId);
+ const pending=acceptanceSealPath+'.pending',legacyPending=acceptanceSealDirectory+'/.pending-'+dataSet.replaceAll('_','-')+'.json';
  const operations=dataSet==='goal_history'?9:dataSet==='credit_ledger'?2:20;
  stagingDatabase('staging',input.databaseUrl);
  const url=new URL(input.databaseUrl);
@@ -48,7 +49,11 @@ try{
   await prepareFinance(db,input.userId);
   const account=(await db.query('SELECT email,email_verified FROM identity.auth_user WHERE id=$1',[input.userId])).rows[0];
   if(!account?.email_verified||account.email.toLowerCase()!==input.email)throw Error('ACCEPTANCE_ACCOUNT_MISMATCH');
-  const existing=await readAcceptanceSeal(dataSet),unpublished=await pendingSeal(pending,dataSet);
+  const existing=await readAcceptanceSeal(dataSet,input.userId),scopedPending=await pendingSeal(pending,dataSet);
+  if(scopedPending&&scopedPending.userId!==input.userId)throw Error('ACCEPTANCE_PENDING_SEAL_DENIED');
+  const legacy=await pendingSeal(legacyPending,dataSet);
+  const unpublished=scopedPending??(legacy?.userId===input.userId?legacy:undefined);
+  if(scopedPending&&legacy?.userId===input.userId)throw Error('ACCEPTANCE_PENDING_SEAL_RECONCILIATION_REQUIRED');
   if(process.argv[2]==='--verify'){
    if(!existing||unpublished||!await inspectAcceptanceSeal(db,input.userId,source,existing))throw Error('ACCEPTANCE_SEAL_NOT_READY');
    await db.query('ROLLBACK');committed=true;
@@ -68,7 +73,7 @@ try{
     }else if(prior.version==='cashneuro-credit-ledger-acceptance-seal/1')permit=await makeCreditAcceptanceSeal(db,input.userId,source,prior.labels);
     else permit=await makeAcceptanceSeal(db,input.userId,source,prior.labels);
    }else permit=await prepareStandardAcceptance(db,input.userId,source,dataSet);
-   if(unpublished)await unlink(pending);
+   if(unpublished)await unlink(scopedPending?pending:legacyPending);
    const file=await open(pending,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
    wrotePending=true;
    try{await file.writeFile(JSON.stringify(permit)+'\n');await file.sync();}finally{await file.close();}

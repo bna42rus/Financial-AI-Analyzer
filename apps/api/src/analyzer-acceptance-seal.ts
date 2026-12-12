@@ -17,7 +17,10 @@ const version='cashneuro-standard-acceptance-seal/1' as const;
 const goalVersion='cashneuro-goal-history-acceptance-seal/1' as const;
 const creditVersion='cashneuro-credit-ledger-acceptance-seal/1' as const;
 export type SealedDataSet='standard_ledger'|'goal_history'|'credit_ledger';
-export const acceptanceSealPathFor=(dataSet:SealedDataSet)=>dataSet==='standard_ledger'?acceptanceSealPath:acceptanceSealDirectory+(dataSet==='goal_history'?'/goal-history.json':'/credit-ledger.json');
+export function acceptanceSealPathFor(dataSet:SealedDataSet,userId?:string){
+ const legacy=dataSet==='standard_ledger'?acceptanceSealPath:acceptanceSealDirectory+(dataSet==='goal_history'?'/goal-history.json':'/credit-ledger.json');
+ return userId===undefined?legacy:legacy.slice(0,-5)+'-'+createHash('sha256').update(userId).digest('hex')+'.json';
+}
 const month=(now:Date)=>calendarDay(now,'Europe/Moscow').slice(0,7);
 const hash=/^[a-f0-9]{64}$/u,uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu;
 type SealBase={sourceSha256:string;userId:string;generation:string;revision:string;snapshotSha256:string;labels:string[];expiresAt:string};
@@ -37,18 +40,23 @@ export function parseAcceptanceSeal(raw:unknown):AcceptanceSeal{
 }
 /** Only the dedicated root-owned path. ENOENT is ordinary unconfigured mode.
  * Malformed/unsafe files do not silently become permission to use data. */
-export async function readAcceptanceSeal(dataSet:SealedDataSet='standard_ledger'):Promise<AcceptanceSeal|undefined>{
+export async function readAcceptanceSeal(dataSet:SealedDataSet,userId:string):Promise<AcceptanceSeal|undefined>{
  let directory;
  try{directory=await lstat(acceptanceSealDirectory);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw e;}
  if(!directory.isDirectory()||directory.uid!==0||(directory.mode&0o022)!==0)throw Error('ACCEPTANCE_SEAL_DIRECTORY_DENIED');
- let fd;
- try{fd=await open(acceptanceSealPathFor(dataSet),constants.O_RDONLY|constants.O_NOFOLLOW);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw e;}
- try{
-  const stat=await fd.stat();
-  if(!stat.isFile()||stat.uid!==0||(stat.mode&0o022)!==0||stat.nlink!==1||stat.size>16384)throw Error('ACCEPTANCE_SEAL_FILE_DENIED');
-  const parsed=parseAcceptanceSeal(JSON.parse(await fd.readFile('utf8')));
-  if(sealDataSet(parsed)!==dataSet)throw Error('ACCEPTANCE_SEAL_INVALID');return parsed;
- }finally{await fd.close();}
+ const scoped=acceptanceSealPathFor(dataSet,userId);
+ for(const path of [scoped,acceptanceSealPathFor(dataSet)]){
+  let fd;
+  try{fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')continue;throw e;}
+  try{
+   const stat=await fd.stat();
+   if(!stat.isFile()||stat.uid!==0||(stat.mode&0o022)!==0||stat.nlink!==1||stat.size>16384)throw Error('ACCEPTANCE_SEAL_FILE_DENIED');
+   const parsed=parseAcceptanceSeal(JSON.parse(await fd.readFile('utf8')));
+   if(sealDataSet(parsed)!==dataSet||path===scoped&&parsed.userId!==userId)throw Error('ACCEPTANCE_SEAL_INVALID');
+   if(parsed.userId===userId)return parsed;
+  }finally{await fd.close();}
+ }
+ return undefined;
 }
 const digest=(v:unknown)=>createHash('sha256').update(stableJSON(v)).digest('hex');
 /** Bound the reads before projecting. All hashes and identifiers stay inside

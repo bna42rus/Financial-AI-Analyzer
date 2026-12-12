@@ -166,9 +166,9 @@ test('Staging-wide admission sees another account reserve through shared project
  await assert.rejects(prepareMonthlyDispatch(db,policy),/RECONCILIATION_REQUIRED/);assert.ok(queries.some(sql=>sql.includes('reserved_atoms>0')));assert.ok(!queries.some(sql=>sql.includes('UPDATE')||sql.includes('DELETE')));
 });
 
-test('ordinary Staging enables the admitted strong profile only for its configured synthetic account',async()=>{
+test('Strong is a global Staging switch, preserves the project limits and makes no model POST on admission',async()=>{
  const settings=monthlyClassificationAdmission(legacy(),totals,'d'.repeat(64),at);
- const email=settings.allowedEmails[0]!;
+ const original=structuredClone(settings);
  const pool={async query(sql:string){return {rows:sql.includes('current_user')?[{role:'finance_api',name:'finance_staging'}]:[]};}} as unknown as Pool;
  let gets=0;
  const model={id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576};
@@ -177,44 +177,30 @@ test('ordinary Staging enables the admitted strong profile only for its configur
   assert.equal(options?.method,'GET');gets++;
   return Response.json({data:[{id:'openai/gpt-oss-120b',context_length:131072,max_model_len:131072},...strong]});
  };
- const off=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at);
- assert.equal(off.strongForNextRequest?.(email),undefined);
- const on=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email);
+ const off=await createStagingAssistantProvider(pool,settings,fetcher,settings.sourceSha256,()=>at);
+ assert.equal(off.strongForNextRequest?.(),undefined);
+ assert.equal(off.readiness?.strong,'disabled');
+ await assert.rejects(createStagingAssistantProvider(pool,legacy(),fetcher,legacy().sourceSha256,()=>at,undefined,true),/CONFIGURATION_DENIED/);
+ const on=await createStagingAssistantProvider(pool,settings,fetcher,settings.sourceSha256,()=>at,undefined,true);
  assert.equal(gets,2);assert.deepEqual(on.binding,off.binding);
- assert.equal(on.strongForNextRequest?.('different@example.test'),undefined);
- const selected=on.strongForNextRequest?.(email)!;
+ assert.equal(on.allowed('new@example.test'),false);
+ const selected=on.strongForNextRequest?.()!;
  assert.equal(selected.model().bound.modelVersion,model.id);
  assert.equal(selected.policy.price.inputRubPerMillion,'183');
  assert.equal(selected.policy.price.outputRubPerMillion,'732');
  assert.deepEqual({...selected.policy,price:on.policy.price},on.policy);
- await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,'different@example.test'),/CONFIGURATION_DENIED/);
- assert.equal(gets,2);
- strong=[];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email));
- strong=[{...model,max_model_len:2000}];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email),/STRONG_CATALOG_LIMITS_CHANGED/);
+ assert.deepEqual(settings,original);
+ strong=[];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,settings.sourceSha256,()=>at,undefined,true));
+ strong=[{...model,max_model_len:2000}];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,settings.sourceSha256,()=>at,undefined,true),/STRONG_CATALOG_LIMITS_CHANGED/);
 });
 
-test('all-Staging next canary admits one explicit entitled-account candidate without granting legacy access',async()=>{
- const settings=monthlyClassificationAdmission(legacy(),totals,'d'.repeat(64),at);
- const original=structuredClone(settings),email='canary@example.test';
- const pool={async query(sql:string){return {rows:sql.includes('current_user')?[{role:'finance_api',name:'finance_staging'}]:[]};}} as unknown as Pool;
- let gets=0;
- const fetcher:typeof fetch=async(_url,options)=>{
-  assert.equal(options?.method,'GET');gets++;
-  return Response.json({data:[{id:'openai/gpt-oss-120b',context_length:131072,max_model_len:131072},
-   {id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576}]});
- };
- await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email),/CONFIGURATION_DENIED/);
- await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,'bad email',true),/CONFIGURATION_DENIED/);
- await assert.rejects(createStagingAssistantProvider(pool,{...legacy(),sourceSha256:'d'.repeat(64)},fetcher,'d'.repeat(64),()=>at,undefined,email,true),/CONFIGURATION_DENIED/);
- assert.equal(gets,0);
- const on=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true);
- assert.equal(gets,1);
- assert.equal(on.allowed(email),false);
- assert.equal(on.allowed(settings.allowedEmails[0]!),true);
- assert.equal(on.strongForNextRequest?.(email)?.model().bound.modelVersion,'deepseek-ai/DeepSeek-V4-Pro');
- assert.equal(on.strongForNextRequest?.(settings.allowedEmails[0]!),undefined);
- assert.equal(on.strongForNextRequest?.('other@example.test'),undefined);
- assert.deepEqual(settings,original);
+test('legacy Strong email is ignored and the Staging kill switch remains strict', async()=>{
+ const {stagingStrongEnabled}=await import('../src/analyzer-assistant-config.ts');
+ assert.equal(stagingStrongEnabled({}),false);
+ assert.equal(stagingStrongEnabled({CASHNEURO_ANALYZER_DEEPSEEK:'0',CASHNEURO_ANALYZER_DEEPSEEK_EMAIL:'ignored'}),false);
+ assert.equal(stagingStrongEnabled({CASHNEURO_ANALYZER_DEEPSEEK:'1'}),true);
+ assert.equal(stagingStrongEnabled({CASHNEURO_ANALYZER_DEEPSEEK:'1',CASHNEURO_ANALYZER_DEEPSEEK_EMAIL:'ignored'}),true);
+ assert.throws(()=>stagingStrongEnabled({CASHNEURO_ANALYZER_DEEPSEEK:'yes'}),/CONFIGURATION_DENIED/);
 });
 
 test('RES10 serving admission isolates denied or unavailable models without opening a dispatch',async()=>{
@@ -230,18 +216,17 @@ test('RES10 serving admission isolates denied or unavailable models without open
    ...(strongCard?[{id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576}]:[]),
   ]});
  };
- const make=(invalidStrongConfig=false)=>createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true,invalidStrongConfig});
+ const make=(invalidStrongConfig=false)=>createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,true,{isolateCatalog:true,invalidStrongConfig});
  const on=await make();
  assert.deepEqual(on.readiness,{weak:'ready',strong:'catalog_mismatch'});assert.equal(gets,2);
- assert.equal(on.allowed(email),true);assert.equal(on.strongForNextRequest?.(email),undefined);
+ assert.equal(on.allowed(email),true);assert.equal(on.strongForNextRequest?.(),undefined);
  assert.deepEqual((await make(true)).readiness,{weak:'ready',strong:'config_denied'});assert.equal(gets,3);
  strongCard=true;
  assert.deepEqual((await make()).readiness,{weak:'ready',strong:'ready'});
  weakCard=false;
  const strongOnly=await make();
  assert.deepEqual(strongOnly.readiness,{weak:'catalog_mismatch',strong:'ready'});
- assert.ok(strongOnly.strongForNextRequest?.(email));
- assert.equal(strongOnly.strongForNextRequest?.('other@example.test'),undefined);
+ assert.ok(strongOnly.strongForNextRequest?.());
  down=true;
  const offline=await make();
  assert.deepEqual(offline.readiness,{weak:'unavailable',strong:'unavailable'});
