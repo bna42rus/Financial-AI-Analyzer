@@ -11,9 +11,15 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 SOCKET = "/run/cashneuro-ssh-preflight.sock"
+STATUS_SOCKET = "/run/cashneuro-ssh-status.sock"
 UNIT = "cashneuro-staging-api@finance.service"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 FAIL = re.compile(rb"PREFLIGHT_WORKER_FAILED ([A-Z_]{2,90})")
+SHA = re.compile(r"[a-f0-9]{40}")
+CODE = re.compile(r"[A-Z_]{2,90}")
+DATASETS = ("standard_ledger", "goal_history", "credit_ledger", "empty_workspace")
+ACCOUNT = Path("/etc/cashneuro/ssh-preflight/account.json")
+STATUS_COMMANDS = ("status", *("readiness " + dataset for dataset in DATASETS))
 
 
 def run(args, *, data=None, user=None, timeout=16):
@@ -45,17 +51,15 @@ def read_account(path):
     if (set(value) != {"email", "password", "dataSet", "chatSlots"}
             or not isinstance(value["email"], str) or not re.fullmatch(r"[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}", value["email"])
             or not isinstance(value["password"], str) or not 1 <= len(value["password"]) <= 4096
-            or value["dataSet"] not in ("standard_ledger", "goal_history", "credit_ledger")
+            or value["dataSet"] not in DATASETS
             or type(value["chatSlots"]) is not int or not 1 <= value["chatSlots"] <= 100):
         raise ValueError("PREFLIGHT_ACCOUNT_FILE_INVALID")
     return value
 
 
-def preflight(account_path="/etc/cashneuro/ssh-preflight/account.json"):
+def verify_account(account):
     if os.geteuid() != 0:
         raise ValueError("PREFLIGHT_SERVICE_REQUIRED")
-    sha = active_sha()
-    account = read_account(account_path)
     diagnostic = json.loads(run(["/usr/bin/python3", "-I",
                                  str(ROOT / "scripts/diagnose-analyzer-cost-staging.py"), "--request-ids-stdin"],
                                 data=json.dumps({"email": account["email"], "ids": []}).encode()))
@@ -73,6 +77,11 @@ def preflight(account_path="/etc/cashneuro/ssh-preflight/account.json"):
         raise ValueError(match[1].decode() if match else "PREFLIGHT_WORKER_ERROR") from None
     if not result.splitlines() or result.splitlines()[-1] != b"PREFLIGHT_WORKER_OK":
         raise ValueError("PREFLIGHT_WORKER_ERROR")
+
+
+def preflight(account_path=ACCOUNT):
+    sha = active_sha()
+    verify_account(read_account(account_path))
     if active_sha() != sha:
         raise ValueError("STAGING_ACTIVE_RELEASE_CHANGED")
     print("ACTIVE_SHA", sha)
@@ -80,18 +89,103 @@ def preflight(account_path="/etc/cashneuro/ssh-preflight/account.json"):
     print("PREFLIGHT_OK")
 
 
-def dispatch():
-    if os.environ.get("SSH_ORIGINAL_COMMAND") != "preflight":
+def error_code(error):
+    code = str(error) if type(error) is ValueError else ""
+    return code if CODE.fullmatch(code) else "PREREQUISITE_FAILED"
+
+
+def dataset_account(dataset):
+    try:
+        account = read_account(ACCOUNT.with_name("account-" + dataset + ".json"))
+    except FileNotFoundError:
+        try:
+            account = read_account(ACCOUNT)
+        except FileNotFoundError:
+            raise ValueError("PREFLIGHT_ACCOUNT_NOT_CONFIGURED") from None
+        if account["dataSet"] != dataset:
+            raise ValueError("PREFLIGHT_ACCOUNT_NOT_CONFIGURED") from None
+    if account["dataSet"] != dataset:
+        raise ValueError("PREFLIGHT_ACCOUNT_DATASET_MISMATCH")
+    return account
+
+
+def status_report(command):
+    dataset = command.removeprefix("readiness ") if command != "status" else None
+    report = {"version": "cashneuro-staging-status/1", "activeSha": None, "dataset": dataset,
+              "state": "blocked", "code": None, "paidCalls": 0}
+    try:
+        if os.geteuid() != 0 or command not in STATUS_COMMANDS:
+            raise ValueError("ACCESS_DENIED")
+        sha = active_sha()
+        if dataset:
+            verify_account(dataset_account(dataset))
+            if active_sha() != sha:
+                raise ValueError("STAGING_ACTIVE_RELEASE_CHANGED")
+        report.update(activeSha=sha, state="ready")
+    except Exception as error:
+        report["code"] = error_code(error)
+    return report
+
+
+def validate_status(data, command):
+    report = json.loads(data)
+    if (type(report) is not dict or set(report) != {"version", "activeSha", "dataset", "state", "code", "paidCalls"}
+            or report["version"] != "cashneuro-staging-status/1"
+            or report["dataset"] != (None if command == "status" else command.removeprefix("readiness "))
+            or type(report["paidCalls"]) is not int or report["paidCalls"] != 0):
+        raise ValueError("STAGING_STATUS_INVALID")
+    sha, code = report["activeSha"], report["code"]
+    if report["state"] == "ready" and type(sha) is str and SHA.fullmatch(sha) and code is None:
+        return report
+    if report["state"] == "blocked" and sha is None and type(code) is str and CODE.fullmatch(code):
+        return report
+    raise ValueError("STAGING_STATUS_INVALID")
+
+
+def serve_status():
+    # systemd passes the accepted socket as stdin. Reject partial/oversized requests.
+    with socket.socket(fileno=os.dup(0)) as connection:
+        connection.settimeout(3)
+        with connection.makefile("rb") as request:
+            data = request.read(65).decode("ascii")
+            if not data.endswith("\n"):
+                return 1
+            command = data[:-1]
+    if command not in STATUS_COMMANDS:
+        return 1
+    print(json.dumps(status_report(command), separators=(",", ":")))
+    return 0
+
+
+def socket_request(path, command=None):
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(110)
+        connection.connect(path)
+        if command is not None:
+            connection.sendall(command.encode("ascii") + b"\n")
+            connection.shutdown(socket.SHUT_WR)
+        with connection.makefile("rb") as response:
+            data = response.read(1025)
+        if len(data) > 1024:
+            raise ValueError()
+        return data
+
+
+def dispatch(status_enabled=False):
+    command = os.environ.get("SSH_ORIGINAL_COMMAND")
+    if status_enabled and command in STATUS_COMMANDS:
+        try:
+            report = validate_status(socket_request(STATUS_SOCKET, command), command)
+            print(json.dumps(report, separators=(",", ":")))
+            return 0 if report["state"] == "ready" else 1
+        except (OSError, ValueError):
+            print("STAGING_STATUS_UNAVAILABLE")
+            return 1
+    if command != "preflight":
         print("ACCESS_DENIED")
         return 1
     try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.settimeout(110)
-            connection.connect(SOCKET)
-            with connection.makefile("rb") as response:
-                data = response.read(1025)
-            if len(data) > 1024:
-                raise ValueError()
+        data = socket_request(SOCKET)
         lines = data.decode("ascii").splitlines()
         if (len(lines) == 3 and re.fullmatch(r"ACTIVE_SHA [a-f0-9]{40}", lines[0])
                 and lines[1:] == ["ANALYZER_PREFLIGHT_OK", "PREFLIGHT_OK"]):
@@ -115,8 +209,14 @@ if __name__ == "__main__":
             else:
                 preflight()
         except Exception as error:
-            code = str(error) if type(error) is ValueError else ""
-            print("PREFLIGHT_FAILED", code if re.fullmatch(r"[A-Z_]{2,90}", code) else "PREREQUISITE_FAILED")
+            print("PREFLIGHT_FAILED", error_code(error))
             sys.exit(1)
+    elif args == ["--serve-status"]:
+        try:
+            sys.exit(serve_status())
+        except (OSError, ValueError):
+            sys.exit(1)
+    elif args == ["--dispatch-status"]:
+        sys.exit(dispatch(status_enabled=True))
     else:
-        sys.exit(dispatch())
+        sys.exit(dispatch() if not args else 1)

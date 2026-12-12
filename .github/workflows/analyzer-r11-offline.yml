@@ -43,6 +43,11 @@ jobs:
           node --experimental-transform-types --test scripts/analyzer-acceptance-readiness.test.mjs scripts/analyzer-acceptance-detail.test.mjs scripts/analyzer-offline-evidence.test.mjs scripts/analyzer-live-evidence.test.mjs scripts/analyzer-generated-holdout.test.mjs
       - name: Acceptance runner pacing
         run: node --experimental-transform-types --test scripts/analyzer-acceptance-pacing.test.mjs
+      - name: Restricted staging readiness and acceptance checkpoints
+        run: |
+          python3 -B scripts/test-staging-ssh-status.py
+          bash -n scripts/check-analyzer-routing-staging.sh
+          node --experimental-transform-types --test scripts/analyzer-acceptance-journal.test.mjs scripts/analyzer-compare-live-evidence.test.mjs
       - name: Analyzer core regression
         if: ${{ !cancelled() }}
         run: node --experimental-transform-types --test packages/analyzer/test/next-*.test.ts packages/analyzer/test/obligations.test.ts

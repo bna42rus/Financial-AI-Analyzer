@@ -24,6 +24,7 @@ import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 import {acceptanceClockDay} from './analyzer-calendar-oracle.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
 import {loadPublicAcceptanceFixtures} from './analyzer-v2-coverage.mjs';
+import {openAcceptanceJournal} from './analyzer-acceptance-journal.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
 const novelRetest=process.argv.includes('--novel-retest');
@@ -41,6 +42,7 @@ function option(name:string){
 }
 const names=option('--cases')?.split(','),group=option('--group'),resume=option('--resume-results');
 const fixtureFile=option('--acceptance-fixture'),scenarioIds=option('--acceptance-scenarios')?.split(','),offlineFile=option('--acceptance-offline-evidence');
+const journalDir=option('--acceptance-journal-dir');
 if(offlineFile&&!fixtureFile)throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
 if(scenarioIds&&!fixtureFile)throw Error('ACCEPTANCE_SCENARIO_SELECTION_INVALID');
 if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
@@ -50,6 +52,9 @@ if(acceptanceFixture){
  if(acceptanceFixture.corpus==='public_dev')assertRegisteredPublicAcceptanceFixture(acceptanceFixture,await loadPublicAcceptanceFixtures());
 }
 const releaseEvidence=acceptanceFixture?acceptanceReleaseEvidence(process.env.CASHNEURO_ACCEPTANCE_RUNNER_SHA,process.env.CASHNEURO_ACCEPTANCE_ACTIVE_SHA):null;
+if(journalDir&&(!acceptanceFixture||preflightOnly))throw Error('ACCEPTANCE_JOURNAL_SCOPE_INVALID');
+if(acceptanceFixture&&!preflightOnly&&(!journalDir||!releaseEvidence||!offlineFile||!process.env.CASHNEURO_ACCEPTANCE_SOURCE_ROOT))
+ throw Error('ACCEPTANCE_JOURNAL_AND_EXACT_RELEASE_REQUIRED');
 let offlineEvidenceSha:string|null=null;
 if(acceptanceFixture&&releaseEvidence){
  if(!preflightOnly&&!offlineFile)throw Error('ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED');
@@ -72,7 +77,7 @@ const routingAccount=process.env.CASHNEURO_ROUTING_ACCOUNT;
 if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_ACCOUNT_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture=','--acceptance-scenarios=','--acceptance-offline-evidence='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
+const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture=','--acceptance-scenarios=','--acceptance-offline-evidence=','--acceptance-journal-dir='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??(acceptanceFixture?serverCap:'5'),stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
@@ -135,6 +140,7 @@ function checkNovelBudget(report:any){
 }
 let failed=0,tested=0,total=0,stopped=false;
 let completedSummary=false,semanticObserved=false;
+let journal:ReturnType<typeof openAcceptanceJournal>|undefined;
 
 try{
  if(acceptanceFixture)logAcceptanceManifest();
@@ -191,13 +197,21 @@ try{
   await post('/auth/sign-out',{});
   process.exit(0);
  }
+ if(journalDir&&acceptanceFixture&&releaseEvidence&&offlineEvidenceSha){
+  journal=openAcceptanceJournal(journalDir,process.env.CASHNEURO_ACCEPTANCE_SOURCE_ROOT!,{
+   runId,runnerSha:releaseEvidence.runnerSha,deployedSha:releaseEvidence.deployedSha,
+   fixtureSha:acceptanceFixture.sha256,evidenceSha:offlineEvidenceSha,
+   planned:plannedCases.map(c=>c.name),scenarios:acceptanceFixture.scenarios.map(s=>s.id),
+  });
+  if(journal.paused())throw Error('ACCEPTANCE_PAUSED');
+ }
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
  const dates=catalogueSuite||novel||routing?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel||routing?null:await create('Автопроверка: кредит');
  const query=(month:string,group?:string)=>(a:any)=>a?.query?.metric==='expenses'&&a.query.filter.from===`2026-${month}-01`&&(!group||a.query.grouping===group);
  const calc=(payment:string,rate='22')=>(a:any)=>a?.calculation?.kind==='loan'&&calculatorRublesMinor(a.calculation.input.principalRubles)==='50000000'&&a.calculation.input.months===60&&a.calculation.input.payment===payment&&calculatorRublesMinor(a.calculation.input.annualRatePercent)===calculatorRublesMinor(rate);
  const selectedChats=new Map<string,Awaited<ReturnType<typeof create>>>();
- if(routing)for(const {chat} of virtual)if(!selectedChats.has(chat.chatId))selectedChats.set(chat.chatId,await create(chat.chatId));
- const cases:SelectedCase[]=routing?virtual.map(c=>({...c,chat:selectedChats.get(c.chat.chatId)!})):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
+ if(routing&&!acceptanceFixture)for(const {chat} of virtual)if(!selectedChats.has(chat.chatId))selectedChats.set(chat.chatId,await create(chat.chatId));
+ const cases:SelectedCase[]=routing?(acceptanceFixture?virtual:virtual.map(c=>({...c,chat:selectedChats.get(c.chat.chatId)!}))):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
   {name:'expenses-october',chat:dates,text:'Сколько я потратил за октябрь 2026 года?',check:query('10')},
   {name:'group-followup',chat:dates,text:'А по категориям?',check:query('10','category')},
   {name:'month-followup',chat:dates,text:'А за сентябрь?',check:query('09','category')},
@@ -216,11 +230,25 @@ try{
  if(!acceptanceFixture)logAcceptanceManifest();
  const checked=new Map<string,{ok:boolean;ms:number;cost:bigint}>();
  for(const c of cases){
+  if(journal?.paused()){stopped=true;console.log('STOP: ACCEPTANCE_PAUSED');break;}
   if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);caseStatuses.set(c.name,'BLOCKED');console.log('ACCEPTANCE_CASE '+JSON.stringify({runId,case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED',ms:null,calls:null}));continue;}
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   if(novel)checkNovelBudget(cost());
   if(routing)await assertUnchangedRoutingWorkspace(post,summary,prepared?.seal);
-  const id=randomUUID();requestIds.push(id);const calendarStarted=c.acceptance?.expected.calendarOracle?acceptanceClockDay():undefined;const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
+  let chat=c.chat;
+  if(c.acceptance&&journal){
+   const existing=selectedChats.get(chat.chatId);
+   if(existing)chat=existing;
+   else{
+    journal.claim(c.acceptance.scenario);
+    chat=await create(chat.chatId);
+    selectedChats.set(c.chat.chatId,chat);
+   }
+   if(journal.paused()){stopped=true;console.log('STOP: ACCEPTANCE_PAUSED');break;}
+  }
+  const id=randomUUID();
+  journal?.record({event:'request',case:c.name,requestId:id});
+  requestIds.push(id);const calendarStarted=c.acceptance?.expected.calendarOracle?acceptanceClockDay():undefined;const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
   if(routing)await assertUnchangedRoutingWorkspace(post,summary,prepared?.seal);
@@ -264,6 +292,7 @@ try{
    firstFailure:receipt.timings?.firstFailure??null,code:code??null,billingChecked:routing,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:routing?billingSafe:null},failedAssertions:fixtureResult?.checks??[],
    failureClass:ok?null:!billingSafe?'BILLING_OR_RECEIPT':!statusOk?'OUTCOME_MISMATCH':!routeOk||!modelOk?'ROUTE_MISMATCH':'ANSWER_ORACLE_MISMATCH',
    ms,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,models:receipt.models,billing:receipt.billing,timings:receipt.timings,replayed:false}));
+  journal?.record({event:'result',case:c.name,requestId:id,status:ok?'PASS':'FAIL'});
   activeCase=undefined;
   console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
@@ -279,7 +308,7 @@ try{
   if(routing&&(!billingSafe||c.route==='local'&&Number(receipt.calls)>0)){
    stopped=true;console.log('STOP: ROUTING_UNSAFE_LEDGER_OR_LOCAL_DISPATCH');break;
   }
-  if(!ok)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
+  if(!ok&&!acceptanceFixture)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
   if(stopsRoutingRun(code,routing&&billingSafe&&knownRoutingResponseFailure(receipt)))throw Error(code);
   if(acceptanceFixture&&!ok){stopped=true;console.log('STOP: ACCEPTANCE_FIRST_FAILURE');break;}
  }
@@ -308,4 +337,7 @@ finally{
  if(plannedCases.length)console.log('ACCEPTANCE_SUMMARY '+JSON.stringify({runId,planned:plannedCases.length,...Object.fromEntries(['PASS','FAIL','BLOCKED','NOT_RUN'].map(status=>[status,[...caseStatuses.values()].filter(s=>s===status).length]))}));
  if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);
  if(acceptanceFixture)console.log('ACCEPTANCE_FINAL_ACCOUNTING '+JSON.stringify({runId,requests:r.requests.map((v:any)=>({id:v.id,calls:Number(v.calls),inputTokens:Number(v.inputTokens),outputTokens:Number(v.outputTokens),spentAtoms:v.spentAtoms,heldAtoms:v.heldAtoms})),monthlySpentAtoms:r.spentAtoms,monthlyHeldAtoms:r.heldAtoms,limitAtoms:r.limitAtoms}));
- console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify(accountProjectPeriodCost(r)));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}
+ console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify(accountProjectPeriodCost(r)));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}
+ if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();
+ journal?.record({event:'runner_exit',outcome:process.exitCode===0?'complete':'stopped'});
+}

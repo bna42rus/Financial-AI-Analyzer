@@ -19,6 +19,21 @@ if [[ $# -ge 5 ]]; then
   shift 5
   selector=("$@")
 fi
+journal_dir=
+for arg in "${selector[@]}"; do
+  case "$arg" in
+    --acceptance-journal-dir=*)
+      [[ -z "$journal_dir" && "${arg#*=}" = /* ]]
+      journal_dir=${arg#*=}
+      ;;
+  esac
+done
+if [[ -n "$journal_dir" ]]; then
+  [[ -d "$journal_dir" && ! -L "$journal_dir" && -O "$journal_dir" ]]
+  [[ $(stat -c '%a' -- "$journal_dir") == 700 ]]
+  exec {journal_lock}<"$journal_dir"
+  flock -n "$journal_lock" || { echo 'ACCEPTANCE_BATCH_ALREADY_RUNNING' >&2; exit 1; }
+fi
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 test "$(git -C "$repo" rev-parse "$active_sha^{commit}")" = "$active_sha"
 if ! git -C "$repo" diff --quiet "$active_sha" "$sha" -- . ':!scripts' ':!docs' ':!apps/api/test'; then

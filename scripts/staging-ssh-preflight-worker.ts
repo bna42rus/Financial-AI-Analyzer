@@ -49,7 +49,8 @@ try{
  try{
   await verifyRoutingSession(get,login,account.email);
   const state=await post('/finance/analyzer-state',{});
-  if(state.syntheticStrongEligible!==true||state.syntheticAcceptance?.dataSet!==account.dataSet)
+  if(state.syntheticStrongEligible!==true||
+     (account.dataSet==='empty_workspace'?!!state.syntheticAcceptance:state.syntheticAcceptance?.dataSet!==account.dataSet))
    throw Error('PREFLIGHT_SYNTHETIC_SEAL_REQUIRED');
   const prepared=await inspectRoutingWorkspace(post,accounting,account.chatSlots,account.dataSet);
   const weak=tokenCost(tokenPrice(accounting.price),131072,2400);

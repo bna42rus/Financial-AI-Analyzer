@@ -109,12 +109,12 @@ def check_worker_user():
         raise SystemExit("Unexpected preflight worker account")
 
 
-def account_configuration():
+def account_configuration(required_dataset=None):
     email = input("Dedicated synthetic staging account email: ").strip()
     if not re.fullmatch(r"[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}", email):
         raise SystemExit("Invalid account email")
-    dataset = input("Sealed dataset [standard_ledger]: ").strip() or "standard_ledger"
-    if dataset not in ("standard_ledger", "goal_history", "credit_ledger"):
+    dataset = required_dataset or input("Sealed dataset [standard_ledger]: ").strip() or "standard_ledger"
+    if dataset not in ("standard_ledger", "goal_history", "credit_ledger", "empty_workspace"):
         raise SystemExit("Expected a sealed staging dataset")
     slots = int(input("Required free chat slots [1]: ").strip() or "1")
     if not 1 <= slots <= 100:

@@ -1,15 +1,22 @@
 """Run the pinned staging preflight and optionally verify SSH restrictions."""
 import argparse
+import base64
+import binascii
+from contextlib import contextmanager
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
+import runpy
 import select
 import shlex
+import signal
 import socket
 import stat
 import subprocess
 import sys
+import tempfile
 
 
 def tailnet_address(value):
@@ -81,17 +88,64 @@ def audit(ssh, target):
         print(f"{name}: denied")
 
 
+@contextmanager
+def client_key(args):
+    if args.key:
+        yield validate_file(args.key, private=True)
+        return
+    expected = args.personal_key_fingerprint
+    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", expected):
+        raise ValueError("Invalid expected SSH fingerprint")
+    encoded = os.environ.pop("CASHNEURO_SSH_KEY_B64", "")
+    try:
+        decoded = base64.b64decode("".join(encoded.split()), validate=True)
+    except binascii.Error:
+        raise ValueError("Invalid personal SSH key encoding") from None
+    if not decoded:
+        raise ValueError("CASHNEURO_SSH_KEY_B64 is missing")
+    with tempfile.NamedTemporaryFile(prefix="cashneuro-staging-key.", dir="/tmp") as key:
+        if stat.S_IMODE(os.fstat(key.fileno()).st_mode) != 0o600:
+            raise ValueError("Unexpected temporary SSH key permissions")
+        key.write(decoded)
+        key.flush()
+        del decoded, encoded
+        public = subprocess.run(["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", key.name],
+                                capture_output=True, timeout=5)
+        if public.returncode:
+            raise ValueError("Personal SSH key could not be read")
+        result = subprocess.run(["/usr/bin/ssh-keygen", "-lf", "-", "-E", "sha256"], input=public.stdout,
+                                capture_output=True, timeout=5)
+        fields = result.stdout.split()
+        if result.returncode or len(fields) < 2 or fields[1] != expected.encode():
+            raise ValueError("Personal SSH key fingerprint mismatch")
+        yield key.name
+
+
+def exit_on_termination(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, type=tailnet_address)
-    parser.add_argument("--key", required=True)
+    key = parser.add_mutually_exclusive_group(required=True)
+    key.add_argument("--key")
+    key.add_argument("--personal-key-fingerprint")
     parser.add_argument("--known-hosts", required=True)
     parser.add_argument("--expected-sha")
-    parser.add_argument("--audit", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--audit", action="store_true")
+    action.add_argument("--status", action="store_true")
+    action.add_argument("--dataset", choices=("standard_ledger", "goal_history", "credit_ledger", "empty_workspace"))
     args = parser.parse_args()
     if args.expected_sha and not re.fullmatch(r"[a-f0-9]{40}", args.expected_sha):
         raise ValueError("Expected a full Git SHA")
-    key = validate_file(args.key, private=True)
+    signal.signal(signal.SIGTERM, exit_on_termination)
+    with client_key(args) as key_path:
+        return check(args, key_path)
+
+
+def check(args, key):
     hosts = validate_file(args.known_hosts)
     proxy = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), "--connect", args.host])
     ssh = ["/usr/bin/ssh", "-F", "/dev/null", "-p", "22", "-n", "-i", key,
@@ -100,6 +154,24 @@ def main():
            "-o", "GlobalKnownHostsFile=/dev/null", "-o", "UserKnownHostsFile=" + shlex.quote(hosts),
            "-o", "ProxyCommand=" + proxy]
     target = "codex-staging@" + args.host
+    if args.status or args.dataset:
+        command = "status" if args.status else "readiness " + args.dataset
+        result = subprocess.run([*ssh, "-T", target, command], capture_output=True, timeout=120)
+        if result.stdout == b"ACCESS_DENIED\n":
+            raise ValueError("STAGING_STATUS_EXTENSION_NOT_INSTALLED")
+        if result.stdout == b"STAGING_STATUS_UNAVAILABLE\n":
+            raise ValueError("STAGING_STATUS_UNAVAILABLE")
+        if len(result.stdout) > 1024:
+            raise ValueError("STAGING_STATUS_INVALID")
+        validate = runpy.run_path(str(Path(__file__).with_name("staging-ssh-preflight.py")))["validate_status"]
+        report = validate(result.stdout, command)
+        ready = report["state"] == "ready"
+        if result.returncode != (0 if ready else 1):
+            raise ValueError("STAGING_STATUS_INVALID")
+        if ready and args.expected_sha and report["activeSha"] != args.expected_sha:
+            raise ValueError("Active SHA mismatch: " + report["activeSha"])
+        print(json.dumps(report, separators=(",", ":")))
+        return 0 if ready else 1
     result = subprocess.run([*ssh, "-T", target, "preflight"], capture_output=True, text=True, timeout=120)
     verified = re.fullmatch(r"ACTIVE_SHA ([a-f0-9]{40})\nANALYZER_PREFLIGHT_OK\nPREFLIGHT_OK\n", result.stdout)
     if result.returncode or not verified:
@@ -112,6 +184,7 @@ def main():
     print(result.stdout, end="")
     if args.audit:
         audit(ssh, target)
+    return 0
 
 
 if __name__ == "__main__":
@@ -119,6 +192,6 @@ if __name__ == "__main__":
         if len(sys.argv) == 3 and sys.argv[1] == "--connect":
             proxy_connect(sys.argv[2])
         else:
-            main()
+            sys.exit(main())
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
