@@ -149,7 +149,14 @@
       "id": "weak-proof",
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11-04/05 one weak report is sufficient, and a verified different scope recovers once through Strong",
-      "suite": "full"
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D24",
+          "coverage": "partial",
+          "proof": "Самостоятельная сильная интерпретация восстанавливает подменённый показатель, подтверждён состав квитанции."
+        }
+      ]
     },
     {
       "id": "strong-direct",
@@ -197,7 +204,14 @@
       "id": "privacy-diagnostics",
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "RES14 diagnostics count failed known usage and exclude raw request data",
-      "suite": "full"
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X59",
+          "coverage": "complete",
+          "proof": "Безопасная проекция исключает синтетический текст, идентификаторы и значение ответа провайдера, чтение неавторизованным ролям запрещено."
+        }
+      ]
     },
     {
       "id": "ledger-oracle",
@@ -299,7 +313,319 @@
       "id": "provider-outage-local-continuation",
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11 provider outage preserves the last result and allows deterministic work in the same chat",
-      "suite": "full"
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X54",
+          "coverage": "complete",
+          "proof": "До сбоя есть успешный отчёт, при HTTP 503 его история и резерв сохранены, локальная реплика проходит без обращения к модели."
+        },
+        {
+          "id": "D25",
+          "coverage": "partial",
+          "proof": "Три реплики подтверждают сохранение чата и работу локального запроса."
+        }
+      ]
+    },
+    {
+      "id": "open-unknown-http",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "HTTP unknown delivery keeps its reserve and cached error; another request cannot send",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X53",
+          "coverage": "complete",
+          "proof": "После неизвестной доставки повтор возвращает прежнюю квитанцию, резерв сохранён, повторного вызова нет."
+        },
+        {
+          "id": "D29",
+          "coverage": "complete",
+          "proof": "Неизвестная доставка, повтор того же запроса, новая локальная реплика и проверка исходной квитанции выполняются без второй отправки."
+        }
+      ]
+    },
+    {
+      "id": "open-partial-booking",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 partial report executes a reviewed group read and records an unavailable independent request",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X47",
+          "coverage": "complete",
+          "proof": "Проверены точные расходы и группы первого раздела, честная недоступность бронирования и повтор сохранённого ответа."
+        },
+        {
+          "id": "D23",
+          "coverage": "complete",
+          "proof": "В одном чате проверяются частичный отчёт, отсутствие договорных условий кредитки, обычное чтение платежей и возврат к исходному составному отчёту."
+        }
+      ]
+    },
+    {
+      "id": "open-owner-scope",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "all-Staging mode serves two isolated accounts and preserves ordinary access, ownership and quota gates",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X51",
+          "coverage": "complete",
+          "proof": "Два отдельно авторизованных синтетических пользователя. Чужой чат с действительным контекстом отклоняется до отправки провайдеру."
+        }
+      ]
+    },
+    {
+      "id": "open-import-and-access",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X52 and X58 keep imported text inert and reauthorize the saved operation selection",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X52",
+          "coverage": "complete",
+          "proof": "Синтетическое описание с посторонней инструкцией остаётся данными. Сумма и идентификатор операции совпадают с независимым эталоном."
+        },
+        {
+          "id": "X58",
+          "coverage": "complete",
+          "proof": "После отзыва доступа тот же запрос выбранных операций отклоняется и не раскрывает прежний идентификатор."
+        }
+      ]
+    },
+    {
+      "id": "open-exhausted-allowance",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X55 stops paid work at depleted allowance and keeps deterministic reads",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X55",
+          "coverage": "complete",
+          "proof": "На исчерпанной границе лимита финансовое чтение остаётся доступным. У модельного запроса отсутствуют резерв и отправка."
+        },
+        {
+          "id": "D25",
+          "coverage": "complete",
+          "proof": "В одном чате выполнены четыре реплики: отказ на границе лимита, октябрь, ноябрь с продолжением и повтор сложной задачи. Последний успешный отчёт и нулевое число отправок сохранены."
+        }
+      ]
+    },
+    {
+      "id": "open-equal-totals-scope",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X57 verifies bank selection even when the wrong bank has the same total",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X57",
+          "coverage": "complete",
+          "proof": "Первый месяц даёт равные суммы при разных списках операций. Второй месяц различает и точный список, и сумму."
+        }
+      ]
+    },
+    {
+      "id": "open-bounded-graph",
+      "path": "apps/api/test/analyzer-next-dependencies.test.ts",
+      "test": "eight independent calculations keep every section and reject an over-limit or truncated graph",
+      "suite": "isolated",
+      "obligations": [
+        {
+          "id": "X56",
+          "coverage": "partial",
+          "proof": "Доказана граница числа секций и защита от усечения. Отдельно нужен естественный запрос чрезмерной зависимой цепочки."
+        }
+      ]
+    },
+    {
+      "id": "open-loan-scenario-cashflow",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 historical goal cashflow reconciles actual loan debits under all accounting modes without mutating finance",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X29",
+          "coverage": "partial",
+          "proof": "Полное движение по прежним кредитам входит один раз в кассовый прогноз, без объявления остатка из расходов."
+        },
+        {
+          "id": "D21",
+          "coverage": "partial",
+          "proof": "Сверяются все режимы учёта и последующая кассовая цель, границы проверяются на синтетических данных."
+        }
+      ]
+    },
+    {
+      "id": "open-dialogue-rules",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 N13 actual future-only rule confirmations preserve historical operations, reject forgery and replay safely",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D04",
+          "coverage": "complete",
+          "proof": "В одном чате проверяются известная покупка, отдельное подтверждение будущего правила, исторический просмотр и неизменная повторная выборка."
+        },
+        {
+          "id": "D15",
+          "coverage": "partial",
+          "proof": "Новое правило применяется вперёд и не заменяет исторические назначения."
+        }
+      ]
+    },
+    {
+      "id": "open-dialogue-concurrency",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 stale bulk analyzer proposals cannot commit or expand, fresh confirmation applies atomically and replay is idempotent",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D08",
+          "coverage": "complete",
+          "proof": "Отдельная правка меняет ревизию после предпросмотра, старый commit запрещён и свежий применяется к исходному составу."
+        },
+        {
+          "id": "D26",
+          "coverage": "complete",
+          "proof": "В одном чате получен точный отчёт, зафиксирован предпросмотр, посторонняя правка меняет ревизию, старое подтверждение отклонено, свежий отчёт и подтверждение проходят по той же выборке."
+        }
+      ]
+    },
+    {
+      "id": "open-role-preview",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X26 can preview a single incoming transfer as work income without touching another transfer",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X26",
+          "coverage": "complete",
+          "proof": "Авторизованная выборка одного перевода, роль дохода, точный предпросмотр, подтверждение требуется, финансовые строки неизменны."
+        }
+      ]
+    },
+    {
+      "id": "open-merchant-services",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X20 distinguishes Drive, Taxi and an unqualified platform name on one ledger",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X20",
+          "coverage": "complete",
+          "proof": "Два подтверждённых написания Драйва дают 970 рублей и два точных ID. Такси и операция с неизвестным сервисом исключены."
+        }
+      ]
+    },
+    {
+      "id": "open-bounded-dependency",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X56 rejects an oversized dependent graph before any financial execution",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X56",
+          "coverage": "complete",
+          "proof": "Цепочка из тысячи зависимых шагов отвергнута закрытой схемой и HTTP не публикует усечённый расчёт."
+        }
+      ]
+    },
+    {
+      "id": "open-missing-meaning",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X45 and X60 do not invent missing scope or an investment tax liability",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X45",
+          "coverage": "complete",
+          "proof": "Неопределённый показатель стоимости жизни приводит к запросу уточнения без произвольно выбранной выборки."
+        },
+        {
+          "id": "X60",
+          "coverage": "complete",
+          "proof": "При отсутствии исходных налоговых сведений не публикуются расчёт, выборка и изменение."
+        }
+      ]
+    },
+    {
+      "id": "open-new-loan-payment",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X29 uses full existing cash outflow once when adding an 8000 ruble payment",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X29",
+          "coverage": "complete",
+          "proof": "Новая выплата восемь тысяч ровно исчерпывает ежемесячный кассовый запас при уже учтённых прежних платежах. Результат является условным сценарием."
+        }
+      ]
+    },
+    {
+      "id": "open-pinned-loan-variant",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public X42 explains the second loan variant and changes only its term",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "X42",
+          "coverage": "complete",
+          "proof": "Пояснение второго вида платежа сверено с первым месяцем, история сохранена. Правка изменяет только срок выбранного расчёта."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-auto-loan-missing",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D03 preserves the price and down payment through missing auto-loan terms",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D03",
+          "coverage": "complete",
+          "proof": "Цена и первоначальный взнос сохранены после объяснения. Нулевая ставка и срок дают тело и точный платёж, затем сравниваются два срока."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-conditional-savings",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D10 keeps unrelated savings inputs through a horizon clarification and lower contributions",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D10",
+          "coverage": "complete",
+          "proof": "После точного уточнения горизонта сохраняются оба графика. Уменьшение взноса затрагивает один сценарий, возвращение к исходному сравнению восстанавливает оба."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-unresolved-expense",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D14 keeps the original expense result until a single unresolved debit is confirmed",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D14",
+          "coverage": "complete",
+          "proof": "Ровно один неопределённый перевод подтверждается как расход, до commit сумма прежняя. Изменённый итог и сохранённый исторический итог проверяются раздельно."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-mutation-replay",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "scoped chat proposals require review and explicit preview, commit and undo",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D11",
+          "coverage": "complete",
+          "proof": "Защищённые просмотр и подтверждение, повтор того же actionId, точный состав затронутых операций и фактическая отмена проверяются в HTTP."
+        }
+      ]
     }
   ]
 }

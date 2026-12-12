@@ -1893,6 +1893,166 @@
           ]
         }
       ]
+    },
+    {
+      "id": "ledger-flow-budget-and-declared-cash",
+      "links": [
+        "D20"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Какой у меня остаток на счетах?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "snapshot",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённый остаток"
+            },
+            {
+              "id": "no-flow-substitution",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница доходов и расходов не является остатком"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Посчитай доходы минус расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "difference"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "3920000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            8,
+            9
+          ]
+        },
+        {
+          "text": "Сколько осталось по бюджету «Продукты 10.2026» на 2026-10-31?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Кассовый план: начальная сумма 15000 рублей; начиная с 2026-12-10; по дату 2026-12-11; события 2026-12-11 расход 5000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "cash-scenario",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "cash_schedule"
+            },
+            {
+              "id": "opening",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "closing",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "dated-debit",
+              "path": "answer.calculation.days",
+              "op": "eq",
+              "value": [
+                {
+                  "date": "2026-12-11",
+                  "amountMinor": "-500000",
+                  "closingMinor": "1000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

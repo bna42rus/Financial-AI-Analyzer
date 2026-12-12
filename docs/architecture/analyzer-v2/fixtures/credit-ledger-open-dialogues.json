@@ -7,6 +7,7 @@
     {
       "id": "payments-principal-and-economic-cost",
       "links": [
+        "D21",
         "X27",
         "X28"
       ],
@@ -172,6 +173,42 @@
           "selection": [
             1,
             2
+          ]
+        },
+        {
+          "text": "Беру новый кредит на 96000 рублей под 0% на 12 месяцев с аннуитетными платежами, зарабатываю 65000 рублей в месяц, все текущие кассовые расходы 51000 рублей в месяц, страховка по новому кредиту 0 рублей в месяц, разовая комиссия 0 рублей, сколько денег останется?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "scenario",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "loan_budget"
+            },
+            {
+              "id": "existing-full-outflow",
+              "path": "answer.calculation.input.monthlyCashExpensesRubles",
+              "op": "eq",
+              "value": "51000"
+            },
+            {
+              "id": "new-payment",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "closing",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "600000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
           ]
         }
       ]

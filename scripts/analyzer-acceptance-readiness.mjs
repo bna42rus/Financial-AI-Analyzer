@@ -75,14 +75,18 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  const dialogueGaps=manifest.dialogs.map(d=>({id:d.id,publicFull:fullDialogues(d.id,4).length,unseenFull:fullDialogues(d.id,4,independentCandidates).length})).filter(d=>d.publicFull<1||d.unseenFull<1);
  const standardMissing=manifest.standardQuestions.filter(q=>!links(q.id).length).map(q=>q.id);
  const standardDialogueMissing=manifest.standardDialogs.filter(d=>!fullDialogues(d.id,standardLengths[d.id]??4).length).map(d=>d.id);
- const openMissing=manifest.openExamples.filter(x=>!links(x.id).length).map(x=>x.id);
+ const publicFixtureOpenMissing=manifest.openExamples.filter(x=>!links(x.id).length).map(x=>x.id);
+ const mappedTechnicalOpen=manifest.openExamples.filter(x=>!links(x.id).length&&x.technical?.some(e=>e.coverage==='complete')).map(x=>x.id);
+ const openMissing=publicFixtureOpenMissing.filter(id=>!mappedTechnicalOpen.includes(id));
+ const publicDialogueTechnical=manifest.dialogs.filter(d=>!fullDialogues(d.id,4).length&&d.technical?.some(e=>e.coverage==='complete')).map(d=>d.id);
+ const publicDialogueMissing=dialogueGaps.filter(d=>!d.publicFull&&!publicDialogueTechnical.includes(d.id)).map(d=>d.id);
  const openCandidates=independentCandidates.filter(r=>r.scenario.variant==='open'&&r.scenario.links.some(id=>/^O\d{3}$/u.test(id)));
  const independentOpenCount=distinctOpenAssignments(openCandidates);
  const datasets=unique([...publicFixtures,...holdout].map(f=>f.dataSet));
  const missingLiveDataSets=datasets.filter(d=>!liveAcceptanceDatasets.includes(d));
  const blockers=[];
  if(missingTaskSlots.length)blockers.push('TASK_ORACLES_MISSING');
- if(dialogueGaps.length)blockers.push('FULL_DIALOGUE_VARIANTS_MISSING');
+ if(publicDialogueMissing.length||dialogueGaps.some(d=>!d.unseenFull))blockers.push('FULL_DIALOGUE_VARIANTS_MISSING');
  if(standardMissing.length||standardDialogueMissing.length)blockers.push('STANDARD_BASELINE_MISSING');
  if(openMissing.length)blockers.push('PUBLIC_OPEN_EXAMPLES_MISSING');
  if(independentOpenCount<120)blockers.push('INDEPENDENT_OPEN_FLOOR_MISSING');
@@ -92,7 +96,7 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  // authorship, family coverage, novelty, reviewed gold or current CI.
  blockers.push('INDEPENDENT_REVIEW_AND_OFFLINE_EVIDENCE_REQUIRED','STAGING_PREFLIGHT_REQUIRED');
  return {version:'cashneuro-acceptance-readiness/1',status:'BLOCKED',paidCalls:0,
-  scope:'authoring_inventory_only_not_acceptance',blockers,missingTaskSlots,dialogueGaps,standardMissing,standardDialogueMissing,openMissing,
+  scope:'authoring_inventory_only_not_acceptance',blockers,missingTaskSlots,dialogueGaps,standardMissing,standardDialogueMissing,openMissing,publicFixtureOpenMissing,mappedTechnicalOpen,publicDialogueTechnical,publicDialogueMissing,
   independent:{candidateOpenCases:independentOpenCount,requiredOpenCases:120,declaredScenarios:hidden.length,uniqueUnseenCandidates:independentCandidates.length,authorship:'NOT_VERIFIED',families:'NOT_VERIFIED',novelty:'NOT_VERIFIED'},
   generated:{declaredScenarios:generated.length,uniqueUnseenCandidates:generatedUnique.length,independentAuthorship:false,countsTowardIndependentFloor:false,oracleReview:'REQUIRED'},
   missingLiveDataSets,stagingDatasetProvisioning:'NOT_VERIFIED',publicFixtures:manifest.publicFixtures};

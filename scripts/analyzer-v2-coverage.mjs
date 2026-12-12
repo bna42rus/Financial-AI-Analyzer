@@ -88,8 +88,14 @@ export async function r11AcceptanceManifest(matrix){
   const code=await readFile(new URL(e.path,root),'utf8'),relative=e.path.replace('apps/api/',''),suite=relative.replace('test/','').replace('.test.ts','');
   if(!code.includes("test('"+e.test+"'"))fail('missing test '+e.id);
   if(!(e.suite==='isolated'&&isolated.includes(relative)||e.suite==='api'&&api.scripts.check.includes(relative)||e.suite==='full'&&full.includes('- '+suite+'\n')||e.suite==='load'&&isolated.includes(e.test)))fail('test not wired '+e.id);
+  if(e.obligations!==undefined){
+   if(!Array.isArray(e.obligations)||!e.obligations.length||new Set(e.obligations.map(item=>item.id)).size!==e.obligations.length||
+      e.obligations.some(item=>!/^([DX])\d{2}$/u.test(item.id)||!known.has(item.id)||!['complete','partial'].includes(item.coverage)||typeof item.proof!=='string'||item.proof.trim().length<24))
+    fail('invalid technical obligation '+e.id);
+  }
  }
  const variants=id=>fixtureLinks.get(id)??[];
+ const technical=id=>evidence.entries.flatMap(e=>(e.obligations??[]).filter(o=>o.id===id).map(o=>({evidence:e.id,coverage:o.coverage,proof:o.proof})));
  const mapped=id=>variants(id).length?'PARTIALLY_MAPPED':'NOT_MAPPED';
  const slots=['baseline','conversational','structural','boundary'];
  const taskSlots=active.flatMap(t=>slots.map(variant=>({id:t.id+'/'+variant,task:t.id,variant,fixtures:variants(t.id).filter(v=>v.variant===variant),status:variants(t.id).some(v=>v.variant===variant)?'PARTIAL_ORACLE_NOT_ACCEPTED':'NOT_AUTHORED'})));
@@ -97,11 +103,11 @@ export async function r11AcceptanceManifest(matrix){
  return {version:'cashneuro-analyzer-r11-acceptance/1',paidCalls:0,
   minimumVariants:{task:4,dialogue:2,independentOpen:120},status,taskSlots,authoringProgress:{requiredTaskSlots:taskSlots.length,missingTaskSlots,partiallyMappedTaskSlots:taskSlots.length-missingTaskSlots,independentOpenAuthored:0,independentOpenRequired:120,dialoguesAccepted:0},
   requiredVariants:['baseline','conversational','structural','boundary'],requiredLayers:['static','finance','local','model','compiler','synthetic_http','fresh_live','browser','resource_security'],
-  publicOpenScenarios:[...fixtureLinks].filter(([id])=>/^O\d{3}$/u.test(id)).map(([id,fixtures])=>({id,fixtures,independent:false,live:status})),technicalEvidence:evidence.entries.map(e=>({...e,status:'MAPPED_NOT_EXECUTED_IN_MANIFEST'})),publicFixtures:publicFixtures.map(f=>({id:f.id,sha256:f.sha256,dataSet:f.dataSet,corpus:f.corpus,...(f.execution?{execution:f.execution}:{}),scenarios:f.scenarios.length,turns:f.scenarios.reduce((n,s)=>n+s.turns.length,0)})),openExamples:openExamples.map(x=>({...x,fixtures:variants(x.id),live:status})),
+  publicOpenScenarios:[...fixtureLinks].filter(([id])=>/^O\d{3}$/u.test(id)).map(([id,fixtures])=>({id,fixtures,independent:false,live:status})),technicalEvidence:evidence.entries.map(e=>({...e,status:'MAPPED_NOT_EXECUTED_IN_MANIFEST'})),publicFixtures:publicFixtures.map(f=>({id:f.id,sha256:f.sha256,dataSet:f.dataSet,corpus:f.corpus,...(f.execution?{execution:f.execution}:{}),scenarios:f.scenarios.length,turns:f.scenarios.reduce((n,s)=>n+s.turns.length,0)})),openExamples:openExamples.map(x=>({...x,fixtures:variants(x.id),technical:technical(x.id),live:status})),
   active:active.map(({id,cells,priority})=>({id,priority,question:cells[0],sourceEvidence:cells.slice(1),
    localEvidence:linked.get(id)??[],executableOracle:mapped(id),authoredVariants:variants(id).length,fixtures:variants(id),live:status})),
   deferred:tasks.filter(row=>row.priority==='P2').map(t=>t.id),
-  dialogs:dialogs.map(d=>({...d,executableOracle:mapped(d.id),authoredVariants:variants(d.id).length,fixtures:variants(d.id),live:status})),
+  dialogs:dialogs.map(d=>({...d,executableOracle:mapped(d.id),authoredVariants:variants(d.id).length,fixtures:variants(d.id),technical:technical(d.id),live:status})),
   standardQuestions:standardQuestions.map(q=>({...q,fixtures:variants(q.id),live:status})),standardDialogs:standardDialogs.map(d=>({...d,fixtures:variants(d.id),live:status}))};
 }
 

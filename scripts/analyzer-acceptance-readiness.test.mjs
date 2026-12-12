@@ -21,6 +21,20 @@ test('full declared dialogue variants and unique open candidate do not establish
  assert.throws(()=>acceptanceReadiness(m,[hidden]),/ACCEPTANCE_CORPUS_KIND_INVALID/);
 });
 
+test('complete technical oracles fill public obligations without becoming live or independent fixtures',()=>{
+ const manifest={...m,dialogs:[{id:'D01',technical:[{coverage:'complete'}]}],openExamples:[
+  {id:'X01',technical:[{coverage:'complete'}]},{id:'X02',technical:[{coverage:'partial'}]},
+ ]};
+ const report=acceptanceReadiness(manifest,[]);
+ assert.deepEqual(report.publicFixtureOpenMissing,['X01','X02']);
+ assert.deepEqual(report.mappedTechnicalOpen,['X01']);
+ assert.deepEqual(report.openMissing,['X02']);
+ assert.deepEqual(report.publicDialogueTechnical,['D01']);
+ assert.deepEqual(report.publicDialogueMissing,[]);
+ assert.deepEqual(report.dialogueGaps,[{id:'D01',publicFull:0,unseenFull:0}]);
+ assert.equal(report.status,'BLOCKED');
+});
+
 test('authored public casebook cannot be relabelled as unseen even without executable fixtures',()=>{
  const book={taskCases:[{utterance:'Покажи мои расходы?'}],dialogues:[{turns:['А','Б','В','Г']}]};
  const hidden=f([s('task',['O001'],['Покажи мои расходы.'],'open'),s('dialog',['O002','D01'],['А','Б','В','Г'],'open'),s('fresh',['O003'],['Совсем другой запрос'],'open')],'independent_holdout');
