@@ -83,8 +83,11 @@ def main():
                             cwd=api, input=json.dumps(payload), text=True, capture_output=True, timeout=120,
                             env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
     if result.returncode:
-        code = result.stderr.strip()
-        raise RuntimeError(code if re.fullmatch('ACCEPTANCE_[A-Z0-9_]+', code) else 'ACCEPTANCE_PREPARATION_FAILED')
+        # Node may emit warnings alongside the structured error. Preserve only
+        # a single unambiguous machine code; never forward raw stderr.
+        codes = {line.strip() for line in result.stderr.splitlines()
+                 if re.fullmatch('ACCEPTANCE_[A-Z0-9_]{1,100}', line.strip())}
+        raise RuntimeError(next(iter(codes)) if len(codes) == 1 else 'ACCEPTANCE_PREPARATION_FAILED')
     evidence = json.loads(result.stdout)
     if evidence != {'status': 'PREPARED' if args.prepare else 'VERIFIED', 'dataSet': args.dataset, 'operations': {'goal_history': 9, 'credit_ledger': 2, 'standard_ledger': 20}[args.dataset], 'paidCalls': 0}:
         raise RuntimeError('ACCEPTANCE_PREPARATION_EVIDENCE_INVALID')
