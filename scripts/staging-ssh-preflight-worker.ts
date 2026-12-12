@@ -9,6 +9,18 @@ const requests=new Set([
  'POST /finance/analyzer-state','POST /finance/operations-page',
  'POST /finance/summary','POST /finance/analyzer-context',
 ]);
+// Closed labels, not arbitrary URLs, HTTP response bodies or credentials.
+const routeLabels:Record<string,string>={
+ 'GET /health':'HEALTH','GET /session':'SESSION',
+ 'POST /auth/sign-in/email':'SIGN_IN','POST /auth/sign-out':'SIGN_OUT',
+ 'POST /finance/analyzer-state':'STATE','POST /finance/operations-page':'OPERATIONS',
+ 'POST /finance/summary':'SUMMARY','POST /finance/analyzer-context':'CONTEXT',
+};
+const statusLabels:Record<number,string>={
+ 400:'BAD_REQUEST',401:'UNAUTHORIZED',403:'FORBIDDEN',404:'NOT_FOUND',
+ 409:'CONFLICT',422:'INVALID_INPUT',429:'RATE_LIMITED',
+ 500:'SERVER_ERROR',502:'BAD_GATEWAY',503:'UNAVAILABLE',504:'TIMEOUT',
+};
 const cookies=new Map<string,string>();
 async function request(method:'GET'|'POST',path:string,body?:unknown){
  if(!requests.has(method+' '+path))throw Error('PREFLIGHT_ROUTE_DENIED');
@@ -18,7 +30,7 @@ async function request(method:'GET'|'POST',path:string,body?:unknown){
    cookie:[...cookies].map(([key,value])=>key+'='+value).join('; ')},
   ...(method==='POST'?{body:JSON.stringify(body)}:{}),
  });
- if(!response.ok)throw Error('PREFLIGHT_HTTP_FAILED');
+ if(!response.ok)throw Error('PREFLIGHT_HTTP_'+routeLabels[method+' '+path]+'_'+(statusLabels[response.status]??'UNEXPECTED_STATUS'));
  for(const item of response.headers.getSetCookie()){
   const pair=item.split(';')[0]!,separator=pair.indexOf('=');
   if(separator>0)cookies.set(pair.slice(0,separator),pair.slice(separator+1));
@@ -33,6 +45,7 @@ try{
  if(health.status!=='ok'||health.profile!=='finance'||health.analyzerNext!=='all-staging'||
     health.models?.weak!=='ready'||health.models?.strong!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
  const login=await post('/auth/sign-in/email',{email:account.email,password:account.password});
+ let failed=false;
  try{
   await verifyRoutingSession(get,login,account.email);
   const state=await post('/finance/analyzer-state',{});
@@ -48,7 +61,11 @@ try{
      BigInt(accounting.limitAtoms)-BigInt(accounting.spentAtoms)-BigInt(accounting.heldAtoms)<maximum)
    throw Error('ROUTING_RESERVATION_CAPACITY_REQUIRED');
   await assertUnchangedRoutingWorkspace(post,prepared.summary,prepared.seal);
- }finally{await post('/auth/sign-out',{});}
+ }catch(error){failed=true;throw error;}
+ finally{
+  try{await post('/auth/sign-out',{});}
+  catch(error){if(!failed)throw error;}
+ }
  console.log('PREFLIGHT_WORKER_OK');
 }catch(error){
  const message=error instanceof Error?error.message:'';
