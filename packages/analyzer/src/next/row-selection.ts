@@ -8,7 +8,12 @@ export type RowSelectionEdit={operation:'set';anyOf:RowSelectionClause[][]}|{ope
 export function quotedCategoryUnion(question:string):string[]|null{
  const name='(?:«[^«»\\r\\n]{1,160}»|"[^"\\r\\n]{1,160}")';
  const list=new RegExp('(?:^|\\s)(?:на|по категориям) ('+name+'(?:(?:, | и | или )'+name+'){1,3})(?!, '+name+'| и '+name+'| или '+name+')','iu').exec(question);
- if(!list||/(?:^|\s)(?:не|кроме|исключи)\s*$/iu.test(question.slice(0,list.index)))return null;
+ if(!list)return null;
+ const goal=question.slice(0,list.index).trim();
+ // A category comparison or savings plan may name the same list while
+ // preparing separate categories. Prove a union only for an aggregate read.
+ if(!/^(?:(?:(?:покажи|посчитай|рассчитай|выведи|сколько) )?(?:(?:мои|общие|я|всего) )?(?:расходы|трат[ыа]|потратил[а]?)|куда ушли (?:деньги|бабки|расходы))(?:\s*[,.:])?$/iu.test(goal)||
+  /(?:по отдельности|раздельно)/iu.test(question.slice(list.index+list[0].length)))return null;
  return [...list[1]!.matchAll(new RegExp(name,'gu'))].map(m=>m[0]);
 }
 

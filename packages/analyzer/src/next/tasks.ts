@@ -1608,8 +1608,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   }));
   node.query.filter=parseOperationsFilter({...node.query.filter,rowSelection});
  }
- const requestedCategories=intent.binding.mode==='new'&&node.query.metric==='expenses'?quotedCategoryUnion(env.question):null;
+ const requestedCategories=intent.binding.mode==='new'?quotedCategoryUnion(env.question):null;
  if(requestedCategories){
+  if(node.query.metric!=='expenses')fail('TASK_EVIDENCE_MISSING');
   const expected=requestedCategories.map(name=>{
    const edit=expressionEdit('categories',name,env,node.query);
    if(edit.op!=='set')return fail('TASK_EVIDENCE_MISSING');

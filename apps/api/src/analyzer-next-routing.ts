@@ -19,7 +19,7 @@ export function mayRecoverInterpretation(state:State,env:Environment){
  if(state.running||state.failure||state.pending&&explicitNewTaskBody(env.question)===null)return false;
  const question=explicitNewTaskBody(env.question)??env.question;
  if(writeRequestSignal(question))return false;
- if(quotedCategoryUnion(question)&&/(?:трат|расход|потрат)/u.test(foldSource(question)))return true;
+ if(quotedCategoryUnion(question))return true;
  if(purchaseModelSignal(question)||state.purchaseContext&&/покуп|чек|расчет|аналитик|сравни|оставь|период|категори|только/u.test(foldSource(question)))return true;
  if(sharedReportEvidence(question,env.date)||['read','savings','loan','calculator','budget','source','comparison'].includes(understandingFamily(question)))return true;
  if(readOnlyCompositionEvidence(question))return true;

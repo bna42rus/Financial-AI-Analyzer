@@ -5332,7 +5332,7 @@ test('R11 public D24 independently recovers an omitted category and preserves ex
   await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:assigned,patch:{categoryId:taxi,subcategoryId:confirmed}}});
   return {regular,archived,assigned,confirmed};
  });
- const chat=await body(),question='Покажи расходы на «Учебное такси» и «Учебный каршеринг» за ноябрь 2026, без «Рабочий перевозчик»';
+ const chat=await body(),question='Куда ушли бабки на «Учебное такси» и «Учебный каршеринг» за ноябрь 2026, без «Рабочий перевозчик»';
  const selected=(expression:string)=>({field:'categories',expression,quote:expression,negated:false});
  const without={field:'merchant',expression:'«Рабочий перевозчик»',quote:'без «Рабочий перевозчик»',negated:true};
  const branch=[[selected('«Учебное такси»'),without],[selected('«Учебный каршеринг»'),without]];
