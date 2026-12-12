@@ -241,8 +241,9 @@ try{
    if(existing)chat=existing;
    else{
     journal.claim(c.acceptance.scenario);
-    chat=await create(chat.chatId);
-    selectedChats.set(c.chat.chatId,chat);
+    const created=await create(chat.chatId);
+    selectedChats.set(c.chat.chatId,created);
+    chat=created;
    }
    if(journal.paused()){stopped=true;console.log('STOP: ACCEPTANCE_PAUSED');break;}
   }
