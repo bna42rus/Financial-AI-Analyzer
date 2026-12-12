@@ -3,7 +3,7 @@ Description=CashNeuro staging SSH preflight request
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/python3 -I /usr/local/lib/cashneuro-ssh-preflight/scripts/staging-ssh-preflight.py --serve
+ExecStart=/usr/bin/python3 -I /usr/local/lib/cashneuro-ssh-preflight-v2/scripts/staging-ssh-preflight.py --serve
 StandardInput=socket
 StandardOutput=socket
 StandardError=null

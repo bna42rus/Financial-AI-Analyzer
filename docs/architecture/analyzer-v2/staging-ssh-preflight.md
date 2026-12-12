@@ -21,17 +21,23 @@
   trap 'rm -rf -- "$bundle"' EXIT
   git --no-replace-objects archive "$bundle_sha" packages scripts | tar -xf - -C "$bundle"
   test -z "$(find "$bundle" -type l -print -quit)"
-  target=/usr/local/lib/cashneuro-ssh-preflight
-  sudo install -d -o root -g root -m 0755 "$target"
-  existing=$(sudo find "$target" -mindepth 1 -maxdepth 1 -print -quit)
-  test -z "$existing"
-  chmod -R u=rwX,go=rX "$bundle/packages" "$bundle/scripts"
-  sudo cp -a --no-preserve=ownership "$bundle/packages" "$bundle/scripts" "$target/"
+  target=/usr/local/lib/cashneuro-ssh-preflight-v2
+  if ! sudo test -e "$target"; then
+    incoming=$(sudo mktemp -d /usr/local/lib/.cashneuro-preflight-v2.XXXXXXXX)
+    chmod -R u=rwX,go=rX "$bundle/packages" "$bundle/scripts"
+    sudo cp -a --no-preserve=ownership "$bundle/packages" "$bundle/scripts" "$incoming/"
+    sudo chmod 0755 "$incoming"
+    sudo mv -T --no-clobber "$incoming" "$target"
+  fi
+  sudo diff -qr "$bundle/packages" "$target/packages"
+  sudo diff -qr "$bundle/scripts" "$target/scripts"
   sudo /usr/bin/python3 -I "$target/scripts/staging-ssh-preflight/install.py"
 )
 ```
 
-Установщик проверяет пользователя, настоящий путь `AuthorizedKeysFile` и отсутствие перекрывающего глобального `ForceCommand`. Он сохраняет ограничения зарегистрированного ключа, меняет только его закреплённую команду и активирует сокет после локального успешного preflight. Если фактическая настройка SSH отличается, установщик останавливается до замены ключевой строки. После `PREFLIGHT_SSH_INSTALLED` сообщите результат Codex. Пароли, cookie и закрытые ключи в вывод не включайте.
+Установщик сверяет эффективные настройки `sshd` для `codex-staging`, ключи с `restrict,from="100.64.0.0/10"` и действующий `ForceCommand /usr/local/sbin/cashneuro-codex-preflight`. Он проверяет учётную запись в локальном preflight, затем запускает службу и проверяет новый обработчик от имени `codex-staging`. Только после успешной проверки он атомарно заменяет содержимое файла, на который указывает `ForceCommand`. Конфигурация `sshd` и `authorized_keys` сохраняются. Повторите тот же блок после прерывания. Идентичный установочный снимок и проверенная конфигурация аккаунта переиспользуются.
+
+Ожидаемая строка установки — `PREFLIGHT_SSH_INSTALLED`. Пароли, cookie и закрытые ключи в вывод не включайте.
 
 ## Проверки и границы
 
@@ -43,8 +49,25 @@
 
 Выполните с прежними закреплённым ключом хоста и `StrictHostKeyChecking=yes`: точный `preflight` должен вернуть `ACTIVE_SHA`, `ANALYZER_PREFLIGHT_OK` и `PREFLIGHT_OK`. Отдельно проверьте `bash` и `preflight --live` на `ACCESS_DENIED`, затем подтвердите отказ PTY и TCP-проброса в обе стороны. Полноценный платный прогон по-прежнему отдельная процедура.
 
-Для отката администратор сверяет изменения списка ключей с файлом `/etc/cashneuro/ssh-preflight/authorized_keys.before-preflight`, восстанавливает прежнюю команду нужного ключа и отключает `cashneuro-ssh-preflight.socket`. Резервная копия доступна только root.
+Для отката из административной сессии выполните:
+
+```bash
+sudo /usr/bin/python3 -I /usr/local/lib/cashneuro-ssh-preflight-v2/scripts/staging-ssh-preflight/install.py --rollback
+```
+
+Команда восстанавливает прежний обработчик из резервной копии и отключает сокет. Если обработчик был изменён другим оператором, команда останавливается. Повторный откат допустим.
 
 ## SSH-ключ в новых задачах
 
 При переподключении той же облачной машины используйте существующий закрытый файл в каталоге вне репозитория с правами `0700` на каталог и `0600` на ключ. Для новой машины организуйте личную доставку SSH-идентичности из доверенного хранилища в отдельный файл с правами `0600` или через доверенный SSH-агент. Это требует поддержки исходящей SSH-идентичности или личного секретного файла. HTTPS-подстановка секретов прокси выполняет другую задачу. Храните настройки подключения и проверенный публичный ключ сервера отдельно от закрытого ключа. Общий публикуемый снимок, GitHub и чат используйте только для несекретных данных. При утрате ключа замените соответствующий публичный ключ на сервере.
+
+
+С рабочего checkout запустите клиент, передав уже подготовленные файлы вне репозитория:
+
+```bash
+python3 -I scripts/check-staging-ssh-preflight.py \
+  --host "$STAGING_TAILNET_IP" --key "$STAGING_SSH_KEY_FILE" \
+  --known-hosts "$STAGING_KNOWN_HOSTS_FILE" --expected-sha "$STAGING_EXPECTED_SHA" --audit
+```
+
+Клиент использует только HTTP CONNECT через `proxy:8088` и закреплённый ключ сервера. Для обычной проверки аккаунта и SHA опустите `--audit`. На управляемой облачной машине TCP-прокси должен быть доступен выбранному исполнителю.

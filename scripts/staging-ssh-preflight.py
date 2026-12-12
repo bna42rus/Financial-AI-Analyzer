@@ -36,13 +36,12 @@ def active_sha():
     return sha
 
 
-def read_account():
-    path = "/etc/cashneuro/ssh-preflight/account.json"
+def read_account(path):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_size > 32768:
             raise ValueError("PREFLIGHT_ACCOUNT_FILE_INVALID")
-        value = json.loads(file.read(8193))
+        value = json.loads(file.read(32769))
     if (set(value) != {"email", "password", "dataSet", "chatSlots"}
             or not isinstance(value["email"], str) or not re.fullmatch(r"[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}", value["email"])
             or not isinstance(value["password"], str) or not 1 <= len(value["password"]) <= 4096
@@ -52,11 +51,11 @@ def read_account():
     return value
 
 
-def preflight():
+def preflight(account_path="/etc/cashneuro/ssh-preflight/account.json"):
     if os.geteuid() != 0:
         raise ValueError("PREFLIGHT_SERVICE_REQUIRED")
     sha = active_sha()
-    account = read_account()
+    account = read_account(account_path)
     diagnostic = json.loads(run(["/usr/bin/python3", "-I",
                                  str(ROOT / "scripts/diagnose-analyzer-cost-staging.py"), "--request-ids-stdin"],
                                 data=json.dumps({"email": account["email"], "ids": []}).encode()))
@@ -108,9 +107,13 @@ def dispatch():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--serve"]:
+    args = sys.argv[1:]
+    if args == ["--serve"] or len(args) == 2 and args[0] == "--check-account":
         try:
-            preflight()
+            if len(args) == 2:
+                preflight(args[1])
+            else:
+                preflight()
         except Exception as error:
             code = str(error) if type(error) is ValueError else ""
             print("PREFLIGHT_FAILED", code if re.fullmatch(r"[A-Z_]{2,90}", code) else "PREREQUISITE_FAILED")
