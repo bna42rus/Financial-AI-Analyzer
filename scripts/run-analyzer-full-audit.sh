@@ -1,15 +1,38 @@
 #!/usr/bin/env bash
-# Free source/coverage audit. No deployment, secret file, DB or provider access.
+# Free source/coverage audit. Uses only cached dependencies and synthetic data.
 set -euo pipefail
 umask 077
 repo=${1:?checkout required}
 sha=${2:?commit required}
+store=${3:-}
+[[ $# -ge 2 && $# -le 3 ]]
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
+test "$(git --no-replace-objects -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
+if [[ -n "$store" ]]; then
+  store=$(realpath -e -- "$store")
+  test -d "$store"
+fi
 audit=$(mktemp -d /tmp/cashneuro-full-audit-XXXXXXXX)
-mkdir "$audit/source"
-git -C "$repo" archive "$sha" | tar --no-same-owner -x -C "$audit/source"
-cd "$audit/source"
+test "$(node -p 'process.versions.node.split(".")[0]')" = 24
+if [[ -z "$store" && -d "$repo/node_modules/.pnpm" &&
+      $(git --no-replace-objects -C "$repo" rev-parse HEAD) == "$sha" &&
+      -z $(git -C "$repo" status --porcelain --untracked-files=normal) ]]; then
+  cd "$repo"
+  echo "AUDIT_SOURCE $sha clean_checkout"
+else
+  mkdir "$audit/source"
+  trap 'rm -rf -- "$audit/source"' EXIT
+  git --no-replace-objects -C "$repo" archive "$sha" | tar --no-same-owner -x -C "$audit/source"
+  cd "$audit/source"
+  test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
+  install_args=(--offline --frozen-lockfile --ignore-scripts)
+  if [[ -n "$store" ]]; then install_args+=(--store-dir "$store"); fi
+  if ! pnpm install "${install_args[@]}" > "$audit/dependencies.log" 2>&1; then
+    echo "OFFLINE_DEPENDENCIES_UNAVAILABLE: $audit/dependencies.log" >&2
+    exit 1
+  fi
+  echo "AUDIT_SOURCE $sha archive"
+fi
 node --experimental-transform-types scripts/analyzer-full-pool.mjs --check
 node --experimental-transform-types --test scripts/test-analyzer-full-pool.mjs
 node --experimental-transform-types scripts/analyzer-full-pool.mjs --json > "$audit/full-pool.json"
