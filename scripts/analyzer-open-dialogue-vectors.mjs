@@ -426,7 +426,16 @@ function build(sources){
  scenario("bonus-third-month-schedule",["X40"],[turn("Ежемесячный взнос с премиями: цель 120000 рублей; начальная сумма 0 рублей; ставка 0%; срок 12 месяцев; премии в конце месяца 3: 24000 рублей",[eq("kind","answer.calculation.kind","bonus_goal"),eq("additions","answer.calculation.input.additions",[{month:3,amountRubles:"24000"}]),...metrics([12000000,800000,12000000,2400000,0])]),turn("Теперь цель 144000 рублей",[eq("kind","answer.calculation.kind","bonus_goal"),eq("additions","answer.calculation.input.additions",[{month:3,amountRubles:"24000"}]),...metrics([14400000,1000000,14400000,2400000,0])])]),
  scenario("credit-card-exact-contract-required",["X48"],[turn("Какие данные нужны для точного расчета процентов по кредитной карте?",["даты","годовая ставка","льготного периода","минимальный платёж","округления"].map((s,i)=>contains("requirement-"+i,"answer.text",s)).concat([abs("no-calculation","answer.calculation"),abs("no-report","answer.report"),abs("no-query","answer.query")]),{},"explanation"),turn("Посчитай 1% от 15000 рублей.",[eq("kind","answer.calculation.kind","percentage"),eq("amount","answer.calculation.metrics.1.value","15000")])])
  ];
- const credit=[scenario("payments-principal-and-economic-cost",["X27","X28"],[oct("Покажи выплаты по кредиту за октябрь 2026","loan_payments",4000000,[1,2]),oct("Покажи расходы за октябрь 2026","expenses",2500000,[1,2]),turn("Покажи разные результаты в двух режимах учёта кредита за октябрь 2026",[contains("payment","answer.text","Кредитные платежи в выбранной области: 40 000,00 ₽"),contains("cash","answer.text","Расходы в денежном режиме: 40 000,00 ₽"),contains("economic","answer.text","Расходы в экономическом режиме: 10 000,00 ₽"),contains("delta","answer.text","Разница расходов: 30 000,00 ₽"),contains("no-mutation","answer.text","Настройки и операции не изменены.")],{},"explanation"),oct("Покажи расходы за октябрь 2026","expenses",2500000,[1,2])])];
+ const credit=[scenario("payments-principal-and-economic-cost",["D21","X27","X28"],[
+  oct("Покажи выплаты по кредиту за октябрь 2026","loan_payments",4000000,[1,2]),
+  oct("Покажи расходы за октябрь 2026","expenses",2500000,[1,2]),
+  turn("Покажи разные результаты в двух режимах учёта кредита за октябрь 2026",[contains("payment","answer.text","Кредитные платежи в выбранной области: 40 000,00 ₽"),contains("cash","answer.text","Расходы в денежном режиме: 40 000,00 ₽"),contains("economic","answer.text","Расходы в экономическом режиме: 10 000,00 ₽"),contains("delta","answer.text","Разница расходов: 30 000,00 ₽"),contains("no-mutation","answer.text","Настройки и операции не изменены.")],{},"explanation"),
+  oct("Покажи расходы за октябрь 2026","expenses",2500000,[1,2]),
+  turn("Беру новый кредит на 96000 рублей под 0% на 12 месяцев с аннуитетными платежами, зарабатываю 65000 рублей в месяц, все текущие кассовые расходы 51000 рублей в месяц, страховка по новому кредиту 0 рублей в месяц, разовая комиссия 0 рублей, сколько денег останется?",[
+   eq("scenario","answer.calculation.kind","loan_budget"),eq("existing-full-outflow","answer.calculation.input.monthlyCashExpensesRubles","51000"),
+   eq("new-payment","answer.calculation.metrics.1.value",String(96000*100/12)),eq("closing","answer.calculation.metrics.2.value",String((65000-51000-96000/12)*100))
+  ])
+ ])];
  const classify=[scenario("classification-limited-scope-queued",["D13","X24"],[...get("standard-ledger-isolated-classification","classification-scope-baseline"),read("Покажи расходы без категории за март 2026","expenses","2026-03-01","2026-03-31",20000,[21,22]),...get("standard-ledger-isolated-classification","classification-start-baseline"),...get("standard-ledger-isolated-classification","classification-blocker-boundary")])];
  const caf=get("standard-ledger-isolated-context-selection","duplicate-category-correction-baseline");
  const context=[scenario("duplicate-category-clarify-and-compare",["D07","X19"],[...caf,turn("Покажи расходы по категории «Еда вне дома / Кафе» за октябрь 2026; покажи расходы по категории «Развлечения и хобби / Кафе» за октябрь 2026",[len("sections","answer.report.sections",2),...section(0,"expenses","2026-10-01","2026-10-31",100000),...section(1,"expenses","2026-10-01","2026-10-31",60000)],{sectionSelections:[sectionSel(0,[4]),sectionSel(1,[2])]})])];
@@ -711,7 +720,7 @@ function build(sources){
  const alternatives=get("standard-ledger-isolated-spending-plans","taxi-delivery-alternatives-baseline")[0];
  const savings=(text,checks,ids=[2,11,21,22])=>turn(text,[eq("mode","answer.mode","deterministic"),...checks.map(([id,value])=>contains(id,"answer.text",value)),contains("read-only","answer.text","Никаких изменений не сделано.")],{dependencySelection:ids},"explanation");
  const combined=[["combined","Общая условная экономия без пересечения: 250,00 ₽/мес."]];
- spending.push(scenario("savings-combination-goal-dialogue",["N30","N31","N32","N33"],[
+ spending.push(scenario("savings-combination-goal-dialogue",["D22","N30","N31","N32","N33"],[
   alternatives,
   savings("Теперь второй вариант на 26%",[["second","сокращение 26%, условная экономия 130,00 ₽/мес."]]),
   savings("Сложи экономию, если можно",combined),
@@ -727,6 +736,20 @@ function build(sources){
  for(const [id,value] of [["target","Цель экономии: 400,00 ₽/мес."],["actual","Предлагаемая экономия: 320,00 ₽/мес."],["gap","Не покрыто: 80,00 ₽/мес."]])targetUpdate.checks.find(c=>c.id===id).value=value;
  spending.push(scenario("savings-target-revision",["A07-04"],[target,targetUpdate]));
 
+ const cashOpening=15000,cashDebit=5000;
+ const [,ledgerFlow,budgetRemaining]=standard.find(s=>s.id==='balance-is-not-income-minus-expenses').turns;
+ standard.push(scenario("ledger-flow-budget-and-declared-cash",["D20"],[
+  turn("Какой у меня остаток на счетах?",[
+   contains("snapshot","answer.text","подтверждённый остаток"),contains("no-flow-substitution","answer.text","Разница доходов и расходов не является остатком"),
+   abs("no-query","answer.query"),abs("no-calculation","answer.calculation")
+  ],{},"explanation"),
+  ledgerFlow,budgetRemaining,
+  turn(`Кассовый план: начальная сумма ${cashOpening} рублей; начиная с 2026-12-10; по дату 2026-12-11; события 2026-12-11 расход ${cashDebit} рублей`,[
+   eq("cash-scenario","answer.calculation.kind","cash_schedule"),eq("opening","answer.calculation.input.initialRubles",String(cashOpening)),
+   eq("closing","answer.calculation.metrics.0.value",String((cashOpening-cashDebit)*100)),
+   eq("dated-debit","answer.calculation.days",[{date:"2026-12-11",amountMinor:String(-cashDebit*100),closingMinor:String((cashOpening-cashDebit)*100)}])
+  ])
+ ]));
  return [fixture("standard-ledger-open-dialogues","standard_ledger",standard),fixture("standard-ledger-isolated-aggregate-reads","standard_ledger",aggregateReads,"isolated_read"),fixture("empty-open-dialogues","empty_workspace",empty),fixture("credit-ledger-open-dialogues","credit_ledger",credit),...[[ "classification",classify],["context-selection",context],["scoped-union",scoped],["purchase-analysis",purchase],["extended-analytics",mixed],["spending-plans",spending]].map(([k,s])=>fixture("standard-ledger-open-"+k,"standard_ledger",s,"isolated_proposal"))];
 }
 export async function buildOpenDialogueFixtures(){const ids=["standard-ledger-isolated-classification","standard-ledger-isolated-context-selection","empty-deposit-capitalization-comparison","empty-explicit-financial-decisions","empty-advanced-deposit-close","standard-ledger-purchase-context","standard-ledger-analytical-comparison","standard-ledger-isolated-scoped-union","standard-ledger-isolated-purchase-analysis","standard-ledger-isolated-extended-analytics","standard-ledger-isolated-spending-plans"];const sources=Object.fromEntries(await Promise.all(ids.map(async id=>[id,JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+id+'.json',import.meta.url),'utf8'))])));return build(sources);}

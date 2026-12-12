@@ -31,6 +31,34 @@ export function buildAdvancedLedgerFixtures(){
  add(credit,'N26','loan-modes',2,[loan('Сравни денежный и экономический режимы учёта кредита с 10 по 10 октября 2026',40000,40000,10000,30000)]);
  add(credit,'N26','loan-modes',3,[loan('Сравни кредитные платежи в кассовом и экономическом режимах за сентябрь 2026',0,0,0,0)]);
  standard.push(...budgetHistoryScenarios());
+ const noWrite={id:'no-write',path:'answer.proposal',op:'absent'};
+ const matchedMonth={
+  text:'Сопоставь траты за текущий неполный месяц с таким же количеством дней предыдущего месяца',status:'completed',route:'server',
+  checks:[eq('comparison','answer.query.comparison','custom'),noWrite],calendarOracle:{period:'matched_current_month',metric:'expenses'}
+ };
+ const quarters=standard.find(s=>s.id==='quarter-coverage-conversational').turns;
+ const october={text:'Покажи расходы за октябрь 2026',status:'completed',route:'server',checks:[
+  eq('metric','answer.query.metric','expenses'),eq('from','answer.query.filter.from','2026-10-01'),
+  eq('through','answer.query.filter.through','2026-10-31'),eq('sum','answer.analysis.value','610000'),noWrite
+ ],selection:[1,2,3,4,8]};
+ standard.push({id:'partial-coverage-and-matched-observation',links:['O310'],variant:'open',turns:[...quarters,matchedMonth,october]});
+
+ // The synthetic ledger has ₽3,000 on Friday and no stored expense on the weekend.
+ // The range has two days on each side and the statement coverage is unverified.
+ const weekdays=[{days:[1,2,3,4,5],sum:300000,labels:[1,2]},{days:[0,6],sum:0,labels:[]}];
+ const averages={
+  text:'Сопоставь средние расходы на календарный день в будни и в выходные с 2 по 5 октября 2026',status:'completed',route:'server',
+  checks:[{id:'sections',path:'answer.report.sections',op:'length',value:2},noWrite,...weekdays.flatMap(({days,sum},i)=>{
+   const path=`answer.report.sections.${i}.answer`;
+   return [eq(`s${i}-metric`,`${path}.query.metric`,'expenses'),eq(`s${i}-from`,`${path}.query.filter.from`,'2026-10-02'),
+    eq(`s${i}-through`,`${path}.query.filter.through`,'2026-10-05'),eq(`s${i}-group`,`${path}.query.grouping`,'none'),
+    eq(`s${i}-value`,`${path}.analysis.value`,String(sum/2)),eq(`mode-${i}`,`${path}.analysis.analysisMode`,'calendar_daily_mean'),
+    eq(`sum-${i}`,`${path}.analysis.sum`,String(sum)),eq(`days-${i}`,`${path}.analysis.calendarDays`,2),eq(`weekdays-${i}`,`${path}.query.filter.weekdays`,days),
+    {id:`coverage-${i}`,path:`${path}.analysis.notes.0`,op:'contains',value:'Полнота выписок не подтверждена'}];
+  })],sectionSelections:weekdays.map(({labels},i)=>({path:`answer.report.sections.${i}.answer.query`,labels}))
+ };
+ const unknownQuarter=standard.find(s=>s.id==='quarter-coverage-boundary').turns[0];
+ standard.push({id:'coverage-matched-calendar-and-unknown-period',links:['O309'],variant:'open',turns:[quarters[0],matchedMonth,averages,unknownQuarter]});
  return [{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-advanced-history',dataSet:'standard_ledger',corpus:'public_dev',scenarios:standard},{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-isolated-advanced-history',dataSet:'standard_ledger',corpus:'public_dev',execution:'isolated_proposal',scenarios:isolated},{version:'cashneuro-acceptance-fixture/1',id:'credit-ledger-accounting-modes',dataSet:'credit_ledger',corpus:'public_dev',scenarios:credit}];
 }
 

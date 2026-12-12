@@ -500,8 +500,12 @@ test('extended ledger gold registers six independently computed financial obliga
 
 test('advanced history gold has independent numeric and safety oracles for seven directions',async()=>{
  const {readFile}=await import('node:fs/promises'),{buildAdvancedLedgerFixtures}=await import('./analyzer-advanced-ledger-vectors.mjs');
- const fixtures=buildAdvancedLedgerFixtures(),scenarios=fixtures.flatMap(f=>f.scenarios);
+ const fixtures=buildAdvancedLedgerFixtures(),all=fixtures.flatMap(f=>f.scenarios);
+ const scenarios=all.filter(s=>s.variant!=='open');
  assert.equal(scenarios.length,28);
+ const supplemental=all.filter(s=>s.variant==='open');
+ assert.deepEqual(supplemental.map(s=>s.links),[['O310'],['O309']]);
+ assert.ok(supplemental.every(s=>s.turns.length===4&&s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
  for(const f of fixtures){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
  const groups=new Map();
  for(const s of scenarios){const list=groups.get(s.links[0])??[];list.push(s.variant);groups.set(s.links[0],list);}
@@ -692,7 +696,7 @@ test('open dialogue corpus is frozen, substantive, and registered with exact sel
  const {readFile}=await import('node:fs/promises'),{buildOpenDialogueFixtures}=await import('./analyzer-open-dialogue-vectors.mjs');
  const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,10);
  const seen=new Set();for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);for(const s of f.scenarios){const k=JSON.stringify(s.turns.map(t=>t.text));assert.ok(!seen.has(k));seen.add(k);assert.ok(s.turns.every(t=>t.checks.length>1&&t.route==='server'));if(s.links.some(l=>/^D\d+$/.test(l)))assert.ok(s.turns.length>=4);}}
- assert.equal(seen.size,38);
+ assert.equal(seen.size,39);
  const aggregate=fs.find(f=>f.id==='standard-ledger-isolated-aggregate-reads');
  const parse=f=>parseAcceptanceFixture(JSON.stringify(f));
  for(const mutate of [
@@ -705,7 +709,7 @@ test('open dialogue corpus is frozen, substantive, and registered with exact sel
   assert.throws(()=>parse(copy),/ACCEPTANCE_FIXTURE_INVALID/);
  }
 
- const required=new Map([['explicit-union-branch-and-exclusion',{turns:5,links:['N15','X01']}],['implicit-union-branch-and-exclusion',{turns:5,links:['D17','X02','X03']}],['temporary-partition-dialogue',{turns:6,links:['D16','N09']}],['savings-combination-goal-dialogue',{turns:5,links:['N30','N31','N32','N33']}],['savings-overlap-prevents-double-count',{turns:2,links:['X38']}],['savings-target-revision',{turns:2,links:['A07-04']}]]);
+ const required=new Map([['explicit-union-branch-and-exclusion',{turns:5,links:['N15','X01']}],['implicit-union-branch-and-exclusion',{turns:5,links:['D17','X02','X03']}],['temporary-partition-dialogue',{turns:6,links:['D16','N09']}],['savings-combination-goal-dialogue',{turns:5,links:['D22','N30','N31','N32','N33']}],['savings-overlap-prevents-double-count',{turns:2,links:['X38']}],['savings-target-revision',{turns:2,links:['A07-04']}]]);
  const scenarios=fs.flatMap(f=>f.scenarios);
  for(const [id,expected] of required){const matches=scenarios.filter(s=>s.id===id);assert.equal(matches.length,1,id);const s=matches[0];assert.equal(s.turns.length,expected.turns,id);assert.deepEqual(s.links,expected.links,id);assert.ok(s.turns.every(t=>Array.isArray(t.dependencySelection)&&t.checks.some(c=>c.id==='no-write'&&c.op==='absent')),id);}
 
