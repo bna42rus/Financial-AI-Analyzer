@@ -484,7 +484,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  // report; a bare period or filter after the marker is still a follow-up.
  // Reparse only a complete read against isolated task state. Never strip
  // an unknown trailing condition or guess the old task's metric.
- const shift=/^(?:а )?теперь[,:]?\s+(.+)$/iu.exec(env.question.trim());
+ const shift=/^(?:(?:а )?теперь|вместо этого)[,:]?\s+(?:просто\s+)?(.+)$/iu.exec(env.question.trim());
  if(shift&&/^(?:(?:покажи|посчитай|выведи|подбей)\s+)?(?:мои\s+|общие\s+)?(?:расходы|траты|доходы)(?:\s|$)/iu.test(shift[1]!)){
   const next=localReportIntent({...env,question:shift[1]!},freshTaskParsingState(state));
   if(next?.action==='read'&&next.binding.mode==='new'&&next.parameters.metric!==null)return next;

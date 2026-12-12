@@ -31,7 +31,19 @@ node --use-env-proxy --experimental-transform-types scripts/check-analyzer-publi
 
 ## Дополнительные сценарии
 
-Для закрытого офлайн-прогона передайте абсолютные пути защищённых фикстур из `independent_holdout` в JSON-массиве `ANALYZER_PRIVATE_OFFLINE_FIXTURES`. В одноразовой PostgreSQL запустите `analyzer-next-http.test.ts` с именем теста `R11 private offline replay`. Пути задаются локально, файлы хранятся вне репозитория и в правах владельца. Отчёт содержит количества и отпечатки входов. Модельный ответ заглушки даёт статус блокировки, а последующие реплики этого диалога учитываются как зависимые. Смена данных и сбои на заданном шаге требуют отдельного исполнителя.
+Для проверки 21 протокола на одноразовой PostgreSQL выполните из корня репозитория:
+
+```bash
+set -o pipefail
+pattern=$(node scripts/analyzer-instrumented-dialogues.mjs --pattern)
+pnpm --filter @finance/api exec node --import tsx --test --test-reporter=tap \
+  --test-name-pattern="$pattern" test/analyzer-next-http.test.ts \
+  | node scripts/analyzer-instrumented-dialogues.mjs --summary
+```
+
+Это публичные проверки механизмов. Для закрытого офлайн-прогона передайте абсолютные пути защищённых фикстур из `independent_holdout` в JSON-массиве `ANALYZER_PRIVATE_OFFLINE_FIXTURES`. В одноразовой PostgreSQL запустите `analyzer-next-http.test.ts` с именем теста `R11 private offline replay`. Файлы хранятся вне репозитория и доступны только владельцу. Отчёт содержит количества и отпечатки входов. Модельный ответ заглушки даёт статус блокировки, а последующие реплики этого диалога учитываются как зависимые.
+
+Фикстура с `execution: isolated_revision` использует стандартную книгу и применяет проверенное `revisionMutation` между репликами. Фикстура с `execution: isolated_transport` использует стандартную книгу, задаёт `transportFault` на первом шаге и `replayFault: true` на последующем. Стенд записывает резерв до сбоя, сверяет сохранённый статус и повторяет исходный идентификатор запроса без новой отправки. В каждом из этих форматов передаётся один защищённый сценарий на файл. Оба формата отклоняются живым исполнителем.
 
 `goal-history-advice` требует отдельного заранее выделенного пустого staging-аккаунта и root-seal `goal_history`, созданного скриптом `provision-analyzer-standard-staging.py --dataset goal_history` после проверки активного SHA. История содержит три предыдущих полных месяца по московскому календарю. При смене месяца seal не допускается. Существующий набор `standard_ledger` не перезаписывается. Настройку выделенного strong-account и активного релиза проверяет оператор; скрипт не меняет ее автоматически.
 

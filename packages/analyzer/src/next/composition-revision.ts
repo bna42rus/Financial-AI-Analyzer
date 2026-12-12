@@ -10,7 +10,7 @@ import {intentVersion} from './intent.ts';
 import {calculatorCapabilities} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {analyzerLexicon} from './lexicon.ts';
-import {independentReportClauses,sourceQuotedClauses,maxCompositionSections,mergeProvenClauses} from './independent-composition.ts';
+import {declaredDependentReport,independentReportClauses,sourceQuotedClauses,maxCompositionSections,mergeProvenClauses} from './independent-composition.ts';
 import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
 import {expressionPatch,expressionRevisionSignal} from './financial-expression.ts';
 import {scalarCorrectionSignal} from './clarification-scalars.ts';
@@ -81,7 +81,11 @@ export function variantRevisionTarget(question:string){
  return match&&!/;\s*(?:вариант|сценарий)\s+\d+\s*:/u.test(match[2]!)?{index:Number(match[1])-1,handle:null,body:match[2]!}:null;
 }
 export function graphRevisionTarget(question:string,graph:SavedCompositionGraph){return revisionTarget(question)??(graph.alternatives?variantRevisionTarget(question):null);}
-export function reportRevisionSignal(question:string,saved=false){return revisionRetry(question)||revisionTarget(question)!==null||saved&&(!!variantRevisionTarget(question)||!!variantRevisionParts(question)||namedRevisionSignal(question));}
+export function reportRevisionSignal(question:string,saved=false){
+ if(revisionRetry(question))return true;
+ if(!revisionReportHandle(question)&&declaredDependentReport(question))return false;
+ return revisionTarget(question)!==null||saved&&(!!variantRevisionTarget(question)||!!variantRevisionParts(question)||namedRevisionSignal(question));
+}
 export function revisionSectionIndexes(question:string,graph:SavedCompositionGraph){
  const parts=graph.alternatives?variantRevisionParts(question):null;
  if(parts)return parts.map(p=>variantRevisionTarget(p)!.index);

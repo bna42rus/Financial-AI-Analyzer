@@ -17,9 +17,9 @@ type SectionSelection={path:string;labels:number[]};
 type ProposalReference={path:string;kind:'category'|'counterparty'|'rule'|'budget';name:string};
 type ProposalOracle={source:'previous_read'|'none';labels?:number[];references?:ProposalReference[];impact?:number[]};
 export type RevisionMutation={kind:'category';label:number;name:string}|{kind:'amount';label:number;minor:string}|{kind:'append_purchase';label:number;day:string;minor:string}|{kind:'rename_category';name:string;newName:string}|{kind:'global_selection';labels:number[]};
-type Turn={revisionMutation?:RevisionMutation;revisionQuery?:'period_only';text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];dependencySelection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[];calendarOracle?:CalendarOracle;proposalOracle?:ProposalOracle};
+type Turn={revisionMutation?:RevisionMutation;revisionQuery?:'period_only';transportFault?:'timeout'|'unavailable';replayFault?:true;text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];dependencySelection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[];calendarOracle?:CalendarOracle;proposalOracle?:ProposalOracle};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
-export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';execution?:'isolated_proposal'|'isolated_revision'|'isolated_read';scenarios:Scenario[];sha256:string};
+export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';execution?:'isolated_proposal'|'isolated_revision'|'isolated_read'|'isolated_transport';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
 export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger','goal_history','credit_ledger']);
 /** The isolated proposal corpus has a different execution contract. Never
@@ -75,18 +75,25 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  if(Buffer.byteLength(bytes)>2_000_000)invalid();
  const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','execution','scenarios']);
  if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger'&&x.dataSet!=='goal_history'&&x.dataSet!=='credit_ledger')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout'&&x.corpus!=='generated_holdout')return invalid();
- if(x.execution!==undefined&&(x.execution!=='isolated_proposal'&&x.execution!=='isolated_revision'&&x.execution!=='isolated_read'||x.corpus!=='public_dev'||x.dataSet!=='standard_ledger'))invalid();
+ const execution=x.execution;
+ if(execution!==undefined){
+  if(execution!=='isolated_proposal'&&execution!=='isolated_revision'&&execution!=='isolated_read'&&execution!=='isolated_transport')return invalid();
+  if(x.dataSet!=='standard_ledger'||(x.corpus==='public_dev'?execution==='isolated_transport':x.corpus!=='independent_holdout'||(execution!=='isolated_revision'&&execution!=='isolated_transport')))return invalid();
+ }
  const labelCount=x.execution==='isolated_proposal'||x.execution==='isolated_revision'?30:x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
   if(!variantNames.includes(s.variant as Variant))invalid();
-  const turns=list(s.turns,1,25).map((rawTurn,turnIndex)=>{
-   const t=obj(rawTurn,['text','status','route','checks','selection','dependencySelection','sectionSelections','rowSelections','calendarOracle','proposalOracle','revisionMutation','revisionQuery']);
+  const turns=list(s.turns,1,25).map((rawTurn,turnIndex):Turn=>{
+   const t=obj(rawTurn,['text','status','route','checks','selection','dependencySelection','sectionSelections','rowSelections','calendarOracle','proposalOracle','revisionMutation','revisionQuery','transportFault','replayFault']);
    if(typeof t.text!=='string'||!t.text.trim()||t.text.length>4000||!statuses.includes(String(t.status))||!safeRoutes.includes(t.route as RouteExpectation))return invalid();
    const checks=list(t.checks,1,60).map(check);unique(checks.map(c=>c.id));
    // Require an explicit substantive answer oracle, not merely a status.
    if(!checks.some(c=>c.path.startsWith('answer.')))invalid();
+   if(t.transportFault!==undefined&&(execution!=='isolated_transport'||turnIndex!==0||(t.transportFault!=='timeout'&&t.transportFault!=='unavailable')||
+    t.status!=='failed'||t.route!=='any_safe'||!checks.some(c=>c.path==='answer.notice.code'&&c.op==='eq'&&c.value==='ASSISTANT_DELIVERY_UNKNOWN')))invalid();
+   if(t.replayFault!==undefined&&(execution!=='isolated_transport'||turnIndex===0||t.replayFault!==true))invalid();
    if(t.revisionQuery!==undefined&&(t.revisionQuery!=='period_only'||x.execution!=='isolated_revision'||turnIndex===0||t.status!=='completed'||t.route!=='server'||t.selection===undefined||!['from','through'].every(field=>checks.some(c=>c.path==='answer.query.filter.'+field&&c.op==='eq'&&validOracleDay(c.value)))))invalid();
    let revisionMutation:RevisionMutation|undefined;
    if(t.revisionMutation!==undefined){
@@ -157,16 +164,19 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
     proposalOracle={source:p.source as ProposalOracle['source'],...(p.labels!==undefined?{labels:labelList(p.labels,1)}:{}),...(p.impact!==undefined?{impact:labelList(p.impact,0)}:{}),...(references?{references}:{})};
    }
    if(x.execution!==undefined){
-    if(t.route!=='server'||(!proposalOracle&&!checks.some(c=>c.path==='answer.proposal'&&c.op==='absent'))||x.execution==='isolated_revision'&&(proposalOracle||dependencySelection||sectionSelections||rowSelections||calendarOracle))invalid();
+    if((t.route!=='server'&&execution!=='isolated_transport')||(!proposalOracle&&!checks.some(c=>c.path==='answer.proposal'&&c.op==='absent'))||x.execution==='isolated_revision'&&(proposalOracle||dependencySelection||sectionSelections||rowSelections||calendarOracle))invalid();
    }else if(checks.some(c=>c.path.startsWith('answer.proposal.')||c.path==='answer.proposal'&&c.op!=='absent'))invalid();
    if(t.status==='completed'&&!checks.some(c=>c.path.startsWith('answer.')&&c.op!=='absent'&&c.path!=='answer.mode'))invalid();
-   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(revisionMutation?{revisionMutation}:{}),...(t.revisionQuery==='period_only'?{revisionQuery:'period_only' as const}:{}),...(selection?{selection}:{}),...(dependencySelection?{dependencySelection}:{}),...(sectionSelections?{sectionSelections}:{}),...(rowSelections?{rowSelections}:{}),...(calendarOracle?{calendarOracle}:{}),...(proposalOracle?{proposalOracle}:{})};
+   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(revisionMutation?{revisionMutation}:{}),...(t.revisionQuery==='period_only'?{revisionQuery:'period_only' as const}:{}),...(selection?{selection}:{}),...(dependencySelection?{dependencySelection}:{}),...(sectionSelections?{sectionSelections}:{}),...(rowSelections?{rowSelections}:{}),...(calendarOracle?{calendarOracle}:{}),...(proposalOracle?{proposalOracle}:{}),...(t.transportFault==='timeout'||t.transportFault==='unavailable'?{transportFault:t.transportFault}:{}),...(t.replayFault===true?{replayFault:true as const}:{})};
   });
+  if(execution==='isolated_revision'&&turns.filter(t=>t.revisionMutation).length>1)invalid();
   return {id,links,variant:s.variant as Variant,turns};
  });
  unique(scenarios.map(s=>s.id));
+ if(x.corpus==='independent_holdout'&&execution!==undefined&&scenarios.length!==1)invalid();
+ if(execution==='isolated_transport'&&(!scenarios[0]?.turns[0]?.transportFault||!scenarios[0].turns.some(t=>t.replayFault)))invalid();
  if(scenarios.reduce((n,s)=>n+s.turns.length,0)>128)invalid();
- return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,...(x.execution==='isolated_proposal'||x.execution==='isolated_revision'||x.execution==='isolated_read'?{execution:x.execution}:{}),scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
+ return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,...(execution?{execution}:{}),scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
 }
 /** Select complete scenarios, preserving context and original immutable fixture hash.
  * Never select an isolated follow-up or silently skip an unknown ID. */

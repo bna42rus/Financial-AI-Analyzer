@@ -43,7 +43,26 @@ export function explicitDependencyGraphSignal(question:string,limit=5){return !!
 export function compositionReference(clause:string):boolean{
  if(explicitDependencyReference(clause))return true;
  const text=clause.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
+ if(namedSectionResult.test(text))return true;
  return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного)|(?:не\s+)?(?:менее|более|выше|ниже|больше|меньше|дороже|дешевле) (?:(?:этой|полученной|рассчитанной) сумм|(?:этого|полученного|рассчитанного) (?:значени|результат|итог)))(?=$|[\s\p{L},.!?])/u.test(text);
+}
+const sectionFact=String.raw`(?:итог|результат|сумм|значени)\p{L}*`;
+const namedSectionResult=new RegExp(String.raw`(?<!\p{L})(?:${sectionFact} (?:из )?(?:первого|второго|третьего|четвертого|пятого) (?:раздела|пункта)|(?:полученн|рассчитанн)\p{L}* в (?:первом|втором|третьем|четвертом|пятом) (?:разделе|пункте) ${sectionFact})(?!\p{L})`,'u');
+const ordinalResult=new RegExp(String.raw`(?<!\p{L})(?:первый|первую|первое) (?:денежн\p{L}* )?${sectionFact}(?!\p{L})`,'u');
+
+/** A declared report with its own sequential instructions has no prior graph
+ * to edit. This structural signal still requires ordinary semantic review. */
+export function declaredDependentReport(question:string):boolean{
+ const clauses=independentReportClauses(explicitNewTaskBody(question)??question,maxCompositionSections);
+ if(!clauses)return false;
+ const parts=clauses.map(part=>part.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' '));
+ const heading=/^(?:(?:один )?двухэтапный (?:отчет|расчет)|(?:свяжи|сделай|составь|подготовь|хочу|нужны) два (?:связанных )?(?:раздела|пункта))[.!?:]?$/u;
+ const first=/^(?:в первом(?: (?:разделе|пункте))?\s|первый (?:раздел|пункт)(?: отчета)?\s*:|сначала\s)/u;
+ const next=/^(?:во втором(?: (?:разделе|пункте))?\s|второй (?:раздел|пункт)(?: отчета)?\s*:|(?:и )?затем\s)/u;
+ const startsWithFirst=/^первый (?:раздел|пункт)(?: отчета)?\s*:/u.test(parts[0]!);
+ const offset=startsWithFirst?0:1;
+ return (startsWithFirst||heading.test(parts[0]!))&&first.test(parts[offset]??'')&&
+  next.test(parts[offset+1]??'')&&(namedSectionResult.test(parts[offset+1]!)||ordinalResult.test(parts[offset+1]!));
 }
 export function dependentCompositionSignal(question:string,limit=5):boolean{
  return independentReportClauses(question,limit)?.slice(1).some(compositionReference)??false;
@@ -199,7 +218,7 @@ export function independentActionClauses(question:string):string[]|null{
  const clauses=independentReportClauses(explicitNewTaskBody(question)??question,2000);
  return clauses&&clauses.every(explicitFinancialAction)?clauses:null;
 }
-export function runtimeDependencySignal(question:string){return runtimeReportClauses(question)?.slice(1).some(compositionReference)??false;}
+export function runtimeDependencySignal(question:string){return declaredDependentReport(question)||(runtimeReportClauses(question)?.slice(1).some(compositionReference)??false);}
 export function runtimeExplicitGraphSignal(question:string){return runtimeReportClauses(question)?.slice(1).some(explicitDependencyReference)??false;}
 
 /** Narrow high-confidence source-span signal. Historical routing unchanged. */

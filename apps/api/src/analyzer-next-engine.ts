@@ -1,5 +1,7 @@
 import {readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import {assertReferences} from './operations.ts';
+import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {localOnlyQuestion} from '../../../packages/analyzer/src/next/local-only.ts';
 import type {AggregateResult,RefundCohortRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import type {SpecializedRead,SpecializedResult} from '../../../packages/analyzer/src/next/specialized-read.ts';
 import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
@@ -11,9 +13,10 @@ import {NextReadCache,nextReadCacheKey} from './analyzer-next-read-cache.ts';
 import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
-import {runNextRequest} from './analyzer-next-store.ts';
+import {nextStoreVersion,runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
+import {presentNextResult} from './analyzer-next-presenter.ts';
 import {obligationDialog,obligationDialogRequest,registryDialogRead} from './analyzer-obligation-dialog.ts';
 import {obligationRegistrySnapshot} from './obligations.ts';
 import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
@@ -41,6 +44,11 @@ import {asksToReviewSubscriptions} from '../../../packages/analyzer/src/next/sou
 
 const readCaches=new WeakMap<Pool,NextReadCache>();
 
+function checksFirstRequestStatus(question:string):boolean{
+ const text=foldSource(localOnlyQuestion(question)??question).replace(/[.!?]+$/u,'');
+ return /^(?:(?:покажи|скажи)(?:,)? )?(?:(?:на каком этапе|в каком состоянии|готов ли) первый (?:запрос|отчет)|статус первого (?:запроса|отчета))(?:,? если он (?:еще )?не готов)?$/u.test(text);
+}
+
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
 export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,email?:string){
@@ -48,6 +56,29 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
  return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,strong,within})=>{
   const timings:NextTimings={version:'cashneuro-next-timings/2',understandMs:0,reviewMs:0,readMs:0,
    routeMs:0,prepareMs:0,verifyMs:0,executeMs:0,serverWallBeforeCommitMs:0,route:'server',reviewDecision:'not_reached',calls:[]};
+  if(!journal.receipt.route&&journal.receipt.calls.length===0&&checksFirstRequestStatus(env.question)){
+   const unresolved=await within(async db=>(await db.query<{unresolved:boolean}>(`
+    SELECT EXISTS (
+     SELECT 1 FROM finance.assistant_run r
+     JOIN commerce.ai_cost_reservation c USING (user_id,request_id)
+     WHERE r.user_id=$1 AND r.request_id=first_request.id AND r.workflow=$6
+      AND r.receipt->'calls' @> '[{"state":"unknown"}]'::jsonb AND c.state='unknown'
+    ) AS unresolved
+    FROM (
+     SELECT id FROM finance.analyzer_task_request
+     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND id<>$5
+     ORDER BY created_at,id LIMIT 1
+    ) first_request`,[userId,env.scope.chatId,env.scope.chatEpoch,env.scope.generation,env.requestId,nextStoreVersion])).rows[0]?.unresolved);
+   if(unresolved){
+    const code='ASSISTANT_DELIVERY_UNKNOWN';
+    const result={status:'failed',code,replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+    timings.routeMs=Math.round(performance.now()-received);
+    timings.serverWallBeforeCommitMs=timings.routeMs;
+    timings.reviewDecision='local_grammar';
+    timings.failureCode=code;
+    return {result,answer:presentNextResult(result,undefined),timings};
+   }
+  }
   const timed=async<T>(stage:'understandMs'|'reviewMs'|'readMs',action:()=>Promise<T>)=>{
    const start=performance.now();
    try{return await action();}finally{timings[stage]+=Math.round(performance.now()-start);}
