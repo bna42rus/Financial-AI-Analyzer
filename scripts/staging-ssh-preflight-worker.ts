@@ -1,0 +1,57 @@
+/** Private subprocess of the fixed staging SSH preflight service. */
+import {readFileSync} from 'node:fs';
+import {inspectRoutingWorkspace, verifyRoutingSession, assertUnchangedRoutingWorkspace} from './analyzer-routing-preflight.ts';
+import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
+import {tokenCost,tokenPrice} from '../packages/analyzer/src/cost.ts';
+
+const requests=new Set([
+ 'GET /health','GET /session','POST /auth/sign-in/email','POST /auth/sign-out',
+ 'POST /finance/analyzer-state','POST /finance/operations-page',
+ 'POST /finance/summary','POST /finance/analyzer-context',
+]);
+const cookies=new Map<string,string>();
+async function request(method:'GET'|'POST',path:string,body?:unknown){
+ if(!requests.has(method+' '+path))throw Error('PREFLIGHT_ROUTE_DENIED');
+ const response=await fetch('http://127.0.0.1:3000'+path,{
+  method,redirect:'error',signal:AbortSignal.timeout(6000),
+  headers:{origin:'https://test.cashneuro.ru','content-type':'application/json',
+   cookie:[...cookies].map(([key,value])=>key+'='+value).join('; ')},
+  ...(method==='POST'?{body:JSON.stringify(body)}:{}),
+ });
+ if(!response.ok)throw Error('PREFLIGHT_HTTP_FAILED');
+ for(const item of response.headers.getSetCookie()){
+  const pair=item.split(';')[0]!,separator=pair.indexOf('=');
+  if(separator>0)cookies.set(pair.slice(0,separator),pair.slice(separator+1));
+ }
+ return response.json();
+}
+const get=(path:string)=>request('GET',path);
+const post=(path:string,body:unknown)=>request('POST',path,body);
+const {account,accounting}=JSON.parse(readFileSync(0,'utf8'));
+try{
+ const health=await get('/health');
+ if(health.status!=='ok'||health.profile!=='finance'||health.analyzerNext!=='all-staging'||
+    health.models?.weak!=='ready'||health.models?.strong!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
+ const login=await post('/auth/sign-in/email',{email:account.email,password:account.password});
+ try{
+  await verifyRoutingSession(get,login,account.email);
+  const state=await post('/finance/analyzer-state',{});
+  if(state.syntheticStrongEligible!==true||state.syntheticAcceptance?.dataSet!==account.dataSet)
+   throw Error('PREFLIGHT_SYNTHETIC_SEAL_REQUIRED');
+  const prepared=await inspectRoutingWorkspace(post,accounting,account.chatSlots,account.dataSet);
+  const weak=tokenCost(tokenPrice(accounting.price),131072,2400);
+  const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);
+  const maximum=2n*weak+strong;
+  const {remaining,extra}=prepared.state.customerBudget;
+  if(!Number.isSafeInteger(remaining)||!Number.isSafeInteger(extra)||remaining<0||extra<0||
+     BigInt(remaining+extra)*10_000_000n<maximum||
+     BigInt(accounting.limitAtoms)-BigInt(accounting.spentAtoms)-BigInt(accounting.heldAtoms)<maximum)
+   throw Error('ROUTING_RESERVATION_CAPACITY_REQUIRED');
+  await assertUnchangedRoutingWorkspace(post,prepared.summary,prepared.seal);
+ }finally{await post('/auth/sign-out',{});}
+ console.log('PREFLIGHT_WORKER_OK');
+}catch(error){
+ const message=error instanceof Error?error.message:'';
+ console.log('PREFLIGHT_WORKER_FAILED '+(/^(?:PREFLIGHT|ROUTING|AI_COST)_[A-Z_]{1,70}$/.test(message)?message:'INTERNAL_ERROR'));
+ process.exitCode=1;
+}

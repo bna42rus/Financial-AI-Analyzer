@@ -1,0 +1,23 @@
+[Unit]
+Description=CashNeuro staging SSH preflight request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/lib/cashneuro-ssh-preflight/scripts/staging-ssh-preflight.py --serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=105s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+LimitCORE=0

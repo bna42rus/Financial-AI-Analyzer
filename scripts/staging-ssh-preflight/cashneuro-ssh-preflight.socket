@@ -1,0 +1,14 @@
+[Unit]
+Description=CashNeuro staging SSH preflight socket
+
+[Socket]
+ListenStream=/run/cashneuro-ssh-preflight.sock
+SocketUser=root
+SocketGroup=codex-staging
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
