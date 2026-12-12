@@ -98,3 +98,25 @@ export function statementCoverageAssessmentText(a:StatementCoverageAssessment){
  if(a.status==='partial')return 'Заявленное покрытие частичное: '+a.coveredAccountDays+' из '+a.requiredAccountDays+' счёто-дней; полностью сверено '+a.reconciledAccounts+' из '+a.knownAccounts+' известных счетов.';
  return 'Покрытие заявленными сверенными интервалами не подтверждено.';
 }
+
+/** Pair the same offsets from the requested starts, retaining only dates
+ * covered on every selected account in both periods. Disjoint covered runs
+ * stay disjoint. Inactivity cannot create coverage. */
+export function matchedStatementDays(coverage:StatementCoverage|undefined,before:DayRange,after:DayRange):[string[],string[]]{
+ const matched:[string[],string[]]=[[],[]];
+ if(!coverage||coverage.limited||!coverage.accounts.length)return matched;
+ const from=index(before.from),second=index(after.from),through=index(after.through),firstEnd=index(before.through);
+ if(firstEnd<from||through<second||firstEnd>=second)return matched;
+ const fullRange={from:before.from,through:after.through};
+ assessStatementCoverage(coverage,fullRange);
+ const available=new Uint8Array(through-from+1);
+ available.fill(1);
+ for(const account of coverage.accounts)for(const gap of account.uncovered){
+  const left=Math.max(from,index(gap.from))-from,right=Math.min(through,index(gap.through))-from;
+  if(left<=right)available.fill(0,left,right+1);
+ }
+ for(let offset=0;offset<=Math.min(firstEnd-from,through-second);offset++)if(available[offset]&&available[second-from+offset]){
+  matched[0].push(iso(from+offset));matched[1].push(iso(second+offset));
+ }
+ return matched;
+}

@@ -6,7 +6,7 @@ import {createOperationSelector,operationPartMatches,temporalInformationKnown} f
 import type {OperationsFilter,OperationRow} from '../../../packages/finance-core/src/operations.ts';
 import {metricAmount} from '../../../packages/finance-core/src/metrics.ts';
 import type {Metric} from '../../../packages/finance-core/src/metrics.ts';
-import {assessStatementCoverage,statementCoverageAssessmentText} from '../../../packages/finance-core/src/statement-coverage.ts';
+import {assessStatementCoverage,matchedStatementDays,statementCoverageAssessmentText} from '../../../packages/finance-core/src/statement-coverage.ts';
 import type {StatementCoverage} from '../../../packages/finance-core/src/statement-coverage.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
@@ -33,6 +33,15 @@ const gapNote=' Пропуски не означают отсутствие оп
 const observationNote=' Результат по сохранённым данным с известными датами операций; не гарантия полноты личных финансов.';
 const say=(text:string,ids:Iterable<string>=[]):Response=>({text,dependencyIds:[...new Set(ids)]});
 const accountScopeFields=new Set(['from','through','postedFrom','postedThrough','calendarBasis','accountIds','bankId','excludedBank']);
+function describeMatchedDays(dates:string[]){
+ const ranges:PurchasePeriod[]=[];
+ for(const date of dates){
+  const last=ranges.at(-1);
+  if(last&&Date.parse(date)-Date.parse(last.through)===dayMs)last.through=date;
+  else ranges.push({from:date,through:date});
+ }
+ return ranges.slice(0,6).map(range=>range.from===range.through?range.from:label(range)).join(', ')+(ranges.length>6?' и ещё '+(ranges.length-6)+' отрезков':'');
+}
 function scopedCoverage(dataset:Dataset,filter:OperationsFilter,period:PurchasePeriod):StatementCoverage|undefined{
  const coverage=dataset.evidence?.coverage;
  if(!coverage||period.from<coverage.from||period.through>coverage.through)return undefined;
@@ -71,6 +80,33 @@ export function extendedLedgerAnalytics(request:PurchaseAnalyticsRequest,global:
  if(analysis==='expense_period_change'&&'before'in request){
   const {before,after}=request;
   if(asOf&&(before.through>asOf||after.through>asOf))return say('Один из периодов ещё не завершён. Укажите два завершённых интервала; будущие расходы не считаю фактом.');
+  if(request.coveredComparison){
+   const selected=[before,after] as const;
+   const matched=matchedStatementDays(scopedCoverage(dataset,global,{from:before.from,through:after.through}),before,after);
+   const count=matched[0].length;
+   if(!count)return say('Нет сопоставимых дат, сверенных выписками по всем выбранным счетам. Сравнение расходов не рассчитано.'+gapNote);
+   const limit=' Сопоставлены одинаковые порядковые дни от начала каждого интервала. Вне сравнения: '+(days(before)-count)+' дн. в первом периоде и '+(days(after)-count)+' дн. во втором. Неизвестные даты не включены, полные итоги за исходные периоды не следуют из этого сравнения.';
+   const prefix='Сверенные даты в каждом периоде: '+count+'. '+matched.map(describeMatchedDays).join(' / ')+'.';
+   const rows=selected.map((period,i)=>{
+    const included=new Set(matched[i]),data=read(period,'expenses');
+    return data.rows.filter(row=>included.has(operationDay(row.date))).map(row=>({id:row.id,date:operationDay(row.date),amount:sum(data.portions(row).map(part=>metricAmount('expenses',part,row)))}));
+   });
+   const ids=rows.flatMap(r=>r.map(row=>row.id));
+   if(request.coveredComparison==='limits')return say(prefix+limit+' Нулевой итог на сверенной дате означает ноль по сохранённым операциям выбранных счетов и фильтров.'+observationNote,ids);
+   if(request.coveredComparison==='weekdays'){
+    const isWeekend=(d:string)=>[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay());
+    const groups=[false,true].map(weekend=>{
+     const averages=matched.map((dates,i)=>{
+      const n=dates.filter(d=>isWeekend(d)===weekend).length;
+      return n?money(round(sum(rows[i]!.filter(row=>isWeekend(row.date)===weekend).map(row=>row.amount)),BigInt(n)))+' за день ('+n+' дн.)':'нет сверенных дней';
+     });
+     return (weekend?'Выходные: ':'Будни: ')+averages.join(' → ')+'.';
+    });
+    return say(prefix+' '+groups.join(' ')+limit,ids);
+   }
+   const totals=rows.map(period=>sum(period.map(row=>row.amount)));
+   return say(prefix+' Расходы по сверенным датам: '+totals.map(money).join(' → ')+'. Разница: '+money(totals[1]!-totals[0]!)+'.'+limit,ids);
+  }
   const a=read(before,'expenses'),b=read(after,'expenses');
   const n=days(before),m=days(after),delta=b.total-a.total;
   return say((request.eventDate?'До события (':'Первый период (')+label(before)+', '+n+' дн.): '+money(a.total)+'. '+(request.eventDate?'После события (':'Второй период (')+label(after)+', '+m+' дн.): '+money(b.total)+'. Разница чистых расходов: '+money(delta)+'. Средние расходы за календарный день: '+money(round(a.total,BigInt(n)))+' → '+money(round(b.total,BigInt(m)))+'.'+(n!==m?' Длительность интервалов различается; суммы напрямую несопоставимы.':' Сравниваются равные интервалы.')+(request.eventDate?' Дата события '+request.eventDate+' включена в период «после».':'')+' Изменение не доказывает влияние события.'+observationNote,[...a.rows,...b.rows].map(r=>r.id));

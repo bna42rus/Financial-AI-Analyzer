@@ -48,7 +48,18 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
  if(Object.values(catalog).some(rows=>rows.length>1000))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
  const operationIds=changeNeedsSelection(change.kind)?await currentAssistantSelection(db,userId,sourceAnswerId,state):undefined;
  let proposal:AssistantProposal;
- if(change.kind==='reduce_budget_limit'||change.kind==='transfer_budget_limit'){
+ if(change.kind==='register_selected_counterparty'){
+  if(!operationIds?.length)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  const rule:Extract<AssistantChange,{kind:'remember_answer'}>={kind:'remember_answer',name:'Переводы: '+change.name,assignments:{counterpartyName:change.name}};
+  const conditions=await rememberedConditions(db,userId,operationIds,rule);
+  if(!conditions.bankCounterpartyId||!conditions.kind||!['transfer_in','transfer_out'].includes(conditions.kind))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const steps=[
+   {change:{kind:'create_counterparty',name:change.name} as const},
+   {change:{kind:'answer_operations',patch:{counterpartyName:change.name}} as const,operationIds},
+   {change:rule,operationIds,rememberConditions:conditions},
+  ];
+  proposal=compileAssistantBatch(steps,catalog,{requestId,ids:assistantChangeIds(requestId,steps),sourceAnswerId,parseRubles:calculatorRublesMinor});
+ }else if(change.kind==='reduce_budget_limit'||change.kind==='transfer_budget_limit'){
   const data=await operationsDataset(db,userId),budgets=await budgetRows(db,userId),now=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
   proposal=budgetLimitProposal(change,budgets,{catalog:data.state,rows:data.operations},now,requestId);
  }else if(change.kind==='split_purchase'||change.kind==='link_refund'){
@@ -167,11 +178,14 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
  parseIntent(proposal.intent);return proposal;
 }
 
+function assistantChangeIds(requestId:string,steps:readonly unknown[]){
+ return steps.map((_,i)=>{const h=createHash('sha256').update(requestId+':change:'+i).digest('hex');return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);});
+}
 export async function prepareAssistantBatch(db:PoolClient,userId:string,requestId:string,steps:{change:AssistantChange;query?:Query}[]){
  await prepareFinance(db,userId);const data=await operationsDataset(db,userId),catalog:ChangeCatalog={accounts:data.state.accounts,categories:data.state.categories,counterparties:data.state.counterparties,rules:(await db.query('SELECT id,name,enabled,priority,conditions,assignments FROM finance.rule WHERE user_id=$1 LIMIT 1001',[userId])).rows,budgets:(await db.query('SELECT id,name FROM finance.budget WHERE user_id=$1 LIMIT 1001',[userId])).rows};
  if(Object.values(catalog).some(rows=>rows.length>1000))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
  const changes=[];for(const s of steps){if(s.query?.options?.groupFilter||s.query?.filter.rowSelection)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');if(s.query)await assertReferences(db,userId,s.query.filter);const operationIds=s.query?queryOperations(data.operations,data.state,{filter:{...s.query.filter,metric:s.query.metric},sort:'date',direction:'asc',group:'none'}).operations.map(o=>o.id):undefined;const rememberConditions=s.change.kind==='remember_answer'?await rememberedConditions(db,userId,operationIds,s.change):undefined;changes.push({change:s.change,operationIds,rememberConditions});}
- const ids=steps.map((_,i)=>{const h=createHash('sha256').update(requestId+':change:'+i).digest('hex');return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);});
+ const ids=assistantChangeIds(requestId,steps);
  const proposal=compileAssistantBatch(changes,catalog,{requestId,ids,sourceAnswerId:requestId,parseRubles:calculatorRublesMinor,timezone:await financialTimezone(db,userId)??undefined});parseIntent(proposal.intent);return proposal;
 }
 

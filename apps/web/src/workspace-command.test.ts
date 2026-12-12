@@ -16,6 +16,17 @@ test('disposing a workspace drops a delayed result and cannot update the next us
 
 test('server policy applies a single adopted edit without a second confirmation and preserves Undo',async()=>{const h=harness(),p=syntheticPreview(crypto.randomUUID(),h.d);await h.flow.adoptPreview(p,h.view.generation,'Single edit',false);expect(h.deps.request.mock.calls.map(c=>c[0])).toEqual(['/finance/commit']);expect(h.events.at(-1)?.phase).toBe('idle');expect(h.events.at(-1)?.undoActionId).toBe(p.actionId);});
 test('a recovered committed proposal resumes its existing receipt without duplicating a preview',async()=>{const h=harness(),actionId=crypto.randomUUID();await h.flow.adoptPreview({status:'committed',actionId,generation:h.view.generation,revision:'2'},h.view.generation,'Recovered action');expect(h.deps.request).toHaveBeenCalledOnce();expect(h.deps.request.mock.calls[0]).toEqual(['/finance/commit',{actionId}]);expect(h.saved).toHaveBeenCalledOnce();});
+test('cancelling an adopted analyzer proposal makes neither a commit nor a retry',async()=>{
+ const h=harness(),preview=syntheticPreview(crypto.randomUUID(),h.d);
+ await h.flow.adoptPreview(preview,h.view.generation,'Linked counterparty proposal',true);
+ expect(h.flow.snapshot().phase).toBe('preview');
+ h.flow.cancel();
+ await h.flow.confirm();
+ await h.flow.retry();
+ expect(h.flow.snapshot()).toMatchObject({phase:'idle',preview:null});
+ expect(h.deps.request).not.toHaveBeenCalled();
+ expect(h.saved).not.toHaveBeenCalled();
+});
 
 test('import cancellation refreshes the epoch before preview and keeps its selected batch fixed',async()=>{const h=harness(),batchId=crypto.randomUUID(),intent={kind:'cancel_import' as const,batchId};let resolve!:(s:FinanceState)=>void;h.deps.load.mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));const pending=h.flow.beginFresh(intent,'Cancel import',true);intent.batchId=crypto.randomUUID();expect(h.events.at(-1)?.phase).toBe('sending');expect(h.deps.request).not.toHaveBeenCalled();resolve({...h.view,revision:'9'});await pending;expect(h.deps.request).toHaveBeenCalledOnce();expect(h.deps.request.mock.calls[0]![1]).toMatchObject({generation:h.view.generation,revision:'9',intent:{kind:'cancel_import',batchId}});expect(h.events.at(-1)?.phase).toBe('preview');});
 test('exact Undo after a closed card uses fresh data and never retargets another action',async()=>{const h=harness(),value=crypto.randomUUID();await h.flow.beginFresh({kind:'undo',id:crypto.randomUUID(),value},'Undo exact action',false);expect(h.deps.request.mock.calls[0]![1]).toMatchObject({revision:'2',intent:{kind:'undo',value}});expect(h.deps.request.mock.calls.map(c=>c[0])).toEqual(['/finance/preview','/finance/commit']);expect(h.events.at(-1)?.undoneActionId).toBe(value);});

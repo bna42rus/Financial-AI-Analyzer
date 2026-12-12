@@ -1,7 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {statementCoverage,statementCoverageText,assessStatementCoverage} from '../src/statement-coverage.ts';
+import {statementCoverage,statementCoverageText,assessStatementCoverage,matchedStatementDays} from '../src/statement-coverage.ts';
 const range={from:'2026-09-01',through:'2026-09-30'},accounts=[{id:'a',name:'Первый счёт'},{id:'b',name:'Второй счёт'}];
+test('paired statement dates intersect gaps in both periods across every selected account',()=>{
+ const before={from:'2026-09-01',through:'2026-09-06'},after={from:'2026-09-21',through:'2026-09-25'};
+ const file=(accountId:string,fileId:string,from:string,through:string)=>({accountId,fileId,from,through,reconciled:true});
+ const coverage=statementCoverage(range,accounts,[
+  file('a','1','2026-09-01','2026-09-02'),file('a','2','2026-09-04','2026-09-06'),file('a','3','2026-09-21','2026-09-25'),
+  file('b','4','2026-09-01','2026-09-06'),file('b','5','2026-09-21','2026-09-21'),file('b','6','2026-09-23','2026-09-25'),
+ ]);
+ assert.deepEqual(matchedStatementDays(coverage,before,after),[['2026-09-01','2026-09-04','2026-09-05'],['2026-09-21','2026-09-24','2026-09-25']]);
+ assert.deepEqual(matchedStatementDays(undefined,before,after),[[],[]]);
+ assert.deepEqual(matchedStatementDays(coverage,before,before),[[],[]]);
+});
 test('coverage unions overlapping and adjacent periods without double counting; gaps remain explicit',()=>{
  const r=statementCoverage(range,accounts,[
  {accountId:'a',fileId:'1',from:'2026-08-20',through:'2026-09-10',reconciled:true},

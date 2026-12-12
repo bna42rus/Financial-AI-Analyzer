@@ -626,6 +626,97 @@
           "proof": "Защищённые просмотр и подтверждение, повтор того же actionId, точный состав затронутых операций и фактическая отмена проверяются в HTTP."
         }
       ]
+    },
+    {
+      "id": "dialogue-savings-protection",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D01 protects a category through a monthly and annual savings scenario and budget preview",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D01",
+          "coverage": "complete",
+          "proof": "В одном чате проверяются обе ставки сокращения, защищённая категория, фактический итог, условный годовой эффект и бюджет без подтверждения."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-counterparty-preview",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D05 previews a counterparty, selected transfer and future rule as one atomic change",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D05",
+          "coverage": "complete",
+          "proof": "Кандидат найден по точному отчёту. Предпросмотр связывает карточку, одну операцию и будущее правило. Отмена принятого в интерфейсе предпросмотра проверена отдельно, финансовые таблицы совпадают."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-paired-coverage",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D09 compares only paired statement dates after disclosing the coverage gap",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D09",
+          "coverage": "complete",
+          "proof": "После обычного сравнения показан пробел в выписках. Сравнение сверенных дат использует две точные операции и объясняет исключённые дни."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-manual-category",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D15 keeps manual provenance and simulates a future rule without editing history",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D15",
+          "coverage": "complete",
+          "proof": "Подтверждён ручной источник категории, изменение точно двух операций ограничено предпросмотром. Для будущего черновика рассчитаны три исторических кандидата без ручного назначения."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-merchant-ranking",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D18 ranks the same merchant matches by growth and explains the selected rows",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D18",
+          "coverage": "complete",
+          "proof": "Четыре магазина проходят оба условия, похожий контрпример исключён. Ранжирование по разнице и средний чек проверяются в тройке, снятие ограничения сохраняет исходные операции."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-independent-categories",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D24 independently recovers an omitted category and preserves exact follow-up scope",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D24",
+          "coverage": "complete",
+          "proof": "Пропуск второй категории вызывает независимое сильное понимание. Проверены вход без слабого ответа, сохранение исключений, точные операции сравнения и формат числа."
+        }
+      ]
+    },
+    {
+      "id": "dialogue-covered-zero",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 public D27 separates covered zero days from unknown dates in a paired quarter comparison",
+      "suite": "full",
+      "obligations": [
+        {
+          "id": "D27",
+          "coverage": "complete",
+          "proof": "Проверены полный и частичный кварталы сверенных выписок разных счетов, общие номера дней, знаменатели для будней и выходных, нулевой итог на покрытых датах."
+        }
+      ]
     }
   ]
 }

@@ -6,6 +6,7 @@ import {foldSource} from './source-literals.ts';
 import {isExactPeriodLiteral,periodExpression} from './period.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {asksForRecentRecurringPayments} from './source-intent.ts';
+import {selectedSavingsProjection} from './savings-followup.ts';
 
 /** Whole requests with one unambiguous read. Any additional condition goes
  * through ordinary understanding and semantic review. */
@@ -35,6 +36,9 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
    conditions:[{field:'period',op:'set',expression:savings[1]!},{field:'categories',op:'set',expression:savings[2]!}],options:{purpose:'savings',reductionPercent}}};
  }
  const current=state.history.find(task=>task.handle===state.active);
+ const projection=selectedSavingsProjection(question);
+ if(projection!==null&&!state.pending&&!state.running&&!state.failure&&current?.kind==='read'&&current.node.query.options?.purpose==='savings')
+  return {...frame,binding:{mode:'continue',conditions:'pin'},action:'read',parameters:{metric:null,grouping:null,comparison:null,conditions:[],options:{purpose:'savings',reductionPercent:projection}}};
  if(!state.pending&&!state.running&&!state.failure&&current?.kind==='budgets'&&current.request.names?.length===1&&current.request.view==='actual'){
   const month=/^(?:а )?за ([\p{L}]+(?: \d{4}(?: года)?)?)$/u.exec(q);
   if(month&&resolveLexeme('calendar_month',month[1]!.split(' ')[0]!,false).status==='known'){

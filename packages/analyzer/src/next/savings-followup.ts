@@ -181,3 +181,9 @@ export function freshSavingsSource(step:string,sections:readonly CompositionDraf
  if(!section||result?.kind!=='read'||!result.savingsPlan||!validateSavingsPlanSnapshot(result.savingsPlan,section.query,result.result))return null;
  return {node:{query:section.query},result:result.result,savingsPlan:result.savingsPlan};
 }
+/** A continuation can change the reduction without replacing the read scope. */
+export function selectedSavingsProjection(question:string){
+ const match=/^(?:(?:а |теперь )?(?:возьми|покажи|посчитай|рассчитай) )?(?:сценарий|вариант|сокращение)(?: экономии)?(?: на)? (\d{1,3})\s*%(?:\s*[,.;:]?\s*) (?:в месяц и в год|за месяц и за год|на месяц и на год)$/u.exec(foldSource(question).replace(/[.!?]+$/u,'').trim());
+ const percent=Number(match?.[1]);
+ return Number.isInteger(percent)&&percent>=1&&percent<=100?percent:null;
+}

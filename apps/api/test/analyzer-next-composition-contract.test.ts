@@ -548,6 +548,7 @@ test('local proposal registration is complete in both real model transports and 
   selected_shop_rule:{kind:'selected_shop_rule',category:'Продукты'},
   categorize_purchases:{kind:'categorize_purchases',category:'Продукты',subcategory:null},
   similar_purchase_category:{kind:'similar_purchase_category'},
+  register_selected_counterparty:{kind:'register_selected_counterparty',name:'Учебный получатель'},
   reduce_budget_limit:{kind:'reduce_budget_limit',name:'Продукты',amountMinor:'200000',applyFrom:'current'},
   transfer_budget_limit:{kind:'transfer_budget_limit',fromName:'Продукты',toName:'Транспорт',amountMinor:'100000',applyFrom:'next'},
  };
@@ -558,7 +559,7 @@ test('local proposal registration is complete in both real model transports and 
   assert.equal(changeNeedsSelection(change.kind),localChangeCapabilities[change.kind].needsSelection);
   assert.throws(()=>parseNextChange({...change,unexpected:true} as unknown as LocalChange));
   if(changeNeedsSelection(change.kind)){
-   assert.throws(()=>compileTask(emptyState(scope),{...env,question:i.question},envelope('propose',change)),change.kind==='similar_purchase_category'?/TASK_EVIDENCE_MISSING/:/TASK_CHANGE_SCOPE_REQUIRED/);
+   assert.throws(()=>compileTask(emptyState(scope),{...env,question:i.question},envelope('propose',change)),['similar_purchase_category','register_selected_counterparty'].includes(change.kind)?/TASK_EVIDENCE_MISSING/:/TASK_CHANGE_SCOPE_REQUIRED/);
   }
   if(change.kind==='reduce_budget_limit'||change.kind==='transfer_budget_limit')
    assert.throws(()=>compileTask(emptyState(scope),{...env,question:i.question},envelope('propose',change)),/TASK_EVIDENCE_MISSING/);
@@ -570,6 +571,10 @@ test('local proposal registration is complete in both real model transports and 
   assert.equal(kinds.length,new Set(kinds).size);
   for(const change of Object.values(examples)){
    const raw=envelope('propose',change);
+   if('localOnly'in localChangeCapabilities[change.kind]){
+    assert.throws(()=>assertClosedSchema({relevance:'financial',intent:raw},c.schema));
+    continue;
+   }
    assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:raw},c.schema),change.kind);
    assert.equal(parseIntent(raw).action,'propose');
    assert.ok(c.prompt.includes(change.kind+':'));
@@ -594,7 +599,7 @@ test('mixed contextual understanding fits both transports without losing purchas
   assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:reply},c.schema));
   assert.deepEqual(parseIntent(reply),reply);
   const kinds=actions(c).find(a=>a.properties.action.enum[0]==='propose')?.properties.parameters.anyOf.flatMap((b:any)=>b.properties.kind.enum);
-  assert.ok(kinds&&Object.keys(localChangeCapabilities).every(k=>kinds.includes(k)));
+  assert.ok(kinds&&Object.entries(localChangeCapabilities).every(([k,c])=>kinds.includes(k)!==('localOnly'in c)));
   assert.deepEqual((c.input as ProviderInput).context,i.context);
   const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
   assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));

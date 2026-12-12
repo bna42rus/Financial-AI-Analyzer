@@ -491,6 +491,10 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  }
  const phrase=foldSource(env.question).replace(/[?!.]+$/u,'').trimEnd()
   .replace(/^(?:скажи|подскажи),?\s+/u,'').replace(/^(?:начнем )?новый вопрос:\s*/u,'');
+ const presentationSource=state.history.find(task=>task.handle===state.active);
+ if(!state.pending&&!state.running&&!state.failure&&presentationSource?.kind==='read'&&presentationSource.node.query.grouping==='none'&&
+  /^(?:(?:а|теперь) )?(?:покажи|ответь|выведи) (?:только|одним) числ(?:о|ом)$/u.test(phrase))
+  return {...read({...empty},{mode:'continue',conditions:'pin'}),presentation:{format:'number',detail:'normal'}};
  const active=simpleActive(state);
  const reference=active?.node.query.filter??{};
  const oldGlobal=active?.node.global;
@@ -649,6 +653,9 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  if(!active)return null;
  const follow=phrase.replace(/^(?:(?:а|и|теперь|тогда) )+/u,'').replace(/^возьми (последние )/u,'$1');
  const pin={mode:'continue',conditions:'pin'} as const;
+ if(sameCalendarScope&&reference.from?.endsWith('-01')&&reference.through===new Date(Date.UTC(Number(reference.from.slice(0,4)),Number(reference.from.slice(5,7)),0)).toISOString().slice(0,10)&&
+  /^(?:сравни|сопоставь)(?: (?:это|итог|результат))? с (?:прошлым|предыдущим) (?:календарным )?месяцем$/u.test(follow))
+  return read({...empty,comparison:'previous_month'},pin);
  // A short, complete scope correction operates on the saved read only.
  // Do not widen explicit account selections or confuse a catalog name with a bank.
  if(sameCalendarScope&&(active.node.query.metric==='expenses'||active.node.query.metric==='income')){

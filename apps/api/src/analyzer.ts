@@ -188,7 +188,8 @@ export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Q
   // Linked source facts outside the visible period contribute to terminal allocations.
   dependencyIds=connectedDependencies(dependencyIds,links);
   const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:query.options?.groupFilter||query.filter.rowSelection?0:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
- answer.analysis=decorateAnalysis(query,operations,state,result,query.options?.purpose==='recurring'?calendarDay(now,timezone):undefined,select);
+ const analysisDate=query.options?.purpose==='recurring'||query.options?.savingsProjection?calendarDay(now,timezone):undefined;
+ answer.analysis=decorateAnalysis(query,operations,state,result,analysisDate,select);
  if(result.tablePoints)delete result.tablePoints;
  return {answer,dependencyIds};
 }

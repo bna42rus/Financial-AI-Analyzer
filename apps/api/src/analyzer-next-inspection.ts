@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
 import {reconcile} from '../../../packages/finance-core/src/graph.ts';
 import {effective,operationDay} from '../../../packages/finance-core/src/model.ts';
-import {applyRules,ruleMatches} from '../../../packages/finance-core/src/rules.ts';
+import {applyRules,ruleMatches,validateRule} from '../../../packages/finance-core/src/rules.ts';
 import type {Rule} from '../../../packages/finance-core/src/rules.ts';
 import {categoryTargets} from '../../../packages/finance-core/src/catalog/generated/activity-v1.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
@@ -64,6 +64,10 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
    const end=through>calendar.currentDate?calendar.currentDate:through;
    const days=(Date.parse(end)-Date.parse(from))/86400000+1;
    if(days>=1&&days<=maxStatementCoverageDays)evidence.coverage=await readStatementCoverage(db,userId,dataset,{from,through:end},scope.calendarBasis??'operation');
+  }
+  if('before'in inspection&&inspection.coveredComparison&&inspection.after.through<=calendar.currentDate){
+   const from=inspection.before.from,through=inspection.after.through;
+   if((Date.parse(through)-Date.parse(from))/86400000+1<=maxStatementCoverageDays)evidence.coverage=await readStatementCoverage(db,userId,dataset,{from,through});
   }
   return purchaseAnalytics(inspection,scope,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id)),evidence});
  }
@@ -127,9 +131,21 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
  }
  const path=(category:typeof graph.categories[number])=>category.parentId?(graph.categories.find(parent=>parent.id===category.parentId)?.name??'')+' / '+category.name:category.name;
  if(inspection.kind==='rule_candidates'){
-  const named=rules.filter(rule=>foldSource(rule.name)===foldSource(inspection.name));
+  const named:(Rule&{dependencyStatus:string})[]=rules.filter(rule=>foldSource(rule.name)===foldSource(inspection.name));
+  if(sourceAnswerId){
+   const row=(await db.query<{answer:Answer}>('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0];
+   const answer=row?.answer,intent=answer?.proposal?.intent;
+   if(answer&&intent?.kind==='rule'&&intent.create&&typeof intent.id==='string'){
+    const patch=validateRule(intent.patch);
+    if(foldSource(patch.name)===foldSource(inspection.name)&&!named.some(rule=>rule.id===intent.id)){
+     if(named.length)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+     if(answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+     named.push({id:intent.id,...patch,dependencyStatus:'ready'});
+    }
+   }
+  }
   if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
-  const rule=named[0]!,candidates=historicalRuleCandidates({ruleId:rule.id},graph,rules),sample=operationSample(candidates.operationIds,finance);
+  const rule=named[0]!,candidates=historicalRuleCandidates({ruleId:rule.id},graph,rules.some(saved=>saved.id===rule.id)?rules:[...rules,rule]),sample=operationSample(candidates.operationIds,finance);
   const status=rule.enabled&&rule.dependencyStatus==='ready'?'Изменились бы назначения в '+candidates.total+' операциях.':'Правило выключено или требует настройки.';
   return {text:status+(sample?' '+(candidates.total>8?'Первые восемь — ':'Операции — ')+sample+'.':'')+' История пока сохранена без правок.',dependencyIds:candidates.operationIds};
  }

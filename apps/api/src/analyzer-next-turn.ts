@@ -318,7 +318,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
    const active=state!.history.find(task=>task.handle===state!.active);
    try{
-    const inspected=await additional!.inspect!(inspection,active?.kind==='read'||active?.kind==='proposal'&&inspection.kind==='proposal_impact'?active.requestId:null);
+    const usesProposal=inspection.kind==='proposal_impact'||inspection.kind==='rule_candidates';
+    const inspected=await additional!.inspect!(inspection,active?.kind==='read'||active?.kind==='proposal'&&usesProposal?active.requestId:null);
     await authorize();session.clearPurchaseContext();
     const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
     const answer:Answer={registryVersion,mode:'deterministic',text:inspected.text};

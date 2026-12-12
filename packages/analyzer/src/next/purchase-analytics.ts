@@ -52,13 +52,22 @@ export function ledgerModesInFamily<F extends LedgerFamily>(family:F):LedgerFami
  return ledgerModes.filter((m):m is LedgerFamilyMode<F>=>ledgerModeInFamily(m,family));
 }
 export const ledgerAnalysisGuide=ledgerModes.map((mode,i)=>(i===0?'':mode==='quarter_coverage'?'. ':'; ')+mode+' — '+ledgerCapabilities[mode].guide).join('');
+export const merchantRankingLimit=20;
+type MerchantDisplay={top?:number;explain?:true};
+type CoveredComparison='totals'|'weekdays'|'limits';
 export type PurchaseAnalyticsRequest=
  |{kind:'purchase_analysis';analysis:SingleLedgerMode;period:PurchasePeriod;comparison?:PurchasePeriod}
- |{kind:'purchase_analysis';analysis:PairLedgerMode;before:PurchasePeriod;after:PurchasePeriod;eventDate?:string};
+ |{kind:'purchase_analysis';analysis:PairLedgerMode;before:PurchasePeriod;after:PurchasePeriod;eventDate?:string;merchantDisplay?:MerchantDisplay;coveredComparison?:CoveredComparison};
 export function ledgerPairMode(mode:string):mode is PairLedgerMode{return (pairLedgerModes as readonly string[]).includes(mode);}
 /** Defensive dispatch boundary: invalid discriminants or period shapes cannot fall into a different calculation. */
 export function ledgerRequestSupported(request:PurchaseAnalyticsRequest):boolean{
  if(!Object.hasOwn(ledgerCapabilities,request.analysis))return false;
+ if('coveredComparison'in request&&request.coveredComparison!==undefined&&
+  (request.analysis!=='expense_period_change'||!['totals','weekdays','limits'].includes(request.coveredComparison)||request.eventDate!==undefined))return false;
+ if('merchantDisplay'in request&&request.merchantDisplay){
+  const {top,explain}=request.merchantDisplay;
+  if(request.analysis!=='merchant_increase'||top!==undefined&&(!Number.isInteger(top)||top<1||top>merchantRankingLimit)||explain!==undefined&&explain!==true)return false;
+ }
  return ledgerPairMode(request.analysis)?'before'in request&&'after'in request&&!('period'in request)&&request.before.through<request.after.from:'period'in request&&!('before'in request)&&!('after'in request);
 }
 
@@ -115,7 +124,7 @@ export const purchaseModes=[...singleLedgerModes,...pairLedgerModes] as const;
 export type PurchaseMode=typeof purchaseModes[number];
 export const purchaseFilterFields=['categories','accounts','bank','merchant','amount'] as const;
 export type PurchaseScopeEdit={field:typeof purchaseFilterFields[number];op:'set'|'clear';quote:string};
-export type PurchaseSubject={kind:'purchase_analysis';mode:'new'|'continue';analysis:PurchaseMode|null;periods:string[];target:'auto'|'before'|'after'|'compare';conditions:PurchaseScopeEdit[]};
+export type PurchaseSubject={kind:'purchase_analysis';mode:'new'|'continue';analysis:PurchaseMode|null;periods:string[];target:'auto'|'before'|'after'|'compare';conditions:PurchaseScopeEdit[];merchantDisplayEdit?:{top:number|null}|{explain:true};coveredComparison?:CoveredComparison};
 export type PurchaseContext={version:1;generation:string;accessRevision:string;request:PurchaseAnalyticsRequest;filter:OperationsFilter;global:GlobalSnapshot;fixedOperationIds:string[]|null};
 export type PurchaseExecution=PurchaseAnalyticsRequest&{scopeFilter:OperationsFilter};
 const en=(values:readonly string[])=>({type:'string',enum:values});
@@ -170,19 +179,31 @@ export function localPurchaseContinuation(question:string,context:PurchaseContex
  const text=question.trim().replace(/[.!?]+$/u,'').trimEnd();
  const q=foldSource(text).replace(/^(?:(?:а|и|теперь|тогда)[:,]?\s+)+/u,'').replace(/^то же самое,?\s*(?:но )?/u,'');
  const base:PurchaseSubject={kind:'purchase_analysis',mode:'continue',analysis:null,periods:[],target:'auto',conditions:[]};
+ const align=/^(?:сравни|сопоставь) (?:только )?(?:одинаковые доступные даты|по сверенным датам|по сопоставимым подтвержденным датам):? (.+?) и (.+)$/u.exec(q);
+ if(align&&[align[1]!,align[2]!].every(s=>isExactPeriodLiteral(s,date)))return {...base,analysis:'expense_period_change',periods:[align[1]!,align[2]!],target:'compare',coveredComparison:'totals'};
+ if(context.request.analysis==='expense_period_change'&&'before'in context.request&&context.request.coveredComparison){
+  if(/^(?:разбей|покажи) (?:отдельно )?(?:на |по )?будни и выходные(?: в среднем за день)?$/u.test(q))return {...base,coveredComparison:'weekdays'};
+  if(/^(?:что нельзя заключить|какие ограничения (?:у|есть у) (?:этого )?сравнения|объясни границы сравнения)$/u.test(q))return {...base,coveredComparison:'limits'};
+ }
  // A list of independently recognized edits is atomic. Do not ignore a
  // clause or accept two conflicting changes of the same condition group.
  const clauses=q.split(/;\s*|,\s+|\s+и\s+(?=только |по категории |по счету |без ограничения |исключи )/u);
  if(clauses.length>1&&clauses.length<=6&&clauses.every(Boolean)){
   const plans=clauses.map(clause=>localPurchaseContinuation(clause,context,date));
   if(plans.every(Boolean)){
-   const edits=plans.flatMap(plan=>plan!.conditions),dates=plans.filter(plan=>plan!.periods.length),modes=plans.filter(plan=>plan!.analysis!==null);
-   if(edits.length<=5&&new Set(edits.map(e=>e.field)).size===edits.length&&dates.length<=1&&modes.length<=1)return {...base,analysis:modes[0]?.analysis??null,periods:dates[0]?.periods??[],target:dates[0]?.target??'auto',conditions:edits};
+   const edits=plans.flatMap(plan=>plan!.conditions),dates=plans.filter(plan=>plan!.periods.length),modes=plans.filter(plan=>plan!.analysis!==null),displays=plans.flatMap(plan=>plan!.merchantDisplayEdit?[plan!.merchantDisplayEdit]:[]),coverage=plans.filter(plan=>plan!.coveredComparison);
+   if(edits.length<=5&&new Set(edits.map(e=>e.field)).size===edits.length&&dates.length<=1&&modes.length<=1&&displays.length<=1&&coverage.length<=1)return {...base,analysis:modes[0]?.analysis??null,periods:dates[0]?.periods??[],target:dates[0]?.target??'auto',conditions:edits,...(displays[0]?{merchantDisplayEdit:displays[0]}:{}),...(coverage[0]?{coveredComparison:coverage[0].coveredComparison}:{})};
    return null;
   }
  }
  const reference='period'in context.request?context.request.period:context.request.after;
  const isPeriod=(s:string)=>isExactPeriodLiteral(s,date,reference);
+ if(context.request.analysis==='merchant_increase'){
+  const top=/^(?:оставь|покажи) (?:только )?(?:топ[- ]?)?(\d{1,2}|три)(?: (?:магазинов|магазина|из них))? (?:с самым большим ростом расходов|по росту расходов)$/u.exec(q);
+  if(top){const count=top[1]==='три'?3:Number(top[1]);return count>=1&&count<=merchantRankingLimit?{...base,merchantDisplayEdit:{top:count}}:null;}
+  if(/^(?:покажи все (?:подходящие )?магазины(?: снова)?|сними ограничение (?:на число|по числу) магазинов)$/u.test(q))return {...base,merchantDisplayEdit:{top:null}};
+  if(/^(?:объясни[, ]+что изменилось[: ]+число покупок или средний чек|разложи рост расходов на число покупок и средний чек)$/u.test(q))return {...base,merchantDisplayEdit:{explain:true}};
+ }
  if(/^(?:повтори(?: расчет)?|пересчитай(?: заново)?|обнови (?:расчет|результат)|те же условия|то же самое)$/u.test(q))return base;
  const pair=/^(?:сравни|сопоставь) (.+?) и (.+)$/u.exec(q);
  if(pair&&isPeriod(pair[1]!)&&isPeriod(pair[2]!))return {...base,periods:[pair[1]!,pair[2]!],target:'compare'};

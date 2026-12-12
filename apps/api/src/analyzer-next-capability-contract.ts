@@ -278,7 +278,7 @@ export function registeredProposalContract(call:CompletionInput,input:ProviderIn
  const params=propose?.properties?.parameters;
  if(!params?.anyOf)return call;
  const known=new Set(params.anyOf.flatMap(b=>b.properties?.kind?.enum??[]));
- const additions=Object.entries(localChangeCapabilities).filter(([k])=>!known.has(k)&&(!legacyBeforeSimilar||k!=='similar_purchase_category'));
+ const additions=Object.entries(localChangeCapabilities).filter(([k,c])=>!('localOnly'in c)&&!known.has(k)&&(!legacyBeforeSimilar||k!=='similar_purchase_category'));
  if(!additions.length)return call;
  params.anyOf.push(...additions.map(([,c])=>structuredClone(c.schema) as unknown as Schema));
  const guide=additions.map(([k,c])=>k+': '+c.guide+(c.needsSelection?' Нужен выбранный read.':'')).join('\n');

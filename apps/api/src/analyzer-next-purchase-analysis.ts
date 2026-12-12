@@ -3,7 +3,7 @@ import {createOperationSelector,operationPartMatches} from '../../../packages/fi
 import type {OperationRow,OperationsCatalog,OperationsFilter} from '../../../packages/finance-core/src/operations.ts';
 import {metricAmount} from '../../../packages/finance-core/src/metrics.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
-import {ledgerModeInFamily,ledgerRequestSupported} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {ledgerModeInFamily,ledgerRequestSupported,merchantRankingLimit} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import type {PurchaseAnalyticsRequest,PurchasePeriod} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import {extendedLedgerAnalytics} from './analyzer-next-extended-ledger.ts';
@@ -17,6 +17,11 @@ const limit=' Расчёт по сохранённым операциям; по�
 const name=(row:OperationRow)=>sanitizeText(row.classification.merchant.value||'Без названия');
 const periodLabel=(p:PurchasePeriod)=>p.from+' — '+p.through;
 const cmp=(a:bigint,b:bigint)=>a>b?-1:a<b?1:0;
+function purchaseEffects(a:{count:number;gross:bigint},b:{count:number;gross:bigint}){
+ if(!a.count||!b.count)return ' В одном из периодов нет покупок; разложение на частоту и средний чек не определяется.';
+ const n=BigInt(a.count),m=BigInt(b.count),frequency=rounded((m-n)*a.gross,n);
+ return ' Средний чек: '+money(rounded(a.gross,n))+' → '+money(rounded(b.gross,m))+'. Влияние количества покупок: '+money(frequency)+'. Влияние среднего чека: '+money(b.gross-a.gross-frequency)+'.';
+}
 
 /** Reuses the canonical terminal-part selector and metrics, not bank debits
  * or a second financial accounting engine. Each comparison is one snapshot.
@@ -85,28 +90,35 @@ export function purchaseAnalytics(request:PurchaseAnalyticsRequest,global:Operat
  if(request.analysis==='frequency_change'){
   const n=BigInt(before.purchases.length),m=BigInt(after.purchases.length),delta=after.gross-before.gross;
   const start='Покупок: '+n+' → '+m+'. Сумма покупок до возвратов: '+money(before.gross)+' → '+money(after.gross)+'. Изменение: '+money(delta)+'.';
-  if(!n||!m)return say(prefix+start+' В одном из периодов нет покупок; разложение на частоту и средний чек не определяется.'+limit,ids);
   // Exact identity: S1-S0=(N1-N0)*S0/N0+(S1/N1-S0/N0)*N1.
   // Round the first effect once and allocate only its rounding remainder
   // to the second so their displayed minor units conserve the total.
-  const frequency=rounded((m-n)*before.gross,n),check=delta-frequency;
-  return say(prefix+start+' Средний чек: '+money(rounded(before.gross,n))+' → '+money(rounded(after.gross,m))+'. Влияние количества покупок: '+money(frequency)+'. Влияние среднего чека: '+money(check)+'. Это арифметическое разложение, не доказательство причин.'+limit,ids);
+  const effects=purchaseEffects({count:before.purchases.length,gross:before.gross},{count:after.purchases.length,gross:after.gross});
+  return say(prefix+start+effects+(n&&m?' Это арифметическое разложение, не доказательство причин.':'')+limit,ids);
  }
  // Store grouping follows the recorded merchant identity as displayed;
  // no fuzzy merge of names and no inference about the underlying company.
  const group=(data:ReturnType<typeof read>)=>{
-  const result=new Map<string,{net:bigint;count:number}>();
+  const result=new Map<string,{net:bigint;gross:bigint;count:number}>();
   for(const row of data.rows){
-   const key=row.classification.merchant.value||'Без названия',value=result.get(key)??{net:0n,count:0};
+   const key=row.classification.merchant.value||'Без названия',value=result.get(key)??{net:0n,gross:0n,count:0};
    value.net+=sum(data.portions(row).map(p=>metricAmount('expenses',p,row)));result.set(key,value);
   }
-  for(const p of data.purchases){const value=result.get(p.row.classification.merchant.value||'Без названия')!;value.count++;}
+  for(const p of data.purchases){const value=result.get(p.row.classification.merchant.value||'Без названия')!;value.count++;value.gross+=p.amount;}
   return result;
  };
  const a=group(before),b=group(after);
- const matches=[...a].flatMap(([merchant,x])=>{const y=b.get(merchant)??{net:0n,count:0};return y.net>x.net&&y.count<x.count?[{merchant,x,y,delta:y.net-x.net}]:[];})
+ const matches=[...a].flatMap(([merchant,x])=>{const y=b.get(merchant)??{net:0n,gross:0n,count:0};return y.net>x.net&&y.count<x.count?[{merchant,x,y,delta:y.net-x.net}]:[];})
   .sort((x,y)=>cmp(x.delta,y.delta)||x.merchant.localeCompare(y.merchant,'ru'));
+ const maxRows=request.merchantDisplay?.top??merchantRankingLimit;
+ const lines=matches.slice(0,maxRows).map(r=>{
+  const label=sanitizeText(r.merchant)+': '+money(r.x.net)+' → '+money(r.y.net)+', покупок '+r.x.count+' → '+r.y.count+'.';
+  if(!request.merchantDisplay?.explain)return label;
+  const other=r.delta-(r.y.gross-r.x.gross);
+  return label+purchaseEffects(r.x,r.y)+(other?' Разница между изменением чистых расходов и суммы покупок: '+money(other)+'.':'');
+ });
  return say(prefix+'Магазинов с ростом чистых расходов и снижением числа покупок: '+matches.length+'.'+
-  (matches.length?' '+matches.slice(0,20).map(r=>sanitizeText(r.merchant)+': '+money(r.x.net)+' → '+money(r.y.net)+', покупок '+r.x.count+' → '+r.y.count+'.').join(' '):'')+
-  (matches.length>20?' Показаны первые 20 по росту расходов.':'')+' Группировка по сохранённым названиям, возвраты относятся к своему периоду и сохранённому получателю.'+limit,ids);
+  (lines.length?' '+lines.join(' '):'')+(matches.length>maxRows?' Показаны первые '+maxRows+' по росту расходов.':'')+
+  (request.merchantDisplay?.explain&&lines.length?' Разложение арифметическое. Изменение среднего чека само по себе не подтверждает изменение цен.':'')+
+  ' Группировка по сохранённым названиям, возвраты относятся к своему периоду и сохранённому получателю.'+limit,ids);
 }

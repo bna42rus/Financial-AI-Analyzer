@@ -10,6 +10,7 @@ import {understandingFamily} from './analyzer-next-contract.ts';
 import {explicitNewTaskBody,runtimeReportClauses,compositionReference,explicitFinancialAction} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {actionableClause} from './analyzer-next-clause.ts';
 import type {CallReceipt,RunReceipt} from './assistant-workflow.ts';
+import {quotedCategoryUnion} from '../../../packages/analyzer/src/next/row-selection.ts';
 
 export const nextModelDeadlineMs=110_000;
 
@@ -18,6 +19,7 @@ export function mayRecoverInterpretation(state:State,env:Environment){
  if(state.running||state.failure||state.pending&&explicitNewTaskBody(env.question)===null)return false;
  const question=explicitNewTaskBody(env.question)??env.question;
  if(writeRequestSignal(question))return false;
+ if(quotedCategoryUnion(question)&&/(?:трат|расход|потрат)/u.test(foldSource(question)))return true;
  if(purchaseModelSignal(question)||state.purchaseContext&&/покуп|чек|расчет|аналитик|сравни|оставь|период|категори|только/u.test(foldSource(question)))return true;
  if(sharedReportEvidence(question,env.date)||['read','savings','loan','calculator','budget','source','comparison'].includes(understandingFamily(question)))return true;
  if(readOnlyCompositionEvidence(question))return true;

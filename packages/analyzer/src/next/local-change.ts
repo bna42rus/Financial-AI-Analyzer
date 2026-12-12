@@ -12,6 +12,10 @@ import type {PurchaseAnalyticsRequest,PurchaseExecution} from './purchase-analyt
 function propose(parameters:NextChange,binding:Binding={mode:'new'}):SimpleIntent{
  return {version:intentVersion,action:'propose',binding,parameters,presentation:{format:'auto',detail:'normal'}};
 }
+export function selectedCounterpartyRegistration(question:string){
+ const match=/^создай контрагента «([^«»\r\n]{1,120})»,? привяжи (?:выбранные|эти) переводы(?: из отч[её]та (t[1-9]\d*))? и запомни получателя для будущих переводов[.!]?$/iu.exec(question.trim());
+ return match?{name:match[1]!,handle:match[2]?.toLowerCase()}:null;
+}
 export function sourceDraftProposal(question:string,state:State):SimpleIntent|null{
  if(state.running||state.pending||state.failure)return null;
  const source=question.trim();
@@ -116,6 +120,12 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
  const active=state.history.find(task=>task.handle===state.active);
  const binding:Binding=active?.kind==='read'?{mode:'reference',handle:active.handle,conditions:'pin'}:{mode:'new'};
  const transferBinding:Binding=active?.kind==='read'&&['transfers','transfers_in','transfers_out','own_transfers'].includes(active.node.query.metric)?binding:{mode:'new'};
+ const register=selectedCounterpartyRegistration(source);
+ if(register){
+  const reference=register.handle?state.history.find(task=>task.handle===register.handle):active;
+  if(reference?.kind!=='read'||!['transfers','transfers_in','transfers_out','unresolved'].includes(reference.node.query.metric))return null;
+  return propose({kind:'register_selected_counterparty',name:register.name},{mode:'reference',handle:reference.handle,conditions:'pin'});
+ }
  const attach=/^привяжи (?:эти|выбранные) переводы к контрагенту «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(attach)return propose({kind:'answer_operations',patch:{counterpartyName:attach[1]!}},transferBinding);
  const remember=/^запомни этого получателя как контрагента «([^«»\r\n]{1,120})» для будущих переводов$/iu.exec(source);

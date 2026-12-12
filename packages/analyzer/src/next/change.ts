@@ -19,12 +19,13 @@ export const localChangeCapabilities={
  selected_shop_rule:{schema:closed({kind:kind('selected_shop_rule'),category:name}),needsSelection:true,guide:'Создать будущее правило категории для единственного магазина выбранных покупок; не применять задним числом.'},
  categorize_purchases:{schema:closed({kind:kind('categorize_purchases'),category:name,subcategory:{anyOf:[name,{type:'null'}]}}),needsSelection:true,guide:'Категория выбранных покупок, subcategory=null если не задана; не включать переводы, доходы и возвраты.'},
  similar_purchase_category:{schema:closed({kind:kind('similar_purchase_category')}),needsSelection:true,guide:'Предпросмотр категории подтверждённого образца для похожих выбранных покупок, без создания правила и без расширения выборки.'},
+ register_selected_counterparty:{schema:closed({kind:kind('register_selected_counterparty'),name}),needsSelection:true,guide:'Связанный предпросмотр новой карточки, привязки выбранных переводов и правила по банковскому соответствию.',localOnly:true},
  reduce_budget_limit:{schema:closed({kind:kind('reduce_budget_limit'),name,amountMinor:{type:'string',pattern:'^(?:0|[1-9][0-9]{0,15})$'},applyFrom:{type:'string',enum:['current','next']}}),needsSelection:false,guide:'Уменьшить конкретный лимит до явно заданной суммы; текущий или следующий период.'},
  transfer_budget_limit:{schema:closed({kind:kind('transfer_budget_limit'),fromName:name,toName:name,amountMinor:minor,applyFrom:{type:'string',enum:['current','next']}}),needsSelection:false,guide:'Перенести указанную сумму между двумя названными бюджетами в одном периоде, только связанный предпросмотр.'},
-} satisfies Record<LocalChange['kind'],{schema:ReturnType<typeof closed>;needsSelection:boolean;guide:string}>;
+} satisfies Record<LocalChange['kind'],{schema:ReturnType<typeof closed>;needsSelection:boolean;guide:string;localOnly?:true}>;
 export const localChangeSchema={anyOf:Object.values(localChangeCapabilities).map(c=>c.schema)};
 /** Frozen wire preceding N12; runtime acceptance remains the complete schema. */
-export const legacyLocalChangeSchema={anyOf:Object.entries(localChangeCapabilities).filter(([k])=>k!=='similar_purchase_category').map(([,c])=>c.schema)};
+export const legacyLocalChangeSchema={anyOf:Object.entries(localChangeCapabilities).filter(([k,c])=>k!=='similar_purchase_category'&&!('localOnly'in c)).map(([,c])=>c.schema)};
 function isLocalChangeKind(value:string):value is LocalChange['kind']{
  return Object.hasOwn(localChangeCapabilities,value);
 }
@@ -37,6 +38,7 @@ export type LocalChange=
  |{kind:'selected_shop_rule';category:string}
  |{kind:'categorize_purchases';category:string;subcategory:string|null}
  |{kind:'similar_purchase_category'}
+ |{kind:'register_selected_counterparty';name:string}
  |BudgetLimitChange;
 export type NextChange=AssistantChange|LocalChange;
 
@@ -48,6 +50,7 @@ export function parseNextChange(raw:NextChange):NextChange{
  if(change.kind==='revise_rule_merchant'){safeText(change.name,160);safeText(change.merchant,160);}
  if(change.kind==='selected_shop_rule'||change.kind==='categorize_purchases')safeText(change.category,160);
  if(change.kind==='categorize_purchases'&&change.subcategory!==null)safeText(change.subcategory,160);
+ if(change.kind==='register_selected_counterparty')safeText(change.name,120);
  if(change.kind==='reduce_budget_limit')safeText(change.name,160);
  if(change.kind==='transfer_budget_limit'){safeText(change.fromName,160);safeText(change.toName,160);}
  return change;

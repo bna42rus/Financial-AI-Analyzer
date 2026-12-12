@@ -9,6 +9,7 @@ import {metricAmount,metricMatches} from '../../finance-core/src/metrics.ts';
 import type {Metric} from '../../finance-core/src/metrics.ts';
 import type {Query} from './registry.ts';
 import {percentageChange} from '../../finance-core/src/overview.ts';
+import {fullCalendarMonths} from '../../finance-core/src/monthly-flow-evidence.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
 import {detectRecurringFlows} from './recurring-flows.ts';
 import type {FlowKind,FlowObservation,RecurringFlowEvidence} from './recurring-flows.ts';
@@ -22,8 +23,8 @@ export const analysisOptionsSchema=closed({
  comparisonPeriod:closed({from:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},through:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['from','through']),
 });
 export type AnalysisMode='calendar_daily_mean'|'category_declines'|'expense_month_ranking'|'top_category_share';
-export type AnalysisOptions={groupFilter?:GroupFilter;analysisMode?:AnalysisMode;weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
-const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,groupFilter:groupFilterSchema,analysisMode:enumeration(['calendar_daily_mean','category_declines','expense_month_ranking','top_category_share']),regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
+export type AnalysisOptions={groupFilter?:GroupFilter;analysisMode?:AnalysisMode;weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];savingsProjection?:'month_year';topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,groupFilter:groupFilterSchema,analysisMode:enumeration(['calendar_daily_mean','category_declines','expense_month_ranking','top_category_share']),regularOnly:{type:'boolean'},savingsProjection:enumeration(['month_year']),savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
 export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  assertClosedSchema(raw,resolvedAnalysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
  if(r.groupFilter!==undefined){
@@ -32,7 +33,7 @@ export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  }
  if(r.regularOnly!==undefined&&r.purpose!=='recurring')throw new TypeError('ANALYSIS_RECURRING_REQUIRED');
  if(r.analysisMode!==undefined&&(r.analysisMode==='calendar_daily_mean'?r.statistic!=='mean':r.statistic!==undefined&&r.statistic!=='sum'))throw new TypeError('ANALYSIS_MODE_STATISTIC_CONFLICT');
- if(r.savingsProtectedCategoryIds!==undefined&&r.purpose!=='savings')throw new TypeError('ANALYSIS_SAVINGS_REQUIRED');
+ if((r.savingsProtectedCategoryIds!==undefined||r.savingsProjection!==undefined)&&r.purpose!=='savings')throw new TypeError('ANALYSIS_SAVINGS_REQUIRED');
  if(r.comparisonPeriod){for(const date of Object.values(r.comparisonPeriod))dateFact({precision:'day',date});if(r.comparisonPeriod.from>r.comparisonPeriod.through)throw new TypeError('ANALYSIS_PERIOD_INVALID');}
  return r;
 }
@@ -131,6 +132,11 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    });
   answer.notes.push('База расчёта'+(filter.from||filter.through?' — '+[filter.from,filter.through].filter(Boolean).join(' — '):' — выбранные операции')+'. Использованы загруженные операции с учётом возвратов. Наличие записей за период не подтверждает полноту выписки.');
   answer.notes.push('Суммы показывают, сколько высвободится при заданном сокращении за такой же период. Какие привычки для вас важны, неизвестно; сокращения условны. Проверьте состав категории: отдельные платежи могут быть обязательными. Сценарии и пересекающиеся меры нельзя складывать.');
+  if(options.savingsProjection==='month_year'){
+   const month=filter.from&&filter.through&&asOf&&filter.through<asOf&&fullCalendarMonths({from:filter.from,through:filter.through})===1;
+   if(month)for(const s of answer.savings)answer.notes.push(s.label+': '+factDisplay(s.savingMinor,'money')+' в месяц. При повторении такой же экономии все 12 месяцев — '+factDisplay((BigInt(s.savingMinor)*12n).toString(),'money')+' в год.');
+   else answer.notes.push('Для месячного и годового сценария выберите один завершённый календарный месяц.');
+  }
   if(protectedKeys.size)answer.notes.push('Защищённые категории не участвуют в предложениях экономии, но сохраняются в фактических расходах в рамках выбранной выборки. Кредитные платежи не сокращаются.');
   if(points.length<result.groupCount)answer.notes.push('Разбивка категорий неполная; не все варианты экономии проверены.');
  }

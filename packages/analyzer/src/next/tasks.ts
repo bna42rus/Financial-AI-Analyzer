@@ -1,5 +1,5 @@
 import {compileGroupFilter} from '../group-filter.ts';
-import {localSavingsReviewPlan,validateSavingsReviewResult,validateSavingsPlanSnapshot,freshSavingsFollowup,freshSavingsPlanSection,freshSavingsGraphClauses,freshSavingsReviewSteps,savingsReviewSourceSteps,resolveFreshSavingsReviewSource} from './savings-followup.ts';
+import {localSavingsReviewPlan,validateSavingsReviewResult,validateSavingsPlanSnapshot,freshSavingsFollowup,freshSavingsPlanSection,freshSavingsGraphClauses,freshSavingsReviewSteps,savingsReviewSourceSteps,resolveFreshSavingsReviewSource,selectedSavingsProjection} from './savings-followup.ts';
 import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewResult,StoredSavingsReview,SavingsPlanSource,SavingsReviewPrior,SavedGraphSavingsSource} from './savings-followup.ts';
 import {localMonthlyReportPlan,validateMonthlyReportAnswer} from './monthly-financial-report.ts';
 import type {MonthlyReportRequest,StoredMonthlyReport} from './monthly-financial-report.ts';
@@ -81,6 +81,8 @@ import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
 import {localComposedReadClarification,analyticalReadSpec,dailyMeanSourceSignal} from './local-report.ts';
+import {quotedCategoryUnion} from './row-selection.ts';
+import {selectedCounterpartyRegistration} from './local-change.ts';
 import {compositionReference,dependentAmountFilterRoles,explicitNewCompositionTask,sourceQuotedClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,resolveGoalCompositionInput,supportsCompositionBinding,supportsGoalCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionReadError,assertReadResultScope,compositionDependencyFailed,compositionResultIssue,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes,unavailableSectionCodes} from './composition-errors.ts';
@@ -909,7 +911,23 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
   const multi=ledgerPairMode(analysis);
   if(multi&&pair.length!==2)fail('TASK_PURCHASE_PERIOD_CHOICE');
   if(pair.length===2&&!(pair[0]!.through<pair[1]!.from||pair[1]!.through<pair[0]!.from))fail('TASK_PURCHASE_PERIOD_CHOICE');
-  if(multi){const [before,after]=[...pair].sort((a,b)=>a.from.localeCompare(b.from));request={kind:'purchase_analysis',analysis,before:before!,after:after!,...(analysis==='expense_period_change'&&!periods.length&&!dateChanged&&old&&'before'in old&&old.eventDate?{eventDate:old.eventDate}:{})};}
+  if(s.merchantDisplayEdit&&analysis!=='merchant_increase')fail('TASK_CONTEXT_INCOMPATIBLE');
+  if(s.coveredComparison&&analysis!=='expense_period_change')fail('TASK_CONTEXT_INCOMPATIBLE');
+  if(multi){
+   const [before,after]=[...pair].sort((a,b)=>a.from.localeCompare(b.from));
+   request={kind:'purchase_analysis',analysis,before:before!,after:after!,...(analysis==='expense_period_change'&&!periods.length&&!dateChanged&&old&&'before'in old&&old.eventDate?{eventDate:old.eventDate}:{})};
+   if(analysis==='expense_period_change'){
+    const coverage=s.coveredComparison??(old?.analysis===analysis&&'before'in old?old.coveredComparison:undefined);
+    if(coverage){request.coveredComparison=coverage;delete request.eventDate;}
+   }
+   if(analysis==='merchant_increase'){
+    const display={...(old?.analysis==='merchant_increase'&&'before'in old?old.merchantDisplay:{})};
+    const edit=s.merchantDisplayEdit;
+    if(edit&&'top'in edit){if(edit.top===null)delete display.top;else display.top=edit.top;}
+    if(edit&&'explain'in edit)display.explain=edit.explain;
+    if(display.top!==undefined||display.explain)request.merchantDisplay=display;
+   }
+  }
   else request={kind:'purchase_analysis',analysis:analysis as SingleLedgerMode,period:pair[0]!,...(pair[1]?{comparison:pair[1]}:{})};
   for(const e of s.conditions){
    if(!sourceOccurrences(e.quote,env.question).length)fail('TASK_EVIDENCE_MISSING');
@@ -1438,6 +1456,11 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(intent.binding.mode==='answer')fail('TASK_CONTEXT_INCOMPATIBLE');
   const prior=selected(state,intent.binding);
   const change=parseNextChange(intent.parameters);
+  if(change.kind==='register_selected_counterparty'){
+   const source=selectedCounterpartyRegistration(env.question);
+   if(!source||source.name!==change.name||prior?.kind!=='read'||prior.handle!==(source.handle??state.active)||
+    !['transfers','transfers_in','transfers_out','unresolved'].includes(prior.node.query.metric))fail('TASK_EVIDENCE_MISSING');
+  }
   if(change.kind==='similar_purchase_category'&&!similarPurchaseCategoryRequest(env.question))fail('TASK_EVIDENCE_MISSING');
   if(change.kind==='reduce_budget_limit'||change.kind==='transfer_budget_limit'){
    const source=parseBudgetLimitChange(env.question);
@@ -1538,6 +1561,12 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   try{const edit=sourcePeriodEdit(env.question,env.date,node.query,yearReference);if(edit)conditions.push(edit);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  }
  const options={...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options};
+ const savingsProjection=selectedSavingsProjection(env.question);
+ if(savingsProjection!==null){
+  if(prior?.node.query.options?.purpose!=='savings'||p.options.reductionPercent!==savingsProjection||p.conditions.length||p.groupFilter||p.rowSelection||p.metric!==null||p.grouping!==null||p.comparison!==null)fail('TASK_EVIDENCE_MISSING');
+  options.savingsProjection='month_year';
+ }
+ if(options.purpose!=='savings')delete options.savingsProjection;
  const inheritedMetric=prior?.node.query.metric??(pending?.kind==='read'?pending.metric:null);
  const changesMetric=!!(p.metric&&inheritedMetric&&p.metric!==inheritedMetric);
  if(p.groupFilter){
@@ -1578,6 +1607,16 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    return {filter:compiled.value,negated};
   }));
   node.query.filter=parseOperationsFilter({...node.query.filter,rowSelection});
+ }
+ const requestedCategories=intent.binding.mode==='new'&&node.query.metric==='expenses'?quotedCategoryUnion(env.question):null;
+ if(requestedCategories){
+  const expected=requestedCategories.map(name=>{
+   const edit=expressionEdit('categories',name,env,node.query);
+   if(edit.op!=='set')return fail('TASK_EVIDENCE_MISSING');
+   return canonical(pick(edit.value,'categories'));
+  });
+  const actual=node.query.filter.rowSelection?.map(branch=>branch.filter(term=>!term.negated&&(term.filter.categoryIds?.length||term.filter.subcategoryIds?.length)).map(term=>canonical(pick(term.filter,'categories'))));
+  if(!actual||actual.some(branch=>branch.length!==1)||new Set(actual.flat()).size!==new Set(expected).size||expected.some(category=>!actual.some(branch=>branch[0]===category)))fail('TASK_EVIDENCE_MISSING');
  }
  if(options.purpose==='savings'&&protectedIds.size)options.savingsProtectedCategoryIds=[...protectedIds];
  else delete options.savingsProtectedCategoryIds;
