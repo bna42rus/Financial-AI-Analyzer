@@ -52,6 +52,22 @@ class BankPdfTest(unittest.TestCase):
             self.assertEqual(count, 1)
             self.assertIn(b"Tariff evidence test", raw)
             self.assertTrue(mod.page_records(raw, count)[0]["hasText"])
+        if pathlib.Path(mod.PDFTOPPM).is_file():
+            with tempfile.TemporaryDirectory() as work:
+                count, width, height, image = mod.render_page(bytes(data), 1, pathlib.Path(work))
+                self.assertEqual(count, 1)
+                self.assertTrue(0 < width <= mod.MAX_IMAGE_SIDE)
+                self.assertTrue(0 < height <= mod.MAX_IMAGE_SIDE)
+                self.assertTrue(image.startswith(b"\x89PNG\r\n\x1a\n"))
+            with tempfile.TemporaryDirectory() as work:
+                with self.assertRaisesRegex(ValueError, "PDF_RENDER_PAGE"):
+                    mod.render_page(bytes(data), 2, pathlib.Path(work))
+
+    def test_render_rejects_invalid_page_before_starting_poppler(self):
+        for page in (0, -1, 81, True):
+            with tempfile.TemporaryDirectory() as work:
+                with self.assertRaisesRegex(ValueError, "PDF_RENDER_PAGE"):
+                    mod.render_page(b"", page, pathlib.Path(work))
 
     def test_exact_page_boundaries_and_empty_pages(self):
         raw = "Условия\n\f\fСноски\n\f".encode("utf-8")
