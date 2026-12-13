@@ -63,7 +63,7 @@ export function freezeIndependentCorpus({revision,manifest,publicFixtures,casebo
   dialogueIds,partitions:inv,counts:{open:120,primary:30,reserve:30,total:180},
   generatedComparisonFiles:generated.length,publicInventorySha256:sha(JSON.stringify(manifest.publicFixtures))};
 }
-function privateManifest(path,expected){
+export function privateManifest(path,expected){
  if(!isAbsolute(path)||!hex(expected,64))fail('INDEPENDENT_CORPUS_MANIFEST_INVALID');
  const f=readAcceptanceBytes(path,1_000_000,'INDEPENDENT_CORPUS_MANIFEST_INVALID');
  const rel=relative(root,f.canonical);

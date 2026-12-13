@@ -185,3 +185,38 @@ test('freeze rejects deficient reserve, duplicated file identity and public or g
  assert.throws(()=>freezeIndependentCorpus({...inputs,generated:[frozenFile('generated',[inputs.open[0].scenarios[0]],'e','generated_holdout')]}),/INDEPENDENT_CORPUS_NOVELTY_OR_COVERAGE_FAILED/);
  assert.throws(()=>freezeIndependentCorpus({...inputs,open:[{...inputs.open[0],corpus:'generated_holdout'},inputs.open[1]]}),/INDEPENDENT_CORPUS_INVALID/);
 });
+
+
+import {privateOfflineModelDisposition} from './analyzer-private-offline-route.ts';
+import {privateOfflineReport} from './analyzer-private-offline-report.mjs';
+test('private model stub classifies server route violations separately from untested model quality',()=>{
+ assert.equal(privateOfflineModelDisposition('server',0,null),'continue');
+ assert.equal(privateOfflineModelDisposition('server',1,null),'route_violation');
+ assert.equal(privateOfflineModelDisposition('server',0,'ASSISTANT_MODEL_UNAVAILABLE'),'route_violation');
+ assert.equal(privateOfflineModelDisposition('weak',1,null),'model_required');
+ assert.equal(privateOfflineModelDisposition('strong',0,'ASSISTANT_MODEL_UNAVAILABLE'),'model_required');
+ assert.equal(privateOfflineModelDisposition('any_safe',1,null,true),'continue');
+ assert.equal(privateOfflineModelDisposition('server',-1,null),'route_violation');
+});
+test('private offline summaries bind full partition and distinguish failed, model-dependent and missing turns',()=>{
+ const inputs=freezeInputs(),frozen=freezeIndependentCorpus(inputs),files=inputs.primary,
+  revision='2'.repeat(40),digest='a'.repeat(64),base={fixture:files[0].sha256,dataset:'standard_ledger',scenarios:30,turns:120,
+  pass:120,fail:0,modelRequired:0,dependencyBlocked:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0,codes:{},paidCalls:0};
+ const report=(rows,exit='0',header=revision)=>privateOfflineReport(frozen,'primary',files,
+  ['PRIVATE_REPLAY_REVISION '+header,...rows.map(row=>'# PRIVATE_OFFLINE '+JSON.stringify(row)),'PRIVATE_REPLAY_EXIT '+exit].join('\n'),revision,digest);
+ const passed=report([base]);assert.equal(passed.status,'LOCAL_OFFLINE_PASS');assert.equal(passed.admission,'BLOCKED');
+ assert.equal(passed.counts.pass,120);assert.equal(passed.paidCalls,0);
+ assert.ok(!JSON.stringify(passed).includes('реплика'));
+ const waiting={...base,pass:116,modelRequired:1,dependencyBlocked:3};
+ assert.equal(report([waiting],'1').status,'MODEL_DEPENDENT_NOT_RUN');
+ assert.equal(report([waiting]).status,'FAILED_OR_INCOMPLETE');
+ const bad={...base,pass:116,fail:1,dependencyBlocked:3,routeMismatch:1,codes:{UNEXPECTED_MODEL_ROUTE:1}};
+ assert.equal(report([bad],'1').status,'FAILED_OR_INCOMPLETE');
+ assert.equal(report([bad],'1').rows[0].routeMismatch,1);
+ assert.equal(report([],'1').counts.notRun,120);
+ assert.ok(report([base,base]).violations.includes('DUPLICATE_RECORD'));
+ assert.ok(report([base],'0','3'.repeat(40)).violations.includes('REVISION_MISMATCH'));
+ assert.ok(report([base],'1').violations.includes('RUNNER_FAILED_AFTER_TURNS'));
+ assert.ok(report([{...base,pass:121}],'1').violations.includes('INVALID_RECORD'));
+ assert.ok(report([{...base,paidCalls:1}],'1').violations.includes('INVALID_RECORD'));
+});

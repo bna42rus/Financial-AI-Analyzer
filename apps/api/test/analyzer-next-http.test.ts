@@ -31,6 +31,7 @@ import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from '../../../scripts/analyzer-live-cases.ts';
 import {assertUnchangedRoutingWorkspace,inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/analyzer-routing-preflight.ts';
 import type {AcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
+import {privateOfflineModelDisposition} from '../../../scripts/analyzer-private-offline-route.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -4823,7 +4824,14 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const response=await run(b);assert.equal(response.statusCode,200,response.body);
    behavior='normal';
    const payload=response.json();
-   if(privateFixture&&!transportFault&&(calls!==before||payload.result?.code==='ASSISTANT_MODEL_UNAVAILABLE')){privateCounts.modelRequired++;blocked.add(c.chat.chatId);continue;}
+   if(privateFixture){
+    const disposition=privateOfflineModelDisposition(c.acceptance.expected.route,calls-before,payload.result?.code,!!transportFault);
+    if(disposition!=='continue'){
+     if(disposition==='model_required')privateCounts.modelRequired++;
+     else{privateCounts.fail++;privateCounts.routeMismatch++;privateCodes.set('UNEXPECTED_MODEL_ROUTE',(privateCodes.get('UNEXPECTED_MODEL_ROUTE')??0)+1);}
+     blocked.add(c.chat.chatId);continue;
+    }
+   }
    const row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
    const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
    const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
@@ -5850,7 +5858,7 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
  const snapshot=async()=>Object.fromEntries(await Promise.all(['workspace','transaction','category','account','rule','counterparty','component','link','action','classification_run','classification_dispatch','classification_cache','budget','source_observation'].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
  const revision=()=>within(async db=>(await financeView(db,'first')).revision);
  const failures:string[]=[];
- const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0};
+ const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0,routeMismatch:0};
  for(const scenario of fixture.scenarios){
   await pg.owner.query('DELETE FROM identity.rate_limit');let b=await body();
   let firstAnswer:any,firstId:string|undefined,restore:(()=>Promise<void>)|undefined;
@@ -5902,9 +5910,13 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
     const response=await run({...b,id:requestId,text:expected.text});assert.equal(response.statusCode,200,response.body);
     const payload=response.json();
     const financeUnchanged=isDeepStrictEqual(await snapshot(),original);
-    if(privateFixture&&financeUnchanged&&(calls!==callsBefore||payload.result?.code==='ASSISTANT_MODEL_UNAVAILABLE')){
-     privateCounts.modelRequired++;
-     break;
+    if(privateFixture&&financeUnchanged){
+     const disposition=privateOfflineModelDisposition(expected.route,calls-callsBefore,payload.result?.code);
+     if(disposition!=='continue'){
+      if(disposition==='model_required')privateCounts.modelRequired++;
+      else{privateCounts.fail++;privateCounts.routeMismatch++;}
+      break;
+     }
     }
     const row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[requestId])).rows[0].receipt;
     const billing=(await pg.owner.query('SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS "reportedModel",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step',[requestId])).rows;
