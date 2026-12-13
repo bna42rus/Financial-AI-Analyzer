@@ -2,6 +2,8 @@ import {test,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {rootCertificates} from 'node:tls';
 import {readFinancialSources,resetFinancialSourceCacheForTests,createPublicFinancialFetch,pinnedBankCertificate} from '../src/financial-sources.ts';
+import {bankOfferBanks,bankOfferDirectory,bankOfferPage} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+import {bankOfferQuestion} from '../../../packages/analyzer/src/next/local-source.ts';
 import {PublicSourceCache} from '../src/public-source-cache.ts';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 import {applyPublicBankScenario,publicBankScenarioSelection} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
@@ -186,10 +188,11 @@ test('bank product source reads only pinned public endpoints and labels headline
  };
  const r=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['sber','vtb','domrf']},'2026-11-17',fetcher,now);
  assert.equal(r.sources.length,3);assert.equal(r.sources.find(s=>s.url.includes('sberbank'))?.facts[1]?.value,'до 13.5% годовых');assert.equal(r.sources.find(s=>s.url.includes('vtb.ru'))?.facts[1]?.value,'до 14% годовых');assert.equal(r.sources.find(s=>s.url.includes('domrf'))?.facts.length,1);
- assert.ok(r.sources.every(s=>s.notice?.includes('не является минимальной гарантированной ставкой')));
- assert.equal(urls.length,3);const again=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb','domrf','sber']},'2026-11-17',fetcher,now);assert.equal(urls.length,4);assert.match(urls.at(-1)!,/domrfbank/u);
+ assert.ok(r.sources.filter(s=>!s.url.includes('domrf')).every(s=>s.notice?.includes('не является минимальной гарантированной ставкой')));
+ assert.equal(r.sources.find(s=>s.url.includes('domrf'))?.facts[0]?.label,'Проверенный заголовок каталога');
+ assert.equal(urls.length,3);const again=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb','domrf','sber']},'2026-11-17',fetcher,now);assert.equal(urls.length,3);
  assert.deepEqual(again.sources,r.sources);
- const subset=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb']},'2026-11-17',fetcher,now);assert.equal(urls.length,4);assert.equal(subset.sources[0]!.id,'s1');assert.equal(subset.sources[0]!.facts[1]!.value,'до 14% годовых');
+ const subset=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb']},'2026-11-17',fetcher,now);assert.equal(urls.length,3);assert.equal(subset.sources[0]!.id,'s1');assert.equal(subset.sources[0]!.facts[1]!.value,'до 14% годовых');
  const credit=await readFinancialSources({kind:'bank_offers',product:'cash_credit',banks:['vtb']},'2026-11-17',async()=>new Response('<h1>Кредит наличными</h1><p>Полная стоимость кредита (ПСК) – 19,900%-55,400% годовых, ставка 9,6%-40,9% годовых с услугой «Максимум выгоды»(МВ).</p>'),now);
  assert.equal(credit.sources[0]!.facts[1]!.value,'19.900–55.400% годовых');assert.match(credit.sources[0]!.facts[2]!.label,/Максимум выгоды/);assert.equal(credit.sources[0]!.facts[2]!.value,'9.6–40.9% годовых');
 });
@@ -386,4 +389,35 @@ test('overlapping bank selections coalesce per bank and reindex cloned facts ind
  a.sources[1]!.facts[1]!.value='changed';
  const again=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb']},'2026-11-17',fetcher,now);
  assert.equal(again.sources[0]!.facts[1]!.value,'до 14% годовых');assert.equal(calls,2);
+});
+
+test('the 14-bank directory drives selection, bounded fetches and conservative catalog caching',async()=>{
+ resetFinancialSourceCacheForTests();
+ assert.equal(bankOfferBanks.length,14);
+ assert.equal(new Set(bankOfferBanks.flatMap(bank=>bankOfferDirectory[bank].aliases)).size,
+  bankOfferBanks.reduce((count,bank)=>count+bankOfferDirectory[bank].aliases.length,0));
+ const request=bankOfferQuestion('Сравни предложения по вкладам в банках');
+ assert.equal(request?.banks.length,14);
+ assert.deepEqual(bankOfferQuestion('Покажи ставки по вкладам в Т‑банке и МТС банке')?.banks,['tbank','mts']);
+ assert.equal(bankOfferQuestion('Ставки по вкладам в unknown.test'),null);
+ const allowed=new Set(bankOfferBanks.flatMap(bank=>bankOfferPage(bank,'deposit')?.url??[]));
+ let active=0,peak=0,calls=0;
+ const fetcher:typeof fetch=async input=>{
+  assert.ok(allowed.has(String(input)));
+  peak=Math.max(peak,++active);calls++;
+  await Promise.resolve();
+  active--;
+  return new Response('<h1>Вклады</h1><p>До 99% годовых</p>');
+ };
+ const now=()=>new Date('2026-12-13T10:00:00Z');
+ const result=await readFinancialSources(request,'2026-12-13',fetcher,now);
+ assert.equal(calls,13);
+ assert.equal(result.sources.length,14);
+ assert.deepEqual(result.sources.map(s=>s.id),Array.from({length:14},(_,i)=>'s'+(i+1)));
+ assert.ok(result.sources.some(s=>s.facts[0]?.label==='Проверенный заголовок каталога'));
+ assert.ok(result.sources.every(s=>!s.publishedBankTerms&&s.facts.every(f=>f.unit!=='percent')));
+ assert.ok(peak<=8);
+ const second=await readFinancialSources(request,'2026-12-13',fetcher,now);
+ assert.deepEqual(second,result);
+ assert.equal(calls,17,'catalogs cache, mismatching product pages do not');
 });

@@ -2,36 +2,19 @@ import {assertClosedSchema} from './closed-schema.ts';
 import {programMarketProducts} from './next/mortgage-program.ts';
 import type {ProgramMarketProduct} from './next/mortgage-program.ts';
 import {dateFact} from '../../finance-core/src/model.ts';
+import {bankOfferBanks,bankOfferProducts} from './bank-offer-directory.ts';
+export {bankOfferBanks,bankOfferProducts} from './bank-offer-directory.ts';
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 export const financialSourceSchema={anyOf:[closed({kind:{type:'string',enum:['key_rate']},date:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['kind']),closed({kind:{type:'string',enum:['currency']},currency:{type:'string',pattern:'^[A-Z]{3}$'},date:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},amount:{type:'string',pattern:'^(0|[1-9][0-9]{0,12})([.,][0-9]{1,2})?$'}},['kind','currency']),closed({kind:{type:'string',enum:['official_guidance']},topic:{type:'string',enum:['tax_deposits','tax_deductions','deposit_insurance','credit_insurance','investment_risks']}})]};
 /** Local server-proven extension; legacy model wire fingerprints remain unchanged. */
 export const marketReferenceSchema=closed({kind:{type:'string',enum:['market_reference']},product:{type:'string',enum:['deposit','mortgage_market','retail_credit','nis_contribution',...programMarketProducts]}});
 export type MarketReferenceRequest={kind:'market_reference';product:'deposit'|'mortgage_market'|'retail_credit'|'nis_contribution'|ProgramMarketProduct};
-export const bankOfferBanks=['sber','vtb','domrf'] as const;
-export const bankOfferProducts=['deposit','cash_credit','secondary_mortgage'] as const;
-export const bankOfferSchema=closed({kind:{type:'string',enum:['bank_offers']},product:{type:'string',enum:bankOfferProducts},banks:{type:'array',minItems:1,maxItems:3,uniqueItems:true,items:{type:'string',enum:bankOfferBanks}}});
+export const bankOfferSchema=closed({kind:{type:'string',enum:['bank_offers']},product:{type:'string',enum:bankOfferProducts},banks:{type:'array',minItems:1,maxItems:bankOfferBanks.length,uniqueItems:true,items:{type:'string',enum:bankOfferBanks}}});
 const en=(...values:string[])=>({type:'string',enum:values});
 const quote={anyOf:[{type:'string',minLength:1,maxLength:160},{type:'null'}]};
 const properties={kind:en('bank_offer_scenario'),bank:en(...bankOfferBanks),product:en('deposit','cash_credit','secondary_mortgage'),amountQuote:quote,termQuote:quote};
 export const publicBankScenarioSchema={type:'object',additionalProperties:false,required:Object.keys(properties),properties};
 export type BankOfferRequest={kind:'bank_offers';product:typeof bankOfferProducts[number];banks:(typeof bankOfferBanks[number])[]};
-export const officialBankProducts={
- sber:{
-  deposit:'https://www.sberbank.ru/ru/person/contributions/deposits/vklad',
-  cash_credit:'https://www.sberbank.ru/ru/person/credits/money/consumer_unsecured',
-  secondary_mortgage:'https://www.sberbank.ru/ru/person/credits/home/buying_complete_house?id=199',
- },
- vtb:{
-  deposit:'https://www.vtb.ru/personal/vklady-i-scheta/vtb-vklad-r/',
-  cash_credit:'https://www.vtb.ru/personal/kredit/nalichnymi/',
-  secondary_mortgage:'https://www.vtb.ru/personal/ipoteka/vtorichnoe-zhile/',
- },
- domrf:{
-  deposit:'https://domrfbank.ru/deposits/',
-  cash_credit:'https://domrfbank.ru/loans/credit/',
-  secondary_mortgage:'https://domrfbank.ru/mortgage/programs/gotovoe-zhile/',
- },
-} as const satisfies Record<BankOfferRequest['banks'][number],Record<BankOfferRequest['product'],string>>;
 export type PublishedBankTerms={
  fromMinor:string;throughMinor:string;months:number;annualRatePercent:string;validFrom:string;validThrough:string;termsQuote:string;
 }&({product:'deposit';capitalization:'none'|'monthly'}|{product:'cash_credit';payment:'annuity'|'differentiated'});

@@ -1,3 +1,4 @@
+import {bankOfferAlias} from '../bank-offer-directory.ts';
 import {parseFinancialSourceRequest,bankOfferBanks} from '../financial-sources.ts';
 import type {FinancialSourceRequest,BankOfferRequest} from '../financial-sources.ts';
 import {intentVersion} from './intent.ts';
@@ -47,9 +48,8 @@ export function bankOfferQuestion(question:string):BankOfferRequest|null{
  if(!m)return null;
  const product:BankOfferRequest['product']=m[1]!.startsWith('кредит')?'cash_credit':m[1]!.startsWith('ипотек')?'secondary_mortgage':'deposit';
  if(!m[2]||m[2]==='банках')return {kind:'bank_offers',product,banks:[...bankOfferBanks]};
- const aliases:Record<string,BankOfferRequest['banks'][number]>={сбер:'sber',сбере:'sber',сбера:'sber',сбербанк:'sber',сбербанке:'sber',сбербанка:'sber',втб:'vtb','дом.рф':'domrf','дом рф':'domrf','банке дом.рф':'domrf','банк дом.рф':'domrf','банка дом.рф':'domrf'};
  const names=m[2].split(/\s*(?:,\s*|\s+и\s+)\s*/u);
- const ids=names.map(name=>aliases[name]);if(!ids.length||ids.some(id=>!id)||new Set(ids).size!==ids.length)return null;
+ const ids=names.map(name=>bankOfferAlias.get(name.replace(/[‐‑–—]/gu,'-')));if(!ids.length||ids.some(id=>!id)||new Set(ids).size!==ids.length)return null;
  return {kind:'bank_offers',product,banks:bankOfferBanks.filter(id=>ids.includes(id))};
 }
 export function localSourceIntent(question:string,state:State):SimpleIntent|null{

@@ -2,14 +2,17 @@
  * on public data. It never authenticates, sends user data or calls a model. */
 import { createPublicFinancialFetch, readFinancialSources } from '../apps/api/src/financial-sources.ts';
 import { bankOfferBanks, bankOfferProducts } from '../packages/analyzer/src/financial-sources.ts';
+import { bankOfferPage } from '../packages/analyzer/src/bank-offer-directory.ts';
 import type { FinancialSourceRequest } from '../packages/analyzer/src/financial-sources.ts';
 
-if (process.argv.length !== 2) throw new Error('PUBLIC_SOURCE_PREFLIGHT_ARGUMENTS');
+const [option,...extra]=process.argv.slice(2);
+const selected=bankOfferProducts.find(product=>option===`--product=${product}`);
+if (extra.length||option&&!selected) throw new Error('PUBLIC_SOURCE_PREFLIGHT_ARGUMENTS');
 const now = new Date();
 const date = now.toISOString().slice(0,10);
 const requests: FinancialSourceRequest[] = [
-  ...bankOfferProducts.map(product => ({kind:'bank_offers' as const, product, banks:[...bankOfferBanks]})),
-  {kind:'key_rate'}, {kind:'currency', currency:'USD'},
+  ...(selected?[selected]:bankOfferProducts).map(product => ({kind:'bank_offers' as const, product, banks:[...bankOfferBanks]})),
+  ...(selected?[]:[{kind:'key_rate' as const}, {kind:'currency' as const, currency:'USD'}]),
 ];
 type TransportObservation = {response:number|'NO_RESPONSE'; transport:string};
 const observations = [];
@@ -64,19 +67,21 @@ for (const request of requests) {
   };
   try {
     const result = await readFinancialSources(request,date,fetcher,() => now,true);
-    for (const source of result.sources) {
+    for (const [index,source] of result.sources.entries()) {
       const host = new URL(source.url).hostname;
       const bank = request.kind === 'bank_offers';
+      const unlisted=bank&&!bankOfferPage([...request.banks].sort()[index]!,request.product);
       const exactTariffs = source.publishedBankTerms?.length ?? 0;
       // The CBR extractors return only after validating their respective date and numeric values.
-      const publicFactVerified = bank ? source.facts.some(fact => fact.label === 'Проверенный заголовок продукта') : Boolean(source.publishedDate);
+      const catalog = source.facts.some(fact=>fact.label==='Проверенный заголовок каталога');
+      const publicFactVerified = bank ? catalog||source.facts.some(fact => fact.label === 'Проверенный заголовок продукта') : Boolean(source.publishedDate);
       const needsExactTariffs = bank && request.product !== 'secondary_mortgage';
-      const observation = responses.get(host) ?? {response:'NO_RESPONSE',transport:'NOT_OBSERVED'};
+      const observation = responses.get(host) ?? {response:'NO_RESPONSE',transport:unlisted?'NOT_LISTED':'NOT_OBSERVED'};
       observations.push({
         source:request.kind, host, ...(bank ? {product:request.product, exactTariffs} : {}),
         ...observation, publicFactVerified,
-        resultStage: observation.transport!=='HTTP_OK'?'transport':!publicFactVerified?'extraction':needsExactTariffs&&!exactTariffs?'exact_terms':'verified',
-        status:!publicFactVerified ? 'UNVERIFIED' : needsExactTariffs && !exactTariffs ? 'EXACT_TERMS_UNVERIFIED' : 'VERIFIED',
+        resultStage: unlisted?'directory':observation.transport!=='HTTP_OK'?'transport':!publicFactVerified?'extraction':catalog?'catalog':needsExactTariffs&&!exactTariffs?'exact_terms':'verified',
+        status:unlisted?'NOT_LISTED':!publicFactVerified?'UNVERIFIED':catalog?'CATALOG_ONLY':needsExactTariffs&&!exactTariffs?'EXACT_TERMS_UNVERIFIED':'VERIFIED',
       });
     }
   } catch (error) {
@@ -86,6 +91,11 @@ for (const request of requests) {
         resultStage:response.transport==='HTTP_OK'?'extraction':'transport'});
   }
 }
-const ready = observations.length === bankOfferBanks.length * bankOfferProducts.length + 2 && observations.every(source => source.status === 'VERIFIED');
-console.log(JSON.stringify({version:'cashneuro-public-source-preflight/2', checkedAt:now.toISOString(), paidCalls:0, status:ready ? 'VERIFIED' : 'BLOCKED', observations},null,2));
+const ready = observations.length === bankOfferBanks.length * (selected?1:bankOfferProducts.length) + (selected?0:2) && observations.every(source => source.status === 'VERIFIED');
+const report={version:'cashneuro-public-source-preflight/2', checkedAt:now.toISOString(), paidCalls:0, status:ready ? 'VERIFIED' : 'BLOCKED', observations};
+const full=JSON.stringify(report);
+// The installed SSH protocol caps responses at 8192 bytes. Preserve all
+// observations, omitting redundant fields only in the full matrix report.
+console.log(full.length<7900?full:JSON.stringify({...report,observations:observations.map(
+ ({source,host,product,response,transport,status,exactTariffs})=>({source,host,product,response,transport,status,exactTariffs}))}));
 if (!ready) process.exitCode = 2;

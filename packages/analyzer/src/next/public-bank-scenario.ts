@@ -1,6 +1,7 @@
 import {calculateFinancial,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult} from '../calculators.ts';
-import {bankOfferBanks,officialBankProducts,sourceEvidenceChronology,validSourceDay} from '../financial-sources.ts';
+import {bankOfferPage,namedOfferBanks} from '../bank-offer-directory.ts';
+import {sourceEvidenceChronology,validSourceDay} from '../financial-sources.ts';
 import type {BankOfferRequest,FinancialSourcesResult,PublishedBankTerms} from '../financial-sources.ts';
 import {parseQuotedMoney} from '../money-literals.ts';
 import {questionQuote} from '../task-literals.ts';
@@ -15,11 +16,6 @@ export type PublicBankScenarioSubject={kind:'bank_offer_scenario';bank:Bank;prod
 type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true};
 export type PublicBankScenario={request:BankOfferRequest;amountMinor:string|null;months:number|null;constraints?:BankConstraints};
 export type PublicBankApplication={kind:'missing';message:string}|{kind:'calculation';result:CalculatorResult;terms:PublishedBankTerms};
-const bankPatterns:Record<Bank,RegExp>={
- sber:/(?<![\p{L}\p{N}])сбер(?:банк)?(?:е|а|у|ом)?(?![\p{L}\p{N}])/u,
- vtb:/(?<![\p{L}\p{N}])втб(?![\p{L}\p{N}])/u,
- domrf:/(?<![\p{L}\p{N}])дом[. ]рф(?![\p{L}\p{N}])/u,
-};
 const productPatterns:Record<Product,RegExp>={
  deposit:/(?<!\p{L})(?:вклад|депозит)\p{L}*/u,
  cash_credit:/(?<!\p{L})(?:кредит\p{L}* наличными|потребительск\p{L}* кредит\p{L}*)/u,
@@ -29,7 +25,7 @@ function publicBankIdentity(question:string){
  const text=foldSource(question);
  if(!/официальн|публичн|опубликован|сайт\p{L}* банк/u.test(text)||
     !/рассчита|посчита|сколько|какой.{0,30}платеж|как\p{L}* доход/u.test(text))return null;
- const banks=bankOfferBanks.filter(bank=>bankPatterns[bank].test(text));
+ const banks=namedOfferBanks(text);
  const products=(Object.keys(productPatterns) as Product[]).filter(product=>productPatterns[product].test(text));
  return banks.length===1&&products.length===1?{bank:banks[0]!,product:products[0]!}:null;
 }
@@ -42,7 +38,7 @@ export function publicBankScenarioSelection(subject:PublicBankScenarioSubject,qu
 }
 export function revisePublicBankScenario(prior:PublicBankScenario,subject:SpecializedEditSubject,question:string):PublicBankScenario{
  const bank=prior.request.banks[0]!,product=prior.request.product;
- if(bankOfferBanks.some(other=>other!==bank&&bankPatterns[other].test(foldSource(question)))||
+ if(namedOfferBanks(foldSource(question)).some(other=>other!==bank)||
    (Object.keys(productPatterns) as Product[]).some(other=>other!==product&&productPatterns[other].test(foldSource(question))))
   throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
  const fields=new Map<string,string>();
@@ -121,7 +117,8 @@ export function applyPublicBankScenario(selection:PublicBankScenario,result:Fina
  const source=result.sources[0]!;
  const confirm='Для расчёта подтвердите точную годовую ставку для вашей суммы и срока';
  const extras=request.product==='deposit'?', периодичность начисления, капитализацию и ограничения по вкладу.':', график, комиссии, страхование и условия доступа.';
- if(source.url!==officialBankProducts[bank][request.product]||!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||
+ const page=bankOfferPage(bank,request.product);
+ if(page?.kind!=='product'||source.url!==page.url||!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||
     Date.parse(date)-Date.parse(source.retrievedAt.slice(0,10))>86400000)
   return missing('Актуальные условия выбранного продукта не подтверждены. '+confirm+extras);
  const constraints=selection.constraints;

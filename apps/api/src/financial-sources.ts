@@ -4,8 +4,9 @@ import {request as httpsRequest} from 'node:https';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {FinancialSourcesResult,FinancialSourceRequest,VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
-import {bankOfferUrl,parseBankOfferPage,unavailableBankOffer} from './bank-offers.ts';
-import {PublicSourceCache} from './public-source-cache.ts';
+import {bankOfferPage,bankOfferUrls} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+import {parseBankOfferPage,unavailableBankOffer} from './bank-offers.ts';
+import {PublicSourceCache,publicSourceLimits} from './public-source-cache.ts';
 export class FinancialSourceError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function error(code='FINANCIAL_SOURCE_UNAVAILABLE'):never{throw new FinancialSourceError(code);}
 const day=(s:string)=>{try{dateFact({precision:'day',date:s});}catch{error('FINANCIAL_SOURCE_FORMAT_CHANGED');}return s;};
@@ -16,7 +17,7 @@ const clean=(s:string)=>decoded(visibleHtml(s).replace(/<[^>]*>/gu,' ')).replace
 const publicCache=new PublicSourceCache<VerifiedSource|VerifiedSource[]>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 // Extra trust is never installed globally or forwarded to another origin.
-const bankCaPath='/usr/local/share/cashneuro/bank-ca/russian-trusted-root-ca.pem';
+const bankCaPath=new URL('./public-bank-trust-root.pem',import.meta.url);
 const bankCaFingerprint='D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31';
 const bankCaHosts=new Set(['www.sberbank.ru','domrfbank.ru']);
 const bankResponseLimit=2_000_000;
@@ -92,7 +93,7 @@ export function createPublicFinancialFetch(normal:typeof fetch,scoped=requestBan
 const standardPublicFetch:typeof fetch=(input,init)=>fetch(input,init);
 export const publicFinancialFetch=process.env.APP_ENV==='staging'?createPublicFinancialFetch(standardPublicFetch):standardPublicFetch;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
- const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','www.sberbank.ru','www.vtb.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
+ const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(!response.ok||response.url&&response.url!==url)error();
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>maxBytes)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
@@ -274,16 +275,19 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
  // neither freeze its stale conditions nor force all healthy banks to reload.
  if(request.kind==='bank_offers'){
   const retrievedAt=new Date(at).toISOString(),product=request.product;
-  const sources=await Promise.all([...request.banks].sort().map(async(bank,index):Promise<VerifiedSource>=>{
+  const banks=[...request.banks].sort();
+  const load=async(bank:typeof banks[number],index:number):Promise<VerifiedSource>=>{
+   const page=bankOfferPage(bank,product);
+   if(!page)return unavailableBankOffer(bank,product,retrievedAt,index);
    const key=JSON.stringify({kind:'bank_offers',product,bank,date});
    try{
     const fetchOffer=async ()=>{
-     const html=await bounded(fetcher,bankOfferUrl(bank,product),{},'html',2_000_000);
+     const html=await bounded(fetcher,page.url,{},'html',2_000_000);
      return parseBankOfferPage(bank,product,html,retrievedAt,0);
     };
     const result=await publicCache.get(fetcher,freshBankTerms?'fresh:'+key:key,at,freshBankTerms?0:5*60000,async onPartial=>{
      const offer=await fetchOffer();
-     if(offer.facts.filter(fact=>fact.unit==='percent').length<(product==='deposit'?1:2)){
+     if(page.kind==='product'&&offer.facts.filter(fact=>fact.unit==='percent').length<(product==='deposit'?1:2)){
       onPartial();offer.notice+=' Часть числовых условий не подтверждена; при следующем запросе проверка будет выполнена заново.';
      }
      return offer;
@@ -291,7 +295,12 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
     if(Array.isArray(result))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
     return {...structuredClone(result),id:'s'+(index+1)};
    }catch{return unavailableBankOffer(bank,product,retrievedAt,index);}
-  }));
+  };
+  const sources:VerifiedSource[]=[];
+  for(let offset=0;offset<banks.length;offset+=publicSourceLimits.activeLoads){
+   const batch=banks.slice(offset,offset+publicSourceLimits.activeLoads);
+   sources.push(...await Promise.all(batch.map((bank,index)=>load(bank,offset+index))));
+  }
   return {version:'cashneuro-financial-sources/1',request,sources};
  }
  // Only public topic/currency/date are keys. User questions, amounts and IDs never leave the process.
