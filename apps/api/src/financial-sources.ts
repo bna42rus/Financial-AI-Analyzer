@@ -21,7 +21,8 @@ const bankCaFingerprint='D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E
 const bankCaHosts=new Set(['www.sberbank.ru','domrfbank.ru']);
 const bankResponseLimit=2_000_000;
 export function pinnedBankCertificate(pem:string):string{
- const certificate=new X509Certificate(pem);
+ let certificate:X509Certificate;
+ try{certificate=new X509Certificate(pem);}catch{error('FINANCIAL_SOURCE_BANK_CA_UNTRUSTED');}
  if(!certificate.ca||certificate.fingerprint256!==bankCaFingerprint)error('FINANCIAL_SOURCE_BANK_CA_UNTRUSTED');
  // Return only the exact pinned certificate, never an appended CA bundle.
  return certificate.toString();
@@ -44,7 +45,7 @@ function bankCaEligible(input:Parameters<typeof fetch>[0],init?:RequestInit):URL
 async function requestBankWithPinnedCa(url:URL,init:RequestInit):Promise<Response>{
  // Check the boundary again at the actual extra-CA transport.
  if(!bankCaEligible(url,init))error('FINANCIAL_SOURCE_DENIED');
- const pem=pinnedBankCertificate(await readFile(bankCaPath,'utf8'));
+ const pem=pinnedBankCertificate(await readFile(bankCaPath,'utf8').catch(()=>error('FINANCIAL_SOURCE_BANK_CA_UNAVAILABLE')));
  const signal=AbortSignal.any([AbortSignal.timeout(8000),...(init.signal?[init.signal]:[])]);
  return new Promise<Response>((resolve,reject)=>{
   const req=httpsRequest(url,{method:'GET',agent:false,ca:pem,rejectUnauthorized:true,signal,
@@ -88,7 +89,8 @@ export function createPublicFinancialFetch(normal:typeof fetch,scoped=requestBan
   }
  };
 }
-export const publicFinancialFetch=createPublicFinancialFetch((input,init)=>fetch(input,init));
+const standardPublicFetch:typeof fetch=(input,init)=>fetch(input,init);
+export const publicFinancialFetch=process.env.APP_ENV==='staging'?createPublicFinancialFetch(standardPublicFetch):standardPublicFetch;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
  const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','www.sberbank.ru','www.vtb.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(!response.ok||response.url&&response.url!==url)error();

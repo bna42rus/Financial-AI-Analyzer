@@ -16,7 +16,7 @@
 
 ## Точечное обновление контроллера
 
-Из административной сессии Timeweb можно обновить три файла контроллера. Команда запускается из `~`, требует полный SHA проверенного исправления и сверяет прежние файлы с установленным исходным снимком `eddd8411`. Учётные записи, SSH-ключи, systemd-юниты и активный релиз этот шаг не переустанавливает. Выполняйте между задачами контроллера.
+Из административной сессии Timeweb можно обновить пять файлов контроллера и диагностики и установить закреплённый публичный сертификат для двух банковских хостов. Команда запускается из `~`, требует полный SHA проверенного исправления и сверяет текущие файлы с историей от установленного исходного снимка `eddd8411` до выбранного исправления. Режим `rollback` тем же блоком возвращает пять файлов из исходного снимка. Учётные записи, SSH-ключи, systemd-юниты и активный релиз этот шаг не переустанавливает. Выполняйте между задачами контроллера. Откат активного приложения выполняется отдельно, через `rollback SHA` в SSH-контроллере.
 
 ```bash
 (
@@ -25,6 +25,9 @@
   umask 077
   read -r -p 'SHA проверенного исправления контроллера: ' sha
   [[ $sha =~ ^[0-9a-f]{40}$ ]]
+  read -r -p 'Режим [update/rollback, Enter для update]: ' mode
+  mode=${mode:-update}
+  [[ $mode == update || $mode == rollback ]]
   base=eddd8411a44eadb0deb1dee8ea773e324588e07f
   target=/usr/local/lib/cashneuro-staging-operations-v1
   work=$(mktemp -d)
@@ -33,18 +36,44 @@
   git -C "$work/repo" fetch --no-tags https://github.com/bna42rus/Financial-AI-Analyzer.git \
     refs/heads/feature/analyzer-r11-independent-composition-20261205
   git --no-replace-objects -C "$work/repo" merge-base --is-ancestor "$sha" FETCH_HEAD
-  files=(scripts/staging-operations/release.py scripts/staging-operations/offline.py scripts/check-analyzer-public-sources.ts)
+  files=(scripts/staging-operations/{release,offline,ssh}.py scripts/check-analyzer-public-sources.ts apps/api/src/financial-sources.ts)
   for path in "${files[@]}"; do
     name=${path##*/}
     git --no-replace-objects -C "$work/repo" show "$base:$path" > "$work/$name.old"
     git --no-replace-objects -C "$work/repo" show "$sha:$path" > "$work/$name"
     sudo test ! -L "$target/$path"
-    sudo cmp -s -- "$work/$name.old" "$target/$path" || sudo cmp -- "$work/$name" "$target/$path"
+    accepted=0
+    for revision in "$base" $(git --no-replace-objects -C "$work/repo" log --ancestry-path --format=%H "$base..$sha" -- "$path"); do
+      git --no-replace-objects -C "$work/repo" show "$revision:$path" > "$work/known"
+      if sudo cmp -s -- "$work/known" "$target/$path"; then
+        accepted=1
+        break
+      fi
+    done
+    if [[ $accepted != 1 ]]; then
+      printf 'Неизвестная установленная версия %s\n' "$path" >&2
+      exit 1
+    fi
   done
+  if [[ $mode == update ]] && grep -q '^const bankCaFingerprint=' "$work/financial-sources.ts"; then
+    expected=D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31
+    curl --fail --silent --show-error --proto '=https' --max-time 30 \
+      https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o "$work/bank-ca.raw"
+    openssl x509 -in "$work/bank-ca.raw" -out "$work/bank-ca.pem"
+    fingerprint=$(openssl x509 -in "$work/bank-ca.pem" -noout -fingerprint -sha256)
+    test "${fingerprint#*=}" = "$expected"
+    ca_dir=/usr/local/share/cashneuro/bank-ca
+    sudo install -d -o root -g root -m 0755 "$ca_dir"
+    pending=$(sudo mktemp "$ca_dir/.bank-ca.XXXXXXXX")
+    sudo install -o root -g root -m 0644 "$work/bank-ca.pem" "$pending"
+    sudo mv -T -- "$pending" "$ca_dir/russian-trusted-root-ca.pem"
+  fi
   for path in "${files[@]}"; do
     name=${path##*/}
+    source="$work/$name"
+    if [[ $mode == rollback ]]; then source="$source.old"; fi
     pending=$(sudo mktemp "${target}/${path}.incoming.XXXXXXXX")
-    sudo install -o root -g root -m 0644 "$work/$name" "$pending"
+    sudo install -o root -g root -m 0644 "$source" "$pending"
     sudo mv -T -- "$pending" "$target/$path"
   done
 )
@@ -85,3 +114,7 @@
 ## Сравнение Caddy при развёртывании
 
 На Timeweb бесплатная регрессия активного SHA 6fd082a завершилась PASS: 7/7 групп и 2220 проверок, paidCalls=0. Пробный выкат 31c4306 подготовил артефакт, но остановился до переключения с STAGING_PROMOTION_NON_STAGING_CADDY_CHANGE. Две адаптации исходного Caddyfile совпали; после нормализации корня staging различались только два значения hide[0] в обработчиках file_server. Caddy автоматически добавляет имя входного файла в список скрытых файлов. Контроллер теперь сравнивает всю структуру и порядок конфигурации, разрешая лишь точную пару абсолютных путей исходного Caddyfile и созданного контроллером временного файла в списке hide обработчика file_server. Удаление, добавление или перестановка других правил и изменения production остаются запрещены; проверка caddy validate сохранена. Фактический повторный выкат и откат ещё не подтверждены.
+
+Повторная команда `offline start` для `6fd082a` сразу вернула сохранённый результат 7/7 и 2220 проверок через SSH. Повторный запуск выката `d237c2a` на установленном контроллере вернул тот же код Caddy и не выполнил переключение. Сначала нужно подтвердить обновление доверенного файла `release.py`, затем повторить выкат. Обе проверки GitHub Actions для кандидата прошли. [Изолированные проверки](https://github.com/bna42rus/Financial-AI-Analyzer/actions/runs/49112363551) · [Полная бесплатная регрессия](https://github.com/bna42rus/Financial-AI-Analyzer/actions/runs/49112363536)
+
+Дополнительное доверие в API подключается только при `APP_ENV=staging`. Диагностика фиксированных публичных URL использует его явно и сообщает отдельный код, если локальный сертификат отсутствует или не прошёл проверку. Скачать сертификат с официального URL и сверить закреплённый отпечаток удалось. Живой разбор банковских условий через обновлённый транспорт ещё ожидает применения этой конфигурации на Timeweb.

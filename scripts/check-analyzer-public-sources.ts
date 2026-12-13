@@ -1,6 +1,6 @@
 /** Optional, read-only source preflight. It uses the production extractors
  * on public data. It never authenticates, sends user data or calls a model. */
-import { readFinancialSources, publicFinancialFetch } from '../apps/api/src/financial-sources.ts';
+import { createPublicFinancialFetch, readFinancialSources } from '../apps/api/src/financial-sources.ts';
 import { bankOfferBanks, bankOfferProducts } from '../packages/analyzer/src/financial-sources.ts';
 import type { FinancialSourceRequest } from '../packages/analyzer/src/financial-sources.ts';
 
@@ -13,6 +13,7 @@ const requests: FinancialSourceRequest[] = [
 ];
 type TransportObservation = {response:number|'NO_RESPONSE'; transport:string};
 const observations = [];
+const probeFetch=createPublicFinancialFetch((input,init)=>fetch(input,init));
 function causeCodes(error:unknown, depth=0):string[]{
  if(depth>4||!error||typeof error!=='object')return [];
  const code='code' in error&&typeof error.code==='string'?[error.code]:[];
@@ -22,7 +23,9 @@ function causeCodes(error:unknown, depth=0):string[]{
 }
 function failure(error:unknown):TransportObservation{
  const codes=causeCodes(error);
- const transport=error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'TIMEOUT':
+ const transport=codes.includes('FINANCIAL_SOURCE_BANK_CA_UNAVAILABLE')?'LOCAL_BANK_CA_UNAVAILABLE':
+  codes.includes('FINANCIAL_SOURCE_BANK_CA_UNTRUSTED')?'LOCAL_BANK_CA_UNTRUSTED':
+  error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'TIMEOUT':
   codes.some(code=>['ENOTFOUND','EAI_AGAIN'].includes(code))?'DNS_FAILURE':
   codes.some(code=>['ECONNREFUSED','ENETUNREACH','EHOSTUNREACH','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(code))?'CONNECT_FAILURE':
   codes.some(code=>/^(?:ERR_(?:TLS|SSL)_[A-Z_]+|CERT_[A-Z_]+|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)$/u.test(code))?'TLS_FAILURE':
@@ -54,7 +57,7 @@ for (const request of requests) {
     try{
       // Observe a redirect as a response. The production extractor still
       // rejects it and the probe never follows Location.
-      const response = await publicFinancialFetch(url,{...input,redirect:'manual'});
+      const response = await probeFetch(url,{...input,redirect:'manual'});
       responses.set(host,await observe(response));
       return response;
     }catch(error){responses.set(host,failure(error));throw error;}

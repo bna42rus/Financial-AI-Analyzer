@@ -35,6 +35,7 @@ test('additional bank CA is a narrow fallback after an observed chain error',asy
  const good=createPublicFinancialFetch(async()=>new Response('normal'),async()=>{assert.fail('unexpected fallback');});
  assert.equal(await (await good('https://www.sberbank.ru/',{redirect:'error'})).text(),'normal');
  assert.throws(()=>pinnedBankCertificate(rootCertificates[0]!),/FINANCIAL_SOURCE_BANK_CA_UNTRUSTED/);
+ assert.throws(()=>pinnedBankCertificate('invalid certificate'),/FINANCIAL_SOURCE_BANK_CA_UNTRUSTED/);
 });
 test('a dated applicable tariff can drive a scenario, but a cached or advertised rate cannot',async()=>{
  const request={kind:'bank_offers',banks:['vtb'],product:'deposit'} as const;
