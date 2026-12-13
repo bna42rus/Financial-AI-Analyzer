@@ -103,7 +103,7 @@ export function createPublicFinancialFetch(normal:typeof fetch,scoped=requestBan
 const standardPublicFetch:typeof fetch=(input,init)=>fetch(input,init);
 export const publicFinancialFetch=process.env.APP_ENV==='staging'?createPublicFinancialFetch(standardPublicFetch):standardPublicFetch;
 // Response bytes, HTTP charset and a bounded declaration must agree.
-function decodePublicDocument(bytes:Uint8Array,contentType:string|null):string{
+export function decodePublicDocument(bytes:Uint8Array,contentType:string|null):string{
  const prefix=new TextDecoder().decode(bytes.slice(0,1024));
  const charset=(value:string)=>/charset\s*=\s*["']?([a-z0-9_-]+)/iu.exec(value)?.[1];
  const header=charset(contentType??'');

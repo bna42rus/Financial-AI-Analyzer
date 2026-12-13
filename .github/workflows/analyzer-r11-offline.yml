@@ -51,6 +51,7 @@ jobs:
       - name: Staging release boundaries and exact paid-batch admission
         run: |
           python3 -B scripts/test-staging-operations.py
+          python3 -B scripts/test-bank-tariff-pdf.py
           node --experimental-transform-types --test apps/api/test/analyzer-staging-acceptance-authorization.test.ts
       - name: Analyzer core regression
         if: ${{ !cancelled() }}

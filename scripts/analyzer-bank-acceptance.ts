@@ -5,10 +5,11 @@ import {createHash} from 'node:crypto';
 import {lstat,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
-import {bankOfferBanks,bankOfferProducts,bankOfferPage,bankPageByteLimit} from '../packages/analyzer/src/bank-offer-directory.ts';
+import {bankOfferBanks,bankOfferProducts,bankOfferPage,bankPageByteLimit,bankTariffReferences} from '../packages/analyzer/src/bank-offer-directory.ts';
 import {validSourceDay} from '../packages/analyzer/src/financial-sources.ts';
 import type {BankOfferRequest,PublishedBankTerms,VerifiedSource} from '../packages/analyzer/src/financial-sources.ts';
-import {readFinancialSources} from '../apps/api/src/financial-sources.ts';
+import {readFinancialSources,decodePublicDocument} from '../apps/api/src/financial-sources.ts';
+import {parseBankTariffReference,bankPdfCandidates} from '../apps/api/src/bank-tariff-documents.ts';
 
 type Bank=BankOfferRequest['banks'][number];
 type Product=BankOfferRequest['product'];
@@ -184,7 +185,7 @@ export async function inspectCapturedBankFacts(dir:string,expectedManifestHash:s
    !/^[a-f0-9]{40}$/u.test(manifest.revision)||manifest.paidCalls!==0||!validSourceDay(manifest.checkedAt.slice(0,10))||
    new Date(manifest.checkedAt).toISOString()!==manifest.checkedAt||!Array.isArray(manifest.rows)||manifest.rows.length!==all.length)invalid();
  const date=manifest.checkedAt.slice(0,10),seen=new Set<string>();
- const results:{bank:Bank;product:Product;status:string;facts?:VerifiedSource['facts'];exactTerms?:number}[]=[];
+ const results:{bank:Bank;product:Product;status:string;facts?:VerifiedSource['facts'];exactTerms?:number;pdfCandidates?:ReturnType<typeof bankPdfCandidates>}[]=[];
  for(const row of manifest.rows){
   assertIdentity(row.bank,row.product);
   const key=identity(row.bank,row.product);
@@ -203,8 +204,44 @@ export async function inspectCapturedBankFacts(dir:string,expectedManifestHash:s
    if(String(url)!==row.url||init?.redirect!=='error'||init?.body!=null)invalid();
    return new Response(new Uint8Array(body),{status:200,headers:{'content-type':row.contentType!}});
   },()=>new Date(manifest.checkedAt),true)).sources[0]!;
-  results.push({bank:row.bank,product:row.product,status:'REPLAYED',facts:source.facts,exactTerms:currentTerms(source,date).length});
+  let pdfCandidates:ReturnType<typeof bankPdfCandidates>=[];
+  try{pdfCandidates=bankPdfCandidates(decodePublicDocument(body,row.contentType),row.url);}catch{/* invalid encodings are not document evidence */}
+  results.push({bank:row.bank,product:row.product,status:'REPLAYED',facts:source.facts,exactTerms:currentTerms(source,date).length,pdfCandidates});
  }
  return {version:'cashneuro-bank-facts-replay/1',captureRevision:manifest.revision,currentRevision,checkedAt:manifest.checkedAt,provenance:manifest.provenance,
   manifestSha256:expectedManifestHash,paidCalls:0,status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',results};
+}
+
+/** Separate public-document capture, not a financial calculation or an
+ * admission token. Only the exact registered supplementary URLs are read. */
+export async function collectBankTariffDocuments(dir:string,revision:string,transport:typeof fetch,clock:()=>Date,provenance:Manifest['provenance']){
+ if(!/^[a-f0-9]{40}$/u.test(revision))invalid();
+ const checkedAt=clock().toISOString();
+ type DocRow=Identity&{url:string;status:string;response?:number;networkCode?:string;bodySha256?:string;bodyBytes?:number;contentType?:string;facts?:VerifiedSource['facts'];pdfCandidates?:ReturnType<typeof bankPdfCandidates>};
+ const rows:DocRow[]=[];
+ // Sequential to avoid adding concurrent load to the existing matrix.
+ for(const ref of bankTariffReferences){
+  const row:DocRow={bank:ref.bank,product:ref.product,url:ref.url,status:'TRANSPORT_FAILURE'};
+  rows.push(row);
+  try{
+   const response=await transport(ref.url,{method:'GET',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(8000),headers:{Accept:'text/html'}});
+   row.response=response.status;
+   if(response.status!==200||response.url&&response.url!==ref.url){row.status='HTTP_FAILURE';void response.body?.cancel().catch(()=>{});continue;}
+   row.status='BODY_FAILURE';
+   const type=response.headers.get('content-type')??'';
+   if(type.length>200||/[\r\n]/u.test(type)){void response.body?.cancel().catch(()=>{});continue;}
+   const bytes=await boundedBody(response,bankPageByteLimit(ref.url));
+   await writeFile(join(dir,'tariff--'+bodyName(ref.bank,ref.product)),bytes,{flag:'wx',mode:0o600});
+   Object.assign(row,{bodySha256:digest(bytes),bodyBytes:bytes.length,contentType:type,status:'EXTRACTION_FAILURE'});
+   const html=decodePublicDocument(bytes,type);
+   row.pdfCandidates=bankPdfCandidates(html,ref.url);
+   const source=parseBankTariffReference(ref.bank,ref.product,html,checkedAt);
+   if(source){row.facts=source.facts;row.status='PARTIAL_PUBLIC_FACTS';}
+   else row.status='DOCUMENT_REVIEW_REQUIRED';
+  }catch(e){row.networkCode=networkCodes(e)[0]??'DOCUMENT_FETCH_OR_PARSE_FAILED';}
+ }
+ const manifest={version:'cashneuro-bank-tariff-documents/1',revision,checkedAt,provenance,paidCalls:0,status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',rows};
+ const bytes=JSON.stringify(manifest,null,2)+'\n';
+ await writeFile(join(dir,'tariff-manifest.json'),bytes,{flag:'wx',mode:0o600});
+ return {...manifest,manifestSha256:digest(bytes)};
 }

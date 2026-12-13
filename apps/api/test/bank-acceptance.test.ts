@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {mkdtemp,readFile,rm,writeFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts} from '../../../scripts/analyzer-bank-acceptance.ts';
+import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts,collectBankTariffDocuments} from '../../../scripts/analyzer-bank-acceptance.ts';
 import {bankOfferPage,bankOfferBanks,bankOfferProducts,bankPageByteLimit} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 
 test('bank matrix covers every registry pair, captures only bounded public responses and replays reviewed evidence',async()=>{
@@ -256,4 +256,25 @@ test('PDF candidates are inert, same-origin, bounded and do not accept redirects
   '<a href="https://elsewhere.test/terms.pdf">Условия</a><a href="/docs/terms.pdf?redirect=1">Условия</a>'+
   '<a href="/docs/hidden.pdf" hidden>Тариф</a><a href="/docs/other.pdf">Картинка</a><a href="http://www.tbank.ru/docs/tariff.pdf">Тариф</a>';
  assert.deepEqual(bankPdfCandidates(html,source),[{url:'https://www.tbank.ru/docs/tariff.pdf',label:'Тариф по кредиту'}]);
+});
+
+test('separate document capture binds exact supplemental source URLs and bytes without following PDF links',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'bank-tariff-capture-'));
+ try{
+  const time='2026-12-13T12:00:00Z',urls:string[]=[];
+  const html='<h2>Условия по кредиту без залога</h2>Процентная ставка 10% — 20% годовых <h2>Использование кредита</h2><a href="/docs/tariff.pdf">Тариф по кредиту</a>';
+  const report=await collectBankTariffDocuments(dir,'a'.repeat(40),async(url,init)=>{
+   urls.push(String(url));assert.equal(init?.redirect,'error');assert.equal(init?.credentials,'omit');assert.equal(init?.body,undefined);
+   if(String(url)===bankTariffReference('tbank','cash_credit')!.url)return new Response(html);
+   return new Response('unavailable',{status:403});
+  },()=>new Date(time),'synthetic_test');
+  assert.equal(urls.length,2);
+  assert.ok(urls.every(u=>!u.endsWith('.pdf')));
+  assert.equal(report.rows[0]!.status,'PARTIAL_PUBLIC_FACTS');
+  assert.equal(report.rows[0]!.pdfCandidates?.length,1);
+  assert.equal(report.rows[1]!.status,'HTTP_FAILURE');
+  assert.equal(report.status,'BLOCKED_PENDING_INDEPENDENT_REVIEW');
+  assert.equal(await readFile(join(dir,'tariff--tbank--cash_credit.bin'),'utf8'),html);
+  assert.equal((await stat(join(dir,'tariff--tbank--cash_credit.bin'))).mode&0o777,0o600);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });
