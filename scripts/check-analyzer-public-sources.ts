@@ -5,9 +5,12 @@ import { bankOfferBanks, bankOfferProducts } from '../packages/analyzer/src/fina
 import { bankOfferPage } from '../packages/analyzer/src/bank-offer-directory.ts';
 import type { FinancialSourceRequest } from '../packages/analyzer/src/financial-sources.ts';
 
-const [option,...extra]=process.argv.slice(2);
+const args=process.argv.slice(2);
+const details=args.includes('--details');
+const options=args.filter(arg=>arg!=='--details');
+const [option,...extra]=options;
 const selected=bankOfferProducts.find(product=>option===`--product=${product}`);
-if (extra.length||option&&!selected) throw new Error('PUBLIC_SOURCE_PREFLIGHT_ARGUMENTS');
+if (extra.length||option&&!selected||details&&!selected||args.length!==options.length+Number(details)) throw new Error('PUBLIC_SOURCE_PREFLIGHT_ARGUMENTS');
 const now = new Date();
 const date = now.toISOString().slice(0,10);
 const requests: FinancialSourceRequest[] = [
@@ -21,6 +24,42 @@ type Observation = TransportObservation & {
  publicFactVerified?:boolean; resultStage:string; code?:string;
 };
 const observations:Observation[] = [];
+// Administrative opt-in only: bounded public HTML metadata, never raw bodies,
+// cookies, URL parameters, script contents or headers containing credentials.
+type PageEvidence={host:string;sampleBytes:number;truncated:boolean;title:string;headings:string[];tables:number;pdfLinks:number;contentType:string};
+const pageEvidence:PageEvidence[]=[];
+async function samplePage(url:string,response:Response):Promise<void>{
+ const copy=response.clone(),reader=copy.body?.getReader();
+ if(!reader)return;
+ const limit=128*1024,chunks:Uint8Array[]=[];let size=0,truncated=false;
+ try{
+  while(size<limit){
+   const next=await reader.read();
+   if(next.done)break;
+   const chunk=next.value.subarray(0,limit-size);
+   chunks.push(chunk);size+=chunk.byteLength;
+   if(size===limit){truncated=true;break;}
+  }
+ }catch{return;}
+ finally{
+  // With a tee, cancellation may wait for the extraction branch to finish.
+  // Never await it here, before the original response is returned.
+  void reader.cancel().catch(()=>{});
+ }
+ const data=new Uint8Array(size);let offset=0;
+ for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.length;}
+ const hint=new TextDecoder().decode(data.subarray(0,512));
+ const contentType=(response.headers.get('content-type')??'').split(';')[0]!.slice(0,80);
+ const html=new TextDecoder(/windows-1251/iu.test(hint+' '+(response.headers.get('content-type')??''))?'windows-1251':'utf-8').decode(data)
+  .replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>|<!--[\s\S]*?-->/giu,' ');
+ const clean=(value:string)=>value.replace(/<[^>]*>/gu,' ').replace(/&nbsp;|&#160;/giu,' ')
+  .replace(/[^\p{L}\p{N}\p{P}\p{Zs}%₽]/gu,' ').replace(/\s+/gu,' ').trim().slice(0,140);
+ const title=clean(/<title\b[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');
+ const headings=[...html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/giu)].slice(0,4).map(h=>clean(h[1]!));
+ pageEvidence.push({host:new URL(url).hostname,sampleBytes:size,truncated,title,headings,
+  tables:[...html.matchAll(/<table\b/giu)].length,
+  pdfLinks:[...html.matchAll(/\bhref\s*=\s*["'][^"']{0,500}\.pdf(?:[?#][^"']*)?["']/giu)].length,contentType});
+}
 const probeFetch=createPublicFinancialFetch((input,init)=>fetch(input,init));
 function causeCodes(error:unknown, depth=0):string[]{
  if(depth>4||!error||typeof error!=='object')return [];
@@ -77,6 +116,10 @@ for (const request of requests) {
       // rejects it and the probe never follows Location.
       const response = await probeFetch(url,{...input,redirect:'manual'});
       responses.set(key,await observe(response));
+      if(details&&request.kind==='bank_offers'&&response.ok){
+        // Diagnostic failures must not alter extraction or source status.
+        await samplePage(String(url),response).catch(()=>{});
+      }
       return response;
     }catch(error){responses.set(key,failure(error));throw error;}
   };
@@ -115,6 +158,7 @@ const report={version:'cashneuro-public-source-preflight/2', checkedAt:now.toISO
 const full=JSON.stringify(report);
 // The installed SSH protocol caps responses at 8192 bytes. Preserve all
 // observations, omitting redundant fields only in the full matrix report.
-console.log(full.length<7900?full:JSON.stringify({...report,observations:observations.map(
+if(details)console.log(JSON.stringify({...report,pageEvidence:pageEvidence.sort((a,b)=>a.host.localeCompare(b.host))}));
+else console.log(full.length<7900?full:JSON.stringify({...report,observations:observations.map(
  ({source,host,product,response,transport,status,exactTariffs})=>({source,host,product,response,transport,status,exactTariffs}))}));
 if (!ready) process.exitCode = 2;
