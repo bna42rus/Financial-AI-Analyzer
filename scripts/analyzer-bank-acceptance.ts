@@ -24,7 +24,7 @@ type State='NOT_LISTED'|'TRANSPORT_FAILURE'|'HTTP_FAILURE'|'BODY_FAILURE'|'EXTRA
 type Row=Identity&{url:string|null;status:State;durationMs:number;response?:number;networkCode?:string;
  bodySha256?:string;bodyBytes?:number;contentType?:string;terms:PublishedBankTerms[]};
 type Manifest={version:'cashneuro-bank-acceptance/1';revision:string;checkedAt:string;provenance:'live_public_http'|'synthetic_test';paidCalls:0;rows:Row[]};
-const invalid=():never=>{throw new TypeError('BANK_ACCEPTANCE_EVIDENCE_INVALID');};
+function invalid():never{throw new TypeError('BANK_ACCEPTANCE_EVIDENCE_INVALID');}
 function assertIdentity(bank:unknown,product:unknown):asserts bank is Bank{
  if(!bankOfferBanks.includes(bank as Bank)||!bankOfferProducts.includes(product as Product))invalid();
 }
