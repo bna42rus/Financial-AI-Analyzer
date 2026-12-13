@@ -245,3 +245,53 @@ export async function collectBankTariffDocuments(dir:string,revision:string,tran
  await writeFile(join(dir,'tariff-manifest.json'),bytes,{flag:'wx',mode:0o600});
  return {...manifest,manifestSha256:digest(bytes)};
 }
+
+/** Explicit operator-selected document, bound to a previously captured
+ * official source and its byte hash. No PDF is downloaded merely because
+ * it appeared on a page. No TLS exceptions for this new route. */
+export async function captureReviewedBankPdf(
+ sourceDir:string,manifestHash:string,bank:Bank,product:Product,approvedUrl:string,
+ outputDir:string,transport:typeof fetch,clock:()=>Date,revision:string
+){
+ if(!isSha(manifestHash)||!/^[a-f0-9]{40}$/u.test(revision))invalid();
+ assertIdentity(bank,product);
+ if(approvedUrl.length>2000)invalid();
+ // Caller selects the precise manifest kind; neither filename is derived
+ // from the supplied URL. Both are supported for old product-page captures.
+ let filename='tariff-manifest.json',manifestBytes:Buffer;
+ try{manifestBytes=await readPrivate(sourceDir,filename,maxManifest);}
+ catch(e){if(!e||typeof e!=='object'||!('code'in e)||e.code!=='ENOENT')throw e;
+  filename='manifest.json';manifestBytes=await readPrivate(sourceDir,filename,maxManifest);}
+ if(digest(manifestBytes)!==manifestHash)invalid();
+ const manifest=JSON.parse(manifestBytes.toString('utf8')) as Manifest;
+ const tariff=filename==='tariff-manifest.json';
+ if(String(manifest.version)!==(tariff?'cashneuro-bank-tariff-documents/1':'cashneuro-bank-acceptance/1')||
+    !['live_public_http','synthetic_test'].includes(manifest.provenance)||
+    !/^[a-f0-9]{40}$/u.test(manifest.revision)||manifest.paidCalls!==0||
+    !validSourceDay(manifest.checkedAt.slice(0,10))||new Date(manifest.checkedAt).toISOString()!==manifest.checkedAt||
+    !Array.isArray(manifest.rows)||manifest.rows.length!==(tariff?bankTariffReferences.length:all.length))invalid();
+ const matching=manifest.rows.filter(r=>r.bank===bank&&r.product===product);
+ if(matching.length!==1)invalid();
+ const row=matching[0]!,registered=tariff?bankTariffReferences.find(r=>r.bank===bank&&r.product===product)?.url:bankOfferPage(bank,product)?.url;
+ if(!registered||row.url!==registered||row.response!==200||!isSha(row.bodySha256)||typeof row.contentType!=='string')invalid();
+ const original=await readPrivate(sourceDir,(tariff?'tariff--':'')+bodyName(bank,product),bankPageByteLimit(registered));
+ if(digest(original)!==row.bodySha256||original.length!==row.bodyBytes)invalid();
+ const candidates=bankPdfCandidates(decodePublicDocument(original,row.contentType),registered);
+ if(!candidates.some(candidate=>candidate.url===approvedUrl))invalid();
+ // Standard HTTPS only: no extra CA, credentials, cookies, redirect,
+ // arbitrary API parameters, or user financial details.
+ const response=await transport(approvedUrl,{method:'GET',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(15000),headers:{Accept:'application/pdf'}});
+ if(response.status!==200||response.url&&response.url!==approvedUrl||
+    response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/pdf'){
+  void response.body?.cancel().catch(()=>{});invalid();
+ }
+ const bytes=await boundedBody(response,8_000_000);
+ if(bytes.subarray(0,5).toString('ascii')!=='%PDF-'||!bytes.subarray(-2048).includes(Buffer.from('%%EOF')))invalid();
+ const report={version:'cashneuro-bank-pdf-capture/1',revision,checkedAt:clock().toISOString(),sourceCaptureRevision:manifest.revision,
+  sourceCapturedAt:manifest.checkedAt,sourceManifestSha256:manifestHash,sourceUrl:registered,sourceBodySha256:row.bodySha256,
+  bank,product,url:approvedUrl,bodySha256:digest(bytes),bodyBytes:bytes.length,filename:'document.pdf',provenance:manifest.provenance,
+  paidCalls:0,status:'BLOCKED_PENDING_INDEPENDENT_REVIEW'};
+ await writeFile(join(outputDir,'document.pdf'),bytes,{mode:0o600,flag:'wx'});
+ await writeFile(join(outputDir,'pdf-capture.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600,flag:'wx'});
+ return report;
+}

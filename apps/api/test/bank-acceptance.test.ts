@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {mkdtemp,readFile,rm,writeFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts,collectBankTariffDocuments} from '../../../scripts/analyzer-bank-acceptance.ts';
+import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts,collectBankTariffDocuments,captureReviewedBankPdf} from '../../../scripts/analyzer-bank-acceptance.ts';
 import {bankOfferPage,bankOfferBanks,bankOfferProducts,bankPageByteLimit} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 
 test('bank matrix covers every registry pair, captures only bounded public responses and replays reviewed evidence',async()=>{
@@ -277,4 +277,30 @@ test('separate document capture binds exact supplemental source URLs and bytes w
   assert.equal(await readFile(join(dir,'tariff--tbank--cash_credit.bin'),'utf8'),html);
   assert.equal((await stat(join(dir,'tariff--tbank--cash_credit.bin'))).mode&0o777,0o600);
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('PDF download requires an exact candidate from unchanged source bytes, validates response and preserves provenance',async()=>{
+ const source=await mkdtemp(join(tmpdir(),'bank-pdf-source-')),target=await mkdtemp(join(tmpdir(),'bank-pdf-target-'));
+ try{
+  const time='2026-12-13T12:00:00Z',revision='a'.repeat(40),clock=()=>new Date(time);
+  const html='<h2>Условия по кредиту без залога</h2>Процентная ставка 10% — 20% годовых <h2>Использование кредита</h2><a href="/docs/tariff.pdf">Тариф по кредиту</a>';
+  const report=await collectBankTariffDocuments(source,revision,async(url)=>String(url)===bankTariffReference('tbank','cash_credit')!.url?new Response(html):new Response('denied',{status:403}),clock,'synthetic_test');
+  const approved='https://www.tbank.ru/docs/tariff.pdf',bytes='%PDF-1.4\n%%EOF\n';let requests=0;
+  const transport:typeof fetch=async(url,init)=>{
+   requests++;assert.equal(String(url),approved);assert.equal(init?.credentials,'omit');assert.equal(init?.redirect,'error');
+   return new Response(bytes,{headers:{'content-type':'application/pdf'}});
+  };
+  const capture=(url:string,hash=report.manifestSha256,fetcher=transport)=>captureReviewedBankPdf(source,hash,'tbank','cash_credit',url,target,fetcher,clock,revision);
+  await assert.rejects(capture('https://www.tbank.ru/docs/not-linked.pdf'));
+  await assert.rejects(capture(approved,'0'.repeat(64)));
+  assert.equal(requests,0);
+  await assert.rejects(capture(approved,report.manifestSha256,async()=>new Response('access error',{headers:{'content-type':'text/html'}})));
+  const pdf=await capture(approved);
+  assert.equal(requests,1);assert.equal(pdf.status,'BLOCKED_PENDING_INDEPENDENT_REVIEW');assert.equal(pdf.sourceManifestSha256,report.manifestSha256);
+  assert.equal(await readFile(join(target,'document.pdf'),'utf8'),bytes);
+  assert.equal((await stat(join(target,'document.pdf'))).mode&0o777,0o600);
+  await writeFile(join(source,'tariff--tbank--cash_credit.bin'),html+'changed');
+  await assert.rejects(capture(approved));
+  assert.equal(requests,1);
+ }finally{await rm(source,{recursive:true,force:true});await rm(target,{recursive:true,force:true});}
 });

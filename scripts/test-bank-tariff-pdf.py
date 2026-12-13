@@ -26,6 +26,33 @@ class BankPdfTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 mod.read_pdf(link, mod.sha(p.read_bytes()))
 
+    @unittest.skipUnless(all(pathlib.Path(binary).is_file() for binary in (mod.PDFINFO, mod.PDFTOTEXT)), "Poppler unavailable")
+    def test_real_poppler_with_generated_single_page(self):
+        # A minimal, independently generated PDF fixture; no bank data.
+        stream = b"BT /F1 12 Tf 72 720 Td (Tariff evidence test) Tj ET\n"
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"endstream",
+        ]
+        data = bytearray(b"%PDF-1.4\n")
+        offsets = [0]
+        for i, obj in enumerate(objects, 1):
+            offsets.append(len(data))
+            data += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+        xref = len(data)
+        data += b"xref\n0 6\n0000000000 65535 f \n"
+        for offset in offsets[1:]:
+            data += f"{offset:010d} 00000 n \n".encode()
+        data += f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+        with tempfile.TemporaryDirectory() as work:
+            count, raw = mod.extract_pdf(bytes(data), pathlib.Path(work))
+            self.assertEqual(count, 1)
+            self.assertIn(b"Tariff evidence test", raw)
+            self.assertTrue(mod.page_records(raw, count)[0]["hasText"])
+
     def test_exact_page_boundaries_and_empty_pages(self):
         raw = "Условия\n\f\fСноски\n\f".encode("utf-8")
         rows = mod.page_records(raw, 3)

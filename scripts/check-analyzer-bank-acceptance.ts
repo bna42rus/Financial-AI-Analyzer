@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {publicFinancialFetch} from '../apps/api/src/financial-sources.ts';
-import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts,collectBankTariffDocuments} from './analyzer-bank-acceptance.ts';
+import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts,collectBankTariffDocuments,captureReviewedBankPdf} from './analyzer-bank-acceptance.ts';
 const args=process.argv.slice(2),revision=args.find(a=>/^--sha=[a-f0-9]{40}$/u.test(a))?.slice(6);
 if(!revision)throw new TypeError('BANK_ACCEPTANCE_SHA_REQUIRED');
 if(args.length===2&&args.includes('--capture')){
@@ -25,6 +25,18 @@ if(args.length===2&&args.includes('--capture')){
  if(release!=='/srv/cashneuro/staging/backend-releases/'+revision)throw new TypeError('BANK_ACCEPTANCE_ACTIVE_RELEASE_PATH_REQUIRED');
  const dir=await mkdtemp(join(tmpdir(),'cashneuro-bank-documents-'));
  const report=await collectBankTariffDocuments(dir,revision,publicFinancialFetch,()=>new Date(),'live_public_http');
+ console.log(JSON.stringify({...report,evidenceDirectory:dir}));
+ process.exitCode=2;
+}else if(args.length===6&&args.some(a=>a.startsWith('--capture-pdf='))){
+ if(process.env.APP_ENV!=='staging'||process.getuid?.()===0)throw new TypeError('BANK_ACCEPTANCE_STAGING_UNPRIVILEGED_REQUIRED');
+ const release=await realpath(fileURLToPath(new URL('../',import.meta.url)));
+ if(release!=='/srv/cashneuro/staging/backend-releases/'+revision)throw new TypeError('BANK_ACCEPTANCE_ACTIVE_RELEASE_PATH_REQUIRED');
+ const argument=(name:string)=>{const matches=args.filter(a=>a.startsWith(name+'='));if(matches.length!==1||matches[0]!.length===name.length+1)throw new TypeError('BANK_PDF_ARGUMENTS');return matches[0]!.slice(name.length+1);};
+ const source=argument('--source-dir'),hash=argument('--manifest-sha'),url=argument('--capture-pdf');
+ const bank=argument('--bank') as Parameters<typeof captureReviewedBankPdf>[2],product=argument('--product') as Parameters<typeof captureReviewedBankPdf>[3];
+ const dir=await mkdtemp(join(tmpdir(),'cashneuro-bank-pdf-'));
+ // Do not call the extra-CA transport for a dynamically approved PDF.
+ const report=await captureReviewedBankPdf(source,hash,bank,product,url,dir,fetch,()=>new Date(),revision);
  console.log(JSON.stringify({...report,evidenceDirectory:dir}));
  process.exitCode=2;
 }else if(args.length===3&&args.some(a=>a.startsWith('--inspect-capture='))&&args.some(a=>a.startsWith('--manifest-sha='))){
