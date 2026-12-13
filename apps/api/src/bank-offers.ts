@@ -19,7 +19,7 @@ function oneRange(matches:RegExpMatchArray[],max=1000){
  * joins amount, whole term, exact nominal rate, schedule and applicability
  * in the same tariff row. Unknown columns or restrictions fail closed. */
 function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
- if(product!=='deposit'&&product!=='cash_credit')return [];
+ if(product!=='deposit'&&product!=='cash_credit'&&product!=='savings_account')return [];
  const tables=[...opening.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)];
  const matches=tables.filter(table=>/^действующие тарифы$|^тарифы по продукту$/iu.test(clean(/<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(table[1]!)?.[1]??'')));
  if(matches.length!==1)return [];
@@ -27,7 +27,9 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
  if(/\b(?:hidden|rowspan|colspan|footnote|aria-hidden)\b|<\s*(?:sup|details|template|table\b[^>]*>[\s\S]*?<table)/iu.test(table))return [];
  const rows=[...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)];
  if(rows.length<2||rows.length>30)return [];
- const headings=['сумма, ₽','срок, мес.','ставка, % годовых',product==='deposit'?'капитализация':'тип платежа','условия','действует с','действует по'];
+ const baseHeadings=['сумма, ₽','срок, мес.','ставка, % годовых',product==='cash_credit'?'тип платежа':'капитализация','условия','действует с','действует по'];
+ const savingsHeadings=['остаток','база дней','округление','выплата','лимит начисления, ₽','ставка сверх лимита, % годовых','повышенная ставка, % годовых','повышенный период, дней'];
+ const headings=product==='savings_account'?[...baseHeadings,...savingsHeadings]:baseHeadings;
  const cells=(row:string,tag:'th'|'td')=>[...row.matchAll(new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)<\\/'+tag+'>','giu'))].map(cell=>clean(cell[1]!).toLocaleLowerCase('ru-RU').replaceAll('ё','е'));
  const header=cells(rows[0]![1]!,'th');
  const order=headings.map(heading=>header.indexOf(heading));
@@ -47,6 +49,30 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
   if(product==='deposit'){
    if(conditions!=='для всех клиентов; без комиссий, пополнения и частичного снятия'||!['нет','ежемесячная'].includes(schedule!))return [];
    result.push({...common,product,capitalization:schedule==='нет'?'none':'monthly'});
+  }else if(product==='savings_account'){
+   // An exact contract requires every convention, including treatment of
+   // partial months, limit and excess rate. Do not infer introductory
+   // eligibility from an advertisement or a general account description.
+   const [, , , , , , ,balance,basis,rounding,credit,limit,excess,intro,introDays]=order.map(i=>entries[i]!);
+   if(conditions!=='для всех клиентов; без комиссий и иных ограничений; пополнение и снятие разрешены; день открытия включен, день закрытия исключен; движения до начисления; неполный месяц пропорционально дням'||
+      !['нет','ежемесячная'].includes(schedule!)||!['ежедневный','минимальный за календарный месяц'].includes(balance!)||
+      !['act/365','act/act'].includes(basis!)||!['ежедневно','при выплате'].includes(rounding!)||!['ежемесячно','в конце периода'].includes(credit!)||
+      (schedule==='ежемесячная'&&credit!=='ежемесячно'))return [];
+   const exactRate=(value:string)=>/^\d{1,3}(?:[.,]\d{1,2})?$/u.test(value)&&valid(value,100);
+   let limitMinor:string|null=null,excessRatePercent:string|null=null;
+   if(limit==='без лимита'){if(excess!=='нет')return [];}
+   else{
+    if(!/^\d+(?:[.,]\d{1,2})?$/u.test(limit!)||!exactRate(excess!))return [];
+    try{limitMinor=parseMoneyRange(limit!,limit!).from;}catch{return [];}
+    if(BigInt(limitMinor)<=0n)return [];
+    excessRatePercent=normalize(excess!);
+   }
+   if(!/^\d{1,4}$/u.test(introDays!)||Number(introDays)>3660)return [];
+   if(Number(introDays)===0?intro!=='нет':!exactRate(intro!)||Number(normalize(intro!))<=Number(normalize(rate!)))return [];
+   result.push({...common,product,capitalization:schedule==='нет'?'none':'monthly',
+    balanceBasis:balance==='ежедневный'?'daily':'monthly_minimum',dayBasis:basis==='act/365'?'act365':'actact',
+    rounding:rounding==='ежедневно'?'daily':'at_credit',creditPeriod:credit==='ежемесячно'?'monthly':'end',
+    limitMinor,excessRatePercent,introductoryDays:Number(introDays),introductoryRatePercent:Number(introDays)?normalize(intro!):null});
   }else{
    if(conditions!=='без комиссий, страхования и обязательных услуг'||!['аннуитетный','дифференцированный'].includes(schedule!))return [];
    result.push({...common,product,payment:schedule==='аннуитетный'?'annuity':'differentiated'});
@@ -96,7 +122,7 @@ export function parseBankOfferPage(bank:Bank,product:Product,html:string,retriev
  }
  const notice='Получена текущая версия публичной страницы, дата обновления условий не подтверждена. '+(facts.length===1?'Числовые условия не удалось однозначно извлечь из заголовка/начального блока. Ставка не подставлена. ':'Показаны только однозначно обозначенные рекламные числа, без гарантии доступности. ')+(product==='deposit'||product==='savings_account'?'Верхний предел не является минимальной гарантированной ставкой, индивидуальной ставкой или сопоставимой доходностью. Проверьте сумму, срок, пополнение, снятие, капитализацию, «новые деньги» и статус клиента.':'ПСК и номинальная ставка не взаимозаменяемы. Проверьте полные условия, комиссии, страхование, обязательные услуги, сумму и срок; индивидуальное решение банка не подтверждено.')+' Это не полный обзор рынка и не рейтинг банков.';
  const terms=publishedTerms(product,firstSection);
- const productNotice=product==='savings_account'?' Накопительный счёт: ставка может изменяться, минимальный и ежедневный остаток различаются. Уточните период надбавки, лимит суммы, базовую ставку и порядок выплаты. Автоматический расчёт по банковскому тарифу не подтверждён.':product==='family_mortgage'||product==='it_mortgage'?' Право на льготную программу, регион, объект, первоначальный взнос и все ограничения проверяются отдельно.':product==='credit_refinance'||product==='mortgage_refinance'?' Сравнение рефинансирования требует остатка старого долга, нового срока, всех расходов и условий погашения.':'';
+ const productNotice=product==='savings_account'?' Накопительный счёт: ставка может изменяться, минимальный и ежедневный остаток различаются. Уточните период надбавки, лимит суммы, базовую ставку и порядок выплаты. '+(terms.length?'Получен полный условный расчётный тариф; применимость к конкретному сценарию проверяется отдельно.':'Автоматический расчёт по банковскому тарифу не подтверждён.'):product==='family_mortgage'||product==='it_mortgage'?' Право на льготную программу, регион, объект, первоначальный взнос и все ограничения проверяются отдельно.':product==='credit_refinance'||product==='mortgage_refinance'?' Сравнение рефинансирования требует остатка старого долга, нового срока, всех расходов и условий погашения.':'';
  return {id:'s'+(index+1),title:bankTitle(bank,product),url:page.url,retrievedAt,facts,notice:notice+productNotice,...(terms.length?{publishedBankTerms:terms}:{})};
 }
 /** An unavailable or unlisted product never carries rate evidence. */

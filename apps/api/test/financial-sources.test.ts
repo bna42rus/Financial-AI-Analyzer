@@ -505,3 +505,38 @@ test('savings account respects the calendar leap basis, payout and monthly capit
   assert.equal(r.rows[1]?.amountMinor,'1002');
  }
 });
+
+test('complete dated savings-account tariff drives a calendar calculation without leaking user amount',async()=>{
+ const question='Рассчитай накопительный счёт в Альфа-Банке 100000 рублей на 1 месяц по официальному тарифу без пополнений и снятий';
+ const subject={kind:'bank_offer_scenario',bank:'alfa',product:'savings_account',amountQuote:'100000 рублей',termQuote:'на 1 месяц'} as const;
+ const selection=publicBankScenarioSelection(subject,question);
+ const heading='<h1>Накопительный Альфа-Счёт до 99% годовых</h1>';
+ const row=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+ const columns=['Сумма, ₽','Срок, мес.','Ставка, % годовых','Капитализация','Условия','Действует с','Действует по','Остаток','База дней','Округление','Выплата','Лимит начисления, ₽','Ставка сверх лимита, % годовых','Повышенная ставка, % годовых','Повышенный период, дней'];
+ const conditions='Для всех клиентов; без комиссий и иных ограничений; пополнение и снятие разрешены; день открытия включён, день закрытия исключён; движения до начисления; неполный месяц пропорционально дням';
+ const values=['От 100000 до 200000','1','18.25','Нет',conditions,'2026-01-01','2026-02-01','Минимальный за календарный месяц','ACT/365','При выплате','Ежемесячно','50000','0','36.5','10'];
+ const tariff=(entries:string[])=>'<table><caption>Действующие тарифы</caption>'+row('th',columns)+row('td',entries)+'</table>';
+ const date='2026-01-01',clock=()=>new Date(date+'T12:00:00Z');
+ const read=(html:string)=>readFinancialSources(selection.request,date,async(url,init)=>{
+  assert.equal(String(url),bankOfferPage('alfa','savings_account')!.url);
+  assert.equal(String(url).includes('100000'),false);assert.equal(init?.body,undefined);
+  return new Response(html);
+ },clock,true);
+ const result=await read(heading+tariff(values));
+ const application=applyPublicBankScenario(selection,result,date);
+ assert.equal(application.kind,'calculation');
+ if(application.kind==='calculation'){
+  assert.equal(application.result.kind,'savings_account_contract');
+  assert.ok('metrics'in application.result);
+  if('metrics'in application.result)assert.equal(application.result.metrics.find(m=>m.metricId==='interest')?.value,'102500');
+ }
+ const noMovements=publicBankScenarioSelection(subject,question.replace(' без пополнений и снятий',''));
+ assert.equal(applyPublicBankScenario(noMovements,result,date).kind,'missing');
+ const wrongBasis=publicBankScenarioSelection(subject,question+' на ежедневный остаток');
+ assert.equal(applyPublicBankScenario(wrongBasis,result,date).kind,'missing');
+ for(const [index,value] of [[4,'Только новые клиенты'],[6,'2026-01-10'],[8,'Неизвестно'],[12,'нет'],[13,'до 36.5']] as const){
+  const copy=[...values];copy[index]=value;
+  assert.equal(applyPublicBankScenario(selection,await read(heading+tariff(copy)),date).kind,'missing');
+ }
+ assert.equal(applyPublicBankScenario(selection,await read(heading),date).kind,'missing');
+});

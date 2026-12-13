@@ -11,17 +11,17 @@ import {spokenDurationMonths,spokenMoneyLiteral} from './spoken-numbers.ts';
 import type {SpecializedEditSubject} from './specialized-edit-schema.ts';
 
 type Bank=BankOfferRequest['banks'][number];
-// New product types are information-only until their calculation contract
-// includes variable balances, eligibility, LTV and refinancing costs.
-type Product='deposit'|'cash_credit'|'secondary_mortgage';
+// Savings account is a distinct calendar calculation, not a deposit.
+type Product='deposit'|'cash_credit'|'secondary_mortgage'|'savings_account';
 export type PublicBankScenarioSubject={kind:'bank_offer_scenario';bank:Bank;product:Product;amountQuote:string|null;termQuote:string|null};
-type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true};
+type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true;savingsNoMovements?:true;savingsBalanceBasis?:'daily'|'monthly_minimum'};
 export type PublicBankScenario={request:BankOfferRequest & {product:Product};amountMinor:string|null;months:number|null;constraints?:BankConstraints};
 export type PublicBankApplication={kind:'missing';message:string}|{kind:'calculation';result:CalculatorResult;terms:PublishedBankTerms};
 const productPatterns:Record<Product,RegExp>={
  deposit:/(?<!\p{L})(?:вклад|депозит)\p{L}*/u,
  cash_credit:/(?<!\p{L})(?:кредит\p{L}* наличными|потребительск\p{L}* кредит\p{L}*)/u,
  secondary_mortgage:/ипотек\p{L}*.{0,30}вторич/u,
+ savings_account:/накопительн\p{L}*\s+счет\p{L}*/u,
 };
 function publicBankIdentity(question:string){
  const text=foldSource(question);
@@ -32,7 +32,7 @@ function publicBankIdentity(question:string){
  return banks.length===1&&products.length===1?{bank:banks[0]!,product:products[0]!}:null;
 }
 export function publicBankScenarioSignal(question:string){return publicBankIdentity(question)!==null;}
-export function publicBankCalculator(product:Product){return product==='deposit'?'deposit':'loan';}
+export function publicBankCalculator(product:Product){return product==='deposit'?'deposit':product==='savings_account'?'savings_account_contract':'loan';}
 export function publicBankScenarioSelection(subject:PublicBankScenarioSubject,question:string):PublicBankScenario{
  const identity=publicBankIdentity(question);
  if(!identity||identity.bank!==subject.bank||identity.product!==subject.product)throw new TypeError('TASK_EVIDENCE_MISSING');
@@ -70,7 +70,7 @@ function bankScenarioInputs(amountQuote:string|null,termQuote:string|null,questi
   months=number?Number(number[1])*(number[2]!.startsWith('месяц')?1:12):spokenDurationMonths(text);
   if(!months||months>600)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
  }
- const conditions=bankConstraints(question);
+ const conditions=bankConstraints(question,prior.request.product);
  if(pinConstraints&&Object.entries(conditions).some(([field,value])=>prior.constraints?.[field as keyof BankConstraints]!==value))throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
  return {...prior,amountMinor,months,...(!pinConstraints&&Object.keys(conditions).length?{constraints:conditions}:{})};
 }
@@ -81,10 +81,16 @@ function exactScenarioQuote(quote:string,question:string){
     !/^\s*(?:[–—-]\s*\d|или\s+\d)/u.test(source.slice(span.end))))throw new TypeError('TASK_EVIDENCE_MISSING');
  return literal;
 }
-function bankConstraints(question:string):BankConstraints{
+function bankConstraints(question:string,product:Product):BankConstraints{
  const text=foldSource(question),constraints:BankConstraints={};
  const noCapitalization=/без (?:(?:еже)?месячн\p{L}* )?капитализац|не капитализир/u.test(text);
  const monthly=/месячн\p{L}* капитализац|капитализац\p{L}* раз в месяц|с капитализаци/u.test(text.replace(/без (?:еже)?месячн\p{L}* капитализац\p{L}*/gu,''));
+ if(product==='savings_account'){
+  if(/без пополнени\p{L}* и (?:частичн\p{L}* )?сняти\p{L}*/u.test(text))constraints.savingsNoMovements=true;
+  const daily=/на ежедневн\p{L}* остат/u.test(text),min=/на минимальн\p{L}* остат/u.test(text);
+  if(daily||min)constraints.savingsBalanceBasis=daily?'daily':'monthly_minimum';
+  if(daily&&min||/снят\p{L}*.{0,15}\d|пополн\p{L}*.{0,15}\d|(?:снимать|сниму|пополню|пополнять)(?!\p{L})/u.test(text))constraints.restrictedTerms=true;
+ }
  const annuity=/аннуитет/u.test(text),differentiated=/дифференцир/u.test(text);
  if(noCapitalization||monthly)constraints.capitalization=monthly?'monthly':'none';
  if(annuity||differentiated)constraints.payment=annuity?'annuity':'differentiated';
@@ -118,27 +124,49 @@ export function applyPublicBankScenario(selection:PublicBankScenario,result:Fina
   throw new TypeError('TASK_RESULT_KIND_MISMATCH');
  const source=result.sources[0]!;
  const confirm='Для расчёта подтвердите точную годовую ставку для вашей суммы и срока';
- const extras=request.product==='deposit'?', периодичность начисления, капитализацию и ограничения по вкладу.':', график, комиссии, страхование и условия доступа.';
+ const extras=request.product==='deposit'?', периодичность начисления, капитализацию и ограничения по вкладу.':request.product==='savings_account'?', базовую и повышенную ставки, даты надбавки, лимит, метод остатка, календарь и порядок выплаты.':', график, комиссии, страхование и условия доступа.';
  const page=bankOfferPage(bank,request.product);
  if(page?.kind!=='product'||source.url!==page.url||!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||
     Date.parse(date)-Date.parse(source.retrievedAt.slice(0,10))>86400000)
   return missing('Актуальные условия выбранного продукта не подтверждены. '+confirm+extras);
  const constraints=selection.constraints;
+ if(request.product==='savings_account'&&!constraints?.savingsNoMovements)
+  return missing('Уточните, будет ли сумма без пополнений и снятий на весь срок. Для расчёта с движениями необходим датированный график.');
  const matched=(source.publishedBankTerms??[]).filter(terms=>terms.product===request.product&&applicable(terms,amount,months,date)&&!constraints?.restrictedTerms&&
-  (!constraints?.capitalization||terms.product==='deposit'&&terms.capitalization===constraints.capitalization)&&
-  (!constraints?.payment||terms.product==='cash_credit'&&terms.payment===constraints.payment));
+  (!constraints?.capitalization||(terms.product==='deposit'||terms.product==='savings_account')&&terms.capitalization===constraints.capitalization)&&
+  (!constraints?.payment||terms.product==='cash_credit'&&terms.payment===constraints.payment)&&
+  (!constraints?.savingsBalanceBasis||terms.product==='savings_account'&&terms.balanceBasis===constraints.savingsBalanceBasis));
  if(matched.length!==1)return missing('В первичном источнике не подтверждён единственный применимый тариф для указанной суммы и срока. '+confirm+extras);
  const terms=matched[0]!;
  const base={principalRubles:rubles(amount),months,annualRatePercent:terms.annualRatePercent};
  let input:CalculatorInput;
  if(terms.product==='deposit')input={kind:'deposit',...base,capitalization:terms.capitalization==='monthly'};
- else input={kind:'loan',...base,payment:terms.payment};
- return {kind:'calculation',result:calculateFinancial(parseCalculatorInput(input)),terms};
+ else if(terms.product==='savings_account'){
+  if(months>120)return missing('Сценарий накопительного счёта ограничен десятью годами.');
+  const opening=new Date(date+'T00:00:00Z'),closing=new Date(opening);
+  closing.setUTCDate(1);closing.setUTCMonth(closing.getUTCMonth()+months);
+  const last=new Date(closing);last.setUTCMonth(last.getUTCMonth()+1);last.setUTCDate(0);
+  closing.setUTCDate(Math.min(opening.getUTCDate(),last.getUTCDate()));
+  const end=closing.toISOString().slice(0,10),lastDay=new Date(closing.getTime()-86400000).toISOString().slice(0,10);
+  if(lastDay>terms.validThrough)return missing('Опубликованный тариф не охватывает весь срок сценария. Уточните ставки после окончания его действия.');
+  if(!Number.isSafeInteger(terms.introductoryDays)||terms.introductoryDays<0||terms.introductoryDays>3660||
+     (terms.introductoryDays===0)!==(terms.introductoryRatePercent===null)||
+     terms.limitMinor!==null&&!/^\d{1,16}$/u.test(terms.limitMinor))return missing('Не подтверждён полный график ставок и лимитов.');
+  const limitRubles=terms.limitMinor===null?null:rubles(BigInt(terms.limitMinor)),extra={limitRubles,excessRatePercent:terms.excessRatePercent};
+  const introEnd=new Date(opening.getTime()+terms.introductoryDays*86400000).toISOString().slice(0,10);
+  const rateSchedule=[{date,annualRatePercent:terms.introductoryRatePercent??terms.annualRatePercent,...extra}];
+  if(terms.introductoryDays>0&&introEnd<end)rateSchedule.push({date:introEnd,annualRatePercent:terms.annualRatePercent,...extra});
+  input={kind:'savings_account_contract',principalRubles:base.principalRubles,openingDate:date,closingDate:end,
+   balanceBasis:terms.balanceBasis,dayBasis:terms.dayBasis,rounding:terms.rounding,creditPeriod:terms.creditPeriod,
+   capitalization:terms.capitalization==='monthly',rateSchedule,contributions:[],withdrawals:[]};
+ }else input={kind:'loan',...base,payment:terms.payment};
+ try{return {kind:'calculation',result:calculateFinancial(parseCalculatorInput(input)),terms};}
+ catch(error){if(terms.product==='savings_account'&&error instanceof TypeError)return missing('Не подтверждена совместимость опубликованного тарифа и календарного расчёта.');throw error;}
 }
 export function publicBankApplicationText(application:PublicBankApplication){
  if(application.kind==='missing')return application.message;
  const {terms}=application;
  return 'Условный расчёт по опубликованному тарифу, действующему с '+terms.validFrom+' по '+terms.validThrough+'. Использована номинальная ставка '+terms.annualRatePercent+'% годовых. '+
-  (terms.product==='deposit'?'Проценты рассчитаны до налога по месячной модели.':'Фактическая выдача и индивидуальный договор зависят от решения банка.')+
+  (terms.product==='deposit'?'Проценты рассчитаны до налога по месячной модели.':terms.product==='savings_account'?'Базовая ставка и график повышенной ставки применены по календарным дням при явно указанном отсутствии движений. Будущая ставка не гарантирована.':'Фактическая выдача и индивидуальный договор зависят от решения банка.')+
   ' Источник и дата проверки указаны ниже.';
 }
