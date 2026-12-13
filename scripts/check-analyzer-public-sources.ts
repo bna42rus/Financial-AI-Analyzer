@@ -14,8 +14,13 @@ const requests: FinancialSourceRequest[] = [
   ...(selected?[selected]:bankOfferProducts).map(product => ({kind:'bank_offers' as const, product, banks:[...bankOfferBanks]})),
   ...(selected?[]:[{kind:'key_rate' as const}, {kind:'currency' as const, currency:'USD'}]),
 ];
-type TransportObservation = {response:number|'NO_RESPONSE'; transport:string};
-const observations = [];
+type TransportObservation = {response:number|'NO_RESPONSE'; transport:string; networkCode?:string};
+type Observation = TransportObservation & {
+ source:FinancialSourceRequest['kind']; host:string; status:string;
+ product?:typeof bankOfferProducts[number]; exactTariffs?:number;
+ publicFactVerified?:boolean; resultStage:string; code?:string;
+};
+const observations:Observation[] = [];
 const probeFetch=createPublicFinancialFetch((input,init)=>fetch(input,init));
 function causeCodes(error:unknown, depth=0):string[]{
  if(depth>4||!error||typeof error!=='object')return [];
@@ -26,14 +31,23 @@ function causeCodes(error:unknown, depth=0):string[]{
 }
 function failure(error:unknown):TransportObservation{
  const codes=causeCodes(error);
- const transport=codes.includes('FINANCIAL_SOURCE_BANK_CA_UNAVAILABLE')?'LOCAL_BANK_CA_UNAVAILABLE':
-  codes.includes('FINANCIAL_SOURCE_BANK_CA_UNTRUSTED')?'LOCAL_BANK_CA_UNTRUSTED':
-  error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'TIMEOUT':
-  codes.some(code=>['ENOTFOUND','EAI_AGAIN'].includes(code))?'DNS_FAILURE':
-  codes.some(code=>['ECONNREFUSED','ENETUNREACH','EHOSTUNREACH','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(code))?'CONNECT_FAILURE':
-  codes.some(code=>/^(?:ERR_(?:TLS|SSL)_[A-Z_]+|CERT_[A-Z_]+|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)$/u.test(code))?'TLS_FAILURE':
-  codes.some(code=>['ECONNRESET','EPIPE','UND_ERR_SOCKET'].includes(code))?'CONNECTION_CLOSED':'FETCH_FAILURE';
- return {response:'NO_RESPONSE',transport};
+ if(error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)){
+  return {response:'NO_RESPONSE',transport:'TIMEOUT'};
+ }
+ const classes=[
+  ['LOCAL_BANK_CA_UNAVAILABLE',/^FINANCIAL_SOURCE_BANK_CA_UNAVAILABLE$/u],
+  ['LOCAL_BANK_CA_UNTRUSTED',/^FINANCIAL_SOURCE_BANK_CA_UNTRUSTED$/u],
+  ['DNS_FAILURE',/^(?:ENOTFOUND|EAI_AGAIN|EAI_FAIL|ESERVFAIL)$/u],
+  ['CONNECT_FAILURE',/^(?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|ERR_SOCKET_CONNECTION_TIMEOUT)$/u],
+  ['TLS_FAILURE',/^(?:ERR_(?:TLS|SSL)_[A-Z0-9_]{1,48}|CERT_[A-Z_]{1,36}|UNABLE_TO_(?:GET_ISSUER_CERT_LOCALLY|VERIFY_LEAF_SIGNATURE)|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)$/u],
+  ['CONNECTION_CLOSED',/^(?:ECONNRESET|ECONNABORTED|EPIPE|UND_ERR_SOCKET)$/u],
+  ['HTTP_PROTOCOL_FAILURE',/^(?:HPE_[A-Z_]{1,40}|UND_ERR_HEADERS_OVERFLOW|UND_ERR_RES_CONTENT_LENGTH_MISMATCH)$/u],
+ ] as const;
+ for(const [transport,pattern] of classes){
+  const networkCode=codes.find(code=>pattern.test(code));
+  if(networkCode)return {response:'NO_RESPONSE',transport,networkCode};
+ }
+ return {response:'NO_RESPONSE',transport:'FETCH_FAILURE'};
 }
 async function observe(response:Response):Promise<TransportObservation>{
  if(response.ok)return {response:response.status,transport:'HTTP_OK'};
@@ -55,15 +69,16 @@ async function observe(response:Response):Promise<TransportObservation>{
 }
 for (const request of requests) {
   const responses = new Map<string,TransportObservation>();
+  const observationKey=(url:string)=>request.kind==='bank_offers'?url:new URL(url).origin;
   const fetcher: typeof fetch = async (url,input) => {
-    const host = new URL(url.toString()).hostname;
+    const key=observationKey(url.toString());
     try{
       // Observe a redirect as a response. The production extractor still
       // rejects it and the probe never follows Location.
       const response = await probeFetch(url,{...input,redirect:'manual'});
-      responses.set(host,await observe(response));
+      responses.set(key,await observe(response));
       return response;
-    }catch(error){responses.set(host,failure(error));throw error;}
+    }catch(error){responses.set(key,failure(error));throw error;}
   };
   try {
     const result = await readFinancialSources(request,date,fetcher,() => now,true);
@@ -71,23 +86,27 @@ for (const request of requests) {
       const host = new URL(source.url).hostname;
       const bank = request.kind === 'bank_offers';
       const unlisted=bank&&!bankOfferPage([...request.banks].sort()[index]!,request.product);
-      const exactTariffs = source.publishedBankTerms?.length ?? 0;
+      const exactTariffs = bank
+        ? source.publishedBankTerms?.filter(terms=>terms.product===request.product&&terms.validFrom<=date&&date<=terms.validThrough).length??0
+        : 0;
       // The CBR extractors return only after validating their respective date and numeric values.
       const catalog = source.facts.some(fact=>fact.label==='Проверенный заголовок каталога');
       const publicFactVerified = bank ? catalog||source.facts.some(fact => fact.label === 'Проверенный заголовок продукта') : Boolean(source.publishedDate);
-      const needsExactTariffs = bank && request.product !== 'secondary_mortgage';
-      const observation = responses.get(host) ?? {response:'NO_RESPONSE',transport:unlisted?'NOT_LISTED':'NOT_OBSERVED'};
+      // Mortgage product identity can be verified without a tariff: no
+      // mortgage tariff parser exists in the current read/execution contract.
+      const needsExactTariffs = bank && exactTariffs===0;
+      const observation = responses.get(observationKey(source.url)) ?? {response:'NO_RESPONSE',transport:unlisted?'NOT_LISTED':'NOT_OBSERVED'};
       observations.push({
         source:request.kind, host, ...(bank ? {product:request.product, exactTariffs} : {}),
         ...observation, publicFactVerified,
-        resultStage: unlisted?'directory':observation.transport!=='HTTP_OK'?'transport':!publicFactVerified?'extraction':catalog?'catalog':needsExactTariffs&&!exactTariffs?'exact_terms':'verified',
-        status:unlisted?'NOT_LISTED':!publicFactVerified?'UNVERIFIED':catalog?'CATALOG_ONLY':needsExactTariffs&&!exactTariffs?'EXACT_TERMS_UNVERIFIED':'VERIFIED',
+        resultStage: unlisted?'directory':observation.transport!=='HTTP_OK'?'transport':!publicFactVerified?'extraction':catalog?'catalog':needsExactTariffs?'exact_terms':'verified',
+        status:unlisted?'NOT_LISTED':observation.transport!=='HTTP_OK'||!publicFactVerified?'UNVERIFIED':catalog?'CATALOG_ONLY':needsExactTariffs?'EXACT_TERMS_UNVERIFIED':'VERIFIED',
       });
     }
   } catch (error) {
     const code = error instanceof Error && /^FINANCIAL_SOURCE_[A-Z_]+$/u.test(error.message) ? error.message : 'PUBLIC_SOURCE_CHECK_FAILED';
-    for(const [host,response] of responses.size?responses:new Map([['www.cbr.ru',{response:'NO_RESPONSE',transport:'NOT_OBSERVED'}]]))
-      observations.push({source:request.kind, host, ...response, status:'UNVERIFIED', code,
+    for(const [url,response] of responses.size?responses:new Map([['https://www.cbr.ru/',{response:'NO_RESPONSE',transport:'NOT_OBSERVED'} as TransportObservation]]))
+      observations.push({source:request.kind, host:new URL(url).hostname, ...response, status:'UNVERIFIED', code,
         resultStage:response.transport==='HTTP_OK'?'extraction':'transport'});
   }
 }

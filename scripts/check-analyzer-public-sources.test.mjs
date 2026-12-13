@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {test} from 'node:test';
+const root=new URL('../',import.meta.url);
+const setup=String.raw`
+const option=process.env.TEST_PROBE_OPTION;
+process.argv.splice(1,Infinity,'probe',...(option?[option]:[]));
+globalThis.fetch=async (input,init)=>{
+ if(init.redirect!=='manual')throw Error('UNSAFE_REDIRECT');
+ const url=new URL(input), day=new Date().toISOString().slice(0,10);
+ if(url.pathname.includes('DailyInfo'))return new Response('<KeyRateXMLResult><KeyRate><KR><DT>'+day+'T00:00:00</DT><Rate>14</Rate></KR></KeyRate></KeyRateXMLResult>');
+ if(url.hostname==='www.cbr.ru')return new Response('<ValCurs Date="'+day.split('-').reverse().join('.')+'"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>89,24</Value></Valute></ValCurs>');
+ if(url.hostname==='domrfbank.ru'&&url.pathname.includes('mortgage'))return new Response('<h1>Ипотека на готовое жильё</h1>');
+ if(url.hostname==='www.tbank.ru'&&url.pathname.includes('deposit')){
+  const cells=(tag,values)=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+  return new Response('<h1>Т-Вклад</h1><table><caption>Действующие тарифы</caption>'+
+   cells('th',['Сумма, ₽','Срок, мес.','Ставка, % годовых','Капитализация','Условия','Действует с','Действует по'])+
+   cells('td',['От 100000 до 200000','3','12','Нет','Для всех клиентов; без комиссий, пополнения и частичного снятия','2000-01-01','2000-12-31'])+'</table>');
+ }
+ if(url.hostname==='www.sberbank.ru')return new Response('<h1>Недоступно</h1>');
+ if(url.hostname==='alfabank.ru')throw new Error('test',{cause:new AggregateError([Object.assign(new Error(),{code:'UNABLE_TO_GET_ISSUER_CERT_LOCALLY'})])});
+ if(url.hostname==='www.vtb.ru')throw new Error('test',{cause:Object.assign(new Error(),{code:'ENOTFOUND'})});
+ if(url.hostname==='www.rshb.ru')throw Object.assign(new Error('test'),{code:'HPE_INVALID_HEADER_TOKEN'});
+ return new Response('upstream connect error',{status:503,headers:{server:'envoy'}});
+};
+await import('./scripts/check-analyzer-public-sources.ts');
+`;
+function run(option=''){
+ const r=spawnSync(process.execPath,['--no-warnings','--experimental-transform-types','--input-type=module','--eval',setup],{cwd:root,encoding:'utf8',env:{...process.env,TEST_PROBE_OPTION:option}});
+ assert.equal(r.status,2,r.stderr);
+ return [JSON.parse(r.stdout),Buffer.byteLength(r.stdout)];
+}
+test('full source matrix fits SSH response and preserves verified CBR evidence',()=>{
+ const [full,size]=run();
+ assert.equal(full.paidCalls,0);
+ assert.equal(full.status,'BLOCKED');
+ assert.equal(full.observations.length,44);
+ assert.ok(size<8192,size);
+ for(const source of ['currency','key_rate']){
+  const row=full.observations.find(row=>row.source===source);
+  assert.deepEqual([row.status,row.response,row.transport],['VERIFIED',200,'HTTP_OK']);
+ }
+ const expired=full.observations.find(row=>row.host==='www.tbank.ru'&&row.product==='deposit');
+ assert.deepEqual([expired.status,expired.response,expired.exactTariffs],['EXACT_TERMS_UNVERIFIED',200,0]);
+});
+test('mortgage heading is not a tariff and network evidence is distinct from extraction',()=>{
+ const [mortgage]=run('--product=secondary_mortgage');
+ assert.equal(mortgage.observations.length,14);
+ const bank=(host)=>mortgage.observations.find(row=>row.host===host);
+ assert.deepEqual([bank('domrfbank.ru').status,bank('domrfbank.ru').response,bank('domrfbank.ru').resultStage,bank('domrfbank.ru').exactTariffs],['EXACT_TERMS_UNVERIFIED',200,'exact_terms',0]);
+ assert.deepEqual([bank('www.sberbank.ru').status,bank('www.sberbank.ru').transport,bank('www.sberbank.ru').resultStage],['UNVERIFIED','HTTP_OK','extraction']);
+ assert.deepEqual([bank('alfabank.ru').transport,bank('alfabank.ru').networkCode],['TLS_FAILURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY']);
+ assert.deepEqual([bank('www.vtb.ru').transport,bank('www.vtb.ru').networkCode],['DNS_FAILURE','ENOTFOUND']);
+ assert.deepEqual([bank('www.rshb.ru').transport,bank('www.rshb.ru').networkCode],['HTTP_PROTOCOL_FAILURE','HPE_INVALID_HEADER_TOKEN']);
+ assert.equal(bank('www.raiffeisen.ru').status,'NOT_LISTED');
+});
