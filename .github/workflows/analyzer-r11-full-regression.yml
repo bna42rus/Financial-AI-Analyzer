@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/analyzer-r11-full-regression.yml'
       - '.github/scripts/start-isolated-postgres.sh'
+      - '.github/scripts/install-playwright-chromium.sh'
       - 'apps/api/**'
       - 'apps/admin/**'
       - 'apps/web/**'
@@ -27,6 +28,7 @@ on:
       - 'pnpm-lock.yaml'
       - '.github/workflows/analyzer-r11-full-regression.yml'
       - '.github/scripts/start-isolated-postgres.sh'
+      - '.github/scripts/install-playwright-chromium.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -156,7 +158,7 @@ jobs:
           pnpm run build:admin
       - name: Install matching Chromium
         if: ${{ !cancelled() }}
-        run: pnpm --filter @finance/admin exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-playwright-chromium.sh @finance/admin
       - name: Run admin desktop and mobile browser suite
         run: pnpm --filter @finance/admin run test:e2e
   obligations-browser:
@@ -175,7 +177,7 @@ jobs:
           npm install --global pnpm@11.25.0 --ignore-scripts
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
-        run: pnpm --filter @finance/api exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-playwright-chromium.sh @finance/api
       - name: Start isolated PostgreSQL 18
         run: bash .github/scripts/start-isolated-postgres.sh
       - name: Verify user-confirmed obligations in desktop and mobile
@@ -199,7 +201,7 @@ jobs:
           npm install --global pnpm@11.25.0 --ignore-scripts
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
-        run: pnpm --filter @finance/web exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-playwright-chromium.sh @finance/web
       - name: Analyzer browser regressions (desktop and mobile)
         env:
           VITE_API_ORIGIN: http://127.0.0.1:3000
