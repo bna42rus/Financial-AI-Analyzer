@@ -44,9 +44,12 @@ export function marketReferenceQuestion(question:string):Extract<FinancialSource
  * user's term, amount, eligibility condition, historical date or extra action. */
 export function bankOfferQuestion(question:string):BankOfferRequest|null{
  const q=foldSource(question).replace(/[.?!]+$/u,'').replace(/ (?:сейчас|на сегодня)$/u,'');
- const m=/^(?:(?:покажи(?:те)?|найди(?:те)?|сравни(?:те)?|проверь(?:те)?|посмотри(?:те)?|какие)(?: сейчас)? )?(?:актуальные |текущие )?(?:предложения|ставки|условия)(?: банков)? (?:по|на) (вкладам|депозитам|вклад|кредитам наличными|кредиту наличными|кредит наличными|ипотеке на вторичное жилье|ипотеку на вторичное жилье|ипотеке на вторичку)(?: (?:в|у|банков) (.+))?$/u.exec(q);
+ const m=/^(?:(?:покажи(?:те)?|найди(?:те)?|сравни(?:те)?|проверь(?:те)?|посмотри(?:те)?|какие)(?: сейчас)? )?(?:актуальные |текущие )?(?:предложения|ставки|условия)(?: банков)? (?:по|на) (вкладам|депозитам|вклад|кредитам наличными|кредиту наличными|кредит наличными|ипотеке на вторичное жилье|ипотеку на вторичное жилье|ипотеке на вторичку|накопительным счетам|накопительному счету|накопительные счета|рефинансированию кредитов|рефинансированию кредита|рефинансированию ипотеки|семейной ипотеке|ит-ипотеке|it-ипотеке)(?: (?:в|у|банков) (.+))?$/u.exec(q);
  if(!m)return null;
- const product:BankOfferRequest['product']=m[1]!.startsWith('кредит')?'cash_credit':m[1]!.startsWith('ипотек')?'secondary_mortgage':'deposit';
+ const subject=m[1]!;
+ // Keep generic program-rate requests on the existing official-rule route.
+ if(!m[2]&&/^(?:семейной|ит-|it-)/u.test(subject)&&!/предложения(?: банков)? по/u.test(q))return null;
+ const product:BankOfferRequest['product']=subject.startsWith('накопительн')?'savings_account':subject.startsWith('рефинансированию ипотек')?'mortgage_refinance':subject.startsWith('рефинансированию')?'credit_refinance':subject.startsWith('семейной')?'family_mortgage':/^(?:ит|it)-/u.test(subject)?'it_mortgage':subject.startsWith('кредит')?'cash_credit':subject.startsWith('ипотек')?'secondary_mortgage':'deposit';
  if(!m[2]||m[2]==='банках')return {kind:'bank_offers',product,banks:[...bankOfferBanks]};
  const names=m[2].split(/\s*(?:,\s*|\s+и\s+)\s*/u);
  const ids=names.map(name=>bankOfferAlias.get(name.replace(/[‐‑–—]/gu,'-')));if(!ids.length||ids.some(id=>!id)||new Set(ids).size!==ids.length)return null;

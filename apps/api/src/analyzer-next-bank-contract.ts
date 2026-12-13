@@ -13,5 +13,5 @@ export function bankOfferContract(call:CompletionInput,input:ProviderInput):Comp
  financial.anyOf.push(structuredClone(scenario?publicBankScenarioIntentSchema:bankOfferIntentSchema));
  return {...call,schema,prompt:call.prompt+(scenario?
   '\nbank_offer_scenario: source/new для явно запрошенного расчёта по официальному тарифу определённого банка. Передай bank, product и точные amountQuote (с единицей суммы) и termQuote с единицей срока либо null для неизвестных. Не выбирай ставку, URL, льготу, страховку или комиссию.':
-  '\nbank_offers: source/new, product=deposit/cash_credit/secondary_mortgage, выбери banks из перечисления схемы по явно названным банкам или по всему подключённому реестру при общем запросе. Не добавляй URL, сумму, личные данные и не угадывай индивидуальные условия. Сервер подтвердит источник и отдельно обозначит недоступность.')};
+  '\nbank_offers: source/new, product из схемы (вклады, кредиты, ипотека, накопительные счета, рефинансирование и льготные программы), выбери banks из перечисления схемы по явно названным банкам или по всему подключённому реестру при общем запросе. Не добавляй URL, сумму, личные данные и не угадывай индивидуальные условия. Сервер подтвердит источник и отдельно обозначит недоступность.')};
 }

@@ -435,3 +435,30 @@ test('the 14-bank directory drives selection, bounded fetches and conservative c
  assert.deepEqual(second,result);
  assert.equal(calls,17,'catalogs cache, mismatching product pages do not');
 });
+
+test('new banking product routes use only official registered URLs and never imply exact fixed terms',async()=>{
+ const cases=[
+  ['Покажи предложения по накопительным счетам в Альфа-Банке','savings_account','alfa','Накопительный Альфа-Счёт до 15% годовых'],
+  ['Покажи предложения по накопительным счетам в Т-Банке','savings_account','tbank','Накопительный счет'],
+  ['Покажи предложения по рефинансированию кредитов в Банке ДОМ.РФ','credit_refinance','domrf','Рефинансирование кредитов'],
+  ['Покажи предложения по рефинансированию ипотеки в ВТБ','mortgage_refinance','vtb','Рефинансирование ипотеки'],
+  ['Покажи предложения по семейной ипотеке в Альфа-Банке','family_mortgage','alfa','Семейная ипотека'],
+  ['Покажи предложения по ИТ-ипотеке в Банке ДОМ.РФ','it_mortgage','domrf','Ипотека для ИТ-специалистов'],
+ ] as const;
+ for(const [question,product,bank,heading] of cases){
+  const request=bankOfferQuestion(question);
+  assert.deepEqual(request,{kind:'bank_offers',product,banks:[bank]},question);
+  const result=await readFinancialSources(request,'2026-11-17',async(url,init)=>{
+   assert.equal(String(url),bankOfferPage(bank,product)!.url);
+   assert.equal(init?.redirect,'error');
+   assert.equal(init?.body,undefined);
+   return new Response('<h1>'+heading+'</h1>');
+  },now,true);
+  const source=result.sources[0]!;
+  assert.equal(source.facts[0]!.label,'Проверенный заголовок продукта');
+  assert.equal(source.publishedBankTerms,undefined);
+ }
+ assert.equal(bankOfferQuestion('Какая ставка по семейной ипотеке'),null);
+ const missing=await readFinancialSources({kind:'bank_offers',product:'it_mortgage',banks:['raiff']},'2026-11-17',async()=>{assert.fail('unregistered URL');},now);
+ assert.equal(missing.sources[0]!.publishedBankTerms,undefined);
+});

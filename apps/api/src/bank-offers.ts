@@ -4,7 +4,7 @@ import type {BankOfferRequest,PublishedBankTerms,VerifiedSource} from '../../../
 import {parseMoneyRange} from '../../../packages/analyzer/src/money-literals.ts';
 type Product=BankOfferRequest['product'];
 type Bank=BankOfferRequest['banks'][number];
-const titles:Record<Product,string>={deposit:'вклады',cash_credit:'кредиты наличными',secondary_mortgage:'ипотека на вторичное жильё'};
+const titles:Record<Product,string>={deposit:'вклады',cash_credit:'кредиты наличными',secondary_mortgage:'ипотека на вторичное жильё',savings_account:'накопительные счета',credit_refinance:'рефинансирование кредитов',mortgage_refinance:'рефинансирование ипотеки',family_mortgage:'семейная ипотека',it_mortgage:'ИТ-ипотека'};
 function bankTitle(bank:Bank,product:Product){return bankOfferDirectory[bank].name+' — '+titles[product];}
 const clean=(s:string)=>s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[^]*?-->/giu,' ').replace(/<[^>]*>/gu,' ').replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/&laquo;/giu,'«').replace(/&raquo;/giu,'»').replace(/&ndash;/giu,'–').replace(/&mdash;/giu,'—').replace(/\s+/gu,' ').trim();
 const p='(\\d{1,3}(?:[.,]\\d{1,3})?)';
@@ -19,7 +19,7 @@ function oneRange(matches:RegExpMatchArray[],max=1000){
  * joins amount, whole term, exact nominal rate, schedule and applicability
  * in the same tariff row. Unknown columns or restrictions fail closed. */
 function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
- if(product==='secondary_mortgage')return [];
+ if(product!=='deposit'&&product!=='cash_credit')return [];
  const tables=[...opening.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)];
  const matches=tables.filter(table=>/^действующие тарифы$|^тарифы по продукту$/iu.test(clean(/<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(table[1]!)?.[1]??'')));
  if(matches.length!==1)return [];
@@ -75,7 +75,13 @@ export function parseBankOfferPage(bank:Bank,product:Product,html:string,retriev
   facts:[{label:'Проверенный заголовок каталога',value:names[0]!.slice(0,180),unit:'text'}],
   notice:'Подтверждена страница каталога. Наличие конкретного продукта, применимая ставка и условия не подтверждены.'};
  const facts:VerifiedSource['facts']=[{label:'Проверенный заголовок продукта',value:names[0]!.slice(0,180),unit:'text'}];
- if(product==='deposit'){
+ if(product==='savings_account'){
+  // Do not turn a variable/promotional rate into a fixed deposit yield.
+  // Only an explicitly qualified advertised maximum in the heading is evidence.
+  const rate=/(?<!\p{L})до\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*%\s*годовых/iu.exec(names[0]!);
+  if(rate&&valid(rate[1]!,100)&&Number(normalize(rate[1]!))>0)
+   facts.push({label:'Рекламный верхний предел переменной ставки',value:'до '+normalize(rate[1]!)+'% годовых',unit:'percent'});
+ }else if(product==='deposit'){
   const rate=page.depositHeading?.exec(hero);
   if(rate&&valid(rate[1]!,100)&&Number(normalize(rate[1]!))>0)facts.push({label:'Рекламный верхний предел на странице',value:'до '+normalize(rate[1]!)+'% годовых',unit:'percent'});
  }else{
@@ -88,9 +94,10 @@ export function parseBankOfferPage(bank:Bank,product:Product,html:string,retriev
   const qualifiers=[...new Set(nominalMatches.map(m=>m[3]))];
   if(nominal&&qualifiers.length===1)facts.push({label:'Опубликованный диапазон ставки ('+qualifiers[0]+')',value:nominal,unit:'percent'});
  }
- const notice='Получена текущая версия публичной страницы, дата обновления условий не подтверждена. '+(facts.length===1?'Числовые условия не удалось однозначно извлечь из заголовка/начального блока. Ставка не подставлена. ':'Показаны только однозначно обозначенные рекламные числа, без гарантии доступности. ')+(product==='deposit'?'Верхний предел не является минимальной гарантированной ставкой, индивидуальной ставкой или сопоставимой доходностью. Проверьте сумму, срок, пополнение, снятие, капитализацию, «новые деньги» и статус клиента.':'ПСК и номинальная ставка не взаимозаменяемы. Проверьте полные условия, комиссии, страхование, обязательные услуги, сумму и срок; индивидуальное решение банка не подтверждено.')+' Это не полный обзор рынка и не рейтинг банков.';
+ const notice='Получена текущая версия публичной страницы, дата обновления условий не подтверждена. '+(facts.length===1?'Числовые условия не удалось однозначно извлечь из заголовка/начального блока. Ставка не подставлена. ':'Показаны только однозначно обозначенные рекламные числа, без гарантии доступности. ')+(product==='deposit'||product==='savings_account'?'Верхний предел не является минимальной гарантированной ставкой, индивидуальной ставкой или сопоставимой доходностью. Проверьте сумму, срок, пополнение, снятие, капитализацию, «новые деньги» и статус клиента.':'ПСК и номинальная ставка не взаимозаменяемы. Проверьте полные условия, комиссии, страхование, обязательные услуги, сумму и срок; индивидуальное решение банка не подтверждено.')+' Это не полный обзор рынка и не рейтинг банков.';
  const terms=publishedTerms(product,firstSection);
- return {id:'s'+(index+1),title:bankTitle(bank,product),url:page.url,retrievedAt,facts,notice,...(terms.length?{publishedBankTerms:terms}:{})};
+ const productNotice=product==='savings_account'?' Накопительный счёт: ставка может изменяться, минимальный и ежедневный остаток различаются. Уточните период надбавки, лимит суммы, базовую ставку и порядок выплаты. Автоматический расчёт по банковскому тарифу не подтверждён.':product==='family_mortgage'||product==='it_mortgage'?' Право на льготную программу, регион, объект, первоначальный взнос и все ограничения проверяются отдельно.':product==='credit_refinance'||product==='mortgage_refinance'?' Сравнение рефинансирования требует остатка старого долга, нового срока, всех расходов и условий погашения.':'';
+ return {id:'s'+(index+1),title:bankTitle(bank,product),url:page.url,retrievedAt,facts,notice:notice+productNotice,...(terms.length?{publishedBankTerms:terms}:{})};
 }
 /** An unavailable or unlisted product never carries rate evidence. */
 export function unavailableBankOffer(bank:Bank,product:Product,retrievedAt:string,index:number):VerifiedSource{

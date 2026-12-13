@@ -2,7 +2,7 @@
  * on public data. It never authenticates, sends user data or calls a model. */
 import { createPublicFinancialFetch, readFinancialSources } from '../apps/api/src/financial-sources.ts';
 import { bankOfferBanks, bankOfferProducts } from '../packages/analyzer/src/financial-sources.ts';
-import { bankOfferPage } from '../packages/analyzer/src/bank-offer-directory.ts';
+import { bankOfferPage, bankOfferCoreProducts } from '../packages/analyzer/src/bank-offer-directory.ts';
 import type { FinancialSourceRequest } from '../packages/analyzer/src/financial-sources.ts';
 
 const args=process.argv.slice(2);
@@ -14,7 +14,7 @@ if (extra.length||option&&!selected||details&&!selected||args.length!==options.l
 const now = new Date();
 const date = now.toISOString().slice(0,10);
 const requests: FinancialSourceRequest[] = [
-  ...(selected?[selected]:bankOfferProducts).map(product => ({kind:'bank_offers' as const, product, banks:[...bankOfferBanks]})),
+  ...(selected?[selected]:bankOfferCoreProducts).map(product => ({kind:'bank_offers' as const, product, banks:[...bankOfferBanks]})),
   ...(selected?[]:[{kind:'key_rate' as const}, {kind:'currency' as const, currency:'USD'}]),
 ];
 type TransportObservation = {response:number|'NO_RESPONSE'; transport:string; networkCode?:string};
@@ -153,7 +153,7 @@ for (const request of requests) {
         resultStage:response.transport==='HTTP_OK'?'extraction':'transport'});
   }
 }
-const ready = observations.length === bankOfferBanks.length * (selected?1:bankOfferProducts.length) + (selected?0:2) && observations.every(source => source.status === 'VERIFIED');
+const ready = observations.length === bankOfferBanks.length * (selected?1:bankOfferCoreProducts.length) + (selected?0:2) && observations.every(source => source.status === 'VERIFIED');
 const report={version:'cashneuro-public-source-preflight/2', checkedAt:now.toISOString(), paidCalls:0, status:ready ? 'VERIFIED' : 'BLOCKED', observations};
 const full=JSON.stringify(report);
 // The installed SSH protocol caps responses at 8192 bytes. Preserve all

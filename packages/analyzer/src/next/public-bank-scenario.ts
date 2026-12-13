@@ -11,10 +11,12 @@ import {spokenDurationMonths,spokenMoneyLiteral} from './spoken-numbers.ts';
 import type {SpecializedEditSubject} from './specialized-edit-schema.ts';
 
 type Bank=BankOfferRequest['banks'][number];
-type Product=BankOfferRequest['product'];
+// New product types are information-only until their calculation contract
+// includes variable balances, eligibility, LTV and refinancing costs.
+type Product='deposit'|'cash_credit'|'secondary_mortgage';
 export type PublicBankScenarioSubject={kind:'bank_offer_scenario';bank:Bank;product:Product;amountQuote:string|null;termQuote:string|null};
 type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true};
-export type PublicBankScenario={request:BankOfferRequest;amountMinor:string|null;months:number|null;constraints?:BankConstraints};
+export type PublicBankScenario={request:BankOfferRequest & {product:Product};amountMinor:string|null;months:number|null;constraints?:BankConstraints};
 export type PublicBankApplication={kind:'missing';message:string}|{kind:'calculation';result:CalculatorResult;terms:PublishedBankTerms};
 const productPatterns:Record<Product,RegExp>={
  deposit:/(?<!\p{L})(?:вклад|депозит)\p{L}*/u,

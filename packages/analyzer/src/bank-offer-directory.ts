@@ -1,4 +1,5 @@
-export const bankOfferProducts = ['deposit', 'cash_credit', 'secondary_mortgage'] as const;
+export const bankOfferCoreProducts = ['deposit', 'cash_credit', 'secondary_mortgage'] as const;
+export const bankOfferProducts = [...bankOfferCoreProducts, 'savings_account', 'credit_refinance', 'mortgage_refinance', 'family_mortgage', 'it_mortgage'] as const;
 type Product = typeof bankOfferProducts[number];
 type Page = {url: string; heading: RegExp; kind: 'product' | 'catalog'; depositHeading?: RegExp};
 type Bank = {name: string; aliases: readonly string[]; site: string; pages: Partial<Record<Product, Page>>};
@@ -8,6 +9,11 @@ const credits = /^(?:Потребительские кредиты|Кредит�
 const mortgages = /^(?:Ипотека|Ипотечные программы)(?:\s|$)/iu;
 const cash = /^(?:Кредит наличными|Потребительский кредит)(?:\s|$)/iu;
 const secondary = /^Ипотека на (?:вторич(?:ное жиль[её]|ку)|готовое жиль[её])(?:\s|$)/iu;
+const savings = /^(?:Накопительный (?:сч[её]т|Альфа[-–—]Сч[её]т|ВТБ\s*[-–—]?\s*Сч[её]т)|Альфа[-–—]Сч[её]т|ВТБ[-–—]Сч[её]т)(?:\s|$)/iu;
+const creditRefinance = /^Рефинансирование (?:потребительских )?кредит(?:а|ов)(?:\s|$)/iu;
+const mortgageRefinance = /^Рефинансирование ипотек[иу](?:\s|$)/iu;
+const familyMortgage = /^Семейная ипотека(?:\s|$)/iu;
+const itMortgage = /^(?:ИТ[-–— ]ипотека|IT[-–— ]ипотека|Ипотека для (?:ИТ|IT)[-–— ]специалистов)(?:\s|$)/iu;
 const catalog = (url: string, heading: RegExp): Page => ({ url, heading, kind: 'catalog' });
 const product = (url: string, heading: RegExp, depositHeading?: RegExp): Page =>
   ({ url, heading, kind: 'product', ...(depositHeading ? {depositHeading} : {}) });
@@ -22,21 +28,30 @@ export const bankOfferDirectory = {
     deposit:product('https://www.vtb.ru/personal/vklady-i-scheta/vtb-vklad-r/',/^ВТБ[-–—]Вклад в рублях(?:\s|$)/iu,/^ВТБ[-–—]Вклад в рублях\s+до\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*%\s+годовых(?=\s|$)/iu),
     cash_credit:product('https://www.vtb.ru/personal/kredit/nalichnymi/',cash),
     secondary_mortgage:product('https://www.vtb.ru/personal/ipoteka/vtorichnoe-zhile/',secondary),
+    savings_account:product('https://www.vtb.ru/personal/vklady-i-scheta/vtb-schet/',savings),
+    mortgage_refinance:product('https://www.vtb.ru/personal/ipoteka/refinansirovanie/',mortgageRefinance),
   }},
   domrf: {name:'Банк ДОМ.РФ', aliases:['дом.рф','дом рф','банк дом.рф','банке дом.рф','банка дом.рф'], site:'https://domrfbank.ru/', pages:{
     deposit:catalog('https://domrfbank.ru/deposits/',deposits),
     cash_credit:product('https://domrfbank.ru/loans/credit/',cash),
     secondary_mortgage:product('https://domrfbank.ru/mortgage/programs/gotovoe-zhile/',secondary),
+    savings_account:product('https://domrfbank.ru/deposits/savings-account/',savings),
+    credit_refinance:product('https://domrfbank.ru/loans/refin/',creditRefinance),
+    family_mortgage:product('https://domrfbank.ru/mortgage/programs/family-mortgage/',familyMortgage),
+    it_mortgage:product('https://domrfbank.ru/mortgage/programs/mortgage-it/',itMortgage),
   }},
   tbank: {name:'Т-Банк', aliases:['т-банк','т-банке','т-банка','т-банку','т банк','т банке','тбанк','тбанке','тинькофф'], site:'https://www.tbank.ru/', pages:{
     deposit:product('https://www.tbank.ru/savings/deposit/',/^Т[-–—]Вклад(?:\s|$)|^Вклад(?:\s|$)/iu),
     cash_credit:product('https://www.tbank.ru/loans/cash-loan/',cash),
     secondary_mortgage:catalog('https://www.tbank.ru/loans/mortgage/',mortgages),
+    savings_account:product('https://www.tbank.ru/savings/saving-account/',savings),
   }},
   alfa: {name:'Альфа-Банк', aliases:['альфа-банк','альфа-банке','альфа-банка','альфа-банку','альфа банк','альфа банке','альфа банка'], site:'https://alfabank.ru/', pages:{
     deposit:product('https://alfabank.ru/make-money/deposits/alfa-vklad/',/^Альфа[-–—]Вклад(?:\s|$)/iu),
     cash_credit:product('https://alfabank.ru/get-money/credit/credit-cash/',cash),
     secondary_mortgage:product('https://alfabank.ru/get-money/mortgage/vtorichnoe-jilyo/',secondary),
+    savings_account:product('https://alfabank.ru/make-money/savings-account/alfa/',savings),
+    family_mortgage:product('https://alfabank.ru/get-money/mortgage/family/',familyMortgage),
   }},
   gpb: {name:'Газпромбанк', aliases:['газпромбанк','газпромбанке','газпромбанка','газпромбанку','гпб'], site:'https://www.gazprombank.ru/', pages:{
     deposit:catalog('https://www.gazprombank.ru/personal/increase/deposits/',deposits),
