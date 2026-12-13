@@ -3,7 +3,9 @@
 import {bankOfferBanks,bankOfferProducts,bankOfferPage,bankTariffReference} from '../packages/analyzer/src/bank-offer-directory.ts';
 import {validSourceDay} from '../packages/analyzer/src/financial-sources.ts';
 import type {BankOfferRequest,PublishedBankTerms} from '../packages/analyzer/src/financial-sources.ts';
-import {parsePublishedBankRows} from '../apps/api/src/bank-offers.ts';
+import {parsePublishedBankRows} from '../packages/analyzer/src/bank-tariff-contract.ts';
+import {approvedPdfTerms} from '../packages/analyzer/src/bank-pdf-approval.ts';
+import type {ApprovedBankPdf} from '../packages/analyzer/src/bank-pdf-approval.ts';
 type Bank=BankOfferRequest['banks'][number];
 type Product=BankOfferRequest['product'];
 type Entry={bank:Bank;product:Product;bodySha256:string;reviewSha256:string;documentUrl:string;terms:PublishedBankTerms[]};
@@ -88,4 +90,24 @@ export function reconcileReviewedBankTerms(raw:unknown,date:string){
    currentRows:e.terms.filter(t=>t.validFrom<=date&&date<=t.validThrough).length})),
   disposition:conflictCount?'CONFLICT':ambiguousOverlapCount?'AMBIGUOUS_OVERLAP':entries.some(e=>!e.terms.length)?'UNSUPPORTED_CONTRACT':
     entries.every(e=>e.terms.some(t=>t.validFrom<=date&&date<=t.validThrough))?'STRUCTURALLY_COMPATIBLE':'NO_CURRENT_TERMS'};
+}
+
+
+/** Prepare an inert candidate for release review. A user-provided JSON
+ * report cannot itself establish authenticity or authorize deployment. */
+export function prepareReviewedBankPdfDraft(raw:unknown,approvedFrom:string,approvedThrough:string){
+ if(!validSourceDay(approvedFrom)||!validSourceDay(approvedThrough))invalid();
+ const e=entry(raw,approvedFrom);
+ if(!record(raw)||raw.provenance!=='live_public_http'||typeof raw.capturedAt!=='string'||
+    Date.parse(approvedFrom)-Date.parse(raw.capturedAt.slice(0,10))>86400000||
+    !hex(raw.captureManifestSha256,64)||!hex(raw.evidenceManifestSha256,64)||typeof raw.sourceUrl!=='string')invalid();
+ const t=raw.candidateTable;
+ if(!record(t)||!stringArray(t.headings)||!Array.isArray(t.rows)||!t.rows.every(stringArray))invalid();
+ const candidate:ApprovedBankPdf={bank:e.bank,product:e.product,sourceUrl:raw.sourceUrl,documentUrl:e.documentUrl,
+  documentSha256:e.bodySha256,captureManifestSha256:raw.captureManifestSha256,
+  evidenceManifestSha256:raw.evidenceManifestSha256,reviewSha256:e.reviewSha256,
+  approvedFrom,approvedThrough,headings:t.headings.map(normalize),rows:(t.rows as string[][]).map(row=>row.map(normalize))};
+ if(!approvedPdfTerms(candidate,approvedFrom).length)invalid();
+ return {version:'cashneuro-bank-pdf-approval-draft/1',status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',
+  sourceOriginVerified:false,semanticCorrectness:'NOT_VERIFIED',ownerApproved:false,paidCalls:0,candidate};
 }
