@@ -28,10 +28,13 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
  const rows=[...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)];
  if(rows.length<2||rows.length>30)return [];
  const baseHeadings=['сумма, ₽','срок, мес.','ставка, % годовых',product==='deposit'||product==='savings_account'?'капитализация':'тип платежа','условия','действует с','действует по'];
- const savingsHeadings=['остаток','база дней','округление','выплата','лимит начисления, ₽','ставка сверх лимита, % годовых','повышенная ставка, % годовых','повышенный период, дней'];
- const headings=product==='savings_account'?[...baseHeadings,...savingsHeadings]:mortgage?[...baseHeadings,'максимальная доля кредита в стоимости залога, %']:baseHeadings;
  const cells=(row:string,tag:'th'|'td')=>[...row.matchAll(new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)<\\/'+tag+'>','giu'))].map(cell=>clean(cell[1]!).toLocaleLowerCase('ru-RU').replaceAll('ё','е'));
  const header=cells(rows[0]![1]!,'th');
+ const promotionHeadings=['повышенный период, дней','повышенный период, календарных месяцев','повышенный период, месяцев от открытия'] as const;
+ const promotion=promotionHeadings.filter(h=>header.includes(h));
+ if(product==='savings_account'&&promotion.length!==1)return [];
+ const savingsHeadings=['остаток','база дней','округление','выплата','лимит начисления, ₽','ставка сверх лимита, % годовых','повышенная ставка, % годовых',promotion[0]!];
+ const headings=product==='savings_account'?[...baseHeadings,...savingsHeadings]:mortgage?[...baseHeadings,'максимальная доля кредита в стоимости залога, %']:baseHeadings;
  const order=headings.map(heading=>header.indexOf(heading));
  if(header.length!==headings.length||order.some(index=>index<0))return [];
  const result:PublishedBankTerms[]=[];
@@ -54,7 +57,8 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
    // partial months, limit and excess rate. Do not infer introductory
    // eligibility from an advertisement or a general account description.
    const [, , , , , , ,balance,basis,rounding,credit,limit,excess,intro,introDays]=order.map(i=>entries[i]!);
-   if(conditions!=='для всех клиентов; без комиссий и иных ограничений; пополнение и снятие разрешены; день открытия включен, день закрытия исключен; движения до начисления; неполный месяц пропорционально дням'||
+   const convention=/^для всех клиентов; без комиссий и иных ограничений; пополнение и снятие разрешены; день открытия (включен|исключен), день закрытия (включен|исключен); движения до начисления; неполный месяц пропорционально дням$/u.exec(conditions!);
+   if(!convention||
       !['нет','ежемесячная'].includes(schedule!)||!['ежедневный','минимальный за календарный месяц'].includes(balance!)||
       !['act/365','act/act'].includes(basis!)||!['ежедневно','при выплате'].includes(rounding!)||!['ежемесячно','в конце периода'].includes(credit!)||
       (schedule==='ежемесячная'&&credit!=='ежемесячно'))return [];
@@ -67,12 +71,14 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
     if(BigInt(limitMinor)<=0n)return [];
     excessRatePercent=normalize(excess!);
    }
-   if(!/^\d{1,4}$/u.test(introDays!)||Number(introDays)>3660)return [];
+   const introductoryUnit=promotion[0]===promotionHeadings[0]?'days':promotion[0]===promotionHeadings[1]?'calendar_months':'months_from_opening';
+   if(!/^\d{1,4}$/u.test(introDays!)||Number(introDays)>(introductoryUnit==='days'?3660:120))return [];
    if(Number(introDays)===0?intro!=='нет':!exactRate(intro!)||Number(normalize(intro!))<=Number(normalize(rate!)))return [];
    result.push({...common,product,capitalization:schedule==='нет'?'none':'monthly',
     balanceBasis:balance==='ежедневный'?'daily':'monthly_minimum',dayBasis:basis==='act/365'?'act365':'actact',
+    accrualStart:convention[1]==='включен'?'opening':'following_day',accrualEnd:convention[2]==='включен'?'closing':'before_closing',
     rounding:rounding==='ежедневно'?'daily':'at_credit',creditPeriod:credit==='ежемесячно'?'monthly':'end',
-    limitMinor,excessRatePercent,introductoryDays:Number(introDays),introductoryRatePercent:Number(introDays)?normalize(intro!):null});
+    limitMinor,excessRatePercent,introductoryLength:Number(introDays),introductoryUnit,introductoryRatePercent:Number(introDays)?normalize(intro!):null});
   }else{
    if(!['аннуитетный','дифференцированный'].includes(schedule!))return [];
    const payment=schedule==='аннуитетный'?'annuity':'differentiated';

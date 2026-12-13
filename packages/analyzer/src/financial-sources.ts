@@ -20,9 +20,9 @@ export type PublishedBankTerms={
 }&({product:'deposit';capitalization:'none'|'monthly'}|{product:'cash_credit'|'credit_refinance';payment:'annuity'|'differentiated'}
  |{product:'secondary_mortgage'|'mortgage_refinance'|'family_mortgage'|'it_mortgage';payment:'annuity'|'differentiated';maxLtvPercent:string}
  |{product:'savings_account';
- balanceBasis:'daily'|'monthly_minimum';dayBasis:'act365'|'actact';rounding:'daily'|'at_credit';
+ balanceBasis:'daily'|'monthly_minimum';dayBasis:'act365'|'actact';accrualStart:'opening'|'following_day';accrualEnd:'before_closing'|'closing';rounding:'daily'|'at_credit';
  creditPeriod:'monthly'|'end';capitalization:'none'|'monthly';
- limitMinor:string|null;excessRatePercent:string|null;introductoryDays:number;introductoryRatePercent:string|null});
+ limitMinor:string|null;excessRatePercent:string|null;introductoryLength:number;introductoryUnit:'days'|'calendar_months'|'months_from_opening';introductoryRatePercent:string|null});
 export type FinancialSourceRequest=BankOfferRequest|MarketReferenceRequest|{kind:'key_rate';date?:string}|{kind:'currency';currency:string;date?:string;amount?:string}|{kind:'official_guidance';topic:'tax_deposits'|'tax_deductions'|'deposit_insurance'|'credit_insurance'|'investment_risks'};
 export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string;publishedBankTerms?:PublishedBankTerms[]};
 export type FinancialSourcesResult={version:'cashneuro-financial-sources/1';request:FinancialSourceRequest;sources:VerifiedSource[]};

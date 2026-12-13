@@ -13,14 +13,14 @@ const movement=closed({date,amountRubles:decimal});
 const phase=closed({date,annualRatePercent:decimal,limitRubles:nullable(decimal),excessRatePercent:nullable(decimal)});
 export const savingsAccountContractSchema=closed({
  kind:en('savings_account_contract'),principalRubles:decimal,openingDate:date,closingDate:date,
- balanceBasis:en('daily','monthly_minimum'),dayBasis:en('act365','actact'),
+ balanceBasis:en('daily','monthly_minimum'),dayBasis:en('act365','actact'),accrualStart:en('opening','following_day'),accrualEnd:en('before_closing','closing'),
  rounding:en('daily','at_credit'),creditPeriod:en('monthly','end'),capitalization:{type:'boolean'},
  rateSchedule:list(phase,1,120),contributions:list(movement,0,600),withdrawals:list(movement,0,600),
 });
 export type SavingsAccountPhase={date:string;annualRatePercent:string;limitRubles:string|null;excessRatePercent:string|null};
 export type SavingsAccountInput={
  kind:'savings_account_contract';principalRubles:string;openingDate:string;closingDate:string;
- balanceBasis:'daily'|'monthly_minimum';dayBasis:'act365'|'actact';rounding:'daily'|'at_credit';
+ balanceBasis:'daily'|'monthly_minimum';dayBasis:'act365'|'actact';accrualStart:'opening'|'following_day';accrualEnd:'before_closing'|'closing';rounding:'daily'|'at_credit';
  creditPeriod:'monthly'|'end';capitalization:boolean;
  rateSchedule:SavingsAccountPhase[];contributions:{date:string;amountRubles:string}[];withdrawals:{date:string;amountRubles:string}[];
 };
@@ -40,8 +40,9 @@ const minimum=(a:bigint,b:bigint)=>a<b?a:b;
 function prepare(raw:unknown){
  assertClosedSchema(raw,savingsAccountContractSchema);
  const input=structuredClone(raw) as SavingsAccountInput;
- const start=day(input.openingDate),end=day(input.closingDate);
- if(end<=start||end-start>3660)fail();
+ const start=day(input.openingDate),closing=day(input.closingDate),end=closing+(input.accrualEnd==='closing'?1:0);
+ if(closing<=start||end-start>3660)fail();
+ const accrualStart=start+(input.accrualStart==='following_day'?1:0);
  const principal=decimalMinor(input.principalRubles);
  const schedule=input.rateSchedule.map(p=>{
   const from=day(p.date),bps=rate(p.annualRatePercent),limit=p.limitRubles===null?null:decimalMinor(p.limitRubles);
@@ -58,10 +59,10 @@ function prepare(raw:unknown){
   }
   return map;
  };
- return {input,start,end,principal,schedule,add:movements(input.contributions),take:movements(input.withdrawals)};
+ return {input,start,end,accrualStart,principal,schedule,add:movements(input.contributions),take:movements(input.withdrawals)};
 }
 function evaluate(raw:unknown):ScenarioResult{
- const {input,start,end,principal,schedule,add,take}=prepare(raw);
+ const {input,start,end,accrualStart,principal,schedule,add,take}=prepare(raw);
  let balance=principal,contributed=principal,withdrawn=0n,earned=0n,paid=0n,pending=0n;
  let phaseIndex=0,observedMin:bigint|null=null,observedMax:bigint|null=null;
  const rows:ScenarioResult['rows']=[];
@@ -76,11 +77,13 @@ function evaluate(raw:unknown):ScenarioResult{
    const addition=add.get(cursor)??0n,withdrawal=take.get(cursor)??0n;
    contributed=checked(contributed+addition);withdrawn=checked(withdrawn+withdrawal);
    balance=checked(balance+addition-withdrawal);
-   minBalance=minBalance===null?balance:minimum(minBalance,balance);
    observedMin=observedMin===null?balance:minimum(observedMin,balance);
    observedMax=observedMax===null||balance>observedMax?balance:observedMax;
    if(schedule[phaseIndex+1]?.from===cursor)phaseIndex++;
-   observed.push({when:cursor,balance,phase:schedule[phaseIndex]!});
+   if(cursor>=accrualStart){
+    minBalance=minBalance===null?balance:minimum(minBalance,balance);
+    observed.push({when:cursor,balance,phase:schedule[phaseIndex]!});
+   }
    cursor++;
   }
   let monthInterest=0n;
@@ -107,7 +110,7 @@ function evaluate(raw:unknown):ScenarioResult{
   metric('paid_interest','Проценты выплачены отдельно',paid),metric('ending','Остаток на счёте',balance),
   metric('total_received','Остаток и ранее выплаченные проценты и снятия',checked(balance+paid+withdrawn)),
  ],rows,assumptions:[
-  'День открытия включён, день окончания исключён. Пополнения и снятия учитываются до начисления за день.',
+  'Начисление '+(input.accrualStart==='opening'?'со дня открытия/первого внесения':'со следующего дня после открытия/первого внесения')+'; день окончания '+(input.accrualEnd==='closing'?'включён':'исключён')+'. Пополнения и снятия учитываются до начисления за день.',
   input.balanceBasis==='daily'?'Проценты на фактический остаток каждого дня.':'Проценты на минимальный остаток наблюдаемых дней каждого календарного месяца; последующее пополнение не повышает минимум задним числом.',
   'Ставка и лимит каждой ступени действуют с указанной даты. Сумма сверх лимита получает отдельно указанную ставку. База '+(input.dayBasis==='act365'?'ACT/365 Fixed':'ACT/ACT')+'.',
   'Округление '+(input.rounding==='daily'?'каждый день':'при выплате')+'; выплата '+(input.creditPeriod==='monthly'?'в конце календарного месяца и при окончании сценария':'в конце сценария')+(input.capitalization?', с зачислением процентов на счёт.':', отдельно от остатка.'),

@@ -466,7 +466,7 @@ test('new banking product routes use only official registered URLs and never imp
 test('savings account separates daily and monthly-minimum balances, bonus periods and cap',async()=>{
  const {calculateFinancial,parseCalculatorInput}=await import('../../../packages/analyzer/src/calculators.ts');
  const input={kind:'savings_account_contract',principalRubles:'100000',openingDate:'2026-01-01',closingDate:'2026-02-01',
-  balanceBasis:'daily',dayBasis:'act365',rounding:'at_credit',creditPeriod:'monthly',capitalization:false,
+  balanceBasis:'daily',dayBasis:'act365',accrualStart:'opening',accrualEnd:'before_closing',rounding:'at_credit',creditPeriod:'monthly',capitalization:false,
   rateSchedule:[{date:'2026-01-01',annualRatePercent:'36.5',limitRubles:'100000',excessRatePercent:'0'},
    {date:'2026-01-11',annualRatePercent:'18.25',limitRubles:'100000',excessRatePercent:'0'}],
   contributions:[{date:'2026-01-16',amountRubles:'20000'}],withdrawals:[{date:'2026-01-06',amountRubles:'50000'}]};
@@ -493,7 +493,7 @@ test('savings account separates daily and monthly-minimum balances, bonus period
 test('savings account respects the calendar leap basis, payout and monthly capitalization',async()=>{
  const {calculateFinancial}=await import('../../../packages/analyzer/src/calculators.ts');
  const input={kind:'savings_account_contract',principalRubles:'10000',openingDate:'2024-02-28',closingDate:'2024-03-02',
-  balanceBasis:'daily',dayBasis:'actact',rounding:'at_credit',creditPeriod:'monthly',capitalization:true,
+  balanceBasis:'daily',dayBasis:'actact',accrualStart:'opening',accrualEnd:'before_closing',rounding:'at_credit',creditPeriod:'monthly',capitalization:true,
   rateSchedule:[{date:'2024-02-28',annualRatePercent:'36.6',limitRubles:null,excessRatePercent:null}],contributions:[],withdrawals:[]};
  const r=calculateFinancial(input);
  assert.ok('metrics'in r);
@@ -507,7 +507,7 @@ test('savings account respects the calendar leap basis, payout and monthly capit
 });
 
 test('complete dated savings-account tariff drives a calendar calculation without leaking user amount',async()=>{
- const question='Рассчитай накопительный счёт в Альфа-Банке 100000 рублей на 1 месяц по официальному тарифу без пополнений и снятий';
+ const question='Рассчитай новый накопительный счёт в Альфа-Банке 100000 рублей на 1 месяц по официальному тарифу без пополнений и снятий';
  const subject={kind:'bank_offer_scenario',bank:'alfa',product:'savings_account',amountQuote:'100000 рублей',termQuote:'на 1 месяц'} as const;
  const selection=publicBankScenarioSelection(subject,question);
  const heading='<h1>Накопительный Альфа-Счёт до 99% годовых</h1>';
@@ -530,6 +530,8 @@ test('complete dated savings-account tariff drives a calendar calculation withou
   assert.ok('metrics'in application.result);
   if('metrics'in application.result)assert.equal(application.result.metrics.find(m=>m.metricId==='interest')?.value,'102500');
  }
+ const oldAccount=publicBankScenarioSelection(subject,question.replace('новый накопительный','накопительный'));
+ assert.equal(applyPublicBankScenario(oldAccount,result,date).kind,'missing');
  const noMovements=publicBankScenarioSelection(subject,question.replace(' без пополнений и снятий',''));
  assert.equal(applyPublicBankScenario(noMovements,result,date).kind,'missing');
  const wrongBasis=publicBankScenarioSelection(subject,question+' на ежедневный остаток');
@@ -581,7 +583,7 @@ test('refinancing uses old debt and remaining term separately from new bank term
 });
 
 test('savings account source calculation preserves dated movements and refuses unverified balance bands',async()=>{
- const question='Рассчитай накопительный счёт в Альфа-Банке по официальному тарифу; начальная сумма 100000 рублей; на 1 месяц; пополнения: 2026-01-16: 20000 рублей; снятия: 2026-01-06: 50000 рублей';
+ const question='Рассчитай новый накопительный счёт в Альфа-Банке по официальному тарифу; начальная сумма 100000 рублей; на 1 месяц; пополнения: 2026-01-16: 20000 рублей; снятия: 2026-01-06: 50000 рублей';
  const subject={kind:'bank_offer_scenario',bank:'alfa',product:'savings_account',amountQuote:'100000 рублей',termQuote:'на 1 месяц'} as const;
  const selection=publicBankScenarioSelection(subject,question);
  const heading='<h1>Накопительный Альфа-Счёт</h1>',row=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
@@ -623,4 +625,33 @@ test('refinancing contract compares differentiated and annuity payments with all
  }
  assert.throws(()=>calculateFinancial({...input,currentMonthlyCostsRubles:undefined}));
  assert.throws(()=>calculateFinancial({...input,newPayment:'unknown'}));
+});
+
+test('savings account can start accrual on the following day and include closing day',async()=>{
+ const {calculateFinancial}=await import('../../../packages/analyzer/src/calculators.ts');
+ const input={kind:'savings_account_contract',principalRubles:'10000',openingDate:'2026-01-15',closingDate:'2026-01-17',balanceBasis:'daily',
+  dayBasis:'act365',accrualStart:'following_day',accrualEnd:'before_closing',rounding:'at_credit',creditPeriod:'end',capitalization:false,
+  rateSchedule:[{date:'2026-01-15',annualRatePercent:'36.5',limitRubles:null,excessRatePercent:null}],contributions:[],withdrawals:[]};
+ const interest=(value:unknown)=>{const r=calculateFinancial(value);return 'metrics'in r?r.metrics.find(m=>m.metricId==='interest')?.value:undefined;};
+ assert.equal(interest(input),'1000');
+ assert.equal(interest({...input,accrualEnd:'closing'}),'2000');
+ assert.equal(interest({...input,accrualStart:'opening',accrualEnd:'closing'}),'3000');
+ assert.equal(interest({...input,closingDate:'2026-01-16'}),'0');
+});
+test('calendar-month promotional period ends on the first day of the next month, not after a fixed day count',async()=>{
+ const question='Рассчитай новый накопительный счёт в Альфа-Банке 100000 рублей на 1 месяц по официальному тарифу без пополнений и снятий';
+ const subject={kind:'bank_offer_scenario',bank:'alfa',product:'savings_account',amountQuote:'100000 рублей',termQuote:'на 1 месяц'} as const;
+ const selection=publicBankScenarioSelection(subject,question);
+ const heading='<h1>Накопительный Альфа-Счёт</h1>',row=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+ const columns=['Сумма, ₽','Срок, мес.','Ставка, % годовых','Капитализация','Условия','Действует с','Действует по','Остаток','База дней','Округление','Выплата','Лимит начисления, ₽','Ставка сверх лимита, % годовых','Повышенная ставка, % годовых','Повышенный период, календарных месяцев'];
+ const conditions='Для всех клиентов; без комиссий и иных ограничений; пополнение и снятие разрешены; день открытия исключён, день закрытия исключён; движения до начисления; неполный месяц пропорционально дням';
+ const values=['От 10000 до 200000','1','18.25','Нет',conditions,'2026-01-01','2026-03-01','Ежедневный','ACT/365','При выплате','Ежемесячно','Без лимита','Нет','36.5','1'];
+ const date='2026-01-15',html=heading+'<table><caption>Действующие тарифы</caption>'+row('th',columns)+row('td',values)+'</table>';
+ const result=await readFinancialSources(selection.request,date,async()=>new Response(html),()=>new Date(date+'T12:00:00Z'),true);
+ const app=applyPublicBankScenario(selection,result,date);
+ assert.equal(app.kind==='calculation'&&app.result.kind,'savings_account_contract');
+ if(app.kind==='calculation'&&'metrics'in app.result){
+  // January 16–31: 16*100; February 1–14: 14*50.
+  assert.equal(app.result.metrics.find(m=>m.metricId==='interest')?.value,'230000');
+ }
 });

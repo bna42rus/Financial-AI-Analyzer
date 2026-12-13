@@ -16,7 +16,7 @@ const mortgageProduct=(p:Product)=>p==='secondary_mortgage'||p==='mortgage_refin
 const refinanceProduct=(p:Product)=>p==='credit_refinance'||p==='mortgage_refinance';
 export type PublicBankScenarioSubject={kind:'bank_offer_scenario';bank:Bank;product:Product;amountQuote:string|null;termQuote:string|null};
 type SavingsMovements={contributions:{date:string;amountRubles:string}[];withdrawals:{date:string;amountRubles:string}[]};
-type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true;savingsMovements?:SavingsMovements;savingsBalanceBasis?:'daily'|'monthly_minimum';eligibilityAssumed?:true;
+type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true;savingsMovements?:SavingsMovements;newSavingsAccount?:true;savingsBalanceBasis?:'daily'|'monthly_minimum';eligibilityAssumed?:true;
  mortgageValueMinor?:string;rolePrincipalMinor?:string;oldRatePercent?:string;oldMonths?:number;newMonths?:number;upfrontFeesMinor?:string;oldPayment?:'annuity'|'differentiated';oldMonthlyCostsMinor?:string};
 export type PublicBankScenario={request:BankOfferRequest & {product:Product};amountMinor:string|null;months:number|null;constraints?:BankConstraints};
 export type PublicBankApplication={kind:'missing';message:string}|{kind:'calculation';result:CalculatorResult;terms:PublishedBankTerms};
@@ -167,6 +167,7 @@ function bankConstraints(question:string,product:Product):BankConstraints{
  const noCapitalization=/без (?:(?:еже)?месячн\p{L}* )?капитализац|не капитализир/u.test(text);
  const monthly=/месячн\p{L}* капитализац|капитализац\p{L}* раз в месяц|с капитализаци/u.test(text.replace(/без (?:еже)?месячн\p{L}* капитализац\p{L}*/gu,''));
  if(product==='savings_account'){
+  if(/(?:новый накопительн\p{L}* счет|нового накопительн\p{L}* счета|открываю накопительн\p{L}* счет)/u.test(text)&&!/уже открыт|ранее открыт|существующ\p{L}* счет/u.test(text))constraints.newSavingsAccount=true;
   const plan=savingsMovementPlan(question);
   if(plan.movements)constraints.savingsMovements=plan.movements;
   if(plan.conflict)constraints.restrictedTerms=true;
@@ -273,21 +274,28 @@ export function applyPublicBankScenario(selection:PublicBankScenario,result:Fina
  if(terms.product==='deposit')input={kind:'deposit',...base,capitalization:terms.capitalization==='monthly'};
  else if(terms.product==='savings_account'){
   if(months>120)return missing('Сценарий накопительного счёта ограничен десятью годами.');
-  const opening=new Date(date+'T00:00:00Z'),closing=new Date(opening);
-  closing.setUTCDate(1);closing.setUTCMonth(closing.getUTCMonth()+months);
-  const last=new Date(closing);last.setUTCMonth(last.getUTCMonth()+1);last.setUTCDate(0);
-  closing.setUTCDate(Math.min(opening.getUTCDate(),last.getUTCDate()));
-  const end=closing.toISOString().slice(0,10),lastDay=new Date(closing.getTime()-86400000).toISOString().slice(0,10);
+  const opening=new Date(date+'T00:00:00Z');
+  const advanceMonths=(count:number,calendar:boolean)=>{
+   const next=new Date(opening);next.setUTCDate(1);next.setUTCMonth(next.getUTCMonth()+count);
+   if(!calendar){const last=new Date(next);last.setUTCMonth(last.getUTCMonth()+1);last.setUTCDate(0);next.setUTCDate(Math.min(opening.getUTCDate(),last.getUTCDate()));}
+   return next;
+  };
+  const closing=advanceMonths(months,false);
+  const end=closing.toISOString().slice(0,10),lastDay=new Date(closing.getTime()-(terms.accrualEnd==='closing'?0:86400000)).toISOString().slice(0,10);
   if(lastDay>terms.validThrough)return missing('Опубликованный тариф не охватывает весь срок сценария. Уточните ставки после окончания его действия.');
-  if(!Number.isSafeInteger(terms.introductoryDays)||terms.introductoryDays<0||terms.introductoryDays>3660||
-     (terms.introductoryDays===0)!==(terms.introductoryRatePercent===null)||
+  if(!['days','calendar_months','months_from_opening'].includes(terms.introductoryUnit)||
+     !Number.isSafeInteger(terms.introductoryLength)||terms.introductoryLength<0||terms.introductoryLength>(terms.introductoryUnit==='days'?3660:120)||
+     (terms.introductoryLength===0)!==(terms.introductoryRatePercent===null)||
      terms.limitMinor!==null&&!/^\d{1,16}$/u.test(terms.limitMinor))return missing('Не подтверждён полный график ставок и лимитов.');
   const limitRubles=terms.limitMinor===null?null:rubles(BigInt(terms.limitMinor)),extra={limitRubles,excessRatePercent:terms.excessRatePercent};
-  const introEnd=new Date(opening.getTime()+terms.introductoryDays*86400000).toISOString().slice(0,10);
+  if(terms.introductoryLength>0&&!constraints?.newSavingsAccount)
+   return missing('Повышенная ставка отсчитывается от открытия. Уточните, что рассчитывается новый накопительный счёт, а не ранее открытый.');
+  const introEnd=(terms.introductoryUnit==='days'?new Date(opening.getTime()+terms.introductoryLength*86400000):
+   advanceMonths(terms.introductoryLength,terms.introductoryUnit==='calendar_months')).toISOString().slice(0,10);
   const rateSchedule=[{date,annualRatePercent:terms.introductoryRatePercent??terms.annualRatePercent,...extra}];
-  if(terms.introductoryDays>0&&introEnd<end)rateSchedule.push({date:introEnd,annualRatePercent:terms.annualRatePercent,...extra});
+  if(terms.introductoryLength>0&&introEnd<=lastDay)rateSchedule.push({date:introEnd,annualRatePercent:terms.annualRatePercent,...extra});
   input={kind:'savings_account_contract',principalRubles:base.principalRubles,openingDate:date,closingDate:end,
-   balanceBasis:terms.balanceBasis,dayBasis:terms.dayBasis,rounding:terms.rounding,creditPeriod:terms.creditPeriod,
+   balanceBasis:terms.balanceBasis,dayBasis:terms.dayBasis,accrualStart:terms.accrualStart,accrualEnd:terms.accrualEnd,rounding:terms.rounding,creditPeriod:terms.creditPeriod,
    capitalization:terms.capitalization==='monthly',rateSchedule,...constraints!.savingsMovements!};
  }else if(terms.product==='credit_refinance'||terms.product==='mortgage_refinance'){
   input={kind:'refinance_contract',principalRubles:base.principalRubles,currentRatePercent:constraints!.oldRatePercent!,currentMonths:constraints!.oldMonths!,
