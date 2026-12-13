@@ -123,6 +123,16 @@ export function bankOfferPage(bank: BankOfferBank, product: Product): Page|undef
   const descriptor: Bank = bankOfferDirectory[bank];
   return descriptor.pages[product];
 }
+/** Supplemental official tariff pages are not product pages and never
+ * implicitly establish an individual rate. Exact HTTPS addresses only. */
+export const bankTariffReferences=[
+ {bank:'tbank',product:'cash_credit',url:'https://www.tbank.ru/loans/cash-loan/nopledge/tariffs/'},
+ {bank:'tbank',product:'deposit',url:'https://www.tbank.ru/savings/deposit/tariffs/'},
+] as const satisfies readonly {bank:BankOfferBank;product:Product;url:string}[];
+export function bankTariffReference(bank:BankOfferBank,product:Product){
+ return bankTariffReferences.find(r=>r.bank===bank&&r.product===product);
+}
+export const bankTariffUrls:ReadonlySet<string>=new Set(bankTariffReferences.map(r=>r.url));
 export const bankOfferUrls: ReadonlySet<string> = new Set(
   bankOfferBanks.flatMap(bank => bankOfferProducts.flatMap(product => bankOfferPage(bank,product)?.url??[])));
 

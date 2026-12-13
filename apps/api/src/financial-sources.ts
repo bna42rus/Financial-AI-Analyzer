@@ -4,8 +4,9 @@ import {request as httpsRequest} from 'node:https';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {FinancialSourcesResult,FinancialSourceRequest,VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
-import {bankOfferPage,bankOfferUrls,bankPageByteLimit} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+import {bankOfferPage,bankOfferUrls,bankPageByteLimit,bankTariffReference,bankTariffUrls} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 import {parseBankOfferPage,unavailableBankOffer} from './bank-offers.ts';
+import {parseBankTariffReference} from './bank-tariff-documents.ts';
 import {PublicSourceCache,publicSourceLimits} from './public-source-cache.ts';
 export class FinancialSourceError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function error(code='FINANCIAL_SOURCE_UNAVAILABLE'):never{throw new FinancialSourceError(code);}
@@ -45,7 +46,7 @@ function bankCaEligible(input:Parameters<typeof fetch>[0],init?:RequestInit):URL
  if(typeof input!=='string'&&!(input instanceof URL))return null;
  let u:URL;
  try{u=new URL(input);}catch{return null;}
- if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash||!bankCaHosts.has(u.hostname)||!bankOfferUrls.has(u.href)||
+ if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash||!bankCaHosts.has(u.hostname)||!(bankOfferUrls.has(u.href)||bankTariffUrls.has(u.href))||
   (init?.method??'GET').toUpperCase()!=='GET'||init?.body!=null||
   !['error','manual'].includes(init?.redirect??'')||init?.credentials==='include')return null;
  const headers=new Headers(init?.headers);
@@ -120,7 +121,7 @@ function decodePublicDocument(bytes:Uint8Array,contentType:string|null):string{
  catch{return error('FINANCIAL_SOURCE_FORMAT_CHANGED');}
 }
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
- const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
+ const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)&&!bankTariffUrls.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(response.status!==200||response.url&&response.url!==url){void response.body?.cancel().catch(()=>{});error();}
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>maxBytes)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
@@ -294,7 +295,7 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
 }
 
 function money(n:bigint){const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
-export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=publicFinancialFetch,now=()=>new Date(),freshBankTerms=false):Promise<FinancialSourcesResult>{
+export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=publicFinancialFetch,now=()=>new Date(),freshBankTerms=false,includeTariffReferences=fetcher===publicFinancialFetch):Promise<FinancialSourcesResult>{
  const request=parseFinancialSourceRequest(raw),today=day(currentDate),date='date'in request&&request.date?request.date:today;if(date>today)error('FINANCIAL_SOURCE_FUTURE_DATE');
  const at=now().getTime();
  if(!Number.isFinite(at))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
@@ -306,11 +307,27 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
   const load=async(bank:typeof banks[number],index:number):Promise<VerifiedSource>=>{
    const page=bankOfferPage(bank,product);
    if(!page)return unavailableBankOffer(bank,product,retrievedAt,index);
-   const key=JSON.stringify({kind:'bank_offers',product,bank,date});
+   const key=JSON.stringify({kind:'bank_offers',product,bank,date,includeTariffReferences});
    try{
     const fetchOffer=async ()=>{
-     const html=await bounded(fetcher,page.url,{},'html',bankPageByteLimit(page.url));
-     return parseBankOfferPage(bank,product,html,retrievedAt,0);
+     let offer:VerifiedSource|undefined,failure:unknown;
+     try{
+      const html=await bounded(fetcher,page.url,{},'html',bankPageByteLimit(page.url));
+      offer=parseBankOfferPage(bank,product,html,retrievedAt,0);
+     }catch(e){failure=e;}
+     const reference=includeTariffReferences?bankTariffReference(bank,product):undefined;
+     // Keep the entire request within the existing per-bank cache slot.
+     // Fetch at most one exact alternate URL. Do not mix facts from two
+     // pages or mark the alternate as an executable published tariff.
+     if(reference&&!offer?.publishedBankTerms?.length){
+      try{
+       const html=await bounded(fetcher,reference.url,{},'html',bankPageByteLimit(reference.url));
+       const supplemental=parseBankTariffReference(bank,product,html,retrievedAt,0);
+       if(supplemental)return supplemental;
+      }catch{/* preserve the original source or failure */}
+     }
+     if(offer)return offer;
+     throw failure;
     };
     const result=await publicCache.get(fetcher,freshBankTerms?'fresh:'+key:key,at,freshBankTerms?0:5*60000,async onPartial=>{
      const offer=await fetchOffer();

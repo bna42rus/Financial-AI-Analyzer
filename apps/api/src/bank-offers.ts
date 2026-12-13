@@ -104,7 +104,7 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
 // into visible evidence. This does not pretend to evaluate external CSS.
 const hiddenMarker='<!--cashneuro-hidden-content-->';
 const voidTags=new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
-function suppressExplicitlyHidden(html:string){
+export function suppressExplicitlyHidden(html:string){
  const tokens=[...html.matchAll(/<\/?([A-Za-z][A-Za-z0-9:_-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gu)];
  const pieces:string[]=[];let cursor=0;
  for(let i=0;i<tokens.length;i++){

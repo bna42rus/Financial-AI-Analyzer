@@ -221,3 +221,39 @@ test('only two observed T-Bank pages receive an increased bounded byte budget',a
  assert.equal((await read(2_100_000)).facts[0]!.label,'Проверенный заголовок продукта');
  assert.equal((await read(4_000_000)).facts[0]!.label,'Статус проверки');
 });
+
+import {parseBankTariffReference,bankPdfCandidates} from '../src/bank-tariff-documents.ts';
+import {bankTariffReference} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+test('official tariff reference keeps PСК and nominal rates separate and never authorizes a calculation',async()=>{
+ const credit='<h2>Условия по кредиту без залога</h2><div>Деньги на дебетовой карте</div><div>Полная стоимость кредита</div><div>19,878% — 39,001% годовых</div><div>Процентная ставка</div><div>19,9% — 38,9% годовых</div><div>Максимальная сумма кредита</div><div>5 000 000 ₽</div><h2>Использование кредита</h2>';
+ const date='2026-12-13',clock=()=>new Date(date+'T12:00:00Z'),time=clock().toISOString();
+ const parsed=parseBankTariffReference('tbank','cash_credit',credit,time)!;
+ assert.equal(parsed.facts.find(f=>f.label==='Публичный диапазон номинальной ставки')?.value,'19.9–38.9% годовых');
+ assert.equal(parsed.facts.find(f=>f.label.includes('ПСК'))?.value,'19.878–39.001% годовых');
+ assert.equal(parsed.publishedBankTerms,undefined);
+ assert.ok(parsed.facts.every(f=>f.unit==='text'));
+ assert.equal(parseBankTariffReference('tbank','cash_credit',credit.replace('19,9% — 38,9% годовых','<span hidden>19,9% — 38,9% годовых</span>'),time),undefined);
+ assert.equal(parseBankTariffReference('sber','cash_credit',credit,time),undefined);
+ const duplicate=credit.replace('Максимальная сумма кредита','Процентная ставка 1% — 2% годовых Максимальная сумма кредита');
+ assert.equal(parseBankTariffReference('tbank','cash_credit',duplicate,time)?.facts.some(f=>f.label==='Публичный диапазон номинальной ставки'),false);
+ const deposit='<div>Тип вклада</div><div>Пополняемый вклад с ежемесячной капитализацией</div><div>Частичное изъятие вклада</div><div>Допускается не ранее чем через 60 дней после открытия вклада</div><div>Минимальная сумма вклада</div><div>50 000 ₽</div><h2>Дополнительные документы</h2>';
+ const saved=parseBankTariffReference('tbank','deposit',deposit,time)!;
+ assert.equal(saved.facts.find(f=>f.label==='Публичная минимальная сумма вклада')?.value,'50 000 ₽');
+ assert.equal(saved.publishedBankTerms,undefined);
+ const request={kind:'bank_offers',banks:['tbank'],product:'cash_credit'} as const,urls:string[]=[];
+ const result=await readFinancialSources(request,date,async(url,init)=>{
+  urls.push(String(url));assert.equal(init?.redirect,'error');assert.equal(init?.body,undefined);
+  return String(url)===bankOfferPage('tbank','cash_credit')!.url?new Response('unavailable',{status:403}):new Response(credit);
+ },clock,true,true);
+ assert.deepEqual(urls,[bankOfferPage('tbank','cash_credit')!.url,bankTariffReference('tbank','cash_credit')!.url]);
+ assert.equal(result.sources.length,1);
+ assert.equal(result.sources[0]!.url,bankTariffReference('tbank','cash_credit')!.url);
+ assert.equal(result.sources[0]!.publishedBankTerms,undefined);
+});
+test('PDF candidates are inert, same-origin, bounded and do not accept redirects or hidden links',()=>{
+ const source=bankTariffReference('tbank','cash_credit')!.url;
+ const html='<a href="/docs/tariff.pdf">Тариф по кредиту</a><a href="/docs/tariff.pdf">Тариф дубль</a>'+
+  '<a href="https://elsewhere.test/terms.pdf">Условия</a><a href="/docs/terms.pdf?redirect=1">Условия</a>'+
+  '<a href="/docs/hidden.pdf" hidden>Тариф</a><a href="/docs/other.pdf">Картинка</a><a href="http://www.tbank.ru/docs/tariff.pdf">Тариф</a>';
+ assert.deepEqual(bankPdfCandidates(html,source),[{url:'https://www.tbank.ru/docs/tariff.pdf',label:'Тариф по кредиту'}]);
+});
