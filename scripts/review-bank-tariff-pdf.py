@@ -143,7 +143,22 @@ def validate_citations(cites, pages):
         used.add((page, start, end))
 
 
-def candidate_table(raw, results, pages):
+def validate_page_coverage(coverage, pages):
+    if not isinstance(coverage, list) or len(coverage) != len(pages):
+        fail()
+    seen = set()
+    for item in coverage:
+        if not isinstance(item, dict) or set(item) != {"page", "textSha256", "visualChecked", "notes"}:
+            fail()
+        page = item["page"]
+        if (type(page) is not int or not 1 <= page <= len(pages) or page in seen
+                or item["textSha256"] != pdf.sha(pages[page-1].encode("utf-8"))
+                or item["visualChecked"] is not True or not bounded_string(item["notes"], 4000)):
+            fail()
+        seen.add(page)
+
+
+def candidate_table(raw, results, pages, coverage):
     """Human-normalized cells with exact evidence for every cell.
     Normalization is a claim, not verified meaning; this is never an API source.
     """
@@ -151,6 +166,7 @@ def candidate_table(raw, results, pages):
         fail()
     if any(r["state"] == "unresolved" for r in results) or any(not p.strip() for p in pages):
         fail()
+    validate_page_coverage(coverage, pages)
     required = {"product_identity", "effective_dates", "nominal_rate",
                 "amount_limits", "term_limits", "interest_and_payment_rules"}
     if any(r["field"] in required and r["state"] != "documented" for r in results):
@@ -199,9 +215,10 @@ def review(raw, capture_hash, evidence_hash, pages):
         seen.add(key)
         validate_citations(cites, pages)
         results.append({"field": key, "state": state, "citations": len(cites)})
-    candidate = candidate_table(raw["candidateTable"], results, pages) if "candidateTable" in raw else None
+    candidate = candidate_table(raw["candidateTable"], results, pages, raw.get("pageCoverage")) if "candidateTable" in raw else None
     return {"reviewer": raw["reviewer"], "fields": results,
-            **({"candidateTable": candidate} if candidate is not None else {}),
+            **({"candidateTable": candidate, "claimedReviewedPages": len(pages),
+                "pageCount": len(pages)} if candidate is not None else {}),
             "unresolvedFields": [r["field"] for r in results if r["state"] == "unresolved"],
             "blankPages": [i for i, page in enumerate(pages, 1) if not page.strip()],
             "authorship": "NOT_VERIFIED", "semanticCorrectness": "NOT_VERIFIED",
