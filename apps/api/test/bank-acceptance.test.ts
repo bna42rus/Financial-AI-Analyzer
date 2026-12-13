@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {reconcileReviewedBankTerms} from '../../../scripts/reviewed-bank-terms.ts';
 import {test} from 'node:test';
 import {mkdtemp,readFile,rm,writeFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -305,7 +306,6 @@ test('PDF download requires an exact candidate from unchanged source bytes, vali
  }finally{await rm(source,{recursive:true,force:true});await rm(target,{recursive:true,force:true});}
 });
 
-import {reconcileReviewedBankTerms} from '../../../scripts/reviewed-bank-terms.ts';
 
 
 // Normalized PDF candidates are diagnostic, never source facts for the API.
@@ -350,7 +350,10 @@ test('reviewed PDF conflicts use inclusive amount and date ranges, not document 
  assert.equal(reconcileReviewedBankTerms([a,b],date).disposition,'CONFLICT');
  assert.equal(reconcileReviewedBankTerms([b,a],date).conflictCount,1);
  const equivalent=pdfReviewCandidate('10.00','f');
- assert.equal(reconcileReviewedBankTerms([a,equivalent],date).conflictCount,0);
+ const overlap=reconcileReviewedBankTerms([a,equivalent],date);
+ assert.equal(overlap.conflictCount,0);
+ assert.equal(overlap.ambiguousOverlapCount,1);
+ assert.equal(overlap.disposition,'AMBIGUOUS_OVERLAP');
  b.candidateTable.rows[0]![0]='от 500000 до 600000';
  assert.equal(reconcileReviewedBankTerms([a,b],date).conflictCount,1);
  b.candidateTable.rows[0]![0]='от 500001 до 600000';
