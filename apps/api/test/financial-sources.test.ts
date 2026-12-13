@@ -462,3 +462,46 @@ test('new banking product routes use only official registered URLs and never imp
  const missing=await readFinancialSources({kind:'bank_offers',product:'it_mortgage',banks:['raiff']},'2026-11-17',async()=>{assert.fail('unregistered URL');},now);
  assert.equal(missing.sources[0]!.publishedBankTerms,undefined);
 });
+
+test('savings account separates daily and monthly-minimum balances, bonus periods and cap',async()=>{
+ const {calculateFinancial,parseCalculatorInput}=await import('../../../packages/analyzer/src/calculators.ts');
+ const input={kind:'savings_account_contract',principalRubles:'100000',openingDate:'2026-01-01',closingDate:'2026-02-01',
+  balanceBasis:'daily',dayBasis:'act365',rounding:'at_credit',creditPeriod:'monthly',capitalization:false,
+  rateSchedule:[{date:'2026-01-01',annualRatePercent:'36.5',limitRubles:'100000',excessRatePercent:'0'},
+   {date:'2026-01-11',annualRatePercent:'18.25',limitRubles:'100000',excessRatePercent:'0'}],
+  contributions:[{date:'2026-01-16',amountRubles:'20000'}],withdrawals:[{date:'2026-01-06',amountRubles:'50000'}]};
+ const metric=(r:ReturnType<typeof calculateFinancial>,id:string)=>'metrics'in r?r.metrics.find(m=>m.metricId===id)?.value:undefined;
+ const daily=calculateFinancial(input);
+ assert.equal(daily.kind,'savings_account_contract');
+ // 5*100 + 5*50 + 5*25 + 16*35 = 1435 rubles
+ assert.equal(metric(daily,'interest'),'143500');assert.equal(metric(daily,'ending'),'7000000');
+ assert.equal(metric(daily,'withdrawn'),'5000000');assert.equal(metric(daily,'paid_interest'),'143500');
+ const minimum=calculateFinancial({...input,balanceBasis:'monthly_minimum'});
+ // Lowest balance 50,000; 10*50 + 21*25 = 1025.
+ assert.equal(metric(minimum,'interest'),'102500');
+ assert.equal(metric(minimum,'ending'),'7000000');
+ assert.equal(metric(minimum,'total_received'),'12102500');
+ const capital=calculateFinancial({...input,balanceBasis:'monthly_minimum',capitalization:true});
+ assert.equal(metric(capital,'ending'),'7102500');assert.equal(metric(capital,'paid_interest'),'0');
+ for(const bad of [{...input,rateSchedule:input.rateSchedule.slice(1)},
+  {...input,rateSchedule:[{...input.rateSchedule[0],excessRatePercent:null}]},
+  {...input,withdrawals:[{date:'2026-01-06',amountRubles:'200000'}]},
+  {...input,contributions:[{date:'2026-02-01',amountRubles:'1'}]},
+  {...input,openingDate:'2026-02-30'},
+  {...input,unknownField:true}])assert.throws(()=>parseCalculatorInput(bad));
+});
+test('savings account respects the calendar leap basis, payout and monthly capitalization',async()=>{
+ const {calculateFinancial}=await import('../../../packages/analyzer/src/calculators.ts');
+ const input={kind:'savings_account_contract',principalRubles:'10000',openingDate:'2024-02-28',closingDate:'2024-03-02',
+  balanceBasis:'daily',dayBasis:'actact',rounding:'at_credit',creditPeriod:'monthly',capitalization:true,
+  rateSchedule:[{date:'2024-02-28',annualRatePercent:'36.6',limitRubles:null,excessRatePercent:null}],contributions:[],withdrawals:[]};
+ const r=calculateFinancial(input);
+ assert.ok('metrics'in r);
+ if('metrics'in r){
+  assert.equal(r.metrics.find(m=>m.metricId==='interest')?.value,'3002');
+  assert.equal(r.metrics.find(m=>m.metricId==='ending')?.value,'1003002');
+  assert.equal(r.rows.length,2);
+  assert.equal(r.rows[0]?.amountMinor,'2000');
+  assert.equal(r.rows[1]?.amountMinor,'1002');
+ }
+});
