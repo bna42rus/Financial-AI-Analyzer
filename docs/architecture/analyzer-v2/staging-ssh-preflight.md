@@ -219,10 +219,48 @@ sudo /usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/
 
 ### Три оставшихся синтетических набора
 
-Создайте три отдельные учётные записи в действующем интерфейсе Timeweb Staging через штатные приглашения с типом доступа `Test`. Подтвердите адрес каждой учётной записи в её отдельном тестовом почтовом ящике. После этого из административной сессии выполните:
+Из административной сессии Timeweb в checkout CashNeuro запустите команду ниже, подставив полный проверенный SHA пакета. Выполните bootstrap до первого нового развёртывания. Требуется активный Finance Staging `6fd082a62bfa70b32d5bafba9daee322e27fcef4`, установленный контроллер операций `eddd8411` и ранее установленный SSH status.
 
 ```bash
-sudo /usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/register-accounts.py
+(
+  set +x
+  set -euo pipefail
+  umask 077
+  read -r -p 'SHA проверенного пакета синтетических аккаунтов: ' sha
+  [[ $sha =~ ^[0-9a-f]{40}$ ]]
+  base=6fd082a62bfa70b32d5bafba9daee322e27fcef4
+  test "$(systemctl show cashneuro-staging-api@finance.service -p WorkingDirectory --value)" = "/srv/cashneuro/staging/backend-releases/$base/apps/api"
+  git fetch origin refs/heads/feature/analyzer-r11-independent-composition-20261205
+  test "$(git --no-replace-objects rev-parse "$sha^{commit}")" = "$sha"
+  git --no-replace-objects merge-base --is-ancestor "$sha" FETCH_HEAD
+  target=/usr/local/lib/cashneuro-staging-account-bootstrap-v1
+  work=$(mktemp -d)
+  incoming=
+  cleanup() {
+    rm -rf -- "$work"
+    if [[ -n $incoming ]]; then sudo rm -rf -- "$incoming"; fi
+  }
+  trap cleanup EXIT
+  source_dir=scripts/staging-account-bootstrap
+  for file in bootstrap.py prepare.sql register.cjs; do
+    git --no-replace-objects show "$sha:$source_dir/$file" > "$work/$file"
+  done
+  if ! sudo test -e "$target"; then
+    incoming=$(sudo mktemp -d /usr/local/lib/.cashneuro-staging-account-bootstrap-v1.XXXXXXXX)
+    sudo install -o root -g root -m 0644 "$work/"{bootstrap.py,prepare.sql,register.cjs} "$incoming/"
+    sudo chmod 0755 "$incoming"
+    sudo mv -T --no-clobber "$incoming" "$target"
+  fi
+  sudo test ! -L "$target"
+  for file in bootstrap.py prepare.sql register.cjs; do
+    sudo cmp -- "$work/$file" "$target/$file"
+  done
+  sudo /usr/bin/python3 -I "$target/bootstrap.py"
+)
 ```
 
-Ввод паролей скрыт. Механизм сверяет, что учётные записи различаются, создаёт `goal_history` и `credit_ledger` штатным провижинингом, затем проверяет seal и конфигурацию SSH каждого набора. Для `empty_workspace` проверяется пустая синтетическая книга. Выполните bootstrap **до первого нового развёртывания**. Он привязан к действующему доверенному исходному релизу `6fd082a62bfa70b32d5bafba9daee322e27fcef4`. При совместимом переключении опубликованные seal сохраняют состав, отпечаток данных и срок действия. Контроллер привязывает их к новому runtime, а API заново проверяет исходный снимок. Исходные seal восстанавливаются при откате. Истечение срока или смена месяца для `goal_history` по-прежнему требуют обновления набора через доверенную процедуру. Повторная регистрация сохраняет проверенное состояние.
+Команда выпускает отдельные staging-учётные данные для `goal_history`, `credit_ledger` и `empty_workspace`. Штатная серверная регистрация хеширует пароли, активирует доступ `Test` на 30 дней и выделяет по 100 ₽ внутреннего клиентского лимита. Адреса находятся в зарезервированном домене `.invalid`. Административные одноразовые доказательства используются только для этих адресов. Защита очереди в БД staging отбрасывает уведомления только при точном совпадении получателя и идентификатора с синтетическим аккаунтом, выданным bootstrap. Это охватывает проверки readiness, которые входят с паролем. Настройки обычной регистрации, production, глобальные лимиты проекта и `standard_ledger` сохраняются.
+
+Команда запускает штатный провижининг заполненных книг, проверяет пустую книгу и регистрирует каждый готовый аккаунт в действующем контроллере. Для каждого набора ожидается `"state": "ready"` и `"paidCalls": 0`. Учетные данные хранятся в файлах контроллера с правами `0600`. После прерывания выполните ту же команду. Root-журнал позволяет найти уже активированную учётную запись и продолжить с сохранёнными данными. После успешной проверки журнал сохраняет только отметку о завершении.
+
+После истечения seal, смены московского месяца для `goal_history` или истечения доступа потребуется проверенная процедура обновления. При совместимом переключении релиза контроллер заново связывает действующие seal с runtime и сверяет исходные снимки. При откате контроллер восстанавливает прежние seal.
