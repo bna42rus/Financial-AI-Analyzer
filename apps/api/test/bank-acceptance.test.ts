@@ -7,7 +7,7 @@ import type {FinancialSourcesResult} from '../../../packages/analyzer/src/financ
 import {verifyApprovedBankPdf,resolvePinnedBankPdf} from '../src/approved-bank-pdf.ts';
 import {parseBankOfferPage} from '../src/bank-offers.ts';
 import assert from 'node:assert/strict';
-import {reconcileReviewedBankTerms} from '../../../scripts/reviewed-bank-terms.ts';
+import {reconcileReviewedBankTerms,prepareReviewedBankPdfDraft} from '../../../scripts/reviewed-bank-terms.ts';
 import {test} from 'node:test';
 import {mkdtemp,readFile,rm,writeFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -487,4 +487,19 @@ test('configured PDF source is fresh-only and has no HTML-rate fallback',async()
  const fresh=await resolve(true,[approval]);assert.ok(fresh?.bankPdfEvidence);assert.equal(fresh.url,approval.documentUrl);
  assert.equal(requests,1);assert.equal(extraHtml,0);
  assert.ok(product.publishedBankTerms.length); // original immutable observation
+});
+
+test('release approval draft rejects synthetic and stale inputs and never approves itself',()=>{
+ const raw=pdfReviewCandidate();
+ assert.throws(()=>prepareReviewedBankPdfDraft(raw,pdfDate,'2026-12-31'),/BANK_PDF_CANDIDATE_INVALID/);
+ // A structural test of the claimed live report shape, NOT real evidence.
+ const liveShape={...raw,provenance:'live_public_http'};
+ const draft=prepareReviewedBankPdfDraft(liveShape,pdfDate,'2026-12-31');
+ assert.equal(draft.ownerApproved,false);
+ assert.equal(draft.sourceOriginVerified,false);
+ assert.equal(draft.status,'BLOCKED_PENDING_INDEPENDENT_REVIEW');
+ assert.equal(draft.candidate.documentSha256,raw.bodySha256);
+ assert.equal(approvedPdfTerms(draft.candidate,pdfDate).length,1);
+ assert.throws(()=>prepareReviewedBankPdfDraft({...liveShape,capturedAt:'2026-12-10T00:00:00Z'},pdfDate,'2026-12-31'),/BANK_PDF_CANDIDATE_INVALID/);
+ assert.throws(()=>prepareReviewedBankPdfDraft(liveShape,pdfDate,'2027-02-01'),/BANK_PDF_CANDIDATE_INVALID/);
 });
