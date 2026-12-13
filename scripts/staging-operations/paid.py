@@ -1,6 +1,7 @@
 """Run one explicitly owner-approved synthetic batch through a closed local bridge."""
 from contextlib import closing
 import hashlib
+import grp
 import http.client
 import importlib.util
 import json
@@ -177,7 +178,8 @@ def launch(run, directory, descriptor, permit, account, checkpoint):
     if controller.hash_file(evidence) != descriptor["evidenceSha256"]:
         controller.fail("STAGING_PAID_OFFLINE_EVIDENCE_CHANGED")
     user = pwd.getpwnam("cashneuro-acceptance-runner")
-    if min(user.pw_uid, user.pw_gid) <= 0:
+    code_group = grp.getgrnam("cashneuro-staging-code").gr_gid
+    if min(user.pw_uid, user.pw_gid, code_group) <= 0:
         controller.fail("STAGING_PAID_WORKER_INVALID")
     # The worker can traverse to its own private subtree. Root's input
     # documents remain mode 0600, and the worker cannot change the job plan.
@@ -200,7 +202,7 @@ def launch(run, directory, descriptor, permit, account, checkpoint):
                    CASHNEURO_ROUTING_ACCOUNT=account["email"], CASHNEURO_ACCEPTANCE_RUNNER_SHA=sha,
                    CASHNEURO_ACCEPTANCE_ACTIVE_SHA=sha, CASHNEURO_ACCEPTANCE_SOURCE_ROOT=str(source))
         args = ["/usr/bin/unshare", "--net", "--", "/usr/bin/setpriv",
-                "--reuid=" + str(user.pw_uid), "--regid=" + str(user.pw_gid), "--clear-groups", "--no-new-privs",
+                "--reuid=" + str(user.pw_uid), "--regid=" + str(user.pw_gid), "--groups=" + str(code_group), "--no-new-privs",
                 "/usr/bin/node", "--experimental-transform-types", str(source / "scripts/check-analyzer-live.ts"),
                 "--live", "--within-approved-batch", "--routing-canary", "--credentials-stdin",
                 "--acceptance-fixture=" + str(fixture), "--acceptance-scenarios=" + ",".join(descriptor["scenarios"]),

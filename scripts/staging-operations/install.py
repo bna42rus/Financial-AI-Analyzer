@@ -1,6 +1,7 @@
 """Install the fixed staging controller alongside the existing SSH readiness."""
 import fcntl
 import getpass
+import grp
 import importlib.util
 import json
 import os
@@ -119,6 +120,8 @@ def configure(v2, promotion, sha, rollback=False, token=False):
         worker = pwd.getpwnam("cashneuro-acceptance-runner")
     if min(worker.pw_uid,worker.pw_gid) <= 0 or worker.pw_shell != "/usr/sbin/nologin":
         raise SystemExit("STAGING_OPERATIONS_ACCEPTANCE_WORKER_INVALID")
+    if grp.getgrnam("cashneuro-staging-code").gr_gid == 0:
+        raise SystemExit("STAGING_OPERATIONS_CODE_GROUP_INVALID")
     git_token(v2, promotion, token)
     for path, content in units.items():
         if not v2.exists(path):
