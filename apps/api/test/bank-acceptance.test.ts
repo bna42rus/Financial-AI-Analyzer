@@ -1,3 +1,11 @@
+import {createHash} from 'node:crypto';
+import {approvedBankPdfs,approvedPdfTerms,approvedPdfSourceMatches} from '../../../packages/analyzer/src/bank-pdf-approval.ts';
+import type {ApprovedBankPdf} from '../../../packages/analyzer/src/bank-pdf-approval.ts';
+import {applyPublicBankScenario} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
+import type {PublicBankScenario} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
+import type {FinancialSourcesResult} from '../../../packages/analyzer/src/financial-sources.ts';
+import {verifyApprovedBankPdf} from '../src/approved-bank-pdf.ts';
+import {parseBankOfferPage} from '../src/bank-offers.ts';
 import assert from 'node:assert/strict';
 import {reconcileReviewedBankTerms} from '../../../scripts/reviewed-bank-terms.ts';
 import {test} from 'node:test';
@@ -365,4 +373,102 @@ test('reviewed PDF conflicts use inclusive amount and date ranges, not document 
  const sameDocument=pdfReviewCandidate();
  sameDocument.candidateTable.rows.push(pdfReviewCandidate('11').candidateTable.rows[0]!);
  assert.equal(reconcileReviewedBankTerms([sameDocument],date).conflictCount,1);
+});
+
+const pdfDate='2026-12-13',pdfAt=pdfDate+'T12:00:00.000Z';
+// Synthetic inert bytes: this test exercises network hash verification,
+// not Poppler's PDF parsing (covered separately by the Python suite).
+const syntheticPdf=Buffer.from('%PDF-1.4\n%%EOF\n');
+function approvalFixture(product:ApprovedBankPdf['product']){
+ const bank='vtb',page=bankOfferPage(bank,product)!;
+ const documentUrl=new URL('/test-only/tariff.pdf',page.url).href;
+ const title:Record<ApprovedBankPdf['product'],string>={
+  deposit:'ВТБ-Вклад в рублях',cash_credit:'Кредит наличными',secondary_mortgage:'Ипотека на вторичное жильё',
+  savings_account:'ВТБ-Счёт',credit_refinance:'Рефинансирование кредитов',mortgage_refinance:'Рефинансирование ипотеки',
+  family_mortgage:'Семейная ипотека',it_mortgage:'ИТ-ипотека'};
+ const mortgage=['secondary_mortgage','mortgage_refinance','family_mortgage','it_mortgage'].includes(product);
+ const refinance=product==='credit_refinance'||product==='mortgage_refinance';
+ const savings=product==='savings_account',deposit=product==='deposit';
+ const headings=['сумма, ₽','срок, мес.','ставка, % годовых',deposit||savings?'капитализация':'тип платежа','условия','действует с','действует по'];
+ const conditions=deposit?'для всех клиентов; без комиссий, пополнения и частичного снятия':
+  savings?'для всех клиентов; без комиссий и иных ограничений; пополнение и снятие разрешены; день открытия включен, день закрытия исключен; движения до начисления; неполный месяц пропорционально дням':
+  'фиксированная ставка на весь срок; без комиссий, страхования и обязательных услуг'+(mortgage||refinance?'; при соответствии '+(product==='family_mortgage'||product==='it_mortgage'?'условиям программы':'требованиям банка'):'');
+ const row=['от 100000 до 500000',savings?'1':'12',deposit?'12':savings?'36.5':'0',deposit||savings?'нет':'аннуитетный',conditions,'2026-12-01','2027-02-01'];
+ if(mortgage){headings.push('максимальная доля кредита в стоимости залога, %');row.push('80');}
+ if(savings){
+  headings.push('остаток','база дней','округление','выплата','лимит начисления, ₽','ставка сверх лимита, % годовых','повышенная ставка, % годовых','повышенный период, дней');
+  row.push('ежедневный','act/365','при выплате','ежемесячно','без лимита','нет','нет','0');
+ }
+ const approval:ApprovedBankPdf={bank,product,sourceUrl:page.url,documentUrl,
+  documentSha256:createHash('sha256').update(syntheticPdf).digest('hex'),
+  captureManifestSha256:'a'.repeat(64),evidenceManifestSha256:'b'.repeat(64),reviewSha256:'c'.repeat(64),
+  approvedFrom:'2026-12-01',approvedThrough:'2026-12-31',headings,rows:[row]};
+ const html='<h1>'+title[product]+'</h1><a href="'+documentUrl+'">Тариф по продукту</a>';
+ const source=parseBankOfferPage(bank,product,html,pdfAt,0);
+ const selection:PublicBankScenario={request:{kind:'bank_offers',banks:[bank],product},amountMinor:'12000000',months:savings?1:12,
+  constraints:{...(mortgage||refinance?{eligibilityAssumed:true,rolePrincipalMinor:'12000000'}:{}),
+    ...(mortgage?{mortgageValueMinor:'20000000'}:{}),
+    ...(refinance?{oldRatePercent:'0',oldMonths:12,newMonths:12,oldPayment:'annuity',oldMonthlyCostsMinor:'0',upfrontFeesMinor:'100000'}:{}),
+    ...(savings?{savingsMovements:{contributions:[],withdrawals:[]}}:{})}};
+ return {approval,html,source,selection};
+}
+test('exact reviewed PDF adapter and calculation boundary cover all eight product types without activating real tariffs',async()=>{
+ assert.equal(approvedBankPdfs.length,0);
+ for(const product of bankOfferProducts){
+  const {approval,html,source,selection}=approvalFixture(product);let calls=0;
+  const verified=await verifyApprovedBankPdf(approval,pdfDate,pdfAt,html,source,async(url,init)=>{
+   calls++;assert.equal(String(url),approval.documentUrl);assert.equal(init?.credentials,'omit');
+   assert.equal(init?.redirect,'error');assert.equal(init?.body,undefined);
+   return new Response(new Uint8Array(syntheticPdf),{headers:{'content-type':'application/pdf'}});
+  });
+  assert.equal(calls,1,product);assert.ok(verified,product);
+  assert.equal(approvedPdfSourceMatches(verified,'vtb',product,pdfDate,[approval]),true,product);
+  const result:FinancialSourcesResult={version:'cashneuro-financial-sources/1',request:selection.request,sources:[verified]};
+  // The actual default release registry remains empty.
+  assert.equal(applyPublicBankScenario(selection,result,pdfDate).kind,'missing',product);
+  const app=applyPublicBankScenario(selection,result,pdfDate,[approval]);
+  assert.equal(app.kind,'calculation',product);
+  if(app.kind!=='calculation')throw Error(product);
+  const r=app.result;
+  if(product==='deposit'){
+   assert.equal(r.kind,'deposit');if(r.kind==='deposit')assert.equal(r.endingMinor,'13440000');
+  }else if(product==='savings_account'){
+   assert.equal(r.kind,'savings_account_contract');assert.ok('metrics'in r);
+   if('metrics'in r)assert.equal(r.metrics.find(m=>m.metricId==='interest')?.value,'372000');
+  }else if(product==='credit_refinance'||product==='mortgage_refinance'){
+   assert.equal(r.kind,'refinance_contract');assert.ok('metrics'in r);
+   if('metrics'in r)assert.equal(r.metrics.find(m=>m.metricId==='net_result')?.value,'-100000');
+  }else{
+   assert.equal(r.kind,'loan');if(r.kind==='loan')assert.equal(r.totalPaidMinor,'12000000');
+  }
+  assert.equal(applyPublicBankScenario({...selection,amountMinor:'9999999'},result,pdfDate,[approval]).kind,'missing');
+  assert.equal(applyPublicBankScenario(selection,result,pdfDate,[approval,approval]).kind,'missing');
+  assert.equal(applyPublicBankScenario(selection,{...result,sources:[{...verified,bankPdfEvidence:undefined}]},pdfDate,[approval]).kind,'missing');
+  assert.equal(applyPublicBankScenario(selection,{...result,sources:[{...verified,publishedBankTerms:[]}]},pdfDate,[approval]).kind,'missing');
+ }
+});
+test('approved PDF verifier rejects expired, changed, inaccessible, unlinked or conflicting evidence',async()=>{
+ const {approval,html,source,selection}=approvalFixture('cash_credit');let calls=0;
+ const valid:typeof fetch=async()=>{calls++;return new Response(new Uint8Array(syntheticPdf),{headers:{'content-type':'application/pdf'}});};
+ const expired={...approval,approvedThrough:'2026-12-12'};
+ const external={...approval,documentUrl:'https://example.org/tariff.pdf'};
+ const unproven={...approval,rows:[approval.rows[0]!.map((x,i)=>i===4?'без комиссий, страхования и обязательных услуг':x)]};
+ for(const a of [expired,external,unproven,{...approval,rows:[approval.rows[0]!,approval.rows[0]!]}]){
+  assert.equal(approvedPdfTerms(a,pdfDate).length,0);
+  assert.equal(await verifyApprovedBankPdf(a,pdfDate,pdfAt,html,source,valid),undefined);
+ }
+ assert.equal(await verifyApprovedBankPdf(approval,pdfDate,pdfAt,'<h1>Кредит наличными</h1>',source,valid),undefined);
+ assert.equal(await verifyApprovedBankPdf(approval,pdfDate,pdfAt,html,{...source,url:'https://example.org/'},valid),undefined);
+ const changed={...source,publishedBankTerms:approvedPdfTerms(approval,pdfDate).map(t=>({...t,annualRatePercent:'5'}))};
+ assert.equal(await verifyApprovedBankPdf(approval,pdfDate,pdfAt,html,changed,valid),undefined);
+ assert.equal(calls,0);
+ for(const response of [
+  ()=>new Response('%PDF-1.4\nchanged\n%%EOF\n',{headers:{'content-type':'application/pdf'}}),
+  ()=>new Response(new Uint8Array(syntheticPdf),{headers:{'content-type':'text/html'}}),
+  ()=>new Response(null,{status:403}),
+  ()=>new Response(new Uint8Array(syntheticPdf),{status:206,headers:{'content-type':'application/pdf'}}),
+ ])assert.equal(await verifyApprovedBankPdf(approval,pdfDate,pdfAt,html,source,async()=>response()),undefined);
+ const htmlOnly:FinancialSourcesResult={version:'cashneuro-financial-sources/1',request:selection.request,
+  sources:[{...source,publishedBankTerms:approvedPdfTerms(approval,pdfDate)}]};
+ assert.equal(applyPublicBankScenario(selection,htmlOnly,pdfDate,[approval]).kind,'missing');
 });
