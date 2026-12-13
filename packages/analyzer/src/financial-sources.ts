@@ -24,7 +24,7 @@ export type PublishedBankTerms={
  creditPeriod:'monthly'|'end';capitalization:'none'|'monthly';
  limitMinor:string|null;excessRatePercent:string|null;introductoryLength:number;introductoryUnit:'days'|'calendar_months'|'months_from_opening';introductoryRatePercent:string|null});
 export type FinancialSourceRequest=BankOfferRequest|MarketReferenceRequest|{kind:'key_rate';date?:string}|{kind:'currency';currency:string;date?:string;amount?:string}|{kind:'official_guidance';topic:'tax_deposits'|'tax_deductions'|'deposit_insurance'|'credit_insurance'|'investment_risks'};
-export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string;publishedBankTerms?:PublishedBankTerms[]};
+export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string;publishedBankTerms?:PublishedBankTerms[];bankPdfEvidence?:{documentSha256:string;reviewSha256:string;captureManifestSha256:string;evidenceManifestSha256:string;sourceUrl:string}};
 export type FinancialSourcesResult={version:'cashneuro-financial-sources/1';request:FinancialSourceRequest;sources:VerifiedSource[]};
 export function parseFinancialSourceRequest(value:unknown):FinancialSourceRequest{assertClosedSchema(value,{anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema,bankOfferSchema]});const q=structuredClone(value) as FinancialSourceRequest;if('date'in q&&q.date)dateFact({precision:'day',date:q.date});return q;}
 
