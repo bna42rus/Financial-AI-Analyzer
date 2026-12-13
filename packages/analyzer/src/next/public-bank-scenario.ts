@@ -1,6 +1,8 @@
 import {calculateFinancial} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult} from '../calculators.ts';
 import {bankOfferPage,namedOfferBanks} from '../bank-offer-directory.ts';
+import {approvedBankPdfs,approvedPdfSourceMatches} from '../bank-pdf-approval.ts';
+import type {ApprovedBankPdf} from '../bank-pdf-approval.ts';
 import {sourceEvidenceChronology,validSourceDay} from '../financial-sources.ts';
 import type {BankOfferRequest,FinancialSourcesResult,PublishedBankTerms} from '../financial-sources.ts';
 import {parseQuotedMoney} from '../money-literals.ts';
@@ -227,7 +229,7 @@ function applicable(terms:PublishedBankTerms,amount:bigint,months:number,date:st
 const rubles=(minor:bigint)=>String(minor/100n)+'.'+String(minor%100n).padStart(2,'0');
 /** Rates are taken only from current, applicable full tariff cells of one
  * official product. The personal amount and term never enter the fetcher. */
-export function applyPublicBankScenario(selection:PublicBankScenario,result:FinancialSourcesResult|undefined,date:string):PublicBankApplication{
+export function applyPublicBankScenario(selection:PublicBankScenario,result:FinancialSourcesResult|undefined,date:string,approvals:readonly ApprovedBankPdf[]=approvedBankPdfs):PublicBankApplication{
  const missingInput=publicBankScenarioMissing(selection);
  if(missingInput)return missing(missingInput);
  const request=selection.request,bank=request.banks[0]!,amount=BigInt(selection.amountMinor!),months=selection.months!;
@@ -237,7 +239,10 @@ export function applyPublicBankScenario(selection:PublicBankScenario,result:Fina
  const confirm='Для расчёта подтвердите точную годовую ставку для вашей суммы и срока';
  const extras=request.product==='deposit'?', периодичность начисления, капитализацию и ограничения по вкладу.':request.product==='savings_account'?', базовую и повышенную ставки, даты надбавки, лимит, метод остатка, календарь и порядок выплаты.':', график, комиссии, страхование и условия доступа.';
  const page=bankOfferPage(bank,request.product);
- if(page?.kind!=='product'||source.url!==page.url||!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||
+ const requiresPdf=approvals.some(a=>a.bank===bank&&a.product===request.product);
+ const trustedSource=requiresPdf?approvedPdfSourceMatches(source,bank,request.product,date,approvals):
+  page?.kind==='product'&&source.url===page.url&&source.bankPdfEvidence===undefined;
+ if(!trustedSource||!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||
     Date.parse(date)-Date.parse(source.retrievedAt.slice(0,10))>86400000)
   return missing('Актуальные условия выбранного продукта не подтверждены. '+confirm+extras);
  const constraints=selection.constraints;
