@@ -4,7 +4,7 @@ import type {ApprovedBankPdf} from '../../../packages/analyzer/src/bank-pdf-appr
 import {applyPublicBankScenario} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
 import type {PublicBankScenario} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
 import type {FinancialSourcesResult} from '../../../packages/analyzer/src/financial-sources.ts';
-import {verifyApprovedBankPdf} from '../src/approved-bank-pdf.ts';
+import {verifyApprovedBankPdf,resolvePinnedBankPdf} from '../src/approved-bank-pdf.ts';
 import {parseBankOfferPage} from '../src/bank-offers.ts';
 import assert from 'node:assert/strict';
 import {reconcileReviewedBankTerms} from '../../../scripts/reviewed-bank-terms.ts';
@@ -471,4 +471,20 @@ test('approved PDF verifier rejects expired, changed, inaccessible, unlinked or 
  const htmlOnly:FinancialSourcesResult={version:'cashneuro-financial-sources/1',request:selection.request,
   sources:[{...source,publishedBankTerms:approvedPdfTerms(approval,pdfDate)}]};
  assert.equal(applyPublicBankScenario(selection,htmlOnly,pdfDate,[approval]).kind,'missing');
+});
+
+test('configured PDF source is fresh-only and has no HTML-rate fallback',async()=>{
+ const {approval,html,source}=approvalFixture('cash_credit');let requests=0,extraHtml=0;
+ const product={...source,publishedBankTerms:approvedPdfTerms(approval,pdfDate)};
+ const transport:typeof fetch=async()=>{requests++;return new Response(new Uint8Array(syntheticPdf),{headers:{'content-type':'application/pdf'}});};
+ const readHtml=async()=>{extraHtml++;throw Error('unexpected additional source');};
+ const resolve=(exact:boolean,approvals:readonly ApprovedBankPdf[],markup=html)=>resolvePinnedBankPdf('vtb','cash_credit',pdfDate,pdfAt,markup,product,exact,readHtml,transport,approvals);
+ assert.equal(await resolve(true,[]),undefined);
+ const info=await resolve(false,[approval]);assert.ok(info);assert.equal(info.publishedBankTerms,undefined);
+ const duplicate=await resolve(true,[approval,approval]);assert.ok(duplicate);assert.equal(duplicate.publishedBankTerms,undefined);
+ const unlinked=await resolve(true,[approval],'<h1>Кредит наличными</h1>');assert.ok(unlinked);assert.equal(unlinked.publishedBankTerms,undefined);
+ assert.equal(requests,0);
+ const fresh=await resolve(true,[approval]);assert.ok(fresh?.bankPdfEvidence);assert.equal(fresh.url,approval.documentUrl);
+ assert.equal(requests,1);assert.equal(extraHtml,0);
+ assert.ok(product.publishedBankTerms.length); // original immutable observation
 });
