@@ -198,8 +198,18 @@ class BankPdfReviewTest(unittest.TestCase):
         self.pages.pop()  # blank pages cannot support executable-term candidates
         for field in self.raw["fields"]:
             field.update(state="documented", citations=[cite])
+        with self.assertRaises(ValueError):
+            self.check_review()
+        self.raw["pageCoverage"] = [{"page": i, "textSha256": mod.sha(page.encode("utf-8")),
+                                     "visualChecked": True, "notes": "Synthetic visual review"}
+                                    for i, page in enumerate(self.pages, 1)]
         result = self.check_review()
+        self.assertEqual(result["claimedReviewedPages"], len(self.pages))
         self.assertEqual(result["candidateTable"]["rows"], [["10"]])
+        self.raw["pageCoverage"][1]["visualChecked"] = False
+        with self.assertRaises(ValueError):
+            self.check_review()
+        self.raw["pageCoverage"][1]["visualChecked"] = True
         self.assertEqual(result["status"], "BLOCKED_PENDING_INDEPENDENT_REVIEW")
         self.pages.append("")
         with self.assertRaises(ValueError):
