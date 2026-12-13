@@ -152,3 +152,23 @@ test('only a complete response with a consistent encoding and visible tariff can
  assert.equal((await read(new Response(cp1251,{headers:{'content-type':'text/html; charset=windows-1251'}}))).facts[0]?.value,'Т-Вклад');
  assert.equal((await read(new Response(cp1251,{headers:{'content-type':'text/html; charset=utf-8'}}))).publishedBankTerms,undefined);
 });
+
+test('expanded official directory preserves distinct product identities and exact HTTPS URLs',()=>{
+ const expected=[
+ ['vtb','credit_refinance','https://www.vtb.ru/personal/kredit/refinansirovanie/'],
+ ['vtb','family_mortgage','https://www.vtb.ru/personal/ipoteka/dlya-semej-s-detmi/'],
+ ['vtb','it_mortgage','https://www.vtb.ru/personal/ipoteka/it/'],
+ ['tbank','credit_refinance','https://www.tbank.ru/loans/refinance/consumer-credit/'],
+ ['tbank','mortgage_refinance','https://www.tbank.ru/mortgage/refinance/'],
+ ['alfa','credit_refinance','https://alfabank.ru/get-money/credit/refinancing/'],
+ ['alfa','mortgage_refinance','https://alfabank.ru/get-money/mortgage/refin/'],
+ ['alfa','it_mortgage','https://alfabank.ru/get-money/mortgage/lgotnaya-ipoteka-dlya-it-specialistov/'],
+ ['psb','savings_account','https://www.psbank.ru/personal/savingsaccount'],
+ ['psb','family_mortgage','https://www.psbank.ru/personal/mortgage/familymortgage'],
+ ['psb','deposit','https://www.psbank.ru/personal/saving'],
+ ['psb','cash_credit','https://www.psbank.ru/personal/loans'],
+ ['psb','secondary_mortgage','https://www.psbank.ru/personal/mortgage'],
+ ] as const;
+ for(const [bank,product,url] of expected){assert.equal(bankOfferPage(bank,product)?.url,url);assert.equal(new URL(url).protocol,'https:');}
+ assert.equal(bankOfferBanks.flatMap(b=>bankOfferProducts.filter(p=>bankOfferPage(b,p))).length,58);
+});

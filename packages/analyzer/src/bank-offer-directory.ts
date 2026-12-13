@@ -30,6 +30,9 @@ export const bankOfferDirectory = {
     secondary_mortgage:product('https://www.vtb.ru/personal/ipoteka/vtorichnoe-zhile/',secondary),
     savings_account:product('https://www.vtb.ru/personal/vklady-i-scheta/vtb-schet/',savings),
     mortgage_refinance:product('https://www.vtb.ru/personal/ipoteka/refinansirovanie/',mortgageRefinance),
+    credit_refinance:product('https://www.vtb.ru/personal/kredit/refinansirovanie/',creditRefinance),
+    family_mortgage:product('https://www.vtb.ru/personal/ipoteka/dlya-semej-s-detmi/',familyMortgage),
+    it_mortgage:product('https://www.vtb.ru/personal/ipoteka/it/',itMortgage),
   }},
   domrf: {name:'Банк ДОМ.РФ', aliases:['дом.рф','дом рф','банк дом.рф','банке дом.рф','банка дом.рф'], site:'https://domrfbank.ru/', pages:{
     deposit:catalog('https://domrfbank.ru/deposits/',deposits),
@@ -45,6 +48,8 @@ export const bankOfferDirectory = {
     cash_credit:product('https://www.tbank.ru/loans/cash-loan/',cash),
     secondary_mortgage:catalog('https://www.tbank.ru/loans/mortgage/',mortgages),
     savings_account:product('https://www.tbank.ru/savings/saving-account/',savings),
+    credit_refinance:product('https://www.tbank.ru/loans/refinance/consumer-credit/',creditRefinance),
+    mortgage_refinance:product('https://www.tbank.ru/mortgage/refinance/',mortgageRefinance),
   }},
   alfa: {name:'Альфа-Банк', aliases:['альфа-банк','альфа-банке','альфа-банка','альфа-банку','альфа банк','альфа банке','альфа банка'], site:'https://alfabank.ru/', pages:{
     deposit:product('https://alfabank.ru/make-money/deposits/alfa-vklad/',/^Альфа[-–—]Вклад(?:\s|$)/iu),
@@ -52,6 +57,9 @@ export const bankOfferDirectory = {
     secondary_mortgage:product('https://alfabank.ru/get-money/mortgage/vtorichnoe-jilyo/',secondary),
     savings_account:product('https://alfabank.ru/make-money/savings-account/alfa/',savings),
     family_mortgage:product('https://alfabank.ru/get-money/mortgage/family/',familyMortgage),
+    credit_refinance:product('https://alfabank.ru/get-money/credit/refinancing/',creditRefinance),
+    mortgage_refinance:product('https://alfabank.ru/get-money/mortgage/refin/',mortgageRefinance),
+    it_mortgage:product('https://alfabank.ru/get-money/mortgage/lgotnaya-ipoteka-dlya-it-specialistov/',itMortgage),
   }},
   gpb: {name:'Газпромбанк', aliases:['газпромбанк','газпромбанке','газпромбанка','газпромбанку','гпб'], site:'https://www.gazprombank.ru/', pages:{
     deposit:catalog('https://www.gazprombank.ru/personal/increase/deposits/',deposits),
@@ -69,9 +77,11 @@ export const bankOfferDirectory = {
     secondary_mortgage:catalog('https://www.rshb.ru/natural/mortgage/',mortgages),
   }},
   psb: {name:'ПСБ', aliases:['псб','промсвязьбанк','промсвязьбанке','промсвязьбанка'], site:'https://www.psbank.ru/', pages:{
-    deposit:catalog('https://www.psbank.ru/Personal/Savings',deposits),
-    cash_credit:catalog('https://www.psbank.ru/Personal/Loans',credits),
-    secondary_mortgage:catalog('https://www.psbank.ru/Personal/Mortgage',mortgages),
+    deposit:catalog('https://www.psbank.ru/personal/saving',deposits),
+    cash_credit:catalog('https://www.psbank.ru/personal/loans',credits),
+    secondary_mortgage:catalog('https://www.psbank.ru/personal/mortgage',mortgages),
+    savings_account:product('https://www.psbank.ru/personal/savingsaccount',savings),
+    family_mortgage:product('https://www.psbank.ru/personal/mortgage/familymortgage',familyMortgage),
   }},
   mkb: {name:'МКБ', aliases:['мкб','московский кредитный банк','московском кредитном банке','московского кредитного банка'], site:'https://mkb.ru/', pages:{
     deposit:catalog('https://mkb.ru/personal/deposits',deposits),
