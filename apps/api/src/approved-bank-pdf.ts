@@ -3,8 +3,9 @@
 import {createHash} from 'node:crypto';
 import type {ApprovedBankPdf} from '../../../packages/analyzer/src/bank-pdf-approval.ts';
 import {approvedPdfTerms,approvedPdfReceipt} from '../../../packages/analyzer/src/bank-pdf-approval.ts';
-import {bankOfferDirectory} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+import {bankOfferDirectory,bankOfferPage} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
+import {sourceEvidenceChronology} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 import {bankPdfCandidates} from './bank-tariff-documents.ts';
 const MAX=8_000_000;
@@ -14,7 +15,9 @@ const termKey=(terms:unknown[])=>canonicalFinancial(terms.map(canonicalFinancial
 export async function verifyApprovedBankPdf(a:ApprovedBankPdf,date:string,retrievedAt:string,
  html:string,product:VerifiedSource,transport:typeof fetch):Promise<VerifiedSource|undefined>{
  const terms=approvedPdfTerms(a,date);
- if(!terms.length||!product.facts.some(f=>f.label==='Проверенный заголовок продукта')||
+ if(!terms.length||product.url!==bankOfferPage(a.bank,a.product)?.url||
+    product.retrievedAt!==retrievedAt||!sourceEvidenceChronology(date,retrievedAt,product.publishedDate)||
+    !product.facts.some(f=>f.label==='Проверенный заголовок продукта')||
     !bankPdfCandidates(html,a.sourceUrl).some(candidate=>candidate.url===a.documentUrl))return;
  const htmlTerms=(product.publishedBankTerms??[]).filter(t=>t.validFrom<=date&&date<=t.validThrough);
  if(htmlTerms.length&&termKey(htmlTerms)!==termKey(terms))return;
