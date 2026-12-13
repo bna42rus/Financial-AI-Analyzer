@@ -298,13 +298,16 @@ class StagingOperationsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             lock_path = root / "lock"
-            with patch.dict(R["lock"].__globals__, {"STATE": root, "INSTALL_LOCK": lock_path,
+            # @contextmanager wraps the generator in contextlib; patch the actual module globals.
+            with patch.dict(R["lock"].__wrapped__.__globals__, {"STATE": root, "INSTALL_LOCK": lock_path,
                     "directory_chain": lambda path: None,
                     "trusted": lambda path, private=False: path.lstat()}):
                 with R["lock"]():
                     with self.assertRaisesRegex(R["Blocked"], "STAGING_PROMOTION_LOCK_BUSY"):
                         with R["lock"]():
                             self.fail("second lock acquired")
+                with R["lock"]():
+                    self.assertTrue(lock_path.is_file())
 
     def test_offline_json_keeps_real_subprocess_stderr_out_of_stdout(self):
         with tempfile.TemporaryDirectory() as work:
