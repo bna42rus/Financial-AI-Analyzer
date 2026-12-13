@@ -540,3 +540,42 @@ test('complete dated savings-account tariff drives a calendar calculation withou
  }
  assert.equal(applyPublicBankScenario(selection,await read(heading),date).kind,'missing');
 });
+
+test('mortgage tariffs require explicit credit amount, collateral and conditional eligibility',async()=>{
+ const question='Рассчитай семейную ипотеку в Альфа-Банке по официальному тарифу; сумма кредита 6000000 рублей; стоимость квартиры 10000000 рублей; на 20 лет; условно при соответствии условиям программы';
+ const subject={kind:'bank_offer_scenario',bank:'alfa',product:'family_mortgage',amountQuote:'6000000 рублей',termQuote:'на 20 лет'} as const;
+ const selection=publicBankScenarioSelection(subject,question);
+ const cells=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+ const header=['Сумма, ₽','Срок, мес.','Ставка, % годовых','Тип платежа','Условия','Действует с','Действует по','Максимальная доля кредита в стоимости залога, %'];
+ const row=['От 100000 до 10000000','240','6','Аннуитетный','Фиксированная ставка на весь срок; без комиссий, страхования и обязательных услуг; при соответствии условиям программы','2026-11-16','2026-11-30','80'];
+ const read=(entries:string[])=>readFinancialSources(selection.request,'2026-11-17',async()=>new Response('<h1>Семейная ипотека</h1><table><caption>Действующие тарифы</caption>'+cells('th',header)+cells('td',entries)+'</table>'),now,true);
+ const result=await read(row),app=applyPublicBankScenario(selection,result,'2026-11-17');
+ assert.equal(app.kind==='calculation'&&app.result.kind,'loan');
+ if(app.kind==='calculation'&&app.result.kind==='loan')assert.equal(app.result.principalMinor,'600000000');
+ for(const modified of [question.replace('условно при соответствии условиям программы',''),question.replace('10000000 рублей','7000000 рублей'),question.replace('сумма кредита','стоимость объекта')])
+  assert.equal(applyPublicBankScenario(publicBankScenarioSelection(subject,modified),result,'2026-11-17').kind,'missing');
+ const over=[...row];over[7]='50';
+ assert.equal(applyPublicBankScenario(selection,await read(over),'2026-11-17').kind,'missing');
+ const variable=[...row];variable[4]='Ставка может изменяться';
+ assert.equal(applyPublicBankScenario(selection,await read(variable),'2026-11-17').kind,'missing');
+});
+test('refinancing uses old debt and remaining term separately from new bank terms and transition costs',async()=>{
+ const question='Рассчитай рефинансирование кредитов в Банке ДОМ.РФ по официальному тарифу; остаток долга 1000000 рублей; текущая ставка 18% годовых; оставшийся срок 36 месяцев; новый срок 24 месяца; текущий график аннуитетный; разовые расходы 10000 рублей; условно при соответствии требованиям банка';
+ const subject={kind:'bank_offer_scenario',bank:'domrf',product:'credit_refinance',amountQuote:'1000000 рублей',termQuote:'24 месяца'} as const;
+ const selection=publicBankScenarioSelection(subject,question);
+ const cells=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+ const html='<h1>Рефинансирование кредитов</h1><table><caption>Действующие тарифы</caption>'+cells('th',['Сумма, ₽','Срок, мес.','Ставка, % годовых','Тип платежа','Условия','Действует с','Действует по'])+cells('td',['От 100000 до 2000000','24','10','Аннуитетный','Фиксированная ставка на весь срок; без комиссий, страхования и обязательных услуг; при соответствии требованиям банка','2026-11-16','2026-11-30'])+'</table>';
+ const result=await readFinancialSources(selection.request,'2026-11-17',async(url,init)=>{
+  assert.equal(String(url),bankOfferPage('domrf','credit_refinance')!.url);assert.equal(init?.body,undefined);return new Response(html);
+ },now,true);
+ const app=applyPublicBankScenario(selection,result,'2026-11-17');
+ assert.equal(app.kind==='calculation'&&app.result.kind,'refinance');
+ if(app.kind==='calculation'&&app.result.kind==='refinance'&&'metrics'in app.result){
+  assert.equal(app.result.metrics.find(m=>m.metricId==='cost')?.value,'1000000');
+  const old=app.result.scenarios?.[0],fresh=app.result.scenarios?.[1];
+  assert.equal(old?.kind==='loan'&&old.input.months,36);
+  assert.equal(fresh?.kind==='loan'&&fresh.input.months,24);
+ }
+ for(const modified of [question.replace('разовые расходы 10000 рублей',''),question.replace('текущий график аннуитетный','текущий график дифференцированный'),question.replace('новый срок','оставшийся срок')])
+  assert.equal(applyPublicBankScenario(publicBankScenarioSelection(subject,modified),result,'2026-11-17').kind,'missing');
+});

@@ -11,10 +11,12 @@ import {spokenDurationMonths,spokenMoneyLiteral} from './spoken-numbers.ts';
 import type {SpecializedEditSubject} from './specialized-edit-schema.ts';
 
 type Bank=BankOfferRequest['banks'][number];
-// Savings account is a distinct calendar calculation, not a deposit.
-type Product='deposit'|'cash_credit'|'secondary_mortgage'|'savings_account';
+type Product=BankOfferRequest['product'];
+const mortgageProduct=(p:Product)=>p==='secondary_mortgage'||p==='mortgage_refinance'||p==='family_mortgage'||p==='it_mortgage';
+const refinanceProduct=(p:Product)=>p==='credit_refinance'||p==='mortgage_refinance';
 export type PublicBankScenarioSubject={kind:'bank_offer_scenario';bank:Bank;product:Product;amountQuote:string|null;termQuote:string|null};
-type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true;savingsNoMovements?:true;savingsBalanceBasis?:'daily'|'monthly_minimum'};
+type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true;savingsNoMovements?:true;savingsBalanceBasis?:'daily'|'monthly_minimum';eligibilityAssumed?:true;
+ mortgageValueMinor?:string;rolePrincipalMinor?:string;oldRatePercent?:string;oldMonths?:number;newMonths?:number;upfrontFeesMinor?:string;oldAnnuity?:true};
 export type PublicBankScenario={request:BankOfferRequest & {product:Product};amountMinor:string|null;months:number|null;constraints?:BankConstraints};
 export type PublicBankApplication={kind:'missing';message:string}|{kind:'calculation';result:CalculatorResult;terms:PublishedBankTerms};
 const productPatterns:Record<Product,RegExp>={
@@ -22,17 +24,28 @@ const productPatterns:Record<Product,RegExp>={
  cash_credit:/(?<!\p{L})(?:кредит\p{L}* наличными|потребительск\p{L}* кредит\p{L}*)/u,
  secondary_mortgage:/ипотек\p{L}*.{0,30}вторич/u,
  savings_account:/накопительн\p{L}*\s+счет\p{L}*/u,
+ credit_refinance:/рефинансир\p{L}*\s+(?:(?:потребительск\p{L}*\s+)?кредит\p{L}*(?:\s+наличными)?)/u,
+ mortgage_refinance:/рефинансир\p{L}*\s+ипотек\p{L}*/u,
+ family_mortgage:/семейн\p{L}*\s+ипотек\p{L}*/u,
+ it_mortgage:/(?:(?:ит|it)[ -]ипотек\p{L}*|ипотек\p{L}*\s+для\s+(?:ит|it)[ -]специалист\p{L}*)/u,
 };
+function bankProductsIn(text:string):Product[]{
+ const specific:Product[]=['credit_refinance','mortgage_refinance','family_mortgage','it_mortgage'];
+ const selected=specific.filter(p=>productPatterns[p].test(text));
+ let rest=text;
+ for(const product of selected)rest=rest.replace(new RegExp(productPatterns[product].source,'gu'),' ');
+ return [...selected,...(['deposit','cash_credit','secondary_mortgage','savings_account'] as const).filter(p=>productPatterns[p].test(rest))];
+}
 function publicBankIdentity(question:string){
  const text=foldSource(question);
  if(!/официальн|публичн|опубликован|сайт\p{L}* банк/u.test(text)||
     !/рассчита|посчита|сколько|какой.{0,30}платеж|как\p{L}* доход/u.test(text))return null;
  const banks=namedOfferBanks(text);
- const products=(Object.keys(productPatterns) as Product[]).filter(product=>productPatterns[product].test(text));
+ const products=bankProductsIn(text);
  return banks.length===1&&products.length===1?{bank:banks[0]!,product:products[0]!}:null;
 }
 export function publicBankScenarioSignal(question:string){return publicBankIdentity(question)!==null;}
-export function publicBankCalculator(product:Product){return product==='deposit'?'deposit':product==='savings_account'?'savings_account_contract':'loan';}
+export function publicBankCalculator(product:Product){return product==='deposit'?'deposit':product==='savings_account'?'savings_account_contract':refinanceProduct(product)?'refinance':'loan';}
 export function publicBankScenarioSelection(subject:PublicBankScenarioSubject,question:string):PublicBankScenario{
  const identity=publicBankIdentity(question);
  if(!identity||identity.bank!==subject.bank||identity.product!==subject.product)throw new TypeError('TASK_EVIDENCE_MISSING');
@@ -41,7 +54,7 @@ export function publicBankScenarioSelection(subject:PublicBankScenarioSubject,qu
 export function revisePublicBankScenario(prior:PublicBankScenario,subject:SpecializedEditSubject,question:string):PublicBankScenario{
  const bank=prior.request.banks[0]!,product=prior.request.product;
  if(namedOfferBanks(foldSource(question)).some(other=>other!==bank)||
-   (Object.keys(productPatterns) as Product[]).some(other=>other!==product&&productPatterns[other].test(foldSource(question))))
+   bankProductsIn(foldSource(question)).some(other=>other!==product))
   throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
  const fields=new Map<string,string>();
  for(const {field,quotes} of subject.edits){
@@ -71,7 +84,7 @@ function bankScenarioInputs(amountQuote:string|null,termQuote:string|null,questi
   if(!months||months>600)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
  }
  const conditions=bankConstraints(question,prior.request.product);
- if(pinConstraints&&Object.entries(conditions).some(([field,value])=>prior.constraints?.[field as keyof BankConstraints]!==value))throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
+ if(pinConstraints&&Object.entries(conditions).some(([field,value])=>canonicalFinancial(prior.constraints?.[field as keyof BankConstraints])!==canonicalFinancial(value)))throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
  return {...prior,amountMinor,months,...(!pinConstraints&&Object.keys(conditions).length?{constraints:conditions}:{})};
 }
 function exactScenarioQuote(quote:string,question:string){
@@ -80,6 +93,35 @@ function exactScenarioQuote(quote:string,question:string){
  if(!sourceOccurrences(literal,question).some(span=>!bounded.test(source.slice(0,span.start))&&
     !/^\s*(?:[–—-]\s*\d|или\s+\d)/u.test(source.slice(span.end))))throw new TypeError('TASK_EVIDENCE_MISSING');
  return literal;
+}
+// Additional roles must have distinct, explicit literals.
+const roleMoneyLiteral='((?:\\d{1,3}(?: \\d{3})+|\\d+)(?:[.,]\\d{1,2})?\\s*(?:(?:тыс(?:яч\\p{L}*)?\\.?|млн\\.?|миллион\\p{L}*)\\s*)?(?:руб\\p{L}*\\.?|₽))';
+function roleValue(question:string,role:string,value:string){
+ const text=foldSource(question);
+ const pattern=new RegExp('(?:^|[;,.]\\s*|\\s)('+role+')\\s*[:=]?\\s*'+value+'(?=$|[;,.!?]|\\s)','gu');
+ const matches=[...text.matchAll(pattern)];
+ const mentions=[...text.matchAll(new RegExp('(?<!\\p{L})(?:'+role+')(?!\\p{L})','gu'))];
+ if(matches.length!==1||mentions.length!==1)return undefined;
+ const before=text.slice(0,matches[0]!.index!);
+ if(/(?:не|примерно|около|если|либо|или)\s*$/u.test(before))return undefined;
+ return matches[0]![2];
+}
+function roleMoney(question:string,role:string){
+ const quote=roleValue(question,role,roleMoneyLiteral);
+ if(!quote)return undefined;
+ try{return parseQuotedMoney(quote,question);}catch{return undefined;}
+}
+function roleMonths(question:string,role:string){
+ const value=roleValue(question,role,'(\\d{1,3} (?:месяц(?:а|ев)?|год(?:а)?|лет))');
+ if(!value)return undefined;
+ const m=/^(\d{1,3}) (.+)$/u.exec(value)!;
+ const n=Number(m[1])*(m[2]!.startsWith('мес')?1:12);
+ return n>=1&&n<=600?n:undefined;
+}
+function roleRate(question:string,role:string){
+ const v=roleValue(question,role,'(\\d{1,3}(?:[.,]\\d{1,2})?)\\s*%\\s*годовых');
+ if(!v||Number(v.replace(',','.'))>100)return undefined;
+ return v.replace(',','.');
 }
 function bankConstraints(question:string,product:Product):BankConstraints{
  const text=foldSource(question),constraints:BankConstraints={};
@@ -91,7 +133,26 @@ function bankConstraints(question:string,product:Product):BankConstraints{
   if(daily||min)constraints.savingsBalanceBasis=daily?'daily':'monthly_minimum';
   if(daily&&min||/снят\p{L}*.{0,15}\d|пополн\p{L}*.{0,15}\d|(?:снимать|сниму|пополню|пополнять)(?!\p{L})/u.test(text))constraints.restrictedTerms=true;
  }
- const annuity=/аннуитет/u.test(text),differentiated=/дифференцир/u.test(text);
+ if(mortgageProduct(product)||refinanceProduct(product)){
+  if(/условно при соответствии (?:требованиям банка|условиям программы)/u.test(text)&&!/не соответству|не подхож|отказ/u.test(text))constraints.eligibilityAssumed=true;
+  const principal=roleMoney(question,refinanceProduct(product)?'остаток (?:старого )?долга':'сумма (?:кредита|ипотеки)');
+  if(principal!==undefined)constraints.rolePrincipalMinor=principal;
+  if(mortgageProduct(product)){
+   const property=roleMoney(question,'(?:стоимость (?:объекта|жилья|квартиры|залога)|цена (?:объекта|квартиры))');
+   if(property!==undefined)constraints.mortgageValueMinor=property;
+  }
+  if(refinanceProduct(product)){
+   const oldRate=roleRate(question,'(?:старая|текущая) ставка'),oldTerm=roleMonths(question,'(?:оставшийся|старый) срок'),newTerm=roleMonths(question,'новый срок');
+   const fees=roleMoney(question,'(?:разовые расходы|расходы на переоформление)');
+   if(oldRate!==undefined)constraints.oldRatePercent=oldRate;
+   if(oldTerm!==undefined)constraints.oldMonths=oldTerm;
+   if(newTerm!==undefined)constraints.newMonths=newTerm;
+   if(fees!==undefined)constraints.upfrontFeesMinor=fees;
+   if(/(?:старый|текущий) график\s*[:=]?\s*аннуитетн\p{L}*/u.test(text))constraints.oldAnnuity=true;
+  }
+ }
+ const paymentText=refinanceProduct(product)?text.replace(/(?:старый|текущий) график\s*[:=]?\s*аннуитетн\p{L}*/gu,''):text;
+ const annuity=/аннуитет/u.test(paymentText),differentiated=/дифференцир/u.test(paymentText);
  if(noCapitalization||monthly)constraints.capitalization=monthly?'monthly':'none';
  if(annuity||differentiated)constraints.payment=annuity?'annuity':'differentiated';
  if(noCapitalization&&monthly||annuity&&differentiated||
@@ -130,14 +191,29 @@ export function applyPublicBankScenario(selection:PublicBankScenario,result:Fina
     Date.parse(date)-Date.parse(source.retrievedAt.slice(0,10))>86400000)
   return missing('Актуальные условия выбранного продукта не подтверждены. '+confirm+extras);
  const constraints=selection.constraints;
+ if(mortgageProduct(request.product)||refinanceProduct(request.product)){
+  if(!constraints?.eligibilityAssumed)return missing('Право на условия банка или программы не установлено. Можно рассчитать условный сценарий при соответствии требованиям банка или условиям программы; подтвердите это допущение.');
+  if(constraints.rolePrincipalMinor!==String(amount))return missing('Уточните отдельной суммой '+(refinanceProduct(request.product)?'остаток старого долга':'сумму кредита')+' в рублях. Не подставляю стоимость жилья вместо кредита.');
+  if(mortgageProduct(request.product)&&(!constraints.mortgageValueMinor||BigInt(constraints.mortgageValueMinor)<amount))return missing('Укажите подтверждённую стоимость объекта или залога отдельно от суммы кредита.');
+  if(refinanceProduct(request.product)&&(constraints.oldRatePercent===undefined||!constraints.oldMonths||constraints.newMonths!==months||constraints.upfrontFeesMinor===undefined||!constraints.oldAnnuity))
+   return missing('Для сравнения нужны остаток долга, текущая годовая ставка, оставшийся срок, новый срок, текущий аннуитетный график и все разовые расходы на переход.');
+ }
  if(request.product==='savings_account'&&!constraints?.savingsNoMovements)
   return missing('Уточните, будет ли сумма без пополнений и снятий на весь срок. Для расчёта с движениями необходим датированный график.');
  const matched=(source.publishedBankTerms??[]).filter(terms=>terms.product===request.product&&applicable(terms,amount,months,date)&&!constraints?.restrictedTerms&&
   (!constraints?.capitalization||(terms.product==='deposit'||terms.product==='savings_account')&&terms.capitalization===constraints.capitalization)&&
-  (!constraints?.payment||terms.product==='cash_credit'&&terms.payment===constraints.payment)&&
+  (!constraints?.payment||'payment'in terms&&terms.payment===constraints.payment)&&
   (!constraints?.savingsBalanceBasis||terms.product==='savings_account'&&terms.balanceBasis===constraints.savingsBalanceBasis));
  if(matched.length!==1)return missing('В первичном источнике не подтверждён единственный применимый тариф для указанной суммы и срока. '+confirm+extras);
  const terms=matched[0]!;
+ if('maxLtvPercent'in terms){
+  const rate=terms.maxLtvPercent;
+  if(!/^(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/u.test(rate)||Number(rate)<=0||Number(rate)>100)return missing('Предельная доля кредита не подтверждена.');
+  const [whole,fraction='']=rate.split('.');
+  const bps=BigInt(whole!)*100n+BigInt(fraction.padEnd(2,'0'));
+  if(!constraints?.mortgageValueMinor||amount*10000n>BigInt(constraints.mortgageValueMinor)*bps)
+   return missing('Сумма кредита превышает подтверждённую максимальную долю от стоимости объекта. Проверьте первоначальный взнос или сумму кредита.');
+ }
  const base={principalRubles:rubles(amount),months,annualRatePercent:terms.annualRatePercent};
  let input:CalculatorInput;
  if(terms.product==='deposit')input={kind:'deposit',...base,capitalization:terms.capitalization==='monthly'};
@@ -159,14 +235,18 @@ export function applyPublicBankScenario(selection:PublicBankScenario,result:Fina
   input={kind:'savings_account_contract',principalRubles:base.principalRubles,openingDate:date,closingDate:end,
    balanceBasis:terms.balanceBasis,dayBasis:terms.dayBasis,rounding:terms.rounding,creditPeriod:terms.creditPeriod,
    capitalization:terms.capitalization==='monthly',rateSchedule,contributions:[],withdrawals:[]};
+ }else if(terms.product==='credit_refinance'||terms.product==='mortgage_refinance'){
+  if(terms.payment!=='annuity')return missing('Сравнение с дифференцированным новым графиком требует отдельного графика договора; аннуитет не подставляю.');
+  input={kind:'refinance',principalRubles:base.principalRubles,currentRatePercent:constraints!.oldRatePercent!,currentMonths:constraints!.oldMonths!,
+   newRatePercent:terms.annualRatePercent,newMonths:months,upfrontFeesRubles:rubles(BigInt(constraints!.upfrontFeesMinor!))};
  }else input={kind:'loan',...base,payment:terms.payment};
  try{return {kind:'calculation',result:calculateFinancial(parseCalculatorInput(input)),terms};}
- catch(error){if(terms.product==='savings_account'&&error instanceof TypeError)return missing('Не подтверждена совместимость опубликованного тарифа и календарного расчёта.');throw error;}
+ catch(error){if((terms.product==='savings_account'||mortgageProduct(terms.product)||refinanceProduct(terms.product))&&error instanceof TypeError)return missing('Не подтверждена совместимость опубликованного тарифа и заданных условий расчёта.');throw error;}
 }
 export function publicBankApplicationText(application:PublicBankApplication){
  if(application.kind==='missing')return application.message;
  const {terms}=application;
- return 'Условный расчёт по опубликованному тарифу, действующему с '+terms.validFrom+' по '+terms.validThrough+'. Использована номинальная ставка '+terms.annualRatePercent+'% годовых. '+
-  (terms.product==='deposit'?'Проценты рассчитаны до налога по месячной модели.':terms.product==='savings_account'?'Базовая ставка и график повышенной ставки применены по календарным дням при явно указанном отсутствии движений. Будущая ставка не гарантирована.':'Фактическая выдача и индивидуальный договор зависят от решения банка.')+
+ return 'Условный расчёт по опубликованному тарифу, действующему с '+terms.validFrom+' по '+terms.validThrough+'. '+(terms.product==='savings_account'?'Базовая ставка ':'Использована номинальная ставка ')+terms.annualRatePercent+'% годовых. '+
+  (terms.product==='deposit'?'Проценты рассчитаны до налога по месячной модели.':terms.product==='savings_account'?'Базовая ставка и график повышенной ставки применены по календарным дням при явно указанном отсутствии движений. Будущая ставка не гарантирована.':mortgageProduct(terms.product)||refinanceProduct(terms.product)?'Условие: соответствие требованиям банка/программы принято как допущение, не как установленное право. Индивидуальная выдача не подтверждена.':'Фактическая выдача и индивидуальный договор зависят от решения банка.')+
   ' Источник и дата проверки указаны ниже.';
 }

@@ -19,7 +19,7 @@ function oneRange(matches:RegExpMatchArray[],max=1000){
  * joins amount, whole term, exact nominal rate, schedule and applicability
  * in the same tariff row. Unknown columns or restrictions fail closed. */
 function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
- if(product!=='deposit'&&product!=='cash_credit'&&product!=='savings_account')return [];
+ const mortgage=product==='secondary_mortgage'||product==='mortgage_refinance'||product==='family_mortgage'||product==='it_mortgage';
  const tables=[...opening.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)];
  const matches=tables.filter(table=>/^действующие тарифы$|^тарифы по продукту$/iu.test(clean(/<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(table[1]!)?.[1]??'')));
  if(matches.length!==1)return [];
@@ -27,9 +27,9 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
  if(/\b(?:hidden|rowspan|colspan|footnote|aria-hidden)\b|<\s*(?:sup|details|template|table\b[^>]*>[\s\S]*?<table)/iu.test(table))return [];
  const rows=[...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)];
  if(rows.length<2||rows.length>30)return [];
- const baseHeadings=['сумма, ₽','срок, мес.','ставка, % годовых',product==='cash_credit'?'тип платежа':'капитализация','условия','действует с','действует по'];
+ const baseHeadings=['сумма, ₽','срок, мес.','ставка, % годовых',product==='deposit'||product==='savings_account'?'капитализация':'тип платежа','условия','действует с','действует по'];
  const savingsHeadings=['остаток','база дней','округление','выплата','лимит начисления, ₽','ставка сверх лимита, % годовых','повышенная ставка, % годовых','повышенный период, дней'];
- const headings=product==='savings_account'?[...baseHeadings,...savingsHeadings]:baseHeadings;
+ const headings=product==='savings_account'?[...baseHeadings,...savingsHeadings]:mortgage?[...baseHeadings,'максимальная доля кредита в стоимости залога, %']:baseHeadings;
  const cells=(row:string,tag:'th'|'td')=>[...row.matchAll(new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)<\\/'+tag+'>','giu'))].map(cell=>clean(cell[1]!).toLocaleLowerCase('ru-RU').replaceAll('ё','е'));
  const header=cells(rows[0]![1]!,'th');
  const order=headings.map(heading=>header.indexOf(heading));
@@ -74,8 +74,21 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
     rounding:rounding==='ежедневно'?'daily':'at_credit',creditPeriod:credit==='ежемесячно'?'monthly':'end',
     limitMinor,excessRatePercent,introductoryDays:Number(introDays),introductoryRatePercent:Number(introDays)?normalize(intro!):null});
   }else{
-   if(conditions!=='без комиссий, страхования и обязательных услуг'||!['аннуитетный','дифференцированный'].includes(schedule!))return [];
-   result.push({...common,product,payment:schedule==='аннуитетный'?'annuity':'differentiated'});
+   if(!['аннуитетный','дифференцированный'].includes(schedule!))return [];
+   const payment=schedule==='аннуитетный'?'annuity':'differentiated';
+   if(product==='cash_credit'){
+    if(conditions!=='без комиссий, страхования и обязательных услуг')return [];
+    result.push({...common,product,payment});
+   }else{
+    const expected='фиксированная ставка на весь срок; без комиссий, страхования и обязательных услуг; при соответствии '+(product==='family_mortgage'||product==='it_mortgage'?'условиям программы':'требованиям банка');
+    if(conditions!==expected)return [];
+    if(product==='credit_refinance')result.push({...common,product,payment});
+    else{
+     const ltv=entries[order[7]!]!;
+     if(!/^\d{1,3}(?:[.,]\d{1,2})?$/u.test(ltv)||!valid(ltv,100)||Number(normalize(ltv))<=0)return [];
+     result.push({...common,product,payment,maxLtvPercent:normalize(ltv)});
+    }
+   }
   }
  }
  return result;

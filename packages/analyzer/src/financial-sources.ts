@@ -12,12 +12,14 @@ export type MarketReferenceRequest={kind:'market_reference';product:'deposit'|'m
 export const bankOfferSchema=closed({kind:{type:'string',enum:['bank_offers']},product:{type:'string',enum:bankOfferProducts},banks:{type:'array',minItems:1,maxItems:bankOfferBanks.length,uniqueItems:true,items:{type:'string',enum:bankOfferBanks}}});
 const en=(...values:string[])=>({type:'string',enum:values});
 const quote={anyOf:[{type:'string',minLength:1,maxLength:160},{type:'null'}]};
-const properties={kind:en('bank_offer_scenario'),bank:en(...bankOfferBanks),product:en('deposit','cash_credit','secondary_mortgage','savings_account'),amountQuote:quote,termQuote:quote};
+const properties={kind:en('bank_offer_scenario'),bank:en(...bankOfferBanks),product:en(...bankOfferProducts),amountQuote:quote,termQuote:quote};
 export const publicBankScenarioSchema={type:'object',additionalProperties:false,required:Object.keys(properties),properties};
 export type BankOfferRequest={kind:'bank_offers';product:typeof bankOfferProducts[number];banks:(typeof bankOfferBanks[number])[]};
 export type PublishedBankTerms={
  fromMinor:string;throughMinor:string;months:number;annualRatePercent:string;validFrom:string;validThrough:string;termsQuote:string;
-}&({product:'deposit';capitalization:'none'|'monthly'}|{product:'cash_credit';payment:'annuity'|'differentiated'}|{product:'savings_account';
+}&({product:'deposit';capitalization:'none'|'monthly'}|{product:'cash_credit'|'credit_refinance';payment:'annuity'|'differentiated'}
+ |{product:'secondary_mortgage'|'mortgage_refinance'|'family_mortgage'|'it_mortgage';payment:'annuity'|'differentiated';maxLtvPercent:string}
+ |{product:'savings_account';
  balanceBasis:'daily'|'monthly_minimum';dayBasis:'act365'|'actact';rounding:'daily'|'at_credit';
  creditPeriod:'monthly'|'end';capitalization:'none'|'monthly';
  limitMinor:string|null;excessRatePercent:string|null;introductoryDays:number;introductoryRatePercent:string|null});
