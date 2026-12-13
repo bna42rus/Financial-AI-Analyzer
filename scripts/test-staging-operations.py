@@ -299,7 +299,8 @@ class StagingOperationsTests(unittest.TestCase):
             root = Path(work)
             lock_path = root / "lock"
             with patch.dict(R["lock"].__globals__, {"STATE": root, "INSTALL_LOCK": lock_path,
-                    "directory_chain": lambda path: None}):
+                    "directory_chain": lambda path: None,
+                    "trusted": lambda path, private=False: path.lstat()}):
                 with R["lock"]():
                     with self.assertRaisesRegex(R["Blocked"], "STAGING_PROMOTION_LOCK_BUSY"):
                         with R["lock"]():
