@@ -304,3 +304,60 @@ test('PDF download requires an exact candidate from unchanged source bytes, vali
   assert.equal(requests,1);
  }finally{await rm(source,{recursive:true,force:true});await rm(target,{recursive:true,force:true});}
 });
+
+import {reconcileReviewedBankTerms} from '../../../scripts/reviewed-bank-terms.ts';
+
+
+// Normalized PDF candidates are diagnostic, never source facts for the API.
+function pdfReviewCandidate(rate='10',body='a',from='2026-01-01',through='2026-12-31'){
+ const sourceUrl=bankOfferPage('tbank','cash_credit')!.url;
+ const headings=['сумма, ₽','срок, мес.','ставка, % годовых','тип платежа','условия','действует с','действует по'];
+ const fields=['product_identity','effective_dates','nominal_rate','total_cost_rate','amount_limits','term_limits','eligibility','fees_and_services','interest_and_payment_rules','rate_changes','footnotes_and_exceptions'];
+ return {version:'cashneuro-bank-pdf-review-result/1',status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',
+  paidCalls:0,extractionReplayed:true,authorship:'NOT_VERIFIED',semanticCorrectness:'NOT_VERIFIED',
+  sourceOriginVerified:false,provenance:'synthetic_test',bodySha256:body.repeat(64),reviewSha256:'b'.repeat(64),
+  captureManifestSha256:'c'.repeat(64),evidenceManifestSha256:'d'.repeat(64),captureRevision:'e'.repeat(40),
+  capturedAt:'2026-12-13T00:00:00.000Z',bank:'tbank',product:'cash_credit',
+  sourceUrl,documentUrl:new URL('/tariffs/example.pdf',sourceUrl).href,
+  unresolvedFields:[] as string[],blankPages:[] as number[],
+  fields:fields.map(field=>({field,state:'documented',citations:1})),
+  candidateTable:{headings,rows:[['от 100000 до 500000','12',rate,'аннуитетный','без комиссий, страхования и обязательных услуг',from,through]]}};
+}
+test('reviewed PDF candidates use strict shared tariff contracts and never admit a paid run',()=>{
+ const date='2026-12-13',a=pdfReviewCandidate();
+ const result=reconcileReviewedBankTerms([a],date);
+ assert.equal(result.disposition,'STRUCTURALLY_COMPATIBLE');
+ assert.equal(result.documents[0]!.currentRows,1);
+ assert.equal(result.status,'BLOCKED_PENDING_INDEPENDENT_REVIEW');
+ assert.equal(result.sourceOriginVerified,false);
+ assert.equal(result.paidCalls,0);
+ const unsupported=pdfReviewCandidate('до 10');
+ assert.equal(reconcileReviewedBankTerms([unsupported],date).disposition,'UNSUPPORTED_CONTRACT');
+ const expired=pdfReviewCandidate('10','a','2025-01-01','2025-12-31');
+ assert.equal(reconcileReviewedBankTerms([expired],date).disposition,'NO_CURRENT_TERMS');
+ const foreign={...a,documentUrl:'https://example.org/tariff.pdf'};
+ assert.throws(()=>reconcileReviewedBankTerms([foreign],date),/BANK_PDF_CANDIDATE_INVALID/);
+ const blank={...a,blankPages:[2]};
+ assert.throws(()=>reconcileReviewedBankTerms([blank],date),/BANK_PDF_CANDIDATE_INVALID/);
+ const unresolved={...a,unresolvedFields:['nominal_rate']};
+ assert.throws(()=>reconcileReviewedBankTerms([unresolved],date),/BANK_PDF_CANDIDATE_INVALID/);
+ const future={...a,capturedAt:'2026-12-14T00:00:00Z'};
+ assert.throws(()=>reconcileReviewedBankTerms([future],date),/BANK_PDF_CANDIDATE_INVALID/);
+ assert.throws(()=>reconcileReviewedBankTerms([a,a],date),/BANK_PDF_CANDIDATE_INVALID/);
+});
+test('reviewed PDF conflicts use inclusive amount and date ranges, not document order',()=>{
+ const date='2026-12-13',a=pdfReviewCandidate(),b=pdfReviewCandidate('11','f');
+ assert.equal(reconcileReviewedBankTerms([a,b],date).disposition,'CONFLICT');
+ assert.equal(reconcileReviewedBankTerms([b,a],date).conflictCount,1);
+ const equivalent=pdfReviewCandidate('10.00','f');
+ assert.equal(reconcileReviewedBankTerms([a,equivalent],date).conflictCount,0);
+ b.candidateTable.rows[0]![0]='от 500000 до 600000';
+ assert.equal(reconcileReviewedBankTerms([a,b],date).conflictCount,1);
+ b.candidateTable.rows[0]![0]='от 500001 до 600000';
+ assert.equal(reconcileReviewedBankTerms([a,b],date).conflictCount,0);
+ const historic=pdfReviewCandidate('11','f','2025-01-01','2025-12-31');
+ assert.equal(reconcileReviewedBankTerms([a,historic],date).conflictCount,0);
+ const sameDocument=pdfReviewCandidate();
+ sameDocument.candidateTable.rows.push(pdfReviewCandidate('11').candidateTable.rows[0]!);
+ assert.equal(reconcileReviewedBankTerms([sameDocument],date).conflictCount,1);
+});
