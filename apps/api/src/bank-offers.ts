@@ -19,7 +19,6 @@ function oneRange(matches:RegExpMatchArray[],max=1000){
  * joins amount, whole term, exact nominal rate, schedule and applicability
  * in the same tariff row. Unknown columns or restrictions fail closed. */
 function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
- const mortgage=product==='secondary_mortgage'||product==='mortgage_refinance'||product==='family_mortgage'||product==='it_mortgage';
  const tables=[...opening.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)];
  const matches=tables.filter(table=>/^действующие тарифы$|^тарифы по продукту$/iu.test(clean(/<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(table[1]!)?.[1]??'')));
  if(matches.length!==1)return [];
@@ -28,9 +27,16 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
  if(/\b(?:hidden|rowspan|colspan|footnote|aria-hidden)\b|<\s*(?:sup|details|template|table\b[^>]*>[\s\S]*?<table)/iu.test(table))return [];
  const rows=[...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)];
  if(rows.length<2||rows.length>30)return [];
- const baseHeadings=['сумма, ₽','срок, мес.','ставка, % годовых',product==='deposit'||product==='savings_account'?'капитализация':'тип платежа','условия','действует с','действует по'];
  const cells=(row:string,tag:'th'|'td')=>[...row.matchAll(new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)<\\/'+tag+'>','giu'))].map(cell=>clean(cell[1]!).toLocaleLowerCase('ru-RU').replaceAll('ё','е'));
- const header=cells(rows[0]![1]!,'th');
+ return parsePublishedBankRows(product,cells(rows[0]![1]!,'th'),rows.slice(1).map(row=>cells(row[1]!,'td')));
+}
+
+/** Strict normalized tariff table shared by HTML extraction and offline
+ * reviewed-document diagnostics. This function does not verify provenance. */
+export function parsePublishedBankRows(product:Product,header:readonly string[],rows:readonly (readonly string[])[]):PublishedBankTerms[]{
+ if(rows.length<1||rows.length>29||header.length<1||header.length>20||new Set(header).size!==header.length)return [];
+ const mortgage=product==='secondary_mortgage'||product==='mortgage_refinance'||product==='family_mortgage'||product==='it_mortgage';
+ const baseHeadings=['сумма, ₽','срок, мес.','ставка, % годовых',product==='deposit'||product==='savings_account'?'капитализация':'тип платежа','условия','действует с','действует по'];
  const promotionHeadings=['повышенный период, дней','повышенный период, календарных месяцев','повышенный период, месяцев от открытия'] as const;
  const promotion=promotionHeadings.filter(h=>header.includes(h));
  if(product==='savings_account'&&promotion.length!==1)return [];
@@ -39,8 +45,7 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
  const order=headings.map(heading=>header.indexOf(heading));
  if(header.length!==headings.length||order.some(index=>index<0))return [];
  const result:PublishedBankTerms[]=[];
- for(const row of rows.slice(1)){
-  const entries=cells(row[1]!,'td');
+ for(const entries of rows){
   if(entries.length!==header.length)return [];
   const [amount,term,rate,schedule,conditions,validFrom,validThrough]=order.map(i=>entries[i]!);
   const bounds=/^от (.+?) до (.+)$/u.exec(amount!);
