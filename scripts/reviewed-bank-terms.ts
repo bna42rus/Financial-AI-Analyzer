@@ -1,0 +1,87 @@
+/** Offline diagnostic only. Never imported by API request execution.
+ * A normalized review is an operator claim, not trusted source evidence. */
+import {bankOfferBanks,bankOfferProducts,bankOfferPage,bankTariffReference} from '../packages/analyzer/src/bank-offer-directory.ts';
+import {validSourceDay} from '../packages/analyzer/src/financial-sources.ts';
+import type {BankOfferRequest,PublishedBankTerms} from '../packages/analyzer/src/financial-sources.ts';
+import {parsePublishedBankRows} from '../apps/api/src/bank-offers.ts';
+type Bank=BankOfferRequest['banks'][number];
+type Product=BankOfferRequest['product'];
+type Entry={bank:Bank;product:Product;bodySha256:string;reviewSha256:string;documentUrl:string;terms:PublishedBankTerms[]};
+const hex=(x:unknown,length:number):x is string=>typeof x==='string'&&x.length===length&&/^[a-f0-9]+$/u.test(x);
+function invalid():never{throw new TypeError('BANK_PDF_CANDIDATE_INVALID');}
+const record=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const stringArray=(x:unknown):x is string[]=>Array.isArray(x)&&x.every(s=>typeof s==='string'&&s.length>0&&s.length<=1000);
+const requiredFields=['product_identity','effective_dates','nominal_rate','total_cost_rate','amount_limits','term_limits','eligibility','fees_and_services','interest_and_payment_rules','rate_changes','footnotes_and_exceptions'];
+const mandatory=new Set(['product_identity','effective_dates','nominal_rate','amount_limits','term_limits','interest_and_payment_rules']);
+const normalize=(s:string)=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
+function timestamp(x:unknown):x is string{
+ return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(x)&&
+  Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x.replace(/Z$/u,x.includes('.')?'Z':'.000Z');
+}
+function entry(raw:unknown,date:string):Entry{
+ if(!record(raw)||raw.version!=='cashneuro-bank-pdf-review-result/1'||raw.status!=='BLOCKED_PENDING_INDEPENDENT_REVIEW'||
+    raw.paidCalls!==0||raw.extractionReplayed!==true||raw.authorship!=='NOT_VERIFIED'||
+    raw.semanticCorrectness!=='NOT_VERIFIED'||raw.sourceOriginVerified!==false||
+    !['live_public_http','synthetic_test'].includes(String(raw.provenance))||
+    !hex(raw.bodySha256,64)||!hex(raw.reviewSha256,64)||!hex(raw.captureManifestSha256,64)||
+    !hex(raw.evidenceManifestSha256,64)||!hex(raw.captureRevision,40)||
+    !timestamp(raw.capturedAt)||raw.capturedAt.slice(0,10)>date||
+    !bankOfferBanks.includes(raw.bank as Bank)||!bankOfferProducts.includes(raw.product as Product)||
+    !Array.isArray(raw.unresolvedFields)||raw.unresolvedFields.length!==0||
+    !Array.isArray(raw.blankPages)||raw.blankPages.length!==0||
+    !Array.isArray(raw.fields)||raw.fields.length!==requiredFields.length||
+    typeof raw.documentUrl!=='string'||raw.documentUrl.length>2000||typeof raw.sourceUrl!=='string')invalid();
+ const bank=raw.bank as Bank,product=raw.product as Product;
+ const registered=[bankOfferPage(bank,product)?.url,bankTariffReference(bank,product)?.url].filter(Boolean);
+ if(!registered.includes(raw.sourceUrl))invalid();
+ let url:URL;
+ try{url=new URL(raw.documentUrl);}catch{invalid();}
+ if(url.protocol!=='https:'||url.port||url.username||url.password||url.search||url.hash||
+    url.origin!==new URL(raw.sourceUrl).origin||!/\.pdf$/iu.test(url.pathname)||url.href!==raw.documentUrl)invalid();
+ const fields=new Set<string>();
+ for(const field of raw.fields){
+  if(!record(field)||typeof field.field!=='string'||!requiredFields.includes(field.field)||fields.has(field.field)||
+     !['documented','not_applicable'].includes(String(field.state))||
+     mandatory.has(field.field)&&field.state!=='documented'||
+     typeof field.citations!=='number'||!Number.isInteger(field.citations)||field.citations<1||field.citations>20)invalid();
+  fields.add(field.field);
+ }
+ const table=raw.candidateTable;
+ if(!record(table)||!stringArray(table.headings)||table.headings.length<1||table.headings.length>20||
+    !Array.isArray(table.rows)||table.rows.length<1||table.rows.length>29||
+    !table.rows.every(row=>stringArray(row)&&row.length===table.headings.length))invalid();
+ const rows=table.rows as string[][];
+ const terms=parsePublishedBankRows(product,table.headings.map(normalize),rows.map(row=>row.map(normalize)));
+ return {bank,product,bodySha256:raw.bodySha256,reviewSha256:raw.reviewSha256,documentUrl:raw.documentUrl,terms};
+}
+const overlaps=(a:PublishedBankTerms,b:PublishedBankTerms)=>a.months===b.months&&
+ a.validFrom<=b.validThrough&&b.validFrom<=a.validThrough&&
+ BigInt(a.fromMinor)<=BigInt(b.throughMinor)&&BigInt(b.fromMinor)<=BigInt(a.throughMinor);
+function economicKey(t:PublishedBankTerms){
+ const {fromMinor,throughMinor,validFrom,validThrough,termsQuote,...economics}=t;
+ return JSON.stringify(Object.entries(economics).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,
+  k.endsWith('Percent')&&typeof v==='string'?Number(v):v]));
+}
+export function reconcileReviewedBankTerms(raw:unknown,date:string){
+ if(!validSourceDay(date)||!Array.isArray(raw)||raw.length<1||raw.length>40)invalid();
+ const entries=raw.map(x=>entry(x,date));
+ const keys=new Set<string>();
+ for(const e of entries){const key=[e.bank,e.product,e.bodySha256].join(':');if(keys.has(key))invalid();keys.add(key);}
+ const indexed=entries.flatMap((e,document)=>e.terms.map((terms,row)=>({e,document,row,terms})));
+ const conflicts:{left:{document:number;row:number};right:{document:number;row:number}}[]=[];
+ let conflictCount=0;
+ for(let i=0;i<indexed.length;i++)for(let j=i+1;j<indexed.length;j++){
+  const a=indexed[i]!,b=indexed[j]!;
+  if(a.e.bank===b.e.bank&&a.e.product===b.e.product&&overlaps(a.terms,b.terms)&&economicKey(a.terms)!==economicKey(b.terms)){
+   conflictCount++;
+   if(conflicts.length<200)conflicts.push({left:{document:a.document,row:a.row},right:{document:b.document,row:b.row}});
+  }
+ }
+ return {version:'cashneuro-bank-candidate-reconciliation/1',date,status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',
+  paidCalls:0,sourceOriginVerified:false,semanticCorrectness:'NOT_VERIFIED',
+  conflictCount,conflicts,documents:entries.map(e=>({bank:e.bank,product:e.product,bodySha256:e.bodySha256,
+   reviewSha256:e.reviewSha256,documentUrl:e.documentUrl,contractRows:e.terms.length,
+   currentRows:e.terms.filter(t=>t.validFrom<=date&&date<=t.validThrough).length})),
+  disposition:conflictCount?'CONFLICT':entries.some(e=>!e.terms.length)?'UNSUPPORTED_CONTRACT':
+    entries.every(e=>e.terms.some(t=>t.validFrom<=date&&date<=t.validThrough))?'STRUCTURALLY_COMPATIBLE':'NO_CURRENT_TERMS'};
+}
