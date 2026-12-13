@@ -1,0 +1,169 @@
+/** Administrative, public-only evidence collection. Not an admission token.
+ * The same server extractor is used for both live collection and offline replay.
+ * No accounts, model clients, credentials, or user financial data are needed. */
+import {createHash} from 'node:crypto';
+import {lstat,readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {performance} from 'node:perf_hooks';
+import {bankOfferBanks,bankOfferProducts,bankOfferPage} from '../packages/analyzer/src/bank-offer-directory.ts';
+import {validSourceDay} from '../packages/analyzer/src/financial-sources.ts';
+import type {BankOfferRequest,PublishedBankTerms,VerifiedSource} from '../packages/analyzer/src/financial-sources.ts';
+import {readFinancialSources} from '../apps/api/src/financial-sources.ts';
+
+type Bank=BankOfferRequest['banks'][number];
+type Product=BankOfferRequest['product'];
+type Identity={bank:Bank;product:Product};
+const maxBody=2_000_000;
+const maxManifest=8_000_000;
+const digest=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
+const isSha=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/u.test(s);
+const identity=(b:Bank,p:Product)=>b+'--'+p;
+const bodyName=(b:Bank,p:Product)=>identity(b,p)+'.bin';
+const all=bankOfferProducts.flatMap(product=>bankOfferBanks.map(bank=>({bank,product})));
+type State='NOT_LISTED'|'TRANSPORT_FAILURE'|'HTTP_FAILURE'|'BODY_FAILURE'|'EXTRACTION_FAILURE'|'CATALOG_ONLY'|'PRODUCT_ONLY'|'CURRENT_TERMS_EXTRACTED';
+type Row=Identity&{url:string|null;status:State;durationMs:number;response?:number;networkCode?:string;
+ bodySha256?:string;bodyBytes?:number;contentType?:string;terms:PublishedBankTerms[]};
+type Manifest={version:'cashneuro-bank-acceptance/1';revision:string;checkedAt:string;provenance:'live_public_http'|'synthetic_test';paidCalls:0;rows:Row[]};
+const invalid=():never=>{throw new TypeError('BANK_ACCEPTANCE_EVIDENCE_INVALID');};
+function assertIdentity(bank:unknown,product:unknown):asserts bank is Bank{
+ if(!bankOfferBanks.includes(bank as Bank)||!bankOfferProducts.includes(product as Product))invalid();
+}
+function networkCodes(error:unknown,depth=0):string[]{
+ if(depth>4||!error||typeof error!=='object')return [];
+ const code='code'in error&&typeof error.code==='string'&&/^[A-Z][A-Z0-9_]{1,70}$/u.test(error.code)?[error.code]:[];
+ return [...code,...(error instanceof AggregateError?error.errors.slice(0,8).flatMap(e=>networkCodes(e,depth+1)):[]),
+ ...('cause'in error?networkCodes(error.cause,depth+1):[])];
+}
+async function boundedBody(response:Response){
+ const copy=response.clone(),reader=copy.body?.getReader();
+ if(!reader)throw new TypeError('BANK_ACCEPTANCE_EMPTY_BODY');
+ const chunks:Uint8Array[]=[];let total=0,complete=false;
+ try{
+  for(;;){
+   const part=await reader.read();
+   if(part.done){complete=true;break;}
+   total+=part.value.byteLength;
+   if(total>maxBody)throw Object.assign(new Error('body too large'),{code:'BANK_ACCEPTANCE_BODY_LIMIT'});
+   chunks.push(part.value);
+  }
+  if(!total)throw new TypeError('BANK_ACCEPTANCE_EMPTY_BODY');
+  return Buffer.concat(chunks,total);
+ }finally{
+  // Awaiting cancellation of a tee before its other branch is read can hang.
+  if(!complete)void reader.cancel().catch(()=>{});
+ }
+}
+function currentTerms(source:VerifiedSource,date:string){
+ return (source.publishedBankTerms??[]).filter(t=>validSourceDay(t.validFrom)&&validSourceDay(t.validThrough)&&t.validFrom<=date&&date<=t.validThrough);
+}
+async function readPrivate(dir:string,file:string,limit:number){
+ const path=join(dir,file),meta=await lstat(path);
+ if(!meta.isFile()||meta.isSymbolicLink()||meta.size>limit)invalid();
+ const bytes=await readFile(path);if(bytes.byteLength>limit)invalid();
+ return bytes;
+}
+function canonical(value:unknown):string{
+ if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+ if(value!==null&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical((value as Record<string,unknown>)[k])).join(',')+'}';
+ return JSON.stringify(value);
+}
+const termsKey=(terms:unknown[])=>canonical(terms.map(canonical).sort());
+export async function collectBankMatrix(dir:string,revision:string,transport:typeof fetch,clock:()=>Date,provenance:Manifest['provenance']){
+ if(!/^[a-f0-9]{40}$/u.test(revision))invalid();
+ const checkedAt=clock().toISOString(),date=checkedAt.slice(0,10);
+ const rows:Row[]=[];
+ for(let offset=0;offset<all.length;offset+=4){
+  const batch=all.slice(offset,offset+4);
+  rows.push(...await Promise.all(batch.map(async ({bank,product}):Promise<Row>=>{
+   const page=bankOfferPage(bank,product);
+   const started=performance.now();
+   const row:Row={bank,product,url:page?.url??null,status:'NOT_LISTED',durationMs:0,terms:[]};
+   if(!page)return row;
+   row.status='TRANSPORT_FAILURE';
+   const fetcher:typeof fetch=async (url,init)=>{
+    if(String(url)!==page.url||init?.redirect!=='error'||(init?.method??'GET')!=='GET'||init?.body!=null)invalid();
+    let response:Response;
+    try{response=await transport(url,init);}
+    catch(error){row.networkCode=networkCodes(error)[0]??'FETCH_FAILURE';throw error;}
+    row.response=response.status;
+    if(!response.ok){row.status='HTTP_FAILURE';await response.body?.cancel().catch(()=>{});return response;}
+    row.status='BODY_FAILURE';
+    try{
+     if(response.url&&response.url!==page.url)invalid();
+     const bytes=await boundedBody(response);
+     const type=response.headers.get('content-type')??'';
+     if(type.length>200||/[\r\n]/u.test(type))invalid();
+     const hash=digest(bytes);
+     // Raw public pages are private, inert bytes; never render, execute or upload them automatically.
+     await writeFile(join(dir,bodyName(bank,product)),bytes,{flag:'wx',mode:0o600});
+     Object.assign(row,{bodySha256:hash,bodyBytes:bytes.byteLength,contentType:type,status:'EXTRACTION_FAILURE'});
+     return response;
+    }catch(error){row.networkCode=networkCodes(error)[0]??'BODY_CAPTURE_FAILED';void response.body?.cancel().catch(()=>{});throw error;}
+   };
+   const result=await readFinancialSources({kind:'bank_offers',banks:[bank],product},date,fetcher,()=>new Date(checkedAt),true)
+    .catch(()=>undefined);
+   if(result&&row.bodySha256){
+    const source=result.sources[0];
+    if(source?.url===page.url){
+     row.terms=currentTerms(source,date);
+     if(source.facts.some(f=>f.label==='Проверенный заголовок каталога'))row.status='CATALOG_ONLY';
+     else if(source.facts.some(f=>f.label==='Проверенный заголовок продукта'))row.status=row.terms.length?'CURRENT_TERMS_EXTRACTED':'PRODUCT_ONLY';
+    }
+   }
+   row.durationMs=Math.round(performance.now()-started);
+   return row;
+  })));
+ }
+ const manifest:Manifest={version:'cashneuro-bank-acceptance/1',revision,checkedAt,provenance,paidCalls:0,rows};
+ const bytes=JSON.stringify(manifest,null,2)+'\n';
+ await writeFile(join(dir,'manifest.json'),bytes,{flag:'wx',mode:0o600});
+ return {manifest,manifestSha256:digest(bytes)};
+}
+export function bankMatrixSummary(manifest:Manifest){
+ const counts:Record<string,number>={};
+ for(const row of manifest.rows)counts[row.status]=(counts[row.status]??0)+1;
+ return {version:manifest.version,revision:manifest.revision,checkedAt:manifest.checkedAt,provenance:manifest.provenance,paidCalls:0,
+  status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',combinations:manifest.rows.length,registered:manifest.rows.filter(r=>r.url!==null).length,
+  captured:manifest.rows.filter(r=>!!r.bodySha256).length,counts,
+  rows:manifest.rows.map(r=>({bank:r.bank,product:r.product,status:r.status,...(r.response===undefined?{}:{response:r.response}),...(r.networkCode?{networkCode:r.networkCode}:{})}))};
+}
+type Review={version:'cashneuro-bank-review/1';manifestSha256:string;reviewer:string;rows:{bank:Bank;product:Product;bodySha256:string;expectedTerms:unknown[];notes:string}[]};
+export async function replayBankReview(dir:string,reviewRaw:unknown,currentRevision:string){
+ if(!/^[a-f0-9]{40}$/u.test(currentRevision))invalid();
+ const bytes=await readPrivate(dir,'manifest.json',maxManifest),manifestHash=digest(bytes);
+ const manifest=JSON.parse(bytes.toString('utf8')) as Manifest,review=reviewRaw as Review;
+ if(manifest.version!=='cashneuro-bank-acceptance/1'||!['live_public_http','synthetic_test'].includes(manifest.provenance)||
+   !/^[a-f0-9]{40}$/u.test(manifest.revision)||manifest.paidCalls!==0||!validSourceDay(manifest.checkedAt.slice(0,10))||
+   new Date(manifest.checkedAt).toISOString()!==manifest.checkedAt||!Array.isArray(manifest.rows)||manifest.rows.length!==all.length||
+   !review||review.version!=='cashneuro-bank-review/1'||review.manifestSha256!==manifestHash||typeof review.reviewer!=='string'||
+   !review.reviewer.trim()||review.reviewer.length>160||!Array.isArray(review.rows)||review.rows.length>all.length)invalid();
+ const saved=new Map<string,Row>();
+ for(const row of manifest.rows){
+  assertIdentity(row.bank,row.product);
+  const key=identity(row.bank,row.product),url=bankOfferPage(row.bank,row.product)?.url??null;
+  if(saved.has(key)||row.url!==url)invalid();
+  saved.set(key,row);
+ }
+ const seen=new Set<string>(),results:{bank:Bank;product:Product;status:string;expectedCount:number;actualCount:number}[]=[];
+ for(const item of review.rows){
+  assertIdentity(item.bank,item.product);
+  const key=identity(item.bank,item.product),row=saved.get(key);
+  if(seen.has(key)||!row?.url||!isSha(row.bodySha256)||item.bodySha256!==row.bodySha256||
+    !Array.isArray(item.expectedTerms)||item.expectedTerms.length>30||typeof item.notes!=='string'||!item.notes.trim()||item.notes.length>4000)invalid();
+  seen.add(key);
+  const body=await readPrivate(dir,bodyName(item.bank,item.product),maxBody);
+  if(digest(body)!==item.bodySha256||body.length!==row.bodyBytes||row.response!==200||typeof row.contentType!=='string')invalid();
+  const date=manifest.checkedAt.slice(0,10);
+  // Only the captured bytes and the registered URL are available during replay.
+  const source=(await readFinancialSources({kind:'bank_offers',banks:[item.bank],product:item.product},date,async(url,init)=>{
+   if(String(url)!==row.url||init?.redirect!=='error'||init?.body!=null)invalid();
+   return new Response(new Uint8Array(body),{status:200,headers:{'content-type':row.contentType!}});
+  },()=>new Date(manifest.checkedAt),true)).sources[0]!;
+  const actual=currentTerms(source,date);
+  const match=termsKey(actual)===termsKey(item.expectedTerms);
+  results.push({bank:item.bank,product:item.product,status:match?(actual.length?'MATCH_TERMS':'MATCH_EMPTY'):'MISMATCH',expectedCount:item.expectedTerms.length,actualCount:actual.length});
+ }
+ return {version:'cashneuro-bank-replay/1',captureRevision:manifest.revision,currentRevision,manifestSha256:manifestHash,
+  provenance:manifest.provenance,paidCalls:0,reviewer:review.reviewer,authorship:'NOT_VERIFIED',status:'BLOCKED_PENDING_ADMISSION',
+  reviewed:results.length,matchedTerms:results.filter(x=>x.status==='MATCH_TERMS').length,mismatches:results.filter(x=>x.status==='MISMATCH').length,results};
+}

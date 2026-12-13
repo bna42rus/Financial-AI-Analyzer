@@ -1,0 +1,24 @@
+/** Run only from a reviewed release, as an unprivileged user. */
+import {mkdtemp,readFile,lstat,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {publicFinancialFetch} from '../apps/api/src/financial-sources.ts';
+import {collectBankMatrix,bankMatrixSummary,replayBankReview} from './analyzer-bank-acceptance.ts';
+const args=process.argv.slice(2),revision=args.find(a=>/^--sha=[a-f0-9]{40}$/u.test(a))?.slice(6);
+if(!revision)throw new TypeError('BANK_ACCEPTANCE_SHA_REQUIRED');
+if(args.length===2&&args.includes('--capture')){
+ if(process.env.APP_ENV!=='staging'||process.getuid?.()===0)throw new TypeError('BANK_ACCEPTANCE_STAGING_UNPRIVILEGED_REQUIRED');
+ const dir=await mkdtemp(join(tmpdir(),'cashneuro-bank-evidence-'));
+ const {manifest,manifestSha256}=await collectBankMatrix(dir,revision,publicFinancialFetch,()=>new Date(),'live_public_http');
+ const report={...bankMatrixSummary(manifest),manifestSha256,evidenceDirectory:dir};
+ await writeFile(join(dir,'summary.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600,flag:'wx'});
+ console.log(JSON.stringify(report));
+ process.exitCode=2; // Collection alone is never paid admission.
+}else if(args.length===3&&args.some(a=>a.startsWith('--replay='))&&args.some(a=>a.startsWith('--review='))){
+ const dir=args.find(a=>a.startsWith('--replay='))!.slice(9),review=args.find(a=>a.startsWith('--review='))!.slice(9);
+ const meta=await lstat(review);
+ if(!meta.isFile()||meta.isSymbolicLink()||meta.size>8_000_000)throw new TypeError('BANK_ACCEPTANCE_REVIEW_INVALID');
+ const result=await replayBankReview(dir,JSON.parse(await readFile(review,'utf8')),revision);
+ console.log(JSON.stringify(result));
+ process.exitCode=2;
+}else throw new TypeError('BANK_ACCEPTANCE_ARGUMENTS');
