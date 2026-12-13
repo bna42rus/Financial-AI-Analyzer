@@ -70,19 +70,21 @@ export function reconcileReviewedBankTerms(raw:unknown,date:string){
  for(const e of entries){const key=[e.bank,e.product,e.bodySha256].join(':');if(keys.has(key))invalid();keys.add(key);}
  const indexed=entries.flatMap((e,document)=>e.terms.map((terms,row)=>({e,document,row,terms})));
  const conflicts:{left:{document:number;row:number};right:{document:number;row:number}}[]=[];
- let conflictCount=0;
+ let conflictCount=0,ambiguousOverlapCount=0;
  for(let i=0;i<indexed.length;i++)for(let j=i+1;j<indexed.length;j++){
   const a=indexed[i]!,b=indexed[j]!;
-  if(a.e.bank===b.e.bank&&a.e.product===b.e.product&&overlaps(a.terms,b.terms)&&economicKey(a.terms)!==economicKey(b.terms)){
-   conflictCount++;
-   if(conflicts.length<200)conflicts.push({left:{document:a.document,row:a.row},right:{document:b.document,row:b.row}});
+  if(a.e.bank===b.e.bank&&a.e.product===b.e.product&&overlaps(a.terms,b.terms)){
+   if(economicKey(a.terms)!==economicKey(b.terms)){
+    conflictCount++;
+    if(conflicts.length<200)conflicts.push({left:{document:a.document,row:a.row},right:{document:b.document,row:b.row}});
+   }else ambiguousOverlapCount++;
   }
  }
  return {version:'cashneuro-bank-candidate-reconciliation/1',date,status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',
   paidCalls:0,sourceOriginVerified:false,semanticCorrectness:'NOT_VERIFIED',
-  conflictCount,conflicts,documents:entries.map(e=>({bank:e.bank,product:e.product,bodySha256:e.bodySha256,
+  conflictCount,ambiguousOverlapCount,conflicts,documents:entries.map(e=>({bank:e.bank,product:e.product,bodySha256:e.bodySha256,
    reviewSha256:e.reviewSha256,documentUrl:e.documentUrl,contractRows:e.terms.length,
    currentRows:e.terms.filter(t=>t.validFrom<=date&&date<=t.validThrough).length})),
-  disposition:conflictCount?'CONFLICT':entries.some(e=>!e.terms.length)?'UNSUPPORTED_CONTRACT':
+  disposition:conflictCount?'CONFLICT':ambiguousOverlapCount?'AMBIGUOUS_OVERLAP':entries.some(e=>!e.terms.length)?'UNSUPPORTED_CONTRACT':
     entries.every(e=>e.terms.some(t=>t.validFrom<=date&&date<=t.validThrough))?'STRUCTURALLY_COMPATIBLE':'NO_CURRENT_TERMS'};
 }
