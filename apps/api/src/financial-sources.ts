@@ -1,3 +1,6 @@
+import {X509Certificate} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {request as httpsRequest} from 'node:https';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {FinancialSourcesResult,FinancialSourceRequest,VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
@@ -12,6 +15,80 @@ const visibleHtml=(s:string)=>s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<styl
 const clean=(s:string)=>decoded(visibleHtml(s).replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
 const publicCache=new PublicSourceCache<VerifiedSource|VerifiedSource[]>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
+// Extra trust is never installed globally or forwarded to another origin.
+const bankCaPath='/usr/local/share/cashneuro/bank-ca/russian-trusted-root-ca.pem';
+const bankCaFingerprint='D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31';
+const bankCaHosts=new Set(['www.sberbank.ru','domrfbank.ru']);
+const bankResponseLimit=2_000_000;
+export function pinnedBankCertificate(pem:string):string{
+ const certificate=new X509Certificate(pem);
+ if(!certificate.ca||certificate.fingerprint256!==bankCaFingerprint)error('FINANCIAL_SOURCE_BANK_CA_UNTRUSTED');
+ // Return only the exact pinned certificate, never an appended CA bundle.
+ return certificate.toString();
+}
+function bankChainError(failure:unknown,depth=0):boolean{
+ if(depth>4||!failure||typeof failure!=='object')return false;
+ if('code' in failure&&failure.code==='SELF_SIGNED_CERT_IN_CHAIN')return true;
+ return 'cause' in failure&&bankChainError(failure.cause,depth+1);
+}
+function bankCaEligible(input:Parameters<typeof fetch>[0],init?:RequestInit):URL|null{
+ if(typeof input!=='string'&&!(input instanceof URL))return null;
+ const u=new URL(input);
+ if(u.protocol!=='https:'||u.port||u.username||u.password||!bankCaHosts.has(u.hostname)||
+  (init?.method??'GET').toUpperCase()!=='GET'||init?.body!=null||
+  !['error','manual'].includes(init?.redirect??'')||init?.credentials==='include')return null;
+ const headers=new Headers(init?.headers);
+ if(headers.has('authorization')||headers.has('cookie')||headers.has('proxy-authorization'))return null;
+ return u;
+}
+async function requestBankWithPinnedCa(url:URL,init:RequestInit):Promise<Response>{
+ // Check the boundary again at the actual extra-CA transport.
+ if(!bankCaEligible(url,init))error('FINANCIAL_SOURCE_DENIED');
+ const pem=pinnedBankCertificate(await readFile(bankCaPath,'utf8'));
+ const signal=AbortSignal.any([AbortSignal.timeout(8000),...(init.signal?[init.signal]:[])]);
+ return new Promise<Response>((resolve,reject)=>{
+  const req=httpsRequest(url,{method:'GET',agent:false,ca:pem,rejectUnauthorized:true,signal,
+   headers:{Accept:'application/xml,text/xml,text/html','Accept-Encoding':'identity'}},res=>{
+   const status=res.statusCode??0;
+   if(status<200||status>599){res.destroy();reject(new FinancialSourceError('FINANCIAL_SOURCE_FORMAT_CHANGED'));return;}
+   const headers=new Headers();
+   try{
+    for(let i=0;i<res.rawHeaders.length;i+=2)headers.append(res.rawHeaders[i]!,res.rawHeaders[i+1]!);
+    if([301,302,303,307,308].includes(status)&&init.redirect==='error')error();
+    // Native HTTPS never follows redirects. Error responses need no body.
+    if(status<200||status>=300||status===204||status===205){
+     const result=new Response(null,{status,headers});res.destroy();resolve(result);return;
+    }
+    const encoding=headers.get('content-encoding');
+    if(encoding&&encoding.toLowerCase()!=='identity')error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+   }catch(failure){res.destroy();reject(failure);return;}
+   const chunks:Buffer[]=[];let size=0;
+   res.on('data',(chunk:Buffer)=>{
+    size+=chunk.length;
+    if(size>bankResponseLimit){reject(new FinancialSourceError('FINANCIAL_SOURCE_TOO_LARGE'));res.destroy();return;}
+    chunks.push(chunk);
+   });
+   res.on('error',reject);
+   res.on('aborted',()=>reject(new FinancialSourceError('FINANCIAL_SOURCE_UNAVAILABLE')));
+   res.on('end',()=>{
+    try{resolve(new Response(new Uint8Array(Buffer.concat(chunks)),{status,headers}));}catch(failure){reject(failure);}
+   });
+  });
+  req.on('error',reject);req.end();
+ });
+}
+export function createPublicFinancialFetch(normal:typeof fetch,scoped=requestBankWithPinnedCa):typeof fetch{
+ return async(input,init)=>{
+  try{return await normal(input,init);}
+  catch(failure){
+   if(!bankChainError(failure)||init?.signal?.aborted)throw failure;
+   const url=bankCaEligible(input,init);
+   if(!url)throw failure;
+   return scoped(url,init??{});
+  }
+ };
+}
+export const publicFinancialFetch=createPublicFinancialFetch((input,init)=>fetch(input,init));
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
  const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','www.sberbank.ru','www.vtb.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(!response.ok||response.url&&response.url!==url)error();
@@ -187,7 +264,7 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
 }
 
 function money(n:bigint){const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
-export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=fetch,now=()=>new Date(),freshBankTerms=false):Promise<FinancialSourcesResult>{
+export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=publicFinancialFetch,now=()=>new Date(),freshBankTerms=false):Promise<FinancialSourcesResult>{
  const request=parseFinancialSourceRequest(raw),today=day(currentDate),date='date'in request&&request.date?request.date:today;if(date>today)error('FINANCIAL_SOURCE_FUTURE_DATE');
  const at=now().getTime();
  if(!Number.isFinite(at))error('FINANCIAL_SOURCE_FORMAT_CHANGED');

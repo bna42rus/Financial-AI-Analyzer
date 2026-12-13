@@ -1,11 +1,41 @@
 import {test,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFinancialSources,resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
+import {rootCertificates} from 'node:tls';
+import {readFinancialSources,resetFinancialSourceCacheForTests,createPublicFinancialFetch,pinnedBankCertificate} from '../src/financial-sources.ts';
 import {PublicSourceCache} from '../src/public-source-cache.ts';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 import {applyPublicBankScenario,publicBankScenarioSelection} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
 const now=()=>new Date('2026-11-17T12:00:00Z');
 beforeEach(()=>resetFinancialSourceCacheForTests());
+test('additional bank CA is a narrow fallback after an observed chain error',async()=>{
+ const chain=Object.assign(new Error('chain'),{code:'SELF_SIGNED_CERT_IN_CHAIN'});
+ const failure=new Error('fetch failed',{cause:chain});
+ const calls:string[]=[];
+ const normal:typeof fetch=async()=>{throw failure;};
+ const fallback=createPublicFinancialFetch(normal,async(url,init)=>{
+  calls.push(url.hostname);assert.equal(init.redirect,'error');return new Response('ok');
+ });
+ for(const host of ['www.sberbank.ru','domrfbank.ru']){
+  assert.equal(await (await fallback('https://'+host+'/',{redirect:'error'})).text(),'ok');
+ }
+ for(const url of ['https://www.cbr.ru/','https://github.com/','https://www.vtb.ru/',
+  'https://www.sberbank.ru.evil.test/','http://www.sberbank.ru/',
+  'https://www.sberbank.ru:8443/','https://user@www.sberbank.ru/']){
+  await assert.rejects(fallback(url,{redirect:'error'}),e=>e===failure);
+ }
+ for(const init of [{method:'POST',redirect:'error'},{redirect:'follow'},
+  {redirect:'error',headers:{Authorization:'secret'}},{redirect:'error',headers:{Cookie:'secret'}},
+  {redirect:'error',credentials:'include'},{redirect:'error',signal:AbortSignal.abort()}] as RequestInit[]){
+  await assert.rejects(fallback('https://www.sberbank.ru/',init),e=>e===failure);
+ }
+ assert.deepEqual(calls,['www.sberbank.ru','domrfbank.ru']);
+ const dns=Object.assign(new Error('dns'),{code:'EAI_AGAIN'});
+ const noRetry=createPublicFinancialFetch(async()=>{throw dns;},async()=>{assert.fail('unexpected fallback');});
+ await assert.rejects(noRetry('https://www.sberbank.ru/',{redirect:'error'}),e=>e===dns);
+ const good=createPublicFinancialFetch(async()=>new Response('normal'),async()=>{assert.fail('unexpected fallback');});
+ assert.equal(await (await good('https://www.sberbank.ru/',{redirect:'error'})).text(),'normal');
+ assert.throws(()=>pinnedBankCertificate(rootCertificates[0]!),/FINANCIAL_SOURCE_BANK_CA_UNTRUSTED/);
+});
 test('a dated applicable tariff can drive a scenario, but a cached or advertised rate cannot',async()=>{
  const request={kind:'bank_offers',banks:['vtb'],product:'deposit'} as const;
  const selection={request:{...request,banks:[...request.banks]},amountMinor:'10000000',months:3};

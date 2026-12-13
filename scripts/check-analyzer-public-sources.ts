@@ -1,6 +1,6 @@
 /** Optional, read-only source preflight. It uses the production extractors
  * on public data. It never authenticates, sends user data or calls a model. */
-import { readFinancialSources } from '../apps/api/src/financial-sources.ts';
+import { readFinancialSources, publicFinancialFetch } from '../apps/api/src/financial-sources.ts';
 import { bankOfferBanks, bankOfferProducts } from '../packages/analyzer/src/financial-sources.ts';
 import type { FinancialSourceRequest } from '../packages/analyzer/src/financial-sources.ts';
 
@@ -54,7 +54,7 @@ for (const request of requests) {
     try{
       // Observe a redirect as a response. The production extractor still
       // rejects it and the probe never follows Location.
-      const response = await fetch(url,{...input,redirect:'manual'});
+      const response = await publicFinancialFetch(url,{...input,redirect:'manual'});
       responses.set(host,await observe(response));
       return response;
     }catch(error){responses.set(host,failure(error));throw error;}
