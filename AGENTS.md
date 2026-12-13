@@ -9,6 +9,7 @@
 - AI не получает произвольный SQL и доступ к password/email/sessions/admin/access/HMAC. Closed versioned Registry.
 - До Production нужны полные checks, Staging acceptance владельца, конкретный approved artifact, migrations и rollback/forward-fix plan. Админка не деплоит приложение.
 - Новая работа в feature branch. Деньги/услуги не приобретаются без отдельного решения владельца.
+- Административные команды для Timeweb должны запускаться из `~`. Задавать контекст Git явно через `git -C` с проверенным путём или инициализировать временный репозиторий. Перед передачей команды проверять её из каталога вне checkout.
 
 ## Обязательный регламент разработки Анализатора CashNeuro (03.12.2026)
 

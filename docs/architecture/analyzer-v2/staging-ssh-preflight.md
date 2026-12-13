@@ -219,20 +219,19 @@ sudo /usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/
 
 ### Три оставшихся синтетических набора
 
-Из административной сессии Timeweb в checkout CashNeuro запустите команду ниже, подставив полный проверенный SHA пакета. Выполните bootstrap до первого нового развёртывания. Требуется активный Finance Staging `6fd082a62bfa70b32d5bafba9daee322e27fcef4`, установленный контроллер операций `eddd8411` и ранее установленный SSH status.
+Запустите команду из домашнего каталога в административной сессии Timeweb. Она скачивает проверенный коммит в собственный временный репозиторий. Выполните bootstrap до первого нового развёртывания. Требуется активный Finance Staging `6fd082a62bfa70b32d5bafba9daee322e27fcef4`, установленный контроллер операций `eddd8411` и ранее установленный SSH status.
 
 ```bash
 (
   set +x
   set -euo pipefail
   umask 077
-  read -r -p 'SHA проверенного пакета синтетических аккаунтов: ' sha
-  [[ $sha =~ ^[0-9a-f]{40}$ ]]
+  sha=7b7f39a2a3d6d42045fb0fbb5568a3713e505e38
   base=6fd082a62bfa70b32d5bafba9daee322e27fcef4
-  test "$(systemctl show cashneuro-staging-api@finance.service -p WorkingDirectory --value)" = "/srv/cashneuro/staging/backend-releases/$base/apps/api"
-  git fetch origin refs/heads/feature/analyzer-r11-independent-composition-20261205
-  test "$(git --no-replace-objects rev-parse "$sha^{commit}")" = "$sha"
-  git --no-replace-objects merge-base --is-ancestor "$sha" FETCH_HEAD
+  if [[ $(systemctl show cashneuro-staging-api@finance.service -p WorkingDirectory --value) != "/srv/cashneuro/staging/backend-releases/$base/apps/api" ]]; then
+    printf 'Для установки требуется активный Finance Staging %s\n' "$base" >&2
+    exit 1
+  fi
   target=/usr/local/lib/cashneuro-staging-account-bootstrap-v1
   work=$(mktemp -d)
   incoming=
@@ -241,9 +240,12 @@ sudo /usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/
     if [[ -n $incoming ]]; then sudo rm -rf -- "$incoming"; fi
   }
   trap cleanup EXIT
-  source_dir=scripts/staging-account-bootstrap
+  git init -q "$work/repo"
+  git -C "$work/repo" fetch --no-tags https://github.com/bna42rus/Financial-AI-Analyzer.git \
+    refs/heads/feature/analyzer-r11-independent-composition-20261205
+  git --no-replace-objects -C "$work/repo" merge-base --is-ancestor "$sha" FETCH_HEAD
   for file in bootstrap.py prepare.sql register.cjs; do
-    git --no-replace-objects show "$sha:$source_dir/$file" > "$work/$file"
+    git --no-replace-objects -C "$work/repo" show "$sha:scripts/staging-account-bootstrap/$file" > "$work/$file"
   done
   if ! sudo test -e "$target"; then
     incoming=$(sudo mktemp -d /usr/local/lib/.cashneuro-staging-account-bootstrap-v1.XXXXXXXX)
