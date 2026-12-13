@@ -19,7 +19,14 @@ const guidance={tax_deposits:{title:'ФНС: налогообложение до
 // Extra trust is never installed globally or forwarded to another origin.
 const bankCaPath=new URL('./public-bank-trust-root.pem',import.meta.url);
 const bankCaFingerprint='D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31';
-const bankCaHosts=new Set(['www.sberbank.ru','domrfbank.ru']);
+// Only exact public product/catalog URLs on the hosts with observed chain
+// failures are candidates. A retry trusts ONLY the pinned root and the
+// normal TLS hostname verification must succeed before any HTTP request.
+const bankCaHosts=new Set([
+ 'www.sberbank.ru','domrfbank.ru','alfabank.ru','www.bspb.ru','mkb.ru',
+ 'www.mtsbank.ru','www.psbank.ru','sovcombank.ru','www.tbank.ru',
+ 'www.uralsib.ru','www.rshb.ru',
+]);
 const bankResponseLimit=2_000_000;
 export function pinnedBankCertificate(pem:string):string{
  let certificate:X509Certificate;
@@ -30,13 +37,15 @@ export function pinnedBankCertificate(pem:string):string{
 }
 function bankChainError(failure:unknown,depth=0):boolean{
  if(depth>4||!failure||typeof failure!=='object')return false;
- if('code' in failure&&failure.code==='SELF_SIGNED_CERT_IN_CHAIN')return true;
+ if('code' in failure&&['SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_GET_ISSUER_CERT_LOCALLY','UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(String(failure.code)))return true;
+ if(failure instanceof AggregateError&&failure.errors.slice(0,8).some(child=>bankChainError(child,depth+1)))return true;
  return 'cause' in failure&&bankChainError(failure.cause,depth+1);
 }
 function bankCaEligible(input:Parameters<typeof fetch>[0],init?:RequestInit):URL|null{
  if(typeof input!=='string'&&!(input instanceof URL))return null;
- const u=new URL(input);
- if(u.protocol!=='https:'||u.port||u.username||u.password||!bankCaHosts.has(u.hostname)||
+ let u:URL;
+ try{u=new URL(input);}catch{return null;}
+ if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash||!bankCaHosts.has(u.hostname)||!bankOfferUrls.has(u.href)||
   (init?.method??'GET').toUpperCase()!=='GET'||init?.body!=null||
   !['error','manual'].includes(init?.redirect??'')||init?.credentials==='include')return null;
  const headers=new Headers(init?.headers);

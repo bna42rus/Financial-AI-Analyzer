@@ -17,25 +17,39 @@ test('additional bank CA is a narrow fallback after an observed chain error',asy
  const fallback=createPublicFinancialFetch(normal,async(url,init)=>{
   calls.push(url.hostname);assert.equal(init.redirect,'error');return new Response('ok');
  });
- for(const host of ['www.sberbank.ru','domrfbank.ru']){
-  assert.equal(await (await fallback('https://'+host+'/',{redirect:'error'})).text(),'ok');
+ const approved=['sber','domrf','alfa','bspb','mkb','mts','psb','sovcom','tbank','uralsib','rshb'] as const;
+ const allowed=approved.map(bank=>bankOfferPage(bank,'secondary_mortgage')!.url);
+ for(const url of allowed){
+  assert.equal(await (await fallback(url,{redirect:'error'})).text(),'ok');
  }
+ const sber=allowed[0]!;
  for(const url of ['https://www.cbr.ru/','https://github.com/','https://www.vtb.ru/',
   'https://www.sberbank.ru.evil.test/','http://www.sberbank.ru/',
-  'https://www.sberbank.ru:8443/','https://user@www.sberbank.ru/']){
+  'https://www.sberbank.ru:8443/','https://user@www.sberbank.ru/',
+  'https://www.sberbank.ru/',sber+'&unknown=1',sber+'#fragment',
+  'https://alfabank.ru/','https://www.gazprombank.ru/personal/mortgage/']){
   await assert.rejects(fallback(url,{redirect:'error'}),e=>e===failure);
  }
  for(const init of [{method:'POST',redirect:'error'},{redirect:'follow'},
   {redirect:'error',headers:{Authorization:'secret'}},{redirect:'error',headers:{Cookie:'secret'}},
   {redirect:'error',credentials:'include'},{redirect:'error',signal:AbortSignal.abort()}] as RequestInit[]){
-  await assert.rejects(fallback('https://www.sberbank.ru/',init),e=>e===failure);
+  await assert.rejects(fallback(sber,init),e=>e===failure);
  }
- assert.deepEqual(calls,['www.sberbank.ru','domrfbank.ru']);
+ assert.deepEqual(calls,allowed.map(url=>new URL(url).hostname));
+ const issuer=Object.assign(new Error('issuer'),{code:'UNABLE_TO_GET_ISSUER_CERT_LOCALLY'});
+ const nested=createPublicFinancialFetch(async()=>{throw new Error('fetch',{cause:new AggregateError([issuer])});},
+  async(url)=>{assert.equal(url.hostname,'www.rshb.ru');return new Response('verified retry');});
+ assert.equal(await (await nested(allowed.at(-1)!,{redirect:'error'})).text(),'verified retry');
+ for(const code of ['CERT_HAS_EXPIRED','ERR_TLS_CERT_ALTNAME_INVALID','DEPTH_ZERO_SELF_SIGNED_CERT']){
+  const invalid=Object.assign(new Error('invalid'),{code});
+  const noRetry=createPublicFinancialFetch(async()=>{throw invalid;},async()=>{assert.fail('unexpected fallback');});
+  await assert.rejects(noRetry(sber,{redirect:'error'}),e=>e===invalid);
+ }
  const dns=Object.assign(new Error('dns'),{code:'EAI_AGAIN'});
  const noRetry=createPublicFinancialFetch(async()=>{throw dns;},async()=>{assert.fail('unexpected fallback');});
- await assert.rejects(noRetry('https://www.sberbank.ru/',{redirect:'error'}),e=>e===dns);
+ await assert.rejects(noRetry(sber,{redirect:'error'}),e=>e===dns);
  const good=createPublicFinancialFetch(async()=>new Response('normal'),async()=>{assert.fail('unexpected fallback');});
- assert.equal(await (await good('https://www.sberbank.ru/',{redirect:'error'})).text(),'normal');
+ assert.equal(await (await good(sber,{redirect:'error'})).text(),'normal');
  assert.throws(()=>pinnedBankCertificate(rootCertificates[0]!),/FINANCIAL_SOURCE_BANK_CA_UNTRUSTED/);
  assert.throws(()=>pinnedBankCertificate('invalid certificate'),/FINANCIAL_SOURCE_BANK_CA_UNTRUSTED/);
 });
