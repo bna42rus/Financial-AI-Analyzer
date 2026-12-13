@@ -130,3 +130,20 @@ test('one transcript cannot satisfy two dialogue IDs or both primary and reserve
  assert.equal(complete.independent.authorship,'NOT_VERIFIED');
  assert.equal(complete.status,'BLOCKED');
 });
+
+test('open and dialogue quotas cannot count the same transcript twice',()=>{
+ const open=Array.from({length:120},(_,i)=>s('o'+i,['O'+String(i+1).padStart(3,'0')],['Новая формулировка '+i],'open'));
+ open[0]=s('shared',['O001','D01'],['Общий 1','Общий 2','Общий 3','Общий 4'],'open');
+ const reserve=s('reserve',['D01'],['Резерв 1','Резерв 2','Резерв 3','Резерв 4']);
+ const report=acceptanceReadiness(m,[],[f([...open,reserve],'independent_holdout')]);
+ assert.equal(report.independent.candidateOpenCases,120);
+ assert.equal(report.independent.candidateDialogueAssignmentsWithReserve,2);
+ assert.equal(report.independent.candidateCombinedAssignments,121);
+ assert.equal(report.independent.requiredCombinedAssignments,122);
+ assert.ok(report.blockers.includes('INDEPENDENT_DISTINCT_TOTAL_MISSING'));
+ const extra=s('primary',['D01'],['Первичный 1','Первичный 2','Первичный 3','Первичный 4']);
+ const complete=acceptanceReadiness(m,[],[f([...open,reserve,extra],'independent_holdout')]);
+ assert.equal(complete.independent.candidateCombinedAssignments,122);
+ assert.ok(!complete.blockers.includes('INDEPENDENT_DISTINCT_TOTAL_MISSING'));
+ assert.equal(complete.status,'BLOCKED');
+});

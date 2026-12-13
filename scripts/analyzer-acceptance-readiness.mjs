@@ -48,11 +48,24 @@ export function distinctOpenAssignments(records){
 }
 // A transcript that links multiple dialogue IDs is only one full conversation.
 // Match each candidate to at most one slot; reserve a second unseen variant.
-export function distinctDialogueAssignments(records,dialogIds,variantsPerDialogue){
- const allowed=new Set(dialogIds);
- return distinctAssignments(records,r=>r.scenario.turns.length>=4&&fullVariants.has(r.scenario.variant)
+function dialogueSlots(allowed,variantsPerDialogue){
+ return r=>r.scenario.turns.length>=4&&fullVariants.has(r.scenario.variant)
   ?r.scenario.links.filter(id=>allowed.has(id)).flatMap(id=>Array.from({length:variantsPerDialogue},(_,i)=>id+'/'+i))
-  :[]);
+  :[];
+}
+export function distinctDialogueAssignments(records,dialogIds,variantsPerDialogue){
+ return distinctAssignments(records,dialogueSlots(new Set(dialogIds),variantsPerDialogue));
+}
+// Both mandatory minima refer to additional distinct scenarios. The same
+// transcript can provide evidence for several criteria, but not occupy both
+// independent quota slots. The individual counts plus the combined maximum
+// establish that a disjoint assignment covering both quotas is possible.
+export function distinctIndependentAssignments(records,dialogIds){
+ const dialogue=dialogueSlots(new Set(dialogIds),2);
+ return distinctAssignments(records,r=>[
+  ...(r.scenario.variant==='open'?r.scenario.links.filter(id=>/^O\d{3}$/u.test(id)):[]),
+  ...dialogue(r),
+ ]);
 }
 const standardLengths={SD01:3,SD02:4,SD03:3,SD04:3,SD05:3,SD06:3,SD07:3,SD08:3};
 const fullVariants=new Set(['baseline','conversational','structural','boundary','open']);
@@ -96,6 +109,8 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  const dialogueIds=manifest.dialogs.map(d=>d.id);
  const independentDialogueCount=distinctDialogueAssignments(independentCandidates,dialogueIds,1);
  const independentDialogueWithReserve=distinctDialogueAssignments(independentCandidates,dialogueIds,2);
+ const independentCombinedCount=distinctIndependentAssignments(independentCandidates,dialogueIds);
+ const requiredCombinedCount=120+2*dialogueIds.length;
  const datasets=unique([...publicFixtures,...holdout].map(f=>f.dataSet));
  const missingLiveDataSets=datasets.filter(d=>!liveAcceptanceDatasets.includes(d));
  const blockers=[];
@@ -105,6 +120,7 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  if(standardMissing.length||standardDialogueMissing.length)blockers.push('STANDARD_BASELINE_MISSING');
  if(openMissing.length)blockers.push('PUBLIC_OPEN_EXAMPLES_MISSING');
  if(independentOpenCount<120)blockers.push('INDEPENDENT_OPEN_FLOOR_MISSING');
+ if(independentCombinedCount<requiredCombinedCount)blockers.push('INDEPENDENT_DISTINCT_TOTAL_MISSING');
  if(hidden.length!==independentCandidates.length)blockers.push('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP');
  if(missingLiveDataSets.length)blockers.push('LIVE_DATASET_IMPLEMENTATION_MISSING');
  // A file declaring independent_holdout is not evidence of independent
@@ -112,7 +128,7 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  blockers.push('INDEPENDENT_REVIEW_AND_OFFLINE_EVIDENCE_REQUIRED','STAGING_PREFLIGHT_REQUIRED');
  return {version:'cashneuro-acceptance-readiness/1',status:'BLOCKED',paidCalls:0,
   scope:'authoring_inventory_only_not_acceptance',blockers,missingTaskSlots,dialogueGaps,standardMissing,standardDialogueMissing,openMissing,publicFixtureOpenMissing,mappedTechnicalOpen,publicDialogueTechnical,publicDialogueMissing,
-  independent:{candidateOpenCases:independentOpenCount,requiredOpenCases:120,candidateDialogueAssignments:independentDialogueCount,requiredDialogueAssignments:dialogueIds.length,candidateDialogueAssignmentsWithReserve:independentDialogueWithReserve,requiredDialogueAssignmentsWithReserve:2*dialogueIds.length,declaredScenarios:hidden.length,uniqueUnseenCandidates:independentCandidates.length,authorship:'NOT_VERIFIED',families:'NOT_VERIFIED',novelty:'NOT_VERIFIED'},
+  independent:{candidateOpenCases:independentOpenCount,requiredOpenCases:120,candidateDialogueAssignments:independentDialogueCount,requiredDialogueAssignments:dialogueIds.length,candidateDialogueAssignmentsWithReserve:independentDialogueWithReserve,requiredDialogueAssignmentsWithReserve:2*dialogueIds.length,candidateCombinedAssignments:independentCombinedCount,requiredCombinedAssignments:requiredCombinedCount,declaredScenarios:hidden.length,uniqueUnseenCandidates:independentCandidates.length,authorship:'NOT_VERIFIED',families:'NOT_VERIFIED',novelty:'NOT_VERIFIED'},
   generated:{declaredScenarios:generated.length,uniqueUnseenCandidates:generatedUnique.length,independentAuthorship:false,countsTowardIndependentFloor:false,oracleReview:'REQUIRED'},
   missingLiveDataSets,stagingDatasetProvisioning:'NOT_VERIFIED',publicFixtures:manifest.publicFixtures};
 }
