@@ -47,11 +47,12 @@ function entry(raw:unknown,date:string):Entry{
   fields.add(field.field);
  }
  const table=raw.candidateTable;
- if(!record(table)||!stringArray(table.headings)||table.headings.length<1||table.headings.length>20||
-    !Array.isArray(table.rows)||table.rows.length<1||table.rows.length>29||
-    !table.rows.every(row=>stringArray(row)&&row.length===table.headings.length))invalid();
- const rows=table.rows as string[][];
- const terms=parsePublishedBankRows(product,table.headings.map(normalize),rows.map(row=>row.map(normalize)));
+ if(!record(table))invalid();
+ const {headings,rows}=table;
+ if(!stringArray(headings)||headings.length<1||headings.length>20||
+    !Array.isArray(rows)||rows.length<1||rows.length>29||
+    !rows.every(row=>stringArray(row)&&row.length===headings.length))invalid();
+ const terms=parsePublishedBankRows(product,headings.map(normalize),(rows as string[][]).map(row=>row.map(normalize)));
  return {bank,product,bodySha256:raw.bodySha256,reviewSha256:raw.reviewSha256,documentUrl:raw.documentUrl,terms};
 }
 const overlaps=(a:PublishedBankTerms,b:PublishedBankTerms)=>a.months===b.months&&
