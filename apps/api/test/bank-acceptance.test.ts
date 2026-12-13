@@ -319,7 +319,7 @@ function pdfReviewCandidate(rate='10',body='a',from='2026-01-01',through='2026-1
   captureManifestSha256:'c'.repeat(64),evidenceManifestSha256:'d'.repeat(64),captureRevision:'e'.repeat(40),
   capturedAt:'2026-12-13T00:00:00.000Z',bank:'tbank',product:'cash_credit',
   sourceUrl,documentUrl:new URL('/tariffs/example.pdf',sourceUrl).href,
-  unresolvedFields:[] as string[],blankPages:[] as number[],
+  unresolvedFields:[] as string[],blankPages:[] as number[],pageCount:2,claimedReviewedPages:2,
   fields:fields.map(field=>({field,state:'documented',citations:1})),
   candidateTable:{headings,rows:[['от 100000 до 500000','12',rate,'аннуитетный','без комиссий, страхования и обязательных услуг',from,through]]}};
 }
@@ -337,6 +337,8 @@ test('reviewed PDF candidates use strict shared tariff contracts and never admit
  assert.equal(reconcileReviewedBankTerms([expired],date).disposition,'NO_CURRENT_TERMS');
  const foreign={...a,documentUrl:'https://example.org/tariff.pdf'};
  assert.throws(()=>reconcileReviewedBankTerms([foreign],date),/BANK_PDF_CANDIDATE_INVALID/);
+ const incomplete={...a,claimedReviewedPages:1};
+ assert.throws(()=>reconcileReviewedBankTerms([incomplete],date),/BANK_PDF_CANDIDATE_INVALID/);
  const blank={...a,blankPages:[2]};
  assert.throws(()=>reconcileReviewedBankTerms([blank],date),/BANK_PDF_CANDIDATE_INVALID/);
  const unresolved={...a,unresolvedFields:['nominal_rate']};
