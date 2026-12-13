@@ -560,7 +560,7 @@ test('mortgage tariffs require explicit credit amount, collateral and conditiona
  assert.equal(applyPublicBankScenario(selection,await read(variable),'2026-11-17').kind,'missing');
 });
 test('refinancing uses old debt and remaining term separately from new bank terms and transition costs',async()=>{
- const question='Рассчитай рефинансирование кредитов в Банке ДОМ.РФ по официальному тарифу; остаток долга 1000000 рублей; текущая ставка 18% годовых; оставшийся срок 36 месяцев; новый срок 24 месяца; текущий график аннуитетный; разовые расходы 10000 рублей; условно при соответствии требованиям банка';
+ const question='Рассчитай рефинансирование кредитов в Банке ДОМ.РФ по официальному тарифу; остаток долга 1000000 рублей; текущая фиксированная ставка 18% годовых; оставшийся срок 36 месяцев; новый срок 24 месяца; текущий график аннуитетный; ежемесячные расходы по старому кредиту 0 рублей; разовые расходы 10000 рублей; условно при соответствии требованиям банка';
  const subject={kind:'bank_offer_scenario',bank:'domrf',product:'credit_refinance',amountQuote:'1000000 рублей',termQuote:'24 месяца'} as const;
  const selection=publicBankScenarioSelection(subject,question);
  const cells=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
@@ -569,14 +569,14 @@ test('refinancing uses old debt and remaining term separately from new bank term
   assert.equal(String(url),bankOfferPage('domrf','credit_refinance')!.url);assert.equal(init?.body,undefined);return new Response(html);
  },now,true);
  const app=applyPublicBankScenario(selection,result,'2026-11-17');
- assert.equal(app.kind==='calculation'&&app.result.kind,'refinance');
- if(app.kind==='calculation'&&app.result.kind==='refinance'&&'metrics'in app.result){
+ assert.equal(app.kind==='calculation'&&app.result.kind,'refinance_contract');
+ if(app.kind==='calculation'&&app.result.kind==='refinance_contract'&&'metrics'in app.result){
   assert.equal(app.result.metrics.find(m=>m.metricId==='cost')?.value,'1000000');
   const old=app.result.scenarios?.[0],fresh=app.result.scenarios?.[1];
   assert.equal(old?.kind==='loan'&&old.input.months,36);
   assert.equal(fresh?.kind==='loan'&&fresh.input.months,24);
  }
- for(const modified of [question.replace('разовые расходы 10000 рублей',''),question.replace('текущий график аннуитетный','текущий график дифференцированный'),question.replace('новый срок','оставшийся срок')])
+ for(const modified of [question.replace('разовые расходы 10000 рублей',''),question.replace('ежемесячные расходы по старому кредиту 0 рублей',''),question.replace('новый срок','оставшийся срок')])
   assert.equal(applyPublicBankScenario(publicBankScenarioSelection(subject,modified),result,'2026-11-17').kind,'missing');
 });
 
@@ -600,4 +600,27 @@ test('savings account source calculation preserves dated movements and refuses u
  for(const modified of [question.replace('начальная сумма','сумма'),question+'; сниму ещё 1000 рублей',question.replace('2026-01-16','2026-02-16'),question.replace('снятия:','расходы:')]){
   assert.equal(applyPublicBankScenario(publicBankScenarioSelection(subject,modified),result,'2026-01-01').kind,'missing');
  }
+});
+
+test('refinancing contract compares differentiated and annuity payments with all explicit costs',async()=>{
+ const {calculateFinancial}=await import('../../../packages/analyzer/src/calculators.ts');
+ const input={kind:'refinance_contract',principalRubles:'120000',currentRatePercent:'12',currentMonths:12,currentPayment:'differentiated',currentMonthlyCostsRubles:'100',
+  newRatePercent:'0',newMonths:12,newPayment:'annuity',newMonthlyCostsRubles:'200',upfrontFeesRubles:'3000'};
+ const r=calculateFinancial(input);
+ assert.equal(r.kind,'refinance_contract');
+ assert.ok('metrics'in r);
+ if('metrics'in r){
+  const value=(id:string)=>r.metrics.find(m=>m.metricId===id)?.value;
+  // Old interest 7800 + fees 1200, new monthly costs 2400 + upfront 3000.
+  assert.equal(value('current_total'),'12900000');
+  assert.equal(value('new_total'),'12540000');
+  assert.equal(value('net_result'),'360000');
+  assert.equal(value('current_payment'),'1130000');
+  assert.equal(value('payment'),'1020000');
+  const old=r.scenarios?.[0],fresh=r.scenarios?.[1];
+  assert.equal(old?.kind==='loan'&&old.input.payment,'differentiated');
+  assert.equal(fresh?.kind==='loan'&&fresh.input.payment,'annuity');
+ }
+ assert.throws(()=>calculateFinancial({...input,currentMonthlyCostsRubles:undefined}));
+ assert.throws(()=>calculateFinancial({...input,newPayment:'unknown'}));
 });
