@@ -3,8 +3,8 @@ import {test} from 'node:test';
 import {mkdtemp,readFile,rm,writeFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {collectBankMatrix,bankMatrixSummary,replayBankReview} from '../../../scripts/analyzer-bank-acceptance.ts';
-import {bankOfferPage,bankOfferBanks,bankOfferProducts} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts} from '../../../scripts/analyzer-bank-acceptance.ts';
+import {bankOfferPage,bankOfferBanks,bankOfferProducts,bankPageByteLimit} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 
 test('bank matrix covers every registry pair, captures only bounded public responses and replays reviewed evidence',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'bank-matrix-test-'));
@@ -47,7 +47,13 @@ test('bank matrix covers every registry pair, captures only bounded public respo
   assert.equal((await replayBankReview(dir,{...review,rows:[{...review.rows[0],expectedTerms:[{...expected,annualRatePercent:'99'}]}]},revision)).mismatches,1);
   await assert.rejects(replayBankReview(dir,{...review,manifestSha256:'0'.repeat(64)},revision));
   await assert.rejects(replayBankReview(dir,{...review,rows:[...review.rows,...review.rows]},revision));
+  const inspect=await inspectCapturedBankFacts(dir,manifestSha256,'b'.repeat(40));
+  assert.equal(inspect.captureRevision,revision);assert.equal(inspect.currentRevision,'b'.repeat(40));
+  assert.equal(inspect.results.find(r=>r.bank==='tbank'&&r.product==='deposit')?.exactTerms,1);
+  assert.equal(inspect.status,'BLOCKED_PENDING_INDEPENDENT_REVIEW');
+  await assert.rejects(inspectCapturedBankFacts(dir,'0'.repeat(64),revision));
   await writeFile(join(dir,'tbank--deposit.bin'),html+'changed');
+  await assert.rejects(inspectCapturedBankFacts(dir,manifestSha256,revision));
   await assert.rejects(replayBankReview(dir,review,revision));
  }finally{await rm(dir,{recursive:true,force:true});}
 });
@@ -202,4 +208,16 @@ test('observed Sber error page and T-Bank nested product heading are classified 
  const tbank=await readFinancialSources({kind:'bank_offers',banks:['tbank'],product:'cash_credit'},date,async()=>new Response('<nav>Вклад до 20% годовых</nav><h1><p>Оформите кредит наличными онлайн</p></h1><p>Рассчитайте условия</p>'),clock,true);
  assert.equal(tbank.sources[0]!.facts[0]!.label,'Проверенный заголовок продукта');
  assert.equal(tbank.sources[0]!.publishedBankTerms,undefined);
+});
+
+test('only two observed T-Bank pages receive an increased bounded byte budget',async()=>{
+ const url=bankOfferPage('tbank','deposit')!.url;
+ assert.equal(bankPageByteLimit(url),4_000_000);
+ assert.equal(bankPageByteLimit(bankOfferPage('tbank','savings_account')!.url),4_000_000);
+ assert.equal(bankPageByteLimit(url+'?other=1'),2_000_000);
+ assert.equal(bankPageByteLimit(bankOfferPage('tbank','cash_credit')!.url),2_000_000);
+ const req={kind:'bank_offers',banks:['tbank'],product:'deposit'} as const,date='2026-12-13',clock=()=>new Date(date+'T12:00:00Z');
+ const read=(n:number)=>readFinancialSources(req,date,async()=>new Response('<h1>Т-Вклад</h1><script>'+ 'x'.repeat(n)+'</script>'),clock,true).then(r=>r.sources[0]!);
+ assert.equal((await read(2_100_000)).facts[0]!.label,'Проверенный заголовок продукта');
+ assert.equal((await read(4_000_000)).facts[0]!.label,'Статус проверки');
 });

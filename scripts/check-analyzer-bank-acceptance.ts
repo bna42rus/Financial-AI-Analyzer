@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {publicFinancialFetch} from '../apps/api/src/financial-sources.ts';
-import {collectBankMatrix,bankMatrixSummary,replayBankReview} from './analyzer-bank-acceptance.ts';
+import {collectBankMatrix,bankMatrixSummary,replayBankReview,inspectCapturedBankFacts} from './analyzer-bank-acceptance.ts';
 const args=process.argv.slice(2),revision=args.find(a=>/^--sha=[a-f0-9]{40}$/u.test(a))?.slice(6);
 if(!revision)throw new TypeError('BANK_ACCEPTANCE_SHA_REQUIRED');
 if(args.length===2&&args.includes('--capture')){
@@ -19,6 +19,11 @@ if(args.length===2&&args.includes('--capture')){
  await writeFile(join(dir,'review-template.json'),JSON.stringify(reviewTemplate,null,2)+'\n',{mode:0o600,flag:'wx'});
  console.log(JSON.stringify(report));
  process.exitCode=2; // Collection alone is never paid admission.
+}else if(args.length===3&&args.some(a=>a.startsWith('--inspect-capture='))&&args.some(a=>a.startsWith('--manifest-sha='))){
+ const dir=args.find(a=>a.startsWith('--inspect-capture='))!.slice('--inspect-capture='.length);
+ const hash=args.find(a=>a.startsWith('--manifest-sha='))!.slice('--manifest-sha='.length);
+ console.log(JSON.stringify(await inspectCapturedBankFacts(dir,hash,revision)));
+ process.exitCode=2;
 }else if(args.length===3&&args.some(a=>a.startsWith('--replay='))&&args.some(a=>a.startsWith('--review='))){
  const dir=args.find(a=>a.startsWith('--replay='))!.slice(9),review=args.find(a=>a.startsWith('--review='))!.slice(9);
  const meta=await lstat(review);

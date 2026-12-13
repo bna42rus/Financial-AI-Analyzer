@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {lstat,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
-import {bankOfferBanks,bankOfferProducts,bankOfferPage} from '../packages/analyzer/src/bank-offer-directory.ts';
+import {bankOfferBanks,bankOfferProducts,bankOfferPage,bankPageByteLimit} from '../packages/analyzer/src/bank-offer-directory.ts';
 import {validSourceDay} from '../packages/analyzer/src/financial-sources.ts';
 import type {BankOfferRequest,PublishedBankTerms,VerifiedSource} from '../packages/analyzer/src/financial-sources.ts';
 import {readFinancialSources} from '../apps/api/src/financial-sources.ts';
@@ -13,7 +13,6 @@ import {readFinancialSources} from '../apps/api/src/financial-sources.ts';
 type Bank=BankOfferRequest['banks'][number];
 type Product=BankOfferRequest['product'];
 type Identity={bank:Bank;product:Product};
-const maxBody=2_000_000;
 const maxManifest=8_000_000;
 const digest=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
 const isSha=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/u.test(s);
@@ -34,8 +33,8 @@ function networkCodes(error:unknown,depth=0):string[]{
  return [...code,...(error instanceof AggregateError?error.errors.slice(0,8).flatMap(e=>networkCodes(e,depth+1)):[]),
  ...('cause'in error?networkCodes(error.cause,depth+1):[])];
 }
-async function boundedBody(response:Response){
- const copy=response.clone(),reader=copy.body?.getReader();
+async function boundedBody(response:Response,limit:number){
+ const reader=response.body?.getReader();
  if(!reader)throw new TypeError('BANK_ACCEPTANCE_EMPTY_BODY');
  const chunks:Uint8Array[]=[];let total=0,complete=false;
  try{
@@ -43,14 +42,14 @@ async function boundedBody(response:Response){
    const part=await reader.read();
    if(part.done){complete=true;break;}
    total+=part.value.byteLength;
-   if(total>maxBody)throw Object.assign(new Error('body too large'),{code:'BANK_ACCEPTANCE_BODY_LIMIT'});
+   if(total>limit)throw Object.assign(new Error('body too large'),{code:'BANK_ACCEPTANCE_BODY_LIMIT'});
    chunks.push(part.value);
   }
   if(!total)throw new TypeError('BANK_ACCEPTANCE_EMPTY_BODY');
   return Buffer.concat(chunks,total);
  }finally{
-  // Awaiting cancellation of a tee before its other branch is read can hang.
   if(!complete)void reader.cancel().catch(()=>{});
+  reader.releaseLock();
  }
 }
 function currentTerms(source:VerifiedSource,date:string){
@@ -84,20 +83,24 @@ export async function collectBankMatrix(dir:string,revision:string,transport:typ
     if(String(url)!==page.url||init?.redirect!=='error'||(init?.method??'GET')!=='GET'||init?.body!=null)invalid();
     let response:Response;
     try{response=await transport(url,init);}
-    catch(error){row.networkCode=networkCodes(error)[0]??'FETCH_FAILURE';throw error;}
+    catch(error){row.networkCode=networkCodes(error)[0]??'FETCH_FAILURE';
+     if(row.networkCode==='FINANCIAL_SOURCE_TOO_LARGE')row.status='BODY_FAILURE';
+     throw error;}
     row.response=response.status;
     if(response.status!==200){row.status='HTTP_FAILURE';await response.body?.cancel().catch(()=>{});return response;}
     row.status='BODY_FAILURE';
     try{
      if(response.url&&response.url!==page.url)invalid();
-     const bytes=await boundedBody(response);
+     const bytes=await boundedBody(response,bankPageByteLimit(page.url));
      const type=response.headers.get('content-type')??'';
      if(type.length>200||/[\r\n]/u.test(type))invalid();
      const hash=digest(bytes);
      // Raw public pages are private, inert bytes; never render, execute or upload them automatically.
      await writeFile(join(dir,bodyName(bank,product)),bytes,{flag:'wx',mode:0o600});
      Object.assign(row,{bodySha256:hash,bodyBytes:bytes.byteLength,contentType:type,status:'EXTRACTION_FAILURE'});
-     return response;
+     // Use the exact saved decoded bytes, without teeing a potentially
+     // unbounded response into a second stream before extraction.
+     return new Response(new Uint8Array(bytes),{status:200,headers:{'content-type':type}});
     }catch(error){row.networkCode=networkCodes(error)[0]??'BODY_CAPTURE_FAILED';void response.body?.cancel().catch(()=>{});throw error;}
    };
    const result=await readFinancialSources({kind:'bank_offers',banks:[bank],product},date,fetcher,()=>new Date(checkedAt),true)
@@ -152,7 +155,7 @@ export async function replayBankReview(dir:string,reviewRaw:unknown,currentRevis
   if(seen.has(key)||!row?.url||!isSha(row.bodySha256)||item.bodySha256!==row.bodySha256||
     !Array.isArray(item.expectedTerms)||item.expectedTerms.length>30||typeof item.notes!=='string'||!item.notes.trim()||item.notes.length>4000)invalid();
   seen.add(key);
-  const body=await readPrivate(dir,bodyName(item.bank,item.product),maxBody);
+  const body=await readPrivate(dir,bodyName(item.bank,item.product),bankPageByteLimit(row.url));
   if(digest(body)!==item.bodySha256||body.length!==row.bodyBytes||row.response!==200||typeof row.contentType!=='string')invalid();
   const date=manifest.checkedAt.slice(0,10);
   // Only the captured bytes and the registered URL are available during replay.
@@ -167,4 +170,41 @@ export async function replayBankReview(dir:string,reviewRaw:unknown,currentRevis
  return {version:'cashneuro-bank-replay/1',captureRevision:manifest.revision,currentRevision,manifestSha256:manifestHash,
   provenance:manifest.provenance,paidCalls:0,reviewer:review.reviewer,authorship:'NOT_VERIFIED',status:'BLOCKED_PENDING_ADMISSION',
   reviewed:results.length,matchedTerms:results.filter(x=>x.status==='MATCH_TERMS').length,mismatches:results.filter(x=>x.status==='MISMATCH').length,results};
+}
+
+/** Diagnostic replay across directory revisions. Never fetches a live URL.
+ * Only unchanged registered product addresses are processed. This is not a
+ * reviewer-authenticated result and cannot open the paid gate. */
+export async function inspectCapturedBankFacts(dir:string,expectedManifestHash:string,currentRevision:string){
+ if(!isSha(expectedManifestHash)||!/^[a-f0-9]{40}$/u.test(currentRevision))invalid();
+ const bytes=await readPrivate(dir,'manifest.json',maxManifest);
+ if(digest(bytes)!==expectedManifestHash)invalid();
+ const manifest=JSON.parse(bytes.toString('utf8')) as Manifest;
+ if(manifest.version!=='cashneuro-bank-acceptance/1'||!['live_public_http','synthetic_test'].includes(manifest.provenance)||
+   !/^[a-f0-9]{40}$/u.test(manifest.revision)||manifest.paidCalls!==0||!validSourceDay(manifest.checkedAt.slice(0,10))||
+   new Date(manifest.checkedAt).toISOString()!==manifest.checkedAt||!Array.isArray(manifest.rows)||manifest.rows.length!==all.length)invalid();
+ const date=manifest.checkedAt.slice(0,10),seen=new Set<string>();
+ const results:{bank:Bank;product:Product;status:string;facts?:VerifiedSource['facts'];exactTerms?:number}[]=[];
+ for(const row of manifest.rows){
+  assertIdentity(row.bank,row.product);
+  const key=identity(row.bank,row.product);
+  if(seen.has(key))invalid();
+  seen.add(key);
+  if(!row.bodySha256)continue;
+  if(!isSha(row.bodySha256)||row.response!==200||typeof row.contentType!=='string'||row.contentType.length>200||typeof row.url!=='string')invalid();
+  if(bankOfferPage(row.bank,row.product)?.url!==row.url){
+   results.push({bank:row.bank,product:row.product,status:'URL_CHANGED_SKIPPED'});
+   continue;
+  }
+  const body=await readPrivate(dir,bodyName(row.bank,row.product),bankPageByteLimit(row.url));
+  if(digest(body)!==row.bodySha256||body.length!==row.bodyBytes)invalid();
+  const request:BankOfferRequest={kind:'bank_offers',banks:[row.bank],product:row.product};
+  const source=(await readFinancialSources(request,date,async(url,init)=>{
+   if(String(url)!==row.url||init?.redirect!=='error'||init?.body!=null)invalid();
+   return new Response(new Uint8Array(body),{status:200,headers:{'content-type':row.contentType!}});
+  },()=>new Date(manifest.checkedAt),true)).sources[0]!;
+  results.push({bank:row.bank,product:row.product,status:'REPLAYED',facts:source.facts,exactTerms:currentTerms(source,date).length});
+ }
+ return {version:'cashneuro-bank-facts-replay/1',captureRevision:manifest.revision,currentRevision,checkedAt:manifest.checkedAt,provenance:manifest.provenance,
+  manifestSha256:expectedManifestHash,paidCalls:0,status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',results};
 }

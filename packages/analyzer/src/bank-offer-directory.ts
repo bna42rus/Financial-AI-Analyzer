@@ -125,3 +125,9 @@ export function bankOfferPage(bank: BankOfferBank, product: Product): Page|undef
 }
 export const bankOfferUrls: ReadonlySet<string> = new Set(
   bankOfferBanks.flatMap(bank => bankOfferProducts.flatMap(product => bankOfferPage(bank,product)?.url??[])));
+
+/** Larger HTML shells observed on two T-Bank product pages. Exact URLs only;
+ * the same decoded-byte budget is shared by transport, extractor and replay. */
+export function bankPageByteLimit(url:string):number{
+ return url===bankOfferPage('tbank','deposit')?.url||url===bankOfferPage('tbank','savings_account')?.url?4_000_000:2_000_000;
+}

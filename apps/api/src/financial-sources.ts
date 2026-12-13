@@ -4,7 +4,7 @@ import {request as httpsRequest} from 'node:https';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {FinancialSourcesResult,FinancialSourceRequest,VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
-import {bankOfferPage,bankOfferUrls} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+import {bankOfferPage,bankOfferUrls,bankPageByteLimit} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 import {parseBankOfferPage,unavailableBankOffer} from './bank-offers.ts';
 import {PublicSourceCache,publicSourceLimits} from './public-source-cache.ts';
 export class FinancialSourceError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
@@ -27,7 +27,7 @@ const bankCaHosts=new Set([
  'www.mtsbank.ru','www.psbank.ru','sovcombank.ru','www.tbank.ru',
  'www.uralsib.ru','www.rshb.ru',
 ]);
-const bankResponseLimit=2_000_000;
+// Per-page size budget is shared with the public evidence collector.
 export function pinnedBankCertificate(pem:string):string{
  let certificate:X509Certificate;
  try{certificate=new X509Certificate(pem);}catch{error('FINANCIAL_SOURCE_BANK_CA_UNTRUSTED');}
@@ -76,7 +76,7 @@ async function requestBankWithPinnedCa(url:URL,init:RequestInit):Promise<Respons
    const chunks:Buffer[]=[];let size=0;
    res.on('data',(chunk:Buffer)=>{
     size+=chunk.length;
-    if(size>bankResponseLimit){reject(new FinancialSourceError('FINANCIAL_SOURCE_TOO_LARGE'));res.destroy();return;}
+    if(size>bankPageByteLimit(url.href)){reject(new FinancialSourceError('FINANCIAL_SOURCE_TOO_LARGE'));res.destroy();return;}
     chunks.push(chunk);
    });
    res.on('error',reject);
@@ -309,7 +309,7 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    const key=JSON.stringify({kind:'bank_offers',product,bank,date});
    try{
     const fetchOffer=async ()=>{
-     const html=await bounded(fetcher,page.url,{},'html',2_000_000);
+     const html=await bounded(fetcher,page.url,{},'html',bankPageByteLimit(page.url));
      return parseBankOfferPage(bank,product,html,retrievedAt,0);
     };
     const result=await publicCache.get(fetcher,freshBankTerms?'fresh:'+key:key,at,freshBankTerms?0:5*60000,async onPartial=>{
