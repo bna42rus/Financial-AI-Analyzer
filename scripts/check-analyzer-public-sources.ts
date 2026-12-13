@@ -13,16 +13,25 @@ const requests: FinancialSourceRequest[] = [
 ];
 type TransportObservation = {response:number|'NO_RESPONSE'; transport:string};
 const observations = [];
+function causeCodes(error:unknown, depth=0):string[]{
+ if(depth>4||!error||typeof error!=='object')return [];
+ const code='code' in error&&typeof error.code==='string'?[error.code]:[];
+ const children=error instanceof AggregateError?error.errors:[];
+ return [...code,...children.slice(0,8).flatMap(child=>causeCodes(child,depth+1)),
+  ...('cause' in error?causeCodes(error.cause,depth+1):[])];
+}
 function failure(error:unknown):TransportObservation{
- const cause=error instanceof Error&&error.cause&&typeof error.cause==='object'&&'code' in error.cause?error.cause.code:undefined;
+ const codes=causeCodes(error);
  const transport=error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'TIMEOUT':
-  cause==='ENOTFOUND'||cause==='EAI_AGAIN'?'DNS_FAILURE':
-  cause==='ECONNREFUSED'||cause==='ENETUNREACH'||cause==='UND_ERR_CONNECT_TIMEOUT'?'CONNECT_FAILURE':
-  cause==='UNABLE_TO_VERIFY_LEAF_SIGNATURE'||cause==='CERT_HAS_EXPIRED'||cause==='ERR_TLS_CERT_ALTNAME_INVALID'?'TLS_FAILURE':'FETCH_FAILURE';
+  codes.some(code=>['ENOTFOUND','EAI_AGAIN'].includes(code))?'DNS_FAILURE':
+  codes.some(code=>['ECONNREFUSED','ENETUNREACH','EHOSTUNREACH','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(code))?'CONNECT_FAILURE':
+  codes.some(code=>/^(?:ERR_(?:TLS|SSL)_[A-Z_]+|CERT_[A-Z_]+|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)$/u.test(code))?'TLS_FAILURE':
+  codes.some(code=>['ECONNRESET','EPIPE','UND_ERR_SOCKET'].includes(code))?'CONNECTION_CLOSED':'FETCH_FAILURE';
  return {response:'NO_RESPONSE',transport};
 }
 async function observe(response:Response):Promise<TransportObservation>{
  if(response.ok)return {response:response.status,transport:'HTTP_OK'};
+ if([301,302,303,307,308].includes(response.status))return {response:response.status,transport:'HTTP_REDIRECT'};
  let transport='HTTP_ERROR';
  if(response.status===503&&response.headers.get('server')?.toLowerCase()==='envoy'){
   const reader=response.body?.getReader();
@@ -43,7 +52,9 @@ for (const request of requests) {
   const fetcher: typeof fetch = async (url,input) => {
     const host = new URL(url.toString()).hostname;
     try{
-      const response = await fetch(url,input);
+      // Observe a redirect as a response. The production extractor still
+      // rejects it and the probe never follows Location.
+      const response = await fetch(url,{...input,redirect:'manual'});
       responses.set(host,await observe(response));
       return response;
     }catch(error){responses.set(host,failure(error));throw error;}
@@ -57,16 +68,19 @@ for (const request of requests) {
       // The CBR extractors return only after validating their respective date and numeric values.
       const publicFactVerified = bank ? source.facts.some(fact => fact.label === 'Проверенный заголовок продукта') : Boolean(source.publishedDate);
       const needsExactTariffs = bank && request.product !== 'secondary_mortgage';
+      const observation = responses.get(host) ?? {response:'NO_RESPONSE',transport:'NOT_OBSERVED'};
       observations.push({
         source:request.kind, host, ...(bank ? {product:request.product, exactTariffs} : {}),
-        ...(responses.get(host) ?? {response:'NO_RESPONSE',transport:'NOT_OBSERVED'}), publicFactVerified,
+        ...observation, publicFactVerified,
+        resultStage: observation.transport!=='HTTP_OK'?'transport':!publicFactVerified?'extraction':needsExactTariffs&&!exactTariffs?'exact_terms':'verified',
         status:!publicFactVerified ? 'UNVERIFIED' : needsExactTariffs && !exactTariffs ? 'EXACT_TERMS_UNVERIFIED' : 'VERIFIED',
       });
     }
   } catch (error) {
     const code = error instanceof Error && /^FINANCIAL_SOURCE_[A-Z_]+$/u.test(error.message) ? error.message : 'PUBLIC_SOURCE_CHECK_FAILED';
     for(const [host,response] of responses.size?responses:new Map([['www.cbr.ru',{response:'NO_RESPONSE',transport:'NOT_OBSERVED'}]]))
-      observations.push({source:request.kind, host, ...response, status:'UNVERIFIED', code});
+      observations.push({source:request.kind, host, ...response, status:'UNVERIFIED', code,
+        resultStage:response.transport==='HTTP_OK'?'extraction':'transport'});
   }
 }
 const ready = observations.length === bankOfferBanks.length * bankOfferProducts.length + 2 && observations.every(source => source.status === 'VERIFIED');

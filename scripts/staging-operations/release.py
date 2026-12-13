@@ -207,12 +207,17 @@ def show_systemd():
     fields = ("WorkingDirectory", "NoNewPrivileges", "DynamicUser", "ProtectSystem",
               "ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost", "ExecStop", "ExecStopPost",
               "ExecReload", "ExecStartEx", "DropInPaths")
-    output = run("/usr/bin/systemctl", "show", UNIT, *["--property=" + field for field in fields]).decode()
+    output = run("/usr/bin/systemctl", "show", "--all", UNIT, *["--property=" + field for field in fields]).decode()
     values = dict(line.split("=", 1) for line in output.splitlines())
-    if not set(fields).issubset(values) or values["DynamicUser"] != "yes" or values["NoNewPrivileges"] != "yes" or (
-        values["ProtectSystem"] != "strict"
+    if not set(fields).issubset(values):
+        fail("STAGING_PROMOTION_SERVICE_PROPERTIES_REQUIRED")
+    for property_name, expected, code in (
+        ("DynamicUser", "yes", "STAGING_PROMOTION_DYNAMIC_USER_REQUIRED"),
+        ("NoNewPrivileges", "yes", "STAGING_PROMOTION_NO_NEW_PRIVILEGES_REQUIRED"),
+        ("ProtectSystem", "strict", "STAGING_PROMOTION_PROTECT_SYSTEM_REQUIRED"),
     ):
-        fail("STAGING_PROMOTION_SERVICE_SANDBOX_REQUIRED")
+        if values[property_name] != expected:
+            fail(code)
     return values
 
 

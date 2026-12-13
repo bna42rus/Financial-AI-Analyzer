@@ -20,6 +20,22 @@ PG = Path("/usr/lib/postgresql/18/bin")
 NODE = ("/usr/bin/node", "--experimental-transform-types")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 SHA = re.compile(r"[a-f0-9]{40}")
+LEGACY_SELECTOR_SHA = "6fd082a62bfa70b32d5bafba9daee322e27fcef4"
+# This retained release validates the same registrations but predates --batches.
+LEGACY_SELECTOR = r"""
+import {readFile} from 'node:fs/promises';
+import {loadPublicAcceptanceFixtures} from './scripts/analyzer-v2-coverage.mjs';
+import {publicAcceptanceHttpTests} from './scripts/analyzer-offline-test-selection.mjs';
+const source = await readFile('apps/api/test/analyzer-next-http.test.ts', 'utf8');
+const registrations = publicAcceptanceHttpTests(await loadPublicAcceptanceFixtures(), source);
+const patterns = [];
+for (let offset = 0; offset < registrations.length; offset += 10) {
+    const names = registrations.slice(offset, offset + 10)
+        .map(row => row.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'));
+    patterns.push('^(?:' + names.join('|') + ')$');
+}
+console.log(JSON.stringify(patterns));
+"""
 UNKNOWN = {"phase": "blocked", "code": "STAGING_OFFLINE_FAILED"}
 
 
@@ -47,7 +63,10 @@ def run(args, cwd, timeout, *, output=subprocess.PIPE, env=ENV):
 def run_tests(source, state, report_progress):
     if not (PG / "initdb").is_file() or not (source / "apps/api/node_modules/tsx").exists():
         return {"phase": "blocked", "code": "STAGING_OFFLINE_DEPENDENCIES_REQUIRED"}
-    selection = json.loads(run([*NODE, "scripts/analyzer-offline-test-selection.mjs", "--batches"], source, 30))
+    command = [*NODE, "scripts/analyzer-offline-test-selection.mjs", "--batches"]
+    if source.name == LEGACY_SELECTOR_SHA:
+        command = [*NODE, "--input-type=module", "--eval", LEGACY_SELECTOR]
+    selection = json.loads(run(command, source, 30))
     if not isinstance(selection, list) or not 1 <= len(selection) <= 30 or not all(
         type(pattern) is str and 1 <= len(pattern) <= 8000 for pattern in selection
     ):

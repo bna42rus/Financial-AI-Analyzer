@@ -85,6 +85,26 @@ class StagingOperationsTests(unittest.TestCase):
         with self.assertRaisesRegex(R["Blocked"], "DROPIN_UNSUPPORTED"):
             R["normalized_backend"](config.replace(b"/usr/bin/python3", b"/bin/sh"), old, new)
 
+    def test_sandbox_reads_empty_systemd_properties_and_fails_closed(self):
+        names = ("WorkingDirectory", "NoNewPrivileges", "DynamicUser", "ProtectSystem",
+                 "ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost", "ExecStop", "ExecStopPost",
+                 "ExecReload", "ExecStartEx", "DropInPaths")
+        values = dict.fromkeys(names, "")
+        values.update(NoNewPrivileges="yes", DynamicUser="yes", ProtectSystem="strict")
+
+        def systemctl(*args):
+            self.assertIn("--all", args)
+            return "".join(f"{key}={value}\n" for key, value in values.items()).encode()
+
+        with patch.dict(R["show_systemd"].__globals__, {"run": systemctl}):
+            self.assertEqual(R["show_systemd"]()["ExecStartPost"], "")
+            values["ProtectSystem"] = "full"
+            with self.assertRaisesRegex(R["Blocked"], "PROTECT_SYSTEM_REQUIRED"):
+                R["show_systemd"]()
+            del values["ExecStartEx"]
+            with self.assertRaisesRegex(R["Blocked"], "SERVICE_PROPERTIES_REQUIRED"):
+                R["show_systemd"]()
+
     def test_migrations_and_lockfile_cannot_ride_a_compatible_switch(self):
         with tempfile.TemporaryDirectory() as work:
             old, new = (Path(work) / name for name in ("old", "new"))
