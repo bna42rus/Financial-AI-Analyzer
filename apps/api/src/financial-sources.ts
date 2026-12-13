@@ -7,6 +7,7 @@ import {dateFact} from '../../../packages/finance-core/src/model.ts';
 import {bankOfferPage,bankOfferUrls,bankPageByteLimit,bankTariffReference,bankTariffUrls} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 import {parseBankOfferPage,unavailableBankOffer} from './bank-offers.ts';
 import {parseBankTariffReference} from './bank-tariff-documents.ts';
+import {resolvePinnedBankPdf} from './approved-bank-pdf.ts';
 import {PublicSourceCache,publicSourceLimits} from './public-source-cache.ts';
 export class FinancialSourceError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function error(code='FINANCIAL_SOURCE_UNAVAILABLE'):never{throw new FinancialSourceError(code);}
@@ -314,6 +315,9 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
      try{
       const html=await bounded(fetcher,page.url,{},'html',bankPageByteLimit(page.url));
       offer=parseBankOfferPage(bank,product,html,retrievedAt,0);
+      const reviewed=await resolvePinnedBankPdf(bank,product,date,retrievedAt,html,offer,freshBankTerms,
+       url=>bounded(fetcher,url,{},'html',bankPageByteLimit(url)),fetcher);
+      if(reviewed)return reviewed;
      }catch(e){failure=e;}
      const reference=includeTariffReferences?bankTariffReference(bank,product):undefined;
      // Keep the entire request within the existing per-bank cache slot.
