@@ -10,6 +10,7 @@ StandardError=null
 RuntimeMaxSec=90s
 NoNewPrivileges=yes
 ProtectSystem=strict
+ReadWritePaths=/etc/cashneuro-analyzer-acceptance
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

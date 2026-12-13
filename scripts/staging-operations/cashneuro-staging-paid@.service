@@ -1,0 +1,24 @@
+[Unit]
+Description=CashNeuro owner-approved Staging acceptance job %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/paid.py %i
+TimeoutStartSec=7200s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cashneuro-staging-promotion /var/lib/cashneuro-staging-paid-workers /run/lock
+InaccessiblePaths=-/etc/cashneuro/staging/release-github-token
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+LimitCORE=0
+LimitFSIZE=24000000
+MemoryMax=768M
+TasksMax=120

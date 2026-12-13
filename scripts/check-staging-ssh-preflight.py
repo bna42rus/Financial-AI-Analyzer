@@ -143,7 +143,8 @@ def main():
         raise ValueError("Expected a full Git SHA")
     if args.operation and not re.fullmatch(
         r"release (?:status|sources|job (?:deploy|rollback)-[a-f0-9]{40})|"
-        r"(?:deploy|rollback) [a-f0-9]{40}|offline (?:start|status) [a-f0-9]{40}",
+        r"(?:deploy|rollback) [a-f0-9]{40}|offline (?:start|status) [a-f0-9]{40}|"
+        r"paid (?:start|status|pause) [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
         args.operation,
     ):
         raise ValueError("Unknown staging operation")

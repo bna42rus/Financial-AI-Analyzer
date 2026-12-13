@@ -5,6 +5,7 @@ imports a candidate module, applies candidate SQL, or executes a candidate
 installer. The only candidate entrypoint is the sandboxed Finance service.
 """
 import contextlib
+import base64
 import fcntl
 import hashlib
 import importlib.util
@@ -24,6 +25,7 @@ import zipfile
 
 RELEASES = Path("/srv/cashneuro/staging/backend-releases")
 STATE = Path("/var/lib/cashneuro-staging-promotion")
+SEALS = Path("/etc/cashneuro-analyzer-acceptance")
 APPROVALS = Path("/etc/cashneuro/staging/approved-releases")
 BUNDLE = Path("/usr/local/lib/cashneuro-staging-operations-v1")
 PREFLIGHT = Path("/usr/local/lib/cashneuro-ssh-status-v1")
@@ -40,6 +42,7 @@ SOURCE_ORIGIN = "https://github.com/bna42rus/Financial-AI-Analyzer"
 MIGRATIONS = Path("packages/database/migrations")
 WORKFLOW_IDS = ("analyzer-r11-offline.yml", "analyzer-r11-full-regression.yml")
 CONFIG_FILES = {"api": DROPIN, "assistant": CONFIG, "caddy": CADDY}
+SEAL_NAME = re.compile(r"(?:standard-ledger|goal-history|credit-ledger)(?:-[a-f0-9]{64})?\.json")
 TOKEN = Path("/etc/cashneuro/staging/release-github-token")
 INSTALL_LOCK = Path("/run/lock/cashneuro-assistant-install.lock")
 MAX_ARCHIVE = 120_000_000
@@ -229,9 +232,9 @@ def normalized_backend(old, previous, target):
                              b"WorkingDirectory=" + candidate, code)
     old_hook = str(previous / "scripts/install-assistant-staging.py").encode()
     fixed_hook = str(PREFLIGHT / "scripts/install-assistant-staging.py").encode()
-    changed = single_replace(changed, rb"^ExecStartPre=\+/usr/bin/python3 (?:" + re.escape(old_hook) + b"|" +
+    changed = single_replace(changed, rb"^ExecStartPre=\+/usr/bin/python3 (?:-I )?(?:" + re.escape(old_hook) + b"|" +
                              re.escape(fixed_hook) + rb") --copy-credentials$",
-                             b"ExecStartPre=+/usr/bin/python3 " + fixed_hook + b" --copy-credentials", code)
+                             b"ExecStartPre=+/usr/bin/python3 -I " + fixed_hook + b" --copy-credentials", code)
     starts = re.findall(rb"^ExecStart=(.+)$", changed, flags=re.MULTILINE)
     if len(starts) != 1 or not re.fullmatch(
         rb"/usr/bin/env CREDENTIALS_DIRECTORY=/run/cashneuro-assistant-finance "
@@ -251,7 +254,7 @@ def prove_effective_backend(target):
         fail("STAGING_PROMOTION_SERVICE_HOOK_DENIED")
     before = values["ExecStartPre"]
     command = values["ExecStartEx"]
-    if before.count("argv[]=") != 1 or f"argv[]=/usr/bin/python3 {hook} --copy-credentials ;" not in before:
+    if before.count("argv[]=") != 1 or f"argv[]=/usr/bin/python3 -I {hook} --copy-credentials ;" not in before:
         fail("STAGING_PROMOTION_SERVICE_HOOK_DENIED")
     if command.count("argv[]=") != 1 or not re.search(r"; flags=(?: ;|\s*\[\] ;)", command) or not re.search(
         r"argv\[\]=/usr/bin/env CREDENTIALS_DIRECTORY=/run/cashneuro-assistant-finance "
@@ -449,6 +452,47 @@ def current_bytes():
     return {name: private_file(path, 2_000_000, path == CONFIG) for name, path in CONFIG_FILES.items()}
 
 
+def seal_edits(previous, candidate):
+    """Rebind already issued synthetic snapshots, preserving their bytes on rollback."""
+    directory_chain(SEALS)
+    if previous == candidate:
+        return {}
+    edits = {}
+    for path in SEALS.iterdir():
+        if not SEAL_NAME.fullmatch(path.name):
+            continue
+        original = private_file(path, 16384, False)
+        document = bound_json(original, 16384)
+        if document.get("sourceSha256") != previous:
+            continue
+        if not DIGEST.fullmatch(document.get("snapshotSha256", "")):
+            fail("STAGING_PROMOTION_SEAL_INVALID")
+        # InspectAcceptanceSeal validates revision, fingerprint, dataset and
+        # expiry again after activation. This does not renew or create a seal.
+        updated = (json.dumps({**document, "sourceSha256": candidate}) + "\n").encode()
+        edits[path.name] = [base64.b64encode(original).decode(), base64.b64encode(updated).decode()]
+        if len(edits) > 100:
+            fail("STAGING_PROMOTION_SEAL_COUNT_EXCEEDED")
+    return edits
+
+
+def apply_seals(edits, restore=False):
+    directory_chain(SEALS)
+    planned = []
+    for name, snapshots in edits.items():
+        if not SEAL_NAME.fullmatch(name) or type(snapshots) is not list or len(snapshots) != 2:
+            fail("STAGING_PROMOTION_SEAL_INVALID")
+        path = SEALS / name
+        before, after = [base64.b64decode(value, validate=True) for value in snapshots]
+        current = private_file(path, 16384, False)
+        if current not in ((before, after) if restore else (before,)):
+            fail("STAGING_PROMOTION_EXTERNAL_SEAL_CHANGE")
+        mode, gid = file_info(path)
+        planned.append((path, before if restore else after, mode, gid))
+    for path, data, mode, gid in planned:
+        atomic(path, data, mode, gid)
+
+
 def restart_backend():
     run("/usr/bin/systemctl", "daemon-reload")
     run("/usr/bin/systemctl", "reset-failed", UNIT)
@@ -480,6 +524,8 @@ def restore(state, helper):
     if any(data not in (prior[name], candidate[name], original if name == "api" else prior[name])
            for name, data in current_bytes().items()):
         fail("STAGING_PROMOTION_EXTERNAL_CHANGE")
+    seals = bound_json(private_file(directory / "seals.json", 4_000_000), 4_000_000)
+    apply_seals(seals, restore=True)
     apply_config(prior)
     run("/usr/bin/systemctl", "daemon-reload")
     prove_effective_backend(RELEASES / state["previous"])
@@ -517,6 +563,7 @@ def promote(sha, helper):
     config = bound_json(old["assistant"])
     if config.get("realm") != "staging/finance" or not DIGEST.fullmatch(config.get("sourceSha256", "")):
         fail("STAGING_PROMOTION_WRONG_REALM")
+    seals = seal_edits(config["sourceSha256"], approval["runtimeSha256"])
     config["sourceSha256"] = approval["runtimeSha256"]
     original = old["api"]
     new = {"api": normalized_backend(original, previous, target),
@@ -526,6 +573,7 @@ def promote(sha, helper):
     before = dict(old, api=normalized_backend(original, previous, previous))
     transaction = Path(tempfile.mkdtemp(prefix="release-", dir=STATE))
     atomic(transaction / "api.original", original)
+    save(transaction / "seals.json", seals)
     for filename, values in (("old", before), ("new", new)):
         for name, data in values.items():
             atomic(transaction / (name + "." + filename), data)
@@ -535,6 +583,7 @@ def promote(sha, helper):
         if current_bytes() != old:
             fail("STAGING_PROMOTION_EXTERNAL_CHANGE")
         apply_config(new)
+        apply_seals(seals)
         run("/usr/bin/systemctl", "daemon-reload")
         prove_effective_backend(target)
         restart_backend()

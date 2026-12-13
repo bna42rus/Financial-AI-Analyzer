@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import pwd
 import stat
 import subprocess
 import sys
@@ -15,7 +16,7 @@ ROOT = Path("/usr/local/lib/cashneuro-staging-operations-v1")
 PREFLIGHT = Path("/usr/local/lib/cashneuro-ssh-status-v1")
 SOCKET = "cashneuro-staging-operations.socket"
 UNITS = (SOCKET, "cashneuro-staging-operations@.service", "cashneuro-staging-promotion@.service",
-         "cashneuro-staging-offline@.service")
+         "cashneuro-staging-offline@.service", "cashneuro-staging-paid@.service")
 JOB_PATH = ROOT / "scripts/staging-operations"
 SHA = re.compile(r"[a-f0-9]{40}")
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_]{20,250}")
@@ -57,6 +58,12 @@ def verify_dispatch(v2, probe, sha):
             raise SystemExit("STAGING_OPERATIONS_ACTIVE_SHA_MISMATCH")
         if command == "release status" and data.get("phase") != "status":
             raise SystemExit("STAGING_OPERATIONS_SOCKET_INVALID")
+    denied = subprocess.run([*base, "SSH_ORIGINAL_COMMAND=paid status 00000000-0000-0000-0000-000000000000",
+                             str(probe)], capture_output=True, env=v2.ENV, cwd="/", timeout=10)
+    if denied.returncode != 1 or json.loads(denied.stdout) != {
+        "phase": "blocked", "code": "STAGING_PAID_OWNER_APPROVAL_REQUIRED", "paidCalls": 0
+    }:
+        raise SystemExit("STAGING_OPERATIONS_PAID_GATE_INVALID")
 
 
 def git_token(v2, promotion, configure):
@@ -97,6 +104,21 @@ def configure(v2, promotion, sha, rollback=False, token=False):
         directory.mkdir(mode=0o700, exist_ok=True)
         promotion.directory_chain(directory)
         promotion.trusted(directory, True)
+    jobs = promotion.STATE / "paid"
+    jobs.mkdir(mode=0o700, exist_ok=True)
+    promotion.trusted(jobs, True)
+    workers = Path("/var/lib/cashneuro-staging-paid-workers")
+    workers.mkdir(mode=0o711, exist_ok=True)
+    promotion.directory_chain(workers)
+    workers.chmod(0o711)
+    try:
+        worker = pwd.getpwnam("cashneuro-acceptance-runner")
+    except KeyError:
+        v2.run(["/usr/sbin/useradd","--system","--user-group","--no-create-home","--shell","/usr/sbin/nologin",
+                "cashneuro-acceptance-runner"])
+        worker = pwd.getpwnam("cashneuro-acceptance-runner")
+    if min(worker.pw_uid,worker.pw_gid) <= 0 or worker.pw_shell != "/usr/sbin/nologin":
+        raise SystemExit("STAGING_OPERATIONS_ACCEPTANCE_WORKER_INVALID")
     git_token(v2, promotion, token)
     for path, content in units.items():
         if not v2.exists(path):

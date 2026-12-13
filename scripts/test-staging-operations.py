@@ -14,8 +14,10 @@ R = runpy.run_path(str(ROOT / "release.py"))
 G = runpy.run_path(str(ROOT / "github-release.py"))
 S = runpy.run_path(str(ROOT / "ssh.py"))
 O = runpy.run_path(str(ROOT / "offline.py"))
+P = runpy.run_path(str(ROOT / "paid.py"))
 SHA = "a" * 40
 OTHER = "b" * 40
+RUN = "22222222-2222-4222-8222-222222222222"
 
 
 def archive(name, contents=b"sample", kind=tarfile.REGTYPE):
@@ -36,7 +38,8 @@ def archive(name, contents=b"sample", kind=tarfile.REGTYPE):
 class StagingOperationsTests(unittest.TestCase):
     def test_ssh_parser_accepts_only_fixed_operations_and_ids(self):
         for command in ("release status", "release sources", "deploy " + SHA, "rollback " + SHA,
-                        "release job deploy-" + SHA, "offline start " + SHA, "offline status " + SHA):
+                        "release job deploy-" + SHA, "offline start " + SHA, "offline status " + SHA,
+                        "paid start " + RUN, "paid pause " + RUN):
             self.assertTrue(S["permitted"](command))
         for command in ("", "bash", "preflight --live", "paid start " + SHA, "deploy HEAD", "rollback ../x",
                         "deploy " + SHA + "; id", "offline start " + SHA + "\n", "release job ../status"):
@@ -123,12 +126,14 @@ class StagingOperationsTests(unittest.TestCase):
                 (transaction / (name + ".old")).write_bytes(old[name])
                 (transaction / (name + ".new")).write_bytes(next_config[name])
             (transaction / "api.original").write_bytes(b"old legacy hook")
+            (transaction / "seals.json").write_text("{}")
             state = {"id": transaction.name, "sha": OTHER, "previous": SHA, "phase": "switching"}
             steps = []
             observed = {**old, "api": b"old legacy hook", "caddy": next_config["caddy"]}
             with patch.dict(R["restore"].__globals__, {
                 "STATE": root, "directory_chain": lambda path: None, "private_file": lambda p, limit: p.read_bytes(),
                 "current_bytes": lambda: observed, "apply_config": lambda values: steps.append(("restore", values)),
+                "apply_seals": lambda values, restore: steps.append(("seals", restore)),
                 "run": lambda *args: steps.append(("systemd", args[-1])),
                 "prove_effective_backend": lambda path: steps.append(("sandbox", path.name)),
                 "restart_backend": lambda: steps.append(("restart", None)),
@@ -136,7 +141,7 @@ class StagingOperationsTests(unittest.TestCase):
                 "save": lambda path, value: steps.append(("phase", value["phase"])),
             }):
                 R["restore"](state, object())
-                self.assertEqual(steps, [("restore", old), ("systemd", "daemon-reload"), ("sandbox", SHA),
+                self.assertEqual(steps, [("seals", True), ("restore", old), ("systemd", "daemon-reload"), ("sandbox", SHA),
                                          ("restart", None), ("systemd", "caddy"), ("health", SHA),
                                          ("phase", "restored")])
                 observed["assistant"] = b"external edit"
@@ -171,6 +176,39 @@ class StagingOperationsTests(unittest.TestCase):
                     O["run_tests"](release,state,lambda done,total: None)
                 self.assertEqual(O["run_tests"](release,state,lambda done,total: None)["checks"],2)
             self.assertEqual(completed,["first","second","second"])
+
+    def test_paid_bridge_requires_exact_registered_request_and_blocks_other_hosts_and_routes(self):
+        hits = []
+        class Connection:
+            def __init__(self, host, port, timeout):
+                hits.append((host, port))
+            def request(self, method, path, *, body, headers):
+                hits.append((method, path, headers["X-CashNeuro-Acceptance-Run"], headers["Cookie"]))
+            def getresponse(self):
+                return self
+            def read(self, length):
+                return b'{}'
+            def getheaders(self):
+                return []
+            def close(self):
+                pass
+            status = 200
+        account = {"email":"synthetic@example.test","password":"dummy"}
+        request = {"op":"http","method":"POST","path":"/finance/analyzer-task","body":{"id":RUN},"cookie":"ignored"}
+        with tempfile.TemporaryDirectory() as work, patch.dict(P["bridge_http"].__globals__, {"PERMITS":Path(work)}):
+            with patch.object(P["http"].client, "HTTPConnection", Connection):
+                for bad, ids in (({**request,"path":"/finance/commit"},{RUN}),
+                                 ({**request,"path":"https://example.test/finance/analyzer-task"},{RUN}),
+                                 (request, set())):
+                    with self.assertRaises(P["controller"].Blocked):
+                        P["bridge_http"](bad,RUN,ids,account,{},lambda value: None)
+                self.assertEqual(hits, [])
+                result = P["bridge_http"](request,RUN,{RUN},account,{"session":"session=pinned"},lambda value:hits.append(value))
+                (Path(work) / ("paused-" + RUN)).touch()
+                with self.assertRaisesRegex(P["controller"].Blocked, "REQUEST_NOT_APPROVED"):
+                    P["bridge_http"](request,RUN,{RUN},account,{},lambda value: None)
+                self.assertEqual(result["cookies"], [])
+                self.assertEqual(hits,[RUN,("127.0.0.1",3000),("POST","/finance/analyzer-task",RUN,"session=pinned")])
 
 
 if __name__ == "__main__":

@@ -29,14 +29,21 @@ def root_user():
     sys.dont_write_bytecode = True
 
 
-def draft(path):
+def private_draft(path, limit):
     if not path.is_absolute():
         raise SystemExit("STAGING_ACCEPTANCE_PRIVATE_DRAFT_REQUIRED")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077 or info.st_size > 16384:
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077 or not 1 <= info.st_size <= limit:
             raise SystemExit("STAGING_ACCEPTANCE_PRIVATE_DRAFT_REQUIRED")
-        value = json.loads(stream.read(16385))
+        value = stream.read(limit+1)
+        if len(value) != info.st_size:
+            raise SystemExit("STAGING_ACCEPTANCE_PRIVATE_DRAFT_REQUIRED")
+    return value
+
+
+def draft(path):
+    value = json.loads(private_draft(path, 16384))
     if type(value) is not dict or set(value) != {"version", "runId", "userId", "sourceSha256", "dataset",
                                                   "startsAt", "expiresAt", "quoteAtoms", "requests"} or (
         value["version"] != "cashneuro-staging-acceptance-authorization/1"
@@ -61,11 +68,11 @@ def draft(path):
 
 def main():
     root_user()
-    if len(sys.argv) != 3 or sys.argv[1] not in ("approve", "pause"):
-        raise SystemExit("Expected approve PRIVATE_DRAFT or pause RUN_ID")
+    if not (len(sys.argv) in (3, 4) and sys.argv[1] == "approve" or len(sys.argv) == 3 and sys.argv[1] == "pause"):
+        raise SystemExit("Expected approve PRIVATE_DRAFT [OFFLINE_EVIDENCE] or pause RUN_ID")
     controller = load("promotion", ROOT / "scripts/staging-operations/release.py")
     controller.directory_chain(DIRECTORY)
-    action, parameter = sys.argv[1:]
+    action, parameter, *extra = sys.argv[1:]
     if action == "pause":
         if not UUID.fullmatch(parameter):
             raise SystemExit("STAGING_ACCEPTANCE_RUN_ID_INVALID")
@@ -77,7 +84,7 @@ def main():
     settings = controller.bound_json(controller.private_file(controller.CONFIG, 65536))
     if settings.get("realm") != "staging/finance" or settings.get("sourceSha256") != permit["sourceSha256"]:
         raise SystemExit("STAGING_ACCEPTANCE_RUNTIME_CHANGED")
-    preflight = load("preflight", PREFLIGHT / "scripts/staging-ssh-preflight.py")
+    preflight = load("preflight", ROOT / "scripts/staging-ssh-preflight.py")
     staging = preflight.active_sha()
     private_account = preflight.dataset_account(permit["dataset"])
     # The same fixed read-only lookup used in the existing staging tools.
@@ -89,7 +96,7 @@ def main():
         'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'], sql).splitlines()
     if owners != [permit["userId"]]:
         raise SystemExit("STAGING_ACCEPTANCE_ACCOUNT_CHANGED")
-    preflight.verify_account(private_account)
+    preflight.verify_account(private_account, isolated_quote=permit["quoteAtoms"])
     run = permit["runId"]
     print(json.dumps({"runId":run, "sha":staging, "dataset":permit["dataset"],
                       "requestCount":len(permit["requests"]), "maximumQuotedAtoms":permit["quoteAtoms"],
@@ -98,6 +105,8 @@ def main():
         raise SystemExit("STAGING_ACCEPTANCE_OWNER_CONFIRMATION_REQUIRED")
     if preflight.active_sha() != staging:
         raise SystemExit("STAGING_ACCEPTANCE_RUNTIME_CHANGED")
+    if extra:
+        prepare_job(controller, Path(parameter), Path(extra[0]), run, staging)
     path = DIRECTORY / ("authorization-" + run + ".json")
     # Exclusive publication cannot reactivate a previously approved ID.
     with tempfile.NamedTemporaryFile(dir=DIRECTORY) as stream:
@@ -108,6 +117,37 @@ def main():
         os.link(stream.name, path, follow_symlinks=False)
     controller.sync_directory(DIRECTORY)
     print("STAGING_ACCEPTANCE_BATCH_APPROVED")
+
+
+def prepare_job(controller, draft_path, evidence_path, run, staging):
+    import hashlib
+    descriptor = json.loads(private_draft(draft_path.with_name("job-" + run + ".json"), 16384))
+    evidence = private_draft(evidence_path, 16_000_000)
+    if (descriptor.get("sha"), descriptor.get("runId"), descriptor.get("evidenceSha256")) != (
+        staging, run, hashlib.sha256(evidence).hexdigest(),
+    ):
+        raise SystemExit("STAGING_ACCEPTANCE_JOB_EVIDENCE_MISMATCH")
+    state = controller.STATE / "paid"
+    controller.directory_chain(state)
+    controller.trusted(state, True)
+    directory = state / run
+    directory.mkdir(mode=0o700, exist_ok=True)
+    controller.trusted(directory, True)
+    files = {"job.json": (json.dumps(descriptor) + "\n").encode(), "evidence.json": evidence}
+    if descriptor.get("corpus") == "independent_holdout":
+        fixture = private_draft(draft_path.with_name("fixture-" + run + ".json"), 2_000_000)
+        if hashlib.sha256(fixture).hexdigest() != descriptor.get("fixtureSha256"):
+            raise SystemExit("STAGING_ACCEPTANCE_JOB_FIXTURE_CHANGED")
+        files["fixture.json"] = fixture
+    elif descriptor.get("corpus") != "public_dev":
+        raise SystemExit("STAGING_ACCEPTANCE_JOB_CORPUS_INVALID")
+    for name, data in files.items():
+        path = directory / name
+        if path.exists():
+            if controller.private_file(path, 16_000_000) != data:
+                raise SystemExit("STAGING_ACCEPTANCE_JOB_CHANGED")
+        else:
+            controller.atomic(path, data)
 
 
 if __name__ == "__main__":

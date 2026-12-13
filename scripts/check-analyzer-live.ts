@@ -3,7 +3,7 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readSync,writeSync} from 'node:fs';
 import {readAcceptanceBytes,readAcceptanceFixtureInput} from './analyzer-acceptance-input.ts';
 import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {rubAmount,tokenCost,tokenPrice} from '../packages/analyzer/src/cost.ts';
@@ -110,12 +110,38 @@ if(!email||!password)throw Error('LOGIN_REQUIRED');
 if(routingAccount&&email.toLowerCase()!==routingAccount.toLowerCase())throw Error('ROUTING_ACCOUNT_MISMATCH');
 const origin='https://test.cashneuro.ru',base='http://127.0.0.1:3000',cookies=new Map<string,string>();
 const pace=createAcceptancePacer(()=>performance.now(),ms=>delay(ms));
+const bridgeFd=process.env.CASHNEURO_ACCEPTANCE_BRIDGE_FD;
+if(bridgeFd&&(!isolatedPermit||!/^\d{1,5}$/u.test(bridgeFd)||Number(bridgeFd)<3))
+ throw Error('STAGING_ACCEPTANCE_BRIDGE_INVALID');
+function bridge(payload:unknown){
+ const fd=Number(bridgeFd),request=Buffer.from(JSON.stringify(payload)+'\n');
+ if(request.length>32000)throw Error('STAGING_ACCEPTANCE_BRIDGE_REQUEST_TOO_LARGE');
+ let written=0;
+ while(written<request.length)written+=writeSync(fd,request,written,request.length-written);
+ const response=Buffer.alloc(1_048_576);
+ let length=0;
+ while(length<response.length){
+  const count=readSync(fd,response,length,response.length-length,null);
+  if(count<=0)throw Error('STAGING_ACCEPTANCE_BRIDGE_CLOSED');
+  length+=count;
+  if(response[length-1]===10)return JSON.parse(response.subarray(0,length).toString('utf8'));
+ }
+ throw Error('STAGING_ACCEPTANCE_BRIDGE_RESPONSE_TOO_LARGE');
+}
 async function request(method:'GET'|'POST',path:string,body?:unknown){
  if(method==='POST'&&acceptanceFixture)await pace(path);
  const headers=new Headers({origin,cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')});
  if(isolatedPermit&&path==='/finance/analyzer-task')headers.set('x-cashneuro-acceptance-run',isolatedPermit.runId);
  if(method==='POST')headers.set('content-type','application/json');
- const r=await fetch(base+path,{method,headers,body:JSON.stringify(body),signal:AbortSignal.timeout(180000),redirect:'error'});
+ let r:Response;
+ if(bridgeFd){
+  const remote=bridge({op:'http',method,path,body,cookie:headers.get('cookie')});
+  const projected=new Headers();
+  for(const value of remote.cookies)projected.append('set-cookie',value);
+  r=new Response(remote.body||null,{status:remote.status,headers:projected});
+ }else{
+  r=await fetch(base+path,{method,headers,body:JSON.stringify(body),signal:AbortSignal.timeout(180000),redirect:'error'});
+ }
  for(const raw of r.headers.getSetCookie()){const pair=raw.split(';')[0]!,i=pair.indexOf('=');if(i>0)cookies.set(pair.slice(0,i),pair.slice(i+1));}
  const data=await r.json() as any;
  if(!r.ok)throw Error(typeof data.code==='string'?data.code:'HTTP_'+r.status);
@@ -136,6 +162,14 @@ let activeCase:{name:string;id:string;started:number}|undefined;
 const caseStatuses=new Map<string,'PASS'|'FAIL'|'BLOCKED'|'NOT_RUN'>();
 const rub=(atoms:string|bigint)=>{const n=BigInt(atoms);return (n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0');};
 function cost(){
+ if(bridgeFd){
+  const report=bridge({op:'cost',ids:requestIds});
+  if(report.code)throw Error(report.code);
+  if(report.version!=='analyzer-cost-diagnostic/1'||!report.accountFound||
+     report.requests.some((r:any)=>!r.requestFound||r.modelCalls===null||Number(r.modelCalls)!==Number(r.calls)))
+   throw Error('COST_RECEIPT_INCONSISTENT');
+  return report;
+ }
  const args=[isolatedPermit?'/usr/local/lib/cashneuro-staging-operations-v1/scripts/diagnose-analyzer-cost-staging.py':
   '/usr/local/lib/cashneuro-ssh-status-v1/scripts/diagnose-analyzer-cost-staging.py',
   isolatedPermit?'--acceptance-request-ids-stdin':'--request-ids-stdin'];

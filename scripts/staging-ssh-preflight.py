@@ -57,7 +57,7 @@ def read_account(path):
     return value
 
 
-def verify_account(account):
+def verify_account(account, isolated_quote=None):
     if os.geteuid() != 0:
         raise ValueError("PREFLIGHT_SERVICE_REQUIRED")
     diagnostic = json.loads(run(["/usr/bin/python3", "-I",
@@ -66,6 +66,12 @@ def verify_account(account):
     accounting = {key: diagnostic[key] for key in ("limitAtoms", "spentAtoms", "heldAtoms", "price")}
     if diagnostic["accountFound"] is not True:
         raise ValueError("PREFLIGHT_ACCOUNT_NOT_FOUND")
+    if isolated_quote is not None:
+        if not isinstance(isolated_quote, str) or not re.fullmatch(r"[1-9]\d{0,11}", isolated_quote):
+            raise ValueError("PREFLIGHT_ACCEPTANCE_QUOTE_INVALID")
+        # A new owner-approved accounting project starts empty. Existing
+        # unresolved holds still block the readiness check.
+        accounting.update(limitAtoms=isolated_quote, spentAtoms="0")
     worker = pwd.getpwnam("cashneuro-preflight")
     if worker.pw_uid == 0 or worker.pw_gid == 0:
         raise ValueError("PREFLIGHT_WORKER_USER_INVALID")

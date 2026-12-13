@@ -15,6 +15,7 @@ SOCKET = "/run/cashneuro-staging-operations.sock"
 JOB = re.compile(r"(deploy|rollback) ([a-f0-9]{40})")
 JOB_STATUS = re.compile(r"release job ((?:deploy|rollback)-[a-f0-9]{40})")
 OFFLINE = re.compile(r"offline (start|status) ([a-f0-9]{40})")
+PAID = re.compile(r"paid (start|status|pause) ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})")
 COMMANDS = ("release status", "release sources")
 PREFIX = "cashneuro-staging-promotion@"
 MAX_RESPONSE = 8192
@@ -23,7 +24,7 @@ ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
 
 def permitted(command):
-    return command in COMMANDS or any(pattern.fullmatch(command) for pattern in (JOB, JOB_STATUS, OFFLINE))
+    return command in COMMANDS or any(pattern.fullmatch(command) for pattern in (JOB, JOB_STATUS, OFFLINE, PAID))
 
 
 def release():
@@ -44,6 +45,9 @@ def root_request(command):
     offline = OFFLINE.fullmatch(command)
     if offline:
         return offline_request(*offline.groups(), module)
+    paid = PAID.fullmatch(command)
+    if paid:
+        return paid_request(*paid.groups(), module)
     status = JOB_STATUS.fullmatch(command)
     if status:
         instance = status[1]
@@ -112,6 +116,53 @@ def offline_request(action, sha, module):
         raise ValueError("STAGING_OFFLINE_BUSY")
     start_unit(unit)
     return {**report, "phase": "queued"}
+
+
+def paid_request(action, run, module):
+    directory = module.STATE / "paid" / run
+    unit = "cashneuro-staging-paid@" + run + ".service"
+    try:
+        module.directory_chain(directory)
+        planned = module.bound_json(module.private_file(directory / "job.json", 16384))
+        permit_dir = Path("/etc/cashneuro-analyzer-acceptance")
+        module.directory_chain(permit_dir)
+        permit = module.bound_json(module.private_file(permit_dir / ("authorization-" + run + ".json"), 16384, False))
+    except FileNotFoundError:
+        raise ValueError("STAGING_PAID_OWNER_APPROVAL_REQUIRED") from None
+    if planned.get("runId") != run or permit.get("runId") != run or not module.SHA.fullmatch(planned.get("sha", "")):
+        raise ValueError("STAGING_PAID_OWNER_APPROVAL_REQUIRED")
+    report = {"runId":run, "sha":planned["sha"], "paidCalls":0, "phase":"approved"}
+    pause = permit_dir / ("paused-" + run)
+    if action == "pause":
+        module.atomic(pause, b"1\n", 0o644)
+        return {**report, "phase":"paused"}
+    try:
+        data = module.bound_json(module.private_file(directory / "status.json", 8192))
+        if data.get("runId") != run or data.get("phase") not in ("running", "runner_complete", "reconciliation_required"):
+            raise ValueError("STAGING_PAID_STATUS_INVALID")
+        report["phase"] = data["phase"]
+        if type(data.get("requests")) is int and 1 <= data["requests"] <= 25:
+            report["requests"] = data["requests"]
+            if type(data.get("submitted")) is int and 0 <= data["submitted"] <= data["requests"]:
+                report["submitted"] = data["submitted"]
+        billing = data.get("billing")
+        if type(billing) is dict:
+            report["billing"] = {field:billing[field] for field in ("calls","inputTokens","outputTokens")
+                                 if type(billing.get(field)) is int and 0 <= billing[field] <= 100_000_000}
+            report["billing"].update({field:billing[field] for field in ("spentAtoms","heldAtoms")
+                                      if type(billing.get(field)) is str and re.fullmatch(r"\d{1,40}", billing[field])})
+    except FileNotFoundError:
+        pass
+    if report["phase"] == "running":
+        current = module.run("/usr/bin/systemctl", "show", unit, "--property=ActiveState", "--value").decode().strip()
+        if current in ("inactive", "failed"):
+            report["phase"] = "reconciliation_required"
+    if action == "status" or report["phase"] != "approved":
+        return report
+    if pause.exists():
+        return {**report,"phase":"paused"}
+    start_unit(unit)
+    return {**report,"phase":"queued"}
 
 
 def public_sources():
