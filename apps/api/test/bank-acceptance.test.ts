@@ -51,3 +51,82 @@ test('bank matrix covers every registry pair, captures only bounded public respo
   await assert.rejects(replayBankReview(dir,review,revision));
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+import {bankOfferDirectory} from '../../../packages/analyzer/src/bank-offer-directory.ts';
+import {bankOfferQuestion,localSourceIntent,resolveFinancialSource} from '../../../packages/analyzer/src/next/local-source.ts';
+import {emptyState,prepareTask,executeTask,finishTask} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {BankOfferRequest} from '../../../packages/analyzer/src/financial-sources.ts';
+import {readFinancialSources} from '../src/financial-sources.ts';
+import {id,scope,catalog} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+
+const subject:Record<BankOfferRequest['product'],string>={deposit:'вкладам',cash_credit:'кредитам наличными',secondary_mortgage:'ипотеке на вторичное жильё',savings_account:'накопительным счетам',credit_refinance:'рефинансированию кредитов',mortgage_refinance:'рефинансированию ипотеки',family_mortgage:'семейной ипотеке',it_mortgage:'ИТ-ипотеке'};
+const alias=(bank:BankOfferRequest['banks'][number])=>bankOfferDirectory[bank].aliases[0]!;
+const expected=(bank:BankOfferRequest['banks'][number],product:BankOfferRequest['product']):BankOfferRequest=>({kind:'bank_offers',banks:[bank],product});
+const phrase=(bank:BankOfferRequest['banks'][number],product:BankOfferRequest['product'])=>'Покажи предложения по '+subject[product]+' в '+alias(bank);
+
+test('336 generated bank-product phrasings resolve to the exact source contract; 224 unsafe variants fail closed',()=>{
+ let valid=0,rejected=0;
+ for(const bank of bankOfferBanks)for(const product of bankOfferProducts){
+  const req=expected(bank,product);
+  for(const question of [phrase(bank,product),'Найди актуальные ставки по '+subject[product]+' у '+alias(bank),
+   'Сравни условия банков по '+subject[product]+' в '+alias(bank)+' на сегодня']){
+   assert.deepEqual(bankOfferQuestion(question),req,question);
+   assert.deepEqual(resolveFinancialSource(req,question),req,question);
+   valid++;
+  }
+  // An unknown bank or a personal amount must not be silently removed
+  // from a simple public-information request.
+  for(const question of [phrase(bank,product)+' и неизвестном банке',phrase(bank,product)+' на 500000 рублей']){
+   assert.equal(bankOfferQuestion(question),null,question);
+   assert.equal(resolveFinancialSource(req,question),null,question);
+   rejected++;
+  }
+ }
+ assert.equal(valid,336);assert.equal(rejected,224);
+});
+
+test('56 four-turn server source dialogues preserve product, change explicit bank and refresh source date without models',async()=>{
+ const date='2026-01-15';let sequence=200,dialogues=0,turns=0,reads=0;
+ const knownHeadings=['СберВклад','ВТБ-Вклад в рублях','Т-Вклад','Альфа-Вклад','Вклады','Кредит наличными','Кредиты','Ипотека на вторичное жильё','Ипотека','Накопительный счёт','Рефинансирование кредитов','Рефинансирование ипотеки','Семейная ипотека','ИТ-ипотека'];
+ for(const product of bankOfferProducts)for(let pair=0;pair<7;pair++){
+  let state=emptyState(scope);
+  const first=bankOfferBanks[pair]!,second=bankOfferBanks[pair+7]!;
+  for(const [question,bank] of [[phrase(first,product),first],['На какую дату эти данные?',first],[phrase(second,product),second],['На какую дату эти данные?',second]] as const){
+   const env:Environment={scope,requestId:id(++sequence),question,date,global:{revision:0,filter:{},touched:{}},dataRevision:'r1',accessRevision:'a1',catalog};
+   const intent=localSourceIntent(question,state);
+   assert.ok(intent,question);
+   const preparation=prepareTask(state,env,intent);
+   assert.equal(preparation.status,'ready',question);
+   if(preparation.status!=='ready')throw Error('not ready');
+   assert.equal(preparation.task.kind,'source');
+   const req=expected(bank,product);
+   const result=await executeTask(preparation.task,{
+    async guard(){},async read(){assert.fail('unexpected private ledger read');},
+    async source(raw){
+     reads++;assert.deepEqual(raw,req);
+     const page=bankOfferPage(bank,product);
+     return readFinancialSources(raw,date,async(url,init)=>{
+      assert.equal(String(url),page?.url);assert.equal(init?.body,undefined);
+      const heading=knownHeadings.find(h=>page?.heading.test(h));
+      assert.ok(heading,'missing synthetic heading for '+bank+' '+product);
+      return new Response('<h1>'+heading+'</h1>');
+     },()=>new Date(date+'T12:00:00Z'),true);
+    }
+   });
+   assert.equal(result.kind,'source');
+   if(result.kind==='source'){
+    assert.deepEqual(result.result.request,req);
+    assert.equal(result.result.sources.length,1);
+    // Title-only and absent products are not executable tariff evidence.
+    assert.equal(result.result.sources[0]!.publishedBankTerms,undefined);
+   }
+   const finished=finishTask(preparation.state,env,preparation.task,result);
+   assert.equal(finished.applied,true);
+   state=finished.state;assert.deepEqual(state.lastSource?.request,req);
+   turns++;
+  }
+  dialogues++;
+ }
+ assert.equal(dialogues,56);assert.equal(turns,224);assert.equal(reads,224);
+});
