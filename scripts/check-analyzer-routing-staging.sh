@@ -20,12 +20,14 @@ if [[ $# -ge 5 ]]; then
   selector=("$@")
 fi
 journal_dir=
+approved_batch=false
 for arg in "${selector[@]}"; do
   case "$arg" in
     --acceptance-journal-dir=*)
       [[ -z "$journal_dir" && "${arg#*=}" = /* ]]
       journal_dir=${arg#*=}
       ;;
+    --acceptance-authorization=*) approved_batch=true ;;
   esac
 done
 if [[ -n "$journal_dir" ]]; then
@@ -52,16 +54,22 @@ for i in "${!selector[@]}"; do
   esac
 done
 sudo -v
-sudo /usr/bin/python3 -B "$work/scripts/update-staging-release.py" --inspect-next-release "$active_sha"
-server_limit=$(sudo /usr/bin/python3 -B "$work/scripts/diagnose-analyzer-cost-staging.py" --server-limit)
-printf 'Using the existing %s RUB server cap.\n' "$server_limit"
+trusted=/usr/local/lib/cashneuro-ssh-status-v1/scripts
+sudo /usr/bin/python3 -I "$trusted/update-staging-release.py" --inspect-next-release "$active_sha"
+if "$approved_batch"; then
+  budget_flag=--within-approved-batch
+else
+  server_limit=$(sudo /usr/bin/python3 -I "$trusted/diagnose-analyzer-cost-staging.py" --server-limit)
+  budget_flag=--within-server-cap-rub=$server_limit
+  printf 'Using the existing %s RUB server cap.\n' "$server_limit"
+fi
 # The preceding root inspection verifies backend, frontend and health in Staging.
 # Explicit evidence is needed because git archive has no .git.
 status=0
 CASHNEURO_ACCEPTANCE_SOURCE_ROOT="$repo" CASHNEURO_ROUTING_ACCOUNT="$account" CASHNEURO_ACCEPTANCE_RUNNER_SHA="$sha" \
   CASHNEURO_ACCEPTANCE_ACTIVE_SHA="$active_sha" /usr/bin/node --experimental-transform-types \
-  "$work/scripts/check-analyzer-live.ts" --live "--within-server-cap-rub=$server_limit" "$flag" --credentials-stdin "${selector[@]}" || status=$?
-if ! sudo -n /usr/bin/python3 -B "$work/scripts/update-staging-release.py" --inspect-next-release "$active_sha"; then
+  "$work/scripts/check-analyzer-live.ts" --live "$budget_flag" "$flag" --credentials-stdin "${selector[@]}" || status=$?
+if ! sudo -n /usr/bin/python3 -I "$trusted/update-staging-release.py" --inspect-next-release "$active_sha"; then
   echo 'ACCEPTANCE_RELEASE_POSTCHECK_FAILED: do not accept this batch as version-verified' >&2
   exit 1
 fi

@@ -1,0 +1,177 @@
+"""Contract checks for the fixed activation and SSH boundaries."""
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).with_name("staging-operations")
+R = runpy.run_path(str(ROOT / "release.py"))
+G = runpy.run_path(str(ROOT / "github-release.py"))
+S = runpy.run_path(str(ROOT / "ssh.py"))
+O = runpy.run_path(str(ROOT / "offline.py"))
+SHA = "a" * 40
+OTHER = "b" * 40
+
+
+def archive(name, contents=b"sample", kind=tarfile.REGTYPE):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as stream:
+        member = tarfile.TarInfo(name)
+        member.type = kind
+        if kind == tarfile.REGTYPE:
+            member.size = len(contents)
+            stream.addfile(member, io.BytesIO(contents))
+        else:
+            member.linkname = "/etc/passwd"
+            stream.addfile(member)
+    buffer.seek(0)
+    return buffer
+
+
+class StagingOperationsTests(unittest.TestCase):
+    def test_ssh_parser_accepts_only_fixed_operations_and_ids(self):
+        for command in ("release status", "release sources", "deploy " + SHA, "rollback " + SHA,
+                        "release job deploy-" + SHA, "offline start " + SHA, "offline status " + SHA):
+            self.assertTrue(S["permitted"](command))
+        for command in ("", "bash", "preflight --live", "paid start " + SHA, "deploy HEAD", "rollback ../x",
+                        "deploy " + SHA + "; id", "offline start " + SHA + "\n", "release job ../status"):
+            self.assertFalse(S["permitted"](command))
+
+    def test_root_unpack_is_data_only_with_no_links_or_traversal(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            R["extract_source"](archive("apps/api/src/main.ts"), output)
+            self.assertEqual((output / "apps/api/src/main.ts").read_bytes(), b"sample")
+            for name, kind in (("../outside", tarfile.REGTYPE), ("/etc/passwd", tarfile.REGTYPE),
+                               ("apps/api/copy", tarfile.SYMTYPE), ("apps/api/file", tarfile.LNKTYPE),
+                               ("apps/api/node_modules/bin", tarfile.REGTYPE), ("etc/passwd", tarfile.REGTYPE)):
+                with self.subTest(name=name), self.assertRaises(R["Blocked"]):
+                    R["extract_source"](archive(name, kind=kind), output)
+
+    def test_full_tree_identity_changes_on_file_and_rejects_external_links(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            source = directory / "file"
+            source.write_bytes(b"a")
+            source.chmod(0o644)
+            digest = R["tree_digest"](directory, os.getuid())
+            source.write_bytes(b"b")
+            self.assertNotEqual(digest, R["tree_digest"](directory, os.getuid()))
+            (directory / "external").symlink_to("/etc/passwd")
+            with self.assertRaisesRegex(R["Blocked"], "ARTIFACT_LINK_DENIED"):
+                R["tree_digest"](directory, os.getuid())
+
+    def test_privileged_hook_is_pinned_before_promotion_or_restoration(self):
+        old = R["RELEASES"] / SHA
+        new = R["RELEASES"] / OTHER
+        config = ("[Service]\nWorkingDirectory=" + str(old / "apps/api") +
+                  "\nExecStart=\nExecStart=/usr/bin/env CREDENTIALS_DIRECTORY=/run/cashneuro-assistant-finance "
+                  "ASSISTANT_ENABLED=1 AI_ENABLED=0 /usr/bin/node --import tsx src/main.ts\n"
+                  "ExecStartPre=+/usr/bin/python3 " + str(old / "scripts/install-assistant-staging.py") +
+                  " --copy-credentials\n").encode()
+        for target in (old, new):
+            result = R["normalized_backend"](config, old, target)
+            self.assertIn(str(target / "apps/api").encode(), result)
+            self.assertIn(str(R["PREFLIGHT"] / "scripts/install-assistant-staging.py").encode(), result)
+            self.assertNotIn(str(old / "scripts").encode(), result)
+        with self.assertRaisesRegex(R["Blocked"], "DROPIN_UNSUPPORTED"):
+            R["normalized_backend"](config.replace(b"/usr/bin/python3", b"/bin/sh"), old, new)
+
+    def test_migrations_and_lockfile_cannot_ride_a_compatible_switch(self):
+        with tempfile.TemporaryDirectory() as work:
+            old, new = (Path(work) / name for name in ("old", "new"))
+            for root in (old, new):
+                (root / R["MIGRATIONS"]).mkdir(parents=True)
+                (root / R["MIGRATIONS"] / "one.sql").write_text("-- frozen")
+                (root / "pnpm-lock.yaml").write_text("identical")
+            R["compatible"](old, new)
+            (new / R["MIGRATIONS"] / "one.sql").write_text("-- changed")
+            with self.assertRaisesRegex(R["Blocked"], "MIGRATION_OR_INFRA"):
+                R["compatible"](old, new)
+
+    def test_github_expected_branch_and_first_successful_attempt(self):
+        data = {"head_sha":SHA, "head_branch":G["BRANCH"], "head_repository":{"full_name":G["REPO"]},
+                "event":"push", "status":"completed", "conclusion":"success", "id":101, "run_attempt":1}
+        def fetch(endpoint, unused):
+            if endpoint.startswith("actions/workflows/"):
+                workflow = endpoint.split("/")[2]
+                return {"workflow_runs":[{**data,"path":".github/workflows/"+workflow}]}
+            if endpoint.startswith("contents/"):
+                return {"encoding":"base64","content":"eA=="}
+            return {"status":"ahead","merge_base_commit":{"sha":SHA}}
+        import hashlib
+        proof = {name:hashlib.sha256(b"x").hexdigest() for name in (*G["WORKFLOWS"],"pack.py")}
+        with patch.dict(G["prove_workflows"].__globals__, {"metadata":fetch}):
+            self.assertEqual(set(G["prove_workflows"](SHA,"unused",proof)), set(G["WORKFLOWS"]))
+            data["run_attempt"] = 2
+            with self.assertRaisesRegex(ValueError, "GITHUB_REQUIRED_CI_UNVERIFIED"):
+                G["prove_workflows"](SHA,"unused",proof)
+
+    def test_interrupted_switch_restores_snapshot_and_checks_old_release(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            transaction = root / "release-example"
+            transaction.mkdir()
+            old = {"api": b"api", "assistant": b"settings", "caddy": b"caddy"}
+            next_config = {key: value + b"-new" for key, value in old.items()}
+            for name in old:
+                (transaction / (name + ".old")).write_bytes(old[name])
+                (transaction / (name + ".new")).write_bytes(next_config[name])
+            (transaction / "api.original").write_bytes(b"old legacy hook")
+            state = {"id": transaction.name, "sha": OTHER, "previous": SHA, "phase": "switching"}
+            steps = []
+            observed = {**old, "api": b"old legacy hook", "caddy": next_config["caddy"]}
+            with patch.dict(R["restore"].__globals__, {
+                "STATE": root, "directory_chain": lambda path: None, "private_file": lambda p, limit: p.read_bytes(),
+                "current_bytes": lambda: observed, "apply_config": lambda values: steps.append(("restore", values)),
+                "run": lambda *args: steps.append(("systemd", args[-1])),
+                "prove_effective_backend": lambda path: steps.append(("sandbox", path.name)),
+                "restart_backend": lambda: steps.append(("restart", None)),
+                "wait_release": lambda helper, sha: steps.append(("health", sha)),
+                "save": lambda path, value: steps.append(("phase", value["phase"])),
+            }):
+                R["restore"](state, object())
+                self.assertEqual(steps, [("restore", old), ("systemd", "daemon-reload"), ("sandbox", SHA),
+                                         ("restart", None), ("systemd", "caddy"), ("health", SHA),
+                                         ("phase", "restored")])
+                observed["assistant"] = b"external edit"
+                with self.assertRaisesRegex(R["Blocked"], "STAGING_PROMOTION_EXTERNAL_CHANGE"):
+                    R["restore"](state, object())
+
+    def test_offline_resume_skips_completed_groups_and_verifies_combined_report(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            pg = root / "pg"
+            pg.mkdir()
+            (pg / "initdb").touch()
+            release = root / SHA
+            loader = release / "apps/api/node_modules/tsx"
+            loader.mkdir(parents=True)
+            state = root / "state"
+            state.mkdir()
+            completed = []
+            def execute(args, cwd, timeout, *, output=None):
+                if "--batches" in args:
+                    return b'["first","second"]'
+                output.write(json.dumps({"status":"PASS","commit":SHA,"planned":2,"paidCalls":0,"counts":{"PASS":2}}))
+            def batch(source, directory, pending, update):
+                for pattern, log in pending:
+                    completed.append(pattern)
+                    if pattern == "second" and completed.count("second") == 1:
+                        raise RuntimeError("interrupted")
+                    log.write_text("test " + pattern)
+                    update()
+            with patch.dict(O["run_tests"].__globals__, {"PG":pg,"run":execute,"run_pending":batch}):
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    O["run_tests"](release,state,lambda done,total: None)
+                self.assertEqual(O["run_tests"](release,state,lambda done,total: None)["checks"],2)
+            self.assertEqual(completed,["first","second","second"])
+
+
+if __name__ == "__main__":
+    unittest.main()

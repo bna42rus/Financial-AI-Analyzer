@@ -348,6 +348,14 @@ export async function createServer(config: Config) {
         if(config.assistantProvider&&(path.startsWith('/finance/analyzer')||path==='/finance/assistant-profile')&&!(await analyzerAccess(db,s.user.id,s.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
         if(tasks&&path==='/finance/analyzer-task'){
           const nextSelected=!!assistant&&await nextRequestRoute(db,s.user.id,request.body,!!nextEngine&&nextAccountEnabled(s.user.email,nextEmails,config.analyzerNextAll===true));
+          const acceptanceRun=request.headers['x-cashneuro-acceptance-run'];
+          let selectedProvider=config.assistantProvider;
+          if(acceptanceRun!==undefined){
+            if(config.environment!=='staging'||!nextSelected||typeof acceptanceRun!=='string'||
+               !selectedProvider?.forAcceptanceRequest)throw new HttpError(403,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+            try{selectedProvider=await selectedProvider.forAcceptanceRequest(db,s.user.id,acceptanceRun,request.body);}
+            catch{throw new HttpError(403,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');}
+          }
           // Release the outer global/auth/workspace transaction before ANY network.
           await db.query('COMMIT');db.release();db=undefined;
           const authorize=async (connection:PoolClient)=>{
@@ -357,7 +365,7 @@ export async function createServer(config: Config) {
             if(nextSelected&&!nextAccountEnabled(session.user.email,nextEmails,config.analyzerNextAll===true))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
           };
           const result=nextSelected
-            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,config.assistantProvider!,config.wrappingKey,authorize)
+            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize)
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)
             :await tasks.executeAnalyzerTask(config.pool,s.user.id,request.body,config.taskProvider!,authorize);

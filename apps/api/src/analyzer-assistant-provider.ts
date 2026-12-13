@@ -15,6 +15,7 @@ import { monthlyPolicy, prepareMonthlyDispatch, authorizeMonthlyDispatch, monthl
 import type { MonthlyBudgetState } from './assistant-monthly.ts';
 import {readAcceptanceSeal,inspectAcceptanceSeal} from './analyzer-acceptance-seal.ts';
 import type {AcceptanceWorkspace} from './analyzer-acceptance-seal.ts';
+import { acceptanceBatchPolicy, acceptancePermitMatches, readStagingAcceptancePermit } from './analyzer-staging-acceptance-authorization.ts';
 
 export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
@@ -22,7 +23,8 @@ export type AssistantProvider = { readonly pool: Pool; readonly environment: 'te
  readonly readiness?:Readonly<{weak:ModelReadiness;strong:ModelReadiness}>;
  strongForNextRequest?():StrongNextProvider|undefined;
  /** Only for acceptance diagnostics. undefined = no own seal; null = failed verification. */
- acceptanceWorkspace?(db:PoolClient,userId:string):Promise<AcceptanceWorkspace|null|undefined>; };
+ acceptanceWorkspace?(db:PoolClient,userId:string):Promise<AcceptanceWorkspace|null|undefined>;
+ forAcceptanceRequest?(db:PoolClient,userId:string,run:string,body:unknown):Promise<AssistantProvider>; };
 const providers = new WeakSet<object>();
 export class AssistantModelAdmissionError extends AssistantError {
   readonly diagnostic: unknown;
@@ -128,6 +130,40 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       try{const permits=(await Promise.all([readAcceptanceSeal('standard_ledger',userId),readAcceptanceSeal('goal_history',userId),readAcceptanceSeal('credit_ledger',userId)])).filter(p=>p!==undefined);
        return permits.length===1?await inspectAcceptanceSeal(db,userId,sourceSha256,permits[0]!,now()):permits.length?null:undefined;}
       catch{return null;}
+    },async forAcceptanceRequest(db:PoolClient,userId:string,run:string,body:unknown){
+      const approval=await readStagingAcceptancePermit(run);
+      if(!settings.monthly||!approval||approval.permit.runId!==run||
+       !acceptancePermitMatches(approval.permit,sourceSha256,userId,body,now()))
+       throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+      const initial=approval.permit;
+      const policy=acceptanceBatchPolicy(initial,{...model.bound,price:settings.cost.price});
+      const verify=async(connection:PoolClient)=>{
+       const current=await readStagingAcceptancePermit(run);
+       if(!current||current.binding!==approval.binding||
+          !acceptancePermitMatches(current.permit,sourceSha256,userId,body,now())||
+          (await provider.acceptanceWorkspace?.(connection,userId))?.dataSet!==initial.dataset)
+        throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+      };
+      await verify(db);
+      const isolated:AssistantProvider=Object.freeze({
+       ...provider,policy,
+       binding:{provider:provider.binding,acceptance:approval.binding,project:policy.projectId},
+       forAcceptanceRequest:undefined,
+       strongForNextRequest(){
+        const selected=provider.strongForNextRequest?.();
+        return selected?{...selected,policy:costPolicy({...policy,price:selected.policy.price})}:undefined;
+       },
+       async prepareDispatch(connection:PoolClient,quoted:CostPolicy,parallel=false){
+        await verify(connection);
+        await provider.prepareDispatch?.(connection,quoted,parallel);
+       },
+       async authorizeDispatch(connection:PoolClient,quoted:CostPolicy=policy,parallel=false){
+        await verify(connection);
+        await provider.authorizeDispatch(connection,quoted,parallel);
+       },
+      });
+      providers.add(isolated);
+      return isolated;
     }}:{}),
     strongForNextRequest() {
       if(!strong)return undefined;

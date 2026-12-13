@@ -23,10 +23,16 @@ export function publicAcceptanceHttpTests(fixtures,source){
  });
 }
 export function publicAcceptanceHttpPattern(fixtures,source){
- const escape=name=>name.replace(/[.*+?^\$\{\}()|[\]\\]/gu,'\\$&');
- return '^(?:'+publicAcceptanceHttpTests(fixtures,source).map(r=>escape(r.name)).join('|')+')$';
+ return testPattern(publicAcceptanceHttpTests(fixtures,source));
 }
+const testPattern=registrations=>{
+ const escape=name=>name.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
+ return '^(?:'+registrations.map(r=>escape(r.name)).join('|')+')$';
+};
 if(process.argv[1]===fileURLToPath(import.meta.url)){
- if(process.argv.length!==2)throw Error('ACCEPTANCE_HTTP_SELECTOR_ARGUMENTS');
- console.log(publicAcceptanceHttpPattern(await loadPublicAcceptanceFixtures(),await readFile(new URL('../apps/api/test/analyzer-next-http.test.ts',import.meta.url),'utf8')));
+ const args=process.argv.slice(2);
+ if(args.length>1||args.length&&args[0]!=='--batches')throw Error('ACCEPTANCE_HTTP_SELECTOR_ARGUMENTS');
+ const registrations=publicAcceptanceHttpTests(await loadPublicAcceptanceFixtures(),await readFile(new URL('../apps/api/test/analyzer-next-http.test.ts',import.meta.url),'utf8'));
+ if(!args.length)console.log(testPattern(registrations));
+ else console.log(JSON.stringify(Array.from({length:Math.ceil(registrations.length/10)},(_,i)=>testPattern(registrations.slice(i*10,i*10+10)))));
 }

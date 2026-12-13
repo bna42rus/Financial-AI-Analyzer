@@ -1,0 +1,27 @@
+[Unit]
+Description=CashNeuro disposable public HTTP suite %i
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=cashneuro-staging-tests-%i
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/offline.py %i
+TimeoutStartSec=1350s
+TimeoutStopSec=30s
+PrivateNetwork=yes
+ProtectSystem=strict
+InaccessiblePaths=-/etc/cashneuro -/etc/cashneuro-analyzer-acceptance -/run/credentials -/run/docker.sock -/var/lib/cashneuro-staging-promotion -/var/lib/cashneuro
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+UMask=0077
+MemoryMax=2G
+CPUQuota=150%
+TasksMax=120

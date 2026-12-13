@@ -1,0 +1,22 @@
+[Unit]
+Description=CashNeuro Staging release job %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/release.py job %i
+ExecStopPost=/usr/bin/python3 -I /usr/local/lib/cashneuro-staging-operations-v1/scripts/staging-operations/release.py recover %i
+TimeoutStartSec=480s
+TimeoutStopSec=150s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/cashneuro/staging/approved-releases /etc/cashneuro/ai /etc/caddy /etc/systemd/system/cashneuro-staging-api@finance.service.d /srv/cashneuro/staging/backend-releases /var/lib/cashneuro-staging-promotion /run/lock
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+MemoryMax=768M
+LimitCORE=0

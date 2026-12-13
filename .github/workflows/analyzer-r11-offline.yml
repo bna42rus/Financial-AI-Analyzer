@@ -48,6 +48,10 @@ jobs:
           python3 -B scripts/test-staging-ssh-status.py
           bash -n scripts/check-analyzer-routing-staging.sh
           node --experimental-transform-types --test scripts/analyzer-acceptance-journal.test.mjs scripts/analyzer-compare-live-evidence.test.mjs
+      - name: Staging release boundaries and exact paid-batch admission
+        run: |
+          python3 -B scripts/test-staging-operations.py
+          node --experimental-transform-types --test apps/api/test/analyzer-staging-acceptance-authorization.test.ts
       - name: Analyzer core regression
         if: ${{ !cancelled() }}
         run: node --experimental-transform-types --test packages/analyzer/test/next-*.test.ts packages/analyzer/test/obligations.test.ts

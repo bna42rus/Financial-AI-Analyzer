@@ -53,7 +53,7 @@ sudo docker exec "$db" pg_isready -h 127.0.0.1 -q
 
 cd "$tmp/apps/api"
 status=0
-sudo env "SECURITY_TEST_DATABASE_URL=postgresql://postgres:$password@127.0.0.1:$port/postgres" \
+SECURITY_TEST_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/postgres" \
   /usr/bin/node --import tsx --test \
   --test-concurrency=1 --test-name-pattern="$pattern" test/analyzer-next-http.test.ts | tee "$evidence/http.log" || status=$?
 report_status=0

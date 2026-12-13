@@ -1,0 +1,14 @@
+[Unit]
+Description=CashNeuro Staging operations socket
+
+[Socket]
+ListenStream=/run/cashneuro-staging-operations.sock
+SocketUser=root
+SocketGroup=codex-staging
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

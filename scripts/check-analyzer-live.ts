@@ -25,6 +25,7 @@ import {acceptanceClockDay} from './analyzer-calendar-oracle.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
 import {loadPublicAcceptanceFixtures} from './analyzer-v2-coverage.mjs';
 import {openAcceptanceJournal} from './analyzer-acceptance-journal.ts';
+import {acceptanceQuestionHash,parseStagingAcceptancePermit} from '../packages/analyzer/src/staging-acceptance-authorization.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
 const novelRetest=process.argv.includes('--novel-retest');
@@ -43,6 +44,7 @@ function option(name:string){
 const names=option('--cases')?.split(','),group=option('--group'),resume=option('--resume-results');
 const fixtureFile=option('--acceptance-fixture'),scenarioIds=option('--acceptance-scenarios')?.split(','),offlineFile=option('--acceptance-offline-evidence');
 const journalDir=option('--acceptance-journal-dir');
+const permitPath=option('--acceptance-authorization');
 if(offlineFile&&!fixtureFile)throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
 if(scenarioIds&&!fixtureFile)throw Error('ACCEPTANCE_SCENARIO_SELECTION_INVALID');
 if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
@@ -50,6 +52,20 @@ const acceptanceFixture=fixtureFile?selectAcceptanceScenarios(readAcceptanceFixt
 if(acceptanceFixture){
  assertLiveAcceptanceFixture(acceptanceFixture);
  if(acceptanceFixture.corpus==='public_dev')assertRegisteredPublicAcceptanceFixture(acceptanceFixture,await loadPublicAcceptanceFixtures());
+}
+const isolatedPermit=permitPath?parseStagingAcceptancePermit(JSON.parse(
+ readAcceptanceBytes(permitPath,16384,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED').text)):null;
+const approvedRequests=new Map<string,string>();
+if(isolatedPermit){
+ if(!acceptanceFixture||isolatedPermit.dataset!==acceptanceFixture.dataSet)
+  throw Error('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+ const turns=acceptanceFixture.scenarios.flatMap(s=>s.turns.map((t,i)=>({name:s.id+'-t'+String(i+1).padStart(2,'0'),text:t.text})));
+ if(turns.length!==isolatedPermit.requests.length)throw Error('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+ for(const [index,turn] of turns.entries()){
+  const request=isolatedPermit.requests[index]!;
+  if(request.questionSha256!==acceptanceQuestionHash(turn.text))throw Error('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+  approvedRequests.set(turn.name,request.id);
+ }
 }
 const releaseEvidence=acceptanceFixture?acceptanceReleaseEvidence(process.env.CASHNEURO_ACCEPTANCE_RUNNER_SHA,process.env.CASHNEURO_ACCEPTANCE_ACTIVE_SHA):null;
 if(journalDir&&(!acceptanceFixture||preflightOnly))throw Error('ACCEPTANCE_JOURNAL_SCOPE_INVALID');
@@ -77,7 +93,10 @@ const routingAccount=process.env.CASHNEURO_ROUTING_ACCOUNT;
 if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_ACCOUNT_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture=','--acceptance-scenarios=','--acceptance-offline-evidence=','--acceptance-journal-dir='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
+const liveMode=process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture=','--acceptance-scenarios=','--acceptance-offline-evidence=','--acceptance-journal-dir=','--acceptance-authorization='].some(prefix=>v.startsWith(prefix))).join(' ');
+const serverCap=isolatedPermit?(liveMode==='--live --within-approved-batch'?(
+ (BigInt(isolatedPermit.quoteAtoms)/1000000000n)+'.'+(BigInt(isolatedPermit.quoteAtoms)%1000000000n).toString().padStart(9,'0')
+):undefined):/^--live --within-server-cap-rub=(100|150)$/.exec(liveMode)?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??(acceptanceFixture?serverCap:'5'),stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
@@ -94,6 +113,7 @@ const pace=createAcceptancePacer(()=>performance.now(),ms=>delay(ms));
 async function request(method:'GET'|'POST',path:string,body?:unknown){
  if(method==='POST'&&acceptanceFixture)await pace(path);
  const headers=new Headers({origin,cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')});
+ if(isolatedPermit&&path==='/finance/analyzer-task')headers.set('x-cashneuro-acceptance-run',isolatedPermit.runId);
  if(method==='POST')headers.set('content-type','application/json');
  const r=await fetch(base+path,{method,headers,body:JSON.stringify(body),signal:AbortSignal.timeout(180000),redirect:'error'});
  for(const raw of r.headers.getSetCookie()){const pair=raw.split(';')[0]!,i=pair.indexOf('=');if(i>0)cookies.set(pair.slice(0,i),pair.slice(i+1));}
@@ -106,7 +126,7 @@ const get=(path:string)=>request('GET',path);
 const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[],routeSamples:RouteSample[]=[];
 const acceptanceRows=new Map<string,{expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}>();
 let plannedCases:{name:string;expected?:string}[]=acceptanceFixture?.scenarios.flatMap(s=>s.turns.map((t,i)=>({name:s.id+'-t'+String(i+1).padStart(2,'0'),expected:t.route})))??[];
-const runId=randomUUID();
+const runId=isolatedPermit?.runId??randomUUID();
 function logAcceptanceManifest(){
  const git=spawnSync('git',['rev-parse','HEAD'],{cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:5000,maxBuffer:4096});
  const candidate=git.stdout?.trim(),runnerSha=git.status===0&&/^[a-f0-9]{40}$/u.test(candidate??'')?candidate:null;
@@ -116,9 +136,12 @@ let activeCase:{name:string;id:string;started:number}|undefined;
 const caseStatuses=new Map<string,'PASS'|'FAIL'|'BLOCKED'|'NOT_RUN'>();
 const rub=(atoms:string|bigint)=>{const n=BigInt(atoms);return (n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0');};
 function cost(){
- const args=[fileURLToPath(new URL('./diagnose-analyzer-cost-staging.py',import.meta.url)),'--request-ids-stdin'];
+ const args=[isolatedPermit?'/usr/local/lib/cashneuro-staging-operations-v1/scripts/diagnose-analyzer-cost-staging.py':
+  '/usr/local/lib/cashneuro-ssh-status-v1/scripts/diagnose-analyzer-cost-staging.py',
+  isolatedPermit?'--acceptance-request-ids-stdin':'--request-ids-stdin'];
  const root=process.getuid?.()===0;
- const child=spawnSync(root?'/usr/bin/python3':'/usr/bin/sudo',root?args:['-n','--','/usr/bin/python3',...args],{input:JSON.stringify({ids:requestIds,email}),encoding:'utf8',timeout:25000,maxBuffer:1048576,env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'}});
+ if(root)throw Error('ACCEPTANCE_RUNNER_REQUIRES_NONROOT');
+ const child=spawnSync('/usr/bin/sudo',['-n','--','/usr/bin/python3','-I',...args],{input:JSON.stringify({ids:requestIds,email,...(isolatedPermit?{run:isolatedPermit.runId}:{})}),encoding:'utf8',timeout:25000,maxBuffer:1048576,env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'}});
  if(child.error&&'code' in child.error&&child.error.code==='ETIMEDOUT')throw Error('COST_DIAGNOSTIC_TIMEOUT');
  if(child.error)throw Error('COST_DIAGNOSTIC_START_FAILED');
  if(child.status!==0){
@@ -247,7 +270,7 @@ try{
    }
    if(journal.paused()){stopped=true;console.log('STOP: ACCEPTANCE_PAUSED');break;}
   }
-  const id=randomUUID();
+  const id=approvedRequests.get(c.name)??randomUUID();
   journal?.record({event:'request',case:c.name,requestId:id});
   requestIds.push(id);const calendarStarted=c.acceptance?.expected.calendarOracle?acceptanceClockDay():undefined;const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();

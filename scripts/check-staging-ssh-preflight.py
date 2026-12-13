@@ -137,9 +137,16 @@ def main():
     action.add_argument("--audit", action="store_true")
     action.add_argument("--status", action="store_true")
     action.add_argument("--dataset", choices=("standard_ledger", "goal_history", "credit_ledger", "empty_workspace"))
+    action.add_argument("--operation")
     args = parser.parse_args()
     if args.expected_sha and not re.fullmatch(r"[a-f0-9]{40}", args.expected_sha):
         raise ValueError("Expected a full Git SHA")
+    if args.operation and not re.fullmatch(
+        r"release (?:status|sources|job (?:deploy|rollback)-[a-f0-9]{40})|"
+        r"(?:deploy|rollback) [a-f0-9]{40}|offline (?:start|status) [a-f0-9]{40}",
+        args.operation,
+    ):
+        raise ValueError("Unknown staging operation")
     signal.signal(signal.SIGTERM, exit_on_termination)
     with client_key(args) as key_path:
         return check(args, key_path)
@@ -154,6 +161,17 @@ def check(args, key):
            "-o", "GlobalKnownHostsFile=/dev/null", "-o", "UserKnownHostsFile=" + shlex.quote(hosts),
            "-o", "ProxyCommand=" + proxy]
     target = "codex-staging@" + args.host
+    if args.operation:
+        result = subprocess.run([*ssh, "-T", target, args.operation], capture_output=True, timeout=120)
+        if result.stdout == b"ACCESS_DENIED\n":
+            raise ValueError("STAGING_OPERATIONS_EXTENSION_NOT_INSTALLED")
+        if not result.stdout or len(result.stdout) > 8192:
+            raise ValueError("STAGING_OPERATIONS_UNAVAILABLE")
+        report = json.loads(result.stdout)
+        if type(report) is not dict or type(report.get("paidCalls")) is not int or report["paidCalls"] != 0:
+            raise ValueError("STAGING_OPERATIONS_INVALID_RESPONSE")
+        print(json.dumps(report, separators=(",", ":")))
+        return result.returncode
     if args.status or args.dataset:
         command = "status" if args.status else "readiness " + args.dataset
         result = subprocess.run([*ssh, "-T", target, command], capture_output=True, timeout=120)

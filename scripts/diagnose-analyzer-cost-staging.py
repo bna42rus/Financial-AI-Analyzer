@@ -16,7 +16,7 @@ account = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(account)
 
 
-def query(settings, request_ids, now=None, account_email=None):
+def query(settings, request_ids, now=None, account_email=None, permit=None):
     monthly = settings.get('monthly', {})
     limit = monthly.get('limitRub')
     if settings.get('realm') != 'staging/finance' or limit not in ('100', '150'):
@@ -45,12 +45,16 @@ def query(settings, request_ids, now=None, account_email=None):
             raise ValueError('EMAIL_INVALID')
         emails=[account_email.lower()]
     config = {'emails': emails, 'project': cost['projectId'], 'from': start.isoformat(), 'through': end.isoformat(), 'ids': request_ids, 'limitAtoms': limit + '000000000'}
+    if permit is not None:
+        config.update(project="staging/acceptance/" + permit["runId"], owner=permit["userId"],
+                      limitAtoms=permit["quoteAtoms"], **{"from":permit["startsAt"],"through":permit["expiresAt"]})
     encoded = json.dumps(config).encode().hex()
     return """BEGIN READ ONLY;
 SET LOCAL statement_timeout='10s';
 SET LOCAL lock_timeout='2s';
 WITH config AS (SELECT convert_from(decode('%s','hex'),'UTF8')::jsonb AS v),
-owners AS (SELECT user_id AS id FROM commerce.account_directory,config WHERE lower(email) IN (SELECT lower(jsonb_array_elements_text(v->'emails')))),
+owners AS (SELECT user_id AS id FROM commerce.account_directory,config WHERE lower(email) IN (SELECT lower(jsonb_array_elements_text(v->'emails')))
+ AND (NOT (v ? 'owner') OR user_id = v->>'owner')),
 project_costs AS (SELECT c.* FROM commerce.ai_cost_reservation c,config WHERE c.project_id=v->>'project'),
 costs AS (SELECT c.* FROM project_costs c,config WHERE c.created_at >= (v->>'from')::timestamptz AND c.created_at < (v->>'through')::timestamptz),
 requested AS (SELECT jsonb_array_elements_text(v->'ids')::uuid AS id FROM config),
@@ -163,10 +167,30 @@ ROLLBACK;
 """)
     return ''.join(sql)
 
+def acceptance_permit(run, settings, request_ids):
+    if not isinstance(run, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", run):
+        raise ValueError("STAGING_ACCEPTANCE_AUTHORIZATION_DENIED")
+    path = Path("/etc/cashneuro-analyzer-acceptance") / ("authorization-" + run + ".json")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+        info = os.fstat(file.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                or info.st_mode & 0o022 or not 1 <= info.st_size <= 16384):
+            raise ValueError("STAGING_ACCEPTANCE_AUTHORIZATION_DENIED")
+        permit = json.loads(file.read(16385))
+    allowed = {entry["id"] for entry in permit["requests"]}
+    if (permit.get("version") != "cashneuro-staging-acceptance-authorization/1" or permit.get("runId") != run
+            or permit.get("sourceSha256") != settings.get("sourceSha256")
+            or not re.fullmatch(r"[1-9]\d{0,11}", permit["quoteAtoms"])
+            or not 1 <= len(allowed) <= 25 or not set(request_ids) <= allowed):
+        raise ValueError("STAGING_ACCEPTANCE_AUTHORIZATION_DENIED")
+    return permit
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--request-ids-stdin', action='store_true')
+    mode.add_argument('--acceptance-request-ids-stdin', action='store_true')
     mode.add_argument('--benchmark-reservation', action='store_true')
     mode.add_argument('--server-limit', action='store_true')
     args = parser.parse_args()
@@ -176,19 +200,20 @@ def main():
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_size > 65536:
         raise ValueError('PRIVATE_CONFIGURATION_REQUIRED')
-    payload = json.loads(sys.stdin.read(8192)) if args.request_ids_stdin else []
+    payload = json.loads(sys.stdin.read(8192)) if args.request_ids_stdin or args.acceptance_request_ids_stdin else []
     request_ids = payload.get('ids') if isinstance(payload,dict) else payload
     account_email = payload.get('email') if isinstance(payload,dict) else os.environ.get('CASHNEURO_SMOKE_EMAIL')
     if not isinstance(request_ids, list):
         raise ValueError('REQUEST_IDS_INVALID')
     settings = json.loads(path.read_text())
+    permit = acceptance_permit(payload.get("run"), settings, request_ids) if args.acceptance_request_ids_stdin else None
     if args.server_limit:
         query(settings, [])
         print(settings['monthly']['limitRub'])
         return
     output = account.run(['docker', 'exec', '-i', account.database(), 'sh', '-c',
         'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],
-        reservation_benchmark(settings) if args.benchmark_reservation else query(settings, request_ids,account_email=account_email))
+        reservation_benchmark(settings) if args.benchmark_reservation else query(settings, request_ids,account_email=account_email, permit=permit))
     report = json.loads(output)
     if args.benchmark_reservation:
         print(json.dumps(report, ensure_ascii=False))
