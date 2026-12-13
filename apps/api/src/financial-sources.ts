@@ -321,7 +321,7 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
     });
     if(Array.isArray(result))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
     return {...structuredClone(result),id:'s'+(index+1)};
-   }catch{return unavailableBankOffer(bank,product,retrievedAt,index);}
+   }catch(failure){return unavailableBankOffer(bank,product,retrievedAt,index,failure instanceof TypeError&&failure.message==='BANK_PUBLIC_ACCESS_PAGE');}
   };
   const sources:VerifiedSource[]=[];
   for(let offset=0;offset<banks.length;offset+=publicSourceLimits.activeLoads){

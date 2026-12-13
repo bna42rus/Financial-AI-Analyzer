@@ -170,5 +170,36 @@ test('expanded official directory preserves distinct product identities and exac
  ['psb','secondary_mortgage','https://www.psbank.ru/personal/mortgage'],
  ] as const;
  for(const [bank,product,url] of expected){assert.equal(bankOfferPage(bank,product)?.url,url);assert.equal(new URL(url).protocol,'https:');}
- assert.equal(bankOfferBanks.flatMap(b=>bankOfferProducts.filter(p=>bankOfferPage(b,p))).length,58);
+ assert.equal(bankOfferBanks.flatMap(b=>bankOfferProducts.filter(p=>bankOfferPage(b,p))).length,60);
+});
+
+test('observed DOM.RF labelled card layouts expose only partial public bounds without exact terms',async()=>{
+ const date='2026-12-13',clock=()=>new Date(date+'T12:00:00Z');
+ for(const [product,heading,max] of [['secondary_mortgage','Ипотека на готовое жилье','50'],['family_mortgage','Семейная ипотека','18'],['it_mortgage','Ипотека для ИТ-специалистов','9']] as const){
+  const request={kind:'bank_offers',banks:['domrf'],product} as const;
+  const group='<div>Сумма кредита</div><div>до '+max+' млн ₽</div><div>Срок кредитования</div><div>до 30 лет</div><div>Первоначальный взнос</div><div>от 20,01%</div>';
+  const before='<nav>Ставка 99% годовых Сумма кредита до 100 млн ₽</nav><h1>'+heading+'</h1><p>Описание программы</p><button>Рассчитать условия</button>';
+  const after='<h2>О программе</h2><p>Ставка зависит от региона. Сумма кредита до 100 млн ₽</p>';
+  const read=(html:string)=>readFinancialSources(request,date,async()=>new Response(html),clock,true).then(r=>r.sources[0]!);
+  const good=await read(before+group+after);
+  assert.equal(good.facts.find(f=>f.label==='Рекламный максимальный размер кредита')?.value,'до '+max+' млн ₽');
+  assert.equal(good.facts.find(f=>f.label==='Рекламный максимальный срок кредита')?.value,'до 30 лет');
+  assert.equal(good.facts.find(f=>f.label==='Рекламный минимальный первоначальный взнос')?.value,'от 20.01%');
+  assert.equal(good.publishedBankTerms,undefined);
+  assert.equal(good.facts.some(f=>f.unit==='percent'),false);
+  for(const body of [group+group,group.replace('до 30 лет','до 90 лет'),group.replace('до 30 лет','<span hidden>до 30 лет</span>'),group.replace('от 20,01%','от 101%')]){
+   const bad=await read(before+body+after);
+   assert.equal(bad.facts.some(f=>f.label==='Рекламный максимальный размер кредита'),false);
+   assert.equal(bad.publishedBankTerms,undefined);
+  }
+ }
+});
+test('observed Sber error page and T-Bank nested product heading are classified separately',async()=>{
+ const date='2026-12-13',clock=()=>new Date(date+'T12:00:00Z');
+ const sber=await readFinancialSources({kind:'bank_offers',banks:['sber'],product:'deposit'},date,async()=>new Response('<title>sberbank.ru</title><p>Возникла проблема при открытии сайта Сбербанка в этом браузере. Возможно у Вас не установлены сертификаты Национального УЦ Минцифры России.</p>'),clock,true);
+ assert.match(sber.sources[0]!.facts[0]!.value,/ошибки доступа/u);
+ assert.equal(sber.sources[0]!.publishedBankTerms,undefined);
+ const tbank=await readFinancialSources({kind:'bank_offers',banks:['tbank'],product:'cash_credit'},date,async()=>new Response('<nav>Вклад до 20% годовых</nav><h1><p>Оформите кредит наличными онлайн</p></h1><p>Рассчитайте условия</p>'),clock,true);
+ assert.equal(tbank.sources[0]!.facts[0]!.label,'Проверенный заголовок продукта');
+ assert.equal(tbank.sources[0]!.publishedBankTerms,undefined);
 });

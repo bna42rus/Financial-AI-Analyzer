@@ -20,7 +20,7 @@ const isSha=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/u.test
 const identity=(b:Bank,p:Product)=>b+'--'+p;
 const bodyName=(b:Bank,p:Product)=>identity(b,p)+'.bin';
 const all=bankOfferProducts.flatMap(product=>bankOfferBanks.map(bank=>({bank,product})));
-type State='NOT_LISTED'|'TRANSPORT_FAILURE'|'HTTP_FAILURE'|'BODY_FAILURE'|'EXTRACTION_FAILURE'|'CATALOG_ONLY'|'PRODUCT_ONLY'|'CURRENT_TERMS_EXTRACTED';
+type State='NOT_LISTED'|'TRANSPORT_FAILURE'|'HTTP_FAILURE'|'BODY_FAILURE'|'EXTRACTION_FAILURE'|'ACCESS_PAGE'|'CATALOG_ONLY'|'PRODUCT_ONLY'|'CURRENT_TERMS_EXTRACTED';
 type Row=Identity&{url:string|null;status:State;durationMs:number;response?:number;networkCode?:string;
  bodySha256?:string;bodyBytes?:number;contentType?:string;terms:PublishedBankTerms[]};
 type Manifest={version:'cashneuro-bank-acceptance/1';revision:string;checkedAt:string;provenance:'live_public_http'|'synthetic_test';paidCalls:0;rows:Row[]};
@@ -106,7 +106,8 @@ export async function collectBankMatrix(dir:string,revision:string,transport:typ
     const source=result.sources[0];
     if(source?.url===page.url){
      row.terms=currentTerms(source,date);
-     if(source.facts.some(f=>f.label==='Проверенный заголовок каталога'))row.status='CATALOG_ONLY';
+     if(source.facts.some(f=>f.label==='Статус проверки'&&f.value==='Банк вернул страницу ошибки доступа вместо продукта (HTTP 200)'))row.status='ACCESS_PAGE';
+     else if(source.facts.some(f=>f.label==='Проверенный заголовок каталога'))row.status='CATALOG_ONLY';
      else if(source.facts.some(f=>f.label==='Проверенный заголовок продукта'))row.status=row.terms.length?'CURRENT_TERMS_EXTRACTED':'PRODUCT_ONLY';
     }
    }

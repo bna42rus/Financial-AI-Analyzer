@@ -133,6 +133,31 @@ function suppressExplicitlyHidden(html:string){
  }
  pieces.push(html.slice(cursor));return pieces.join('');
 }
+// Observed DOM.RF pages use labelled cards, not tariff tables.
+// Extract only an adjacent, unambiguous three-field group before the
+// program description. These are advertised bounds, not contractual terms.
+function domrfMortgageBounds(product:Product,section:string):VerifiedSource['facts']{
+ if(!['secondary_mortgage','family_mortgage','it_mortgage'].includes(product))return [];
+ const fragments=section.split(hiddenMarker).map(clean);
+ const found:RegExpMatchArray[]=[];
+ for(const text of fragments){
+  const before=text.split(/(?:^|\s)О программе(?:\s|$)/iu)[0]!;
+  found.push(...before.matchAll(/(?:^|\s)Сумма кредита\s+до\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*млн\s*₽\s+Срок кредитования\s+до\s+(\d{1,2})\s+лет\s+Первоначальный взнос\s+от\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*%(?=\s|$)/giu));
+ }
+ if(found.length!==1)return [];
+ const [,amount,years,down]=found[0]!;
+ if(!valid(amount!,1000)||Number(normalize(amount!))<=0||!valid(years!,50)||Number(years!)<=0||
+    !valid(down!,100)||Number(normalize(down!))<=0)return [];
+ // Check separately for extra/conflicting labels even when a second group
+ // is incomplete. Do not select one of several different advertised offers.
+ const labels=fragments.map(x=>x.split(/(?:^|\s)О программе(?:\s|$)/iu)[0]!).join(' ');
+ if(['Сумма кредита','Срок кредитования','Первоначальный взнос'].some(label=>[...labels.matchAll(new RegExp(label,'giu'))].length!==1))return [];
+ return [
+  {label:'Рекламный максимальный размер кредита',value:'до '+normalize(amount!)+' млн ₽',unit:'text'},
+  {label:'Рекламный максимальный срок кредита',value:'до '+years+' лет',unit:'text'},
+  {label:'Рекламный минимальный первоначальный взнос',value:'от '+normalize(down!)+'%',unit:'text'},
+ ];
+}
 /** Only the visible opening product section, not SEO title, scripts,
  * calculators, FAQs, archived promotions or cross-sold products. */
 export function parseBankOfferPage(bank:Bank,product:Product,html:string,retrievedAt:string,index:number):VerifiedSource{
@@ -140,6 +165,12 @@ export function parseBankOfferPage(bank:Bank,product:Product,html:string,retriev
  if(!page)throw new TypeError('FINANCIAL_SOURCE_FORMAT_CHANGED');
  // Ignore hidden scripts/styles/comments before checking the heading.
  const visible=suppressExplicitlyHidden(html.replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>|<!--[^]*?-->/giu,' '));
+ // Sber's observed HTTP 200 certificate/browser error is not a product.
+ if(bank==='sber'&&html.length<=20000){
+  const text=clean(visible);
+  if(/возникла проблема при открытии сайта Сбербанка/iu.test(text)&&/сертификат\p{L}* Национального УЦ/iu.test(text))
+   throw new TypeError('BANK_PUBLIC_ACCESS_PAGE');
+ }
  const heads=[...visible.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/giu)];
  const names=[...new Set(heads.map(h=>clean(h[1]!)))];
  if(names.length!==1||!page.heading.test(names[0]!))throw new TypeError('FINANCIAL_SOURCE_FORMAT_CHANGED');
@@ -154,6 +185,14 @@ export function parseBankOfferPage(bank:Bank,product:Product,html:string,retriev
   facts:[{label:'Проверенный заголовок каталога',value:names[0]!.slice(0,180),unit:'text'}],
   notice:'Подтверждена страница каталога. Наличие конкретного продукта, применимая ставка и условия не подтверждены.'};
  const facts:VerifiedSource['facts']=[{label:'Проверенный заголовок продукта',value:names[0]!.slice(0,180),unit:'text'}];
+ if(bank==='domrf'){
+  // Cards can be split by H2/H3 headings, so use the bounded region up to
+  // the first "О программе" label, never the navigation before the H1.
+  const region=after.slice(0,28000);
+  const boundary=/(?:^|>)\s*О программе\s*(?:<|$)/iu.exec(region);
+  const scope=boundary?region.slice(0,boundary.index):firstSection;
+  facts.push(...domrfMortgageBounds(product,scope));
+ }
  if(product==='savings_account'){
   // Do not turn a variable/promotional rate into a fixed deposit yield.
   // Only an explicitly qualified advertised maximum in the heading is evidence.
@@ -173,15 +212,15 @@ export function parseBankOfferPage(bank:Bank,product:Product,html:string,retriev
   const qualifiers=[...new Set(nominalMatches.map(m=>m[3]))];
   if(nominal&&qualifiers.length===1)facts.push({label:'Опубликованный диапазон ставки ('+qualifiers[0]+')',value:nominal,unit:'percent'});
  }
- const notice='Получена текущая версия публичной страницы, дата обновления условий не подтверждена. '+(facts.length===1?'Числовые условия не удалось однозначно извлечь из заголовка/начального блока. Ставка не подставлена. ':'Показаны только однозначно обозначенные рекламные числа, без гарантии доступности. ')+(product==='deposit'||product==='savings_account'?'Верхний предел не является минимальной гарантированной ставкой, индивидуальной ставкой или сопоставимой доходностью. Проверьте сумму, срок, пополнение, снятие, капитализацию, «новые деньги» и статус клиента.':'ПСК и номинальная ставка не взаимозаменяемы. Проверьте полные условия, комиссии, страхование, обязательные услуги, сумму и срок; индивидуальное решение банка не подтверждено.')+' Это не полный обзор рынка и не рейтинг банков.';
+ const notice='Получена текущая версия публичной страницы, дата обновления условий не подтверждена. '+(facts.some(f=>f.label==='Рекламный максимальный размер кредита')?'Ограничения из карточек являются рекламными границами, не единой гарантированно совместимой комбинацией параметров. ':'')+(facts.length===1?'Числовые условия не удалось однозначно извлечь из заголовка/начального блока. Ставка не подставлена. ':'Показаны только однозначно обозначенные рекламные числа, без гарантии доступности. ')+(product==='deposit'||product==='savings_account'?'Верхний предел не является минимальной гарантированной ставкой, индивидуальной ставкой или сопоставимой доходностью. Проверьте сумму, срок, пополнение, снятие, капитализацию, «новые деньги» и статус клиента.':'ПСК и номинальная ставка не взаимозаменяемы. Проверьте полные условия, комиссии, страхование, обязательные услуги, сумму и срок; индивидуальное решение банка не подтверждено.')+' Это не полный обзор рынка и не рейтинг банков.';
  const terms=publishedTerms(product,firstSection);
  const productNotice=product==='savings_account'?' Накопительный счёт: ставка может изменяться, минимальный и ежедневный остаток различаются. Уточните период надбавки, лимит суммы, базовую ставку и порядок выплаты. '+(terms.length?'Получен полный условный расчётный тариф; применимость к конкретному сценарию проверяется отдельно.':'Автоматический расчёт по банковскому тарифу не подтверждён.'):product==='family_mortgage'||product==='it_mortgage'?' Право на льготную программу, регион, объект, первоначальный взнос и все ограничения проверяются отдельно.':product==='credit_refinance'||product==='mortgage_refinance'?' Сравнение рефинансирования требует остатка старого долга, нового срока, всех расходов и условий погашения.':'';
  return {id:'s'+(index+1),title:bankTitle(bank,product),url:page.url,retrievedAt,facts,notice:notice+productNotice,...(terms.length?{publishedBankTerms:terms}:{})};
 }
 /** An unavailable or unlisted product never carries rate evidence. */
-export function unavailableBankOffer(bank:Bank,product:Product,retrievedAt:string,index:number):VerifiedSource{
+export function unavailableBankOffer(bank:Bank,product:Product,retrievedAt:string,index:number,accessPage=false):VerifiedSource{
  const page=bankOfferPage(bank,product);
  return {id:'s'+(index+1),title:bankTitle(bank,product),url:page?.url??bankOfferDirectory[bank].site,retrievedAt,
-  facts:[{label:'Статус проверки',value:page?'Не удалось подтвердить содержимое страницы':'Проверяемая страница для этого продукта отсутствует в реестре',unit:'text'}],
+  facts:[{label:'Статус проверки',value:accessPage?'Банк вернул страницу ошибки доступа вместо продукта (HTTP 200)':page?'Не удалось подтвердить содержимое страницы':'Проверяемая страница для этого продукта отсутствует в реестре',unit:'text'}],
   notice:'Ставка и наличие продукта не подтверждены. Проверьте условия напрямую у банка.'};
 }

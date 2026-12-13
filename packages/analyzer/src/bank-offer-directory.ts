@@ -45,7 +45,7 @@ export const bankOfferDirectory = {
   }},
   tbank: {name:'Т-Банк', aliases:['т-банк','т-банке','т-банка','т-банку','т банк','т банке','тбанк','тбанке','тинькофф'], site:'https://www.tbank.ru/', pages:{
     deposit:product('https://www.tbank.ru/savings/deposit/',/^Т[-–—]Вклад(?:\s|$)|^Вклад(?:\s|$)/iu),
-    cash_credit:product('https://www.tbank.ru/loans/cash-loan/',cash),
+    cash_credit:product('https://www.tbank.ru/loans/cash-loan/',/^(?:Кредит наличными|Потребительский кредит|Оформите кредит наличными онлайн)(?:\s|$)/iu),
     secondary_mortgage:catalog('https://www.tbank.ru/loans/mortgage/',mortgages),
     savings_account:product('https://www.tbank.ru/savings/saving-account/',savings),
     credit_refinance:product('https://www.tbank.ru/loans/refinance/consumer-credit/',creditRefinance),
@@ -94,6 +94,8 @@ export const bankOfferDirectory = {
     deposit:catalog('https://www.bspb.ru/retail/deposits',deposits),
     cash_credit:catalog('https://www.bspb.ru/retail/credits',credits),
     secondary_mortgage:catalog('https://www.bspb.ru/retail/mortgage',mortgages),
+    family_mortgage:product('https://www.bspb.ru/retail/mortgage/family',familyMortgage),
+    savings_account:product('https://www.bspb.ru/retail/deposits/savings',/^(?:Накопительные счета|Накопительный сч[её]т)(?:\s|$)/iu),
   }},
   uralsib: {name:'Уралсиб', aliases:['уралсиб','уралсибе','уралсиба','уралсибу','банке уралсиб'], site:'https://www.uralsib.ru/', pages:{
     deposit:catalog('https://www.uralsib.ru/vklady/',deposits),
