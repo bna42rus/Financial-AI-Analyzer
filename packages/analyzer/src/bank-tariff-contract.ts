@@ -62,7 +62,7 @@ export function parsePublishedBankRows(product:Product,header:readonly string[],
    if(!['аннуитетный','дифференцированный'].includes(schedule!))return [];
    const payment=schedule==='аннуитетный'?'annuity':'differentiated';
    if(product==='cash_credit'){
-    if(conditions!=='без комиссий, страхования и обязательных услуг')return [];
+    if(conditions!=='фиксированная ставка на весь срок; без комиссий, страхования и обязательных услуг')return [];
     result.push({...common,product,payment});
    }else{
     const expected='фиксированная ставка на весь срок; без комиссий, страхования и обязательных услуг; при соответствии '+(product==='family_mortgage'||product==='it_mortgage'?'условиям программы':'требованиям банка');
