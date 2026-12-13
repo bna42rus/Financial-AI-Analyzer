@@ -11,6 +11,7 @@ import os
 import pathlib
 import re
 import stat
+import tempfile
 
 spec = importlib.util.spec_from_file_location(
     "bank_pdf", pathlib.Path(__file__).with_name("inspect-bank-tariff-pdf.py"))
@@ -70,7 +71,7 @@ def bounded_string(value, limit):
     return isinstance(value, str) and 0 < len(value.strip()) <= limit and len(value) <= limit
 
 
-def load_evidence(capture_dir, evidence_dir, capture_hash, evidence_hash):
+def load_evidence(capture_dir, evidence_dir, capture_hash, evidence_hash, reproduce=False):
     if not hex64(capture_hash) or not hex64(evidence_hash):
         fail()
     capture_bytes = read_bytes(capture_dir / "pdf-capture.json", MAX_JSON)
@@ -104,6 +105,11 @@ def load_evidence(capture_dir, evidence_dir, capture_hash, evidence_hash):
             or pdf.sha(raw) != evidence.get("textSha256")
             or pdf.page_records(raw, len(records)) != records):
         fail()
+    if reproduce:
+        with tempfile.TemporaryDirectory(prefix="cashneuro-pdf-review-") as work:
+            count, replayed = pdf.extract_pdf(document, pathlib.Path(work))
+        if count != len(records) or replayed != raw:
+            fail()
     pages = raw.decode("utf-8").split("\f")
     if pages[-1] == "":
         pages.pop()
@@ -158,7 +164,7 @@ def review(raw, capture_hash, evidence_hash, pages):
             "unresolvedFields": [r["field"] for r in results if r["state"] == "unresolved"],
             "blankPages": [i for i, page in enumerate(pages, 1) if not page.strip()],
             "authorship": "NOT_VERIFIED", "semanticCorrectness": "NOT_VERIFIED",
-            "sourceOriginVerified": False, "extractionIndependentlyReproduced": False,
+            "sourceOriginVerified": False, "extractionReplayed": False,
             "paidCalls": 0, "status": "BLOCKED_PENDING_INDEPENDENT_REVIEW"}
 
 
@@ -174,8 +180,10 @@ def main():
     args = parser.parse_args()
     if os.getuid() == 0:
         raise SystemExit("PDF_UNPRIVILEGED_REQUIRED")
+    os.umask(0o077)
     capture, evidence, pages = load_evidence(
-        args.capture_dir, args.evidence_dir, args.capture_sha, args.evidence_sha)
+        args.capture_dir, args.evidence_dir, args.capture_sha, args.evidence_sha,
+        reproduce=bool(args.review))
     if args.template:
         output = template(args.capture_sha, args.evidence_sha)
     else:
@@ -184,6 +192,7 @@ def main():
         output.update(version="cashneuro-bank-pdf-review-result/1",
                       reviewSha256=pdf.sha(raw), captureManifestSha256=args.capture_sha,
                       evidenceManifestSha256=args.evidence_sha,
+                      extractionReplayed=True,
                       bank=capture["bank"], product=capture["product"],
                       bodySha256=capture["bodySha256"], provenance=capture["provenance"])
     print(json.dumps(output, ensure_ascii=False))
