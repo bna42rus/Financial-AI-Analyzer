@@ -170,5 +170,32 @@ class BankPdfReviewTest(unittest.TestCase):
                 review_mod.load_evidence(*args)
 
 
+
+    def test_candidate_cells_require_resolved_fields_and_exact_page_evidence(self):
+        cite = {"page": 1, "start": 0, "end": 10, "quote": "Ставка 10%"}
+        cell = {"value": "10", "citations": [cite]}
+        table = {"headings": [{"value": "ставка, % годовых", "citations": [cite]}],
+                 "rows": [[cell]]}
+        self.raw["candidateTable"] = table
+        with self.assertRaises(ValueError):
+            self.check_review()
+        self.pages.pop()  # blank pages cannot support executable-term candidates
+        for field in self.raw["fields"]:
+            field.update(state="documented", citations=[cite])
+        result = self.check_review()
+        self.assertEqual(result["candidateTable"]["rows"], [["10"]])
+        self.assertEqual(result["status"], "BLOCKED_PENDING_INDEPENDENT_REVIEW")
+        self.pages.append("")
+        with self.assertRaises(ValueError):
+            self.check_review()
+        self.pages.pop()
+        cell["citations"] = []
+        with self.assertRaises(ValueError):
+            self.check_review()
+        cell["citations"] = [{**cite, "quote": "Ставка 20%"}]
+        with self.assertRaises(ValueError):
+            self.check_review()
+
+
 if __name__ == "__main__":
     unittest.main()
