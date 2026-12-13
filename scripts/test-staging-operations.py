@@ -247,6 +247,64 @@ class StagingOperationsTests(unittest.TestCase):
                 self.assertEqual(O["run_tests"](release,state,lambda done,total: None)["checks"],2)
             self.assertEqual(completed,["first","second","second"])
 
+    def test_pending_batches_get_distinct_disposable_clusters_and_publish_after_shutdown(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            state = root / "state"
+            state.mkdir()
+            paths, order, urls = [], [], []
+            pending = [("one", state / "1.log"), ("two", state / "2.log")]
+            def execute(args, cwd, timeout, *, output=None, env=None):
+                if args[0].endswith("/initdb"):
+                    data = Path(args[args.index("-D") + 1])
+                    self.assertFalse(data.exists())
+                    paths.append(data)
+                    order.append("init")
+                elif args[0].endswith("/pg_ctl"):
+                    if args[-1] == "start":
+                        order.append("start")
+                    else:
+                        order.append("stop")
+                        self.assertFalse(pending[len(urls)-1][1].exists())
+                else:
+                    order.append("test")
+                    urls.append(env["SECURITY_TEST_DATABASE_URL"])
+                    output.write("PASS")
+            with patch.dict(O["run_batch"].__globals__, {"run": execute}):
+                O["run_pending"](root, state, pending, lambda: order.append("checkpoint"))
+            self.assertEqual(order, ["init", "start", "test", "stop", "checkpoint"] * 2)
+            self.assertEqual(len(set(paths)), 2)
+            self.assertEqual(len(set(urls)), 2)
+            self.assertTrue(all(not path.parent.exists() for path in paths))
+            self.assertTrue(all(log.is_file() for _, log in pending))
+
+    def test_failed_batch_never_publishes_checkpoint_and_stops_cluster(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            completed = root / "1.log"
+            calls = []
+            def execute(args, cwd, timeout, *, output=None, env=None):
+                calls.append(args[-1])
+                if args[0] == "/usr/bin/node":
+                    raise subprocess.CalledProcessError(1, args)
+            with patch.dict(O["run_batch"].__globals__, {"run": execute}):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    O["run_pending"](root, root, [("one", completed)], lambda: self.fail("unexpected checkpoint"))
+            self.assertEqual(calls[-1], "stop")
+            self.assertFalse(completed.exists())
+            self.assertTrue(completed.with_suffix(".partial").is_file())
+
+    def test_promotion_lock_contention_has_explicit_code(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            lock_path = root / "lock"
+            with patch.dict(R["lock"].__globals__, {"STATE": root, "INSTALL_LOCK": lock_path,
+                    "directory_chain": lambda path: None}):
+                with R["lock"]():
+                    with self.assertRaisesRegex(R["Blocked"], "STAGING_PROMOTION_LOCK_BUSY"):
+                        with R["lock"]():
+                            self.fail("second lock acquired")
+
     def test_offline_json_keeps_real_subprocess_stderr_out_of_stdout(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

@@ -130,6 +130,14 @@ def run_tests(source, state, report_progress):
 
 
 def run_pending(source, state, pending, update):
+    # Runtime roles are cluster-wide; each Node test process needs a fresh
+    # disposable cluster even if the previous batch exited successfully.
+    for selection, completed in pending:
+        run_batch(source, state, selection, completed)
+        update()
+
+
+def run_batch(source, state, selection, completed):
     with tempfile.TemporaryDirectory(dir=state, prefix="pg-") as directory, (state / "db.log").open("w") as log:
         pg = Path(directory)
         password = secrets.token_hex(24)
@@ -146,23 +154,23 @@ def run_pending(source, state, pending, update):
              f"-h 127.0.0.1 -p {port} -k {pg}", "-w", "start"], source, 60, output=log)
         try:
             env = dict(ENV, SECURITY_TEST_DATABASE_URL=f"postgresql://postgres:{password}@127.0.0.1:{port}/postgres")
-            for selection, completed in pending:
-                partial = completed.with_suffix(".partial")
-                with partial.open("w") as batch:
-                    run(["/usr/bin/node", "--import", "tsx", "--test", "--test-concurrency=1",
-                         "--test-name-pattern=" + selection, "test/analyzer-next-http.test.ts"],
-                        source / "apps/api", 480, output=batch, env=env)
-                    batch.flush()
-                    os.fsync(batch.fileno())
-                partial.replace(completed)
-                fd = os.open(completed.parent, os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                update()
+            partial = completed.with_suffix(".partial")
+            with partial.open("w") as batch:
+                run(["/usr/bin/node", "--import", "tsx", "--test", "--test-concurrency=1",
+                     "--test-name-pattern=" + selection, "test/analyzer-next-http.test.ts"],
+                    source / "apps/api", 480, output=batch, env=env)
+                batch.flush()
+                os.fsync(batch.fileno())
         finally:
             run([str(PG / "pg_ctl"), "-D", data, "-m", "fast", "-w", "stop"], source, 30, output=log)
+        # A checkpoint is published only after both tests and cluster shutdown.
+        partial.replace(completed)
+        fd = os.open(completed.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
 
 def main():
     if os.geteuid() == 0 or len(sys.argv) != 2 or not SHA.fullmatch(sys.argv[1]):

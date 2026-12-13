@@ -21,6 +21,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import traceback
 import zipfile
 
 RELEASES = Path("/srv/cashneuro/staging/backend-releases")
@@ -626,7 +627,10 @@ def lock():
         fail("STAGING_PROMOTION_STATE_UNTRUSTED")
     fd = os.open(INSTALL_LOCK, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     with os.fdopen(fd, "rb") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("STAGING_PROMOTION_LOCK_BUSY")
         yield
 
 
@@ -665,6 +669,15 @@ def job(instance, recover=False):
     try:
         output = execute(command, sha)
     except Exception as error:
+        # Keep exception messages, command arguments, configuration and tokens
+        # out of the journal and the SSH protocol. Fixed code plus code locations
+        # is sufficient for operator diagnosis.
+        if not isinstance(error, Blocked):
+            diagnostic = {"type": type(error).__name__,
+                          "errno": getattr(error, "errno", None),
+                          "frames": [[Path(frame.filename).name, frame.name, frame.lineno]
+                                     for frame in traceback.extract_tb(error.__traceback__)[-12:]]}
+            print("STAGING_PROMOTION_DIAGNOSTIC " + json.dumps(diagnostic), file=sys.stderr, flush=True)
         save(path, {**details, "phase": "blocked", "code": str(error) if isinstance(error, Blocked)
                    else "STAGING_PROMOTION_FAILED"})
         raise
