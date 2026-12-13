@@ -50,6 +50,18 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Record revision
         run: git rev-parse HEAD
+      - name: Install and verify Poppler for real PDF regression
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/bin/pdfinfo || ! test -x /usr/bin/pdftotext || ! test -x /usr/bin/pdftoppm; then
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Update::Error-Mode=any update
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y --no-install-recommends poppler-utils
+          fi
+          test -x /usr/bin/pdfinfo
+          test -x /usr/bin/pdftotext
+          test -x /usr/bin/pdftoppm
+          /usr/bin/pdftoppm -v
       - name: Root regression
         run: pnpm test
       - name: Full API check
