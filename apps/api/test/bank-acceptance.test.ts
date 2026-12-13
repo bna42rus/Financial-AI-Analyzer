@@ -130,3 +130,25 @@ test('56 four-turn server source dialogues preserve product, change explicit ban
  }
  assert.equal(dialogues,56);assert.equal(turns,224);assert.equal(reads,224);
 });
+
+test('only a complete response with a consistent encoding and visible tariff can drive exact bank terms',async()=>{
+ const date='2026-01-15',clock=()=>new Date(date+'T12:00:00Z');
+ const req={kind:'bank_offers',banks:['tbank'],product:'deposit'} as const;
+ const row=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+ const heading='<h1>Т-Вклад</h1>';
+ const table='<table><caption>Действующие тарифы</caption>'+row('th',['Сумма, ₽','Срок, мес.','Ставка, % годовых','Капитализация','Условия','Действует с','Действует по'])+
+  row('td',['От 100000 до 200000','3','12','Нет','Для всех клиентов; без комиссий, пополнения и частичного снятия','2026-01-01','2026-01-31'])+'</table>';
+ const read=(response:Response)=>readFinancialSources(req,date,async()=>response,clock,true).then(r=>r.sources[0]!);
+ assert.equal((await read(new Response(heading+table))).publishedBankTerms?.length,1);
+ for(const wrap of ['<div hidden>','<section aria-hidden="true">','<div style="display: none !important">','<div style="visibility:hidden">','<details>','<dialog>']){
+  const close='</'+wrap.match(/^<([a-z]+)/u)![1]+'>';
+  assert.equal((await read(new Response(heading+wrap+table+close))).publishedBankTerms,undefined,wrap);
+  assert.equal((await read(new Response(wrap+heading+table+close))).publishedBankTerms,undefined,wrap);
+ }
+ assert.equal((await read(new Response(heading+table.replace('>12<','><span hidden>0</span>12<')))).publishedBankTerms,undefined);
+ assert.equal((await read(new Response(heading+table,{status:206}))).publishedBankTerms,undefined);
+ assert.equal((await read(new Response('<meta charset="windows-1251">'+heading+table,{headers:{'content-type':'text/html; charset=UTF-8'}}))).publishedBankTerms,undefined);
+ const cp1251=new Uint8Array([...heading].map(ch=>ch.charCodeAt(0)>=0x410&&ch.charCodeAt(0)<=0x44f?ch.charCodeAt(0)-0x410+0xc0:ch.charCodeAt(0)));
+ assert.equal((await read(new Response(cp1251,{headers:{'content-type':'text/html; charset=windows-1251'}}))).facts[0]?.value,'Т-Вклад');
+ assert.equal((await read(new Response(cp1251,{headers:{'content-type':'text/html; charset=utf-8'}}))).publishedBankTerms,undefined);
+});

@@ -101,12 +101,30 @@ export function createPublicFinancialFetch(normal:typeof fetch,scoped=requestBan
 }
 const standardPublicFetch:typeof fetch=(input,init)=>fetch(input,init);
 export const publicFinancialFetch=process.env.APP_ENV==='staging'?createPublicFinancialFetch(standardPublicFetch):standardPublicFetch;
+// Response bytes, HTTP charset and a bounded declaration must agree.
+function decodePublicDocument(bytes:Uint8Array,contentType:string|null):string{
+ const prefix=new TextDecoder().decode(bytes.slice(0,1024));
+ const charset=(value:string)=>/charset\s*=\s*["']?([a-z0-9_-]+)/iu.exec(value)?.[1];
+ const header=charset(contentType??'');
+ const xml=/^\s*(?:\uFEFF)?<\?xml\b[^>]*\bencoding\s*=\s*["']([^"']+)["']/iu.exec(prefix)?.[1];
+ const metas=[...prefix.matchAll(/<meta\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/giu)].flatMap(m=>charset(m[0])??[]);
+ const normalize=(raw:string)=>{
+  const name=raw.toLowerCase();
+  if(name==='utf-8'||name==='utf8')return 'utf-8';
+  if(name==='windows-1251'||name==='cp1251')return 'windows-1251';
+  return error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ };
+ const encodings=[...new Set([header,xml,...metas].filter((v):v is string=>!!v).map(normalize))];
+ if(encodings.length>1)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ try{return new TextDecoder(encodings[0]??'utf-8',{fatal:true}).decode(bytes);}
+ catch{return error('FINANCIAL_SOURCE_FORMAT_CHANGED');}
+}
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
  const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
- const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(!response.ok||response.url&&response.url!==url)error();
+ const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(response.status!==200||response.url&&response.url!==url){void response.body?.cancel().catch(()=>{});error();}
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>maxBytes)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
- const bytes=new Uint8Array(size);let at=0;for(const b of chunks){bytes.set(b,at);at+=b.length;}const prefix=new TextDecoder().decode(bytes.slice(0,200)),text=new TextDecoder(/windows-1251/iu.test(prefix)?'windows-1251':'utf-8').decode(bytes);
+ const bytes=new Uint8Array(size);let at=0;for(const b of chunks){bytes.set(b,at);at+=b.length;}const text=decodePublicDocument(bytes,response.headers.get('content-type'));
  if(/<!ENTITY/iu.test(text)||format==='xml'&&/<!DOCTYPE/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  return format==='html'?visibleHtml(text):text.replace(/<!--[\s\S]*?-->/gu,' ');
 }

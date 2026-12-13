@@ -1,5 +1,6 @@
 /** Run only from a reviewed release, as an unprivileged user. */
-import {mkdtemp,readFile,lstat,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,lstat,writeFile,realpath} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {publicFinancialFetch} from '../apps/api/src/financial-sources.ts';
@@ -8,10 +9,14 @@ const args=process.argv.slice(2),revision=args.find(a=>/^--sha=[a-f0-9]{40}$/u.t
 if(!revision)throw new TypeError('BANK_ACCEPTANCE_SHA_REQUIRED');
 if(args.length===2&&args.includes('--capture')){
  if(process.env.APP_ENV!=='staging'||process.getuid?.()===0)throw new TypeError('BANK_ACCEPTANCE_STAGING_UNPRIVILEGED_REQUIRED');
+ const release=await realpath(fileURLToPath(new URL('../',import.meta.url)));
+ if(release!=='/srv/cashneuro/staging/backend-releases/'+revision)throw new TypeError('BANK_ACCEPTANCE_ACTIVE_RELEASE_PATH_REQUIRED');
  const dir=await mkdtemp(join(tmpdir(),'cashneuro-bank-evidence-'));
  const {manifest,manifestSha256}=await collectBankMatrix(dir,revision,publicFinancialFetch,()=>new Date(),'live_public_http');
  const report={...bankMatrixSummary(manifest),manifestSha256,evidenceDirectory:dir};
  await writeFile(join(dir,'summary.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600,flag:'wx'});
+ const reviewTemplate={version:'cashneuro-bank-review/1',manifestSha256,reviewer:'',rows:manifest.rows.filter(r=>r.bodySha256).map(r=>({bank:r.bank,product:r.product,bodySha256:r.bodySha256,expectedTerms:null,notes:''}))};
+ await writeFile(join(dir,'review-template.json'),JSON.stringify(reviewTemplate,null,2)+'\n',{mode:0o600,flag:'wx'});
  console.log(JSON.stringify(report));
  process.exitCode=2; // Collection alone is never paid admission.
 }else if(args.length===3&&args.some(a=>a.startsWith('--replay='))&&args.some(a=>a.startsWith('--review='))){

@@ -24,6 +24,7 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
  const matches=tables.filter(table=>/^действующие тарифы$|^тарифы по продукту$/iu.test(clean(/<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(table[1]!)?.[1]??'')));
  if(matches.length!==1)return [];
  const table=matches[0]![0];
+ if(table.includes(hiddenMarker))return [];
  if(/\b(?:hidden|rowspan|colspan|footnote|aria-hidden)\b|<\s*(?:sup|details|template|table\b[^>]*>[\s\S]*?<table)/iu.test(table))return [];
  const rows=[...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)];
  if(rows.length<2||rows.length>30)return [];
@@ -99,13 +100,46 @@ function publishedTerms(product:Product,opening:string):PublishedBankTerms[]{
  }
  return result;
 }
+// Explicitly hidden ancestors must not turn an inactive tariff or title
+// into visible evidence. This does not pretend to evaluate external CSS.
+const hiddenMarker='<!--cashneuro-hidden-content-->';
+const voidTags=new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
+function suppressExplicitlyHidden(html:string){
+ const tokens=[...html.matchAll(/<\/?([A-Za-z][A-Za-z0-9:_-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gu)];
+ const pieces:string[]=[];let cursor=0;
+ for(let i=0;i<tokens.length;i++){
+  const token=tokens[i]!,tag=token[1]!.toLowerCase(),raw=token[0];
+  if(raw.startsWith('</'))continue;
+  const attributes=new Map<string,string>();
+  for(const a of raw.slice(token[1]!.length+1,-1).matchAll(/(?:^|\s)([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/gu))
+   attributes.set(a[1]!.toLowerCase(),(a[2]??a[3]??a[4]??'').trim().toLowerCase());
+  const style=attributes.get('style')??'';
+  const hidden=attributes.has('hidden')||attributes.get('aria-hidden')==='true'||
+   /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/u.test(style)||
+   (tag==='details'||tag==='dialog')&&!attributes.has('open');
+  if(!hidden)continue;
+  let end=token.index!+raw.length;
+  if(!voidTags.has(tag)&&!raw.endsWith('/>')){
+   let depth=1;end=html.length;
+   for(let j=i+1;j<tokens.length;j++){
+    const next=tokens[j]!;
+    if(next[1]!.toLowerCase()!==tag)continue;
+    if(next[0].startsWith('</'))depth--;else if(!next[0].endsWith('/>'))depth++;
+    if(depth===0){end=next.index!+next[0].length;i=j;break;}
+   }
+   if(depth!==0)i=tokens.length;
+  }
+  pieces.push(html.slice(cursor,token.index!),hiddenMarker);cursor=end;
+ }
+ pieces.push(html.slice(cursor));return pieces.join('');
+}
 /** Only the visible opening product section, not SEO title, scripts,
  * calculators, FAQs, archived promotions or cross-sold products. */
 export function parseBankOfferPage(bank:Bank,product:Product,html:string,retrievedAt:string,index:number):VerifiedSource{
  const page=bankOfferPage(bank,product);
  if(!page)throw new TypeError('FINANCIAL_SOURCE_FORMAT_CHANGED');
  // Ignore hidden scripts/styles/comments before checking the heading.
- const visible=html.replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>|<!--[^]*?-->/giu,' ');
+ const visible=suppressExplicitlyHidden(html.replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>|<!--[^]*?-->/giu,' '));
  const heads=[...visible.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/giu)];
  const names=[...new Set(heads.map(h=>clean(h[1]!)))];
  if(names.length!==1||!page.heading.test(names[0]!))throw new TypeError('FINANCIAL_SOURCE_FORMAT_CHANGED');

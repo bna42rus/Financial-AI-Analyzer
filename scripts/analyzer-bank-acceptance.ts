@@ -86,7 +86,7 @@ export async function collectBankMatrix(dir:string,revision:string,transport:typ
     try{response=await transport(url,init);}
     catch(error){row.networkCode=networkCodes(error)[0]??'FETCH_FAILURE';throw error;}
     row.response=response.status;
-    if(!response.ok){row.status='HTTP_FAILURE';await response.body?.cancel().catch(()=>{});return response;}
+    if(response.status!==200){row.status='HTTP_FAILURE';await response.body?.cancel().catch(()=>{});return response;}
     row.status='BODY_FAILURE';
     try{
      if(response.url&&response.url!==page.url)invalid();
