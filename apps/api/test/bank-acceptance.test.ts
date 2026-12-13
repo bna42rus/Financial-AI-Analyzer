@@ -321,7 +321,7 @@ function pdfReviewCandidate(rate='10',body='a',from='2026-01-01',through='2026-1
   sourceUrl,documentUrl:new URL('/tariffs/example.pdf',sourceUrl).href,
   unresolvedFields:[] as string[],blankPages:[] as number[],pageCount:2,claimedReviewedPages:2,
   fields:fields.map(field=>({field,state:'documented',citations:1})),
-  candidateTable:{headings,rows:[['от 100000 до 500000','12',rate,'аннуитетный','без комиссий, страхования и обязательных услуг',from,through]]}};
+  candidateTable:{headings,rows:[['от 100000 до 500000','12',rate,'аннуитетный','фиксированная ставка на весь срок; без комиссий, страхования и обязательных услуг',from,through]]}};
 }
 test('reviewed PDF candidates use strict shared tariff contracts and never admit a paid run',()=>{
  const date='2026-12-13',a=pdfReviewCandidate();
