@@ -64,5 +64,111 @@ class BankPdfTest(unittest.TestCase):
             mod.page_records(b"\xff\f", 1)
 
 
+
+review_spec = importlib.util.spec_from_file_location(
+    "bank_pdf_review", pathlib.Path(__file__).with_name("review-bank-tariff-pdf.py"))
+review_mod = importlib.util.module_from_spec(review_spec)
+review_spec.loader.exec_module(review_mod)
+
+
+class BankPdfReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.a, self.b = "a"*64, "b"*64
+        self.pages = ["Ставка 10%\n", "Сноски: условия индивидуальны.\n", ""]
+        self.raw = review_mod.template(self.a, self.b)
+        self.raw["reviewer"] = "Test reviewer"
+        for field in self.raw["fields"]:
+            field["notes"] = "Requires independent reading"
+        rate = next(f for f in self.raw["fields"] if f["field"] == "nominal_rate")
+        rate.update(state="documented", citations=[{
+            "page": 1, "start": 0, "end": 10, "quote": "Ставка 10%"}])
+
+    def check_review(self):
+        return review_mod.review(self.raw, self.a, self.b, self.pages)
+
+    def test_exact_unicode_quote_and_blocked_status(self):
+        result = self.check_review()
+        self.assertEqual(len(result["unresolvedFields"]), len(review_mod.FIELDS)-1)
+        self.assertEqual(result["blankPages"], [3])
+        self.assertEqual(result["paidCalls"], 0)
+        self.assertEqual(result["authorship"], "NOT_VERIFIED")
+        self.assertEqual(result["status"], "BLOCKED_PENDING_INDEPENDENT_REVIEW")
+        self.assertFalse(result["extractionReplayed"])
+
+    def test_rejects_wrong_page_quote_and_offsets(self):
+        cite = next(f for f in self.raw["fields"] if f["field"] == "nominal_rate")["citations"][0]
+        for key, wrong in (("page", 2), ("start", -1), ("end", 9),
+                           ("quote", "Ставка 20%"), ("page", True)):
+            original = cite[key]
+            cite[key] = wrong
+            with self.subTest(key=key, wrong=wrong), self.assertRaises(ValueError):
+                self.check_review()
+            cite[key] = original
+
+    def test_rejects_missing_fields_duplicate_fields_and_uncited_claims(self):
+        field = self.raw["fields"].pop()
+        with self.assertRaises(ValueError):
+            self.check_review()
+        self.raw["fields"].append(field)
+        original = field["field"]
+        field["field"] = self.raw["fields"][0]["field"]
+        with self.assertRaises(ValueError):
+            self.check_review()
+        field["field"] = original
+        field["state"] = "not_applicable"
+        with self.assertRaises(ValueError):
+            self.check_review()
+
+    def test_rejects_duplicate_json_and_manifest_change(self):
+        with self.assertRaises(ValueError):
+            review_mod.decode_json(b'{"reviewer":"a","reviewer":"b"}')
+        self.raw["captureManifestSha256"] = "c"*64
+        with self.assertRaises(ValueError):
+            self.check_review()
+
+    def test_rejects_changed_document_or_text_and_replays_extraction(self):
+        import json
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as work:
+            folder = pathlib.Path(work)
+            capture_dir, evidence_dir = folder/"capture", folder/"evidence"
+            capture_dir.mkdir()
+            evidence_dir.mkdir()
+            document = b"%PDF-1.4\n%%EOF\n"
+            text = "\f".join(self.pages).encode("utf-8")+b"\f"
+            (capture_dir/"document.pdf").write_bytes(document)
+            (evidence_dir/"pages.txt").write_bytes(text)
+            capture = {
+                "version": "cashneuro-bank-pdf-capture/1", "provenance": "synthetic_test",
+                "paidCalls": 0, "status": "BLOCKED_PENDING_INDEPENDENT_REVIEW",
+                "filename": "document.pdf", "bodySha256": mod.sha(document),
+                "bodyBytes": len(document), "sourceManifestSha256": self.a,
+                "sourceBodySha256": self.b, "bank": "tbank", "product": "cash_credit",
+                "url": "https://example.test/tariff.pdf", "sourceUrl": "https://example.test/tariff",
+                "checkedAt": "2026-12-13T00:00:00Z", "sourceCapturedAt": "2026-12-13T00:00:00Z",
+                "revision": "a"*40}
+            evidence = {
+                "version": "cashneuro-pdf-evidence/1", "paidCalls": 0,
+                "status": "BLOCKED_PENDING_INDEPENDENT_REVIEW",
+                "bodySha256": mod.sha(document), "textSha256": mod.sha(text),
+                "pages": mod.page_records(text, 3)}
+            c, e = json.dumps(capture).encode(), json.dumps(evidence).encode()
+            (capture_dir/"pdf-capture.json").write_bytes(c)
+            (evidence_dir/"manifest.json").write_bytes(e)
+            args = capture_dir, evidence_dir, mod.sha(c), mod.sha(e)
+            with patch.object(review_mod.pdf, "extract_pdf", return_value=(3, text)):
+                self.assertEqual(review_mod.load_evidence(*args, reproduce=True)[2], self.pages)
+            with patch.object(review_mod.pdf, "extract_pdf", return_value=(3, b"wrong")):
+                with self.assertRaises(ValueError):
+                    review_mod.load_evidence(*args, reproduce=True)
+            (evidence_dir/"pages.txt").write_bytes(text+b"modified")
+            with self.assertRaises(ValueError):
+                review_mod.load_evidence(*args)
+            (evidence_dir/"pages.txt").write_bytes(text)
+            (capture_dir/"document.pdf").write_bytes(document+b"modified")
+            with self.assertRaises(ValueError):
+                review_mod.load_evidence(*args)
+
+
 if __name__ == "__main__":
     unittest.main()
