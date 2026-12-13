@@ -97,6 +97,7 @@ def offline_request(action, sha, module):
             report["checks"] = value["checks"]
         if report["phase"] == "blocked" and value.get("code") in (
             "STAGING_OFFLINE_FAILED", "STAGING_OFFLINE_DEPENDENCIES_REQUIRED", "STAGING_OFFLINE_CALENDAR_CHANGED",
+            "STAGING_OFFLINE_SELECTOR_FAILED", "STAGING_OFFLINE_BATCH_FAILED", "STAGING_OFFLINE_EVIDENCE_FAILED",
         ):
             report["code"] = value["code"]
     except FileNotFoundError:
@@ -115,7 +116,7 @@ def offline_request(action, sha, module):
     if any(line.split()[0] != unit for line in current if line.split()):
         raise ValueError("STAGING_OFFLINE_BUSY")
     start_unit(unit)
-    return {**report, "phase": "queued"}
+    return {"phase": "queued", "sha": sha, "paidCalls": 0}
 
 
 def paid_request(action, run, module):

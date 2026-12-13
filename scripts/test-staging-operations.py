@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -225,10 +227,13 @@ class StagingOperationsTests(unittest.TestCase):
             state = root / "state"
             state.mkdir()
             completed = []
-            def execute(args, cwd, timeout, *, output=None):
+            def execute(args, cwd, timeout, *, output=None, stderr=None):
+                self.assertIsNotNone(stderr)
+                stderr.write(b"Node warning on stderr\n")
                 if "--batches" in args:
-                    return b'["first","second"]'
-                output.write(json.dumps({"status":"PASS","commit":SHA,"planned":2,"paidCalls":0,"counts":{"PASS":2}}))
+                    output.write(b'["first","second"]')
+                else:
+                    output.write(json.dumps({"status":"PASS","commit":SHA,"planned":2,"paidCalls":0,"counts":{"PASS":2}}).encode())
             def batch(source, directory, pending, update):
                 for pattern, log in pending:
                     completed.append(pattern)
@@ -241,6 +246,53 @@ class StagingOperationsTests(unittest.TestCase):
                     O["run_tests"](release,state,lambda done,total: None)
                 self.assertEqual(O["run_tests"](release,state,lambda done,total: None)["checks"],2)
             self.assertEqual(completed,["first","second","second"])
+
+    def test_offline_json_keeps_real_subprocess_stderr_out_of_stdout(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            data, errors = root / "data.json", root / "stderr.log"
+            command = [sys.executable, "-c",
+                       'import sys; print("warning", file=sys.stderr); print("[1, 2]")']
+            self.assertEqual(O["run_json"](command, root, 5, data, errors), [1, 2])
+            self.assertEqual(errors.read_text(), "warning\n")
+            self.assertEqual(json.loads(data.read_bytes()), [1, 2])
+            with self.assertRaises(ValueError):
+                O["run_json"]([sys.executable, "-c", 'print("not json")'], root, 5, data, errors)
+            with self.assertRaises(subprocess.CalledProcessError):
+                O["run_json"]([sys.executable, "-c", 'import sys; sys.exit(1)'], root, 5, data, errors)
+
+    def test_offline_distinguishes_selector_batch_and_evidence_failures(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            pg, source, state = root / "pg", root / SHA, root / "state"
+            pg.mkdir()
+            (pg / "initdb").touch()
+            (source / "apps/api/node_modules/tsx").mkdir(parents=True)
+            state.mkdir()
+            stage = "selector"
+
+            def json_runner(*args):
+                if "--batches" in args[0]:
+                    if stage == "selector":
+                        raise ValueError("invalid JSON")
+                    return ["one"]
+                if stage == "evidence":
+                    return {"status": "PASS", "commit": SHA, "paidCalls": False,
+                            "planned": 1, "counts": {"PASS": 1}}
+                raise AssertionError("unexpected evidence execution")
+
+            def batch(source, state, pending, update):
+                if stage == "batch":
+                    raise subprocess.CalledProcessError(1, ["test"])
+                for _, log in pending:
+                    log.write_text("test result")
+                    update()
+
+            with patch.dict(O["run_tests"].__globals__, {"PG": pg, "run_json": json_runner, "run_pending": batch}):
+                for stage, code in (("selector", "SELECTOR"), ("batch", "BATCH"), ("evidence", "EVIDENCE")):
+                    with self.subTest(stage=stage):
+                        result = O["run_tests"](source, state, lambda *_: None)
+                        self.assertEqual(result, {"phase": "blocked", "code": "STAGING_OFFLINE_" + code + "_FAILED"})
 
     def test_paid_bridge_requires_exact_registered_request_and_blocks_other_hosts_and_routes(self):
         hits = []

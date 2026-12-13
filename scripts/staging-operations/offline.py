@@ -55,9 +55,17 @@ def atomic(path, value):
         os.close(fd)
 
 
-def run(args, cwd, timeout, *, output=subprocess.PIPE, env=ENV):
-    return subprocess.run(args, timeout=timeout, check=True, stdout=output, stderr=subprocess.STDOUT,
+def run(args, cwd, timeout, *, output=subprocess.PIPE, env=ENV, stderr=subprocess.STDOUT):
+    return subprocess.run(args, timeout=timeout, check=True, stdout=output, stderr=stderr,
                           stdin=subprocess.DEVNULL, env=env, cwd=cwd).stdout
+
+
+def run_json(args, cwd, timeout, destination, diagnostic):
+    # Machine-readable stdout must never include Node warnings or stderr.
+    # Retain separate local diagnostics; SSH exposes only fixed error codes.
+    with destination.open("wb") as output, diagnostic.open("wb") as errors:
+        run(args, cwd, timeout, output=output, stderr=errors)
+    return json.loads(destination.read_bytes())
 
 
 def run_tests(source, state, report_progress):
@@ -66,11 +74,15 @@ def run_tests(source, state, report_progress):
     command = [*NODE, "scripts/analyzer-offline-test-selection.mjs", "--batches"]
     if source.name == LEGACY_SELECTOR_SHA:
         command = [*NODE, "--input-type=module", "--eval", LEGACY_SELECTOR]
-    selection = json.loads(run(command, source, 30))
+    selector_failed = {"phase": "blocked", "code": "STAGING_OFFLINE_SELECTOR_FAILED"}
+    try:
+        selection = run_json(command, source, 30, state / "selector.stdout.json", state / "selector.stderr.log")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return selector_failed
     if not isinstance(selection, list) or not 1 <= len(selection) <= 30 or not all(
         type(pattern) is str and 1 <= len(pattern) <= 8000 for pattern in selection
     ):
-        return UNKNOWN
+        return selector_failed
 
     def calendar():
         return datetime.datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
@@ -87,7 +99,10 @@ def run_tests(source, state, report_progress):
 
     update()
     if pending:
-        run_pending(source, state, pending, update)
+        try:
+            run_pending(source, state, pending, update)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {"phase": "blocked", "code": "STAGING_OFFLINE_BATCH_FAILED"}
     if calendar() != day:
         return {"phase": "blocked", "code": "STAGING_OFFLINE_CALENDAR_CHANGED"}
     progress = checkpoint / "http.log"
@@ -97,15 +112,21 @@ def run_tests(source, state, report_progress):
                 shutil.copyfileobj(batch, stream)
             stream.write(b"\n")
     evidence = progress.with_suffix(".evidence.json")
-    with evidence.open("w") as output:
-        run([*NODE, "scripts/analyzer-offline-evidence.mjs", str(progress), source.name], source, 60, output=output)
-    report = json.loads(evidence.read_bytes())
-    checks = report["counts"]
-    if (report.get("status"), report.get("commit"), report.get("paidCalls")) != ("PASS", source.name, 0) or (
-        type(checks["PASS"]) is not int or checks["PASS"] <= 0 or checks["PASS"] != report["planned"]
-    ):
-        return UNKNOWN
-    return {"phase": "passed", "checks": checks["PASS"], "completedBatches": len(tasks), "batches": len(tasks)}
+    evidence_failed = {"phase": "blocked", "code": "STAGING_OFFLINE_EVIDENCE_FAILED"}
+    try:
+        report = run_json([*NODE, "scripts/analyzer-offline-evidence.mjs", str(progress), source.name],
+                          source, 60, evidence, evidence.with_suffix(".stderr.log"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return evidence_failed
+    if type(report) is not dict or type(report.get("counts")) is not dict:
+        return evidence_failed
+    count = report["counts"].get("PASS")
+    if ((report.get("status"), report.get("commit")) != ("PASS", source.name)
+            or type(report.get("paidCalls")) is not int or report["paidCalls"] != 0
+            or type(count) is not int or count <= 0
+            or type(report.get("planned")) is not int or count != report["planned"]):
+        return evidence_failed
+    return {"phase": "passed", "checks": count, "completedBatches": len(tasks), "batches": len(tasks)}
 
 
 def run_pending(source, state, pending, update):
