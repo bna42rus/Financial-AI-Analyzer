@@ -63,7 +63,7 @@ function prepare(raw:unknown){
 function evaluate(raw:unknown):ScenarioResult{
  const {input,start,end,principal,schedule,add,take}=prepare(raw);
  let balance=principal,contributed=principal,withdrawn=0n,earned=0n,paid=0n,pending=0n;
- let phaseIndex=0;
+ let phaseIndex=0,observedMin:bigint|null=null,observedMax:bigint|null=null;
  const rows:ScenarioResult['rows']=[];
  // A calendar month's minimum is determined before crediting that month's
  // interest. Movement amounts are netted at the beginning of each day.
@@ -77,6 +77,8 @@ function evaluate(raw:unknown):ScenarioResult{
    contributed=checked(contributed+addition);withdrawn=checked(withdrawn+withdrawal);
    balance=checked(balance+addition-withdrawal);
    minBalance=minBalance===null?balance:minimum(minBalance,balance);
+   observedMin=observedMin===null?balance:minimum(observedMin,balance);
+   observedMax=observedMax===null||balance>observedMax?balance:observedMax;
    if(schedule[phaseIndex+1]?.from===cursor)phaseIndex++;
    observed.push({when:cursor,balance,phase:schedule[phaseIndex]!});
    cursor++;
@@ -101,6 +103,7 @@ function evaluate(raw:unknown):ScenarioResult{
  const metric=(metricId:string,label:string,value:bigint)=>({metricId,label,value:String(value),unit:'money' as const});
  return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Накопительный счёт — календарная модель',metrics:[
   metric('contributed','Внесено',contributed),metric('withdrawn','Снято',withdrawn),metric('interest','Начислено процентов до налога',earned),
+  metric('min_balance','Минимальный дневной остаток за период',observedMin!),metric('max_balance','Максимальный дневной остаток за период',observedMax!),
   metric('paid_interest','Проценты выплачены отдельно',paid),metric('ending','Остаток на счёте',balance),
   metric('total_received','Остаток и ранее выплаченные проценты и снятия',checked(balance+paid+withdrawn)),
  ],rows,assumptions:[

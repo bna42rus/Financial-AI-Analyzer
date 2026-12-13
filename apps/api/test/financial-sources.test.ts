@@ -579,3 +579,25 @@ test('refinancing uses old debt and remaining term separately from new bank term
  for(const modified of [question.replace('разовые расходы 10000 рублей',''),question.replace('текущий график аннуитетный','текущий график дифференцированный'),question.replace('новый срок','оставшийся срок')])
   assert.equal(applyPublicBankScenario(publicBankScenarioSelection(subject,modified),result,'2026-11-17').kind,'missing');
 });
+
+test('savings account source calculation preserves dated movements and refuses unverified balance bands',async()=>{
+ const question='Рассчитай накопительный счёт в Альфа-Банке по официальному тарифу; начальная сумма 100000 рублей; на 1 месяц; пополнения: 2026-01-16: 20000 рублей; снятия: 2026-01-06: 50000 рублей';
+ const subject={kind:'bank_offer_scenario',bank:'alfa',product:'savings_account',amountQuote:'100000 рублей',termQuote:'на 1 месяц'} as const;
+ const selection=publicBankScenarioSelection(subject,question);
+ const heading='<h1>Накопительный Альфа-Счёт</h1>',row=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+ const columns=['Сумма, ₽','Срок, мес.','Ставка, % годовых','Капитализация','Условия','Действует с','Действует по','Остаток','База дней','Округление','Выплата','Лимит начисления, ₽','Ставка сверх лимита, % годовых','Повышенная ставка, % годовых','Повышенный период, дней'];
+ const conditions='Для всех клиентов; без комиссий и иных ограничений; пополнение и снятие разрешены; день открытия включён, день закрытия исключён; движения до начисления; неполный месяц пропорционально дням';
+ const values=['От 10000 до 200000','1','18.25','Нет',conditions,'2026-01-01','2026-02-01','Ежедневный','ACT/365','При выплате','Ежемесячно','100000','0','36.5','10'];
+ const read=(entries:string[])=>readFinancialSources(selection.request,'2026-01-01',async()=>new Response(heading+'<table><caption>Действующие тарифы</caption>'+row('th',columns)+row('td',entries)+'</table>'),()=>new Date('2026-01-01T12:00:00Z'),true);
+ const result=await read(values),app=applyPublicBankScenario(selection,result,'2026-01-01');
+ assert.equal(app.kind==='calculation'&&app.result.kind,'savings_account_contract');
+ if(app.kind==='calculation'&&'metrics'in app.result){
+  assert.equal(app.result.metrics.find(m=>m.metricId==='interest')?.value,'143500');
+  assert.equal(app.result.metrics.find(m=>m.metricId==='ending')?.value,'7000000');
+ }
+ const tooNarrow=[...values];tooNarrow[0]='От 60000 до 200000';
+ assert.equal(applyPublicBankScenario(selection,await read(tooNarrow),'2026-01-01').kind,'missing');
+ for(const modified of [question.replace('начальная сумма','сумма'),question+'; сниму ещё 1000 рублей',question.replace('2026-01-16','2026-02-16'),question.replace('снятия:','расходы:')]){
+  assert.equal(applyPublicBankScenario(publicBankScenarioSelection(subject,modified),result,'2026-01-01').kind,'missing');
+ }
+});

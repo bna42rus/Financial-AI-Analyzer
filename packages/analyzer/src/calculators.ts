@@ -147,6 +147,8 @@ function loan(input:LoanInput){
 export function calculateFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw);}
 export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
 function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
+ // This engine validates schema and arithmetic in one pass.
+ if(raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='savings_account_contract')return calculateSavingsAccountContract(raw);
  const parsed=parseCalculatorInputInternal(raw,options);
  if(parsed.kind==='savings_account_contract')return calculateSavingsAccountContract(parsed);
  if(parsed.kind==='financial_expression')return calculateExpression(parsed);
