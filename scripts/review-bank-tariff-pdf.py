@@ -4,7 +4,6 @@ Offline evidence only. Does not produce executable tariffs or admission tokens.
 Run in the existing unprivileged, network-isolated PDF inspection environment.
 """
 import argparse
-import hashlib
 import importlib.util
 import json
 import os
@@ -124,6 +123,59 @@ def template(capture_hash, evidence_hash):
                 for key in FIELDS]}
 
 
+
+def validate_citations(cites, pages):
+    if not isinstance(cites, list) or len(cites) > 20:
+        fail()
+    used = set()
+    for cite in cites:
+        if not isinstance(cite, dict):
+            fail()
+        page, start, end = cite.get("page"), cite.get("start"), cite.get("end")
+        quote = cite.get("quote")
+        if (any(type(n) is not int for n in (page, start, end))
+                or not 1 <= page <= len(pages)
+                or not 0 <= start < end <= len(pages[page - 1])
+                or not bounded_string(quote, 4000)
+                or pages[page - 1][start:end] != quote
+                or (page, start, end) in used):
+            fail()
+        used.add((page, start, end))
+
+
+def candidate_table(raw, results, pages):
+    """Human-normalized cells with exact evidence for every cell.
+    Normalization is a claim, not verified meaning; this is never an API source.
+    """
+    if not isinstance(raw, dict) or set(raw) != {"headings", "rows"}:
+        fail()
+    if any(r["state"] == "unresolved" for r in results) or any(not p.strip() for p in pages):
+        fail()
+    required = {"product_identity", "effective_dates", "nominal_rate",
+                "amount_limits", "term_limits", "interest_and_payment_rules"}
+    if any(r["field"] in required and r["state"] != "documented" for r in results):
+        fail()
+    headings, rows = raw["headings"], raw["rows"]
+    if (not isinstance(headings, list) or not 1 <= len(headings) <= 20
+            or not isinstance(rows, list) or not 1 <= len(rows) <= 29
+            or any(not isinstance(row, list) or len(row) != len(headings) for row in rows)):
+        fail()
+
+    def cell(item):
+        if (not isinstance(item, dict) or set(item) != {"value", "citations"}
+                or not bounded_string(item["value"], 1000)
+                or item["value"] != item["value"].strip()
+                or not isinstance(item["citations"], list) or not item["citations"]):
+            fail()
+        validate_citations(item["citations"], pages)
+        return item["value"]
+
+    values = [cell(item) for item in headings]
+    if len(set(values)) != len(values):
+        fail()
+    return {"headings": values, "rows": [[cell(item) for item in row] for row in rows]}
+
+
 def review(raw, capture_hash, evidence_hash, pages):
     if (raw.get("version") != "cashneuro-bank-pdf-review/1"
             or raw.get("captureManifestSha256") != capture_hash
@@ -145,22 +197,11 @@ def review(raw, capture_hash, evidence_hash, pages):
                 or (state != "unresolved" and not cites)):
             fail()
         seen.add(key)
-        used = set()
-        for cite in cites:
-            if not isinstance(cite, dict):
-                fail()
-            page, start, end = cite.get("page"), cite.get("start"), cite.get("end")
-            quote = cite.get("quote")
-            if (any(type(n) is not int for n in (page, start, end))
-                    or not 1 <= page <= len(pages)
-                    or not 0 <= start < end <= len(pages[page - 1])
-                    or not bounded_string(quote, 4000)
-                    or pages[page - 1][start:end] != quote
-                    or (page, start, end) in used):
-                fail()
-            used.add((page, start, end))
+        validate_citations(cites, pages)
         results.append({"field": key, "state": state, "citations": len(cites)})
+    candidate = candidate_table(raw["candidateTable"], results, pages) if "candidateTable" in raw else None
     return {"reviewer": raw["reviewer"], "fields": results,
+            **({"candidateTable": candidate} if candidate is not None else {}),
             "unresolvedFields": [r["field"] for r in results if r["state"] == "unresolved"],
             "blankPages": [i for i, page in enumerate(pages, 1) if not page.strip()],
             "authorship": "NOT_VERIFIED", "semanticCorrectness": "NOT_VERIFIED",
@@ -194,7 +235,9 @@ def main():
                       evidenceManifestSha256=args.evidence_sha,
                       extractionReplayed=True,
                       bank=capture["bank"], product=capture["product"],
-                      bodySha256=capture["bodySha256"], provenance=capture["provenance"])
+                      bodySha256=capture["bodySha256"], provenance=capture["provenance"],
+                      captureRevision=capture["revision"], capturedAt=capture["checkedAt"],
+                      documentUrl=capture["url"], sourceUrl=capture["sourceUrl"])
     print(json.dumps(output, ensure_ascii=False))
     return 2
 
