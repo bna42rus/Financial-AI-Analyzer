@@ -71,6 +71,41 @@ class StagingOperationsTests(unittest.TestCase):
             with self.assertRaisesRegex(R["Blocked"], "ARTIFACT_LINK_DENIED"):
                 R["tree_digest"](directory, os.getuid())
 
+    def test_caddy_adaptation_allows_only_exact_generated_hide_filename(self):
+        original = Path("/etc/caddy/Caddyfile")
+        draft = Path("/etc/caddy/.cashneuro-candidate-example")
+        baseline = {"apps": {"http": {"routes": [
+            {"handle": [{"handler": "file_server", "hide": [str(original), "/private"],
+                         "root": "/production"}]},
+            {"handle": [{"handler": "file_server", "hide": [str(original)],
+                         "root": "/staging"}]},
+            {"handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": "localhost:3000"}]}]},
+        ]}}}
+        compare = R["equivalent_caddy_adaptation"]
+        def candidate():
+            value = json.loads(json.dumps(baseline))
+            for route in value["apps"]["http"]["routes"][:2]:
+                route["handle"][0]["hide"][0] = str(draft)
+            return value
+        self.assertTrue(compare(baseline, candidate(), original, draft))
+        self.assertTrue(compare(baseline, baseline, original, draft))
+        for change in (
+            lambda v: v[0]["handle"][0]["hide"].pop(),
+            lambda v: v[0]["handle"][0]["hide"].append("/other"),
+            lambda v: v[0]["handle"][0]["hide"].reverse(),
+            lambda v: v[0]["handle"][0]["hide"].__setitem__(0, "/etc/caddy/unknown"),
+            lambda v: v[0]["handle"][0]["hide"].__setitem__(1, str(draft)),
+            lambda v: v[0]["handle"][0].__setitem__("root", "/different-production"),
+            lambda v: v[2]["handle"][0]["upstreams"][0].__setitem__("dial", "localhost:4000"),
+            lambda v: v.reverse(),
+        ):
+            value = candidate()
+            change(value["apps"]["http"]["routes"])
+            self.assertFalse(compare(baseline, value, original, draft))
+        self.assertFalse(compare({"handler":"other","hide":[str(original)]},
+                                 {"handler":"other","hide":[str(draft)]}, original, draft))
+        self.assertFalse(compare({"other":str(original)}, {"other":str(draft)}, original, draft))
+
     def test_privileged_hook_is_pinned_before_promotion_or_restoration(self):
         old = R["RELEASES"] / SHA
         new = R["RELEASES"] / OTHER

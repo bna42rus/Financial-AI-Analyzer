@@ -286,6 +286,39 @@ def prove_effective_backend(target):
         fail("STAGING_PROMOTION_SERVICE_HOOK_DENIED")
 
 
+def equivalent_caddy_adaptation(configured, candidate, config_path, draft_path):
+    """Compare the complete ordered config, except Caddy's own hidden input filename.
+
+    The caller already normalizes the one expected frontend root change.
+    Do not remove hide rules or ignore arbitrary paths, order, or other handlers.
+    """
+    if type(configured) is not type(candidate):
+        return False
+    if isinstance(configured, dict):
+        if configured.keys() != candidate.keys():
+            return False
+        for key, value in configured.items():
+            other = candidate[key]
+            if (key == "hide" and configured.get("handler") == "file_server"
+                    and candidate.get("handler") == "file_server"
+                    and type(value) is list and type(other) is list):
+                if len(value) != len(other) or any(
+                    not (type(a) is str and type(b) is str and
+                         (a == b or (a == str(config_path) and b == str(draft_path))))
+                    for a, b in zip(value, other)
+                ):
+                    return False
+            elif not equivalent_caddy_adaptation(value, other, config_path, draft_path):
+                return False
+        return True
+    if isinstance(configured, list):
+        return len(configured) == len(candidate) and all(
+            equivalent_caddy_adaptation(a, b, config_path, draft_path)
+            for a, b in zip(configured, candidate)
+        )
+    return configured == candidate
+
+
 def rewritten_caddy(old, previous, target, helper):
     old_root = str(previous / "apps/web/dist")
     new_root = str(target / "apps/web/dist")
@@ -306,7 +339,7 @@ def rewritten_caddy(old, previous, target, helper):
         if helper.m.frontend_root(adapted) != new_root:
             fail("STAGING_PROMOTION_FRONTEND_CHANGED")
         same = json.loads(json.dumps(adapted).replace(json.dumps(new_root), json.dumps(old_root)))
-        if same != configured:
+        if not equivalent_caddy_adaptation(configured, same, CADDY, path):
             fail("STAGING_PROMOTION_NON_STAGING_CADDY_CHANGE")
         run("/usr/bin/caddy", "validate", "--config", str(path), "--adapter", "caddyfile")
     finally:
