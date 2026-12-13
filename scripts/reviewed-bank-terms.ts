@@ -22,13 +22,14 @@ function entry(raw:unknown,date:string):Entry{
  if(!record(raw)||raw.version!=='cashneuro-bank-pdf-review-result/1'||raw.status!=='BLOCKED_PENDING_INDEPENDENT_REVIEW'||
     raw.paidCalls!==0||raw.extractionReplayed!==true||raw.authorship!=='NOT_VERIFIED'||
     raw.semanticCorrectness!=='NOT_VERIFIED'||raw.sourceOriginVerified!==false||
-    !['live_public_http','synthetic_test'].includes(String(raw.provenance))||
+    typeof raw.provenance!=='string'||!['live_public_http','synthetic_test'].includes(raw.provenance)||
     !hex(raw.bodySha256,64)||!hex(raw.reviewSha256,64)||!hex(raw.captureManifestSha256,64)||
     !hex(raw.evidenceManifestSha256,64)||!hex(raw.captureRevision,40)||
     !timestamp(raw.capturedAt)||raw.capturedAt.slice(0,10)>date||
     !bankOfferBanks.includes(raw.bank as Bank)||!bankOfferProducts.includes(raw.product as Product)||
     !Array.isArray(raw.unresolvedFields)||raw.unresolvedFields.length!==0||
     !Array.isArray(raw.blankPages)||raw.blankPages.length!==0||
+    typeof raw.pageCount!=='number'||!Number.isInteger(raw.pageCount)||raw.pageCount<1||raw.pageCount>80||raw.claimedReviewedPages!==raw.pageCount||
     !Array.isArray(raw.fields)||raw.fields.length!==requiredFields.length||
     typeof raw.documentUrl!=='string'||raw.documentUrl.length>2000||typeof raw.sourceUrl!=='string')invalid();
  const bank=raw.bank as Bank,product=raw.product as Product;
@@ -41,7 +42,7 @@ function entry(raw:unknown,date:string):Entry{
  const fields=new Set<string>();
  for(const field of raw.fields){
   if(!record(field)||typeof field.field!=='string'||!requiredFields.includes(field.field)||fields.has(field.field)||
-     !['documented','not_applicable'].includes(String(field.state))||
+     typeof field.state!=='string'||!['documented','not_applicable'].includes(field.state)||
      mandatory.has(field.field)&&field.state!=='documented'||
      typeof field.citations!=='number'||!Number.isInteger(field.citations)||field.citations<1||field.citations>20)invalid();
   fields.add(field.field);
