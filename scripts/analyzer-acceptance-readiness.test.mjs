@@ -112,3 +112,21 @@ test('live fixture and offline evidence use the same bounded descriptor and exac
   assert.throws(()=>readAcceptanceFixtureInput(path,{requirePrivate:true}),/ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED/);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('one transcript cannot satisfy two dialogue IDs or both primary and reserve variants',()=>{
+ const manifest={...m,dialogs:[{id:'D01'},{id:'D02'}]};
+ const first=f([s('both',['D01','D02'],['А1','А2','А3','А4'],'open')],'independent_holdout');
+ const r=acceptanceReadiness(manifest,[],[first]);
+ assert.equal(r.independent.candidateDialogueAssignments,1);
+ assert.equal(r.independent.candidateDialogueAssignmentsWithReserve,1);
+ assert.equal(r.independent.requiredDialogueAssignmentsWithReserve,4);
+ assert.ok(r.blockers.includes('FULL_DIALOGUE_VARIANTS_MISSING'));
+ assert.ok(r.blockers.includes('INDEPENDENT_DIALOGUE_RESERVE_MISSING'));
+ const all=f([s('one',['D01','D02'],['Б1','Б2','Б3','Б4'],'open'),s('two',['D01'],['В1','В2','В3','В4'],'open'),s('three',['D01'],['Г1','Г2','Г3','Г4'],'open'),s('four',['D02'],['Д1','Д2','Д3','Д4'],'open')],'independent_holdout');
+ const complete=acceptanceReadiness(manifest,[],[all]);
+ assert.equal(complete.independent.candidateDialogueAssignments,2);
+ assert.equal(complete.independent.candidateDialogueAssignmentsWithReserve,4);
+ assert.ok(!complete.blockers.includes('INDEPENDENT_DIALOGUE_RESERVE_MISSING'));
+ assert.equal(complete.independent.authorship,'NOT_VERIFIED');
+ assert.equal(complete.status,'BLOCKED');
+});
