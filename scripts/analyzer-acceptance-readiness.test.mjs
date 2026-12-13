@@ -147,3 +147,41 @@ test('open and dialogue quotas cannot count the same transcript twice',()=>{
  assert.ok(!complete.blockers.includes('INDEPENDENT_DISTINCT_TOTAL_MISSING'));
  assert.equal(complete.status,'BLOCKED');
 });
+
+
+import {freezeIndependentCorpus,verifyFrozenPartition} from './analyzer-independent-corpus.mjs';
+const freezeManifest={...m,dialogs:Array.from({length:30},(_,i)=>({id:'D'+String(i+1).padStart(2,'0')}))};
+const frozenFile=(id,scenarios,digit,corpus='independent_holdout')=>({...f(scenarios,corpus),id,sha256:digit.repeat(64)});
+function freezeInputs(){
+ const open=Array.from({length:120},(_,i)=>s('o'+i,['O'+String(i+1).padStart(3,'0')],['Новая независимая задача '+i],'open'));
+ const dialogues=(prefix)=>freezeManifest.dialogs.map((d,i)=>s(prefix+i,[d.id],Array.from({length:4},(_,j)=>prefix+' '+i+' реплика '+j)));
+ return {revision:'1'.repeat(40),manifest:freezeManifest,publicFixtures:[],casebook:null,
+  open:[frozenFile('open-a',open.slice(0,60),'a'),frozenFile('open-b',open.slice(60),'b')],
+  primary:[frozenFile('primary',dialogues('первичный'),'c')],
+  reserve:[frozenFile('reserve',dialogues('резервный'),'d')]};
+}
+test('freeze binds three complete independent partitions without exporting texts or gold',()=>{
+ const inputs=freezeInputs(),frozen=freezeIndependentCorpus(inputs);
+ assert.deepEqual(frozen.counts,{open:120,primary:30,reserve:30,total:180});
+ assert.equal(frozen.paidCalls,0);assert.equal(frozen.authorship,'NOT_VERIFIED');
+ assert.equal(frozen.status,'BLOCKED_PENDING_INDEPENDENT_REVIEW');
+ assert.ok(!JSON.stringify(frozen).includes('Новая независимая задача'));
+ assert.ok(!JSON.stringify(frozen).includes('реплика'));
+ const check=verifyFrozenPartition(frozen,'primary',inputs.primary);
+ assert.equal(check.scenarios,30);assert.equal(check.turns,120);
+ assert.equal(check.status,'EXACT_BYTES_MATCH_NOT_ADMITTED');
+ assert.equal(verifyFrozenPartition(frozen,'reserve',inputs.reserve).scenarios,30);
+ assert.throws(()=>verifyFrozenPartition(frozen,'reserve',inputs.primary),/INDEPENDENT_CORPUS_PARTITION_CHANGED/);
+ assert.throws(()=>verifyFrozenPartition(frozen,'open',[{...inputs.open[0],sha256:'f'.repeat(64)},inputs.open[1]]),/INDEPENDENT_CORPUS_PARTITION_CHANGED/);
+ assert.throws(()=>verifyFrozenPartition({...frozen,status:'READY'},'primary',inputs.primary),/INDEPENDENT_CORPUS_MANIFEST_INVALID/);
+});
+test('freeze rejects deficient reserve, duplicated file identity and public or generated transcript reuse',()=>{
+ const inputs=freezeInputs();
+ assert.throws(()=>freezeIndependentCorpus({...inputs,reserve:[{...inputs.reserve[0],scenarios:inputs.reserve[0].scenarios.slice(1)}]}),/INDEPENDENT_DIALOGUE_PARTITION_INCOMPLETE/);
+ assert.throws(()=>freezeIndependentCorpus({...inputs,reserve:[{...inputs.reserve[0],id:inputs.primary[0].id}]}),/INDEPENDENT_CORPUS_DUPLICATE_FILE/);
+ const overlapping={...inputs.reserve[0],scenarios:[inputs.primary[0].scenarios[0],...inputs.reserve[0].scenarios.slice(1)]};
+ assert.throws(()=>freezeIndependentCorpus({...inputs,reserve:[overlapping]}),/INDEPENDENT_CORPUS_NOVELTY_OR_COVERAGE_FAILED/);
+ assert.throws(()=>freezeIndependentCorpus({...inputs,publicFixtures:[f([inputs.open[0].scenarios[0]])]}),/INDEPENDENT_CORPUS_NOVELTY_OR_COVERAGE_FAILED/);
+ assert.throws(()=>freezeIndependentCorpus({...inputs,generated:[frozenFile('generated',[inputs.open[0].scenarios[0]],'e','generated_holdout')]}),/INDEPENDENT_CORPUS_NOVELTY_OR_COVERAGE_FAILED/);
+ assert.throws(()=>freezeIndependentCorpus({...inputs,open:[{...inputs.open[0],corpus:'generated_holdout'},inputs.open[1]]}),/INDEPENDENT_CORPUS_INVALID/);
+});
