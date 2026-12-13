@@ -2,7 +2,7 @@
  * in the live API, no model calls, no dynamic approval or private input. */
 import {createHash} from 'node:crypto';
 import type {ApprovedBankPdf} from '../../../packages/analyzer/src/bank-pdf-approval.ts';
-import {approvedPdfTerms,approvedPdfReceipt} from '../../../packages/analyzer/src/bank-pdf-approval.ts';
+import {approvedPdfTerms,approvedPdfReceipt,approvedBankPdfs,bankPdfApproval} from '../../../packages/analyzer/src/bank-pdf-approval.ts';
 import {bankOfferDirectory,bankOfferPage} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {sourceEvidenceChronology} from '../../../packages/analyzer/src/financial-sources.ts';
@@ -48,4 +48,28 @@ export async function verifyApprovedBankPdf(a:ApprovedBankPdf,date:string,retrie
    notice:'Условия получены из закреплённого проверенного документа. Расчёт условный: право клиента на тариф и решение банка не устанавливаются. ПСК не подменяет номинальную ставку.',
    publishedBankTerms:terms,bankPdfEvidence:approvedPdfReceipt(a)};
  }catch{return;}
+}
+
+
+/** Configured approvals are fail-closed. Returning undefined means no
+ * configured approval (normal HTML flow). Otherwise return the PDF source
+ * or a strictly informational product source. */
+export async function resolvePinnedBankPdf(bank:ApprovedBankPdf['bank'],product:ApprovedBankPdf['product'],
+ date:string,retrievedAt:string,productHtml:string,offer:VerifiedSource,exact:boolean,
+ readHtml:(url:string)=>Promise<string>,transport:typeof fetch,
+ approvals:readonly ApprovedBankPdf[]=approvedBankPdfs):Promise<VerifiedSource|undefined>{
+ if(!approvals.some(a=>a.bank===bank&&a.product===product))return;
+ const approval=bankPdfApproval(bank,product,approvals);
+ if(exact&&approval&&approvedPdfTerms(approval,date).length){
+  try{
+   const html=approval.sourceUrl===offer.url?productHtml:await readHtml(approval.sourceUrl);
+   const verified=await verifyApprovedBankPdf(approval,date,retrievedAt,html,offer,transport);
+   if(verified)return verified;
+  }catch{/* keep informational source only */}
+ }
+ const informational={...offer};
+ delete informational.publishedBankTerms;
+ delete informational.bankPdfEvidence;
+ informational.notice=(informational.notice??'')+' Расчётный тариф из закреплённого документа не подтверждён заново.';
+ return informational;
 }
