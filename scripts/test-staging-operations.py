@@ -105,6 +105,51 @@ class StagingOperationsTests(unittest.TestCase):
             with self.assertRaisesRegex(R["Blocked"], "SERVICE_PROPERTIES_REQUIRED"):
                 R["show_systemd"]()
 
+    def test_systemd_259_missing_hooks_require_typed_empty_dbus_arrays(self):
+        hooks = ("ExecCondition", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload")
+        values = {"WorkingDirectory": "/staging", "NoNewPrivileges": "yes", "DynamicUser": "yes",
+                  "ProtectSystem": "strict", "ExecStartPre": "pre", "ExecStart": "start",
+                  "ExecStartEx": "start-ex", "DropInPaths": "/dropin"}
+        observed = []
+        reply = b"a(sasbttttuii) 0\n"
+
+        def execute(*args):
+            if args[0] == "/usr/bin/systemctl":
+                return "".join(f"{key}={value}\n" for key, value in values.items()).encode()
+            self.assertEqual(args[:-1], ("/usr/bin/busctl", "--system", "--no-pager", "get-property",
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1/unit/cashneuro_2dstaging_2dapi_40finance_2eservice",
+                "org.freedesktop.systemd1.Service"))
+            observed.append(args[-1])
+            return reply
+
+        with patch.dict(R["show_systemd"].__globals__, {"run": execute}):
+            result = R["show_systemd"]()
+            self.assertEqual(tuple(observed), hooks)
+            self.assertTrue(all(result[hook] == "" for hook in hooks))
+            for invalid in (b"", b"s \"\"", b"a(sasbttttuii) 1 malicious"):
+                reply = invalid
+                with self.assertRaisesRegex(R["Blocked"], "SERVICE_HOOK_DENIED"):
+                    R["show_systemd"]()
+            reply = b"a(sasbttttuii) 0\n"
+            values["ExecStop"] = "unexpected command"
+            with self.assertRaisesRegex(R["Blocked"], "SERVICE_HOOK_DENIED"):
+                R["show_systemd"]()
+            del values["ExecStop"]
+            del values["ExecStartEx"]
+            with self.assertRaisesRegex(R["Blocked"], "SERVICE_PROPERTIES_REQUIRED"):
+                R["show_systemd"]()
+
+        def denied(*args):
+            if args[0] == "/usr/bin/busctl":
+                raise R["Blocked"]("STAGING_PROMOTION_COMMAND_FAILED")
+            return "".join(f"{key}={value}\n" for key, value in values.items()).encode()
+
+        values["ExecStartEx"] = "start-ex"
+        with patch.dict(R["show_systemd"].__globals__, {"run": denied}):
+            with self.assertRaisesRegex(R["Blocked"], "COMMAND_FAILED"):
+                R["show_systemd"]()
+
     def test_migrations_and_lockfile_cannot_ride_a_compatible_switch(self):
         with tempfile.TemporaryDirectory() as work:
             old, new = (Path(work) / name for name in ("old", "new"))

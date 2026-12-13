@@ -209,8 +209,24 @@ def show_systemd():
               "ExecReload", "ExecStartEx", "DropInPaths")
     output = run("/usr/bin/systemctl", "show", "--all", UNIT, *["--property=" + field for field in fields]).decode()
     values = dict(line.split("=", 1) for line in output.splitlines())
-    if not set(fields).issubset(values):
+    # systemctl 259 omits empty Exec arrays even with --all. Do not infer
+    # their absence from omitted text: require a typed, empty D-Bus array.
+    optional_hooks = ("ExecCondition", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload")
+    if not (set(fields) - set(optional_hooks)).issubset(values):
         fail("STAGING_PROMOTION_SERVICE_PROPERTIES_REQUIRED")
+    for hook in optional_hooks:
+        if hook not in values:
+            unit_path = "/org/freedesktop/systemd1/unit/" + re.sub(
+                r"[^A-Za-z0-9]", lambda match: "_%02x" % ord(match[0]), UNIT
+            )
+            reply = run("/usr/bin/busctl", "--system", "--no-pager", "get-property",
+                        "org.freedesktop.systemd1", unit_path,
+                        "org.freedesktop.systemd1.Service", hook)
+            if reply.strip() != b"a(sasbttttuii) 0":
+                fail("STAGING_PROMOTION_SERVICE_HOOK_DENIED")
+            values[hook] = ""
+        elif values[hook]:
+            fail("STAGING_PROMOTION_SERVICE_HOOK_DENIED")
     for property_name, expected, code in (
         ("DynamicUser", "yes", "STAGING_PROMOTION_DYNAMIC_USER_REQUIRED"),
         ("NoNewPrivileges", "yes", "STAGING_PROMOTION_NO_NEW_PRIVILEGES_REQUIRED"),
