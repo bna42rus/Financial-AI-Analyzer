@@ -30,7 +30,7 @@ test('mortgage delegation is automatic only for a matching quantitative market r
  const d=draft();updateRelated('Рассчитай рыночную ипотеку',d,'mortgage');
  updateRelated('Срок ипотеки 20 лет',d,'mortgage');
  const request=goalMarketRequest('Возьми среднюю ставку',d)!;
- assert.equal(goalMarketSelection('Возьми среднюю ставку',d),'mortgage');assert.equal(goalMarketSelection('Найди среднюю ставку',d),null);
+ assert.equal(goalMarketSelection('Возьми среднюю ставку',d),'mortgage');assert.equal(goalMarketSelection('Найди среднюю ставку',d),null);assert.equal(goalMarketSelection('Посмотри актуальную ставку',d),null);assert.equal(goalMarketSelection('Используй рыночную ставку',d),'mortgage');
  const applied=applyGoalMarket(d,request,source('mortgage_market'),'mortgage',date)!;
  const plan=relatedPlan(applied);if(!('kind' in plan)||plan.kind!=='loan')assert.fail('loan');
  assert.equal(plan.input.annualRatePercent,'12.8');

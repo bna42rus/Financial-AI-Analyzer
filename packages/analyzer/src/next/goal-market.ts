@@ -8,7 +8,7 @@ type MarketRequest=Extract<FinancialSourceRequest,{kind:'market_reference'}>;
 export type MarketRateSelection='mortgage'|'short'|'long'|'family_rule'|'nis';
 export type GoalMarketEvidence={product:MarketRequest['product'];selection:MarketRateSelection;ratePercent:string;label:string;url:string;publishedDate:string;period:string;retrievedAt:string;familyCapRubles?:string};
 const normalize=(question:string)=>foldSource(question).replace(/[.!?]+$/u,'');
-const delegation=/^(?:не знаю(?: ставку| процентную ставку)?|возьми среднюю(?: ставку)?|возьмите среднюю(?: ставку)?|подбери среднюю ставку|используй среднюю ставку|найди среднюю ставку|посмотри актуальную ставку|используй рыночную ставку)$/u;
+const delegation=/^(?:не знаю(?: ставку| процентную ставку)?|возьми среднюю(?: ставку)?|возьмите среднюю(?: ставку)?|подбери среднюю ставку|используй среднюю ставку|используй рыночную ставку)$/u;
 const familyChoice=/^(?:подбери|подберите|возьми|возьмите|используй|используйте) (?:ставку )?по условиям (?:семейной ипотеки|программы)$/u;
 const nisChoice=/^(?:учти|учтите|используй|используйте|возьми|возьмите) (?:текущий|официальный|ежемесячный) взнос нис$/u;
 const refreshRate=/^(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)? заново) (?:среднюю |рыночную |ранее полученную )?ставку$/u;
