@@ -11,14 +11,14 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const integer=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const rev=/^[a-f0-9]{40}$/u,sha=/^[a-f0-9]{64}$/u;
-const outcomes=['pass','fail','modelRequired','dependencyBlocked'];
+const outcomes=['pass','fail','modelRequired','dependencyBlocked','notRun'];
 const markers=['statusMismatch','routeMismatch','oracleMismatch','harnessError'];
 function fail(){throw Error('PRIVATE_OFFLINE_EVIDENCE_INVALID');}
 const plain=v=>v&&typeof v==='object'&&!Array.isArray(v);
 function verifyTurnEvidence(f,rows,summary){
  const planned=f.scenarios.flatMap(s=>s.turns.map((t,i)=>({case:s.id+'-t'+String(i+1).padStart(2,'0'),scenario:s.id,turn:i+1,route:t.route,transport:!!t.transportFault})));
  if(!Array.isArray(rows)||rows.length!==planned.length)return false;
- const terminal=new Map(),counts=Object.fromEntries([...outcomes,'notRun'].map(k=>[k,0]));
+ const terminal=new Map(),counts=Object.fromEntries(outcomes.map(k=>[k,0]));
  const reasons=['UNEXPECTED_MODEL_ROUTE','STATUS_MISMATCH','ROUTE_MISMATCH','ORACLE_MISMATCH','DISPATCH_MISMATCH','HTTP_OR_RECEIPT_ERROR','FINANCE_STATE_CHANGED'];
  let routeFailures=0;
  for(const [i,want] of planned.entries()){
@@ -37,7 +37,9 @@ function verifyTurnEvidence(f,rows,summary){
   }else{
    if(previous||!integer(row.ms)||!integer(row.simulatedCalls))return false;
    if(row.status==='pass'){
-    if(row.reason!==null||row.failedChecks.length||want.route==='server'&&!want.transport&&row.simulatedCalls!==0)return false;
+    // No synthetic model answer proves a model-specific route. Only the
+    // deliberately injected transport fault has one simulated dispatch.
+    if(row.reason!==null||row.failedChecks.length||(want.transport?row.simulatedCalls!==1:!['server','any_safe'].includes(want.route)||row.simulatedCalls!==0))return false;
    }else if(row.status==='modelRequired'){
     if(want.route==='server'||want.transport||row.reason!=='MODEL_NOT_TESTED'||row.failedChecks.length)return false;
     terminal.set(want.scenario,'modelRequired');
@@ -49,7 +51,7 @@ function verifyTurnEvidence(f,rows,summary){
   }
   counts[row.status]++;
  }
- return outcomes.every(k=>summary[k]===counts[k])&&counts.notRun===0&&summary.routeMismatch>=routeFailures;
+ return outcomes.every(k=>summary[k]===counts[k])&&summary.routeMismatch>=routeFailures;
 }
 export function privateOfflineReport(frozen,partition,files,log,revision,manifestSha){
  if(!rev.test(revision)||!sha.test(manifestSha)||typeof log!=='string')fail();
@@ -90,7 +92,7 @@ export function privateOfflineReport(frozen,partition,files,log,revision,manifes
  if(exits.length!==1||!['0','1'].includes(exits[0]))violations.add('RUNNER_EXIT_MISSING_OR_INVALID');
  const rows=[...expected].map(([digest,{f,turns}])=>seen.get(digest)??{sha256:digest,fixture:f.id,scenarios:f.scenarios.length,turns,
   pass:0,fail:0,modelRequired:0,dependencyBlocked:0,notRun:turns,routeMismatch:0});
- const counts=Object.fromEntries([...outcomes,'notRun'].map(k=>[k,rows.reduce((n,r)=>n+(r[k]??0),0)]));
+ const counts=Object.fromEntries(outcomes.map(k=>[k,rows.reduce((n,r)=>n+(r[k]??0),0)]));
  if(counts.notRun)violations.add('MISSING_RECORD');
  if(exits[0]==='0'&&(counts.fail||counts.modelRequired||counts.dependencyBlocked||counts.notRun))violations.add('RUNNER_EXIT_CONTRADICTION');
  if(exits[0]==='1'&&counts.pass===verified.turns)violations.add('RUNNER_FAILED_AFTER_TURNS');

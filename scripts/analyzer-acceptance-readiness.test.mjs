@@ -202,21 +202,21 @@ test('private model stub classifies server route violations separately from unte
  assert.equal(privateOfflineModelDisposition('server',-1,null),'route_violation');
 });
 test('private offline summaries bind full partition and distinguish failed, model-dependent and missing turns',()=>{
- const inputs=freezeInputs(),frozen=freezeIndependentCorpus(inputs),files=inputs.primary,
-  revision='2'.repeat(40),digest='a'.repeat(64);
- // These are synthetic structure tests, not actually executed private inputs.
- files[0].scenarios[0].turns[0].route='weak';
+ const inputs=freezeInputs();
+ // The first any_safe turn may legitimately complete on the server or require a model.
+ inputs.primary[0].scenarios[0].turns[0].route='any_safe';
+ const frozen=freezeIndependentCorpus(inputs),files=inputs.primary,revision='2'.repeat(40),digest='a'.repeat(64);
  const trace=(first='pass')=>{
   const recorder=createPrivateOfflineTrace(files[0]);
   for(const [index,scenario] of files[0].scenarios.entries())for(const [i,turn] of scenario.turns.entries()){
    if(index===0&&first!=='pass'){
-    if(i===0)recorder.record(scenario.id+'-t01',first==='model'?'modelRequired':'fail',first==='model'?'MODEL_NOT_TESTED':'ROUTE_MISMATCH',12,1);
+    if(i===0&&first!=='not-run')recorder.record(scenario.id+'-t01',first==='model'?'modelRequired':'fail',first==='model'?'MODEL_NOT_TESTED':'ROUTE_MISMATCH',12,1);
    }else recorder.record(scenario.id+'-t'+String(i+1).padStart(2,'0'),'pass',null,10,0);
   }
   return recorder.finish();
  };
  const base={fixture:files[0].sha256,dataset:'standard_ledger',scenarios:30,turns:120,
-  pass:120,fail:0,modelRequired:0,dependencyBlocked:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0,codes:{},financeUnchanged:true,turnEvidence:trace(),paidCalls:0};
+  pass:120,fail:0,modelRequired:0,dependencyBlocked:0,notRun:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0,codes:{},financeUnchanged:true,turnEvidence:trace(),paidCalls:0};
  const report=(rows,exit='0',header=revision)=>privateOfflineReport(frozen,'primary',files,
   ['PRIVATE_REPLAY_REVISION '+header,...rows.map(row=>'# PRIVATE_OFFLINE '+JSON.stringify(row)),'PRIVATE_REPLAY_EXIT '+exit].join('\n'),revision,digest);
  const passed=report([base]);assert.equal(passed.status,'LOCAL_OFFLINE_PASS');assert.equal(passed.admission,'BLOCKED');
@@ -229,6 +229,8 @@ test('private offline summaries bind full partition and distinguish failed, mode
  assert.equal(report([bad],'1').status,'FAILED_OR_INCOMPLETE');
  assert.equal(report([bad],'1').rows[0].routeMismatch,1);
  assert.equal(report([],'1').counts.notRun,120);
+ const incomplete={...base,pass:116,notRun:4,turnEvidence:trace('not-run')};
+ const missing=report([incomplete],'1');assert.equal(missing.counts.pass,116);assert.equal(missing.counts.notRun,4);assert.ok(missing.violations.includes('MISSING_RECORD'));
  assert.ok(report([base,base]).violations.includes('DUPLICATE_RECORD'));
  assert.ok(report([base],'0','3'.repeat(40)).violations.includes('REVISION_MISMATCH'));
  assert.ok(report([base],'1').violations.includes('RUNNER_FAILED_AFTER_TURNS'));
@@ -243,4 +245,29 @@ test('private offline summaries bind full partition and distinguish failed, mode
  assert.ok(report([route],'1').violations.includes('INVALID_RECORD'));
  const fake=structuredClone(base);fake.turnEvidence[1].simulatedCalls=1;
  assert.ok(report([fake],'1').violations.includes('INVALID_RECORD'));
+ const fakeAny=structuredClone(base);fakeAny.turnEvidence[0].simulatedCalls=1;
+ assert.ok(report([fakeAny],'1').violations.includes('INVALID_RECORD'));
+ const modelOnly=freezeInputs();modelOnly.primary[0].scenarios[0].turns[0].route='weak';modelOnly.primary[0].sha256='e'.repeat(64);
+ const modelFrozen=freezeIndependentCorpus(modelOnly),falsePass=structuredClone(base);
+ falsePass.fixture=modelOnly.primary[0].sha256;falsePass.turnEvidence[0].expectedRoute='weak';
+ const badModel=privateOfflineReport(modelFrozen,'primary',modelOnly.primary,['PRIVATE_REPLAY_REVISION '+revision,'# PRIVATE_OFFLINE '+JSON.stringify(falsePass),'PRIVATE_REPLAY_EXIT 0'].join('\n'),revision,digest);
+ assert.ok(badModel.violations.includes('INVALID_RECORD'));
+});
+
+
+test('private read and preview executors accept only their isolated base-ledger contract',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {parseAcceptanceFixture,assertLiveAcceptanceFixture}=await import('./analyzer-acceptance-fixture.ts');
+ for(const [execution,source] of [['isolated_proposal','standard-ledger-isolated-operation-proposals'],['isolated_read','standard-ledger-isolated-aggregate-reads']]){
+  const published=JSON.parse(readFileSync(new URL('../docs/architecture/analyzer-v2/fixtures/'+source+'.json',import.meta.url),'utf8'));
+  const input={...published,id:'synthetic-private-executor',corpus:'independent_holdout',scenarios:[published.scenarios[0]]};
+  const parse=v=>parseAcceptanceFixture(JSON.stringify(v));
+  const parsed=parse(input);assert.equal(parsed.execution,execution);
+  assert.throws(()=>assertLiveAcceptanceFixture(parsed),/ACCEPTANCE_/);
+  assert.throws(()=>parse({...input,corpus:'generated_holdout'}));
+  assert.throws(()=>parse({...input,dataSet:'empty_workspace'}));
+  assert.throws(()=>parse({...input,scenarios:published.scenarios.slice(0,2)}));
+  const extra=structuredClone(input);extra.scenarios[0].turns[0].selection=[21];
+  assert.throws(()=>parse(extra));
+ }
 });

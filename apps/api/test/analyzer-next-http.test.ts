@@ -4788,7 +4788,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
  const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
  const failures:string[]=[],blocked=new Set<string>();
- const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0};
+ const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0,notRun:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0};
  const privateCodes=new Map<string,number>();
  const privateTrace=privateFixture?createPrivateOfflineTrace(fixture):undefined;
  const transportObservations={unknownDispatches:0,exactReplays:0};
@@ -4932,7 +4932,8 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  }
  if(privateFixture){
   const financeUnchanged=await within(async db=>(await financeView(db,'first')).revision)===revision&&isDeepStrictEqual(await snapshot(),original);
-  t.diagnostic('PRIVATE_OFFLINE '+JSON.stringify({fixture:fixture.sha256,dataset:fixture.dataSet,scenarios:fixture.scenarios.length,turns:cases.length,...privateCounts,codes:Object.fromEntries(privateCodes),financeUnchanged,turnEvidence:privateTrace!.finish(),...(fixture.execution==='isolated_transport'?{transportObservations}:{}),paidCalls:0}));
+  const turnEvidence=privateTrace!.finish();privateCounts.notRun=turnEvidence.filter(row=>row.status==='notRun').length;
+  t.diagnostic('PRIVATE_OFFLINE '+JSON.stringify({fixture:fixture.sha256,dataset:fixture.dataSet,scenarios:fixture.scenarios.length,turns:cases.length,...privateCounts,codes:Object.fromEntries(privateCodes),financeUnchanged,turnEvidence,...(fixture.execution==='isolated_transport'?{transportObservations}:{}),paidCalls:0}));
   assert.ok(financeUnchanged,'Private offline replay modified financial state');
   assert.equal(privateCounts.pass,cases.length,'Private offline replay has failed or blocked turns');
   return;
@@ -4950,7 +4951,7 @@ if(privateReplayPaths!==undefined){
  for(const [index,path] of paths.entries()){
   const fixture=readAcceptanceFixtureInput(path,{requirePrivate:true});
   assert.equal(fixture.corpus,'independent_holdout');
-  assert.ok(fixture.execution===undefined||fixture.execution==='isolated_revision'||fixture.execution==='isolated_transport','Private mutations require a dedicated executor');
+  assert.ok(fixture.execution===undefined||fixture.execution==='isolated_revision'||fixture.execution==='isolated_transport'||fixture.execution==='isolated_proposal'||fixture.execution==='isolated_read','Private mutations require a dedicated executor');
   test('R11 private offline replay '+(index+1),async t=>{
    t.mock.method(globalThis,'fetch',async()=>{throw Error('OFFLINE_EXTERNAL_FETCH_DISABLED');});
    if(fixture.execution==='isolated_revision')await runRevisionAcceptanceFixture(t,fixture.id,fixture);
@@ -4986,6 +4987,28 @@ test('R11 private replay diagnostic observes local success, model dependency and
   ['wrong-server-t01','fail','UNEXPECTED_MODEL_ROUTE'],['wrong-server-t02','dependencyBlocked','DEPENDENCY_FAILED']
  ]);
  assert.ok(report.turnEvidence[0].simulatedCalls===0&&report.turnEvidence[1].simulatedCalls>0&&report.turnEvidence[3].simulatedCalls>0);
+});
+// Public examples here only exercise the private isolated executors. They
+// are deliberately not independent quality evidence or part of the holdout.
+for(const [mode,source] of [
+ ['isolated_proposal','standard-ledger-isolated-operation-proposals'],
+ ['isolated_read','standard-ledger-isolated-aggregate-reads'],
+] as const)test('R11 private '+mode+' executes real HTTP without committing changes',async t=>{
+ const {readFileSync}=await import('node:fs');
+ const {parseAcceptanceFixture,assertLiveAcceptanceFixture}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const published=JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+source+'.json',import.meta.url),'utf8'));
+ const fixture=parseAcceptanceFixture(JSON.stringify({...published,id:'synthetic-'+mode.replaceAll('_','-'),corpus:'independent_holdout',scenarios:[published.scenarios[0]]}));
+ assert.throws(()=>assertLiveAcceptanceFixture(fixture),/ACCEPTANCE_/);
+ const messages:string[]=[];
+ t.mock.method(t,'diagnostic',(message:string)=>{messages.push(message);});
+ t.mock.method(globalThis,'fetch',async()=>{throw Error('OFFLINE_EXTERNAL_FETCH_DISABLED');});
+ await runLocalLedgerFixture(t,fixture.id,'',fixture);
+ const line=messages.find(s=>s.startsWith('PRIVATE_OFFLINE '));assert.ok(line);
+ const report=JSON.parse(line.slice('PRIVATE_OFFLINE '.length));
+ assert.equal(report.pass,fixture.scenarios[0]!.turns.length);
+ assert.equal(report.fail,0);assert.equal(report.notRun,0);assert.equal(report.financeUnchanged,true);
+ assert.ok(report.turnEvidence.every((row:any)=>row.status==='pass'&&row.simulatedCalls===0));
+ assert.equal(report.paidCalls,0);
 });
 test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-variants'));
 test('R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances',async t=>runLocalLedgerFixture(t,'standard-ledger-followups'));
@@ -5891,7 +5914,7 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
  const snapshot=async()=>Object.fromEntries(await Promise.all(['workspace','transaction','category','account','rule','counterparty','component','link','action','classification_run','classification_dispatch','classification_cache','budget','source_observation'].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
  const revision=()=>within(async db=>(await financeView(db,'first')).revision);
  const failures:string[]=[];
- const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0,routeMismatch:0};
+ const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0,notRun:0,routeMismatch:0};
  const privateTrace=privateFixture?createPrivateOfflineTrace(fixture):undefined;
  let cleanupFailed=false;
  for(const scenario of fixture.scenarios){
@@ -6003,6 +6026,7 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
  if(privateFixture){
   const turnEvidence=privateTrace!.finish(),turns=turnEvidence.length;
   privateCounts.dependencyBlocked=turnEvidence.filter(row=>row.status==='dependencyBlocked').length;
+  privateCounts.notRun=turnEvidence.filter(row=>row.status==='notRun').length;
   t.diagnostic('PRIVATE_REVISION '+JSON.stringify({fixture:fixture.sha256,turns,...privateCounts,cleanupFailed,turnEvidence,paidCalls:0}));
   assert.ok(privateCounts.pass===turns&&privateCounts.fail===0&&!cleanupFailed,'Private revision replay has failed or blocked turns');
   return;

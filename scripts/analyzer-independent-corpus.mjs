@@ -87,7 +87,7 @@ function validFrozenInventory(frozen){
       !id(row.id)||!hex(row.sha256,64)||seenIds.has(row.id)||seenHashes.has(row.sha256)||
       previous&&previous.localeCompare(row.id)>=0||
       !['empty_workspace','standard_ledger','goal_history','credit_ledger'].includes(row.dataset)||
-      ![null,'isolated_revision','isolated_transport'].includes(row.execution)||
+      ![null,'isolated_proposal','isolated_read','isolated_revision','isolated_transport'].includes(row.execution)||
       !Number.isSafeInteger(row.scenarios)||row.scenarios<1||row.scenarios>80||
       !Number.isSafeInteger(row.turns)||row.turns<row.scenarios||row.turns>128||
       group!=='open'&&row.turns<4*row.scenarios||

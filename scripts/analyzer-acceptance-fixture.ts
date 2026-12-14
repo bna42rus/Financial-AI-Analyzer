@@ -78,9 +78,10 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  const execution=x.execution;
  if(execution!==undefined){
   if(execution!=='isolated_proposal'&&execution!=='isolated_revision'&&execution!=='isolated_read'&&execution!=='isolated_transport')return invalid();
-  if(x.dataSet!=='standard_ledger'||(x.corpus==='public_dev'?execution==='isolated_transport':x.corpus!=='independent_holdout'||(execution!=='isolated_revision'&&execution!=='isolated_transport')))return invalid();
+  if(x.dataSet!=='standard_ledger'||(x.corpus==='public_dev'?execution==='isolated_transport':x.corpus!=='independent_holdout'))return invalid();
  }
- const labelCount=x.execution==='isolated_proposal'||x.execution==='isolated_revision'?30:x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
+ // Private proposal fixtures have only the 20 base rows; public seed profiles may add rows.
+ const labelCount=x.execution==='isolated_revision'||x.execution==='isolated_proposal'&&x.corpus==='public_dev'?30:x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
