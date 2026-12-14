@@ -683,3 +683,22 @@ test('CBR mortgage wording of October 2026 is preserved as an approximate market
  assert.equal(r.sources[0]?.facts.find(f=>f.unit==='percent')?.value,'18% годовых');
  assert.match(r.sources[0]?.notice??'',/округлённую оценку/u);
 });
+
+test('large official CBR and NIS HTML is bounded independently of ordinary sources',async()=>{
+ const padding='<script>'+ 'x'.repeat(650000)+'</script>';
+ const deposit=await readAnalyzerFinancialSources({kind:'market_reference',product:'deposit'},'2026-11-17',async u=>new Response((String(u).endsWith('/0926/')?marketHtml():index)+padding),now);
+ assert.equal(deposit.sources[0]?.facts[1]?.value,'12.8% годовых');
+ const nis='<h1>Ежегодные взносы</h1><p>Размер ежегодного накопительного взноса</p><table><tr><th>Год</th><th>Сумма взноса, руб.</th></tr><tr><td>2026</td><td>411&nbsp;184,9</td></tr></table>';
+ const n=await readAnalyzerFinancialSources({kind:'market_reference',product:'nis_contribution'},'2026-11-17',async()=>new Response(nis+padding),now);
+ assert.equal(n.sources[0]?.facts[1]?.minor,'41118490');
+ for(const product of ['deposit','nis_contribution'] as const)await assert.rejects(readAnalyzerFinancialSources({kind:'market_reference',product},'2026-11-17',async()=>new Response('x'.repeat(4*1024*1024+1)),now),/TOO_LARGE/);
+ await assert.rejects(readAnalyzerFinancialSources({kind:'key_rate'},'2026-11-17',async()=>new Response('x'.repeat(512001)),now),/TOO_LARGE/);
+});
+test('simultaneous market requests share each CBR document without mixing product facts',async()=>{
+ const urls:string[]=[];
+ const page=marketHtml().replace('</table>','<tr><td>Кредиты физическим лицам</td><td>31,7%</td><td>30,2%</td><td>+0,5</td><td>+3,7</td><td>19,5%</td><td>17,8%</td><td>+3,3</td><td>+2,9</td></tr></table>');
+ const fetcher:typeof fetch=async u=>{urls.push(String(u));return new Response(String(u).endsWith('/0926/')?page:index);};
+ const results=await Promise.all((['deposit','mortgage_market','retail_credit'] as const).map(product=>readAnalyzerFinancialSources({kind:'market_reference',product},'2026-11-17',fetcher,now)));
+ assert.equal(urls.length,2);
+ assert.deepEqual(results.map(r=>r.sources[0]?.facts[1]?.value),['12.8% годовых','18.0% годовых','31.7% годовых']);
+});

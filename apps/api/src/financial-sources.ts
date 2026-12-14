@@ -132,6 +132,23 @@ async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},forma
  return format==='html'?visibleHtml(text):text.replace(/<!--[\s\S]*?-->/gu,' ');
 }
 const marketIndex='https://www.cbr.ru/statistics/bank_sector/int_rat/';
+// Only these fixed public statistical documents need a larger decoded-body
+// budget: real pages contain embedded charts and large historical tables.
+const officialStatisticsByteLimit=4*1024*1024;
+// Coalesce simultaneous reads of the same CBR page. Large raw HTML is not
+// retained in the fact cache; only in-flight promises are shared.
+const marketDocumentLoads=new WeakMap<typeof fetch,Map<string,Promise<string>>>();
+function marketDocument(fetcher:typeof fetch,url:string):Promise<string>{
+ if(url!==marketIndex&&!/^https:\/\/www\.cbr\.ru\/statistics\/bank_sector\/int_rat\/(?:0[1-9]|1[0-2])\d{2}\/$/u.test(url))error('FINANCIAL_SOURCE_DENIED');
+ let loads=marketDocumentLoads.get(fetcher);
+ if(!loads){loads=new Map();marketDocumentLoads.set(fetcher,loads);}
+ const old=loads.get(url);if(old)return old;
+ const promise=bounded(fetcher,url,{},'html',officialStatisticsByteLimit);
+ loads.set(url,promise);
+ const forget=()=>{if(loads.get(url)===promise)loads.delete(url);};
+ void promise.then(forget,forget);
+ return promise;
+}
 const monthsRu=['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
 function monthEnd(year:number,month:number){return new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);}
 const nisOrigin='https://rosvoenipoteka.ru';
@@ -176,7 +193,7 @@ async function militaryReferences(product:keyof typeof militaryOffers,fetcher:ty
  return sources;
 }
 async function nisContribution(date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource>{
- const html=await bounded(fetcher,nisContributionUrl,{},'html');
+ const html=await bounded(fetcher,nisContributionUrl,{},'html',officialStatisticsByteLimit);
  const tables=[...html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)].map(m=>[...m[1]!.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)].map(r=>[...r[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)].map(c=>clean(c[1]!).replace(/\u00a0|\u202f/gu,' '))));
  const selected=tables.filter(rows=>rows.some(r=>r.length===2&&r[0]==='Год'&&/^Сумма взноса,\s*руб\.?$/iu.test(r[1]!)));
  if(selected.length!==1||!/Размер ежегодного накопительного взноса/iu.test(clean(html)))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
@@ -250,12 +267,12 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
   if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
   return {id:'s1',title:program.title,url:program.url,retrievedAt,facts:[{label:'Проверенная страница источника',value:title.slice(0,240),unit:'text'}],notice:'Средневзвешенная номинальная ставка по выбранной программе пока не подтверждена сопоставимыми данными и весами выдачи. Числовой ориентир не подставлен; рыночная ставка не является заменой. Страница источника не подтверждает индивидуальное право, доступность кредита или ставку договора.'};
  }
- const index=await bounded(fetcher,marketIndex,{},'html');
+ const index=await marketDocument(fetcher,marketIndex);
  // A finite path pattern on an already pinned origin; no arbitrary links.
  const candidates=[...index.matchAll(/href\s*=\s*["'](?:https:\/\/www\.cbr\.ru)?\/statistics\/bank_sector\/int_rat\/((?:0[1-9]|1[0-2])\d{2})\/?["']/giu)].map(m=>m[1]!).map(slug=>({slug,year:2000+Number(slug.slice(2)),month:Number(slug.slice(0,2))})).map(v=>({...v,end:monthEnd(v.year,v.month)})).filter(v=>v.end<=date).sort((a,b)=>b.end.localeCompare(a.end));
  const latest=candidates[0];if(!latest)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  if(Date.parse(date)-Date.parse(latest.end)>100*86400000)error('FINANCIAL_SOURCE_STALE');
- const url=marketIndex+latest.slug+'/',html=await bounded(fetcher,url,{},'html'),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
+ const url=marketIndex+latest.slug+'/',html=await marketDocument(fetcher,url),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
  const dates=[...new Set([...text.matchAll(/Дата последнего обновления:\s*(\d{2}\.\d{2}\.\d{4})/giu)].map(m=>iso(m[1]!)))];
  if(dates.length!==1)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  const publishedDate=dates[0]!;
