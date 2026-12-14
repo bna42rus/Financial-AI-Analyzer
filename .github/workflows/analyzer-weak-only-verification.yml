@@ -39,7 +39,7 @@ jobs:
       - run: npm install --global pnpm@11.25.0 --ignore-scripts
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: bash .github/scripts/start-isolated-postgres.sh
-      - run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 weak-only fully proven shared-period reports|R11-04/05 one weak report is sufficient' test/analyzer-next-http.test.ts
+      - run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 weak-only fully proven shared-period reports|R11 weak-only recovery' test/analyzer-next-http.test.ts
         env:
           SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
       - run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 test/analyzer-cost.test.ts

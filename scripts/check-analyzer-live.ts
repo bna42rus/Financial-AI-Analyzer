@@ -337,7 +337,7 @@ try{
   }
   const calendarAnchor=calendarStarted===acceptanceClockDay()?calendarStarted:undefined;
   const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections,rowLabels,calendarAnchor):null;
-  const comparisonRouteOk=weakOnly&&fixtureResult&&c.acceptance&&weakOnlyRouteMatches(c.acceptance.expected.route,fixtureResult.actualRoute);
+  const comparisonRouteOk=Boolean(weakOnly&&fixtureResult&&c.acceptance&&weakOnlyRouteMatches(c.acceptance.expected.route,fixtureResult.actualRoute));
   const modelOk=!routing||billingSafe&&(fixtureResult?(weakOnly?comparisonRouteOk:fixtureResult.routeOk):path?path.ok:Number(receipt.calls)<=2);
   const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0&&r.answer?.proposal===undefined),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
   const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});

@@ -183,7 +183,7 @@ async function main(){
     await verifyConnectedRetest(connectedCases[index]!,attempt.expectedFailure,new PrototypeSession(scope),environment,()=>provider.forNextRequest(),original,authorize);
    }
   }
-  console.log(`PILOT ${repair?'connected-deposit-repair':complete?'connected-completion':retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${selected.every(entry=>entry.dispatch==='replay_only')?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
+  console.log(`PILOT ${repair?'connected-deposit-repair':complete?'connected-completion':retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${selected.every(entry=>entry.dispatch==='replay_only')?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${(before.month!.remainingAtoms===null?'UNBOUNDED':rub(before.month!.remainingAtoms))} RUB`);
   const sessions=new Map(suite.cases.map(c=>[c.chain,new PrototypeSession(scope)])),failedChains=new Set<string>();let tested=0,passed=0,skipped=0,newReservations=0;
   const failedScreenChains=new Map<string,string>();
   const screenOutcomes:{role:PairedScreenCase['screenRole'];passed:boolean;fresh:boolean;elapsedMs:number;cost:bigint|null;inputTokens:number;outputTokens:number}[]=[];
@@ -517,7 +517,7 @@ async function main(){
    };
    console.log('SCREEN_SUMMARY '+JSON.stringify({batch:cfg.screenBatch,baseline:modelSummary('baseline'),strong:modelSummary('strong'),
     total:selected.length,tested,passed,skipped,notRun:selected.length-tested-skipped,newReservations,
-    newSpentOrHeldRub:rub(after.run-before.run),monthlyAvailableRub:rub(after.month!.remainingAtoms),monthlyHeldRub:rub(after.month!.heldAtoms)}));
+    newSpentOrHeldRub:rub(after.run-before.run),monthlyAvailableRub:(after.month!.remainingAtoms===null?'UNBOUNDED':rub(after.month!.remainingAtoms)),monthlyHeldRub:rub(after.month!.heldAtoms)}));
    if(passed!==selected.length)process.exitCode=1;
    return;
   }
@@ -525,11 +525,11 @@ async function main(){
    const total=selected.filter(({index})=>gaps[index]?.approved).length;
    console.log('GAP_SUMMARY '+JSON.stringify({batch:cfg.gapBatch,total,tested,passed,review:gapReviewCount,failed:tested-passed-gapReviewCount,
     blocked:gapBlocked,notRun:total-tested-gapBlocked,spentOrHeldThisInvocationRub:rub(after.run-before.run),
-    batchSpentOrHeldRub:rub(after.run),monthlyAvailableRub:rub(after.month!.remainingAtoms),monthlyHeldRub:rub(after.month!.heldAtoms)}));
+    batchSpentOrHeldRub:rub(after.run),monthlyAvailableRub:(after.month!.remainingAtoms===null?'UNBOUNDED':rub(after.month!.remainingAtoms)),monthlyHeldRub:rub(after.month!.heldAtoms)}));
    if(passed+gapReviewCount!==total)process.exitCode=1;
    return;
   }
-  console.log(`RESULT ${passed}/${tested}; total ${selected.length}; skipped ${skipped}; not run ${selected.length-tested-(suite.name==='acceptance'||ordinaryCases||delivery?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${rub(after.month!.remainingAtoms)} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
+  console.log(`RESULT ${passed}/${tested}; total ${selected.length}; skipped ${skipped}; not run ${selected.length-tested-(suite.name==='acceptance'||ordinaryCases||delivery?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${(after.month!.remainingAtoms===null?'UNBOUNDED':rub(after.month!.remainingAtoms))} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
   if(passed!==selected.length)process.exitCode=1;
  }finally{await pool.end();}
 }
