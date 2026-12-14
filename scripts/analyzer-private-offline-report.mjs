@@ -15,6 +15,42 @@ const outcomes=['pass','fail','modelRequired','dependencyBlocked'];
 const markers=['statusMismatch','routeMismatch','oracleMismatch','harnessError'];
 function fail(){throw Error('PRIVATE_OFFLINE_EVIDENCE_INVALID');}
 const plain=v=>v&&typeof v==='object'&&!Array.isArray(v);
+function verifyTurnEvidence(f,rows,summary){
+ const planned=f.scenarios.flatMap(s=>s.turns.map((t,i)=>({case:s.id+'-t'+String(i+1).padStart(2,'0'),scenario:s.id,turn:i+1,route:t.route,transport:!!t.transportFault})));
+ if(!Array.isArray(rows)||rows.length!==planned.length)return false;
+ const terminal=new Map(),counts=Object.fromEntries([...outcomes,'notRun'].map(k=>[k,0]));
+ const reasons=['UNEXPECTED_MODEL_ROUTE','STATUS_MISMATCH','ROUTE_MISMATCH','ORACLE_MISMATCH','DISPATCH_MISMATCH','HTTP_OR_RECEIPT_ERROR','FINANCE_STATE_CHANGED'];
+ let routeFailures=0;
+ for(const [i,want] of planned.entries()){
+  const row=rows[i];
+  if(!plain(row)||Object.keys(row).sort().join(',')!=='case,expectedRoute,failedChecks,ms,reason,scenario,simulatedCalls,status,turn'||
+     row.case!==want.case||row.scenario!==want.scenario||row.turn!==want.turn||row.expectedRoute!==want.route||
+     !Object.hasOwn(counts,row.status)||!Array.isArray(row.failedChecks)||row.failedChecks.length>80||
+     row.failedChecks.some(c=>typeof c!=='string'||!/^[a-z0-9-]{1,100}$/u.test(c))||
+     new Set(row.failedChecks).size!==row.failedChecks.length)return false;
+  const previous=terminal.get(want.scenario);
+  if(row.status==='dependencyBlocked'||row.status==='notRun'){
+   if(row.ms!==null||row.simulatedCalls!==null||row.failedChecks.length||
+      (row.status==='dependencyBlocked'?previous!=='fail'&&previous!=='modelRequired'||row.reason!=='DEPENDENCY_FAILED':
+       previous==='fail'||previous==='modelRequired'||row.reason!=='TURN_NOT_OBSERVED'))return false;
+   if(row.status==='notRun')terminal.set(want.scenario,'notRun');
+  }else{
+   if(previous||!integer(row.ms)||!integer(row.simulatedCalls))return false;
+   if(row.status==='pass'){
+    if(row.reason!==null||row.failedChecks.length||want.route==='server'&&!want.transport&&row.simulatedCalls!==0)return false;
+   }else if(row.status==='modelRequired'){
+    if(want.route==='server'||want.transport||row.reason!=='MODEL_NOT_TESTED'||row.failedChecks.length)return false;
+    terminal.set(want.scenario,'modelRequired');
+   }else{
+    if(!reasons.includes(row.reason)||row.reason==='UNEXPECTED_MODEL_ROUTE'&&(want.route!=='server'||want.transport))return false;
+    if(['UNEXPECTED_MODEL_ROUTE','ROUTE_MISMATCH'].includes(row.reason))routeFailures++;
+    terminal.set(want.scenario,'fail');
+   }
+  }
+  counts[row.status]++;
+ }
+ return outcomes.every(k=>summary[k]===counts[k])&&counts.notRun===0&&summary.routeMismatch>=routeFailures;
+}
 export function privateOfflineReport(frozen,partition,files,log,revision,manifestSha){
  if(!rev.test(revision)||!sha.test(manifestSha)||typeof log!=='string')fail();
  const verified=verifyFrozenPartition(frozen,partition,files);
@@ -32,8 +68,8 @@ export function privateOfflineReport(frozen,partition,files,log,revision,manifes
   const {f,turns}=expected.get(row.fixture),revisionFixture=f.execution==='isolated_revision';
   const baseOk=m[1]===(revisionFixture?'PRIVATE_REVISION':'PRIVATE_OFFLINE')&&row.paidCalls===0&&row.turns===turns&&
    outcomes.every(k=>integer(row[k]))&&outcomes.reduce((n,k)=>n+row[k],0)===turns;
-  const detailsOk=revisionFixture?integer(row.routeMismatch)&&row.routeMismatch<=row.fail:
-   row.dataset===f.dataSet&&row.scenarios===f.scenarios.length&&markers.every(k=>integer(row[k])&&row[k]<=row.fail)&&
+  const detailsOk=revisionFixture?typeof row.cleanupFailed==='boolean'&&integer(row.routeMismatch)&&row.routeMismatch<=row.fail:
+   typeof row.financeUnchanged==='boolean'&&row.dataset===f.dataSet&&row.scenarios===f.scenarios.length&&markers.every(k=>integer(row[k])&&row[k]<=row.fail)&&
    plain(row.codes)&&Object.entries(row.codes).every(([k,v])=>/^[A-Z_]{1,80}$/u.test(k)&&integer(v)&&v>0)&&
    Object.values(row.codes).reduce((a,b)=>a+b,0)<=row.fail;
   let transportOk=true;
@@ -43,10 +79,11 @@ export function privateOfflineReport(frozen,partition,files,log,revision,manifes
    transportOk=plain(t)&&integer(t.unknownDispatches)&&integer(t.exactReplays)&&t.unknownDispatches<=faults&&t.exactReplays<=replays&&
     (row.pass!==turns||t.unknownDispatches===faults&&t.exactReplays===replays);
   }else if(row.transportObservations!==undefined)transportOk=false;
-  if(!baseOk||!detailsOk||!transportOk){violations.add('INVALID_RECORD');continue;}
+  if(!baseOk||!detailsOk||!transportOk||!verifyTurnEvidence(f,row.turnEvidence,row)){violations.add('INVALID_RECORD');continue;}
+  if(revisionFixture?row.cleanupFailed:!row.financeUnchanged)violations.add('FINANCE_STATE_OR_CLEANUP_FAILED');
   seen.set(row.fixture,{sha256:row.fixture,fixture:f.id,scenarios:f.scenarios.length,turns,
-   ...Object.fromEntries(outcomes.map(k=>[k,row[k]])),routeMismatch:row.routeMismatch,
-   ...(revisionFixture?{}:{statusMismatch:row.statusMismatch,oracleMismatch:row.oracleMismatch,harnessError:row.harnessError,codes:row.codes}),
+   ...Object.fromEntries(outcomes.map(k=>[k,row[k]])),routeMismatch:row.routeMismatch,turnEvidence:row.turnEvidence,
+   ...(revisionFixture?{cleanupFailed:row.cleanupFailed}:{financeUnchanged:row.financeUnchanged,statusMismatch:row.statusMismatch,oracleMismatch:row.oracleMismatch,harnessError:row.harnessError,codes:row.codes}),
    ...(f.execution==='isolated_transport'?{transportObservations:row.transportObservations}:{})});
  }
  if(headers.length!==1||headers[0]!==revision)violations.add('REVISION_MISMATCH');

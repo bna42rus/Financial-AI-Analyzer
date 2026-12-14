@@ -31,7 +31,7 @@ import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from '../../../scripts/analyzer-live-cases.ts';
 import {assertUnchangedRoutingWorkspace,inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/analyzer-routing-preflight.ts';
 import type {AcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
-import {privateOfflineModelDisposition} from '../../../scripts/analyzer-private-offline-route.ts';
+import {privateOfflineModelDisposition,createPrivateOfflineTrace} from '../../../scripts/analyzer-private-offline-route.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -4779,7 +4779,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  });
  const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias',...(seedProfile==='standard-ledger-isolated-classification'?['classification_dispatch','classification_run','classification_cache']:[]),...(seedProfile==='standard-ledger-isolated-personal-debts'?['obligation','obligation_settlement']:[])].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
- const original=isolated?await snapshot():undefined,previousRead=new Map<string,string>();
+ const original=isolated||privateFixture?await snapshot():undefined,previousRead=new Map<string,string>();
  const revision=await within(async db=>(await financeView(db,'first')).revision);
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  // This suite tests financial answers, not cumulative HTTP throttling. Its
@@ -4790,6 +4790,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  const failures:string[]=[],blocked=new Set<string>();
  const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0};
  const privateCodes=new Map<string,number>();
+ const privateTrace=privateFixture?createPrivateOfflineTrace(fixture):undefined;
  const transportObservations={unknownDispatches:0,exactReplays:0};
  let faultRequest:{input:Awaited<ReturnType<typeof body>>;answer:unknown}|undefined;
  const unknownDelivery=async(id:string)=>{
@@ -4829,6 +4830,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(disposition!=='continue'){
      if(disposition==='model_required')privateCounts.modelRequired++;
      else{privateCounts.fail++;privateCounts.routeMismatch++;privateCodes.set('UNEXPECTED_MODEL_ROUTE',(privateCodes.get('UNEXPECTED_MODEL_ROUTE')??0)+1);}
+     privateTrace!.record(c.name,disposition==='model_required'?'modelRequired':'fail',disposition==='model_required'?'MODEL_NOT_TESTED':'UNEXPECTED_MODEL_ROUTE',Math.round(performance.now()-started),calls-before);
      blocked.add(c.chat.chatId);continue;
     }
    }
@@ -4906,6 +4908,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    }
    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls===before+(transportFault?1:0);
    if(privateFixture){
+    privateTrace!.record(c.name,ok?'pass':'fail',ok?null:!result.statusOk?'STATUS_MISMATCH':!result.routeOk?'ROUTE_MISMATCH':result.checks.length?'ORACLE_MISMATCH':'DISPATCH_MISMATCH',Math.round(performance.now()-started),calls-before,result.checks);
     if(ok)privateCounts.pass++;
     else {
      privateCounts.fail++;
@@ -4922,14 +4925,15 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
   }catch(error){
    blocked.add(c.chat.chatId);
-   if(privateFixture){privateCounts.fail++;privateCounts.harnessError++;continue;}
+   if(privateFixture){if(privateTrace!.has(c.name))throw error;privateTrace!.record(c.name,'fail','HTTP_OR_RECEIPT_ERROR',Math.round(performance.now()-started),calls-before);privateCounts.fail++;privateCounts.harnessError++;continue;}
    if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));
    failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));
   }finally{if(transportFault)behavior='normal';}
  }
  if(privateFixture){
-  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
-  t.diagnostic('PRIVATE_OFFLINE '+JSON.stringify({fixture:fixture.sha256,dataset:fixture.dataSet,scenarios:fixture.scenarios.length,turns:cases.length,...privateCounts,codes:Object.fromEntries(privateCodes),...(fixture.execution==='isolated_transport'?{transportObservations}:{}),paidCalls:0}));
+  const financeUnchanged=await within(async db=>(await financeView(db,'first')).revision)===revision&&isDeepStrictEqual(await snapshot(),original);
+  t.diagnostic('PRIVATE_OFFLINE '+JSON.stringify({fixture:fixture.sha256,dataset:fixture.dataSet,scenarios:fixture.scenarios.length,turns:cases.length,...privateCounts,codes:Object.fromEntries(privateCodes),financeUnchanged,turnEvidence:privateTrace!.finish(),...(fixture.execution==='isolated_transport'?{transportObservations}:{}),paidCalls:0}));
+  assert.ok(financeUnchanged,'Private offline replay modified financial state');
   assert.equal(privateCounts.pass,cases.length,'Private offline replay has failed or blocked turns');
   return;
  }
@@ -4954,6 +4958,35 @@ if(privateReplayPaths!==undefined){
   });
  }
 }
+// Exercise the actual private executor with public synthetic examples, not
+// evidence of independent authorship. The intentional failures must be
+// reported as such, without dispatching a real provider request.
+test('R11 private replay diagnostic observes local success, model dependency and wrong server route',async t=>{
+ const {readFileSync}=await import('node:fs');
+ const {parseAcceptanceFixture}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const load=(name:string)=>JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+name+'.json',import.meta.url),'utf8'));
+ const local=load('standard-ledger-variants').scenarios[0];
+ const model=load('standard-ledger-model-routes').scenarios[0];
+ const clone=structuredClone(model.turns[0]);
+ const fixture=parseAcceptanceFixture(JSON.stringify({version:'cashneuro-acceptance-fixture/1',id:'synthetic-private-diagnostic',dataSet:'standard_ledger',corpus:'independent_holdout',scenarios:[
+  {...local,id:'local-pass'},
+  {...model,id:'requires-model',turns:[clone,{...clone,text:'А теперь отдельно за ноябрь 2026 года.'}]},
+  {...model,id:'wrong-server',turns:[{...clone,route:'server'},{...clone,route:'server',text:'А теперь за ноябрь 2026 года.'}]}
+ ]}));
+ const messages:string[]=[];
+ t.mock.method(t,'diagnostic',(message:string)=>{messages.push(message);});
+ t.mock.method(globalThis,'fetch',async()=>{throw Error('OFFLINE_EXTERNAL_FETCH_DISABLED');});
+ await assert.rejects(runLocalLedgerFixture(t,fixture.id,'',fixture),/Private offline replay has failed or blocked turns/);
+ const line=messages.find(s=>s.startsWith('PRIVATE_OFFLINE '));assert.ok(line);
+ const report=JSON.parse(line.slice('PRIVATE_OFFLINE '.length));
+ assert.equal(report.pass,1);assert.equal(report.modelRequired,1);assert.equal(report.fail,1);assert.equal(report.dependencyBlocked,2);
+ assert.equal(report.routeMismatch,1);assert.equal(report.financeUnchanged,true);assert.equal(report.paidCalls,0);
+ assert.deepEqual(report.turnEvidence.map((row:any)=>[row.case,row.status,row.reason]),[
+  ['local-pass-t01','pass',null],['requires-model-t01','modelRequired','MODEL_NOT_TESTED'],['requires-model-t02','dependencyBlocked','DEPENDENCY_FAILED'],
+  ['wrong-server-t01','fail','UNEXPECTED_MODEL_ROUTE'],['wrong-server-t02','dependencyBlocked','DEPENDENCY_FAILED']
+ ]);
+ assert.ok(report.turnEvidence[0].simulatedCalls===0&&report.turnEvidence[1].simulatedCalls>0&&report.turnEvidence[3].simulatedCalls>0);
+});
 test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-variants'));
 test('R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances',async t=>runLocalLedgerFixture(t,'standard-ledger-followups'));
 test('R11 frozen public acceptance fixture verifies credit ledger accounting and actual payments',async t=>runLocalLedgerFixture(t,'credit-ledger-variants'));
@@ -5859,13 +5892,17 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
  const revision=()=>within(async db=>(await financeView(db,'first')).revision);
  const failures:string[]=[];
  const privateCounts={pass:0,fail:0,modelRequired:0,dependencyBlocked:0,routeMismatch:0};
+ const privateTrace=privateFixture?createPrivateOfflineTrace(fixture):undefined;
+ let cleanupFailed=false;
  for(const scenario of fixture.scenarios){
   await pg.owner.query('DELETE FROM identity.rate_limit');let b=await body();
   let firstAnswer:any,firstId:string|undefined,restore:(()=>Promise<void>)|undefined;
   const originalGlobal=b.globalRevision;
+  let currentName:string|undefined,turnStarted=0,turnCalls=0;
   try{
    for(const [index,expected] of scenario.turns.entries()){
     const name=scenario.id+'-t'+String(index+1).padStart(2,'0'),before=expected.revisionMutation;
+    currentName=name;turnStarted=performance.now();turnCalls=calls;
     let mutationObservation:{kind:string;applied:true;priorAnswerUnchanged:true;dataChanged:boolean;globalChanged:boolean}|undefined;
     if(before){
      assert.ok(firstId&&firstAnswer);
@@ -5915,6 +5952,7 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
      if(disposition!=='continue'){
       if(disposition==='model_required')privateCounts.modelRequired++;
       else{privateCounts.fail++;privateCounts.routeMismatch++;}
+      privateTrace!.record(name,disposition==='model_required'?'modelRequired':'fail',disposition==='model_required'?'MODEL_NOT_TESTED':'UNEXPECTED_MODEL_ROUTE',Math.round(performance.now()-turnStarted),calls-turnCalls);
       break;
      }
     }
@@ -5942,7 +5980,8 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
     }
     const ok=result.statusOk&&result.routeOk&&!result.checks.length&&isolatedUnchanged&&calls===callsBefore;
     if(privateFixture){
-     if(!ok){privateCounts.fail++;break;}
+     privateTrace!.record(name,ok?'pass':'fail',ok?null:!isolatedUnchanged?'FINANCE_STATE_CHANGED':!result.statusOk?'STATUS_MISMATCH':!result.routeOk?'ROUTE_MISMATCH':result.checks.length?'ORACLE_MISMATCH':'DISPATCH_MISMATCH',Math.round(performance.now()-turnStarted),calls-turnCalls,result.checks);
+     if(!ok){privateCounts.fail++;if(!result.routeOk)privateCounts.routeMismatch++;break;}
      privateCounts.pass++;
      continue;
     }
@@ -5950,19 +5989,22 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
     assert.ok(ok,JSON.stringify({name,...result,code:payload.result?.code,text:payload.answer?.text}));
    }
   }catch(error){
-   if(privateFixture)privateCounts.fail++;
-   else failures.push(scenario.id+': '+(error instanceof Error?error.message:String(error)));
+   if(privateFixture){
+    if(currentName&&!privateTrace!.has(currentName)){
+     privateTrace!.record(currentName,'fail','HTTP_OR_RECEIPT_ERROR',Math.round(performance.now()-turnStarted),calls-turnCalls);privateCounts.fail++;
+    }else cleanupFailed=true;
+   }else failures.push(scenario.id+': '+(error instanceof Error?error.message:String(error)));
   }
   finally{
    try{if(restore)await restore();else assert.equal(b.globalRevision,originalGlobal);}
-   catch(error){if(!privateFixture)throw error;privateCounts.fail++;}
+   catch(error){if(!privateFixture)throw error;cleanupFailed=true;}
   }
  }
  if(privateFixture){
-  const turns=fixture.scenarios[0]!.turns.length;
-  privateCounts.dependencyBlocked=Math.max(0,turns-privateCounts.pass-privateCounts.fail-privateCounts.modelRequired);
-  t.diagnostic('PRIVATE_REVISION '+JSON.stringify({fixture:fixture.sha256,turns,...privateCounts,paidCalls:0}));
-  assert.ok(privateCounts.pass===turns&&privateCounts.fail===0,'Private revision replay has failed or blocked turns');
+  const turnEvidence=privateTrace!.finish(),turns=turnEvidence.length;
+  privateCounts.dependencyBlocked=turnEvidence.filter(row=>row.status==='dependencyBlocked').length;
+  t.diagnostic('PRIVATE_REVISION '+JSON.stringify({fixture:fixture.sha256,turns,...privateCounts,cleanupFailed,turnEvidence,paidCalls:0}));
+  assert.ok(privateCounts.pass===turns&&privateCounts.fail===0&&!cleanupFailed,'Private revision replay has failed or blocked turns');
   return;
  }
  assert.deepEqual(failures,[]);assert.equal(calls,0);

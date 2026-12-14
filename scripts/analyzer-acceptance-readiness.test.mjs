@@ -154,7 +154,7 @@ const freezeManifest={...m,dialogs:Array.from({length:30},(_,i)=>({id:'D'+String
 const frozenFile=(id,scenarios,digit,corpus='independent_holdout')=>({...f(scenarios,corpus),id,sha256:digit.repeat(64)});
 function freezeInputs(){
  const open=Array.from({length:120},(_,i)=>s('o'+i,['O'+String(i+1).padStart(3,'0')],['Новая независимая задача '+i],'open'));
- const dialogues=(prefix)=>freezeManifest.dialogs.map((d,i)=>s(prefix+i,[d.id],Array.from({length:4},(_,j)=>prefix+' '+i+' реплика '+j)));
+ const dialogues=(prefix)=>freezeManifest.dialogs.map((d,i)=>{const scenario=s(prefix+i,[d.id],Array.from({length:4},(_,j)=>prefix+' '+i+' реплика '+j));scenario.turns.forEach(t=>t.route='server');return scenario;});
  return {revision:'1'.repeat(40),manifest:freezeManifest,publicFixtures:[],casebook:null,
   open:[frozenFile('open-a',open.slice(0,60),'a'),frozenFile('open-b',open.slice(60),'b')],
   primary:[frozenFile('primary',dialogues('первичный'),'c')],
@@ -170,6 +170,9 @@ test('freeze binds three complete independent partitions without exporting texts
  const check=verifyFrozenPartition(frozen,'primary',inputs.primary);
  assert.equal(check.scenarios,30);assert.equal(check.turns,120);
  assert.equal(check.status,'EXACT_BYTES_MATCH_NOT_ADMITTED');
+ assert.throws(()=>verifyFrozenPartition({...frozen,partitions:{...frozen.partitions,reserve:[]}},'primary',inputs.primary),/INDEPENDENT_CORPUS_MANIFEST_INVALID/);
+ assert.throws(()=>verifyFrozenPartition({...frozen,partitions:{...frozen.partitions,reserve:[{...frozen.partitions.reserve[0],sha256:frozen.partitions.primary[0].sha256}]}},'primary',inputs.primary),/INDEPENDENT_CORPUS_MANIFEST_INVALID/);
+ assert.throws(()=>verifyFrozenPartition({...frozen,counts:{...frozen.counts,total:179}},'primary',inputs.primary),/INDEPENDENT_CORPUS_MANIFEST_INVALID/);
  assert.equal(verifyFrozenPartition(frozen,'reserve',inputs.reserve).scenarios,30);
  assert.throws(()=>verifyFrozenPartition(frozen,'reserve',inputs.primary),/INDEPENDENT_CORPUS_PARTITION_CHANGED/);
  assert.throws(()=>verifyFrozenPartition(frozen,'open',[{...inputs.open[0],sha256:'f'.repeat(64)},inputs.open[1]]),/INDEPENDENT_CORPUS_PARTITION_CHANGED/);
@@ -187,7 +190,7 @@ test('freeze rejects deficient reserve, duplicated file identity and public or g
 });
 
 
-import {privateOfflineModelDisposition} from './analyzer-private-offline-route.ts';
+import {privateOfflineModelDisposition,createPrivateOfflineTrace} from './analyzer-private-offline-route.ts';
 import {privateOfflineReport} from './analyzer-private-offline-report.mjs';
 test('private model stub classifies server route violations separately from untested model quality',()=>{
  assert.equal(privateOfflineModelDisposition('server',0,null),'continue');
@@ -200,17 +203,29 @@ test('private model stub classifies server route violations separately from unte
 });
 test('private offline summaries bind full partition and distinguish failed, model-dependent and missing turns',()=>{
  const inputs=freezeInputs(),frozen=freezeIndependentCorpus(inputs),files=inputs.primary,
-  revision='2'.repeat(40),digest='a'.repeat(64),base={fixture:files[0].sha256,dataset:'standard_ledger',scenarios:30,turns:120,
-  pass:120,fail:0,modelRequired:0,dependencyBlocked:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0,codes:{},paidCalls:0};
+  revision='2'.repeat(40),digest='a'.repeat(64);
+ // These are synthetic structure tests, not actually executed private inputs.
+ files[0].scenarios[0].turns[0].route='weak';
+ const trace=(first='pass')=>{
+  const recorder=createPrivateOfflineTrace(files[0]);
+  for(const [index,scenario] of files[0].scenarios.entries())for(const [i,turn] of scenario.turns.entries()){
+   if(index===0&&first!=='pass'){
+    if(i===0)recorder.record(scenario.id+'-t01',first==='model'?'modelRequired':'fail',first==='model'?'MODEL_NOT_TESTED':'ROUTE_MISMATCH',12,1);
+   }else recorder.record(scenario.id+'-t'+String(i+1).padStart(2,'0'),'pass',null,10,0);
+  }
+  return recorder.finish();
+ };
+ const base={fixture:files[0].sha256,dataset:'standard_ledger',scenarios:30,turns:120,
+  pass:120,fail:0,modelRequired:0,dependencyBlocked:0,statusMismatch:0,routeMismatch:0,oracleMismatch:0,harnessError:0,codes:{},financeUnchanged:true,turnEvidence:trace(),paidCalls:0};
  const report=(rows,exit='0',header=revision)=>privateOfflineReport(frozen,'primary',files,
   ['PRIVATE_REPLAY_REVISION '+header,...rows.map(row=>'# PRIVATE_OFFLINE '+JSON.stringify(row)),'PRIVATE_REPLAY_EXIT '+exit].join('\n'),revision,digest);
  const passed=report([base]);assert.equal(passed.status,'LOCAL_OFFLINE_PASS');assert.equal(passed.admission,'BLOCKED');
  assert.equal(passed.counts.pass,120);assert.equal(passed.paidCalls,0);
  assert.ok(!JSON.stringify(passed).includes('реплика'));
- const waiting={...base,pass:116,modelRequired:1,dependencyBlocked:3};
+ const waiting={...base,pass:116,modelRequired:1,dependencyBlocked:3,turnEvidence:trace('model')};
  assert.equal(report([waiting],'1').status,'MODEL_DEPENDENT_NOT_RUN');
  assert.equal(report([waiting]).status,'FAILED_OR_INCOMPLETE');
- const bad={...base,pass:116,fail:1,dependencyBlocked:3,routeMismatch:1,codes:{UNEXPECTED_MODEL_ROUTE:1}};
+ const bad={...base,pass:116,fail:1,dependencyBlocked:3,routeMismatch:1,codes:{ROUTE_MISMATCH:1},turnEvidence:trace('fail')};
  assert.equal(report([bad],'1').status,'FAILED_OR_INCOMPLETE');
  assert.equal(report([bad],'1').rows[0].routeMismatch,1);
  assert.equal(report([],'1').counts.notRun,120);
@@ -219,4 +234,13 @@ test('private offline summaries bind full partition and distinguish failed, mode
  assert.ok(report([base],'1').violations.includes('RUNNER_FAILED_AFTER_TURNS'));
  assert.ok(report([{...base,pass:121}],'1').violations.includes('INVALID_RECORD'));
  assert.ok(report([{...base,paidCalls:1}],'1').violations.includes('INVALID_RECORD'));
+ assert.ok(report([{...base,financeUnchanged:false}],'1').violations.includes('FINANCE_STATE_OR_CLEANUP_FAILED'));
+ const changed=structuredClone(base);changed.turnEvidence[0].case='wrong-case';
+ assert.ok(report([changed],'1').violations.includes('INVALID_RECORD'));
+ const orphan=structuredClone(waiting);orphan.turnEvidence[0].status='dependencyBlocked';orphan.turnEvidence[0].reason='DEPENDENCY_FAILED';orphan.turnEvidence[0].ms=null;orphan.turnEvidence[0].simulatedCalls=null;
+ assert.ok(report([orphan],'1').violations.includes('INVALID_RECORD'));
+ const route=structuredClone(waiting);route.turnEvidence[0].expectedRoute='server';
+ assert.ok(report([route],'1').violations.includes('INVALID_RECORD'));
+ const fake=structuredClone(base);fake.turnEvidence[1].simulatedCalls=1;
+ assert.ok(report([fake],'1').violations.includes('INVALID_RECORD'));
 });

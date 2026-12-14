@@ -19,8 +19,8 @@ const fail=(code='INDEPENDENT_CORPUS_INVALID')=>{throw Error(code);};
 const groups=['open','primary','reserve'];
 const records=files=>files.flatMap(f=>f.scenarios.map(s=>({scenario:s})));
 const id=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,59}$/u.test(v);
-function inventory(files,kind='independent_holdout'){
- if(!Array.isArray(files)||files.length<1||files.length>50)fail();
+function inventory(files,kind='independent_holdout',maxFiles=50){
+ if(!Array.isArray(files)||files.length<1||files.length>maxFiles)fail();
  const rows=files.map(f=>{
   if(f.corpus!==kind||!id(f.id)||!hex(f.sha256,64)||!Array.isArray(f.scenarios)||!f.scenarios.length)fail();
   return {id:f.id,sha256:f.sha256,dataset:f.dataSet,execution:f.execution??null,scenarios:f.scenarios.length,
@@ -51,7 +51,7 @@ export function freezeIndependentCorpus({revision,manifest,publicFixtures,casebo
  const inv={open:partition(open,'open',dialogIds),primary:partition(primary,'primary',dialogIds),reserve:partition(reserve,'reserve',dialogIds)};
  // A fixture identity or bytes must not occur in another partition, even
  // when the scenario IDs differ. File IDs are part of runner evidence.
- inventory(all);
+ inventory(all,'independent_holdout',150);
  if(generated.length)inventory(generated,'generated_holdout');
  const r=acceptanceReadiness(manifest,publicFixtures,[...all,...generated],casebook);
  if(r.independent.uniqueUnseenCandidates!==180||r.independent.declaredScenarios!==180||
@@ -60,7 +60,7 @@ export function freezeIndependentCorpus({revision,manifest,publicFixtures,casebo
   fail('INDEPENDENT_CORPUS_NOVELTY_OR_COVERAGE_FAILED');
  return {version:'cashneuro-independent-corpus-freeze/1',revision,status:'BLOCKED_PENDING_INDEPENDENT_REVIEW',
   paidCalls:0,authorship:'NOT_VERIFIED',oracleCorrectness:'NOT_VERIFIED',reserveConfidentiality:'OPERATOR_REQUIRED',
-  dialogueIds,partitions:inv,counts:{open:120,primary:30,reserve:30,total:180},
+  dialogueIds:dialogIds,partitions:inv,counts:{open:120,primary:30,reserve:30,total:180},
   generatedComparisonFiles:generated.length,publicInventorySha256:sha(JSON.stringify(manifest.publicFixtures))};
 }
 export function privateManifest(path,expected){
@@ -71,11 +71,38 @@ export function privateManifest(path,expected){
     !(isAbsolute(rel)||rel==='..'||rel.startsWith('..'+sep))||sha(f.bytes)!==expected)fail('INDEPENDENT_CORPUS_MANIFEST_INVALID');
  return JSON.parse(f.text);
 }
+function validFrozenInventory(frozen){
+ const inv=frozen.partitions;
+ if(!inv||Object.keys(inv).length!==3||!isDeepStrictEqual(frozen.counts,{open:120,primary:30,reserve:30,total:180})||
+    !hex(frozen.publicInventorySha256,64)||!Number.isSafeInteger(frozen.generatedComparisonFiles)||
+    frozen.generatedComparisonFiles<0||frozen.generatedComparisonFiles>50||
+    frozen.reserveConfidentiality!=='OPERATOR_REQUIRED')return false;
+ const seenIds=new Set(),seenHashes=new Set();
+ for(const group of groups){
+  const rows=inv[group];
+  if(!Array.isArray(rows)||rows.length<1||rows.length>50)return false;
+  let previous='';
+  for(const row of rows){
+   if(!row||Object.keys(row).sort().join(',')!=='dataset,execution,id,scenarios,sha256,turns'||
+      !id(row.id)||!hex(row.sha256,64)||seenIds.has(row.id)||seenHashes.has(row.sha256)||
+      previous&&previous.localeCompare(row.id)>=0||
+      !['empty_workspace','standard_ledger','goal_history','credit_ledger'].includes(row.dataset)||
+      ![null,'isolated_revision','isolated_transport'].includes(row.execution)||
+      !Number.isSafeInteger(row.scenarios)||row.scenarios<1||row.scenarios>80||
+      !Number.isSafeInteger(row.turns)||row.turns<row.scenarios||row.turns>128||
+      group!=='open'&&row.turns<4*row.scenarios||
+      row.execution!==null&&(row.scenarios!==1||row.dataset!=='standard_ledger'))return false;
+   seenIds.add(row.id);seenHashes.add(row.sha256);previous=row.id;
+  }
+  if(count(rows)!==(group==='open'?120:30))return false;
+ }
+ return true;
+}
 export function verifyFrozenPartition(frozen,kind,files){
  if(!frozen||frozen.version!=='cashneuro-independent-corpus-freeze/1'||frozen.status!=='BLOCKED_PENDING_INDEPENDENT_REVIEW'||
     frozen.paidCalls!==0||!hex(frozen.revision,40)||frozen.authorship!=='NOT_VERIFIED'||frozen.oracleCorrectness!=='NOT_VERIFIED'||
     !isDeepStrictEqual(frozen.dialogueIds,Array.from({length:30},(_,i)=>'D'+String(i+1).padStart(2,'0')))||
-    !groups.includes(kind)||!frozen.partitions||!Array.isArray(frozen.partitions[kind]))fail('INDEPENDENT_CORPUS_MANIFEST_INVALID');
+    !groups.includes(kind)||!validFrozenInventory(frozen))fail('INDEPENDENT_CORPUS_MANIFEST_INVALID');
  const rows=partition(files,kind,frozen.dialogueIds);
  if(!isDeepStrictEqual(rows,frozen.partitions[kind]))fail('INDEPENDENT_CORPUS_PARTITION_CHANGED');
  return {version:'cashneuro-independent-corpus-partition-check/1',partition:kind,freezeRevision:frozen.revision,
