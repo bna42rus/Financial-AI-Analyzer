@@ -469,7 +469,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      if(assessed.prepared&&!selectedPreparation)selectedPreparation=assessed.prepared;
      if(replayingReviewRecovery||(!strong&&!repair)||dispatch!=='allow'||journal.receipt.calls[1])return normalized;
      if(assessed.failure&&assessed.eligible)await recordRoute(repair?'weak_invalid_interpretation':'invalid_interpretation');
-     else if(contradictsIndependentProof(normalized,snapshot,env,serverProof())){
+     else if((!repair||mayRecoverInterpretation(snapshot,env))&&contradictsIndependentProof(normalized,snapshot,env,serverProof())){
       additional?.diagnose?.('semantic_contradiction');
       await recordRoute(repair?'weak_semantic_contradiction':'semantic_contradiction');
      }else return normalized;

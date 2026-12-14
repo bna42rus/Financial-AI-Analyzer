@@ -6118,3 +6118,34 @@ test('R11 weak-only fully proven shared-period reports use the server and exact 
  }
  assert.equal(calls,before);
 });
+
+test('R11 weak-only recovery repairs invalid interpretation once, checks money and never repeats on replay',async()=>{
+ const question='Рассчитай вклад 75000 рублей. Ставка 12% годовых. Срок 3 месяца. Капитализация ежемесячная. Пополнений нет.';
+ const correct=intent('calculate',{calculator:'deposit',edits:[
+  setLoan('principalRubles','75000','75000 рублей'),setLoan('annualRatePercent','12','12% годовых'),
+  setLoan('months',3,'3 месяца'),setLoan('capitalization',true,'Капитализация ежемесячная'),setLoan('monthlyAdditionRubles','0','Пополнений нет')]});
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,
+  {projectId:'test/weak-recovery',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,undefined,'ready',true)});
+ try{
+  const b={...await body(),text:question};outputs=[{relevance:'financial',intent:{}},correct];
+  const r=await run(b,target);
+  assert.equal(r.json().result.status,'completed',r.body);
+  assert.equal(r.json().answer.calculation.endingMinor,'7727258');
+  assert.equal(r.json().result.understandingCalls,2);
+  assert.ok(calls===2||calls===3);
+  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+  assert.equal(receipt.route.reason,'weak_invalid_interpretation');
+  assert.deepEqual(receipt.calls.map((c:any)=>c.phase),calls===2?['understand','understand']:['understand','understand','check_changes']);
+  const rows=(await pg.owner.query("SELECT state,reported_model_version,settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
+  assert.equal(rows.length,calls);
+  assert.ok(rows.every(row=>row.state==='settled'&&row.reported_model_version==='openai/gpt-oss-120b'&&BigInt(row.settled_atoms)>0n));
+  const before=calls;
+  assert.equal((await run(b,target)).json().result.replayed,true);assert.equal(calls,before);
+  const bad={...await body(),text:question};outputs=[{relevance:'financial',intent:{}},{relevance:'financial',intent:{}}];
+  assert.equal((await run(bad,target)).json().result.status,'failed');
+  assert.equal(calls,before+2);
+  const unknown={...await body(),text:question};behavior='timeout';
+  assert.equal((await run(unknown,target)).json().result.code,'ASSISTANT_DELIVERY_UNKNOWN');
+  assert.equal(calls,before+3);
+ }finally{await target.close();}
+});

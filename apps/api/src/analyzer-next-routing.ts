@@ -140,7 +140,7 @@ export function validNextReceiptRoute(receipt:RunReceipt){
  }
  if(weakRecoveryRoute(receipt)){
   const [first,second,review]=receipt.calls;
-  if(!first?.usage||first.usage.modelVersion!=='openai/gpt-oss-120b'||[second,review].some(c=>c?.usage&&c.usage.modelVersion!==first.usage?.modelVersion))return false;
+  if(!first?.usage||first.usage.modelVersion!=='openai/gpt-oss-120b'||[second,review].some(c=>c?.usage&&c.usage.modelVersion!==first.usage?.modelVersion&&!(c.state==='failed'&&c.code==='ASSISTANT_PROVIDER_CHANGED')))return false;
   if(route?.reason==='weak_truncation')return confirmedTruncation(first);
   return route?.reason==='weak_invalid_interpretation'&&knownInvalidWire(first)||first.state==='received';
  }
