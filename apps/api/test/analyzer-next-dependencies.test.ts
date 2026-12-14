@@ -969,7 +969,7 @@ test('lost independent action cannot execute even with a syntactically valid sin
  const only=envelope('calculate',{calculator:'percentage',edits:[edit('baseRubles','1500','1500 рублей'),edit('percent','20','20%')]});
  const p=compileTask(emptyState(scope),e,only);
  assert.equal(p.preparation.status,'unsupported');
- assert.deepEqual(assessInterpretation({relevance:'financial',intent:only},emptyState(scope),e),{failure:'missing_evidence',eligible:true});
+ assert.deepEqual(assessInterpretation({relevance:'financial',intent:only},emptyState(scope),e),{failure:'missing_evidence',detail:'composition_coverage',eligible:true});
  assert.equal(recoveryResultAllowed({...p.intent,action:'interface'} as any,p),false);
  assert.equal(recoveryResultAllowed(null,null),true);
  assert.equal(recoveryResultAllowed(p.intent,p),true);
