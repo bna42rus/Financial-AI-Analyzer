@@ -206,6 +206,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     diagnose:code=>{if(code==='bare_intent_v1')timings.normalization=code;else timings.firstFailure??=code;},
     strong:strong?()=>observed(strong.model()):undefined,
     weakReady:provider.readiness?.weak===undefined||provider.readiness.weak==='ready',
+    weakRecovery:provider.weakRecovery===true,
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
     readReport:(queries,modelVersion,goalBudget)=>within(async db=>{
@@ -272,7 +273,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    });
   timings.serverWallBeforeCommitMs=Math.round(performance.now()-received);
   if(journal.receipt.route)timings.routeReason=journal.receipt.route.reason;
-  timings.route=journal.receipt.route?.reason==='complex_scope'?'strong_direct':journal.receipt.route?
+  timings.route=journal.receipt.route?.version==='cashneuro-next-model-route/5'?'primary':journal.receipt.route?.reason==='complex_scope'?'strong_direct':journal.receipt.route?
    'strong_escalated':timings.calls.length||journal.receipt.calls.length?'primary':'server';
   if(execution.result.status==='failed')timings.failureCode=execution.result.code;
   return {...execution,timings};

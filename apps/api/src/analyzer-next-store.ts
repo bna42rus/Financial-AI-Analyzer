@@ -15,7 +15,7 @@ import {assistantWorkflowVersion} from './assistant-workflow.ts';
 import type {AssistantJournal,CallReceipt,NextModelRoute,RunReceipt} from './assistant-workflow.ts';
 import {checkedAssistantReceipt} from './assistant-journal.ts';
 import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
-import {nextReceiptPhases,strongDispatchIndex,strongUnderstandingIndex,validNextReceiptRoute} from './analyzer-next-routing.ts';
+import {nextReceiptPhases,strongDispatchIndex,understandingIndex,weakRecoveryRoute,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
@@ -205,7 +205,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
-   if(!validNextReceiptRoute(receipt)||receipt.route&&!strong||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
+   if(!validNextReceiptRoute(receipt)||receipt.route&&(weakRecoveryRoute(receipt)?provider.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
   // Compare the exact existing slots under their row lock before an
@@ -304,7 +304,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     const billed=await db.query(`INSERT INTO commerce.analyzer_usage(user_id,request_id,anchor_at,period_start,units,input_tokens,output_tokens,provider,model,provider_version)
      SELECT user_id,request_id,anchor_at,period_start,1,(SELECT sum(input_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),(SELECT sum(output_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),provider,model,$3
      FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$4 AND state='received' AND usage_state='reported'`,
-    [userId,body.id,nextStoreVersion,assistantCallStep(strongUnderstandingIndex(receipt)??0)]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
+    [userId,body.id,nextStoreVersion,assistantCallStep(understandingIndex(receipt))]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
    }
    await db.query("UPDATE commerce.analyzer_request SET state='completed',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received'",[userId,body.id]);
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};

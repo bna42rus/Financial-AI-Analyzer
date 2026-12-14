@@ -233,7 +233,7 @@ try{
   const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);
   const maximum=virtual.reduce((max,c)=>{
    const path=c.path;
-   const pending=c.route==='local'?0n:c.acceptance?2n*weak+(weakOnly?0n:strong):path==='direct_strong'?strong:path==='conditional_wire'||path==='conditional_semantic'?2n*weak+strong:2n*weak;
+   const pending=c.route==='local'?0n:c.acceptance?(weakOnly?3n*weak:2n*weak+strong):path==='direct_strong'?strong:path==='conditional_wire'||path==='conditional_semantic'?2n*weak+strong:2n*weak;
    return pending>max?pending:max;
   },0n);
   const {remaining,extra}=prepared.state.customerBudget;

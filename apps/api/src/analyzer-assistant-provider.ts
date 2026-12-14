@@ -21,6 +21,7 @@ export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
 export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy,parallel?:boolean): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy,parallel?:boolean): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
  readonly readiness?:Readonly<{weak:ModelReadiness;strong:ModelReadiness}>;
+ readonly weakRecovery?:boolean;
  strongForNextRequest?():StrongNextProvider|undefined;
  /** Only for acceptance diagnostics. undefined = no own seal; null = failed verification. */
  acceptanceWorkspace?(db:PoolClient,userId:string):Promise<AcceptanceWorkspace|null|undefined>;
@@ -47,7 +48,7 @@ export async function syntheticStrongWorkspace(db:PoolClient,userId:string){
 
 /** Isolated HTTP/DB acceptance only. No key loader, default fetch or live switch.
  * The explicit fetcher receives a synthetic key; it must be a test transport. */
-export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[],strongSyntheticFetcher?:typeof fetch,weakReadiness:ModelReadiness='ready'): AssistantProvider {
+export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[],strongSyntheticFetcher?:typeof fetch,weakReadiness:ModelReadiness='ready',weakRecovery=false): AssistantProvider {
   if (typeof fetcher !== 'function') throw new Error('ASSISTANT_PROVIDER_CONFIGURATION_DENIED');
   const model = createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher);
   const cost = costPolicy({ ...policy, price: candidates['cloud-oss'].price });
@@ -56,11 +57,11 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
    model:()=>createStrongSyntheticModel({apiKey:'synthetic-strong-assistant-key-for-tests-only'},strongSyntheticFetcher),
    policy:costPolicy({...policy,price:deepSeekStrongPilotProfile.price}),
   }):undefined;
-  const provider = Object.freeze({ pool, environment: 'test' as const, model, policy: cost,readiness:{weak:weakReadiness,strong:strongSynthetic?'ready':'disabled'} as const, allowed: (email: string) => !allowedEmails||allowedEmails.includes(email.toLowerCase()), async authorizeDispatch(_db: PoolClient) {},
+  const provider = Object.freeze({ pool, environment: 'test' as const, model, policy: cost,weakRecovery:weakRecovery&&!strongSynthetic,readiness:{weak:weakReadiness,strong:strongSynthetic?'ready':'disabled'} as const, allowed: (email: string) => !allowedEmails||allowedEmails.includes(email.toLowerCase()), async authorizeDispatch(_db: PoolClient) {},
     forRequest: (purpose: 'assistant'|'classification' = 'assistant') => createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher,purpose),
     forNextRequest:()=>createCloudAssistantModel({apiKey:'synthetic-assistant-key-for-tests-only'},fetcher,'assistant','cashneuro-intent-prototype/1'),
     ...(strongSynthetic?{strongForNextRequest:()=>strongSynthetic}:{}),
-    binding: { workflow: assistantWorkflowVersion, plan: assistantVersion, bound: model.bound, cost,
+    binding: { workflow: assistantWorkflowVersion, plan: assistantVersion, bound: model.bound, cost,...(weakRecovery?{weakRecovery:true}:{}),
      ...(strongSynthetic?{strongProfile:deepSeekStrongPilotProfile.version,strongPolicy:strongSynthetic.policy}:{}) } });
   providers.add(provider); return provider;
 }
@@ -122,6 +123,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     admitted(createCloudAssistantModel(credentials,fetcher,purpose));
   const provider: AssistantProvider = Object.freeze({ pool,environment:'staging' as const, model:admitted(model),readiness,
     costPeriod: settings.monthly ? 'project' as const : undefined,
+    weakRecovery:settings.monthly?.version==='cashneuro-staging-monthly/3'&&!strong,
     get policy() { return settings.monthly ? monthlyPolicy(settings.cost, settings.monthly, now()) : settings.cost; },
     allowed: (email: string) => settings.allowedEmails.includes(email.toLowerCase()),
     async budgetState(db: PoolClient) { return settings.monthly ? monthlyBudgetState(db, provider.policy) : undefined; },
@@ -152,7 +154,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       };
       await verify(db);
       const isolated:AssistantProvider=Object.freeze({
-       ...provider,policy,
+       ...provider,policy,weakRecovery:mode==='weak_only',
        readiness:mode==='weak_only'?Object.freeze({...readiness,strong:'disabled' as const}):readiness,
        binding:{provider:provider.binding,acceptance:approval.binding,project:policy.projectId,modelMode:mode},
        forAcceptanceRequest:undefined,

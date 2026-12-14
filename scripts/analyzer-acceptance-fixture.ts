@@ -228,7 +228,7 @@ export function evaluateChecks(response:unknown,checks:readonly Check[]){
 }
 /** A route is observed only when journal phases, actual billed identities
  * and receipt counts agree. A planned route is not an observed dispatch. */
-export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
+export function observedAcceptanceRoute(receipt:any):RouteClass|'weak_recovery_proof'|'weak_recovery_review'|'unclassified'{
  const t=receipt?.timings,calls=t?.calls,billing=receipt?.billing;
  if(!Array.isArray(calls)||!Array.isArray(billing)||!Number.isSafeInteger(Number(receipt.calls))||calls.length!==Number(receipt.calls)||billing.length!==calls.length)return 'unclassified';
  try{if(BigInt(receipt.heldAtoms)!==0n)return 'unclassified';}catch{return 'unclassified';}
@@ -240,6 +240,10 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
  if(t.route==='primary'&&!t.routeReason){
   if(trace===weak&&t.reviewDecision==='server_proof')return 'weak_one';
   if(trace===weak+','+review)return 'weak_review';
+ }
+ if(t.route==='primary'&&['weak_invalid_interpretation','weak_truncation','weak_semantic_contradiction'].includes(t.routeReason)){
+  if(trace===weak+','+weak&&t.reviewDecision==='server_proof')return 'weak_recovery_proof';
+  if(t.routeReason!=='weak_semantic_contradiction'&&trace===weak+','+weak+','+review&&t.reviewDecision==='model_review')return 'weak_recovery_review';
  }
  if(t.route==='strong_direct'&&t.routeReason==='complex_scope'){
   if(trace===strong&&t.reviewDecision==='server_proof')return 'strong_direct';
@@ -256,13 +260,13 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
  return 'unclassified';
 }
 export function fixtureRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
- return actual!=='unclassified'&&requiredRouteClasses.includes(actual)&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
+ return actual!=='unclassified'&&actual!=='weak_recovery_proof'&&actual!=='weak_recovery_review'&&requiredRouteClasses.includes(actual)&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
 }
 /** Comparative policy is separate from the original mixed-route oracle.
  * A server-designated turn must still be free; all other turns can be solved
  * by an observed server/primary path, with the original answer checks intact. */
 export function weakOnlyRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
- return ['server','weak_one','weak_review'].includes(actual)&&(expected!=='server'||actual==='server');
+ return ['server','weak_one','weak_review','weak_recovery_proof','weak_recovery_review'].includes(actual)&&(expected!=='server'||actual==='server');
 }
 export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>,rowLabels?:ReadonlyMap<string,number>,calendarAnchor?:string,dependencySelection?:readonly number[]){
  const actualRoute=observedAcceptanceRoute(receipt);

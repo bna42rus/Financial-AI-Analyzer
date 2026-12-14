@@ -97,8 +97,10 @@ export function knownInvalidReviewWire(call:CallReceipt|undefined){
    call.transport.responsePhase==='FINISH'&&call.transport.finishReason==='length');
 }
 
-export function strongUnderstandingIndex(receipt:RunReceipt){
- return !receipt.route||receipt.route.reason==='invalid_review'?null:receipt.route.reason==='complex_scope'?0:1;
+export function weakRecoveryRoute(receipt:RunReceipt){return receipt.route?.version==='cashneuro-next-model-route/5';}
+export function understandingIndex(receipt:RunReceipt):0|1{return weakRecoveryRoute(receipt)?1:strongUnderstandingIndex(receipt)??0;}
+export function strongUnderstandingIndex(receipt:RunReceipt):0|1|null{
+ return !receipt.route||weakRecoveryRoute(receipt)||receipt.route.reason==='invalid_review'?null:receipt.route.reason==='complex_scope'?0:1;
 }
 /** Provider reservation and plan attribution are separate. A reviewer
  * does not become the interpreter of the executed financial plan. */
@@ -107,6 +109,7 @@ export function strongDispatchIndex(receipt:RunReceipt){
 }
 
 export function nextReceiptPhases(receipt:RunReceipt){
+ if(weakRecoveryRoute(receipt))return receipt.route?.reason==='weak_semantic_contradiction'?['understand','understand']:['understand','understand','check_changes'];
  if(receipt.route?.reason==='invalid_review')return ['understand','check_changes','check_changes'];
  if(receipt.route?.reason==='semantic_contradiction')return ['understand','understand'];
  return strongUnderstandingIndex(receipt)===1?['understand','understand','check_changes']:['understand','check_changes'];
@@ -117,13 +120,14 @@ export function validNextReceiptRoute(receipt:RunReceipt){
  if(route){
   const version=route.reason==='complex_scope'||route.reason==='confirmed_truncation'?'cashneuro-next-model-route/1':
    route.reason==='semantic_contradiction'?'cashneuro-next-model-route/2':route.reason==='invalid_interpretation'?'cashneuro-next-model-route/3':
-   route.reason==='invalid_review'?'cashneuro-next-model-route/4':null;
+   route.reason==='invalid_review'?'cashneuro-next-model-route/4':
+   ['weak_invalid_interpretation','weak_truncation','weak_semantic_contradiction'].includes(route.reason)?'cashneuro-next-model-route/5':null;
   if(!version||route.version!==version)return false;
  }
  if(receipt.calls.length>phases.length||receipt.calls.some((call,i)=>call.phase!==phases[i]))return false;
  // Every review requires an actual received interpretation. A sent or
  // failed understanding cannot authorize a reviewer slot on recovery.
- const interpretation=strongUnderstandingIndex(receipt)??0;
+ const interpretation=understandingIndex(receipt);
  if(receipt.calls.some((c,i)=>c.phase==='check_changes'&&(i<=interpretation||
    receipt.calls[interpretation]?.state!=='received'||!receipt.calls[interpretation]?.usage)))return false;
  if(route?.reason==='invalid_review'){
@@ -133,6 +137,12 @@ export function validNextReceiptRoute(receipt:RunReceipt){
   return route.version==='cashneuro-next-model-route/4'&&first?.state==='received'&&!!first.usage&&
    !!review?.usage&&review.usage.modelVersion===first.usage.modelVersion&&
    (review.state==='received'||knownInvalidReviewWire(review));
+ }
+ if(weakRecoveryRoute(receipt)){
+  const [first,second,review]=receipt.calls;
+  if(!first?.usage||first.usage.modelVersion!=='openai/gpt-oss-120b'||[second,review].some(c=>c?.usage&&c.usage.modelVersion!==first.usage?.modelVersion))return false;
+  if(route?.reason==='weak_truncation')return confirmedTruncation(first);
+  return route?.reason==='weak_invalid_interpretation'&&knownInvalidWire(first)||first.state==='received';
  }
  if(route?.reason==='invalid_interpretation'&&knownInvalidWire(receipt.calls[0]))return true;
  if(route?.reason==='semantic_contradiction'||route?.reason==='invalid_interpretation')return receipt.calls[0]?.state==='received'&&!!receipt.calls[0].usage;

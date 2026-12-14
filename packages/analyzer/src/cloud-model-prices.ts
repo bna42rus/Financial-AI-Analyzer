@@ -24,7 +24,7 @@ type WeakQuote=Pick<DispatchBound,'inputTokens'|'outputTokens'>&{price:TokenPric
 function denied():never{throw Error('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');}
 export function acceptanceBatchQuote(requests:number,weak:WeakQuote,mode:AcceptanceModelMode='mixed'){
  if(!Number.isSafeInteger(requests)||requests<1||requests>25||!['mixed','weak_only'].includes(mode))return denied();
- const each=2n*tokenCost(weak.price,weak.inputTokens,weak.outputTokens);
+ const each=BigInt(mode==='weak_only'?3:2)*tokenCost(weak.price,weak.inputTokens,weak.outputTokens);
  const strong=deepSeekStrongPilotProfile;
  return BigInt(requests)*(each+(mode==='mixed'?tokenCost(strong.price,strong.inputTokens,strong.outputTokens):0n));
 }

@@ -62,7 +62,7 @@ try{
   const prepared=await inspectRoutingWorkspace(post,accounting,account.chatSlots,account.dataSet);
   const weak=tokenCost(tokenPrice(accounting.price),131072,2400);
   const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);
-  const maximum=2n*weak+(mode==='mixed'?strong:0n);
+  const maximum=mode==='mixed'?2n*weak+strong:3n*weak;
   const {remaining,extra}=prepared.state.customerBudget;
   if(!Number.isSafeInteger(remaining)||!Number.isSafeInteger(extra)||remaining<0||extra<0||
      BigInt(remaining+extra)*10_000_000n<maximum||

@@ -38,10 +38,10 @@ test('authorization binds the exact deployment, account, request and expiry',()=
  assert.throws(()=>parseStagingAcceptancePermit({...value,requests:[requests[0],requests[0]]}),/STAGING_ACCEPTANCE_AUTHORIZATION_DENIED/);
 });
 
-test('weak-only permits reserve at most two primary calls per turn and cannot silently become mixed',()=>{
+test('weak-only permits reserve at most three primary calls per turn and cannot silently become mixed',()=>{
  const mixed=parseStagingAcceptancePermit(value);
  const quote=acceptanceBatchQuote(25,weak,'weak_only');
- assert.equal(quote,111260096000n);
+ assert.equal(quote,166890144000n);
  const permit={...mixed,quoteAtoms:quote.toString()};
  assert.equal(acceptanceBatchMode(25,weak,permit.quoteAtoms),'weak_only');
  assert.equal(acceptanceBatchMode(25,weak,mixed.quoteAtoms),'mixed');

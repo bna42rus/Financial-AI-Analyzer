@@ -31,6 +31,7 @@ function route(s:RouteSample){
  if(s.calls===0)return s.route==='server'?'server':'zero_call_unclassified';
  if(s.route==='strong_direct')return 'strong_direct';
  if(s.route==='strong_escalated')return 'strong_escalated';
+ if(s.route==='primary'&&s.routeReason?.startsWith('weak_'))return 'weak_recovery';
  if(s.route==='primary')return s.calls===1?'primary_one':s.calls===2?'primary_review':'unclassified';
  return 'unclassified';
 }

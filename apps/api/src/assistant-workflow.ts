@@ -61,7 +61,8 @@ export type CallReceipt = { fingerprint: string; phase: Phase; state: 'sent' | '
 export type NextModelRoute = {version:'cashneuro-next-model-route/1';reason:'complex_scope'|'confirmed_truncation'}
  | {version:'cashneuro-next-model-route/2';reason:'semantic_contradiction'}
  | {version:'cashneuro-next-model-route/3';reason:'invalid_interpretation'}
-  | {version:'cashneuro-next-model-route/4';reason:'invalid_review'};
+  | {version:'cashneuro-next-model-route/4';reason:'invalid_review'}
+ | {version:'cashneuro-next-model-route/5';reason:'weak_invalid_interpretation'|'weak_truncation'|'weak_semantic_contradiction'};
 export type RunReceipt = { fingerprint: string; calls: CallReceipt[]; result?: AssistantReply; conversation?: Conversation; replayedCalls?: number;route?:NextModelRoute };
 export type AssistantTimings={version:'assistant-timings/1';preparedMs:number;modelMs:number;calculationMs:number;catalogMs:number;calls:{phase:Phase;durationMs:number;replayed:boolean}[]};
 export type AssistantReply = { timings?:AssistantTimings; status: 'query' | 'answer' | 'redirect' | 'clarification' | 'unsupported' | 'error'; code: string; text: string; query?: Query; result?: unknown; calculation?: CalculatorResult; sources?:FinancialSourcesResult; report?:ReportResult; reportDependencyIds?:string[]; proposal?: AssistantProposal; modelCalls: number; usage: Usage[] };
