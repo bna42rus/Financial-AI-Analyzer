@@ -33,11 +33,11 @@ export function marketReferenceQuestion(question:string):Extract<FinancialSource
  if(offers)return {kind:'market_reference',product:offers[1]==='военной ипотеке'?'mortgage_military':'mortgage_military_family'};
  const program=mortgageProgramRateQuestion(question);
  if(program)return {kind:'market_reference',product:mortgageMarketProduct(program)};
- const prefix=/^(?:(?:покажи|покажите|найди|найдите|проверь|проверьте|посмотри|посмотрите) |какая (?:сейчас )?|какие (?:сейчас )?)?/u;
+ const prefix=/^(?:(?:покажи|покажите|найди|найдите|проверь|проверьте|посмотри|посмотрите|возьми|возьмите|используй|используйте) |какая (?:сейчас )?|какие (?:сейчас )?)?/u;
  const subject=q.replace(prefix,'').replace(/ (?:в россии|по данным цб|по данным банка россии|сейчас|на сегодня)$/u,'');
  if(/^(?:средняя ставка|средние ставки|рыночная ставка|рыночные ставки|актуальные средние ставки|актуальная средняя ставка|ставки|ставка) по (?:вкладам|вкладу|депозитам|депозиту)$/u.test(subject))return {kind:'market_reference',product:'deposit'};
  if(/^(?:средняя ставка|средние ставки|рыночная ставка|рыночные ставки|актуальная рыночная ставка) (?:по (?:рыночной )?ипотеке|рыночной ипотеки)$/u.test(subject))return {kind:'market_reference',product:'mortgage_market'};
- if(/^(?:средняя ставка|средние ставки) по кредитам физическим лицам$/u.test(subject))return {kind:'market_reference',product:'retail_credit'};
+ if(/^(?:средняя ставка|средние ставки|рыночная ставка|ставки|ставка) по (?:кредитам физическим лицам|розничным кредитам)$/u.test(subject))return {kind:'market_reference',product:'retail_credit'};
  return null;
 }
 /** Product and bank identity are separate roles. Do not silently drop a

@@ -676,3 +676,10 @@ test('military program guidance cannot fetch commercial rates or claim a weighte
  assert.equal(urls.length,1);assert.ok(urls[0]?.startsWith('https://rosvoenipoteka.ru/kontakti_new/'));
  assert.ok(r.sources.every(s=>s.facts.every(f=>f.unit==='text')));
 });
+
+test('CBR mortgage wording of October 2026 is preserved as an approximate market reference',async()=>{
+ const fetcher:typeof fetch=async u=>new Response(String(u).endsWith('/0926/')?marketHtml().replace('составила 18,0%','оставалась около 18%'):index);
+ const r=await readAnalyzerFinancialSources({kind:'market_reference',product:'mortgage_market'},'2026-11-17',fetcher,now);
+ assert.equal(r.sources[0]?.facts.find(f=>f.unit==='percent')?.value,'18% годовых');
+ assert.match(r.sources[0]?.notice??'',/округлённую оценку/u);
+});

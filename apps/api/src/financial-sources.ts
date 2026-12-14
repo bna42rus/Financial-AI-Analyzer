@@ -266,11 +266,11 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
  let title:string,notice:string;
  if(request.product==='mortgage_market'){
   // Do not substitute subsidized or blended mortgage rates.
-  const matches=[...text.matchAll(/ставка по рыночным рублевым\s+ИЖК\s+составила\s+(\d{1,3}(?:[.,]\d{1,2})?\s*%)/giu)];
+  const matches=[...text.matchAll(/ставка по рыночным рублевым\s+ИЖК\s+(составила|оставалась около|составила около|была около)\s+(\d{1,3}(?:[.,]\d{1,2})?\s*%)/giu)];
   if(matches.length!==1||!/Рыночные ИЖК включают кредиты, ставки по которым не субсидируются/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
-  facts.push({label:'Средневзвешенная ставка по рыночным ИЖК',value:rate(matches[0]![1]!)+'% годовых',unit:'percent'});
+  facts.push({label:'Средневзвешенная ставка по рыночным ИЖК',value:rate(matches[0]![2]!)+'% годовых',unit:'percent'});
   title='Банк России: рыночная ипотека в рублях';
-  notice='Статистика выданных рыночных ипотечных кредитов за указанный месяц, без субсидирования из федерального бюджета. Не индивидуальная ставка, не ПСК, не подтверждение права на льготную программу.';
+  notice=(matches[0]![1]!.includes('около')?'Публикация содержит округлённую оценку («около»), а не точное значение. ':'')+'Статистика выданных рыночных ипотечных кредитов за указанный месяц, без субсидирования из федерального бюджета. Не индивидуальная ставка, не ПСК, не подтверждение права на льготную программу.';
  }else{
   const label=request.product==='deposit'?'Вклады физических лиц':'Кредиты физическим лицам';
   const tables=[...html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)].map(t=>[...t[1]!.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)].map(r=>[...r[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)].map(c=>clean(c[1]!).replace(/\u00a0|\u202f/gu,' '))));
@@ -413,7 +413,7 @@ export async function readAnalyzerFinancialSources(raw:unknown,currentDate:strin
   return readFinancialSources(request,currentDate,fetcher,now);
  const date=day(currentDate),at=now();
  if(!Number.isFinite(at.getTime())||at.toISOString().slice(0,10)<date)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
- const military={url:'https://rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri/?fullsite=1',title:'Росвоенипотека: приобретение жилья по НИС',marker:/целев.{0,15}жилищн.{0,15}за[её]м/iu};
+ const military={url:'https://rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri/?fullsite=1',title:'Росвоенипотека: приобретение жилья по НИС',marker:/целев.{0,15}жилищн.{0,15}за[йеё]м/iu};
  const references={
   mortgage_military:military,mortgage_military_family:military,
   mortgage_it:{url:'https://government.ru/news/52278/',title:'Правительство России: программа ИТ-ипотеки',marker:/ипотек/iu},

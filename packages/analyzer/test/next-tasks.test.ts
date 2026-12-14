@@ -831,3 +831,14 @@ test('gross expense terminology resolves independently of preceding net-expense 
   assert.equal(intent.binding.mode,'new');assert.equal(intent.parameters.metric,'gross_expenses');
  }
 });
+
+test('market-only compiler rejects a commercial source and preserves normal manual calculation',async()=>{
+ const h=harness();h.env.marketSourcesOnly=true;
+ const before=h.state;
+ const bank=h.prepare('Покажи предложения по вкладам в Сбере',envelope('source',{kind:'bank_offers',product:'deposit',banks:['sber']}));
+ assert.equal(bank.status,'unsupported');
+ if(bank.status==='unsupported')assert.equal(bank.code,'TASK_BANK_PRODUCT_LOOKUP_OUT_OF_SCOPE');
+ assert.deepEqual(h.state,before);
+ const result=await h.turn('Кредит 120000 рублей под 12% на 12 месяцев',initial());
+ assert.equal(result.outcome?.kind,'loan');
+});

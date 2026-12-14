@@ -21,13 +21,17 @@ export function bankProductLookupQuestion(question:string,state?:Pick<State,'las
  if(!/вклад|депозит|накопительн\p{L}* счет|кредит|ипотек|рефинансир/u.test(q))return false;
  if(/^(?:(?:покажи|найди|сравни|какие) )?(?:банки|предложения банков|ставки банков) по (?:военной ипотеке|семейной военной ипотеке|военной семейной ипотеке)$/u.test(q))return true;
  if(marketReferenceQuestion(question))return false;
- const explicitRate=/\d+(?:[.,]\d+)?\s*(?:%|процент\p{L}*)/u.test(q);
+ const rates=[...q.matchAll(/\d+(?:[.,]\d+)?\s*(?:%|процент\p{L}*)/gu)];
+ const explicitRate=rates.length>0;
+ const named=namedOfferBanks(q);
+ const manualComparison=rates.length>=2&&named.length>=2;
+ if(/^(?:что|какие|какую|как)(?=\s|$)/u.test(q)&&/(?:нужно|следует|стоит|важно) (?:учесть|проверить|уточнить|сравнить|спросить)/u.test(q))return false;
+ if(/^(?:найди|подбери|выбери|посоветуй|порекомендуй)\p{L}*\s/u.test(q)&&(/банк|предложени|тариф/u.test(q)||named.length))return true;
  if(publicBankScenarioSignal(question)&&!explicitRate)return true;
  if(bankOfferQuestion(question))return !explicitRate;
- const named=namedOfferBanks(q).length>0;
- if(/^(?:в каком(?: из)?|каком из|какой|какие|какого)(?=\s|$)/u.test(q)&&/банк/u.test(q)&&/выгод|лучше|дешев|ставк|откры|взять|оформ|предлага/u.test(q))return !explicitRate;
- if(/^где (?:сейчас )?(?:выгоднее|лучше|дешевле)/u.test(q))return !explicitRate;
- if(!explicitRate&&/^(?:найди|подбери|покажи|сравни|проверь|посмотри|выбери|посоветуй|порекомендуй)\p{L}*\s/u.test(q)&&/предложени|тариф|ставк|лучши|выгодн/u.test(q)&&(named||/банк/u.test(q)))return true;
- if(!explicitRate&&named&&/^(?:какая|какие|сколько)(?=\s|$)/u.test(q)&&/ставк|процент|услови/u.test(q))return true;
+ if(/^(?:в каком(?: из)?|каком из|какой|какие|какого)(?=\s|$)/u.test(q)&&/банк/u.test(q)&&/выгод|лучше|дешев|ставк|откры|взять|оформ|предлага/u.test(q))return !manualComparison;
+ if(/^где (?:сейчас )?(?:выгоднее|лучше|дешевле) (?:открыть|оформить|взять|получить|разместить)/u.test(q))return !manualComparison;
+ if(!explicitRate&&/^(?:найди|подбери|покажи|сравни|проверь|посмотри|выбери|посоветуй|порекомендуй)\p{L}*\s/u.test(q)&&/предложени|тариф|ставк|лучши|выгодн/u.test(q)&&(named.length>0||/банк/u.test(q)))return true;
+ if(!explicitRate&&named.length>0&&/^(?:какая|какие|сколько)(?=\s|$)/u.test(q)&&/ставк|процент|услови/u.test(q))return true;
  return false;
 }

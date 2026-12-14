@@ -4,10 +4,11 @@ import {test} from 'node:test';
 const root=new URL('../',import.meta.url);
 const setup=String.raw`
 const option=process.env.TEST_PROBE_OPTION;
-process.argv.splice(1,Infinity,'probe','--legacy-bank-matrix',...(option?[option]:[]),...(process.env.TEST_PROBE_DETAILS==='1'?['--details']:[]));
+process.argv.splice(1,Infinity,'probe',...(process.env.TEST_PROBE_SCOPE==='market'?[]:['--legacy-bank-matrix']),...(option?[option]:[]),...(process.env.TEST_PROBE_DETAILS==='1'?['--details']:[]));
 globalThis.fetch=async (input,init)=>{
  if(init.redirect!=='manual')throw Error('UNSAFE_REDIRECT');
  const url=new URL(input), day=new Date().toISOString().slice(0,10);
+ if(process.env.TEST_PROBE_SCOPE==='market'&&/sberbank|tbank|alfabank|vtb\.ru|domrfbank|rshb\.ru/u.test(url.hostname))throw Error('COMMERCIAL_BANK_FORBIDDEN');
  if(url.pathname.includes('DailyInfo'))return new Response('<KeyRateXMLResult><KeyRate><KR><DT>'+day+'T00:00:00</DT><Rate>14</Rate></KR></KeyRate></KeyRateXMLResult>');
  if(url.hostname==='www.cbr.ru')return new Response('<ValCurs Date="'+day.split('-').reverse().join('.')+'"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>89,24</Value></Valute></ValCurs>');
  if(url.hostname==='domrfbank.ru'&&url.pathname.includes('mortgage'))return new Response('<title>Ипотека</title><h1>Ипотека на готовое жильё</h1><a href="/conditions.pdf">Тарифы</a><script>hidden test content</script>',{headers:{'content-type':'text/html; charset=utf-8'}});
@@ -25,8 +26,8 @@ globalThis.fetch=async (input,init)=>{
 };
 await import('./scripts/check-analyzer-public-sources.ts');
 `;
-function run(option='',details=false){
- const r=spawnSync(process.execPath,['--no-warnings','--experimental-transform-types','--input-type=module','--eval',setup],{cwd:root,encoding:'utf8',env:{...process.env,TEST_PROBE_OPTION:option,TEST_PROBE_DETAILS:details?'1':'0'}});
+function run(option='',details=false,scope='legacy'){
+ const r=spawnSync(process.execPath,['--no-warnings','--experimental-transform-types','--input-type=module','--eval',setup],{cwd:root,encoding:'utf8',env:{...process.env,TEST_PROBE_SCOPE:scope,TEST_PROBE_OPTION:option,TEST_PROBE_DETAILS:details?'1':'0'}});
  assert.equal(r.status,2,r.stderr);
  return [JSON.parse(r.stdout),Buffer.byteLength(r.stdout)];
 }
@@ -65,4 +66,12 @@ test('administrative page evidence is opt-in and does not upgrade a source',()=>
  assert.equal(row.truncated,false);
  assert.equal(JSON.stringify(report.pageEvidence).includes('hidden test content'),false);
  assert.equal(report.observations.find(row=>row.host==='domrfbank.ru').status,'EXACT_TERMS_UNVERIFIED');
+});
+
+test('default source preflight now probes the market rather than a commercial bank matrix',()=>{
+ const [report]=run('',false,'market');
+ assert.equal(report.scope,'market-statistics-and-programs');
+ assert.equal(report.paidCalls,0);assert.equal(report.observations.length,12);
+ assert.ok(report.observations.every(row=>row.source!=='bank_offers'));
+ assert.equal(report.observations.find(row=>row.product==='deposit').status,'UNAVAILABLE');
 });
