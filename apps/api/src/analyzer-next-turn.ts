@@ -18,7 +18,7 @@ import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import {contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding,proveIndependentReadComposition,independentlyVerifiedComposition} from './analyzer-next-verification.ts';
 import {assessInterpretation,confirmedTruncation,knownInvalidWire,knownInvalidReviewWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex,recoveryResultAllowed} from './analyzer-next-routing.ts';
-import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-proof.ts';
+import {sharedReportEvidence,sharedReportVerified,proveSharedReadReport} from './analyzer-next-report-proof.ts';
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
@@ -377,7 +377,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
   const scopedLocal=state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!pendingComposition&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localScopedSelectionIntent(localText):null;
   const composed=state&&!explicitCalculatorLocal&&!scopedLocal&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&(!dependent||explicitGraph)&&!clarification?
-   proveLocalComposition(state,{...env,question:localText})??(additional?.readReport?proveIndependentReadComposition(state,{...env,question:localText}):null):null;
+   proveLocalComposition(state,{...env,question:localText})??(additional?.readReport?
+    proveIndependentReadComposition(state,{...env,question:localText})??
+    (!additional.strong?proveSharedReadReport(state,{...env,question:localText}):null):null):null;
   if(extended&&extended.length>maxCompositionSections&&!hasRoute){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_COMPOSITION_LIMIT';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
