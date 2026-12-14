@@ -121,8 +121,9 @@ export function decodePublicDocument(bytes:Uint8Array,contentType:string|null):s
  try{return new TextDecoder(encodings[0]??'utf-8',{fatal:true}).decode(bytes);}
  catch{return error('FINANCIAL_SOURCE_FORMAT_CHANGED');}
 }
+const programGuidanceUrls=new Set(['https://government.ru/news/52278/','https://xn--h1alcedd.xn--d1aqf.xn--p1ai/instructions/selskaya-ipoteka/','https://xn--2030-43dmm7ajlhyqa8bq7n.xn--p1ai/support-measures/programma-dalnevostocnaia-i-arkticeskaia-ipoteka','https://rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri/?fullsite=1']);
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
- const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)&&!bankTariffUrls.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
+ const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)&&!bankOfferUrls.has(url)&&!bankTariffUrls.has(url)&&!programGuidanceUrls.has(url)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(response.status!==200||response.url&&response.url!==url){void response.body?.cancel().catch(()=>{});error();}
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>maxBytes)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
@@ -401,3 +402,30 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
  return {version:'cashneuro-financial-sources/1',request,sources};
 }
 export function resetFinancialSourceCacheForTests(){publicCache.clear();}
+
+/** Product scope: only public statistics, legislation and program operators.
+ * The legacy commercial bank parser remains available to archived fixtures,
+ * never to a user-facing request, even with an old saved source intent. */
+export async function readAnalyzerFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=standardPublicFetch,now=()=>new Date()):Promise<FinancialSourcesResult>{
+ const request=parseFinancialSourceRequest(raw);
+ if(request.kind==='bank_offers')error('FINANCIAL_SOURCE_BANK_PRODUCT_OUT_OF_SCOPE');
+ if(request.kind!=='market_reference'||['deposit','mortgage_market','retail_credit','mortgage_family','nis_contribution'].includes(request.product))
+  return readFinancialSources(request,currentDate,fetcher,now);
+ const date=day(currentDate),at=now();
+ if(!Number.isFinite(at.getTime())||at.toISOString().slice(0,10)<date)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ const military={url:'https://rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri/?fullsite=1',title:'Росвоенипотека: приобретение жилья по НИС',marker:/целев.{0,15}жилищн.{0,15}за[её]м/iu};
+ const references={
+  mortgage_military:military,mortgage_military_family:military,
+  mortgage_it:{url:'https://government.ru/news/52278/',title:'Правительство России: программа ИТ-ипотеки',marker:/ипотек/iu},
+  mortgage_rural:{url:'https://xn--h1alcedd.xn--d1aqf.xn--p1ai/instructions/selskaya-ipoteka/',title:'ДОМ.РФ: сельская ипотека',marker:/сельск.{0,12}ипотек/iu},
+  mortgage_far_east_arctic:{url:'https://xn--2030-43dmm7ajlhyqa8bq7n.xn--p1ai/support-measures/programma-dalnevostocnaia-i-arkticeskaia-ipoteka',title:'Дальневосточная и арктическая ипотека: официальный портал',marker:/дальневосточн.{0,50}ипотек/iu}
+ } as const;
+ const descriptor=references[request.product as keyof typeof references];
+ if(!descriptor)error('FINANCIAL_SOURCE_DENIED');
+ try{
+  const html=await bounded(fetcher,descriptor.url,{},'html'),visible=clean(html);
+  if(!descriptor.marker.test(visible))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  const source:VerifiedSource={id:'s1',title:descriptor.title,url:descriptor.url,retrievedAt:at.toISOString(),facts:[{label:'Проверенная справочная страница',value:descriptor.title,unit:'text'}],notice:'Справочный материал, не персональное предложение. Актуальная числовая ставка и право на льготу не подтверждены этим адаптером. Уточните условия программы и сообщите ставку для расчёта. Для семейной военной ипотеки общая справка НИС не подтверждает специальные семейные условия.'};
+  return {version:'cashneuro-financial-sources/1',request,sources:[source]};
+ }catch(e){if(e instanceof FinancialSourceError)throw e;error('FINANCIAL_SOURCE_UNAVAILABLE');}
+}

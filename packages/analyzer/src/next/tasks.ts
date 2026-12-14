@@ -65,6 +65,7 @@ import {sourceNameIndex,sourceOccurrences,foldSource} from './source-literals.ts
 import {resolveLexeme} from './lexicon.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
+import {bankLookupIntent,bankLookupOutOfScopeCode} from './market-only-scope.ts';
 import {asksForCapitalizationComparison,asksForRecentRecurringPayments,asksForRegularSubscriptions,normalizeSourceIntent,readScopeWithoutPeriod,sourcePeriodEdit} from './source-intent.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {calculateFinancial,calculateRelatedFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
@@ -126,7 +127,7 @@ export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';r
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
   failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext;eventExpenseDraft?:import('./event-expense-dialogue.ts').EventExpenseDraft;scopedReadContext?:import('./scoped-selection.ts').SavedScopedReadContext};
-export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot};
+export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot;marketSourcesOnly?:true};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
@@ -1044,7 +1045,9 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
 export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
  check(state,env);
  let intent=parseIntent(raw);
+ if(env.marketSourcesOnly&&bankLookupIntent(intent))return {intent,preparation:{status:'unsupported',state:clone(state),code:bankLookupOutOfScopeCode}};
  try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!runtimeExplicitGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ if(env.marketSourcesOnly&&bankLookupIntent(intent))return {intent,preparation:{status:'unsupported',state:clone(state),code:bankLookupOutOfScopeCode}};
  if(explicitNewCompositionTask(env.question)){
   if(intent.binding.mode!=='new')fail('TASK_CONTEXT_DECISION_CONFLICT');
   // Drop only the implicit selection, not the historical archive. Commit

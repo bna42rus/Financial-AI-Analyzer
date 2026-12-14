@@ -6068,3 +6068,15 @@ test('R11 open corpus standard-ledger-open-extended-analytics',async t=>runLocal
 test('R11 open corpus standard-ledger-open-spending-plans',async t=>runLocalLedgerFixture(t,'standard-ledger-open-spending-plans','standard-ledger-isolated-spending-plans'));
 
 test('R11 open corpus revision identity and context',async t=>runRevisionAcceptanceFixture(t,'standard-ledger-open-revision'));
+
+test('market-only analyzer refuses bank shopping locally without calls or external requests',async t=>{
+ let requests=0;
+ t.mock.method(globalThis,'fetch',async()=>{requests++;throw Error('unexpected network request');});
+ const before=calls;
+ for(const question of ['В каком банке выгоднее открыть вклад?','Найди предложения по вкладам в Сбере и ВТБ','Покажи банки по военной ипотеке']){
+  const b=await body();const r=await run({...b,text:question});
+  assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'explanation',r.body);
+  assert.match(r.json().answer.text,/не подбираю банки/u);
+ }
+ assert.equal(calls,before);assert.equal(requests,0);
+});

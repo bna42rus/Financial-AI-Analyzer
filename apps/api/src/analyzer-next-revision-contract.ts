@@ -12,7 +12,7 @@ import {publicBankScenarioSignal} from '../../../packages/analyzer/src/next/publ
 import {publicBankScenarioIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 const cohortGuide='\nДля refund_cohort меняй только указанные даты через explain/cohort_edit. purchaseQuote — новый период покупок, refundWindow — новое окно возвратов, null сохраняет прежний период соответствующей стороны. following_month разрешён для явно запрошенного месяца после периода покупок.';
 const specializedGuide='\nВ специализированном разделе используй explain/specialized_edit. edits перечисляет только указанные новые параметры; quotes содержит точный текст нового значения, у групп по цитате на категорию. Для range скопируй «от … до …» целиком, для scopeOperation — команду добавления или исключения с категорией и банком. period меняет только основной период, previous — ранний период сравнения. Если параметр или его новое значение неоднозначны, уточни.';
-export function compositionReplacementContract(call:CompletionInput,input:ProviderInput,legacy=false):CompletionInput{
+export function compositionReplacementContract(call:CompletionInput,input:ProviderInput,legacy=false,historicalBank=false):CompletionInput{
  if(input.context.pending||!reportReplacementSignal(input.question))return call;
  const handle=revisionReportHandle(input.question);
  const selected=input.context.tasks.find(task=>task.handle===(handle??input.context.active));
@@ -25,7 +25,7 @@ export function compositionReplacementContract(call:CompletionInput,input:Provid
  const frame=reportRevisionSchema({type:'null'},'replace',maxCompositionSections) as any;
  const steps=frame.properties.parameters.properties.steps;
  const children=[groupFilterReadSchema,runtimeCalculationIntentSchema,aggregateReadIntentSchema,specializedReadIntentSchema,goalIntentSchema,contractTermsIntentSchema,
-  ...(!legacy&&publicBankScenarioSignal(input.question)?[publicBankScenarioIntentSchema]:[]),
+  ...(!legacy&&historicalBank&&publicBankScenarioSignal(input.question)?[publicBankScenarioIntentSchema]:[]),
  ].map(child=>{
   const next=structuredClone(child) as any;
   next.properties.binding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};

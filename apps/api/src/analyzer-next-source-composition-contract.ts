@@ -12,8 +12,8 @@ import {publicBankScenarioSignal} from '../../../packages/analyzer/src/next/publ
 import {publicBankScenarioIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {runtimeReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 
-export function sourceCompositionContract(call:CompletionInput,input:ProviderInput,extended=false):CompletionInput{
- const publicBank=(runtimeReportClauses(input.question)??[]).some(publicBankScenarioSignal);
+export function sourceCompositionContract(call:CompletionInput,input:ProviderInput,extended=false,historicalBank=false):CompletionInput{
+ const publicBank=historicalBank&&(runtimeReportClauses(input.question)??[]).some(publicBankScenarioSignal);
  if(input.context.pending||!extended&&!needsSourceComposition(input.question)&&!publicBank)return call;
  const schema=structuredClone(call.schema) as any;
  const actions=schema.anyOf?.[0]?.properties?.intent?.anyOf;

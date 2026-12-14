@@ -30,6 +30,7 @@ import {localLoanIntent,localComposedLoanClarification} from '../../../packages/
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
 import {localReportIntent,localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
+import {bankProductLookupQuestion,bankLookupOutOfScopeText} from '../../../packages/analyzer/src/next/market-only-scope.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
@@ -105,6 +106,7 @@ type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
 export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+  env={...env,marketSourcesOnly:true};
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
@@ -113,6 +115,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
+  if(initialState&&bankProductLookupQuestion(localText,initialState)){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const result:TurnResult={status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:{registryVersion,mode:'deterministic' as const,text:bankLookupOutOfScopeText},dependencyIds:[]};
+  }
   const exclusion=initialState&&reportExclusionLiteral(localText);
   if(initialState&&exclusion&&additional?.ledgerEvidence){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
@@ -385,7 +392,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // roles; do not let the broad goal detector discard it. Pending tasks,
   // saved model routes and explicit dependency/registry requests keep priority.
   const budgetLocal=explicitCalculatorLocal??(state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localNaturalBudgetScenario(localText):null);
-  const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??scopedLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
+  const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??scopedLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state,true)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const local=correction&&'intent'in correction?correction.intent:refreshLocal??explicitCalculatorLocal??(fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined));
   recordRoutingTime();

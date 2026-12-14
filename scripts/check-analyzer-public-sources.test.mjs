@@ -4,7 +4,7 @@ import {test} from 'node:test';
 const root=new URL('../',import.meta.url);
 const setup=String.raw`
 const option=process.env.TEST_PROBE_OPTION;
-process.argv.splice(1,Infinity,'probe',...(option?[option]:[]),...(process.env.TEST_PROBE_DETAILS==='1'?['--details']:[]));
+process.argv.splice(1,Infinity,'probe','--legacy-bank-matrix',...(option?[option]:[]),...(process.env.TEST_PROBE_DETAILS==='1'?['--details']:[]));
 globalThis.fetch=async (input,init)=>{
  if(init.redirect!=='manual')throw Error('UNSAFE_REDIRECT');
  const url=new URL(input), day=new Date().toISOString().slice(0,10);

@@ -35,7 +35,7 @@ export function marketReferenceQuestion(question:string):Extract<FinancialSource
  if(program)return {kind:'market_reference',product:mortgageMarketProduct(program)};
  const prefix=/^(?:(?:покажи|покажите|найди|найдите|проверь|проверьте|посмотри|посмотрите) |какая (?:сейчас )?|какие (?:сейчас )?)?/u;
  const subject=q.replace(prefix,'').replace(/ (?:в россии|по данным цб|по данным банка россии|сейчас|на сегодня)$/u,'');
- if(/^(?:средняя ставка|средние ставки|рыночная ставка|рыночные ставки|актуальные средние ставки|актуальная средняя ставка) по (?:вкладам|вкладу|депозитам|депозиту)$/u.test(subject))return {kind:'market_reference',product:'deposit'};
+ if(/^(?:средняя ставка|средние ставки|рыночная ставка|рыночные ставки|актуальные средние ставки|актуальная средняя ставка|ставки|ставка) по (?:вкладам|вкладу|депозитам|депозиту)$/u.test(subject))return {kind:'market_reference',product:'deposit'};
  if(/^(?:средняя ставка|средние ставки|рыночная ставка|рыночные ставки|актуальная рыночная ставка) (?:по (?:рыночной )?ипотеке|рыночной ипотеки)$/u.test(subject))return {kind:'market_reference',product:'mortgage_market'};
  if(/^(?:средняя ставка|средние ставки) по кредитам физическим лицам$/u.test(subject))return {kind:'market_reference',product:'retail_credit'};
  return null;
@@ -55,13 +55,13 @@ export function bankOfferQuestion(question:string):BankOfferRequest|null{
  const ids=names.map(name=>bankOfferAlias.get(name.replace(/[‐‑–—]/gu,'-')));if(!ids.length||ids.some(id=>!id)||new Set(ids).size!==ids.length)return null;
  return {kind:'bank_offers',product,banks:bankOfferBanks.filter(id=>ids.includes(id))};
 }
-export function localSourceIntent(question:string,state:State):SimpleIntent|null{
+export function localSourceIntent(question:string,state:State,marketOnly=false):SimpleIntent|null{
  const q=foldSource(question).replace(/[.?!]+$/u,'');
  const key=/^(?:(?:какая (?:сейчас )?|покажи )?ключевая ставка(?: (?:цб|банка россии))?(?: (?:на )?сегодня| сейчас)?|какая сейчас ключевая ставка и откуда эти сведения)$/u.test(q);
  const currency=/^(?:покажи )?курс (usd|eur|cny) на сегодня$/u.exec(q);
  const deductions=/^какие (?:налоговые )?вычеты стоит проверить в моей ситуации в россии$/u.test(q);
- const parameters:FinancialSourceRequest|null=bankOfferQuestion(question)??marketReferenceQuestion(question)??(key?{kind:'key_rate'}:currency?{kind:'currency',currency:currency[1]!.toUpperCase()}:deductions?{kind:'official_guidance',topic:'tax_deductions'}:null);
- if(asksForSourceDate(question)&&state.lastSource&&!state.running)
+ const parameters:FinancialSourceRequest|null=(marketOnly?null:bankOfferQuestion(question))??marketReferenceQuestion(question)??(key?{kind:'key_rate'}:currency?{kind:'currency',currency:currency[1]!.toUpperCase()}:deductions?{kind:'official_guidance',topic:'tax_deductions'}:null);
+ if(asksForSourceDate(question)&&state.lastSource&&!state.running&&(!marketOnly||state.lastSource.request.kind!=='bank_offers'))
   return {version:intentVersion,action:'source',binding:{mode:'continue',conditions:'pin'},parameters:state.lastSource.request,presentation:{format:'auto',detail:'normal'}};
  return parameters?{version:intentVersion,action:'source',binding:{mode:'new'},parameters,presentation:{format:'auto',detail:'normal'}}:null;
 }

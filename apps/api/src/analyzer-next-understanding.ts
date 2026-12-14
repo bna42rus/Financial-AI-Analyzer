@@ -150,7 +150,7 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
  if(matches(historicalTax))return historicalTax;
  const diagnostic=investmentDiagnosticContract(historicalTax,input);
  if(matches(diagnostic))return diagnostic;
- const bank=bankOfferContract(diagnostic,input);
+ const bank=stored?.phase==='understand'?bankOfferContract(diagnostic,input):diagnostic;
  if(matches(bank))return bank;
  if(stored?.phase==='understand'){
   const oldCashflow=cashflowCalendarContract(bank,input,true);
@@ -160,7 +160,7 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
  if(matches(cashflow))return cashflow;
  const registry=registryUnderstandingContract(cashflow,input);
  if(matches(registry))return registry;
- const source=sourceCompositionContract(registry,input);
+ const source=sourceCompositionContract(registry,input,false,stored?.phase==='understand');
  if(matches(source))return source;
  const revision=compositionRevisionContract(source,input);
  if(matches(revision))return revision;
@@ -175,7 +175,7 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
  const longer=longReportClauses(explicitNewTaskBody(input.question)??input.question);
  const current=(()=>{
   if(input.context.pending||!longer||longer.length>maxCompositionSections)return expandedRevisionContract(funded,input);
-  const expanded=sourceCompositionContract(funded,input,true);
+  const expanded=sourceCompositionContract(funded,input,true,stored?.phase==='understand');
   return calendarFundingContract({...expanded,prompt:expanded.prompt+'\nДопустимо до 8 самостоятельных разделов. Не обрезай список; каждый раздел должен сохранять все свои условия и зависимости.'});
  })();
  if(matches(current))return current;
@@ -239,7 +239,7 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
     }
     const typedAnalysis=extendTypedAnalysisContract(analytical,input);
     if(matches(typedAnalysis))return typedAnalysis;
-    const replacement=compositionReplacementContract(typedAnalysis,input);
+    const replacement=compositionReplacementContract(typedAnalysis,input,false,stored?.phase==='understand');
     return matches(replacement)?replacement:compositionPlanContract(previous,replacement,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);

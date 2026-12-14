@@ -1,7 +1,7 @@
 import {test,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {rootCertificates} from 'node:tls';
-import {readFinancialSources,resetFinancialSourceCacheForTests,createPublicFinancialFetch,pinnedBankCertificate} from '../src/financial-sources.ts';
+import {readAnalyzerFinancialSources,readFinancialSources,resetFinancialSourceCacheForTests,createPublicFinancialFetch,pinnedBankCertificate} from '../src/financial-sources.ts';
 import {bankOfferBanks,bankOfferDirectory,bankOfferPage} from '../../../packages/analyzer/src/bank-offer-directory.ts';
 import {bankOfferQuestion} from '../../../packages/analyzer/src/next/local-source.ts';
 import {PublicSourceCache} from '../src/public-source-cache.ts';
@@ -654,4 +654,25 @@ test('calendar-month promotional period ends on the first day of the next month,
   // January 16–31: 16*100; February 1–14: 14*50.
   assert.equal(app.result.metrics.find(m=>m.metricId==='interest')?.value,'230000');
  }
+});
+
+test('active analyzer rejects commercial sources before any transport',async()=>{
+ let calls=0;
+ const fetcher:typeof fetch=async()=>{calls++;throw Error('must not fetch');};
+ await assert.rejects(readAnalyzerFinancialSources({kind:'bank_offers',product:'deposit',banks:['sber']},'2026-11-17',fetcher,now),/BANK_PRODUCT_OUT_OF_SCOPE/);
+ assert.equal(calls,0);
+});
+test('active analyzer uses CBR aggregate rates, never a bank offer',async()=>{
+ const urls:string[]=[];
+ const fetcher:typeof fetch=async u=>{urls.push(String(u));return new Response(String(u).endsWith('/0926/')?marketHtml():index);};
+ const r=await readAnalyzerFinancialSources({kind:'market_reference',product:'deposit'},'2026-11-17',fetcher,now);
+ assert.equal(r.sources[0]?.facts.find(f=>f.unit==='percent')?.value,'12.8% годовых');
+ assert.ok(urls.every(url=>url.startsWith('https://www.cbr.ru/')));
+});
+test('military program guidance cannot fetch commercial rates or claim a weighted average',async()=>{
+ const urls:string[]=[];
+ const fetcher:typeof fetch=async u=>{urls.push(String(u));return new Response('<h1>Условия предоставления целевого жилищного займа</h1><p>Ставка банка 10%</p>');};
+ const r=await readAnalyzerFinancialSources({kind:'market_reference',product:'mortgage_military'},'2026-11-17',fetcher,now);
+ assert.equal(urls.length,1);assert.ok(urls[0]?.startsWith('https://rosvoenipoteka.ru/kontakti_new/'));
+ assert.ok(r.sources.every(s=>s.facts.every(f=>f.unit==='text')));
 });

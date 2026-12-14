@@ -5,7 +5,10 @@ import { bankOfferBanks, bankOfferProducts } from '../packages/analyzer/src/fina
 import { bankOfferPage, bankOfferCoreProducts } from '../packages/analyzer/src/bank-offer-directory.ts';
 import type { FinancialSourceRequest } from '../packages/analyzer/src/financial-sources.ts';
 
-const args=process.argv.slice(2);
+const rawArgs=process.argv.slice(2);
+if(rawArgs.length===0){await import('./check-analyzer-market-sources.ts');}else{
+if(rawArgs[0]!=='--legacy-bank-matrix')throw new Error('LEGACY_BANK_MATRIX_REQUIRES_EXPLICIT_OPT_IN');
+const args=rawArgs.slice(1);
 const details=args.includes('--details');
 const options=args.filter(arg=>arg!=='--details');
 const [option,...extra]=options;
@@ -162,3 +165,5 @@ if(details)console.log(JSON.stringify({...report,pageEvidence:pageEvidence.sort(
 else console.log(full.length<7900?full:JSON.stringify({...report,observations:observations.map(
  ({source,host,product,response,transport,status,exactTariffs})=>({source,host,product,response,transport,status,exactTariffs}))}));
 if (!ready) process.exitCode = 2;
+
+}

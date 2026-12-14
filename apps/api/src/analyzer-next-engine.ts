@@ -38,7 +38,7 @@ import {operationsDataset} from './operations.ts';
 import {readStatementCoverage} from './import-statement-coverage.ts';
 import {maxStatementCoverageDays} from '../../../packages/finance-core/src/statement-coverage.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
-import {FinancialSourceError,readFinancialSources} from './financial-sources.ts';
+import {FinancialSourceError,readAnalyzerFinancialSources} from './financial-sources.ts';
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import {asksToReviewSubscriptions} from '../../../packages/analyzer/src/next/source-intent.ts';
 
@@ -259,8 +259,8 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     ledgerEvidence:request=>within(async db=>readLedger(db,request,await timed('readMs',()=>operationsDataset(db,userId)))),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
     inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date},env.global.filter)),
-    source:async (request,freshBankTerms)=>{
-     try{return await readFinancialSources(request,env.date,undefined,undefined,freshBankTerms);}
+    source:async (request)=>{
+     try{return await readAnalyzerFinancialSources(request,env.date);}
      catch(error){if(error instanceof FinancialSourceError)throw new PreparationError(error.code);throw error;}
     },
     propose:(change,sourceAnswerId)=>within(async db=>{
