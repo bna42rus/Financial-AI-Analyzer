@@ -1,0 +1,29 @@
+name: R11 generated candidates actual HTTP diagnostic
+on:
+  push:
+    branches:
+      - diagnostic/analyzer-r11-generated-execution-20261214
+permissions:
+  contents: read
+jobs:
+  generated-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@11.25.0 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Start fresh disposable PostgreSQL 18
+        run: bash .github/scripts/start-isolated-postgres.sh
+      - name: Execute existing generated corpus with no real provider
+        env:
+          SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
+          R11_GENERATED_DIAGNOSTIC: '1'
+        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 generated diagnostic ' test/analyzer-next-http.test.ts

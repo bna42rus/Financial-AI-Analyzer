@@ -6068,3 +6068,39 @@ test('R11 open corpus standard-ledger-open-extended-analytics',async t=>runLocal
 test('R11 open corpus standard-ledger-open-spending-plans',async t=>runLocalLedgerFixture(t,'standard-ledger-open-spending-plans','standard-ledger-isolated-spending-plans'));
 
 test('R11 open corpus revision identity and context',async t=>runRevisionAcceptanceFixture(t,'standard-ledger-open-revision'));
+
+
+// Execute the already-authored 200 generated candidates. This branch is
+// diagnostic only: no release artifact, no real provider, no independent
+// authorship claim, and no generated case may be counted as holdout evidence.
+if(process.env.R11_GENERATED_DIAGNOSTIC==='1'){
+ const {buildGeneratedHoldout}=await import('../../../scripts/analyzer-generated-holdout.mjs');
+ const {parseAcceptanceFixture}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const seed=createHash('sha256').update('cashneuro-generated-execution-20261214-v1').digest();
+ const candidate=buildGeneratedHoldout(seed);
+ assert.equal(candidate.scenarios,200);
+ for(const raw of candidate.fixtures){
+  const fixture=parseAcceptanceFixture(JSON.stringify(raw));
+  assert.equal(fixture.corpus,'generated_holdout');
+  assert.equal(fixture.execution,undefined);
+  test('R11 generated diagnostic '+fixture.id,async t=>{
+   const messages:string[]=[];
+   t.mock.method(t,'diagnostic',(message:string)=>{messages.push(message);});
+   t.mock.method(globalThis,'fetch',async()=>{throw Error('OFFLINE_EXTERNAL_FETCH_DISABLED');});
+   try{await runLocalLedgerFixture(t,fixture.id,'',fixture);}
+   catch(error){if(!(error instanceof Error)||error.message.indexOf('Private offline replay has failed or blocked turns')<0)throw error;}
+   const records=messages.filter(s=>s.startsWith('PRIVATE_OFFLINE '));
+   assert.equal(records.length,1);
+   const report=JSON.parse(records[0]!.slice('PRIVATE_OFFLINE '.length));
+   assert.equal(report.paidCalls,0);assert.equal(report.financeUnchanged,true);
+   assert.equal(report.fixture,fixture.sha256);
+   assert.equal(report.scenarios,fixture.scenarios.length);
+   assert.equal(report.turns,fixture.scenarios.reduce((n,s)=>n+s.turns.length,0));
+   assert.equal(report.pass+report.fail+report.modelRequired+report.dependencyBlocked+report.notRun,report.turns);
+   // Deliberately keep actual mismatches visible instead of altering gold
+   // after seeing results. Model-dependent cases remain NOT_RUN.
+   console.log('GENERATED_EXECUTION '+JSON.stringify({fixture:fixture.id,sha256:fixture.sha256,scenarios:report.scenarios,turns:report.turns,pass:report.pass,fail:report.fail,modelRequired:report.modelRequired,dependencyBlocked:report.dependencyBlocked,notRun:report.notRun,routeMismatch:report.routeMismatch,oracleMismatch:report.oracleMismatch,harnessError:report.harnessError,paidCalls:0,independent:false,turnEvidence:report.turnEvidence}));
+   assert.equal(report.fail+report.notRun,0,'Generated offline execution contains actual failures or missing turns');
+  });
+ }
+}
