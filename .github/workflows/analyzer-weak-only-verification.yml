@@ -26,6 +26,8 @@ jobs:
           python3 -B scripts/test-staging-ssh-status.py
           python3 -B scripts/test-diagnose-analyzer-cost-staging.py
           python3 -m py_compile scripts/reconcile-acceptance-20261214-staging.py
+          python3 -B scripts/test-prepare-weak-only-20261214.py
+          python3 -m py_compile scripts/staging-operations/prepare-weak-only-20261214.py
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 30
