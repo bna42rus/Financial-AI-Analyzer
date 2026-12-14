@@ -53,3 +53,27 @@ export function sharedReportVerified(state:State,env:Environment,compiled:Compil
  }
  return isDeepStrictEqual(candidate.task.queries,independentlyResolved);
 }
+
+/** A closed, completely specified shared-period report needs no model in
+ * the weak-only profile. The original source and every compiled read must
+ * pass the same independent proof used to admit model-generated reports.
+ * No pending task, replay, mutation, extra clause or inferred scope is
+ * admitted by this helper. */
+export function proveSharedReadReport(state:State,env:Environment){
+ if(state.pending||state.running||state.failure)return null;
+ const evidence=sharedReportEvidence(env.question,env.date);
+ if(!evidence)return null;
+ const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation:defaultPresentation,
+  parameters:{steps:evidence.keys.map((metric,i)=>{
+   const section:ReadIntent={version:intentVersion,action:'read',binding:{mode:'new'},presentation:defaultPresentation,
+    parameters:{metric,grouping:evidence.grouping,comparison:'none',conditions:[{field:'period',op:'set',expression:evidence.period}],options:{}}};
+   return {key:'s'+(i+1),intent:section,after:[],bindings:[]};
+  })}};
+ try{
+  const compiled=compileTask(state,env,intent);
+  return sharedReportVerified(state,env,compiled)?{intent:compiled.intent,compiled}:null;
+ }catch(error){
+  if(error instanceof PreparationError||error instanceof TypeError)return null;
+  throw error;
+ }
+}
