@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -105,7 +106,14 @@ def fetch_candidate(controller):
             # The trusted controller bounds the installed candidate to 1.5 GB.
             # Leave space for the archive, temporary copy and database logs.
             require(shutil.disk_usage(RELEASES).free >= 2 * 1024**3, "INSUFFICIENT_RELEASE_DISK")
-            controller.fetch_release(CANDIDATE, RELEASES / BASE, target)
+            # Match the trusted controller's own entrypoint umask. The
+            # Finance service and offline worker must be able to traverse the
+            # immutable candidate; a private parent would make it unusable.
+            previous_umask = os.umask(0o022)
+            try:
+                controller.fetch_release(CANDIDATE, RELEASES / BASE, target)
+            finally:
+                os.umask(previous_umask)
         verify_candidate(controller)
     log("artifact_verified", sha=CANDIDATE, ci=CI)
 
@@ -152,6 +160,14 @@ def build_bundle(source, destination, scopes):
         dst.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         shutil.copytree(src, dst, symlinks=True,
                         ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".git"))
+    inventory(destination)
+    # The backup parent is 0700, but each bundle becomes a live root with
+    # nonprivileged SSH and Node subprocesses. Do not inherit operator umask.
+    for entry in (destination, *destination.rglob("*")):
+        if entry.is_dir():
+            entry.chmod(0o755)
+        else:
+            entry.chmod(0o755 if entry.stat().st_mode & 0o111 else 0o644)
     inventory(destination)
 
 
@@ -202,8 +218,8 @@ def install_bundles(controller):
         try:
             for directory, scopes in BUNDLES:
                 build_bundle(target, backup / ("new-" + directory.name), scopes)
-            systemctl("stop", *SOCKETS)
             stopped = True
+            systemctl("stop", *SOCKETS)
             assert_idle()
             for directory, _ in BUNDLES:
                 old = backup / ("old-" + directory.name)
@@ -211,7 +227,8 @@ def install_bundles(controller):
                 directory.rename(old)
                 swapped.append(directory)
                 new.rename(directory)
-            controller.sync_directory(LIB)
+                controller.sync_directory(backup)
+                controller.sync_directory(LIB)
             systemctl("start", *SOCKETS)
             stopped = False
             status = dispatch("status")
@@ -225,6 +242,7 @@ def install_bundles(controller):
                     if directory.exists():
                         directory.rename(backup / ("failed-" + directory.name))
                     (backup / ("old-" + directory.name)).rename(directory)
+                controller.sync_directory(backup)
                 controller.sync_directory(LIB)
                 stopped = True
             if stopped:
@@ -275,7 +293,11 @@ def main():
             "--operator-confirms-unbilled", timeout=60, capture=False)
         install_bundles(controller)
         controller = load_controller()
-        result = controller.execute("deploy-metered", CANDIDATE)
+        previous_umask = os.umask(0o022)
+        try:
+            result = controller.execute("deploy-metered", CANDIDATE)
+        finally:
+            os.umask(previous_umask)
         require(result.get("sha") == CANDIDATE and result.get("phase") in ("active", "already_active"),
                 "METERED_DEPLOYMENT_FAILED")
     verify_metered(controller)
@@ -287,17 +309,29 @@ def main():
     require(status.get("phase") == "passed" and status.get("sha") == CANDIDATE,
             "STAGING_OFFLINE_NOT_PASSED")
     log("offline_passed", evidence=status, paidJobStarted=False)
+    blocked = []
     for dataset in ("standard_ledger", "goal_history", "credit_ledger", "empty_workspace"):
         report = dispatch("readiness " + dataset, allow_blocked=True)
         require(report.get("dataset") == dataset, "STAGING_READINESS_SCOPE_CHANGED")
         log("readiness", dataset=dataset, state=report.get("state"), code=report.get("code"))
+        if report.get("state") != "ready" or report.get("activeSha") != CANDIDATE:
+            blocked.append(dataset)
+    if blocked:
+        log("readiness_blocked", datasets=blocked, paidJobStarted=False)
+        raise RuntimeError("STAGING_READINESS_BLOCKED")
     log("finished", sha=CANDIDATE, paidJobStarted=False)
 
 
+def interrupted(_signum, _frame):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGHUP, interrupted)
     try:
         main()
-    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, ValueError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, ValueError, KeyboardInterrupt) as error:
         # Never print the credentials, a raw subprocess command, or server JSON.
         code = str(error) if isinstance(error, RuntimeError) and str(error).isupper() else type(error).__name__
         log("blocked", code=code, paidJobStarted=False)

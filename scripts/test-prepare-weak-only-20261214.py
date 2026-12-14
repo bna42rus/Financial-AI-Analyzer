@@ -1,5 +1,7 @@
 """Offline contract checks: no privileged operation or provider access."""
+import os
 import runpy
+import stat
 from pathlib import Path
 import tempfile
 import unittest
@@ -43,13 +45,29 @@ class TransitionTests(unittest.TestCase):
             (source / "scripts/node_modules/dependency").write_text("not copied")
             (source / "scripts/main.py").write_text("reviewed")
             (source / "scripts/link").symlink_to("/etc/passwd")
-            with patch.dict(G, {"trust": Mock(), "inventory": Mock()}):
-                M["build_bundle"](source, dst, ("scripts",))
+            with patch.dict(G, {"trust": Mock(),
+                                "inventory": Mock(side_effect=RuntimeError("BUNDLE_ENTRY_UNTRUSTED"))}):
+                with self.assertRaisesRegex(RuntimeError, "BUNDLE_ENTRY_UNTRUSTED"):
+                    M["build_bundle"](source, dst, ("scripts",))
             self.assertEqual((dst / "scripts/main.py").read_text(), "reviewed")
             self.assertFalse((dst / "scripts/node_modules").exists())
             self.assertTrue((dst / "scripts/link").is_symlink())
-            with self.assertRaises(RuntimeError):
-                M["inventory"](dst)
+
+    def test_private_umask_does_not_make_live_bundle_untraversable(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source, dst = root / "source", root / "bundle"
+            (source / "apps/api/src").mkdir(parents=True)
+            (source / "apps/api/src/main.ts").write_text("reviewed")
+            prior = os.umask(0o077)
+            try:
+                with patch.dict(G, {"trust": Mock(), "inventory": Mock()}):
+                    M["build_bundle"](source, dst, ("apps/api/src",))
+            finally:
+                os.umask(prior)
+            for entry in (dst, dst / "apps", dst / "apps/api", dst / "apps/api/src"):
+                self.assertEqual(stat.S_IMODE(entry.stat().st_mode), 0o755)
+            self.assertEqual(stat.S_IMODE((dst / "apps/api/src/main.ts").stat().st_mode), 0o644)
 
     def test_preview_does_not_fetch_reconcile_or_deploy(self):
         mock = Mock()
