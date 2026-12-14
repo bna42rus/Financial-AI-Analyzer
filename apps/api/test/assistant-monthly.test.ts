@@ -260,5 +260,5 @@ test('metered ordinary monthly policy retains the old ledger period but no aggre
  await authorizeMonthlyDispatch(db,policy,now);await authorizeMonthlyDispatch(db,policy,now,true);
  const state=await monthlyBudgetState(db,policy);
  assert.equal(state.limitAtoms,null);assert.equal(state.remainingAtoms,null);assert.equal(state.spentAtoms,'999000000000');
- for(const patch of [{limitRub:'150'},{ledgerReferenceRub:'999'},{restartedAt:at.toISOString()}])assert.throws(()=>checkAssistantStagingSettings({...settings,monthly:{...monthly,...patch}},now));
+ for(const patch of [{limitRub:'150'},{ledgerReferenceRub:'999'},{ledgerReferenceRub:150},{restartedAt:at.toISOString()}])assert.throws(()=>checkAssistantStagingSettings({...settings,monthly:{...monthly,...patch}},now));
 });

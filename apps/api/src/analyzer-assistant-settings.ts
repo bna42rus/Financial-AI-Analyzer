@@ -17,7 +17,7 @@ export function checkAssistantStagingSettings(value: unknown, now = new Date()):
     const monthly=object(rawMonthly,['version','limitRub','activatedAt',...(restarted?['restartedAt']:[]),...(metered?['ledgerReferenceRub']:[])]);
     const activated = typeof monthly.activatedAt === 'string' ? Date.parse(monthly.activatedAt) : NaN;
     const restart = typeof monthly.restartedAt === 'string' ? Date.parse(monthly.restartedAt) : NaN;
-    const validMode=metered?monthly.limitRub===null&&['100','150'].includes(String(monthly.ledgerReferenceRub)):
+    const validMode=metered?monthly.limitRub===null&&(monthly.ledgerReferenceRub==='100'||monthly.ledgerReferenceRub==='150'):
       restarted?monthly.limitRub==='150':mode==='cashneuro-staging-monthly/1'&&monthly.limitRub==='100';
     if (!Number.isFinite(activated)||activated>now.getTime()||!validMode||
      restarted&&(!Number.isFinite(restart)||new Date(restart).toISOString()!==monthly.restartedAt||restart<=activated||restart>now.getTime()))

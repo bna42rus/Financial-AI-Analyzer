@@ -21,7 +21,7 @@ def query(settings, request_ids, now=None, account_email=None, permit=None):
     limit = monthly.get('limitRub')
     metered = monthly.get('version') == 'cashneuro-staging-monthly/3'
     reference = monthly.get('ledgerReferenceRub') if metered else limit
-    if settings.get('realm') != 'staging/finance' or reference not in ('100', '150') or (metered and limit is not None):
+    if settings.get('realm') != 'staging/finance' or reference not in ('100', '150') or (metered and ('limitRub' not in monthly or limit is not None)):
         raise ValueError('EXPECTED_MONTHLY_STAGING_CAP')
     if len(request_ids) > 128 or any(not isinstance(v, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', v) for v in request_ids):
         raise ValueError('REQUEST_IDS_INVALID')
