@@ -7,7 +7,8 @@ import { rubAmount } from '../../../packages/analyzer/src/cost.ts';
 /** Staging project authorization, independent of customer task quotas. */
 export type MonthlyAuthorization =
   { version: 'cashneuro-staging-monthly/1'; limitRub: '100'; activatedAt: string } |
-  { version: 'cashneuro-staging-monthly/2'; limitRub: '150'; activatedAt: string; restartedAt: string };
+  { version: 'cashneuro-staging-monthly/2'; limitRub: '150'; activatedAt: string; restartedAt: string } |
+  { version: 'cashneuro-staging-monthly/3'; limitRub: null; ledgerReferenceRub: '100'|'150'; activatedAt: string; restartedAt?: string };
 export function monthlyPeriod(now: Date) {
   if (!Number.isFinite(now.getTime())) throw new AssistantError('ASSISTANT_MONTHLY_CONFIGURATION_DENIED');
   const parts = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Moscow', year: 'numeric', month: 'numeric' }).formatToParts(now);
@@ -19,9 +20,10 @@ export function monthlyPeriod(now: Date) {
 }
 export function monthlyPolicy(original: CostPolicy, authorization: MonthlyAuthorization, now: Date): CostPolicy {
   const period = monthlyPeriod(now);
-  if (authorization.version === 'cashneuro-staging-monthly/2' && Date.parse(authorization.restartedAt) > Date.parse(period.projectPeriodStart)) {
-    period.projectPeriodStart = authorization.restartedAt;
-  }
+  const restart='restartedAt' in authorization?authorization.restartedAt:undefined;
+  if (restart && Date.parse(restart) > Date.parse(period.projectPeriodStart)) period.projectPeriodStart=restart;
+  if(authorization.version==='cashneuro-staging-monthly/3')
+    return {...original,...period,projectLimitRub:authorization.ledgerReferenceRub,projectLimitEnforced:false};
   return { ...original, ...period, projectLimitRub: authorization.limitRub };
 }
 export function monthlyTariffGuard(checkedAt: string, verify: () => Promise<{ checkedAt: string }>, now: () => Date, maxAgeMs = 86400000) {
@@ -57,7 +59,7 @@ export async function authorizeMonthlyDispatch(db: PoolClient, policy: CostPolic
   if(parallel){
    const state=await dispatchProjectState(db,policy);
    if(state.reconcile)throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
-   if(BigInt(state.spent)+BigInt(state.held)>rubAmount(policy.projectLimitRub))throw new AssistantError('ASSISTANT_BUDGET_EXHAUSTED');
+   if(policy.projectLimitEnforced!==false&&BigInt(state.spent)+BigInt(state.held)>rubAmount(policy.projectLimitRub))throw new AssistantError('ASSISTANT_BUDGET_EXHAUSTED');
    return;
   }
   // Charge by dispatch month, including earlier short-lived pilot buckets.
@@ -67,15 +69,16 @@ export async function authorizeMonthlyDispatch(db: PoolClient, policy: CostPolic
     FROM commerce.ai_cost_reservation WHERE project_id=$1 AND created_at >= $2::timestamptz AND created_at < $3::timestamptz`,
     [policy.projectId, policy.projectPeriodStart, policy.projectPeriodEnd])).rows[0];
   if (result.invalid) throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
-  if (BigInt(result.total) > rubAmount(policy.projectLimitRub)) throw new AssistantError('ASSISTANT_BUDGET_EXHAUSTED');
+  if (policy.projectLimitEnforced!==false&&BigInt(result.total) > rubAmount(policy.projectLimitRub)) throw new AssistantError('ASSISTANT_BUDGET_EXHAUSTED');
 }
 
-export type MonthlyBudgetState = { limitAtoms: string; spentAtoms: string; heldAtoms: string; remainingAtoms: string; resetAt: string; warning: 80 | 95 | 100 | null };
+export type MonthlyBudgetState = { limitAtoms: string|null; spentAtoms: string; heldAtoms: string; remainingAtoms: string|null; resetAt: string; warning: 80 | 95 | 100 | null };
 export async function monthlyBudgetState(db: PoolClient, policy: CostPolicy): Promise<MonthlyBudgetState> {
   const row = (await db.query(`SELECT COALESCE(sum(settled_atoms) FILTER (WHERE state IN ('settled','released')),0)::text AS spent,
     COALESCE(sum(reserved_atoms) FILTER (WHERE state IN ('reserved','unknown')),0)::text AS held
     FROM commerce.ai_cost_reservation WHERE project_id=$1 AND created_at >= $2::timestamptz AND created_at < $3::timestamptz`,
     [policy.projectId, policy.projectPeriodStart, policy.projectPeriodEnd])).rows[0];
+  if(policy.projectLimitEnforced===false)return {limitAtoms:null,spentAtoms:row.spent,heldAtoms:row.held,remainingAtoms:null,resetAt:policy.projectPeriodEnd,warning:null};
   const limit = rubAmount(policy.projectLimitRub), occupied = BigInt(row.spent) + BigInt(row.held);
   return { limitAtoms: limit.toString(), spentAtoms: row.spent, heldAtoms: row.held, remainingAtoms: (occupied >= limit ? 0n : limit - occupied).toString(),
     resetAt: policy.projectPeriodEnd, warning: occupied >= limit ? 100 : occupied * 100n >= limit * 95n ? 95 : occupied * 100n >= limit * 80n ? 80 : null };

@@ -3,7 +3,7 @@ import {routingChatCount} from './analyzer-live-cases.ts';
 import {calendarDay} from '../packages/finance-core/src/budgets.ts';
 
 type Post=(path:string,body:unknown)=>Promise<any>;
-type ProjectBudget={spentAtoms:string;heldAtoms:string;limitAtoms:string};
+type ProjectBudget={spentAtoms:string;heldAtoms:string;limitAtoms:string|null};
 
 export async function verifyRoutingSession(get:(path:string)=>Promise<any>,login:unknown,authorizedEmail:string){
  if((login as {status?:string}|null)?.status!=='authenticated')throw Error('ROUTING_LOGIN_NOT_AUTHENTICATED');
@@ -51,7 +51,7 @@ export async function inspectRoutingWorkspace(post:Post,budget:ProjectBudget,cha
  if(state.syntheticStrongEligible!==true)throw Error('ROUTING_SYNTHETIC_WORKSPACE_REQUIRED');
  if(!state.assistantProtocol||!state.taskProtocol||state.providerAvailable!==true)throw Error('ROUTING_PROVIDER_UNAVAILABLE');
  if(!state.customerBudget||state.customerBudget.remaining+state.customerBudget.extra<=0||
-  BigInt(budget.spentAtoms)>=BigInt(budget.limitAtoms))throw Error('ROUTING_AI_BUDGET_EXHAUSTED');
+  (budget.limitAtoms!==null&&BigInt(budget.spentAtoms)>=BigInt(budget.limitAtoms)))throw Error('ROUTING_AI_BUDGET_EXHAUSTED');
  assertRoutingChatCapacity(state,chatCount);
  if(workspace.generation!==summary.generation||workspace.revision!==summary.revision)throw Error('ROUTING_WORKSPACE_CHANGED');
  const food=Array.isArray(summary.categories)?summary.categories.filter((cat:any)=>cat.name?.trim().toLowerCase()==='продукты'):[];

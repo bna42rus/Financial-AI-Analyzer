@@ -152,3 +152,20 @@ test('invalid parsed plans still settle cost while a failed cache transaction ca
   const row=(await pg.owner.query('SELECT input_tokens,usage_state FROM commerce.analyzer_request')).rows[0];assert.equal(row.input_tokens,20);assert.equal(row.usage_state,'reported');
   await assert.rejects(service.call(r,v=>v));assert.equal(paidCalls,1);
 });
+
+test('metered ordinary project retains both user guards and immutable actual cost after crossing the old project reference',async()=>{
+ const metered={...policy,projectLimitRub:'0.3',projectLimitEnforced:false as const};
+ const service=createYandexAnalyzer(metadata,transport,metered);
+ for(const user of ['first','second'])await service.call(await request(user),v=>v);
+ assert.equal(paidCalls,2);
+ const row=(await pg.owner.query('SELECT limit_atoms,spent_atoms,reserved_atoms FROM commerce.ai_project_budget')).rows[0];
+ assert.equal(row.limit_atoms,'300000000');assert.equal(row.spent_atoms,'48000000');assert.equal(row.reserved_atoms,'0');
+ await pg.owner.query("UPDATE commerce.ai_project_budget SET spent_atoms=limit_atoms");
+ await service.call(await request(),v=>v);assert.equal(paidCalls,3);
+ const updated=(await pg.owner.query('SELECT limit_atoms,spent_atoms FROM commerce.ai_project_budget')).rows[0];
+ assert.ok(BigInt(updated.spent_atoms)>BigInt(updated.limit_atoms));
+ await pg.owner.query("UPDATE commerce.access_cycle SET indefinite=false,access_end=now()+interval '10 days' WHERE user_id='first'");
+ await pg.owner.query("SELECT commerce.set_customer_allowance(user_id,clock_timestamp(),access_end,1) FROM commerce.access_cycle WHERE user_id='first'");
+ await assert.rejects(service.call(await request(),v=>v),/AI_USER_COST_EXHAUSTED/);
+ assert.equal(paidCalls,3);
+});

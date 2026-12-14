@@ -66,7 +66,7 @@ try{
   const {remaining,extra}=prepared.state.customerBudget;
   if(!Number.isSafeInteger(remaining)||!Number.isSafeInteger(extra)||remaining<0||extra<0||
      BigInt(remaining+extra)*10_000_000n<maximum||
-     BigInt(accounting.limitAtoms)-BigInt(accounting.spentAtoms)-BigInt(accounting.heldAtoms)<maximum)
+     (accounting.limitAtoms!==null&&BigInt(accounting.limitAtoms)-BigInt(accounting.spentAtoms)-BigInt(accounting.heldAtoms)<maximum))
    throw Error('ROUTING_RESERVATION_CAPACITY_REQUIRED');
   await assertUnchangedRoutingWorkspace(post,prepared.summary,prepared.seal);
  }catch(error){failed=true;throw error;}

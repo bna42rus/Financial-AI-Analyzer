@@ -19,7 +19,9 @@ spec.loader.exec_module(account)
 def query(settings, request_ids, now=None, account_email=None, permit=None):
     monthly = settings.get('monthly', {})
     limit = monthly.get('limitRub')
-    if settings.get('realm') != 'staging/finance' or limit not in ('100', '150'):
+    metered = monthly.get('version') == 'cashneuro-staging-monthly/3'
+    reference = monthly.get('ledgerReferenceRub') if metered else limit
+    if settings.get('realm') != 'staging/finance' or reference not in ('100', '150') or (metered and limit is not None):
         raise ValueError('EXPECTED_MONTHLY_STAGING_CAP')
     if len(request_ids) > 128 or any(not isinstance(v, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', v) for v in request_ids):
         raise ValueError('REQUEST_IDS_INVALID')
@@ -30,8 +32,8 @@ def query(settings, request_ids, now=None, account_email=None, permit=None):
     now = now.astimezone(moscow) if now is not None else datetime.datetime.now(moscow)
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     end = (start.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
-    if limit == '150':
-        if monthly.get('version') != 'cashneuro-staging-monthly/2':
+    if reference == '150':
+        if monthly.get('version') not in ('cashneuro-staging-monthly/2', 'cashneuro-staging-monthly/3'):
             raise ValueError('EXPECTED_MONTHLY_STAGING_CAP')
         stamp = monthly.get('restartedAt')
         if not isinstance(stamp, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z', stamp):
@@ -44,7 +46,7 @@ def query(settings, request_ids, now=None, account_email=None, permit=None):
         if not isinstance(account_email,str) or not re.fullmatch(r'[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}',account_email):
             raise ValueError('EMAIL_INVALID')
         emails=[account_email.lower()]
-    config = {'emails': emails, 'project': cost['projectId'], 'from': start.isoformat(), 'through': end.isoformat(), 'ids': request_ids, 'limitAtoms': limit + '000000000'}
+    config = {'emails': emails, 'project': cost['projectId'], 'from': start.isoformat(), 'through': end.isoformat(), 'ids': request_ids, 'limitAtoms': None if metered else limit + '000000000'}
     if permit is not None:
         config.update(project="staging/acceptance/" + permit["runId"], owner=permit["userId"],
                       limitAtoms=permit["quoteAtoms"], **{"from":permit["startsAt"],"through":permit["expiresAt"]})
@@ -113,7 +115,7 @@ ROLLBACK;
 
 def reservation_benchmark(settings):
     emails = settings.get('allowedEmails')
-    if (settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') not in ('100', '150')
+    if (settings.get('realm') != 'staging/finance' or (settings.get('monthly', {}).get('limitRub') not in ('100', '150') and settings.get('monthly', {}).get('version') != 'cashneuro-staging-monthly/3')
             or not isinstance(emails, list) or len(emails) != 1 or not isinstance(emails[0], str)
             or not re.fullmatch(r'[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}', emails[0])):
         raise ValueError('SINGLE_STAGING_ACCOUNT_REQUIRED')
@@ -209,7 +211,7 @@ def main():
     permit = acceptance_permit(payload.get("run"), settings, request_ids) if args.acceptance_request_ids_stdin else None
     if args.server_limit:
         query(settings, [])
-        print(settings['monthly']['limitRub'])
+        print('UNBOUNDED' if settings['monthly'].get('limitRub') is None else settings['monthly']['limitRub'])
         return
     output = account.run(['docker', 'exec', '-i', account.database(), 'sh', '-c',
         'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],
@@ -230,7 +232,7 @@ def main():
         return str(n//1000000000)+'.'+str(n%1000000000).zfill(9)
     report['summaryRub']={'previousRun':rub(report['previousDiagnostic']['spentAtoms']),
         'monthSpent':rub(report['spentAtoms']),'held':rub(report['heldAtoms']),
-        'available':rub(max(0,int(report['limitAtoms'])-int(report['spentAtoms'])-int(report['heldAtoms'])))}
+        'available':None if report['limitAtoms'] is None else rub(max(0,int(report['limitAtoms'])-int(report['spentAtoms'])-int(report['heldAtoms'])))}
     print(json.dumps(report, ensure_ascii=False))
 
 

@@ -5,17 +5,32 @@ import { object } from '../../../packages/finance-core/src/model.ts';
 import { baseMonthlyCost, rubAmount, tokenPrice, tokenCost, CostError } from '../../../packages/analyzer/src/cost.ts';
 import type { TokenPrice, DispatchBound, Usage } from '../../../packages/analyzer/src/cost.ts';
 
-export type CostPolicy = { projectId: string; projectPeriodStart: string; projectPeriodEnd: string; projectLimitRub: string; price: TokenPrice };
+export type CostPolicy = { projectId: string; projectPeriodStart: string; projectPeriodEnd: string; projectLimitRub: string; projectLimitEnforced?: false; price: TokenPrice };
 export type CostIdentity = { userId: string; requestId: string; step: 'gate' | 'plan' | 'assistant_0' | 'assistant_1' | 'assistant_2' | 'classification'; anchorAt: string; periodStart: string };
 export function costPolicy(value: unknown): CostPolicy {
-  const r = object(value, ['projectId', 'projectPeriodStart', 'projectPeriodEnd', 'projectLimitRub', 'price']);
+  const r = object(value, ['projectId', 'projectPeriodStart', 'projectPeriodEnd', 'projectLimitRub', 'projectLimitEnforced', 'price']);
   if (typeof r.projectId !== 'string' || !/^[a-z0-9._/-]{1,80}$/.test(r.projectId) || typeof r.projectPeriodStart !== 'string' || typeof r.projectPeriodEnd !== 'string') throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
   for (const stamp of [r.projectPeriodStart, r.projectPeriodEnd]) if (!iso.test(stamp) || !Number.isFinite(Date.parse(stamp)) || new Date(stamp).toISOString().slice(0,19) !== stamp.slice(0,19)) throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   if (Date.parse(r.projectPeriodEnd) <= Date.parse(r.projectPeriodStart)) throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
+  if(Object.hasOwn(r,'projectLimitEnforced')&&(r.projectLimitEnforced!==false||
+   !r.projectId.startsWith('staging/')||r.projectId.startsWith('staging/acceptance/')))
+   throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   const limit = rubAmount(r.projectLimitRub);
   if (limit <= 0n || limit > 1_000n * 1_000_000_000n) throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   return { ...r, price: tokenPrice(r.price) } as CostPolicy;
+}
+
+/** System-funded classification is not deducted from the customer's paid
+ * assistant allowance. In metered projects its own per-user technical guard
+ * uses the existing base monthly amount, not a shared project ceiling. */
+export async function systemFundedClassificationAvailable(db:PoolClient,userId:string,amount:bigint){
+ const {rows:[row]}=await db.query<{occupied:string}>(`SELECT COALESCE(sum(CASE WHEN state IN ('settled','released')
+  THEN settled_atoms ELSE reserved_atoms END),0)::text AS occupied
+  FROM commerce.ai_cost_reservation WHERE user_id=$1 AND step='classification'
+  AND created_at>=date_trunc('month',clock_timestamp() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'
+  AND created_at< (date_trunc('month',clock_timestamp() AT TIME ZONE 'Europe/Moscow')+interval '1 month') AT TIME ZONE 'Europe/Moscow'`,[userId]);
+ return !!row&&amount>=0n&&BigInt(row.occupied)+amount<=baseMonthlyCost;
 }
 
 /** Called inside a short metadata transaction, committed before dispatch.
@@ -60,7 +75,11 @@ export async function reserveCost(db: PoolClient, identity: CostIdentity, policy
    if(BigInt(budget.spent_atoms)+BigInt(budget.reserved_atoms)+amount>BigInt(budget.limit_atoms)+paidCost)throw new CostError('AI_USER_COST_EXHAUSTED');
    await assertCustomerAiBudget(db,identity.userId,amount);
   }
-  if (BigInt(project.spent_atoms) + BigInt(project.reserved_atoms) + amount > BigInt(project.limit_atoms)) throw new CostError('AI_PROJECT_COST_EXHAUSTED');
+  if(systemFunded&&p.projectLimitEnforced===false){
+   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['customer-ai-budget:'+identity.userId]);
+   if(!await systemFundedClassificationAvailable(db,identity.userId,amount))throw new CostError('AI_USER_COST_EXHAUSTED');
+  }
+  if (p.projectLimitEnforced!==false&&BigInt(project.spent_atoms) + BigInt(project.reserved_atoms) + amount > BigInt(project.limit_atoms)) throw new CostError('AI_PROJECT_COST_EXHAUSTED');
   await db.query(`INSERT INTO commerce.ai_cost_reservation(user_id,request_id,step,project_id,project_period_start,anchor_at,period_start,price,quoted_input_tokens,quoted_output_tokens,quoted_model_version,reserved_atoms,dispatch_until)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $13 THEN clock_timestamp()+make_interval(secs=>$14) END)`, [identity.userId, identity.requestId, identity.step, p.projectId, p.projectPeriodStart, identity.anchorAt, budgetPeriod, JSON.stringify(p.price), bound.inputTokens, bound.outputTokens, bound.modelVersion, amount.toString(),parallel,dispatchLimits.holdSeconds]);
   await db.query(`UPDATE commerce.ai_project_budget SET reserved_atoms=reserved_atoms+$3 WHERE project_id=$1 AND period_start=$2`, [p.projectId, p.projectPeriodStart, amount.toString()]);

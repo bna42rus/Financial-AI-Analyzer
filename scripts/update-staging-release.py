@@ -236,7 +236,7 @@ def require_active_monthly_ai(previous, dropin):
     """Only existing, running monthly AI can use the preservation-only update."""
     monthly = previous.get('monthly') or {}
     if (monthly.get('version'), monthly.get('limitRub')) not in (
-            ('cashneuro-staging-monthly/1', '100'), ('cashneuro-staging-monthly/2', '150')):
+            ('cashneuro-staging-monthly/1', '100'), ('cashneuro-staging-monthly/2', '150'), ('cashneuro-staging-monthly/3', None)):
         raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
     commands = re.findall(rb'(?m)^ExecStart=(.+)$', dropin)
     expected = rb'/usr/bin/env CREDENTIALS_DIRECTORY=\S+ ASSISTANT_ENABLED=1 AI_ENABLED=0 /usr/bin/node --import tsx src/main\.ts'
@@ -252,7 +252,7 @@ def require_active_monthly_ai(previous, dropin):
 def restart_monthly_budget(settings, marker=None):
     """Use one durable cutover per project, including after a release rollback."""
     old = settings['monthly']
-    if old['version'] == 'cashneuro-staging-monthly/2':
+    if old['version'] in ('cashneuro-staging-monthly/2','cashneuro-staging-monthly/3'):
         return old
     marker = marker or BUDGET_RESTART
     project = settings['cost']['projectId']

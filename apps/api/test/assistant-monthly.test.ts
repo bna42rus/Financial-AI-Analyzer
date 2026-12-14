@@ -248,3 +248,17 @@ test('RES09 a known reserve never opens another dispatch and unknown delivery re
   assert.match(seen[0]!,/pg_advisory_xact_lock/u);assert.ok(seen.every(sql=>sql.startsWith('SELECT')));
  }
 });
+
+test('metered ordinary monthly policy retains the old ledger period but no aggregate spending ceiling',async()=>{
+ const restartedAt='2026-12-02T15:00:00.123Z',now=new Date(restartedAt);
+ const settings=monthlyClassificationAdmission(legacy(),totals,'d'.repeat(64),at);
+ const monthly={version:'cashneuro-staging-monthly/3',limitRub:null,ledgerReferenceRub:'150',activatedAt:at.toISOString(),restartedAt} as const;
+ assert.deepEqual(checkAssistantStagingSettings({...settings,monthly},now).monthly,monthly);
+ const policy=monthlyPolicy(settings.cost,monthly,now);
+ assert.equal(policy.projectPeriodStart,restartedAt);assert.equal(policy.projectLimitRub,'150');assert.equal(policy.projectLimitEnforced,false);
+ const db={async query(sql:string){return {rows:[{total:'999000000000',invalid:0,spent:'999000000000',held:'0',reconcile:false}]};}} as unknown as PoolClient;
+ await authorizeMonthlyDispatch(db,policy,now);await authorizeMonthlyDispatch(db,policy,now,true);
+ const state=await monthlyBudgetState(db,policy);
+ assert.equal(state.limitAtoms,null);assert.equal(state.remainingAtoms,null);assert.equal(state.spentAtoms,'999000000000');
+ for(const patch of [{limitRub:'150'},{ledgerReferenceRub:'999'},{restartedAt:at.toISOString()}])assert.throws(()=>checkAssistantStagingSettings({...settings,monthly:{...monthly,...patch}},now));
+});
