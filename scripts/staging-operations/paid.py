@@ -245,7 +245,7 @@ def main():
         preflight = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(preflight)
         account = preflight.dataset_account(permit["dataset"])
-        preflight.verify_account(account, isolated_quote=permit["quoteAtoms"])
+        preflight.verify_account(account, isolated_quote=permit["quoteAtoms"], request_count=len(permit["requests"]))
         base = {"runId":run, "sha":sha, "startedAt":int(time.time()), "requests":len(permit["requests"]), "submitted":0}
         def checkpoint(submitted, totals):
             base["submitted"] = submitted

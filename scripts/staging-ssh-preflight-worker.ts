@@ -1,7 +1,7 @@
 /** Private subprocess of the fixed staging SSH preflight service. */
 import {readFileSync} from 'node:fs';
 import {inspectRoutingWorkspace, verifyRoutingSession, assertUnchangedRoutingWorkspace} from './analyzer-routing-preflight.ts';
-import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
+import {deepSeekStrongPilotProfile,acceptanceBatchMode} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {tokenCost,tokenPrice} from '../packages/analyzer/src/cost.ts';
 
 const requests=new Set([
@@ -43,7 +43,14 @@ const {account,accounting}=JSON.parse(readFileSync(0,'utf8'));
 try{
  const health=await get('/health');
  if(health.status!=='ok'||health.profile!=='finance'||health.analyzerNext!=='all-staging'||
-    health.models?.weak!=='ready'||health.models?.strong!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
+    health.models?.weak!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
+ const weakQuote={price:tokenPrice(accounting.price),inputTokens:131072,outputTokens:2400};
+ const mode=accounting.acceptanceRequests===undefined?
+   (health.models?.strong==='ready'?'mixed':'weak_only'):
+   acceptanceBatchMode(accounting.acceptanceRequests,weakQuote,accounting.limitAtoms);
+ if(mode==='mixed'&&health.models?.strong!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
+ if(accounting.acceptanceRequests!==undefined&&account.dataSet==='empty_workspace'&&mode!=='weak_only')
+  throw Error('PREFLIGHT_ACCEPTANCE_QUOTE_INVALID');
  const login=await post('/auth/sign-in/email',{email:account.email,password:account.password});
  let failed=false;
  try{
@@ -55,7 +62,7 @@ try{
   const prepared=await inspectRoutingWorkspace(post,accounting,account.chatSlots,account.dataSet);
   const weak=tokenCost(tokenPrice(accounting.price),131072,2400);
   const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);
-  const maximum=2n*weak+strong;
+  const maximum=2n*weak+(mode==='mixed'?strong:0n);
   const {remaining,extra}=prepared.state.customerBudget;
   if(!Number.isSafeInteger(remaining)||!Number.isSafeInteger(extra)||remaining<0||extra<0||
      BigInt(remaining+extra)*10_000_000n<maximum||

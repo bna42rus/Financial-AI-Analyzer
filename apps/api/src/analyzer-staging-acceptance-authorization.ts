@@ -2,9 +2,10 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
-import { rubAtoms, tokenCost } from '../../../packages/analyzer/src/cost.ts';
+import { rubAtoms } from '../../../packages/analyzer/src/cost.ts';
 import type { DispatchBound, TokenPrice } from '../../../packages/analyzer/src/cost.ts';
-import { deepSeekStrongPilotProfile } from '../../../packages/analyzer/src/cloud-model-prices.ts';
+import { acceptanceBatchMode } from '../../../packages/analyzer/src/cloud-model-prices.ts';
+export { acceptanceBatchQuote, acceptanceBatchMode } from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { costPolicy } from './analyzer-cost.ts';
 import { acceptanceSealDirectory } from './analyzer-acceptance-seal.ts';
 import { parseStagingAcceptancePermit } from '../../../packages/analyzer/src/staging-acceptance-authorization.ts';
@@ -44,15 +45,10 @@ export async function readStagingAcceptancePermit(run:string) {
  * There is no independent project money ceiling (ex. 150 RUB) for this batch.
  * Lower-layer decimal bounds and reconciliation continue to apply. */
 export function acceptanceBatchPolicy(permit:StagingAcceptancePermit, weak:(DispatchBound&{price:TokenPrice})) {
- const atoms=acceptanceBatchQuote(permit.requests.length,weak);
- if(permit.quoteAtoms!==atoms.toString())return denied();
+ const mode=acceptanceBatchMode(permit.requests.length,weak,permit.quoteAtoms);
+ if(permit.dataset==='empty_workspace'&&mode!=='weak_only')return denied();
+ const atoms=BigInt(permit.quoteAtoms);
  const projectLimitRub=(atoms/rubAtoms).toString()+'.'+(atoms%rubAtoms).toString().padStart(9,'0');
  return costPolicy({projectId:'staging/acceptance/'+permit.runId,projectPeriodStart:permit.startsAt,
   projectPeriodEnd:permit.expiresAt,projectLimitRub,price:weak.price});
-}
-export function acceptanceBatchQuote(requests:number,weak:(DispatchBound&{price:TokenPrice})){
- if(!Number.isSafeInteger(requests)||requests<1||requests>25)return denied();
- const strong=deepSeekStrongPilotProfile;
- const each=2n*tokenCost(weak.price,weak.inputTokens,weak.outputTokens)+tokenCost(strong.price,strong.inputTokens,strong.outputTokens);
- return each*BigInt(requests);
 }

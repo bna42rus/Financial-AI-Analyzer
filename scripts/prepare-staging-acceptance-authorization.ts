@@ -14,7 +14,9 @@ import { candidates } from '../apps/api/src/benchmark-transport.ts';
 import { execFileSync } from 'node:child_process';
 
 const [fixturePath, selectors, evidencePath, userId, startsAt, expiresAt, target, ...extra] = process.argv.slice(2);
-if(!fixturePath||!selectors||!evidencePath||!userId||!startsAt||!expiresAt||!target||extra.length||!isAbsolute(target))
+const mode=extra.length===1&&extra[0]==='--weak-only'?'weak_only':'mixed';
+if(!fixturePath||!selectors||!evidencePath||!userId||!startsAt||!expiresAt||!target||
+ (extra.length!==0&&mode!=='weak_only')||!isAbsolute(target))
  throw Error('STAGING_ACCEPTANCE_DRAFT_ARGUMENTS');
 const info=lstatSync(target),dir=realpathSync(target);
 const repo=fileURLToPath(new URL('../',import.meta.url));
@@ -29,13 +31,14 @@ const fixture=selectAcceptanceScenarios(readAcceptanceFixtureInput(fixturePath),
 assertRegisteredPublicAcceptanceFixture(fixture,registered);
 if(fixture.corpus!=='public_dev'&&fixture.corpus!=='independent_holdout')
  throw Error('STAGING_ACCEPTANCE_DRAFT_INDEPENDENT_INPUT_REQUIRED');
+if(fixture.dataSet==='empty_workspace'&&mode!=='weak_only')throw Error('STAGING_ACCEPTANCE_EMPTY_WORKSPACE_WEAK_ONLY');
 const evidence=readAcceptanceBytes(evidencePath,16_000_000,'STAGING_ACCEPTANCE_DRAFT_EVIDENCE_REQUIRED');
 verifyOfflineAcceptanceEvidence(registered,JSON.parse(evidence.text),head);
 const model=createCloudAssistantModel({apiKey:'synthetic-draft-key-no-transport'},async()=>{throw Error('DRAFT_CANNOT_SEND');});
 const requests=fixture.scenarios.flatMap(s=>s.turns.map(t=>({id:randomUUID(),questionSha256:acceptanceQuestionHash(t.text)})));
 const draft=parseStagingAcceptancePermit({version:'cashneuro-staging-acceptance-authorization/1',runId:randomUUID(),
  sourceSha256:(await assistantRuntimeManifest()).sourceSha256,userId,dataset:fixture.dataSet,startsAt,expiresAt,requests,
- quoteAtoms:acceptanceBatchQuote(requests.length,{...model.bound,price:candidates['cloud-oss'].price}).toString()});
+ quoteAtoms:acceptanceBatchQuote(requests.length,{...model.bound,price:candidates['cloud-oss'].price},mode).toString()});
 const path=join(dir,'authorization-'+draft.runId+'.json');
 writeFileSync(path,JSON.stringify(draft)+'\n',{flag:'wx',mode:0o600});
 if(fixture.corpus!=='public_dev'){
@@ -50,4 +53,4 @@ writeFileSync(join(dir,'job-'+draft.runId+'.json'),JSON.stringify({
  scenarios:fixture.scenarios.map(s=>s.id),evidenceSha256:createHash('sha256').update(evidence.bytes).digest('hex'),
 })+'\n',{flag:'wx',mode:0o600});
 console.log(JSON.stringify({version:'cashneuro-staging-acceptance-draft/1',sha:head,runId:draft.runId,requests:requests.length,
- paidCalls:0,activation:'owner_required'}));
+ modelMode:mode,maximumQuotedAtoms:draft.quoteAtoms,paidCalls:0,activation:'owner_required'}));

@@ -15,7 +15,7 @@ import { monthlyPolicy, prepareMonthlyDispatch, authorizeMonthlyDispatch, monthl
 import type { MonthlyBudgetState } from './assistant-monthly.ts';
 import {readAcceptanceSeal,inspectAcceptanceSeal} from './analyzer-acceptance-seal.ts';
 import type {AcceptanceWorkspace} from './analyzer-acceptance-seal.ts';
-import { acceptanceBatchPolicy, acceptancePermitMatches, readStagingAcceptancePermit } from './analyzer-staging-acceptance-authorization.ts';
+import { acceptanceBatchPolicy, acceptanceBatchMode, acceptancePermitMatches, readStagingAcceptancePermit } from './analyzer-staging-acceptance-authorization.ts';
 
 export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
@@ -136,20 +136,28 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
        !acceptancePermitMatches(approval.permit,sourceSha256,userId,body,now()))
        throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
       const initial=approval.permit;
-      const policy=acceptanceBatchPolicy(initial,{...model.bound,price:settings.cost.price});
+      const quote={...model.bound,price:settings.cost.price};
+      const mode=acceptanceBatchMode(initial.requests.length,quote,initial.quoteAtoms);
+      const policy=acceptanceBatchPolicy(initial,quote);
       const verify=async(connection:PoolClient)=>{
        const current=await readStagingAcceptancePermit(run);
        if(!current||current.binding!==approval.binding||
-          !acceptancePermitMatches(current.permit,sourceSha256,userId,body,now())||
-          (await provider.acceptanceWorkspace?.(connection,userId))?.dataSet!==initial.dataset)
+          !acceptancePermitMatches(current.permit,sourceSha256,userId,body,now()))
         throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
+       const workspace=await provider.acceptanceWorkspace?.(connection,userId);
+       const verified=initial.dataset==='empty_workspace'?
+        mode==='weak_only'&&workspace===undefined&&await syntheticStrongWorkspace(connection,userId):
+        workspace?.dataSet===initial.dataset;
+       if(!verified)throw new AssistantError('STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
       };
       await verify(db);
       const isolated:AssistantProvider=Object.freeze({
        ...provider,policy,
-       binding:{provider:provider.binding,acceptance:approval.binding,project:policy.projectId},
+       readiness:mode==='weak_only'?Object.freeze({...readiness,strong:'disabled' as const}):readiness,
+       binding:{provider:provider.binding,acceptance:approval.binding,project:policy.projectId,modelMode:mode},
        forAcceptanceRequest:undefined,
        strongForNextRequest(){
+        if(mode==='weak_only')return undefined;
         const selected=provider.strongForNextRequest?.();
         return selected?{...selected,policy:costPolicy({...policy,price:selected.policy.price})}:undefined;
        },

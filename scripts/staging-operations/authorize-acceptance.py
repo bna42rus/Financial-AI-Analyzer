@@ -48,7 +48,7 @@ def draft(path):
                                                   "startsAt", "expiresAt", "quoteAtoms", "requests"} or (
         value["version"] != "cashneuro-staging-acceptance-authorization/1"
         or not UUID.fullmatch(value["runId"]) or not DIGEST.fullmatch(value["sourceSha256"])
-        or value["dataset"] not in ("standard_ledger", "goal_history", "credit_ledger")
+        or value["dataset"] not in ("standard_ledger", "goal_history", "credit_ledger", "empty_workspace")
         or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value["userId"])
         or not re.fullmatch(r"[1-9]\d{0,11}", value["quoteAtoms"])
     ):
@@ -96,7 +96,7 @@ def main():
         'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'], sql).splitlines()
     if owners != [permit["userId"]]:
         raise SystemExit("STAGING_ACCEPTANCE_ACCOUNT_CHANGED")
-    preflight.verify_account(private_account, isolated_quote=permit["quoteAtoms"])
+    preflight.verify_account(private_account, isolated_quote=permit["quoteAtoms"], request_count=len(permit["requests"]))
     run = permit["runId"]
     print(json.dumps({"runId":run, "sha":staging, "dataset":permit["dataset"],
                       "requestCount":len(permit["requests"]), "maximumQuotedAtoms":permit["quoteAtoms"],

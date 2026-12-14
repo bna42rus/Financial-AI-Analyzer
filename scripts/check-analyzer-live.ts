@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync,readSync,writeSync} from 'node:fs';
 import {readAcceptanceBytes,readAcceptanceFixtureInput} from './analyzer-acceptance-input.ts';
-import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
+import {deepSeekStrongPilotProfile,acceptanceBatchMode} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {rubAmount,tokenCost,tokenPrice} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from './analyzer-live-cases.ts';
 import type {LiveCase,RoutingCase,RoutingCanaryCase} from './analyzer-live-cases.ts';
@@ -153,10 +153,11 @@ const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[],routeSam
 const acceptanceRows=new Map<string,{expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}>();
 let plannedCases:{name:string;expected?:string}[]=acceptanceFixture?.scenarios.flatMap(s=>s.turns.map((t,i)=>({name:s.id+'-t'+String(i+1).padStart(2,'0'),expected:t.route})))??[];
 const runId=isolatedPermit?.runId??randomUUID();
+let weakOnly=false;
 function logAcceptanceManifest(){
  const git=spawnSync('git',['rev-parse','HEAD'],{cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:5000,maxBuffer:4096});
  const candidate=git.stdout?.trim(),runnerSha=git.status===0&&/^[a-f0-9]{40}$/u.test(candidate??'')?candidate:null;
- console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',runId,kind:'staging_live',...(releaseEvidence??{runnerSha,deployedSha:null,deploymentVerification:'NOT_VERIFIED_BY_RUNNER'}),offlineEvidenceSha,fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,independence:'DECLARED_NOT_VERIFIED',dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
+ console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',runId,kind:weakOnly?'staging_weak_only_comparison':'staging_live',...(releaseEvidence??{runnerSha,deployedSha:null,deploymentVerification:'NOT_VERIFIED_BY_RUNNER'}),offlineEvidenceSha,fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,independence:'DECLARED_NOT_VERIFIED',dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
 }
 let activeCase:{name:string;id:string;started:number}|undefined;
 const caseStatuses=new Map<string,'PASS'|'FAIL'|'BLOCKED'|'NOT_RUN'>();
@@ -200,8 +201,9 @@ let completedSummary=false,semanticObserved=false;
 let journal:ReturnType<typeof openAcceptanceJournal>|undefined;
 
 try{
- if(acceptanceFixture)logAcceptanceManifest();
  let accounting=cost();const initialOccupied=BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms);
+ if(isolatedPermit)weakOnly=acceptanceBatchMode(isolatedPermit.requests.length,{price:tokenPrice(accounting.price),inputTokens:131072,outputTokens:2400},isolatedPermit.quoteAtoms)==='weak_only';
+ if(acceptanceFixture)logAcceptanceManifest();
  if(BigInt(accounting.limitAtoms)!==rubAmount(serverCap))throw Error('SERVER_CAP_CHANGED');
  if(acceptanceFixture)console.log('ACCEPTANCE_PRICING '+JSON.stringify({runId,weak:tokenPrice(accounting.price),strong:deepSeekStrongPilotProfile.price,serverLimitAtoms:accounting.limitAtoms}));
  console.log(`MONTH: spent ${rub(accounting.spentAtoms)} RUB, held ${rub(accounting.heldAtoms)} RUB; configured price ${JSON.stringify(accounting.price)}`);
@@ -221,7 +223,7 @@ try{
   const previous=resume?routingResumeResults(readFileSync(resume,'utf8')):undefined;
   virtual=acceptanceFixture?base:selectRoutingCases([...base,...recovery],{names,group,previous});
   const needsWeak=virtual.some(c=>c.acceptance?c.acceptance.expected.route!=='server':c.route==='model'&&c.path!=='direct_strong');
-  needsStrong=virtual.some(c=>c.acceptance?c.acceptance.expected.route!=='server':c.path!==undefined&&['direct_strong','conditional_wire','conditional_semantic'].includes(c.path));
+  needsStrong=!weakOnly&&virtual.some(c=>c.acceptance?c.acceptance.expected.route!=='server':c.path!==undefined&&['direct_strong','conditional_wire','conditional_semantic'].includes(c.path));
   if(health.status!=='ok'||health.profile!=='finance'||needsWeak&&health.models?.weak!=='ready'||
      needsStrong&&health.models?.strong!=='ready'||!canary&&needsWeak&&health.models?.strong!=='disabled')throw Error('ROUTING_MODEL_NOT_READY');
  }
@@ -231,7 +233,7 @@ try{
   const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);
   const maximum=virtual.reduce((max,c)=>{
    const path=c.path;
-   const pending=c.route==='local'?0n:c.acceptance?2n*weak+strong:path==='direct_strong'?strong:path==='conditional_wire'||path==='conditional_semantic'?2n*weak+strong:2n*weak;
+   const pending=c.route==='local'?0n:c.acceptance?2n*weak+(weakOnly?0n:strong):path==='direct_strong'?strong:path==='conditional_wire'||path==='conditional_semantic'?2n*weak+strong:2n*weak;
    return pending>max?pending:max;
   },0n);
   const {remaining,extra}=prepared.state.customerBudget;
@@ -311,10 +313,10 @@ try{
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
   if(routing)await assertUnchangedRoutingWorkspace(post,summary,prepared?.seal);
   const code=r.code??r.result?.code??r.answer?.notice?.code;
-  const routeOk=c.route==='model'?Number(receipt.calls)>0:!(localOnly||c.route==='local')||Number(receipt.calls)===0;
+  const routeOk=c.route==='model'?(weakOnly||Number(receipt.calls)>0):!(localOnly||c.route==='local')||Number(receipt.calls)===0;
   const path=c.path?checkCanaryPath(c.path,receipt):null;
   semanticObserved||=path?.semanticObserved===true;
-  const billingSafe=!routing||routingLedgerSafe(receipt,canary,accounting.price);
+  const billingSafe=!routing||routingLedgerSafe(receipt,canary&&!weakOnly,accounting.price);
   let selection:number[]|undefined;
   const sectionSelections=new Map<string,number[]>();
   let rowLabels:Map<string,number>|undefined;
@@ -335,7 +337,9 @@ try{
   }
   const calendarAnchor=calendarStarted===acceptanceClockDay()?calendarStarted:undefined;
   const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections,rowLabels,calendarAnchor):null;
-  const modelOk=!routing||billingSafe&&(fixtureResult?fixtureResult.routeOk:path?path.ok:Number(receipt.calls)<=2);
+  const comparisonRouteOk=weakOnly&&fixtureResult&&['server','weak_one','weak_review'].includes(fixtureResult.actualRoute)&&
+   (c.acceptance?.expected.route!=='server'||fixtureResult.actualRoute==='server');
+  const modelOk=!routing||billingSafe&&(fixtureResult?(weakOnly?comparisonRouteOk:fixtureResult.routeOk):path?path.ok:Number(receipt.calls)<=2);
   const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0&&r.answer?.proposal===undefined),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
   const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
@@ -346,7 +350,7 @@ try{
   const actual=observedAcceptanceRoute(receipt);
   acceptanceRows.set(c.name,{expected:c.acceptance?.expected.route??c.path,actual,ok});caseStatuses.set(c.name,ok?'PASS':'FAIL');
   console.log('ACCEPTANCE_CASE '+JSON.stringify({runId,case:c.name,requestId:id,status:ok?'PASS':'FAIL',links:c.acceptance?.links??[],variant:c.acceptance?.variant,scenario:c.acceptance?.scenario,turn:c.acceptance?.turn,
-   ...(c.acceptance?.expected.calendarOracle?{calendarAnchor}:{}),expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualStatus:r.result?.status??null,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
+   ...(c.acceptance?.expected.calendarOracle?{calendarAnchor}:{}),expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualStatus:r.result?.status??null,actualRoute:actual,modelMode:weakOnly?'weak_only':'mixed',originalRouteOk:fixtureResult?.routeOk??null,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
    firstFailure:receipt.timings?.firstFailure??null,code:code??null,billingChecked:routing,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:routing?billingSafe:null},failedAssertions:fixtureResult?.checks??[],
    failureClass:ok?null:!billingSafe?'BILLING_OR_RECEIPT':!statusOk?'OUTCOME_MISMATCH':!routeOk||!modelOk?'ROUTE_MISMATCH':'ANSWER_ORACLE_MISMATCH',
    ms,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,models:receipt.models,billing:receipt.billing,timings:receipt.timings,replayed:false}));

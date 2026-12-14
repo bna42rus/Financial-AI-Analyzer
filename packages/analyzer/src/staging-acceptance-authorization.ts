@@ -5,7 +5,7 @@ import { cleanAssistantQuestion } from './assistant-plan.ts';
 const digest = /^[a-f0-9]{64}$/u;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
-const datasets = ['standard_ledger', 'goal_history', 'credit_ledger'] as const;
+const datasets = ['standard_ledger', 'goal_history', 'credit_ledger', 'empty_workspace'] as const;
 type Dataset = typeof datasets[number];
 export type StagingAcceptancePermit = {
  version: 'cashneuro-staging-acceptance-authorization/1';

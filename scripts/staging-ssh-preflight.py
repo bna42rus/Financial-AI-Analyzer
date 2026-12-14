@@ -57,7 +57,7 @@ def read_account(path):
     return value
 
 
-def verify_account(account, isolated_quote=None):
+def verify_account(account, isolated_quote=None, request_count=None):
     if os.geteuid() != 0:
         raise ValueError("PREFLIGHT_SERVICE_REQUIRED")
     diagnostic = json.loads(run(["/usr/bin/python3", "-I",
@@ -71,7 +71,11 @@ def verify_account(account, isolated_quote=None):
             raise ValueError("PREFLIGHT_ACCEPTANCE_QUOTE_INVALID")
         # A new owner-approved accounting project starts empty. Existing
         # unresolved holds still block the readiness check.
-        accounting.update(limitAtoms=isolated_quote, spentAtoms="0")
+        if type(request_count) is not int or not 1 <= request_count <= 25:
+            raise ValueError("PREFLIGHT_ACCEPTANCE_QUOTE_INVALID")
+        accounting.update(limitAtoms=isolated_quote, spentAtoms="0", acceptanceRequests=request_count)
+    elif request_count is not None:
+        raise ValueError("PREFLIGHT_ACCEPTANCE_QUOTE_INVALID")
     worker = pwd.getpwnam("cashneuro-preflight")
     if worker.pw_uid == 0 or worker.pw_gid == 0:
         raise ValueError("PREFLIGHT_WORKER_USER_INVALID")

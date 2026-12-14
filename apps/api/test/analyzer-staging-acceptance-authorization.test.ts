@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { rubAmount } from '../../../packages/analyzer/src/cost.ts';
-import { acceptanceBatchPolicy, acceptanceBatchQuote, acceptancePermitMatches, acceptanceQuestionHash,
+import { acceptanceBatchPolicy, acceptanceBatchQuote, acceptanceBatchMode, acceptancePermitMatches, acceptanceQuestionHash,
  parseStagingAcceptancePermit } from '../src/analyzer-staging-acceptance-authorization.ts';
 
 const account='synthetic-staging-user';
@@ -36,4 +36,18 @@ test('authorization binds the exact deployment, account, request and expiry',()=
   [permit,source,account,body,new Date(value.expiresAt)]] as const)
   assert.throws(()=>acceptancePermitMatches(grant,release,owner,request,at),/STAGING_ACCEPTANCE_AUTHORIZATION_DENIED/);
  assert.throws(()=>parseStagingAcceptancePermit({...value,requests:[requests[0],requests[0]]}),/STAGING_ACCEPTANCE_AUTHORIZATION_DENIED/);
+});
+
+test('weak-only permits reserve at most two primary calls per turn and cannot silently become mixed',()=>{
+ const mixed=parseStagingAcceptancePermit(value);
+ const quote=acceptanceBatchQuote(25,weak,'weak_only');
+ assert.equal(quote,111260096000n);
+ const permit={...mixed,quoteAtoms:quote.toString()};
+ assert.equal(acceptanceBatchMode(25,weak,permit.quoteAtoms),'weak_only');
+ assert.equal(acceptanceBatchMode(25,weak,mixed.quoteAtoms),'mixed');
+ assert.equal(rubAmount(acceptanceBatchPolicy(permit,weak).projectLimitRub),quote);
+ assert.throws(()=>acceptanceBatchMode(25,weak,(quote+1n).toString()),/STAGING_ACCEPTANCE_AUTHORIZATION_DENIED/);
+ const empty=parseStagingAcceptancePermit({...value,dataset:'empty_workspace',quoteAtoms:quote.toString()});
+ assert.equal(rubAmount(acceptanceBatchPolicy(empty,weak).projectLimitRub),quote);
+ assert.throws(()=>acceptanceBatchPolicy({...empty,quoteAtoms:mixed.quoteAtoms},weak),/STAGING_ACCEPTANCE_AUTHORIZATION_DENIED/);
 });
