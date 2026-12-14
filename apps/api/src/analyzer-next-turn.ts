@@ -1,3 +1,6 @@
+import {compactUnderstandingProtocol,normalizeUnderstandingWire,weakRepairInstruction} from './analyzer-next-compact.ts';
+import type {WireIssue,WireNormalization} from './analyzer-next-compact.ts';
+import type {InterpretationDetail} from './analyzer-next-routing.ts';
 import {isMonthlyRateContinuation} from '../../../packages/analyzer/src/next/contextual-rate.ts';
 import {canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {reportExclusionLiteral,resolveReportExclusion} from '../../../packages/analyzer/src/next/aggregate-read.ts';
@@ -15,7 +18,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
-import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {nextUnderstandingCall,weakUnderstandingCall} from './analyzer-next-understanding.ts';
 import {contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding,proveIndependentReadComposition,independentlyVerifiedComposition} from './analyzer-next-verification.ts';
 import {assessInterpretation,confirmedTruncation,knownInvalidWire,knownInvalidReviewWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex,understandingIndex,weakRecoveryRoute,recoveryResultAllowed} from './analyzer-next-routing.ts';
 import {sharedReportEvidence,sharedReportVerified,proveSharedReadReport} from './analyzer-next-report-proof.ts';
@@ -68,7 +71,7 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../../../packa
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
-import type {AssistantModel,AssistantJournal,NextModelRoute} from './assistant-workflow.ts';
+import type {AssistantModel,AssistantJournal,CompletionInput,NextModelRoute} from './assistant-workflow.ts';
 import {resolveLedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import {obligationDialogRequest} from './analyzer-obligation-dialog.ts';
@@ -103,9 +106,9 @@ function keepCompositionRead(entry:ReadExecution):boolean{
  return compositionReadError(entry.answer.query,entry.answer.result)===null;
 }
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
-export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
+export type NextDiagnosticCode=WireNormalization|WireIssue|InterpretationDetail|'bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;weakRecovery?:boolean;diagnose?:(code:NextDiagnosticCode,stage?:'retry')=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void,onEvidence:(ids:readonly string[])=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   env={...env,marketSourcesOnly:true};
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
@@ -419,6 +422,14 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    additional?.diagnose?.('bare_intent_v1');
    return normalized.reply;
   };
+  let compactInterpretation=false;
+  const normalizeReply=(raw:unknown,call:CompletionInput):{value:unknown;issue?:WireIssue}=>{
+   compactInterpretation=call.protocol===compactUnderstandingProtocol;
+   if(!compactInterpretation)return {value:normalize(raw)};
+   const result=normalizeUnderstandingWire(raw,env);
+   for(const change of result.normalizations)additional?.diagnose?.(change);
+   return {issue:result.issue,value:result.issue?null:normalize(result.value)};
+  };
   let interpretedBy:string|null=null;
   const recordRoute=async(reason:NextModelRoute['reason'])=>{
    if(performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
@@ -445,11 +456,12 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    if(strong&&(weakReady||proofOnly)&&(!input.context.pending||freshBoundary)&&!hasRoute&&dispatch==='allow'&&(!weakReady&&proofOnly||independentReport||!proofOnly&&requiresIndependentStrongInterpretation(input.question)))await recordRoute('complex_scope');
    if(!journal.receipt.route||journal.receipt.route.reason==='invalid_review'){
     const replayingReviewRecovery=journal.receipt.route?.reason==='invalid_review';
+    const call=weakUnderstandingCall(input,journal.receipt.calls[0],repair);
     let weak;
     try{
      const chosen=weakModel();
      interpretedBy=chosen.bound.modelVersion;
-     weak=await nextModelCall(chosen,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch,false,deadline);
+     weak=await nextModelCall(chosen,journal,call,0,dispatch,false,deadline);
     }
     catch(error){
      if(replayingReviewRecovery||(!strong&&!repair)||input.context.pending&&!freshBoundary||dispatch!=='allow'||!weakReady&&!proofOnly)throw error;
@@ -462,14 +474,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      }else throw error;
     }
     if(weak){
-     const normalized=normalize(weak.value);
+     const {value:normalized,issue}=normalizeReply(weak.value,call);
      const snapshot=session.snapshot();
      const assessed=assessInterpretation(normalized,snapshot,env);
-     if(assessed.failure)additional?.diagnose?.(assessed.failure);
+     const diagnostic=issue??assessed.detail??assessed.failure;
+     if(diagnostic)additional?.diagnose?.(diagnostic);
      if(assessed.prepared&&!selectedPreparation)selectedPreparation=assessed.prepared;
      if(replayingReviewRecovery||(!strong&&!repair)||dispatch!=='allow'||journal.receipt.calls[1])return normalized;
      if(assessed.failure&&assessed.eligible)await recordRoute(repair?'weak_invalid_interpretation':'invalid_interpretation');
-     else if((!repair||mayRecoverInterpretation(snapshot,env))&&contradictsIndependentProof(normalized,snapshot,env,serverProof())){
+     else if((!repair||mayRecoverInterpretation(snapshot,env))&&contradictsIndependentProof(normalized,snapshot,env,serverProof(),compactInterpretation)){
       additional?.diagnose?.('semantic_contradiction');
       await recordRoute(repair?'weak_semantic_contradiction':'semantic_contradiction');
      }else return normalized;
@@ -479,21 +492,24 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      if(!repair)throw new AssistantError('ASSISTANT_MODEL_CHANGED');
      const snapshot=session.snapshot(),first=journal.receipt.calls[0],reason=journal.receipt.route?.reason;
      if(!first||!mayRecoverInterpretation(snapshot,env))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
-     const original=nextUnderstandingCall(input,first);
+     const original=weakUnderstandingCall(input,first,true);
      if(first.fingerprint!==nextCallFingerprint(original))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
      if(reason==='weak_truncation'&&!confirmedTruncation(first))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
-     if(reason==='weak_invalid_interpretation'&&!knownInvalidWire(first)){
-      const failed=assessInterpretation(normalize(first.value),snapshot,env);
+     const firstReply=normalizeReply(first.value,original);
+     const failed=reason==='weak_invalid_interpretation'&&!knownInvalidWire(first)?assessInterpretation(firstReply.value,snapshot,env):undefined;
+     if(failed){
       if(!failed.failure||!failed.eligible)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
      }
-     if(reason==='weak_semantic_contradiction'&&!contradictsIndependentProof(normalize(first.value),snapshot,env,serverProof()))
+     if(reason==='weak_semantic_contradiction'&&!contradictsIndependentProof(firstReply.value,snapshot,env,serverProof(),compactInterpretation))
       throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
      // Reinterpret the original input. Never trust or forward the failed model output.
-     const call={...original,prompt:original.prompt+'\nПовторный независимый разбор: предыдущий ответ не прошёл проверку. Верни только полный допустимый JSON. Проверь каждое действие, период, условие, связи и точные цитаты. Не выдумывай недостающие данные; используй предусмотренное уточнение.'};
+     const call={...original,prompt:original.prompt+(original.protocol===compactUnderstandingProtocol?weakRepairInstruction(reason,firstReply.issue??failed?.detail??failed?.failure):'\nПовторный независимый разбор: предыдущий ответ не прошёл проверку. Верни только полный допустимый JSON. Проверь каждое действие, период, условие, связи и точные цитаты. Не выдумывай недостающие данные; используй предусмотренное уточнение.')};
      selectedPreparation=undefined;
      const chosen=weakModel();interpretedBy=chosen.bound.modelVersion;
-     const value=normalize((await nextModelCall(chosen,journal,call,1,dispatch,false,deadline)).value);
+     const {value,issue}=normalizeReply((await nextModelCall(chosen,journal,call,1,dispatch,false,deadline)).value,call);
      const assessed=assessInterpretation(value,snapshot,env);
+     const diagnostic=issue??assessed.detail??assessed.failure;
+     if(diagnostic)additional?.diagnose?.(diagnostic,'retry');
      if(assessed.failure)throw new AssistantError('TASK_EVIDENCE_MISSING');
      if(assessed.prepared)selectedPreparation=assessed.prepared;
      return value;
@@ -544,7 +560,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     const existingReview=journal.receipt.calls[index];
     const recovering=journal.receipt.route?.reason==='invalid_review';
     const completeProof=serverProof();
-    const verified=independentlyVerified(snapshot,env,compiled,completeProof)||sharedReportVerified(snapshot,env,compiled)||independentlyVerifiedComposition(snapshot,env,compiled);
+    const verified=independentlyVerified(snapshot,env,compiled,completeProof,compactInterpretation)||sharedReportVerified(snapshot,env,compiled)||independentlyVerifiedComposition(snapshot,env,compiled);
     additional?.observe?.('verify',performance.now()-verifyStarted);
     if(verified&&!existingReview){additional?.reviewDecision?.('server_proof');return true;}
     if(journal.receipt.route?.reason==='semantic_contradiction'||journal.receipt.route?.reason==='weak_semantic_contradiction'||additional?.weakReady===false)return false;

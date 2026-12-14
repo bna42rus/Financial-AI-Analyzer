@@ -4972,7 +4972,7 @@ test('R11 private replay diagnostic observes local success, model dependency and
  // Keep it as a positive optimization check; use a different published case
  // to exercise a genuinely model-dependent branch of this diagnostic.
  const optimized=modelRoutes.find((s:any)=>s.id==='weak-october-ledger');
- const model=modelRoutes.find((s:any)=>s.id==='food-t-model');
+ const model=modelRoutes.find((s:any)=>s.id==='food-bank-threshold-base');
  assert.ok(optimized&&model);
  const clone=structuredClone(model.turns[0]);
  const fixture=parseAcceptanceFixture(JSON.stringify({version:'cashneuro-acceptance-fixture/1',id:'synthetic-private-diagnostic',dataSet:'standard_ledger',corpus:'independent_holdout',scenarios:[
@@ -6128,13 +6128,18 @@ test('R11 weak-only fully proven shared-period reports use the server and exact 
 
 test('R11 weak-only recovery repairs invalid interpretation once, checks money and never repeats on replay',async()=>{
  const question='Рассчитай вклад 75000 рублей. Ставка 12% годовых. Срок 3 месяца. Капитализация ежемесячная. Пополнений нет.';
- const correct=intent('calculate',{calculator:'deposit',edits:[
+ const correct={calculator:'deposit',edits:[
   setLoan('principalRubles','75000','75000 рублей'),setLoan('annualRatePercent','12','12% годовых'),
-  setLoan('months',3,'3 месяца'),setLoan('capitalization',true,'Капитализация ежемесячная'),setLoan('monthlyAdditionRubles','0','Пополнений нет')]});
- const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,
+  setLoan('months',3,'3 месяца'),setLoan('capitalization',true,'Капитализация ежемесячная'),setLoan('monthlyAdditionRubles','0','Пополнений нет')]};
+ const systemPrompts:string[]=[];
+ const syntheticFetch:typeof fetch=async (url,options)=>{
+  systemPrompts.push(JSON.parse(String(options?.body)).messages[0].content);
+  return fetcher(url,options);
+ };
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,syntheticFetch,
   {projectId:'test/weak-recovery',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,undefined,'ready',true)});
  try{
-  const b={...await body(),text:question};outputs=[{relevance:'financial',intent:{}},correct];
+  const b={...await body(),text:question};outputs=[{relevance:'financial',intent:{}},{relevance:'financial',intent:{action:'calculate',...correct}}];
   const r=await run(b,target);
   assert.equal(r.json().result.status,'completed',r.body);
   assert.equal(r.json().answer.calculation.endingMinor,'7727258');
@@ -6142,6 +6147,11 @@ test('R11 weak-only recovery repairs invalid interpretation once, checks money a
   assert.ok(calls===2||calls===3);
   const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
   assert.equal(receipt.route.reason,'weak_invalid_interpretation');
+  assert.match(systemPrompts[0]!,/^Protocol cashneuro-understanding-compact\/1\n/u);
+  assert.match(systemPrompts[1]!,/Структура не прошла проверку/u);
+  assert.equal(receipt.result.timings.firstFailure,'wire_structure');
+  assert.deepEqual(receipt.result.timings.normalizations,['compact_wire_v1']);
+  assert.ok(receipt.result.timings.calls.every((call:any)=>call.bytes>0));
   assert.deepEqual(receipt.calls.map((c:any)=>c.phase),calls===2?['understand','understand']:['understand','understand','check_changes']);
   const rows=(await pg.owner.query("SELECT state,reported_model_version,settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
   assert.equal(rows.length,calls);

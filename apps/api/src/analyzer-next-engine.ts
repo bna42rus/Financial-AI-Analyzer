@@ -1,3 +1,4 @@
+import {understandingFamily} from './analyzer-next-contract.ts';
 import {readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import {assertReferences} from './operations.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
@@ -55,7 +56,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
  const received=performance.now();
  return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,strong,within})=>{
   const timings:NextTimings={version:'cashneuro-next-timings/2',understandMs:0,reviewMs:0,readMs:0,
-   routeMs:0,prepareMs:0,verifyMs:0,executeMs:0,serverWallBeforeCommitMs:0,route:'server',reviewDecision:'not_reached',calls:[]};
+   routeMs:0,prepareMs:0,verifyMs:0,executeMs:0,serverWallBeforeCommitMs:0,route:'server',family:understandingFamily(env.question),reviewDecision:'not_reached',calls:[]};
   if(!journal.receipt.route&&journal.receipt.calls.length===0&&checksFirstRequestStatus(env.question)){
    const unresolved=await within(async db=>(await db.query<{unresolved:boolean}>(`
     SELECT EXISTS (
@@ -88,7 +89,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     const started=performance.now();
     let bytes:number|null=null,reserved=false;
     try{return await model.complete(input,async()=>{await beforeDispatch();reserved=true;},value=>{bytes=value;},deadline);}
-    finally{timings.calls.push({phase:input.phase,model:model.bound.modelVersion,bytes,reserved,ms:Math.round(performance.now()-started)});}
+    finally{timings.calls.push({phase:input.phase,model:model.bound.modelVersion,bytes,reserved,contract:input.protocol??'cashneuro-intent-prototype/1',ms:Math.round(performance.now()-started)});}
    })});
   const cache=readCaches.get(pool)??new NextReadCache();
   readCaches.set(pool,cache);
@@ -203,7 +204,13 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     obligations:request=>within(db=>obligationDialog(db,userId,env,request)),
     registryRead:request=>within(db=>registryDialogRead(db,userId,env,request)),
     deadline:performance.now()+Math.max(0,nextModelDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime())),
-    diagnose:code=>{if(code==='bare_intent_v1')timings.normalization=code;else timings.firstFailure??=code;},
+    diagnose:(code,stage)=>{
+     if(code==='bare_intent_v1')timings.normalization=code;
+     else if(code==='compact_wire_v1'||code==='wire_layout_v1'||code==='source_wordform_v1')
+      timings.normalizations=[...new Set([...(timings.normalizations??[]),code])];
+     else if(stage==='retry')timings.retryFailure??=code;
+     else timings.firstFailure??=code;
+    },
     strong:strong?()=>observed(strong.model()):undefined,
     weakReady:provider.readiness?.weak===undefined||provider.readiness.weak==='ready',
     weakRecovery:provider.weakRecovery===true,

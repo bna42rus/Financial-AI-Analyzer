@@ -15,6 +15,7 @@ import {quotedCategoryUnion} from '../../../packages/analyzer/src/next/row-selec
 export const nextModelDeadlineMs=110_000;
 
 export type InterpretationFailure='invalid_wire'|'missing_evidence';
+export type InterpretationDetail='period_evidence'|'entity_missing'|'entity_ambiguous'|'composition_coverage'|'amount_evidence';
 export function mayRecoverInterpretation(state:State,env:Environment){
  if(state.running||state.failure||state.pending&&explicitNewTaskBody(env.question)===null)return false;
  const question=explicitNewTaskBody(env.question)??env.question;
@@ -36,7 +37,7 @@ export function knownInvalidWire(call:CallReceipt|undefined){
 /** A failed decode is recoverable only for a recognized read/calculator
  * contract, with a known receipt. Ambiguity and writes are never retried. */
 export function assessInterpretation(raw:unknown,state:State,env:Environment):{
- failure?:InterpretationFailure;prepared?:{intent:Intent;compiled:CompiledTask};eligible:boolean;
+ failure?:InterpretationFailure;detail?:InterpretationDetail;prepared?:{intent:Intent;compiled:CompiledTask};eligible:boolean;
 }{
  const eligible=mayRecoverInterpretation(state,env);
  let reply;
@@ -47,16 +48,19 @@ export function assessInterpretation(raw:unknown,state:State,env:Environment):{
   const compiled=compileTask(state,env,reply.intent);
   const graph=readOnlyCompositionEvidence(explicitNewTaskBody(env.question)??env.question);
   if(graph&&reply.intent.action!=='clarify'&&['read','calculate','report'].includes(reply.intent.action)&&
-   (reply.intent.action!=='report'||compiled.preparation.status==='unsupported'&&['TASK_COMPOSITION_SCOPE_UNRESOLVED','TASK_COMPOSITION_DEPENDENCY_REQUIRED','TASK_COMPOSITION_INPUT_REQUIRED'].includes(compiled.preparation.code)))return {failure:'missing_evidence',eligible};
+   (reply.intent.action!=='report'||compiled.preparation.status==='unsupported'&&['TASK_COMPOSITION_SCOPE_UNRESOLVED','TASK_COMPOSITION_DEPENDENCY_REQUIRED','TASK_COMPOSITION_INPUT_REQUIRED'].includes(compiled.preparation.code)))return {failure:'missing_evidence',detail:'composition_coverage',eligible};
   if(sharedReportEvidence(env.question,env.date)&&!sharedReportVerified(state,env,compiled))
-   return {failure:'missing_evidence',eligible};
+   return {failure:'missing_evidence',detail:'composition_coverage',eligible};
   return {prepared:{intent:reply.intent,compiled},eligible:false};
  }
  catch(error){
   if(error instanceof TypeError||error instanceof PreparationError){
    const code=error instanceof PreparationError?error.code:error.message;
    if(['TASK_EVIDENCE_MISSING','TASK_PERIOD_EVIDENCE_MISMATCH'].includes(code))
-    return {failure:'missing_evidence',eligible:eligible&&readOnlyRecoveryAction(reply.intent)};
+    return {failure:'missing_evidence',...(code==='TASK_PERIOD_EVIDENCE_MISMATCH'?{detail:'period_evidence' as const}:{}),eligible:eligible&&readOnlyRecoveryAction(reply.intent)};
+   if(code==='TASK_ENTITY_MISSING')return {detail:'entity_missing',eligible:false};
+   if(code==='TASK_ENTITY_AMBIGUOUS')return {detail:'entity_ambiguous',eligible:false};
+   if(code==='TASK_AMOUNT_LITERAL_REQUIRED')return {detail:'amount_evidence',eligible:false};
    return {eligible:false};
   }
   throw error;

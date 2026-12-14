@@ -11,6 +11,7 @@ import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter,exactTemporalRead} from './read-filters.ts';
 import {reportFollowUp} from './report-followup.ts';
 import {explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
+import {assistantAmountLiteral} from '../assistant-money.ts';
 import {readScopeWithoutPeriod} from './source-intent.ts';
 
 type ReadIntent=Extract<SimpleIntent,{action:'read'}>;
@@ -115,40 +116,63 @@ function expensesAndRefunds(phrase:string,date:string){
  ]);
 }
 
-/** Intersection only: each named condition must be explicit, unique and
- * independently compilable. Unrecognized clauses, aliases, alternative banks,
- * disjunctions and ambiguous category names stay on the reviewed path. */
-function qualifiedExpenseRead(phrase:string,env:Environment):ReadIntent|null{
- const prefix=/^(?:покажи|посчитай|найди) (?:расходы|траты) /u.source;
- const category=/(?:по категории|в категории|на) ("[^"]{1,160}"|[\p{L}\p{N} -]{1,160}?)/u.source;
- const bank=/по ([\p{L} -]+?)/u.source;
- const period=/(за .+?|с .+?|в .+?)/u.source;
- const amount=/((?:строго )?(?:дороже|больше) [\d \u00a0\u202f]+(?:[.,]\d{1,2})? ?(?:рублей|рубля|рубль|₽))/u.source;
- const forms=[
-  {order:[category,bank,period,amount],fields:['category','bank','period','amount']},
-  {order:[bank,category,amount,period],fields:['bank','category','amount','period']},
-  {order:[period,category,bank,amount],fields:['period','category','bank','amount']},
-  {order:[category,bank,amount,period],fields:['category','bank','amount','period']},
- ] as const;
- for(const form of forms){
-  const match=new RegExp(prefix+form.order.join(' ')+'$','u').exec(phrase);
-  if(!match)continue;
-  const values=Object.fromEntries(form.fields.map((field,i)=>[field,match[i+1]!]));
-  if(!values.period||!values.category||!values.bank||!values.amount||!isExactPeriodLiteral(values.period,env.date)||
-     !literalReadFilter('bank',values.bank)?.bankId)continue;
+/** Parse an intersection of typed clauses in any order. Every character
+ * between clauses must be consumed and every field must have a unique value. */
+function qualifiedRead(env:Environment,active:ReadTask|undefined):ReadIntent|null{
+ const question=env.question.trim().replace(/[?!.]+$/u,'');
+ const fresh=/^(?:(?:скажи|подскажи),?\s+)?(?:(?:покажи|посчитай|найди|выведи)\s+(расходы|траты|доходы)|сколько\s+(?:я\s+)?(потратил[а]?|заработал[а]?))\s+/iu.exec(question);
+ const follow=active&&!active.node.query.filter.rowSelection&&!active.node.query.options?.groupFilter&&/^(?:а(?:\s+теперь)?|теперь)[,:]?\s+/iu.exec(question);
+ const prefix=fresh||follow;
+ if(!prefix)return null;
+ const metric=fresh?(/^(?:доходы|заработал[а]?)$/iu.test(fresh[1]??fresh[2]!)?'income':'expenses'):active!.node.query.metric;
+ if(metric!=='income'&&metric!=='expenses')return null;
+ const tail=question.slice(prefix[0].length);
+ const words=[...tail.matchAll(/«[^»\n]{1,160}»|["“][^"”\n]{1,160}["”]|[^\s]+/gu)];
+ if(words.length<3||words.length>38||tail.length>420)return null;
+ type Edit=Parameters['conditions'][number];
+ const atom=(expression:string):Edit|null=>{
+  const text=foldSource(expression);
+  if(/^(?:за|с|в) /u.test(text)&&isExactPeriodLiteral(expression,env.date,active&&!fresh?active.node.query.filter:{}))return setPeriod(expression);
+  if(/^(?:(?:строго )?(?:дороже|больше|дешевле|меньше)|не (?:больше|меньше|менее|более)|от|до) [+-]?\d/u.test(text)){
+   try{assistantAmountLiteral(expression,'absolute_operation');return {field:'amount',op:'set',expression};}
+   catch(error){if(!(error instanceof TypeError))throw error;}
+  }
+  const bank=/^по\s+(.+)$/iu.exec(expression)?.[1]??expression;
+  if((/^по /u.test(text)||text.startsWith('кроме '))&&literalReadFilter('bank',bank)&&
+   !Object.values(env.catalog).some(items=>items.some(item=>foldSource(item.name)===foldSource(bank.replace(/^кроме\s+/iu,'')))))
+   return {field:'bank',op:'set',expression:bank};
+  const category=/^(?:в категории|по категории|на)\s+(.+)$/iu.exec(expression);
+  const excluded=/^кроме\s+(?:категории\s+)?(.+)$/iu.exec(expression);
+  const account=/^(?:по сч[её]ту|на сч[её]те|со сч[её]та)\s+(.+)$/iu.exec(expression);
+  const counterparty=/^(?:у контрагента|по контрагенту)\s+(.+)$/iu.exec(expression);
+  const field=category||excluded?'categories':account?'accounts':counterparty?'counterparties':null;
+  const name=(category??excluded??account??counterparty)?.[1];
+  if(!field||!name)return null;
   try{
-   const categories=env.catalog.categories;
-   const index=sourceNameIndex('categories',values.category,env.question,categories.map(c=>c.name));
-   const selected=categories[index];
-   if(!selected||('hidden' in selected&&selected.hidden===true)||!['expense','both'].includes(selected.role))continue;
-  }catch(error){if(error instanceof TypeError)continue;throw error;}
-  if(Object.values(env.catalog).some(items=>items.some(item=>foldSource(item.name)===values.bank)))continue;
-  return baseRead('expenses',[
-   setPeriod(values.period),{field:'categories',op:'set',expression:values.category},
-   {field:'bank',op:'set',expression:values.bank},{field:'amount',op:'set',expression:values.amount},
-  ]);
+   const items=env.catalog[field];
+   const item=items[sourceNameIndex(field,name,env.question,items.map(entry=>entry.name))];
+   if(!item||'hidden' in item&&item.hidden||field==='categories'&&(!('role' in item)||typeof item.role!=='string'||![metric==='expenses'?'expense':'income','both'].includes(item.role)))return null;
+   // The compiler requires the complete exclusion, followed by the name.
+   // Preserve the full user phrase, including a named role when present.
+   return {field,op:'set',expression:excluded?expression:name};
+  }catch(error){if(error instanceof TypeError)return null;throw error;}
+ };
+ const edges=words.map((first,start)=>words.slice(start,start+12).flatMap((last,i)=>{
+  const raw=tail.slice(first.index!,last.index!+last[0].length);
+  if(/[;!?,]/u.test(raw.replace(/(\d),(?=\d)|«[^»]+»|"[^"]+"|“[^”]+”/gu,'')))return [];
+  const edit=atom(raw);
+  return edit?[{edit,next:start+i+1}]:[];
+ }));
+ const interpretations:Edit[][]=[];
+ function walk(index:number,edits:Edit[]){
+  if(interpretations.length>1)return;
+  if(index===words.length){if(edits.length>=2)interpretations.push(edits);return;}
+  if(edits.length===5)return;
+  for(const {edit,next} of edges[index]!)if(!edits.some(other=>other.field===edit.field))walk(next,[...edits,edit]);
  }
- return null;
+ walk(0,[]);
+ if(interpretations.length!==1)return null;
+ return fresh?baseRead(metric,interpretations[0]):read({...empty,conditions:interpretations[0]!},continuation);
 }
 
 
@@ -543,7 +567,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   if(analytical.combined)return report([first,baseRead('gross_expenses',[{field:'kind',op:'set',expression:analytical.purchaseQuote??'покупки'},...analytical.parameters.conditions],{statistic:'mean'})]);
   return first;
  }
- const extra=qualifiedExpenseRead(phrase,env)??scopedComparison(phrase,env)??additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
+ const extra=qualifiedRead(env,active)??scopedComparison(phrase,env)??additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
  const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(excludeBank&&literalReadFilter('bank',excludeBank[1]!)&&(!excludeBank[2]||isExactPeriodLiteral(excludeBank[2],env.date)))

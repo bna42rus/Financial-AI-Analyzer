@@ -175,7 +175,21 @@ export function independentProof(state:State,env:Environment){
  return proveLocalTask(state,env)?.proof??null;
 }
 
-export function independentlyVerified(state:State,env:Environment,compiled:CompiledTask|null,proof=independentProof(state,env)){
+// A single positive branch with disjoint bank/category predicates is the
+// same intersection as these direct filters, including on split operations.
+// Never flatten alternatives, exclusions, inherited conflicts or other fields.
+function comparableReadQuery(query:Extract<Prepared,{kind:'read'}>['node']['query']){
+ const {rowSelection,...filter}=query.filter;
+ if(rowSelection?.length!==1)return query;
+ for(const {negated,filter:term} of rowSelection[0]!){
+  const keys=Object.keys(term);
+  if(negated||!keys.length||keys.some(key=>!['bankId','categoryIds','subcategoryIds'].includes(key)||Object.hasOwn(filter,key)))return query;
+  Object.assign(filter,term);
+ }
+ return {...query,filter};
+}
+
+export function independentlyVerified(state:State,env:Environment,compiled:CompiledTask|null,proof=independentProof(state,env),compact=false){
  const task=comparable(compiled);
  if(!task||!proof)return false;
  // The full grammar established no detail instruction only for auto/normal.
@@ -183,7 +197,16 @@ export function independentlyVerified(state:State,env:Environment,compiled:Compi
  // still needs exact equality, as does a model's detailed presentation.
  const presentation=proof.presentation.format==='auto'&&proof.presentation.detail==='normal'&&
   task.presentation.format==='auto'&&task.presentation.detail==='short'?proof.presentation:task.presentation;
- return isDeepStrictEqual(proof,{...task,presentation});
+ if(isDeepStrictEqual(proof,{...task,presentation}))return true;
+ if(!compact||task.kind!=='read'||proof.kind!=='read'||task.parent!==null||proof.parent!==null)return false;
+ const query=comparableReadQuery(task.node.query);
+ if(query===task.node.query)return false;
+ const {bank,categories,...other}=task.node.origins;
+ // These origins only record that the equivalent atoms were written in the
+ // logical branch. All scope and other provenance must still match exactly.
+ const origins={...other,bank:query.filter.bankId!==task.node.query.filter.bankId?proof.node.origins.bank:bank,
+  categories:query.filter.categoryIds!==task.node.query.filter.categoryIds?proof.node.origins.categories:categories};
+ return isDeepStrictEqual(proof,{...task,presentation,node:{...task.node,query,origins}});
 }
 
 /** Versioned at the decision boundary. The guarded ledger keeps the raw JSON.
@@ -206,15 +229,17 @@ export function restoreBareUnderstanding(raw:unknown,state:State,env:Environment
 export type LocalTaskProof=NonNullable<ReturnType<typeof proveLocalTask>>;
 /** Only an executable interpretation that contradicts a complete server
  * reading can trigger semantic escalation. Ambiguity and invalid plans cannot. */
-export function contradictsIndependentProof(raw:unknown,state:State,env:Environment,proof=independentProof(state,env)){
+export function contradictsIndependentProof(raw:unknown,state:State,env:Environment,proof=independentProof(state,env),compact=false){
  if(!proof)return false;
  try{
   const {intent}=parseUnderstanding(raw,state,env.question);
   if(!intent)return false;
   const task=comparable(compileTask(state,env,intent));
   // Different task kinds or presentation/binding alone are insufficient.
-  if(!task||task.kind!==proof.kind||task.parent!==proof.parent||!isDeepStrictEqual(task.presentation,proof.presentation))return false;
-  if(task.kind==='read'&&proof.kind==='read')return !isDeepStrictEqual(task.node.query,proof.node.query);
+  const samePresentation=task&&(isDeepStrictEqual(task.presentation,proof.presentation)||compact&&
+   task.presentation.format==='auto'&&task.presentation.detail==='short'&&proof.presentation.format==='auto'&&proof.presentation.detail==='normal');
+  if(!task||task.kind!==proof.kind||task.parent!==proof.parent||!samePresentation)return false;
+  if(task.kind==='read'&&proof.kind==='read')return !isDeepStrictEqual(task.node.query,proof.node.query)&&(!compact||!isDeepStrictEqual(comparableReadQuery(task.node.query),proof.node.query));
   if(task.kind==='calculation'&&proof.kind==='calculation')return !isDeepStrictEqual(task.input,proof.input);
   if(task.kind==='loan'&&proof.kind==='loan')return !isDeepStrictEqual(task.inputs,proof.inputs);
   return false;

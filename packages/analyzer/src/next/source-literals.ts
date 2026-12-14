@@ -10,7 +10,7 @@ export function sourceOccurrences(value:string,question:string){
  return found;
 }
 const unquote=(s:string)=>s.length>1&&(s[0]==='"'&&s.at(-1)==='"'||s[0]==="'"&&s.at(-1)==="'")?s.slice(1,-1).trim():s;
-type NameField='accounts'|'categories'|'counterparties';
+export type NameField='accounts'|'categories'|'counterparties';
 const prepositions={accounts:['с','со','на','по','из'],categories:['по','в','из','для'],counterparties:['у','по','для','от']};
 function rolePhrase(field:NameField,value:string){
  const words=value.split(' '),prep=prepositions[field].includes(words[0]!)?words.shift()!:null;
@@ -41,6 +41,25 @@ function quotedInflections(name:string){
   stem+(/[ьй]$/u.test(noun)?'я':'а')].join(' ');
  return [dative,genitive];
 }
+// Original offsets are kept separately from case and whitespace folding.
+export function namedSourceSpans(question:string){
+ if(question.length>1600)return [];
+ const words=[...question.matchAll(/«[^»\n]{1,160}»|["“][^"”\n]{1,160}["”]|[\p{L}\p{N}_]+(?:[-‑–][\p{L}\p{N}_]+)*/gu)];
+ return words.flatMap((first,index)=>words.slice(index,index+7).flatMap(last=>{
+  const start=first.index!,end=last.index!+last[0].length;
+  const text=question.slice(start,end);
+  return text.length<=160&&!/[;!?\n]/u.test(text)?[{text,start,end}]:[];
+ }));
+}
+function categoryAlias(value:string){
+ const term=resolveLexeme('expense_category',unquote(value),false);
+ return term.status==='known'?term.key:null;
+}
+export function namedSourceRole(field:NameField,start:number,question:string){
+ const prefix=foldSource(question.slice(0,start)),length=prefix.length;
+ return roleSource(field,null,length,question)||
+  field==='categories'&&/(?:^| )на$/u.test(prefix)&&!/(?:^| )(?:не|без|кроме|исключая) на$/u.test(prefix);
+}
 export function sourceNameIndex(field:NameField,expression:string,question:string,names:readonly string[]):number{
  const value=foldSource(expression),folded=names.map(foldSource);
  // A catalog name itself may begin with a role word. Keep that interpretation;
@@ -48,7 +67,11 @@ export function sourceNameIndex(field:NameField,expression:string,question:strin
  const role=rolePhrase(field,value),forms=new Set([value,unquote(value),...(role?[role.name]:[])]);
  const label=unquote(value);
  const isQuoted=unquote(value)!==value||sourceOccurrences('"'+label+'"',question).length>0||sourceOccurrences("'"+label+"'",question).length>0;
- const candidates=folded.flatMap((n,i)=>forms.has(n)||isQuoted&&quotedInflections(n).includes(label)?[i]:[]);
+ const alias=field==='categories'?categoryAlias(role?.name??label):null;
+ const aliasEvidence=alias!==null&&sourceOccurrences(expression,question).some(span=>
+  !!role||namedSourceRole(field,span.start,foldSource(question)));
+ const direct=folded.flatMap((n,i)=>forms.has(n)||isQuoted&&quotedInflections(n).includes(label)?[i]:[]);
+ const candidates=direct.length||!aliasEvidence?direct:folded.flatMap((n,i)=>categoryAlias(n)===alias?[i]:[]);
  if(candidates.length!==1)throw new TypeError(candidates.length?'TASK_ENTITY_AMBIGUOUS':'TASK_ENTITY_MISSING');
  const name=folded[candidates[0]!]!;
  if(isQuoted&&name!==label&&quotedInflections(name).includes(label)){
@@ -67,6 +90,7 @@ export function sourceNameIndex(field:NameField,expression:string,question:strin
   if(selected.length)return candidates[0]!;
   throw new TypeError('TASK_EVIDENCE_MISSING');
  }
+ if(aliasEvidence&&categoryAlias(name)===alias&&name!==label)return candidates[0]!;
  const spans=folded.flatMap(n=>sourceOccurrences(n,question).filter(s=>{const before=source[s.start-1];return before!=='\"'&&before!=="'"||source[s.end]===before;}).map(s=>({...s,name:n})));
  const maximal=spans.filter(a=>!spans.some(b=>b.start<=a.start&&b.end>=a.end&&(b.start<a.start||b.end>a.end)));
  if(!maximal.some(s=>s.name===name&&(literal||!!role&&roleSource(field,role.prep,s.start,question))))throw new TypeError('TASK_EVIDENCE_MISSING');

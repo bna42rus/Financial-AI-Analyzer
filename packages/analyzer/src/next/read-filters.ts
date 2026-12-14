@@ -1,6 +1,7 @@
 import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {Condition} from '../task-context.ts';
-import {foldSource} from './source-literals.ts';
+import {foldSource,namedSourceRole,namedSourceSpans,sourceNameIndex,sourceOccurrences} from './source-literals.ts';
+import type {Environment} from './tasks.ts';
 import {isExactPeriodLiteral,periodExpression} from './period.ts';
 import {singleWeekday} from './weekdays.ts';
 
@@ -36,6 +37,42 @@ export function literalReadFilter(field:Condition,expression:string):OperationsF
  if(field==='amount'&&/^(?:платежи|списания|списаний|списано|списали)$/u.test(text))return {amountThrough:'-1',amountBasis:'signed_operation'};
  if(field==='amount'&&/^(?:поступления|поступлений|зачисления|зачислений|поступило|зачислено)$/u.test(text))return {amountFrom:'1',amountBasis:'signed_operation'};
  return null;
+}
+
+/** Recover one exact source slice for one closed, named condition. An
+ * occurrence in another role or an ambiguous catalog can't supply evidence. */
+export function namedReadEvidence(field:string,expression:string,env:Environment):string|null{
+ if(sourceOccurrences(expression,env.question).length)return null;
+ const spans=namedSourceSpans(env.question);
+ if(field==='bank'){
+  const wanted=literalReadFilter('bank',expression);
+  if(!wanted)return null;
+  const bankMatches=spans.flatMap(span=>{
+   const filter=literalReadFilter('bank',span.text);
+   if(!filter)return [];
+   const prefix=foldSource(env.question.slice(0,span.start));
+   if(filter.excludedBank){
+    if(/(?:^| )(?:не|без|кроме|исключая)$/u.test(prefix))return [];
+   }else if(!/(?:^| )(?:по|в|у)$/u.test(prefix)||/(?:^| )(?:не|без|кроме|исключая) (?:по|в|у)$/u.test(prefix))return [];
+   if(Object.values(env.catalog).some(items=>items.some(item=>foldSource(item.name)===foldSource(span.text))))return [];
+   return [{...span,filter}];
+  });
+  const explicit=bankMatches.filter(hit=>!bankMatches.some(other=>other.start<=hit.start&&other.end>=hit.end&&other!==hit));
+  return explicit.length===1&&explicit[0]!.filter.bankId===wanted.bankId&&explicit[0]!.filter.excludedBank===wanted.excludedBank?explicit[0]!.text:null;
+ }
+ if(field!=='categories'&&field!=='accounts'&&field!=='counterparties')return null;
+ const names=env.catalog[field].map(item=>item.name);
+ const hits=spans.flatMap(span=>{
+  if(!namedSourceRole(field,span.start,env.question))return [];
+  try{return [{...span,index:sourceNameIndex(field,span.text,env.question,names)}];}
+  catch(error){if(error instanceof TypeError)return [];throw error;}
+ });
+ const explicit=hits.filter(hit=>!hits.some(other=>other.start<=hit.start&&other.end>=hit.end&&other!==hit));
+ if(explicit.length!==1)return null;
+ const hit=explicit[0]!;
+ try{
+  return sourceNameIndex(field,expression,expression,names)===hit.index?hit.text:null;
+ }catch(error){if(error instanceof TypeError)return null;throw error;}
 }
 
 // The finance engine uses minutes. "С" includes the minute, "после" skips it.

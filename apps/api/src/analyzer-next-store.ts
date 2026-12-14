@@ -1,3 +1,4 @@
+import type {WireNormalization} from './analyzer-next-compact.ts';
 /** Fenced request ownership across short transactions. Network work never
  * holds a connection from the shared pool. */
 import {createHash,randomUUID} from 'node:crypto';
@@ -34,8 +35,8 @@ export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
 export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;reviewMs:number;readMs:number;
  routeMs:number;prepareMs:number;verifyMs:number;executeMs:number;serverWallBeforeCommitMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;
- readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'>;normalization?:'bare_intent_v1';failureCode?:string;
- calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean}[]};
+ readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
+ calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
 export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
 export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};

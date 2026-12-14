@@ -234,7 +234,7 @@
         {
           "text": "Сколько потратил на продукты по Т-Банку за октябрь 2026?",
           "status": "completed",
-          "route": "weak",
+          "route": "server",
           "checks": [
             {
               "id": "metric",
@@ -294,7 +294,7 @@
         {
           "text": "Сколько потратил на продукты по Сберу за октябрь 2026?",
           "status": "completed",
-          "route": "weak",
+          "route": "server",
           "checks": [
             {
               "id": "metric",

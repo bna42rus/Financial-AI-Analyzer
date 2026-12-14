@@ -1,3 +1,4 @@
+import {compactUnderstandingCall} from './analyzer-next-compact.ts';
 import {groupFilterEditSchema,continuedGroupFilterEditSchema,selectedGroupTotalFact} from '../../../packages/analyzer/src/group-filter.ts';
 import {rowSelectionEditSchema} from '../../../packages/analyzer/src/next/row-selection.ts';
 import {expressionUnderstanding,extendedExpressionOperatorGuide,semanticExpressionUnderstanding} from './analyzer-next-expression-contract.ts';
@@ -271,6 +272,14 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  const current=unprojectedNextUnderstandingCall(projected,stored,undefined,false);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
  return availableTopLevelBindings(current,projected);
+}
+
+/** Resolve by fingerprint before adopting the compact wire for a new call. */
+export function weakUnderstandingCall(input:ProviderInput,stored:CallReceipt|undefined,compact:boolean):CompletionInput{
+ const legacy=nextUnderstandingCall(input,stored);
+ if(stored?.fingerprint===nextCallFingerprint(legacy)||!stored&&!compact)return legacy;
+ const current=compactUnderstandingCall(nextUnderstandingCall(input));
+ return !stored||stored.fingerprint===nextCallFingerprint(current)?current:legacy;
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */
