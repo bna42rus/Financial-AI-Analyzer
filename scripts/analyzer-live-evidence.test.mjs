@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {liveAcceptanceEvidence} from './analyzer-live-evidence.mjs';
 import {acceptanceBatches} from './analyzer-acceptance-batches.mjs';
-import {cloudOssModel,deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
+import {cloudOssModel,deepSeekStrongPilotProfile,acceptanceBatchQuote} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {tokenCost} from '../packages/analyzer/src/cost.ts';
 const runnerSha='a'.repeat(40),deployedSha='b'.repeat(40),offlineEvidenceSha='c'.repeat(64),runId='11111111-1111-4111-8111-111111111111',opts={runnerSha,deployedSha,offlineEvidenceSha};
 const fixture={id:'proof',sha256:'d'.repeat(64),corpus:'public_dev',dataSet:'empty_workspace',scenarios:[{id:'dialogue',links:['O001'],variant:'open',turns:[{route:'server',status:'completed'},{route:'weak_one',status:'completed'}]}]};
@@ -29,3 +29,22 @@ test('batch planner preserves whole dialogues and every scenario exactly once, l
 });
 
 test('empty or partial transcript fails closed with explicit missing records',()=>{const r=liveAcceptanceEvidence(fixture,'',opts);assert.equal(r.status,'INCOMPLETE_OR_FAILED');assert.equal(r.counts.NOT_RUN,2);assert.equal(r.measurements.finalSpentAtoms,null);});
+
+test('weak-only comparison can improve the route to server, but cannot count as mixed acceptance',()=>{
+ const f=structuredClone(fixture),a=structuredClone(entries);
+ f.scenarios[0].turns[1].route='strong_direct';
+ a[0][1].kind='staging_weak_only_comparison';a[0][1].planned[1].expected='strong_direct';
+ a[2][1].modelMode='weak_only';a[2][1].originalRouteOk=true;
+ a[3][1]={...row(2,{}),expectedRoute:'strong_direct',actualRoute:'server',modelMode:'weak_only',originalRouteOk:false};
+ const limit=acceptanceBatchQuote(2,{price,inputTokens:131072,outputTokens:2400},'weak_only').toString();
+ a[1][1].serverLimitAtoms=limit;
+ a[5][1].requests=[a[2][1],a[3][1]].map(r=>({id:r.requestId,calls:r.calls,inputTokens:r.inputTokens,outputTokens:r.outputTokens,spentAtoms:r.spentAtoms,heldAtoms:r.heldAtoms}));
+ a[5][1].monthlySpentAtoms='0';a[5][1].limitAtoms=limit;
+ const mode={...opts,modelMode:'weak_only'};
+ const report=liveAcceptanceEvidence(f,render(a),mode);
+ assert.equal(report.status,'PASS');assert.equal(report.version,'cashneuro-verified-weak-only-comparison/1');
+ assert.notEqual(liveAcceptanceEvidence(f,render(a),opts).status,'PASS');
+ for(const patch of [x=>x[3][1].modelMode='mixed',x=>x[3][1].originalRouteOk=true,x=>x[1][1].serverLimitAtoms='100',x=>x[3][1].checks.answer=false]){
+  const altered=structuredClone(a);patch(altered);assert.notEqual(liveAcceptanceEvidence(f,render(altered),mode).status,'PASS');
+ }
+});

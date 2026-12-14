@@ -19,7 +19,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createAcceptancePacer} from './analyzer-acceptance-pacing.ts';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
-import {acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,assertLiveAcceptanceFixture,assertRegisteredPublicAcceptanceFixture,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
+import {acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,weakOnlyRouteMatches,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,assertLiveAcceptanceFixture,assertRegisteredPublicAcceptanceFixture,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
 import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 import {acceptanceClockDay} from './analyzer-calendar-oracle.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
@@ -337,8 +337,7 @@ try{
   }
   const calendarAnchor=calendarStarted===acceptanceClockDay()?calendarStarted:undefined;
   const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections,rowLabels,calendarAnchor):null;
-  const comparisonRouteOk=weakOnly&&fixtureResult&&['server','weak_one','weak_review'].includes(fixtureResult.actualRoute)&&
-   (c.acceptance?.expected.route!=='server'||fixtureResult.actualRoute==='server');
+  const comparisonRouteOk=weakOnly&&fixtureResult&&c.acceptance&&weakOnlyRouteMatches(c.acceptance.expected.route,fixtureResult.actualRoute);
   const modelOk=!routing||billingSafe&&(fixtureResult?(weakOnly?comparisonRouteOk:fixtureResult.routeOk):path?path.ok:Number(receipt.calls)<=2);
   const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0&&r.answer?.proposal===undefined),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
   const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});

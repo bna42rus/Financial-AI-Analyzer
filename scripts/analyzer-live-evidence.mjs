@@ -4,11 +4,11 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {observedAcceptanceRoute,fixtureRouteMatches,selectAcceptanceScenarios,parseAcceptanceFixture,assertRegisteredPublicAcceptanceFixture} from './analyzer-acceptance-fixture.ts';
+import {observedAcceptanceRoute,fixtureRouteMatches,weakOnlyRouteMatches,selectAcceptanceScenarios,parseAcceptanceFixture,assertRegisteredPublicAcceptanceFixture} from './analyzer-acceptance-fixture.ts';
 import {validOracleDay} from './analyzer-calendar-oracle.ts';
 import {routingLedgerSafe} from './analyzer-routing-selection.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
-import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
+import {deepSeekStrongPilotProfile,acceptanceBatchQuote} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {tokenPrice} from '../packages/analyzer/src/cost.ts';
 const sha=/^[a-f0-9]{64}$/u,revision=/^[a-f0-9]{40}$/u,uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 const integer=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
@@ -17,7 +17,9 @@ const code=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,100}$/u.test(v)?v:null;
 const statuses=['PASS','FAIL','BLOCKED','NOT_RUN'];
 const digest=v=>createHash('sha256').update(v).digest('hex');
 const counts=rows=>Object.fromEntries(statuses.map(s=>[s,rows.filter(r=>r.status===s).length]));
-export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlineEvidenceSha}){
+export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlineEvidenceSha,modelMode='mixed'}){
+ if(!['mixed','weak_only'].includes(modelMode))throw Error('LIVE_EVIDENCE_MODEL_MODE_INVALID');
+ const weakOnly=modelMode==='weak_only';
  if(!revision.test(runnerSha)||!revision.test(deployedSha)||!sha.test(offlineEvidenceSha))throw Error('LIVE_EVIDENCE_REVISION_REQUIRED');
  const violations=new Set(),bad=x=>violations.add(x);
  const plan=fixture.scenarios.flatMap(s=>s.turns.map((t,i)=>({name:s.id+'-t'+String(i+1).padStart(2,'0'),expected:t.route,scenario:s.id,turn:i+1,links:s.links,variant:s.variant,outcome:t.status,calendarOracle:t.calendarOracle})));
@@ -36,7 +38,7 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
  const one=kind=>{const values=records.get(kind)??[];if(values.length!==1){bad('MISSING_OR_DUPLICATE_'+kind);return null;}return values[0];};
  const m=one('MANIFEST'),p=one('PRICING'),s=one('SUMMARY'),a=one('FINAL_ACCOUNTING'),post=one('RELEASE_POSTCHECK'),exit=one('RUNNER_EXIT');
  const runId=m?.runId;
- if(!uuid.test(runId??'')||m?.version!=='cashneuro-live-evidence/1'||m.kind!=='staging_live'||m.runnerSha!==runnerSha||m.deployedSha!==deployedSha||
+ if(!uuid.test(runId??'')||m?.version!=='cashneuro-live-evidence/1'||m.kind!==(weakOnly?'staging_weak_only_comparison':'staging_live')||m.runnerSha!==runnerSha||m.deployedSha!==deployedSha||
  m.deploymentVerification!=='WRAPPER_PRECHECK_PASSED_POSTCHECK_REQUIRED'||m.offlineEvidenceSha!==offlineEvidenceSha||
  !equal(m.fixture,{id:fixture.id,sha256:fixture.sha256,corpus:fixture.corpus,independence:'DECLARED_NOT_VERIFIED',dataSet:fixture.dataSet})||
  !equal(m.planned,plan.map(({name,expected})=>({name,expected}))))bad('MANIFEST_MISMATCH');
@@ -46,6 +48,7 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
  try{
   if(!p||p.runId!==runId||!equal(p.strong,deepSeekStrongPilotProfile.price)||!atoms(p.serverLimitAtoms))throw Error();
   weakPrice=tokenPrice(p.weak);
+  if(weakOnly&&p.serverLimitAtoms!==acceptanceBatchQuote(plan.length,{price:weakPrice,inputTokens:131072,outputTokens:2400},'weak_only').toString())throw Error();
  }catch{bad('PRICING_INVALID');}
  const byCase=new Map(),requestIds=new Set(),reportedRequests=new Map();
  for(const row of records.get('CASE')??[]){
@@ -66,7 +69,8 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
   const actual=observedAcceptanceRoute(row);
   const valid=!!weakPrice&&uuid.test(row.requestId??'')&&row.replayed===false&&row.billingChecked===true&&
    [row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)&&atoms(row.spentAtoms)&&atoms(row.heldAtoms)&&
-   routingLedgerSafe(row,true,weakPrice)&&actual===row.actualRoute&&fixtureRouteMatches(want.expected,actual)&&
+   routingLedgerSafe(row,!weakOnly,weakPrice)&&actual===row.actualRoute&&
+   (weakOnly?row.modelMode==='weak_only'&&row.originalRouteOk===fixtureRouteMatches(want.expected,actual)&&weakOnlyRouteMatches(want.expected,actual):row.modelMode!=='weak_only'&&fixtureRouteMatches(want.expected,actual))&&
    row.expectedRoute===want.expected&&row.actualStatus===want.outcome&&row.scenario===want.scenario&&row.turn===want.turn&&equal(row.links,want.links)&&row.variant===want.variant&&
    (!want.calendarOracle||validOracleDay(row.calendarAnchor))&&row.checks?.answer===true&&row.checks.status===true&&row.checks.route===true&&row.checks.billing===true&&
    Array.isArray(row.failedAssertions)&&row.failedAssertions.length===0&&row.failureClass===null;
@@ -94,12 +98,14 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
    if(spent>BigInt(a.monthlySpentAtoms)||BigInt(a.monthlySpentAtoms)+BigInt(a.monthlyHeldAtoms)>BigInt(a.limitAtoms))bad('FINAL_BUDGET_MISMATCH');}
  }
  const ms=rows.filter(r=>r.ms!==null).map(r=>r.ms).sort((a,b)=>a-b);
- return {version:'cashneuro-verified-live-batch/1',kind:'operator_supplied_staging_transcript',runnerSha,deployedSha,fixture:fixture.id,fixtureSha:fixture.sha256,offlineEvidenceSha,
+ return {version:weakOnly?'cashneuro-verified-weak-only-comparison/1':'cashneuro-verified-live-batch/1',kind:'operator_supplied_staging_transcript',modelMode,runnerSha,deployedSha,fixture:fixture.id,fixtureSha:fixture.sha256,offlineEvidenceSha,
   runId:uuid.test(runId??'')?runId:null,independence:'NOT_VERIFIED',status:c.PASS===plan.length&&plan.length>0&&!violations.size?'PASS':'INCOMPLETE_OR_FAILED',planned:plan.length,counts:c,violations:[...violations],
   measurements:{finalSpentAtoms:finalSpend,finalHeldAtoms:finalHeld,finalCalls,msP50:ms.length?ms[Math.ceil(ms.length*.5)-1]:null,msP95:ms.length?ms[Math.ceil(ms.length*.95)-1]:null},rows};
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
- const [transcript,runnerSha,deployedSha,fixturePath,offlinePath,selected,...extra]=process.argv.slice(2);
+ const args=process.argv.slice(2),weakOnly=args.at(-1)==='--weak-only';
+ if(weakOnly)args.pop();
+ const [transcript,runnerSha,deployedSha,fixturePath,offlinePath,selected,...extra]=args;
  if(!transcript||!fixturePath||!offlinePath||extra.length)throw Error('LIVE_EVIDENCE_ARGUMENTS');
  const {loadPublicAcceptanceFixtures}=await import('./analyzer-v2-coverage.mjs');
  const offline=await readFile(offlinePath,'utf8');
@@ -107,7 +113,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  verifyOfflineAcceptanceEvidence(registered,JSON.parse(offline),runnerSha);
  const fixture=selectAcceptanceScenarios(parseAcceptanceFixture(await readFile(fixturePath,'utf8')),selected?.split(','));
  assertRegisteredPublicAcceptanceFixture(fixture,registered);
- const report=liveAcceptanceEvidence(fixture,await readFile(transcript,'utf8'),{runnerSha,deployedSha,offlineEvidenceSha:digest(offline)});
+ const report=liveAcceptanceEvidence(fixture,await readFile(transcript,'utf8'),{runnerSha,deployedSha,offlineEvidenceSha:digest(offline),modelMode:weakOnly?'weak_only':'mixed'});
  console.log(JSON.stringify(report,null,2));
  if(report.status!=='PASS')process.exitCode=2;
 }

@@ -15,7 +15,8 @@ function readReport(path) {
  return JSON.parse(readAcceptanceBytes(path, 16_000_000, 'LIVE_COMPARISON_REPORT_INVALID').text);
 }
 function cases(report) {
- if (report?.version !== 'cashneuro-verified-live-batch/1' || !matches(revision, report.deployedSha) ||
+ if (!['cashneuro-verified-live-batch/1','cashneuro-verified-weak-only-comparison/1'].includes(report?.version) ||
+     (report.version==='cashneuro-verified-weak-only-comparison/1'?report.modelMode!=='weak_only':report.modelMode!==undefined&&report.modelMode!=='mixed') || !matches(revision, report.deployedSha) ||
      !matches(digest, report.fixtureSha) || !matches(key, report.fixture) || !Array.isArray(report.rows) ||
      report.rows.length < 1 || report.planned !== report.rows.length) throw Error('LIVE_COMPARISON_REPORT_INVALID');
  const rows = new Map();
@@ -58,8 +59,8 @@ export function compareLiveEvidence(baseline, candidate) {
  }
  return {
   version: 'cashneuro-live-comparison/1', fixture: baseline.fixture,
-  baseline: { sha: baseline.deployedSha, status: baseline.status, ...totals([...left.values()]) },
-  candidate: { sha: candidate.deployedSha, status: candidate.status, ...totals([...right.values()]) },
+  baseline: { sha: baseline.deployedSha, modelMode: baseline.modelMode??'mixed', status: baseline.status, ...totals([...left.values()]) },
+  candidate: { sha: candidate.deployedSha, modelMode: candidate.modelMode??'mixed', status: candidate.status, ...totals([...right.values()]) },
   qualityChanges, routeChanges,
   scenarios: [...scenarios].map(([id, rows]) => ({ id, baseline: totals(rows.baseline), candidate: totals(rows.candidate) })),
  };
