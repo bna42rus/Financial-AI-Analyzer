@@ -4967,10 +4967,17 @@ test('R11 private replay diagnostic observes local success, model dependency and
  const {parseAcceptanceFixture}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  const load=(name:string)=>JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+name+'.json',import.meta.url),'utf8'));
  const local=load('standard-ledger-variants').scenarios[0];
- const model=load('standard-ledger-model-routes').scenarios[0];
+ const modelRoutes=load('standard-ledger-model-routes').scenarios;
+ // The shared-period report is now independently provable on the server.
+ // Keep it as a positive optimization check; use a different published case
+ // to exercise a genuinely model-dependent branch of this diagnostic.
+ const optimized=modelRoutes.find((s:any)=>s.id==='weak-october-ledger');
+ const model=modelRoutes.find((s:any)=>s.id==='food-t-model');
+ assert.ok(optimized&&model);
  const clone=structuredClone(model.turns[0]);
  const fixture=parseAcceptanceFixture(JSON.stringify({version:'cashneuro-acceptance-fixture/1',id:'synthetic-private-diagnostic',dataSet:'standard_ledger',corpus:'independent_holdout',scenarios:[
   {...local,id:'local-pass'},
+  {...optimized,id:'optimized-local',turns:[{...optimized.turns[0],route:'server'}]},
   {...model,id:'requires-model',turns:[clone,{...clone,text:'А теперь отдельно за ноябрь 2026 года.'}]},
   {...model,id:'wrong-server',turns:[{...clone,route:'server'},{...clone,route:'server',text:'А теперь за ноябрь 2026 года.'}]}
  ]}));
@@ -4980,13 +4987,13 @@ test('R11 private replay diagnostic observes local success, model dependency and
  await assert.rejects(runLocalLedgerFixture(t,fixture.id,'',fixture),/Private offline replay has failed or blocked turns/);
  const line=messages.find(s=>s.startsWith('PRIVATE_OFFLINE '));assert.ok(line);
  const report=JSON.parse(line.slice('PRIVATE_OFFLINE '.length));
- assert.equal(report.pass,1);assert.equal(report.modelRequired,1);assert.equal(report.fail,1);assert.equal(report.dependencyBlocked,2);
+ assert.equal(report.pass,2);assert.equal(report.modelRequired,1);assert.equal(report.fail,1);assert.equal(report.dependencyBlocked,2);
  assert.equal(report.routeMismatch,1);assert.equal(report.financeUnchanged,true);assert.equal(report.paidCalls,0);
  assert.deepEqual(report.turnEvidence.map((row:any)=>[row.case,row.status,row.reason]),[
-  ['local-pass-t01','pass',null],['requires-model-t01','modelRequired','MODEL_NOT_TESTED'],['requires-model-t02','dependencyBlocked','DEPENDENCY_FAILED'],
+  ['local-pass-t01','pass',null],['optimized-local-t01','pass',null],['requires-model-t01','modelRequired','MODEL_NOT_TESTED'],['requires-model-t02','dependencyBlocked','DEPENDENCY_FAILED'],
   ['wrong-server-t01','fail','UNEXPECTED_MODEL_ROUTE'],['wrong-server-t02','dependencyBlocked','DEPENDENCY_FAILED']
  ]);
- assert.ok(report.turnEvidence[0].simulatedCalls===0&&report.turnEvidence[1].simulatedCalls>0&&report.turnEvidence[3].simulatedCalls>0);
+ assert.ok(report.turnEvidence[0].simulatedCalls===0&&report.turnEvidence[1].simulatedCalls===0&&report.turnEvidence[2].simulatedCalls>0&&report.turnEvidence[4].simulatedCalls>0);
 });
 // Public examples here only exercise the private isolated executors. They
 // are deliberately not independent quality evidence or part of the holdout.

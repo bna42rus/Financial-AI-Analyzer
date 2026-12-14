@@ -2,6 +2,7 @@
 The original dispatch receipt remains unknown. No model calls or financial writes.
 """
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import re
 import runpy
 import stat
 import subprocess
-from uuid import UUID
+import sys
 
 
 RESERVE = 16490496000
@@ -192,14 +193,30 @@ def main():
     args = parser.parse_args()
     if os.geteuid() != 0 or args.apply != args.operator_confirms_unbilled:
         raise RuntimeError(ERROR)
+    # The same lock as the trusted staging promotion and paid controller.
+    # Do not race a release switch or an executing approved acceptance job.
+    lock_path = Path('/run/lock/cashneuro-assistant-install.lock')
+    with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'rb') as guard:
+        info = os.fstat(guard.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise RuntimeError(ERROR)
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        reconcile(args)
+
+
+def reconcile(args):
     actual = subprocess.check_output(['/usr/bin/systemctl', 'show', 'cashneuro-staging-api@finance.service',
                                      '--property=WorkingDirectory', '--value'], text=True).strip()
     if actual != str(ROOT / 'apps/api'):
         raise RuntimeError(ERROR)
     owner = permit_owner()
+    config = root_json(Path('/etc/cashneuro/ai/assistant-staging.json'))
+    permit = root_json(Path('/etc/cashneuro-analyzer-acceptance') / ('authorization-' + RUN + '.json'), False)
+    if config.get('realm') != 'staging/finance' or config.get('sourceSha256') != permit.get('sourceSha256'):
+        raise RuntimeError(ERROR)
     account = runpy.run_path(str(ROOT / 'scripts/diagnose-analyzer-account-staging.py'))
     container = account['database']()
-    command = ['docker', 'exec', '-i', container, 'sh', '-c',
+    command = ['/usr/bin/docker', 'exec', '-i', container, 'sh', '-c',
                'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq']
     def execute(apply):
         result = subprocess.run(command, input=query(owner, apply), text=True, capture_output=True, timeout=20)
@@ -223,5 +240,5 @@ if __name__ == '__main__':
         main()
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         code = str(error) if isinstance(error, RuntimeError) and re.fullmatch('[A-Z_]{3,80}', str(error)) else 'ACCEPTANCE_RECONCILIATION_FAILED'
-        print(code, file=__import__('sys').stderr, flush=True)
+        print(code, file=sys.stderr, flush=True)
         raise SystemExit(1)
