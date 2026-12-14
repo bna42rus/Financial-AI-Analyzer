@@ -6080,3 +6080,41 @@ test('market-only analyzer refuses bank shopping locally without calls or extern
  }
  assert.equal(calls,before);assert.equal(requests,0);
 });
+
+test('R11 weak-only fully proven shared-period reports use the server and exact operation selections',async()=>{
+ const labels=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ const before=calls;
+ const cases=[
+  {question:'Сделай отдельные отчёты по расходам и доходам за октябрь 2026 года.',from:'2026-10-01',through:'2026-10-31',grouping:'none',
+   sections:[{metric:'expenses',total:'610000',labels:[1,2,3,4,8]},{metric:'income',total:'4530000',labels:[5,9]}]},
+  {question:'Нужны отдельные разделы по расходам и возвратам за ноябрь 2026 года. Покажи по категориям обе выборки за этот период.',from:'2026-11-01',through:'2026-11-30',grouping:'category',
+   sections:[{metric:'expenses',total:'740000',labels:[10,11,12,13,15,16,17]},{metric:'refunds',total:'40000',labels:[13]}]},
+ ];
+ for(const item of cases){
+  const b={...await body(),text:item.question},r=await run(b);
+  assert.equal(r.statusCode,200,r.body);
+  const {answer,result}=r.json();
+  assert.equal(result.status,'completed',r.body);
+  assert.equal(result.understandingCalls,0);
+  assert.equal(answer.mode,'deterministic');
+  assert.equal(answer.proposal,undefined);
+  assert.equal(answer.report.sections.length,item.sections.length);
+  for(const [i,s] of item.sections.entries()){
+   const part=answer.report.sections[i].answer;
+   assert.equal(part.query.metric,s.metric);
+   assert.equal(part.query.grouping,item.grouping);
+   assert.equal(part.query.filter.from,item.from);
+   assert.equal(part.query.filter.through,item.through);
+   assert.equal(part.analysis.value,s.total);
+   const selection=await request('/finance/operations-selection',{generation,revision,query:{filter:{...part.query.filter,metric:part.query.metric}}});
+   assert.equal(selection.statusCode,200,selection.body);
+   assert.deepEqual(selection.json().operationIds.sort(),s.labels.map(id=>labels.get(id)).sort());
+  }
+  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+  assert.equal(receipt.result.timings.route,'server');
+  assert.deepEqual(receipt.calls,[]);
+  assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0].n),0);
+ }
+ assert.equal(calls,before);
+});
