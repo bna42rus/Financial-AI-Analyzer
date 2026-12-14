@@ -590,7 +590,39 @@ def restore(state, helper):
     save(STATE / "current.json", {**state, "phase": "restored"})
 
 
-def promote(sha, helper):
+def metered_settings(config):
+    """Owner-approved conversion preserves the exact ledger cutover and credentials."""
+    if config.get("realm") != "staging/finance":
+        fail("STAGING_PROMOTION_WRONG_REALM")
+    cost = config.get("cost", {})
+    project = cost.get("projectId", "")
+    if not isinstance(project, str) or not project.startswith("staging/") or project.startswith("staging/acceptance/"):
+        fail("STAGING_PROMOTION_METERED_POLICY_INVALID")
+    monthly = config.get("monthly")
+    if type(monthly) is not dict:
+        fail("STAGING_PROMOTION_METERED_POLICY_INVALID")
+    version = monthly.get("version")
+    if version == "cashneuro-staging-monthly/3":
+        reference = monthly.get("ledgerReferenceRub")
+        fields = {"version", "limitRub", "ledgerReferenceRub", "activatedAt"}
+        if reference == "150":
+            fields.add("restartedAt")
+        if reference not in ("100", "150") or set(monthly) != fields or monthly.get("limitRub") is not None:
+            fail("STAGING_PROMOTION_METERED_POLICY_INVALID")
+        return config
+    limit = monthly.get("limitRub")
+    fields = {"version", "limitRub", "activatedAt"}
+    if (version, limit) == ("cashneuro-staging-monthly/2", "150"):
+        fields.add("restartedAt")
+    elif (version, limit) != ("cashneuro-staging-monthly/1", "100"):
+        fail("STAGING_PROMOTION_METERED_POLICY_INVALID")
+    if set(monthly) != fields or any(not isinstance(monthly[field], str) for field in fields):
+        fail("STAGING_PROMOTION_METERED_POLICY_INVALID")
+    return {**config, "monthly": {**monthly, "version": "cashneuro-staging-monthly/3",
+                                    "limitRub": None, "ledgerReferenceRub": limit}}
+
+
+def promote(sha, helper, metered=False):
     state = read_state()
     if state and state["phase"] == "switching":
         restore(state, helper)
@@ -600,6 +632,10 @@ def promote(sha, helper):
         fail("STAGING_PROMOTION_BASELINE_UNAVAILABLE")
     base = match[1]
     if base == sha:
+        if metered:
+            active = bound_json(private_file(CONFIG, 65536))
+            if metered_settings(active) != active:
+                fail("STAGING_PROMOTION_METERED_REQUIRES_NEW_RELEASE")
         return {"sha": sha, "phase": "already_active", "paidCalls": 0}
     previous, target = RELEASES / base, RELEASES / sha
     directory_chain(previous)
@@ -620,6 +656,13 @@ def promote(sha, helper):
         fail("STAGING_PROMOTION_WRONG_REALM")
     seals = seal_edits(config["sourceSha256"], approval["runtimeSha256"])
     config["sourceSha256"] = approval["runtimeSha256"]
+    if metered:
+        # The owner command is not exposed by the SSH dispatcher. Require the
+        # exact reviewed runtime policy included in the installed root bundle.
+        policy = "apps/api/src/assistant-monthly.ts"
+        if hash_file(BUNDLE / policy) != hash_file(target / policy):
+            fail("STAGING_PROMOTION_METERED_POLICY_UNVERIFIED")
+        config = metered_settings(config)
     original = old["api"]
     new = {"api": normalized_backend(original, previous, target),
            "assistant": (json.dumps(config) + "\n").encode(),
@@ -671,8 +714,8 @@ def execute(command, sha):
     directory_chain(APPROVALS)
     with lock():
         helper = load_preflight()
-        if command == "deploy":
-            return promote(sha, helper)
+        if command in ("deploy", "deploy-metered"):
+            return promote(sha, helper, metered=True) if command == "deploy-metered" else promote(sha, helper)
         state = read_state()
         if not state or state["sha"] != sha or state["phase"] not in ("switching", "active", "restored"):
             fail("STAGING_PROMOTION_ROLLBACK_MISMATCH")
@@ -726,7 +769,7 @@ def main():
     os.umask(0o022)
     if len(allowed) == 2 and allowed[0] in ("job", "recover"):
         return job(allowed[1], recover=allowed[0] == "recover")
-    if len(allowed) != 2 or allowed[0] not in ("deploy", "rollback") or not SHA.fullmatch(allowed[1]):
+    if len(allowed) != 2 or allowed[0] not in ("deploy", "deploy-metered", "rollback") or not SHA.fullmatch(allowed[1]):
         fail("STAGING_PROMOTION_COMMAND_INVALID")
     return execute(*allowed)
 

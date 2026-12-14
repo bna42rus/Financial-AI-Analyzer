@@ -47,6 +47,29 @@ class StagingOperationsTests(unittest.TestCase):
                         "deploy " + SHA + "; id", "offline start " + SHA + "\n", "release job ../status"):
             self.assertFalse(S["permitted"](command))
 
+    def test_metered_owner_policy_preserves_period_without_ssh_privilege(self):
+        for version, limit, extra in (
+            ("cashneuro-staging-monthly/1", "100", {}),
+            ("cashneuro-staging-monthly/2", "150", {"restartedAt": "2026-12-01T10:00:00.000Z"}),
+        ):
+            original = {"realm": "staging/finance", "sourceSha256": "a" * 64,
+                        "cost": {"projectId": "staging/finance"}, "apiKey": "synthetic",
+                        "monthly": {"version": version, "limitRub": limit,
+                                    "activatedAt": "2026-11-01T00:00:00.000Z", **extra}}
+            converted = R["metered_settings"](original)
+            self.assertEqual(converted["monthly"], {**original["monthly"],
+                "version": "cashneuro-staging-monthly/3", "limitRub": None, "ledgerReferenceRub": limit})
+            self.assertEqual({k:v for k,v in original.items() if k != "monthly"},
+                             {k:v for k,v in converted.items() if k != "monthly"})
+            self.assertEqual(original["monthly"]["limitRub"], limit)
+            self.assertEqual(R["metered_settings"](converted), converted)
+            for invalid in ({**original, "realm": "production/finance"},
+                            {**original, "cost": {"projectId": "staging/acceptance/" + RUN}},
+                            {**original, "monthly": {**original["monthly"], "limitRub": "999"}}):
+                with self.assertRaises(R["Blocked"]):
+                    R["metered_settings"](invalid)
+        self.assertFalse(S["permitted"]("deploy-metered " + SHA))
+
     def test_root_unpack_is_data_only_with_no_links_or_traversal(self):
         with tempfile.TemporaryDirectory() as work:
             output = Path(work)

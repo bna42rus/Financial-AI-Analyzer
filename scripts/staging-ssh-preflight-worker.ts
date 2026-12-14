@@ -46,7 +46,7 @@ try{
     health.models?.weak!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
  const weakQuote={price:tokenPrice(accounting.price),inputTokens:131072,outputTokens:2400};
  const mode=accounting.acceptanceRequests===undefined?
-   (health.models?.strong==='ready'?'mixed':'weak_only'):
+   (accounting.limitAtoms!==null&&health.models?.strong==='ready'?'mixed':'weak_only'):
    acceptanceBatchMode(accounting.acceptanceRequests,weakQuote,accounting.limitAtoms);
  if(mode==='mixed'&&health.models?.strong!=='ready')throw Error('ROUTING_MODEL_NOT_READY');
  if(accounting.acceptanceRequests!==undefined&&account.dataSet==='empty_workspace'&&mode!=='weak_only')

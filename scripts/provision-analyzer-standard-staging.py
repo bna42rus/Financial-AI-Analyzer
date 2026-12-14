@@ -70,8 +70,11 @@ def main():
     if url.scheme not in ('postgres', 'postgresql') or url.hostname not in ('127.0.0.1', 'localhost') or url.port != 5411 or url.username != 'finance_api' or url.path != '/finance_staging' or url.query or url.fragment:
         raise RuntimeError('ACCEPTANCE_DATABASE_DENIED')
     settings = json.loads(private(Path('/etc/cashneuro/ai/assistant-staging.json')))
-    if settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') not in ('100', '150'):
-        raise RuntimeError('ACCEPTANCE_EXISTING_CAP_REQUIRED')
+    monthly = settings.get('monthly', {})
+    metered = (monthly.get('version') == 'cashneuro-staging-monthly/3' and 'limitRub' in monthly
+               and monthly['limitRub'] is None and monthly.get('ledgerReferenceRub') in ('100', '150'))
+    if settings.get('realm') != 'staging/finance' or (not metered and monthly.get('limitRub') not in ('100', '150')):
+        raise RuntimeError('ACCEPTANCE_EXISTING_POLICY_REQUIRED')
     # Use the same read-only root lookup as the retained pilot.
     spec = importlib.util.spec_from_file_location('diagnostic', Path(__file__).with_name('diagnose-analyzer-account-staging.py'))
     module = importlib.util.module_from_spec(spec)

@@ -70,6 +70,7 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
 export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEnabled=false,options:{isolateCatalog?:boolean;invalidStrongConfig?:boolean;sealedAcceptance?:boolean}={}): Promise<AssistantProvider> {
   const settings = checkAssistantStagingSettings(raw,now());
+  const metered=settings.monthly?.version==='cashneuro-staging-monthly/3';
   if (sourceSha256 !== settings.sourceSha256) throw new AssistantError('ASSISTANT_RELEASE_CHANGED');
   const strongConfigDenied=options.invalidStrongConfig===true||strongEnabled&&!settings.monthly;
   if(strongConfigDenied&&!options.isolateCatalog)throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
@@ -123,7 +124,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     admitted(createCloudAssistantModel(credentials,fetcher,purpose));
   const provider: AssistantProvider = Object.freeze({ pool,environment:'staging' as const, model:admitted(model),readiness,
     costPeriod: settings.monthly ? 'project' as const : undefined,
-    weakRecovery:settings.monthly?.version==='cashneuro-staging-monthly/3'&&!strong,
+    weakRecovery:metered,
     get policy() { return settings.monthly ? monthlyPolicy(settings.cost, settings.monthly, now()) : settings.cost; },
     allowed: (email: string) => settings.allowedEmails.includes(email.toLowerCase()),
     async budgetState(db: PoolClient) { return settings.monthly ? monthlyBudgetState(db, provider.policy) : undefined; },
@@ -160,8 +161,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
        forAcceptanceRequest:undefined,
        strongForNextRequest(){
         if(mode==='weak_only')return undefined;
-        const selected=provider.strongForNextRequest?.();
-        return selected?{...selected,policy:costPolicy({...policy,price:selected.policy.price})}:undefined;
+        return strong?{model:()=>strong.model,policy:costPolicy({...policy,price:strong.profile.price})}:undefined;
        },
        async prepareDispatch(connection:PoolClient,quoted:CostPolicy,parallel=false){
         await verify(connection);
@@ -176,7 +176,9 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       return isolated;
     }}:{}),
     strongForNextRequest() {
-      if(!strong)return undefined;
+      // Ordinary metered operation is server + weak only. A strong transport can
+      // only be selected by a distinct, exact mixed acceptance authorization.
+      if(!strong||metered)return undefined;
       return {model:()=>strong.model,policy:costPolicy({...provider.policy,price:strong.profile.price})};
     },
     forNextRequest:()=>admitted(createCloudAssistantModel(credentials,fetcher,'assistant','cashneuro-intent-prototype/1')),
