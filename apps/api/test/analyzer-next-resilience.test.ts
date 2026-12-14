@@ -1,3 +1,4 @@
+import './analyzer-next-compact.test.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
