@@ -16,6 +16,7 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
+import {exactExecutedOutcome} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,resolveGoalCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
@@ -141,6 +142,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='composed_report'){
    if(prepared?.kind!=='composed_report'||!compositionResultsValid(prepared.sections,out.sections))
     throw new TypeError('NEXT_RESULT_INVALID');
+   const verifiedExecution=exactExecutedOutcome(prepared,out);
    const expectedReads=out.sections.filter(section=>section.kind==='read').length;
    if((reportAnswers?.length??0)!==expectedReads)throw new TypeError('NEXT_RESULT_INVALID');
    const sections:ReportSection[]=[],boundFacts:Fact[]=[],specialFacts:Fact[]=[],narrative:NonNullable<Answer['report']>['narrative']=[];
@@ -216,9 +218,11 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      sections.push({index:sections.length+1,label:(prepared.alternatives?'Вариант ':'Раздел ')+(i+1)+' · Расчёт',calculation:structuredClone(result.result)});
     }else if(result.kind==='bound_calculation'||result.kind==='bound_loan'){
      if(expected.kind!=='bound_calculation'&&expected.kind!=='bound_loan')throw new TypeError('NEXT_RESULT_INVALID');
-     const resolved=expected.kind==='bound_loan'?resolveBoundLoanInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i)):
-      resolveBoundCompositionInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i));
-     if(!isDeepStrictEqual(resolved.input,result.result.input)||!isDeepStrictEqual(resolved.facts,result.facts))throw new TypeError('NEXT_RESULT_INVALID');
+     if(!verifiedExecution){
+      const resolved=expected.kind==='bound_loan'?resolveBoundLoanInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i)):
+       resolveBoundCompositionInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i));
+      if(!isDeepStrictEqual(resolved.input,result.result.input)||!isDeepStrictEqual(resolved.facts,result.facts))throw new TypeError('NEXT_RESULT_INVALID');
+     }
      for(const [j,fact]of result.facts.entries()){
       const binding=expected.bindings[j]!;
       const sourceIndex=prepared.sections.findIndex(section=>section.key===binding.step)+1;

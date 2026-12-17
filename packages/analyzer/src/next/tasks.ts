@@ -1716,6 +1716,15 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  * that check and its read one consistent snapshot. No permissive default. */
 type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readSavings?:(query:Query,result:WidgetResult)=>SavingsReviewBaseline[];readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;monthlyReport?:(request:MonthlyReportRequest,global:GlobalSnapshot)=>Promise<Answer>;savingsReview?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>};
 const executedOutcomes=new WeakMap<Outcome,{task:string;outcome:string}>();
+export function exactExecutedOutcome(task:Prepared,outcome:Outcome):boolean{
+ const proof=executedOutcomes.get(outcome);
+ return !!proof&&task.kind===outcome.kind&&proof.task===canonical(task)&&proof.outcome===canonical(outcome);
+}
+/** Preserve the process-local proof across the workflow's defensive copies. */
+export function copyExecutedOutcomeProof(source:Outcome,copy:Outcome):void{
+ const proof=executedOutcomes.get(source);
+ if(proof&&proof.outcome===canonical(copy))executedOutcomes.set(copy,proof);
+}
 function freezeExecutionInput<T>(value:T):T{
  if(value&&typeof value==='object'){
   for(const child of Object.values(value))freezeExecutionInput(child);
@@ -1796,6 +1805,10 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   const run=async(reader?:GraphReader)=>{
   let readIndex=0;
   const sections:CompositionResult[]=[];
+  const calculations=new Set<CompositionResult>();
+  const appendCalculation=(result:Extract<CompositionResult,{kind:'calculation'|'bound_calculation'|'loan'|'bound_loan'}>)=>{
+   sections.push(result);calculations.add(result);
+  };
   // The graph is topologically ordered by the compiler. Every node has its
   // own result; only explicitly bound dependents inherit a domain failure.
   for(const [index,section] of task.sections.entries()){
@@ -1858,17 +1871,17 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
      sections.push({key:section.key,kind:section.kind,...resolved,result:calculateFinancial(resolved.execution.input) as GeneralCalculatorResult});continue;
     }
     if(section.kind==='calculation'){
-     sections.push({key:section.key,kind:'calculation',result:calculateFinancial(section.input) as GeneralCalculatorResult});continue;
+     appendCalculation({key:section.key,kind:'calculation',result:calculateFinancial(section.input) as GeneralCalculatorResult});continue;
     }
     if(section.kind==='loan'){
-     sections.push({key:section.key,kind:'loan',results:section.inputs.map(input=>calculateFinancial(input) as LoanResult)});continue;
+     appendCalculation({key:section.key,kind:'loan',results:section.inputs.map(input=>calculateFinancial(input) as LoanResult)});continue;
     }
     if(section.kind==='bound_loan'){
      const resolved=resolveBoundLoanInput(section,task.sections.slice(0,index),sections);
-     sections.push({key:section.key,kind:'bound_loan',result:calculateFinancial(resolved.input) as LoanResult,facts:resolved.facts});continue;
+     appendCalculation({key:section.key,kind:'bound_loan',result:calculateFinancial(resolved.input) as LoanResult,facts:resolved.facts});continue;
     }
-    const resolved=resolveBoundCompositionInput(section,task.sections.slice(0,index),sections);
-    sections.push({key:section.key,kind:'bound_calculation',result:calculateFinancial(resolved.input) as GeneralCalculatorResult,facts:resolved.facts});
+    const resolved=resolveBoundCompositionInput(section,task.sections.slice(0,index),sections,calculations);
+    appendCalculation({key:section.key,kind:'bound_calculation',result:calculateFinancial(resolved.input) as GeneralCalculatorResult,facts:resolved.facts});
    }catch(error){
     const code=compositionDomainError(error);
     if(!code)throw error;
@@ -1969,8 +1982,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   }
   return {applied:true,state:next};
  }
- const proof=executedOutcomes.get(outcome);
- if(!proof||proof.task!==canonical(task)||proof.outcome!==canonical(outcome)||task.kind!==outcome.kind)fail('TASK_RESULT_KIND_MISMATCH');
+ if(!exactExecutedOutcome(task,outcome))fail('TASK_RESULT_KIND_MISMATCH');
  if(task.kind==='savings_review'&&outcome.kind==='savings_review'&&outcome.review.clarification){
   next.active=task.recovery?.active??task.parent;next.pending=clone(task.recovery?.pending??null);next.failure=null;return {applied:true,state:next};
  }
@@ -2034,7 +2046,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   for(const [index,result] of outcome.sections.entries()){
    if((result.kind!=='calculation'&&result.kind!=='bound_calculation')||result.result.input.kind!=='cashflow_calendar')continue;
    const source=task.sections[index]!;
-   const input=source.kind==='bound_calculation'?resolveBoundCompositionInput(source,task.sections.slice(0,index),outcome.sections.slice(0,index)).input:source.kind==='calculation'?source.input:null;
+   const input=source.kind==='bound_calculation'?result.result.input:source.kind==='calculation'?source.input:null;
    if(!input||input.kind!=='cashflow_calendar'||canonical(input)!==canonical(result.result.input))fail('TASK_RESULT_KIND_MISMATCH');
    calendars.push({section:index+1,input:clone(input),...((source.kind==='calculation'||source.kind==='bound_calculation')&&source.obligationSource?{obligationSource:clone(source.obligationSource)}:{})});
   }

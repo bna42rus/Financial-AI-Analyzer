@@ -258,7 +258,7 @@ function boundContract(section:BoundLoanSection|BoundCalculationSection,previous
  if(!isContractTerms(input)||!contractScenarioMatches(source.terms,input)||canonicalFinancial(source.terms)!==canonicalFinancial(result.terms))return unavailable();
  return {input,facts:[contractTermsFact(index+1)]};
 }
-export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[],executed?:ReadonlySet<CompositionResult>){
  const contract=boundContract(section,previous,results);
  if(contract){
   if(contract.input.kind==='loan')return unavailable();
@@ -275,7 +275,7 @@ export function resolveBoundCompositionInput(section:BoundCalculationSection,pre
   let orderedFacts=facts;
   if(schedules.length){
    if(section.calculator!=='cashflow_calendar')return unavailable();
-   const resolved=resolveCalendarSchedules(raw,schedules,previous,results);
+   const resolved=resolveCalendarSchedules(raw,schedules,previous,results,executed);
    raw=resolved.raw;
    let s=0,f=0;orderedFacts=section.bindings.map(binding=>binding.field==='entries'?resolved.facts[s++]!:facts[f++]!);
   }

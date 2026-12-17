@@ -24,13 +24,14 @@ export function supportsCalendarSchedule(section:CompositionDraftSection,fact:st
  if(fact==='contribution_schedule')return ['deposit','savings_goal','goal_term','savings_schedule'].includes(kind);
  return fact==='deposit_maturity'&&kind==='deposit'&&(section.kind==='bound_calculation'?section.input.capitalization===true:section.input.kind==='deposit'&&section.input.capitalization);
 }
-function sourceCalculation(source:CompositionSection,result:CompositionResult,fact:string):CalculatorResult{
+function sourceCalculation(source:CompositionSection,result:CompositionResult,fact:string,executed?:ReadonlySet<CompositionResult>):CalculatorResult{
  if(!supportsCalendarSchedule(source,fact)||source.key!==result.key||source.kind!==result.kind)return unavailable();
  let input:CalculatorInput,reported:CalculatorResult;
  if(source.kind==='loan'&&result.kind==='loan'&&source.inputs.length===1&&result.results.length===1){input=source.inputs[0]!;reported=result.results[0]!;}
  else if(source.kind==='calculation'&&result.kind==='calculation'){input=source.input;reported=result.result;}
  else if((source.kind==='bound_calculation'&&result.kind==='bound_calculation')||(source.kind==='bound_loan'&&result.kind==='bound_loan')){input=result.result.input;reported=result.result;}
  else return unavailable();
+ if(executed?.has(result)&&'rows' in reported)return reported;
  const actual=calculateFinancial(input);
  if(actual.kind!==reported.kind||!('rows'in actual)||!('rows'in reported)||JSON.stringify(actual.rows)!==JSON.stringify(reported.rows))return unavailable();
  if(actual.kind==='deposit'&&reported.kind==='deposit'&&actual.endingMinor!==reported.endingMinor)return unavailable();
@@ -57,7 +58,7 @@ function rowsFor(result:CalculatorResult,anchor:CalendarScheduleAnchor):{month:n
  }
  return unavailable();
 }
-export function resolveCalendarSchedules(raw:Record<string,unknown>,bindings:readonly CompositionBinding[],previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+export function resolveCalendarSchedules(raw:Record<string,unknown>,bindings:readonly CompositionBinding[],previous:readonly CompositionSection[],results:readonly CompositionResult[],executed?:ReadonlySet<CompositionResult>){
  const {scheduleAnchors,manualEntries,entries,...rest}=raw;
  if(entries!==undefined||!Array.isArray(scheduleAnchors)||scheduleAnchors.length!==bindings.length||manualEntries!==undefined&&!Array.isArray(manualEntries)||typeof rest.asOf!=='string'||typeof rest.through!=='string')return bad();
  const asOf=rest.asOf,through=rest.through;
@@ -73,7 +74,7 @@ export function resolveCalendarSchedules(raw:Record<string,unknown>,bindings:rea
   if(!anchor||!source||!result||binding.field!=='entries'||!(runtimeCalendarScheduleFacts as readonly string[]).includes(binding.fact)||typeof anchor.label!=='string'||anchor.label.length>80||!identity(anchor.label)||selected.has(identity(anchor.label))||manualLabels.has(identity(anchor.label)))return bad();
   selected.add(identity(anchor.label));
   const first=anchorDay(anchor,0);if(first<asOf||first>through)return bad();
-  const actual=sourceCalculation(source,result,binding.fact),rows=rowsFor(actual,anchor);
+  const actual=sourceCalculation(source,result,binding.fact,executed),rows=rowsFor(actual,anchor);
   if(actual.kind==='deposit'){
    const opening=byKey.get(key(binding.step,'deposit_opening')),contribution=byKey.get(key(binding.step,'contribution_schedule')),maturity=byKey.get(key(binding.step,'deposit_maturity'));
    if(maturity){

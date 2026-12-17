@@ -1,7 +1,7 @@
 /** Inactive, in-memory orchestration prototype. No network implementation,
  * API route, durable journal, mutations or billing. Dependencies are mandatory.
  */
-import {emptyState,compileTask,executeTask,finishTask,taskProjection,PreparationError} from './tasks.ts';
+import {emptyState,compileTask,executeTask,finishTask,taskProjection,PreparationError,copyExecutedOutcomeProof} from './tasks.ts';
 import type {State,Environment,Prepared,Outcome,Preparation,CompiledTask} from './tasks.ts';
 import {parseIntent} from './intent.ts';
 import {normalizeModelCalculationFrame,normalizeModelReadFrame,recoverLoanGraphFrame} from './source-intent.ts';
@@ -42,6 +42,12 @@ export type TurnResult={replayed:boolean;understandingCalls:number;asOfRevision:
 class WorkflowError extends TypeError {readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function fail(code:string):never{throw new WorkflowError(code);}
 const clone=<T>(value:T):T=>structuredClone(value);
+function copyTurn(turn:TurnResult):TurnResult{
+ const copy=clone(turn);
+ if(turn.status==='completed'&&copy.status==='completed'&&turn.outcome.kind==='composed_report')
+  copyExecutedOutcomeProof(turn.outcome,copy.outcome);
+ return copy;
+}
 function sameScope(a:TaskScope,b:TaskScope){return ['ownerId','chatId','chatEpoch','generation'].every(k=>a[k as keyof TaskScope]===b[k as keyof TaskScope]);}
 export function parseUnderstanding(raw:unknown,state:State,question:string):Understanding{
  const r=object(raw,['relevance','intent']);
@@ -148,7 +154,7 @@ export class PrototypeSession {
     const before=this.current(env,services);
     await services.authorize(before);
     if(before.accessRevision!==existing.accessRevision)fail('ACCESS_DENIED');
-    const result=clone(await existing.promise);
+    const result=copyTurn(await existing.promise);
     const authorized=this.current(env,services);
     await services.authorize(authorized);
     const now=this.current(env,services);
@@ -162,7 +168,7 @@ export class PrototypeSession {
   // adapters or reentrant test providers. All results, including errors, settle.
   const promise=Promise.resolve().then(()=>this.process(env,source,services,ticket));
   this.requests.set(env.requestId,{fingerprint:key,accessRevision:env.accessRevision,promise});
-  return clone(await promise);
+  return copyTurn(await promise);
  }
  private async process(env:Environment,source:TurnSource,services:CoreServices,ticket:number):Promise<TurnResult>{
   let calls=0,phase='ACCESS_DENIED',task:Prepared|null=null,asOf=env.dataRevision;
@@ -243,7 +249,7 @@ export class PrototypeSession {
    if(!completed.applied)return result({status:'discarded',code:'TASK_SUPERSEDED'});
    if(this.state.failure)return result({status:'failed',code:this.state.failure});
    if(outcome.kind==='savings_review'&&outcome.review.clarification)return result({status:'ambiguous',code:'TASK_SAVINGS_REVIEW_INPUT_REQUIRED'});
-   return result({status:'completed',outcome:clone(outcome)});
+   return result({status:'completed',outcome});
   }catch(error){
    const code=safeCode(error,phase);
    if(task){
