@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 import type { AnySchema, ValidateFunction } from 'ajv';
 
-type JsonValue = null | boolean | number | string | JsonObject | JsonValue[];
-type JsonObject = { [key: string]: JsonValue };
+export type JsonValue = null | boolean | number | string | JsonObject | JsonValue[];
+export type JsonObject = { [key: string]: JsonValue };
 export type RecognitionSemantic = {
   tasks: JsonObject[];
   issues?: JsonObject[];
