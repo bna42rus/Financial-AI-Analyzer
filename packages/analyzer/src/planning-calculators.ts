@@ -1,3 +1,4 @@
+import {monthlyAccount} from './monthly-account-core.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import {investmentCashflowSchema,validateInvestmentCashflow,calculateInvestmentCashflow} from './investment-cashflow.ts';
 import type {InvestmentCashflow} from './investment-cashflow.ts';
@@ -64,8 +65,11 @@ export function calculatePlanning(raw:PlanningInput,parseMoney:(v:string)=>strin
  }else if(input.kind==='insurance_case'){
   const premium=amount(input.premiumRubles),limit=amount(input.insuredLimitRubles),deductible=amount(input.deductibleRubles),loss=amount(input.lossRubles),eligible=input.deductibleKind==='conditional'?(loss>deductible?loss:0n):(loss>deductible?loss-deductible:0n),payout=eligible<limit?eligible:limit;r.title='Страховой сценарий по условиям';add(null,'Убыток в сценарии',loss);add("payout",'Расчётная выплата',payout);add("shortfall",'Непокрытая часть убытка',loss-payout);add(null,'Страховая премия',premium);add("cost",'Общие расходы пользователя',premium+loss-payout);r.assumptions.push('Сценарий предполагает, что событие признано страховым и иных исключений нет. Условная франшиза: при превышении порога франшиза не вычитается. Безусловная — вычитается из каждого убытка. Это не обещание выплаты страховщиком.');
  }else{
-  let balance=amount(input.initialRubles),interestTotal=0n,contributed=balance;const bps=rate(input.annualRatePercent),events=new Map<number,bigint>();for(const e of input.additions){if(e.month>input.months||events.has(e.month))fail('CALCULATOR_SCHEDULE_INVALID');events.set(e.month,amount(e.amountRubles));}
-  for(let m=1;m<=input.months;m++){const interest=round(balance*bps,120000n),addition=events.get(m)??0n;balance+=interest+addition;contributed+=addition;interestTotal+=interest;r.rows.push({month:m,amountMinor:addition.toString(),closingMinor:balance.toString()});}r.title='Накопления с нерегулярными взносами';add("contributed",'Всего внесено',contributed);add("interest",'Проценты',interestTotal);add("ending",'Итог накоплений',balance);if(input.targetRubles!==undefined){const target=amount(input.targetRubles);add("shortfall",'Осталось до цели',target>balance?target-balance:0n);}r.assumptions.push('Указаны только перечисленные взносы; в остальные месяцы пополнение равно нулю. Проценты начисляются до взноса, годовая ставка / 12, капитализация ежемесячно, округление до копейки. Доходность не гарантируется, налоги и комиссии не включены.');
+  const bps=rate(input.annualRatePercent),events=new Map<number,bigint>();for(const e of input.additions){if(e.month>input.months||events.has(e.month))fail('CALCULATOR_SCHEDULE_INVALID');events.set(e.month,amount(e.amountRubles));}
+  const x=monthlyAccount({initial:amount(input.initialRubles),rateBps:bps,months:input.months,capitalization:true,additions:events,includeRows:true});
+  const balance=x.balance,contributed=x.contributed,interestTotal=x.interest;
+  r.rows=x.rows.map(y=>({month:y.month,amountMinor:String(y.addition),closingMinor:String(y.closing)}));
+  r.title='Накопления с нерегулярными взносами';add("contributed",'Всего внесено',contributed);add("interest",'Проценты',interestTotal);add("ending",'Итог накоплений',balance);if(input.targetRubles!==undefined){const target=amount(input.targetRubles);add("shortfall",'Осталось до цели',target>balance?target-balance:0n);}r.assumptions.push('Указаны только перечисленные взносы; в остальные месяцы пополнение равно нулю. Проценты начисляются до взноса, годовая ставка / 12, капитализация ежемесячно, округление до копейки. Доходность не гарантируется, налоги и комиссии не включены.');
  }
  return r;
 }

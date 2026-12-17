@@ -1,3 +1,4 @@
+import {minimumMonthlyTopUp} from '../monthly-account-core.ts';
 /** Integer-only scenario adapters. All monetary values are explicit inputs
  * or typed facts bound by the existing composition engine. No inference of
  * actual available balance or future contracts from transaction history. */
@@ -38,22 +39,8 @@ export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{money:(
  const result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Условный финансовый сценарий',metrics:[],rows:[],assumptions:[]};
  const metric=(metricId:string,label:string,value:bigint,unit:'money'|'percent'|'count'='money')=>result.metrics.push({metricId,label,value:String(value),unit});
  const savingsPlan=(target:bigint,initial:bigint,bps:bigint,months:number,additions:Map<number,bigint>)=>{
-  const run=(regular:bigint,includeRows=false)=>{
-   let balance=initial,interest=0n;
-   const rows:ScenarioResult['rows']=[];
-   for(let m=1;m<=months;m++){
-    const earned=round(balance*bps,120000n),added=regular+(additions.get(m)??0n);
-    balance+=earned+added;interest+=earned;
-    if(includeRows)rows.push({month:m,amountMinor:String(added),closingMinor:String(balance)});
-   }
-   return {balance,interest,rows};
-  };
-  // Search whole kopecks, with a forward proof of target and minimality.
-  let lo=0n,hi=target;
-  while(lo<hi){const mid=(lo+hi)/2n;if(run(mid).balance>=target)hi=mid;else lo=mid+1n;}
-  const plan=run(lo,true);
-  if(plan.balance<target||lo>0n&&run(lo-1n).balance>=target)throw new TypeError('CALCULATOR_GOAL_MINIMALITY');
-  return {...plan,regular:lo};
+  const x=minimumMonthlyTopUp({initial,rateBps:bps,months,capitalization:true,additions},target);
+  return {...x,rows:x.rows.map(y=>({month:y.month,amountMinor:String(y.addition),closingMinor:String(y.closing)}))};
  };
  if(input.kind==='goal_budget_gap'||input.kind==='bonus_goal'){
   const target=money(input.targetRubles),initial=money(input.initialRubles),bps=rate(input.annualRatePercent);

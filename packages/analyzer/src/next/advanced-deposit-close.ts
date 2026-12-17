@@ -1,3 +1,4 @@
+import {monthlyAccount} from '../monthly-account-core.ts';
 /** Explicit monthly contract scenario. Not a real-bank quotation. Keep
  * principal, normal accrued interest, recalculated interest, previous
  * distributions and closure deductions separate; no lost rate or cashflow. */
@@ -75,15 +76,8 @@ function validate(p:AdvancedDepositCloseInput){
  if(p.capitalization&&p.paidMinor!==0n)invalid();
 }
 function run(p:DepositSchedule,months:number,rates=p.rates,capitalization=p.capitalization){
- const rateByMonth=new Map(rates.map(r=>[r.month,r.annualRateBps])),additions=new Map(p.additions.map(a=>[a.month,a.minor]));
- let contributed=p.principalMinor,balance=contributed,interest=0n,annual=0n;
- const rows:{month:number;annualRateBps:string;openingMinor:string;interestMinor:string;additionMinor:string;closingMinor:string}[]=[];
- for(let month=1;month<=months;month++){
-  annual=rateByMonth.get(month)??annual;const opening=balance,earned=(opening*annual+60000n)/120000n,addition=additions.get(month)??0n;
-  interest=checked(interest+earned);contributed=checked(contributed+addition);balance=checked(balance+addition+(capitalization?earned:0n));
-  rows.push({month,annualRateBps:String(annual),openingMinor:String(opening),interestMinor:String(earned),additionMinor:String(addition),closingMinor:String(balance)});
- }
- return {contributed,interest,balance,rows,gross:checked(contributed+interest)};
+ const x=monthlyAccount({initial:p.principalMinor,months,rateBps:0n,capitalization,rates:new Map(rates.map(r=>[r.month,r.annualRateBps])),additions:new Map(p.additions.map(a=>[a.month,a.minor])),includeRows:true,guard:checked});
+ return {contributed:x.contributed,interest:x.interest,balance:x.balance,gross:x.gross,rows:x.rows.map(r=>({month:r.month,annualRateBps:String(r.rateBps),openingMinor:String(r.opening),interestMinor:String(r.interest),additionMinor:String(r.addition),closingMinor:String(r.closing)}))};
 }
 export function calculateAdvancedDepositClose(input:AdvancedDepositCloseInput){
  validate(input);

@@ -1,3 +1,4 @@
+import {monthlyInterest} from '../monthly-account-core.ts';
 import {dateFact} from '../../../finance-core/src/model.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from '../calculators.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
@@ -45,7 +46,7 @@ export type ExtraScenarioInput=BudgetScenarioInput
 const decimalRubles=(n:bigint)=>(n/100n)+'.'+(n%100n).toString().padStart(2,'0');
 const fail=(code:string):never=>{throw new TypeError(code);};
 const min=(a:bigint,b:bigint)=>a<b?a:b;
-const interestForMonth=(balance:bigint,rate:bigint)=>(balance*rate+60000n)/120000n;
+const interestForMonth=monthlyInterest;
 
 function debtSchedule(input:Extract<ExtraScenarioInput,{kind:'debt_strategies'}>,money:(v:string)=>bigint,method:'rate'|'balance'){
  const budget=money(input.monthlyBudgetRubles);

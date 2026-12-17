@@ -1,3 +1,5 @@
+import {monthlyAccount,minimumMonthlyTopUp} from './monthly-account-core.ts';
+import {fixedPaymentDebt} from './debt-fixed-core.ts';
 import type {ExpressionInput} from './next/financial-expression.ts';
 import type {SavingsAccountInput} from './savings-account-calculator.ts';
 import type {RefinanceContractInput} from './refinance-contract-calculator.ts';
@@ -81,15 +83,15 @@ export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)
   if(schedule.rows.some(r=>BigInt(r.paymentMinor)>payment))fail('CALCULATOR_CAPACITY_INVARIANT');
   r.title='Сумма кредита под заданный платёж';metric("principal",'Расчётная сумма кредита',principal);metric("payment",'Обычный платёж',BigInt(schedule.regularPaymentMinor));metric("interest",'Проценты',BigInt(schedule.interestMinor));r.scenarios=[schedule];r.assumptions.push('Ограничение платежа действует и на последний выравнивающий платёж. Это не одобрение банка. Страховки, комиссии и долговая нагрузка не включены.');
  }else if(input.kind==='loan_term'){
-  let balance=amount(input.principalRubles);const payment=amount(input.monthlyPaymentRubles),bps=rate(input.annualRatePercent);if(!balance||!payment)fail('CALCULATOR_POSITIVE_PAYMENT_REQUIRED');let interestTotal=0n;
-  for(let m=1;m<=600&&balance;m++){const interest=round(balance*bps,120000n);if(payment<=interest)fail('CALCULATOR_PAYMENT_BELOW_INTEREST');const paid=payment<balance+interest?payment:balance+interest;balance+=interest-paid;interestTotal+=interest;r.rows.push({month:m,amountMinor:paid.toString(),closingMinor:balance.toString()});}
-  if(balance)fail('CALCULATOR_TERM_EXCEEDS_600_MONTHS');r.title='Срок погашения при заданном платеже';metric("months",'Срок, месяцев',BigInt(r.rows.length),'count');metric("interest",'Проценты',interestTotal);metric("total_paid",'Всего выплат',amount(input.principalRubles)+interestTotal);
+  const principal=amount(input.principalRubles),payment=amount(input.monthlyPaymentRubles),bps=rate(input.annualRatePercent);if(!principal||!payment)fail('CALCULATOR_POSITIVE_PAYMENT_REQUIRED');
+  const x=fixedPaymentDebt({initial:principal,payment,rateBps:bps,months:600,stopAtPayoff:true,includeRows:true,onNonAmortizing:()=>fail('CALCULATOR_PAYMENT_BELOW_INTEREST')});
+  if(x.balance)fail('CALCULATOR_TERM_EXCEEDS_600_MONTHS');r.rows=x.rows;r.title='Срок погашения при заданном платеже';metric("months",'Срок, месяцев',BigInt(x.months),'count');metric("interest",'Проценты',x.cost);metric("total_paid",'Всего выплат',principal+x.cost);
  }else if(input.kind==='savings_goal'||input.kind==='goal_term'){
-  const target=amount(input.targetRubles),initial=amount(input.initialRubles),bps=rate(input.annualRatePercent);let months=input.kind==='savings_goal'?input.months:0,addition=input.kind==='goal_term'?amount(input.monthlyAdditionRubles):0n;
-  const accumulated=(addition:bigint)=>{let b=initial;for(let m=1;m<=months;m++)b+=round(b*bps,120000n)+addition;return b;};
-  if(input.kind==='savings_goal'){let lo=0n,hi=target;while(lo<hi){const mid=(lo+hi)/2n;if(accumulated(mid)>=target)hi=mid;else lo=mid+1n;}addition=lo;}
-  else{let b=initial;while(b<target&&months<600){b+=round(b*bps,120000n)+addition;months++;}if(b<target)fail('CALCULATOR_GOAL_NOT_REACHED');}
-  let balance=initial;for(let m=1;m<=months;m++){balance+=round(balance*bps,120000n)+addition;r.rows.push({month:m,amountMinor:addition.toString(),closingMinor:balance.toString()});}
+  const target=amount(input.targetRubles),initial=amount(input.initialRubles),bps=rate(input.annualRatePercent);
+  const x=input.kind==='savings_goal'?minimumMonthlyTopUp({initial,rateBps:bps,months:input.months,capitalization:true},target):{...monthlyAccount({initial,rateBps:bps,months:600,capitalization:true,regular:amount(input.monthlyAdditionRubles),stopAt:target,includeRows:true}),regular:amount(input.monthlyAdditionRubles)};
+  if(x.balance<target)fail('CALCULATOR_GOAL_NOT_REACHED');
+  const months=x.months,addition=x.regular,balance=x.balance;
+  r.rows=x.rows.map(y=>({month:y.month,amountMinor:String(y.addition),closingMinor:String(y.closing)}));
   r.title='План накопления на цель';metric("target",'Цель',target);metric("monthly_addition",'Пополнение в конце месяца',addition);metric("months",'Срок, месяцев',BigInt(months),'count');metric("ending",'Итог накоплений',balance);r.assumptions.push('Ставка — условие сценария, не гарантированная доходность. Налоги, комиссии и изменение цены цели не включены.');
  }else if(input.kind==='refinance'){
   const principal=amount(input.principalRubles);if(!principal)fail('CALCULATOR_INPUT_INVALID');const old=loan(principal,input.currentRatePercent,input.currentMonths),next=loan(principal,input.newRatePercent,input.newMonths),fees=amount(input.upfrontFeesRubles);

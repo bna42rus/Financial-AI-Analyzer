@@ -1,3 +1,5 @@
+import {minimumMonthlyTopUp,monthlyInterest} from '../monthly-account-core.ts';
+import {fixedPaymentDebt} from '../debt-fixed-core.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from '../calculators.ts';
 
@@ -384,7 +386,7 @@ export function decisionMetadata(kind:string):RegisteredScenarioMetadata|undefin
 }
 const min=(a:bigint,b:bigint)=>a<b?a:b,max=(a:bigint,b:bigint)=>a>b?a:b;
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b;
-const interest=(b:bigint,r:bigint)=>round(b*r,120000n);
+const interest=monthlyInterest;
 const decimal=(n:bigint)=>String(n/100n)+'.'+String(n%100n).padStart(2,'0');
 const fail=(code='CALCULATOR_INPUT_INVALID'):never=>{throw new TypeError(code);};
 function day(s:string){const d=new Date(s+'T00:00:00Z');if(!Number.isFinite(d.valueOf())||d.toISOString().slice(0,10)!==s)fail();return d;}
@@ -397,13 +399,7 @@ function paymentDates(first:string,through:string){
  }return dates;
 }
 function fixedDebt(balance:bigint,rate:bigint,payment:bigint,n:number){
- let paid=0n,cost=0n;const rows:ScenarioResult['rows']=[];
- for(let month=1;month<=n;month++){
-  const fee=interest(balance,rate);
-  if(balance&&payment<=fee)fail('CALCULATOR_PAYMENT_BELOW_INTEREST');
-  const actual=min(balance+fee,payment);balance+=fee-actual;cost+=fee;paid+=actual;
-  rows.push({month,amountMinor:String(actual),closingMinor:String(balance)});
- }return {balance,paid,cost,rows};
+ return fixedPaymentDebt({initial:balance,rateBps:rate,payment,months:n,stopAtPayoff:false,includeRows:true,onNonAmortizing:()=>fail('CALCULATOR_PAYMENT_BELOW_INTEREST')});
 }
 export function calculateDecisionScenario(input:DecisionScenarioInput,tools:{money:(v:string)=>string;calculate:(i:BasicCalculatorInput)=>BasicCalculatorResult},capacity:(cap:bigint,bps:bigint,n:number,limit:bigint)=>bigint):ScenarioResult{
  const a=(s:string)=>BigInt(tools.money(s));
@@ -442,9 +438,8 @@ export function calculateDecisionScenario(input:DecisionScenarioInput,tools:{mon
   const price=a(input.priceRubles),initial=min(price,a(input.initialRubles)),rate=a(input.savingsRatePercent),n=BigInt(input.months);
   if(!price)fail();
   const credit=loanCosts(price-initial,input.annualRatePercent,input.months,a(input.monthlyInsuranceRubles),a(input.upfrontFeesRubles));
-  const simulate=(v:bigint)=>{let b=initial;const rows:ScenarioResult['rows']=[];for(let month=1;month<=input.months;month++){b+=interest(b,rate)+v;rows.push({month,amountMinor:String(v),closingMinor:String(b)});}return {b,rows};};
-  let l=0n,h=price;while(l<h){const mid=(l+h)/2n;if(simulate(mid).b>=price)h=mid;else l=mid+1n;}
-  const s=simulate(l);if(s.b<price||l>0n&&simulate(l-1n).b>=price)fail();
+  const plan=minimumMonthlyTopUp({initial,rateBps:rate,months:input.months,capitalization:true},price);
+  const l=plan.regular,s={b:plan.balance,rows:plan.rows.map(y=>({month:y.month,amountMinor:String(y.addition),closingMinor:String(y.closing)}))};
   r.title='Покупка сейчас в кредит или накопление';m('credit_cash','Кредит: собственные выплаты',initial+credit.paid);m('credit_payment','Кредит: максимальный платёж',credit.maxPayment);m('credit_cost','Кредит: расходы сверх цены',initial+credit.paid-price);m('savings_addition','Накопление: взнос в месяц',l);m('savings_cash','Накопление: собственные взносы',initial+l*n);m('savings_end','Накопление к сроку',s.b);m('savings_remainder','Остаток после покупки',s.b-price);m('cash_difference','Разница собственных выплат',initial+credit.paid-initial-l*n);
   r.debtSchedules=[{label:'Кредит',rows:credit.rows},{label:'Накопления',rows:s.rows}];r.rows=s.rows;
   r.assumptions.push('Одинаковые цена и горизонт, покупка по кредиту сразу, при накоплении — в конце срока. Цена не прогнозируется, взносы в конце месяца, капитализация ежемесячно. Не включены инфляция, эксплуатация, налог на проценты и неизвестные издержки; доступность ежемесячных взносов требует отдельного бюджета.');
