@@ -1,4 +1,5 @@
-export type RecognitionWorkBudget = { tick(amount?: number): void };
+import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+export type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 
 export function blockRecognitionConsumers(
   consumers: ReadonlyMap<string, ReadonlySet<string>>,

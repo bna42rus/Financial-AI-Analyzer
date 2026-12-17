@@ -1,0 +1,237 @@
+import { createHash } from 'node:crypto';
+import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { partitionRecognitionReply } from './analyzer-recognition-cases.ts';
+import { projectRecognition } from './analyzer-recognition-catalogue.ts';
+import type { RecognitionProjection } from './analyzer-recognition-catalogue.ts';
+import { prepareRecognitionDispatch } from './analyzer-recognition-dispatch.ts';
+import type { RecognitionCertificate, RecognitionDispatch } from './analyzer-recognition-dispatch.ts';
+import { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
+import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
+import { compileRecognitionPlan } from './analyzer-recognition-plan.ts';
+import type { RecognitionBinding, VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
+import { decideRecognition } from './analyzer-recognition-routing.ts';
+import type { RecognitionDecision, RecognitionFacts } from './analyzer-recognition-routing.ts';
+import { freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
+import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
+
+type Frame = Readonly<{ requestId: string; sourceDigest: string; basisDigest: string; basis: JsonObject }>;
+type Source = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & { evidence: JsonObject }>;
+type Branch = Readonly<{ id: string; facts: RecognitionFacts; nodes: readonly VerifiedRecognitionNode[]; mode?: 'view' | 'command' }>;
+type Bound = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & {
+  partition: 'exact_partition' | 'opaque'; branches: readonly Branch[];
+}>;
+type Resolution = 'resolve_access' | 'repair_once' | 'check_catalog';
+type Terminal = Readonly<{
+  id: string;
+  status: Exclude<RecognitionDecision, Resolution | 'model_once'> | 'view_ready' | 'command_ready';
+  detail?: string;
+  nodes?: readonly VerifiedRecognitionNode[];
+  output?: JsonValue;
+}>;
+type GraphFrame = Readonly<{ nodes: readonly VerifiedRecognitionNode[]; bindings: readonly RecognitionBinding[] }>;
+type Staged = Readonly<{
+  outcomes: readonly Terminal[];
+  execution: Awaited<ReturnType<typeof executeRecognitionPlan>> | null;
+  planDigest: string | null;
+}>;
+export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
+  now: () => number;
+  authorize: (frame: Frame, ticket?: Ticket) => Promise<boolean>;
+  claim: (frame: Frame) => Promise<{ state: 'claimed'; ticket: Ticket } |
+    { state: 'replay'; result: Staged } | { state: 'blocked' }>;
+  extract: (original: string, frame: Frame, budget: RecognitionWorkBudget) => Promise<Source>;
+  bind: (source: Source, frame: Frame, budget: RecognitionWorkBudget) => Promise<Bound>;
+  resolve: (kind: Resolution, branches: readonly Branch[], source: Source, frame: Frame,
+    budget: RecognitionWorkBudget) => Promise<readonly Branch[]>;
+  project: (needs: readonly Branch[], source: Source, frame: Frame, budget: RecognitionWorkBudget) => Promise<Readonly<{
+    candidates: readonly string[]; complete: boolean; context: readonly JsonValue[];
+    canValidate: boolean; fullSource: boolean; requiredFeatures: readonly string[];
+  }>>;
+  countTokens: Parameters<typeof prepareRecognitionDispatch>[2]['countTokens'];
+  dispatch: (quote: RecognitionDispatch, ticket: Ticket) => Promise<{ value: string }>;
+  sourceCase: (taskId: string, source: Source, frame: Frame) => string | null;
+  verifyCandidate: (decoded: ReturnType<typeof partitionRecognitionReply>, projection: RecognitionProjection,
+    needs: readonly Branch[], source: Source, local: readonly Branch[], frame: Frame, budget: RecognitionWorkBudget) =>
+    Promise<Bound & { fullCoverage: boolean; localPreserved: boolean }>;
+  resolveData: (branches: readonly Branch[], source: Source, frame: Frame, budget: RecognitionWorkBudget) => Promise<readonly Terminal[]>;
+  resolveViewsAndCommands: (branches: readonly Branch[], source: Source, frame: Frame, budget: RecognitionWorkBudget) => Promise<readonly Terminal[]>;
+  graph: (outcomes: readonly Terminal[], source: Source, frame: Frame, budget: RecognitionWorkBudget) => Promise<GraphFrame>;
+  planProof: Parameters<typeof compileRecognitionPlan>[1];
+  execution: (ticket: Ticket) => RecognitionPlanPorts;
+  commit: (ticket: Ticket, result: Staged, current: () => Promise<boolean>) => Promise<boolean>;
+  release: (ticket: Ticket) => Promise<void>;
+}>;
+
+const ready = (outcome: Terminal) => outcome.status === 'semantic_ready' || outcome.status === 'interpreted_needs_compilation';
+const resolution = (value: RecognitionDecision): value is Resolution =>
+  value === 'resolve_access' || value === 'repair_once' || value === 'check_catalog';
+function rowsMatch(actual: readonly { id: string }[], expected: readonly { id: string }[]) {
+  const keys = new Set(expected.map(row => row.id));
+  return actual.length === keys.size && new Set(actual.map(row => row.id)).size === keys.size && actual.every(row => keys.has(row.id));
+}
+
+/** Stage 6 coordinator. The supplied ports are the single C04/C09 proof and C10 storage adapters. */
+export async function coordinateRecognitionTurn<Ticket>(
+  input: Readonly<{
+    requestId: string; original: string; basis: JsonObject; deadline: number; tailMs: number;
+    certificate: RecognitionCertificate | null; deploymentScope: string; primaryProfileId: string; maxOutputTokens: number;
+  }>,
+  ports: RecognitionCoordinatorPorts<Ticket>,
+) {
+  const { requestId, original, basis, deadline, tailMs, certificate, deploymentScope, primaryProfileId, maxOutputTokens } =
+    freezeRecognitionValue(structuredClone(input));
+  const blocked = (detail: string) => ({ status: 'blocked' as const, detail });
+  if (!requestId || !original.trim() || original.length > 16384 || basis.registryVersion !== recognitionWire.registry.version ||
+      !Number.isFinite(deadline) || deadline <= ports.now() || deadline > ports.now() + 110000) return blocked('basis_or_deadline');
+  const frame = Object.freeze({ requestId, sourceDigest: createHash('sha256').update(JSON.stringify(original)).digest('hex'),
+    basis, basisDigest: recognitionDigest(basis) });
+  let claim: Awaited<ReturnType<RecognitionCoordinatorPorts<Ticket>['claim']>>;
+  try {
+    if (!await ports.authorize(frame)) return blocked('access');
+    claim = await ports.claim(frame);
+    if (claim.state === 'replay') {
+      return await ports.authorize(frame) ? { status: 'replay' as const, result: claim.result } : blocked('access');
+    }
+  } catch {
+    return blocked('request_admission');
+  }
+  if (claim.state !== 'claimed') return blocked('request_in_progress');
+  const ticket = claim.ticket;
+  let committed = false;
+  const current = async () => ports.now() < deadline && await ports.authorize(frame, ticket);
+  const budget = recognitionWorkBudget(deadline, ports.now);
+  const outcomes = new Map<string, Terminal>(), attempts = new Set<string>();
+  const needs: Branch[] = [], views: Branch[] = [], unresolvedData: Branch[] = [];
+  function sameReceipt(value: Pick<Frame, 'sourceDigest' | 'basisDigest'>) {
+    return value?.sourceDigest === frame.sourceDigest && value.basisDigest === frame.basisDigest;
+  }
+  async function classify(branches: readonly Branch[], source: Source, origin: 'local' | 'model') {
+    let remaining = branches;
+    while (remaining.length) {
+      if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
+      const operations = new Map<Resolution, Branch[]>();
+      for (const branch of remaining) {
+        budget.tick();
+        const facts = { ...branch.facts, origin, modelAttempted: origin === 'model',
+          modelPermitted: branch.facts.modelPermitted && !!certificate };
+        const decision = decideRecognition(facts);
+        if (resolution(decision)) {
+          const key = decision === 'repair_once' ? decision : [origin, decision, branch.id].join(':');
+          if (attempts.has(key)) {
+            outcomes.set(branch.id, { id: branch.id, status: 'unresolved', detail: 'resolution_exhausted' });
+          } else {
+            if (!operations.has(decision)) operations.set(decision, []);
+            operations.get(decision)!.push(branch);
+          }
+        } else if (decision === 'model_once') {
+          if (origin === 'local') needs.push(branch);
+          else outcomes.set(branch.id, { id: branch.id, status: 'unresolved' });
+        } else if (decision === 'ready_needs_data') {
+          unresolvedData.push(branch);
+        } else {
+          outcomes.set(branch.id, { id: branch.id, status: decision, nodes: branch.nodes });
+        }
+      }
+      const resolved: Branch[] = [];
+      for (const [kind, group] of operations) {
+        if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
+        for (const branch of group) attempts.add(kind === 'repair_once' ? kind : [origin, kind, branch.id].join(':'));
+        try {
+          const next = await ports.resolve(kind, group, source, frame, budget);
+          if (!rowsMatch(next, group)) throw new TypeError('ANALYZER_RESOLUTION_RECEIPT');
+          resolved.push(...next.map(branch => ({ ...branch, facts: { ...branch.facts,
+            ...(kind === 'repair_once' ? { repairUsed: true } : {}), ...(kind === 'resolve_access' ? { accessAttempted: true } : {}),
+          } })));
+        } catch {
+          for (const branch of group) outcomes.set(branch.id, { id: branch.id, status: 'technical_block', detail: 'resolution_failed' });
+        }
+      }
+      remaining = resolved;
+    }
+  }
+  try {
+    if (!await current()) return blocked('basis_changed');
+    const source = freezeRecognitionValue(structuredClone(await ports.extract(original, frame, budget)));
+    if (!sameReceipt(source)) return blocked('source_receipt');
+    const local = freezeRecognitionValue(structuredClone(await ports.bind(source, frame, budget)));
+    const ids = new Set(local.branches.map(branch => branch.id));
+    if (!sameReceipt(local) || !local.branches.length || local.branches.some(branch => !branch.id) ||
+        ids.size !== local.branches.length || !['exact_partition', 'opaque'].includes(local.partition) ||
+        local.partition === 'opaque' && (local.branches.length !== 1 || local.branches[0]!.mode || local.branches[0]!.facts.proof === 'true')) {
+      return blocked('source_partition');
+    }
+    for (const branch of local.branches) {
+      if (!branch.mode) continue;
+      if (branch.facts.proof === 'true' && branch.facts.access === 'allowed' && branch.facts.schemaOK &&
+          !branch.facts.effect && (branch.mode !== 'command' || branch.facts.commandIndependent)) views.push(branch);
+      else outcomes.set(branch.id, { id: branch.id, status: 'unresolved', detail: 'command_or_view_unproved' });
+    }
+    await classify(local.branches.filter(branch => !branch.mode), source, 'local');
+    if (needs.length) {
+      let verified: Bound | null = null;
+      try {
+        const slice = await ports.project(needs, source, frame, budget);
+        if (!slice.canValidate || !slice.fullSource) throw new TypeError('ANALYZER_PROJECTION_INCOMPLETE');
+        const projectionBasis = { requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest,
+          contextDigest: recognitionDigest([...slice.context]) };
+        const projected = projectRecognition(slice, projectionBasis, [...slice.context], recognitionWire.bytePolicy.semanticMaxRequestBytes);
+        if (projected.status !== 'projection_ready') throw new TypeError('ANALYZER_PROJECTION_UNAVAILABLE');
+        const { projection } = projected;
+        const prepared = await prepareRecognitionDispatch({ original, context: slice.context, projection,
+          basis: projectionBasis, deadline, tailMs, maxOutputTokens, deploymentScope, primaryProfileId,
+          requiredFeatures: slice.requiredFeatures,
+        }, certificate, { now: ports.now, current, countTokens: ports.countTokens });
+        if (prepared.status !== 'ready' || !await current()) throw new TypeError('ANALYZER_DISPATCH_UNAVAILABLE');
+        const reply = await ports.dispatch(prepared.quote, ticket);
+        if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
+        const normalized = partitionRecognitionReply(reply.value, projection, projectionBasis, budget,
+          id => ports.sourceCase(id, source, frame));
+        const checked = await ports.verifyCandidate(normalized, projection, needs, source, local.branches, frame, budget);
+        if (!sameReceipt(checked) || !checked.fullCoverage || !checked.localPreserved || !rowsMatch(checked.branches, needs)) {
+          throw new TypeError('ANALYZER_VALIDATION_RECEIPT');
+        }
+        verified = checked;
+      } catch {
+        for (const branch of needs) outcomes.set(branch.id, { id: branch.id, status: 'unresolved', detail: 'model_result_unavailable' });
+      }
+      if (verified) await classify(verified.branches, source, 'model');
+    }
+    if (!await current()) return blocked('basis_changed');
+    if (unresolvedData.length) {
+      const resolved = await ports.resolveData(unresolvedData, source, frame, budget);
+      if (!rowsMatch(resolved, unresolvedData) || resolved.some(row => row.status === 'ready_needs_data')) return blocked('data_receipt');
+      for (const row of resolved) {
+        const modelOnly = unresolvedData.find(branch => branch.id === row.id)?.facts.proof === 'model_only';
+        outcomes.set(row.id, modelOnly && ready(row) ? { ...row, status: 'interpreted_needs_compilation',
+          nodes: row.nodes?.map(node => ({ ...node, proof: 'model_only' })) } : row);
+      }
+    }
+    if (views.length) {
+      const resolved = await ports.resolveViewsAndCommands(views, source, frame, budget);
+      if (!rowsMatch(resolved, views) || resolved.some(row => row.status !== 'view_ready' && row.status !== 'command_ready')) return blocked('view_receipt');
+      for (const row of resolved) outcomes.set(row.id, row);
+    }
+    if (!await current()) return blocked('basis_changed');
+    const ordered = local.branches.map(branch => outcomes.get(branch.id)!);
+    let execution: Staged['execution'] = null, planDigest: string | null = null;
+    if (ordered.some(ready)) {
+      const graph = await ports.graph(ordered, source, frame, budget);
+      const { envelope } = await compileRecognitionPlan({ ...frame, ...graph }, ports.planProof, budget);
+      if (envelope) {
+        execution = await executeRecognitionPlan(envelope, ports.execution(ticket), budget);
+        if (execution.status === 'stale' || execution.status === 'technical_block') return blocked(execution.status);
+        planDigest = envelope.planDigest;
+      }
+    }
+    const result = freezeRecognitionValue({ outcomes: ordered, execution, planDigest });
+    committed = await current() && await ports.commit(ticket, result, current);
+    return committed ? { status: 'committed' as const, result } : blocked('commit_fenced');
+  } catch {
+    return blocked('guarded_execution_failed');
+  } finally {
+    if (!committed) {
+      try { await ports.release(ticket); } catch { /* The existing lease retains its normal expiry and fences. */ }
+    }
+  }
+}

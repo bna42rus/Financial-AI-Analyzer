@@ -231,7 +231,7 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         const calls = c.message.tool_calls;
         if (contract === 'legacy' ? Boolean(calls) : calls !== undefined && calls !== null && !(Array.isArray(calls) && calls.length === 0)) throw new Error();
         phase = 'FUNCTION_CALL'; if (c.message.function_call !== undefined && c.message.function_call !== null) throw new Error();
-        phase = 'CONTENT'; if (typeof c.message.content !== 'string' || !semantic && c.message.content.length > 32768) throw new Error();
+        phase = 'CONTENT'; if (typeof c.message.content !== 'string' || c.message.content.length > 32768) throw new Error();
         phase = 'JSON'; const value = semantic ? c.message.content : parseCompletionJson(c.message.content);
         return { value, usage, fingerprint: fingerprint ?? null, cachedTokens, reasoningTokens, responseShape: shape };
       } catch (error) { const failure = new BenchmarkFailure('BENCH_RESPONSE_INVALID', usage, fingerprint); failure.responsePhase = phase; failure.responseShape = shape; failure.elapsedMs = elapsed(); if (phase === 'BODY') failure.networkCode = networkFailureCode(error); throw failure; }

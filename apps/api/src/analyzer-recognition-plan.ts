@@ -9,7 +9,7 @@ import type { JsonObject, JsonValue, RecognitionPlan } from './analyzer-recognit
 type Path = readonly (string | number)[];
 type Occurrence = Readonly<{ consumer: string; producer: string; output: string; path: Path }>;
 export type RecognitionBinding = Occurrence & Readonly<{ proof: JsonObject }>;
-type Node = RecognitionSignature & Readonly<{
+export type VerifiedRecognitionNode = RecognitionSignature & Readonly<{
   id: string;
   visible: boolean;
   proof: 'true' | 'model_only';
@@ -25,6 +25,7 @@ type Node = RecognitionSignature & Readonly<{
   requestedOutputs?: readonly string[];
   presentation?: JsonObject;
 }>;
+type Node = VerifiedRecognitionNode;
 type OutputDescriptor = Readonly<{ key: string; type?: string; role?: string | null; reference?: unknown }>;
 export type RecognitionExecution = Readonly<{
   key: string; owner: string; signature: RecognitionSignature; adapter: string; internal: boolean;
