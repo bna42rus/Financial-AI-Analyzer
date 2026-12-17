@@ -5,7 +5,8 @@ import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
 import type { RegistrySlot } from './analyzer-recognition-slots.ts';
 import type { AnySchema } from 'ajv';
 
-type Signature = Readonly<{ action: string; subject: string; operation?: string }>;
+export type RecognitionSignature = Readonly<{ action: string; subject: string; operation?: string }>;
+type Signature = RecognitionSignature;
 type Output = Readonly<{ key: string } & Record<string, unknown>>;
 type Leaf = Readonly<{
   semanticDispatch: Signature;
@@ -45,6 +46,12 @@ type Registry = Readonly<{
     sourceKey: string;
     outputType: string;
   }[];
+  executionPolicy: {
+    internalResultOutput: string;
+    internalDescriptors: Readonly<Record<string, {
+      signature: Signature; runtimeAdapter: string; outputs: readonly Output[];
+    }>>;
+  };
 }>;
 
 const registry = recognitionWire.registry as unknown as Registry;
@@ -271,6 +278,36 @@ export function recognitionLeafSignature(owner: string): Signature {
 
 export function recognitionCalculatorDescriptors() {
   return Object.entries(registry.owners);
+}
+
+export const recognitionResultKey = registry.executionPolicy.internalResultOutput;
+
+export function recognitionExecutionKey(signature: Signature): string {
+  return ['exec', signature.action, signature.subject, signature.operation ?? '-'].join(':');
+}
+
+export function recognitionExecutionDescriptors() {
+  const calculators = Object.entries(registry.owners).map(([owner, leaf]) => {
+    const structured = registry.structuredOutputs[owner] ?? [];
+    const keys = new Set(structured.map(output => output.key));
+    const outputs = Object.values(leaf.outputs).filter(output => !keys.has(output.wireKey)).map(output => ({
+      key: output.wireKey, type: output.binding?.unit ?? 'display_value', role: output.binding?.role ?? null,
+      reference: output.binding !== null,
+    }));
+    return { owner, signature: leaf.semanticDispatch, adapter: 'calculator', outputs: [...outputs, ...structured], internal: false };
+  });
+  const families = Object.entries(registry.canonicalFamilies).flatMap(([owner, family]) =>
+    owner === 'specialized' || !family.signatures ? [] : family.signatures.map(signature => ({
+      owner, signature, adapter: typeof family.runtimeAdapter === 'string' ? family.runtimeAdapter : owner,
+      outputs: family.outputs ?? [], internal: false,
+    })));
+  const specialized = Object.entries(registry.specializedModes).map(([owner, mode]) => ({
+    owner, signature: mode.signature, adapter: String(mode.legacyOwner), outputs: mode.outputs ?? [], internal: false,
+  }));
+  const internal = Object.entries(registry.executionPolicy.internalDescriptors).map(([owner, descriptor]) => ({
+    owner, signature: descriptor.signature, adapter: descriptor.runtimeAdapter, outputs: descriptor.outputs, internal: true,
+  }));
+  return [...calculators, ...families, ...specialized, ...internal];
 }
 
 export function recognitionFamilyForOwner(owner: string): Family | undefined {

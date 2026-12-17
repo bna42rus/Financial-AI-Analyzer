@@ -1,13 +1,14 @@
 import { isDeepStrictEqual } from 'node:util';
 import { calculateFinancial, calculateRelatedFinancial } from '../../../packages/analyzer/src/calculators.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
-import { recognitionCalculatorDescriptors } from './analyzer-recognition-catalogue.ts';
+import { recognitionCalculatorDescriptors, recognitionExecutionKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
 import type { RegistrySlot } from './analyzer-recognition-slots.ts';
 import { compileRecognitionSchema } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
+import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 
-type WorkBudget = { tick(amount?: number): void };
+type WorkBudget = RecognitionWorkBudget;
 type Codec = (value: JsonValue, budget: WorkBudget) => JsonValue;
 class InvalidInput extends TypeError {
   constructor() { super('ANALYZER_CALCULATOR_CODEC_INVALID'); }
@@ -119,8 +120,7 @@ function makeCodec(slot: RegistrySlot): Codec {
 }
 
 const calculators = new Map(recognitionCalculatorDescriptors().map(([owner, leaf]) => {
-  const { action, subject, operation } = leaf.semanticDispatch;
-  const key = ['exec', action, subject, operation ?? '-'].join(':');
+  const key = recognitionExecutionKey(leaf.semanticDispatch);
   const variants = new Map(leaf.variants.map(variant => [
     variant.variant, { decode: makeCodec(variant.input), validate: compileRecognitionSchema(variant.runtimeSchema),
       calculate: variant.dispatch === 'parseRelatedCalculatorInput' ? calculateRelatedFinancial : calculateFinancial },

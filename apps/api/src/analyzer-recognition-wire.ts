@@ -27,16 +27,16 @@ function artifact(name: string) {
   return { text: content.toString('utf8'), hash };
 }
 
-function immutable<T>(value: T): Readonly<T> {
+export function freezeRecognitionValue<T>(value: T): Readonly<T> {
   if (value !== null && typeof value === 'object') {
-    for (const child of Object.values(value)) immutable(child);
+    for (const child of Object.values(value)) freezeRecognitionValue(child);
     Object.freeze(value);
   }
   return value;
 }
 
 const policyFile = artifact('request-byte-policy.json');
-const bytePolicy = immutable(JSON.parse(policyFile.text) as {
+const bytePolicy = freezeRecognitionValue(JSON.parse(policyFile.text) as {
   version: 'cashneuro-request-bytes/2';
   semanticTransportVersion: 'cashneuro-semantic-http/2';
   semanticMaxRequestBytes: number;
@@ -50,8 +50,8 @@ const prompt = artifact('model-prompt-v11.md').text.split('\n---\n')[1]?.trim();
 if (!prompt) throw new Error('ANALYZER_PROMPT_INVALID');
 const semanticFile = artifact('semantic.schema.json');
 const planFile = artifact('plan.schema.json');
-const semanticSchema = immutable(JSON.parse(semanticFile.text) as AnySchema);
-const planSchema = immutable(JSON.parse(planFile.text) as AnySchema);
+const semanticSchema = freezeRecognitionValue(JSON.parse(semanticFile.text) as AnySchema);
+const planSchema = freezeRecognitionValue(JSON.parse(planFile.text) as AnySchema);
 const ajv = new Ajv2020({ ownProperties: true, strictTypes: false });
 const validateSemantic: ValidateFunction<RecognitionSemantic> = ajv.compile(semanticSchema);
 const validatePlan: ValidateFunction<RecognitionPlan> = ajv.compile(planSchema);
@@ -65,7 +65,7 @@ export function recognitionDigest(value: JsonValue | AnySchema): string {
 }
 
 const registry = JSON.parse(registryFile.text) as JsonObject;
-const compatibility = immutable(JSON.parse(readFileSync(new URL('registry-compatibility.json', contracts), 'utf8')) as {
+const compatibility = freezeRecognitionValue(JSON.parse(readFileSync(new URL('registry-compatibility.json', contracts), 'utf8')) as {
   from: string;
   to: string;
   oldDigest: string;
@@ -75,7 +75,7 @@ const compatibility = immutable(JSON.parse(readFileSync(new URL('registry-compat
 const registryHash = recognitionDigest(registry);
 if (compatibility.to !== registry.version || compatibility.newDigest !== registryHash ||
     compatibility.scope !== 'leaf_type_compatibility_only') throw new Error('ANALYZER_REGISTRY_MIGRATION_INVALID');
-export const recognitionWire = immutable({
+export const recognitionWire = freezeRecognitionValue({
   registryHash,
   registry,
   promptHash: createHash('sha256').update(prompt).digest('hex'),

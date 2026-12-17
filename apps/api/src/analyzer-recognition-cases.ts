@@ -8,9 +8,11 @@ import {
 import type { RecognitionProjection, RecognitionProjectionBasis } from './analyzer-recognition-catalogue.ts';
 import { decodeRecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
+import { blockRecognitionConsumers } from './analyzer-recognition-dependencies.ts';
+import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 
 type NewTask = JsonObject & { action: string; subject: string; operation?: string; parameters?: JsonObject };
-type WorkBudget = { tick(amount?: number): void };
+type WorkBudget = RecognitionWorkBudget;
 type CaseOutcome =
   | { status: 'context' | 'leaf'; task: JsonObject }
   | { status: 'candidate'; owner: string; task: NewTask }
@@ -106,13 +108,7 @@ export function partitionRecognitionReply(
   for (const row of rows) {
     visitReferences(row.task, budget, producer => byId.get(producer)?.add(row.id));
   }
-  const blocked = new Set(rows.filter(row => row.status === 'invalid' || row.status === 'pending').map(row => row.id));
-  for (const id of blocked) {
-    for (const consumer of byId.get(id)!) {
-      budget.tick();
-      blocked.add(consumer);
-    }
-  }
+  const blocked = blockRecognitionConsumers(byId, rows.filter(row => row.status === 'invalid' || row.status === 'pending').map(row => row.id), budget);
   return {
     frame,
     rows,
