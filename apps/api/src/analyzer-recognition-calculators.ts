@@ -1,0 +1,147 @@
+import { isDeepStrictEqual } from 'node:util';
+import { calculateFinancial, calculateRelatedFinancial } from '../../../packages/analyzer/src/calculators.ts';
+import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import { recognitionCalculatorDescriptors } from './analyzer-recognition-catalogue.ts';
+import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
+import type { RegistrySlot } from './analyzer-recognition-slots.ts';
+import { compileRecognitionSchema } from './analyzer-recognition-wire.ts';
+import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
+
+type WorkBudget = { tick(amount?: number): void };
+type Codec = (value: JsonValue, budget: WorkBudget) => JsonValue;
+class InvalidInput extends TypeError {
+  constructor() { super('ANALYZER_CALCULATOR_CODEC_INVALID'); }
+}
+const invalid = (): never => { throw new InvalidInput(); };
+const whole = /^-?(?:0|[1-9][0-9]*)$(?![\s\S])/u;
+const decimal = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$(?![\s\S])/u;
+
+function requiredObject(value: JsonValue): JsonObject {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return invalid();
+  return value;
+}
+
+function minorToMajor(value: JsonValue): string {
+  if (typeof value !== 'string' || value.length - (value.startsWith('-') ? 1 : 0) > 66 || value === '-0' || !whole.test(value)) return invalid();
+  const minor = BigInt(value);
+  const absolute = minor < 0n ? -minor : minor;
+  const remainder = absolute % 100n;
+  const fraction = remainder === 0n ? '' : '.' + remainder.toString().padStart(2, '0').replace(/0$/u, '');
+  return (minor < 0n ? '-' : '') + (absolute / 100n).toString() + fraction;
+}
+
+function integer(value: JsonValue): number {
+  if (typeof value !== 'string' || value === '-0' || value.length > 17 || !whole.test(value)) return invalid();
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) return invalid();
+  return parsed;
+}
+
+function decimalValue(value: JsonValue): string {
+  if (typeof value !== 'string' || value === '-0' || !decimal.test(value) || value.replace(/[.-]/g, '').length > 64) return invalid();
+  return value;
+}
+
+function scalarCodec(slot: RegistrySlot): Codec {
+  if (!slot.runtimeType) throw new Error('ANALYZER_CALCULATOR_REGISTRY_INVALID');
+  const validate = compileRecognitionSchema({ type: slot.runtimeType, ...slot.runtimeConstraints });
+  let parse: (value: JsonValue) => JsonValue = value => value;
+  if (slot.type === 'money') parse = minorToMajor;
+  else if (slot.type === 'integer' || (slot.type === 'enum' && slot.runtimeType === 'integer')) parse = integer;
+  else if (slot.type === 'percentage' || slot.type === 'dependent_decimal') parse = decimalValue;
+  else if (slot.type === 'local_date') parse = value => {
+    if (typeof value !== 'string' || value.startsWith('0000-')) return invalid();
+    try { dateFact({ precision: 'day', date: value }); } catch { return invalid(); }
+    return value;
+  };
+  return (value, budget) => {
+    budget.tick();
+    const parsed = parse(value);
+    if (!validate(parsed)) return invalid();
+    return parsed;
+  };
+}
+
+function makeCodec(slot: RegistrySlot): Codec {
+  if (slot.anyOf) {
+    const choices = slot.anyOf.map(makeCodec);
+    return (value, budget) => {
+      budget.tick();
+      const matches: JsonValue[] = [];
+      for (const choice of choices) {
+        try { matches.push(choice(value, budget)); }
+        catch (error) { if (!(error instanceof InvalidInput)) throw error; }
+      }
+      if (!matches.length || !matches.every(match => isDeepStrictEqual(match, matches[0]))) return invalid();
+      return matches[0]!;
+    };
+  }
+  if (slot.type === 'object') {
+    const layout = recognitionSlotLayout(slot).map(({ members, ...group }) => ({
+      ...group, members: members.map(({ name, schema }) => ({ name, decode: makeCodec(schema) })),
+    }));
+    const closedKeys = new Set(layout.map(row => row.key));
+    return (value, budget) => {
+      const record = requiredObject(value);
+      const keys = Object.keys(record);
+      budget.tick(keys.length + layout.length + 1);
+      if (!keys.every(key => closedKeys.has(key))) return invalid();
+      const entries: [string, JsonValue][] = [];
+      for (const { key, required, indexed, members } of layout) {
+        if (!Object.hasOwn(record, key)) {
+          if (required) return invalid();
+          continue;
+        }
+        const input = record[key]!;
+        if (indexed) {
+          if (!Array.isArray(input) || input.length !== members.length) return invalid();
+          for (const [i, member] of members.entries()) entries.push([member.name, member.decode(input[i]!, budget)]);
+        } else {
+          const member = members[0]!;
+          entries.push([member.name, member.decode(input, budget)]);
+        }
+      }
+      return Object.fromEntries(entries);
+    };
+  }
+  if (slot.type === 'list' && slot.items) {
+    const decodeItem = makeCodec(slot.items);
+    return (value, budget) => {
+      budget.tick();
+      if (!Array.isArray(value)) return invalid();
+      const length = value.length;
+      const min = slot.runtimeConstraints?.minItems, max = slot.runtimeConstraints?.maxItems;
+      if ((typeof min === 'number' && length < min) || (typeof max === 'number' && length > max)) return invalid();
+      return value.map(item => decodeItem(item, budget));
+    };
+  }
+  return scalarCodec(slot);
+}
+
+const calculators = new Map(recognitionCalculatorDescriptors().map(([owner, leaf]) => {
+  const { action, subject, operation } = leaf.semanticDispatch;
+  const key = ['exec', action, subject, operation ?? '-'].join(':');
+  const variants = new Map(leaf.variants.map(variant => [
+    variant.variant, { decode: makeCodec(variant.input), validate: compileRecognitionSchema(variant.runtimeSchema),
+      calculate: variant.dispatch === 'parseRelatedCalculatorInput' ? calculateRelatedFinancial : calculateFinancial },
+  ]));
+  if (variants.size !== leaf.variants.length) throw new Error('ANALYZER_CALCULATOR_DUPLICATE_VARIANT');
+  return [key, { owner, variants }] as const;
+}));
+if (calculators.size !== recognitionCalculatorDescriptors().length) throw new Error('ANALYZER_CALCULATOR_DUPLICATE_SIGNATURE');
+
+/** Call on a C04-verified leaf after exact typed reference materialization. */
+export function invokeRecognitionCalculator(
+  executionKey: string,
+  variantId: string,
+  parameters: JsonObject,
+  budget: WorkBudget,
+) {
+  const entry = calculators.get(executionKey), variant = entry?.variants.get(variantId);
+  if (!entry || !variant) throw new TypeError('ANALYZER_CALCULATOR_UNREGISTERED');
+  const raw = { kind: entry.owner, ...requiredObject(variant.decode(parameters, budget)) };
+  if (!variant.validate(raw)) return invalid();
+  // The actual calculator owns domain checks, results, policy and the public
+  // output. A legal wire shape is never a substitute for financial validity.
+  return variant.calculate(raw);
+}

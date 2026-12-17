@@ -1,24 +1,15 @@
 import { createHash } from 'node:crypto';
 import { recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonValue } from './analyzer-recognition-wire.ts';
+import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
+import type { RegistrySlot } from './analyzer-recognition-slots.ts';
+import type { AnySchema } from 'ajv';
 
 type Signature = Readonly<{ action: string; subject: string; operation?: string }>;
-type Slot = Readonly<{
-  type?: string;
-  anyOf?: readonly Slot[];
-  items?: Slot;
-  fields?: Readonly<Record<string, { key: string; schema: Slot; index?: number }>>;
-  required?: readonly string[];
-  runtimeConstraints?: Readonly<Record<string, unknown>>;
-  unit?: string;
-  cadence?: string;
-  values?: readonly string[];
-  unitFromSibling?: string;
-}>;
 type Output = Readonly<{ key: string } & Record<string, unknown>>;
 type Leaf = Readonly<{
   semanticDispatch: Signature;
-  variants: readonly { input: Slot; variant: string }[];
+  variants: readonly { input: RegistrySlot; variant: string; dispatch: string; runtimeSchema: AnySchema }[];
   outputs: Readonly<Record<string, { wireKey: string; binding: null | { unit: string; role: string } }>>;
 }>;
 type OperationCase = Readonly<{
@@ -72,26 +63,14 @@ const specialDescription = new Set(['slots', 'rows', 'outputs', 'guide', 'arity'
 const pick = (record: Readonly<Record<string, unknown>>, keys: ReadonlySet<string>) =>
   Object.fromEntries(Object.entries(record).filter(([key]) => keys.has(key)));
 
-function slotShape(slot: Slot, owner: string): Record<string, unknown> {
+function slotShape(slot: RegistrySlot, owner: string): Record<string, unknown> {
   if (slot.anyOf) return { anyOf: slot.anyOf.map(child => slotShape(child, owner)) };
   if (slot.type === 'object' && slot.fields) {
-    const groups = new Map<string, { name: string; index?: number; schema: Slot }[]>();
-    for (const [name, { key, index, schema }] of Object.entries(slot.fields)) {
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key)!.push({ name, index, schema });
-    }
-    const fields: Record<string, Record<string, unknown>> = Object.fromEntries([...groups.entries()].map(([key, members]) => {
-      const requiredCount = members.filter(field => slot.required?.includes(field.name)).length;
-      const required = requiredCount === members.length;
-      if (members.every(field => field.index === undefined)) {
-        if (members.length !== 1) throw new Error('ANALYZER_REGISTRY_DUPLICATE_SLOT');
+    const fields: Record<string, Record<string, unknown>> = Object.fromEntries(recognitionSlotLayout(slot).map(({ key, members, indexed, required }) => {
+      if (!indexed) {
         return [key, { ...slotShape(members[0]!.schema, owner), required }];
       }
-      const sorted = members.sort((a, b) => (a.index ?? -1) - (b.index ?? -1));
-      if (sorted.some((field, index) => field.index !== index) || (requiredCount && !required)) {
-        throw new Error('ANALYZER_REGISTRY_INVALID_INDEXED_SLOT');
-      }
-      const slots = sorted.map(field => slotShape(field.schema, owner));
+      const slots = members.map(field => slotShape(field.schema, owner));
       const shape = slots.every(item => JSON.stringify(item) === JSON.stringify(slots[0])) ?
         { items: slots[0] } : { prefixItems: slots };
       return [key, { type: 'list', length: slots.length, ...shape, required }];
@@ -114,7 +93,7 @@ function slotShape(slot: Slot, owner: string): Record<string, unknown> {
   if (slot.type === 'list' && slot.items) return { type: 'list', items: slotShape(slot.items, owner), ...bounds };
   if (slot.type === 'explicit_null') return { type: 'source_literal', meaning: 'explicit absence only; use original wording, not null' };
   const description = Object.fromEntries(slotDescription.filter(key => Object.hasOwn(slot, key))
-    .map(key => [key, slot[key as keyof Slot]]));
+    .map(key => [key, slot[key as keyof RegistrySlot]]));
   return slot.type === 'integer' || slot.type === 'text' ? { ...description, ...bounds } : description;
 }
 
@@ -288,6 +267,10 @@ export function lookupRecognitionFamily(signature: Signature): Family | 'hidden'
 export function recognitionLeafSignature(owner: string): Signature {
   const { action, subject, operation } = registry.owners[owner]!.semanticDispatch;
   return { action, subject, operation };
+}
+
+export function recognitionCalculatorDescriptors() {
+  return Object.entries(registry.owners);
 }
 
 export function recognitionFamilyForOwner(owner: string): Family | undefined {

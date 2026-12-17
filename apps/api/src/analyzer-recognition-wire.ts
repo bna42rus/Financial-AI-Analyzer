@@ -56,6 +56,10 @@ const ajv = new Ajv2020({ ownProperties: true, strictTypes: false });
 const validateSemantic: ValidateFunction<RecognitionSemantic> = ajv.compile(semanticSchema);
 const validatePlan: ValidateFunction<RecognitionPlan> = ajv.compile(planSchema);
 
+export function compileRecognitionSchema(schema: AnySchema): ValidateFunction<JsonObject> {
+  return ajv.compile(schema);
+}
+
 export function recognitionDigest(value: JsonValue | AnySchema): string {
   return createHash('sha256').update(canonicalFinancial(value)).digest('hex');
 }

@@ -1,0 +1,1890 @@
+{
+  "valid": [
+    {
+      "executionKey": "exec:compute:investment:investment_change",
+      "variant": "registered",
+      "parameters": {
+        "investment.initial": "1000",
+        "investment.changePercent": "10",
+        "scenario.fees": "1000"
+      },
+      "input": {
+        "kind": "investment_change",
+        "initialRubles": "10",
+        "changePercent": "10",
+        "feesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:investment:investment_change",
+      "variant": "related_investment_trajectory",
+      "parameters": {
+        "investment.initial": "1000",
+        "investment.changePercent": "10",
+        "scenario.fees": "1000",
+        "investment.trajectory": {
+          "investment.months": "1",
+          "investment.monthlyAddition": "1000",
+          "investment.annualFee": "10"
+        }
+      },
+      "input": {
+        "kind": "investment_change",
+        "initialRubles": "10",
+        "changePercent": "10",
+        "feesRubles": "10",
+        "trajectory": {
+          "months": 1,
+          "monthlyAdditionRubles": "10",
+          "annualFeePercent": "10"
+        }
+      },
+      "related": true
+    },
+    {
+      "executionKey": "exec:compute:tax:tax_by_rules",
+      "variant": "registered",
+      "parameters": {
+        "tax.income": "1000",
+        "tax.exemption": "1000",
+        "tax.rounding": "kopeck",
+        "tax.bands": [
+          {
+            "tax.bands.upTo": "1000",
+            "tax.bands.rate": "10"
+          }
+        ]
+      },
+      "input": {
+        "kind": "tax_by_rules",
+        "incomeRubles": "10",
+        "exemptionRubles": "10",
+        "rounding": "kopeck",
+        "bands": [
+          {
+            "upToRubles": "10",
+            "ratePercent": "10"
+          }
+        ]
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:insurance:insurance_case",
+      "variant": "registered",
+      "parameters": {
+        "insurance.premium": "1000",
+        "insurance.insuredLimit": "1000",
+        "insurance.deductible": "1000",
+        "insurance.deductibleKind": "conditional",
+        "insurance.loss": "1000"
+      },
+      "input": {
+        "kind": "insurance_case",
+        "premiumRubles": "10",
+        "insuredLimitRubles": "10",
+        "deductibleRubles": "10",
+        "deductibleKind": "conditional",
+        "lossRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:savings_schedule",
+      "variant": "registered",
+      "parameters": {
+        "savings.initialCapital": "1000",
+        "savings.annualRate": "10",
+        "savings.months": "1",
+        "savings.additions": []
+      },
+      "input": {
+        "kind": "savings_schedule",
+        "initialRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "additions": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:loan_capacity",
+      "variant": "registered",
+      "parameters": {
+        "loan.monthlyPayment": "1000",
+        "loan.annualRate": "10",
+        "loan.months": "1"
+      },
+      "input": {
+        "kind": "loan_capacity",
+        "monthlyPaymentRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:loan_term",
+      "variant": "registered",
+      "parameters": {
+        "loan.principal": "1000",
+        "loan.annualRate": "10",
+        "loan.monthlyPayment": "1000"
+      },
+      "input": {
+        "kind": "loan_term",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "monthlyPaymentRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:savings_goal",
+      "variant": "registered",
+      "parameters": {
+        "savings.target": "1000",
+        "savings.initialCapital": "1000",
+        "savings.annualRate": "10",
+        "savings.months": "1"
+      },
+      "input": {
+        "kind": "savings_goal",
+        "targetRubles": "10",
+        "initialRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:goal_term",
+      "variant": "registered",
+      "parameters": {
+        "savings.target": "1000",
+        "savings.initialCapital": "1000",
+        "savings.annualRate": "10",
+        "savings.monthlyAddition": "1000"
+      },
+      "input": {
+        "kind": "goal_term",
+        "targetRubles": "10",
+        "initialRubles": "10",
+        "annualRatePercent": "10",
+        "monthlyAdditionRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:refinance",
+      "variant": "registered",
+      "parameters": {
+        "loan.remainingBalance": "1000",
+        "refinance.currentRate": "10",
+        "refinance.currentMonths": "1",
+        "refinance.newRate": "10",
+        "refinance.newMonths": "1",
+        "refinance.upfrontFees": "1000"
+      },
+      "input": {
+        "kind": "refinance",
+        "principalRubles": "10",
+        "currentRatePercent": "10",
+        "currentMonths": 1,
+        "newRatePercent": "10",
+        "newMonths": 1,
+        "upfrontFeesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:mortgage:affordability",
+      "variant": "registered",
+      "parameters": {
+        "scenario.price": "1000",
+        "budget.available": "1000",
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "budget.reserve": "1000",
+        "scenario.months": "1"
+      },
+      "input": {
+        "kind": "affordability",
+        "priceRubles": "10",
+        "availableRubles": "10",
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "reserveRubles": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:reserve:reserve",
+      "variant": "registered",
+      "parameters": {
+        "budget.monthlyExpenses": "1000",
+        "budget.reserveMonths": "1",
+        "budget.available": "1000"
+      },
+      "input": {
+        "kind": "reserve",
+        "monthlyExpensesRubles": "10",
+        "reserveMonths": 1,
+        "availableRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:financial_concept:percentage",
+      "variant": "registered",
+      "parameters": {
+        "scenario.base": "1000",
+        "scenario.percent": "10"
+      },
+      "input": {
+        "kind": "percentage",
+        "baseRubles": "10",
+        "percent": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:goal_budget_gap",
+      "variant": "registered",
+      "parameters": {
+        "savings.target": "1000",
+        "savings.initialCapital": "1000",
+        "savings.annualRate": "10",
+        "savings.months": "1",
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "budget.monthlyOtherCommitments": "1000"
+      },
+      "input": {
+        "kind": "goal_budget_gap",
+        "targetRubles": "10",
+        "initialRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "monthlyOtherCommitmentsRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:loan_budget",
+      "variant": "registered",
+      "parameters": {
+        "loan.principal": "1000",
+        "loan.annualRate": "10",
+        "loan.months": "1",
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyCashExpenses": "1000",
+        "insurance.monthly": "1000",
+        "scenario.upfrontFees": "1000",
+        "loan.payment": "annuity"
+      },
+      "input": {
+        "kind": "loan_budget",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "monthlyIncomeRubles": "10",
+        "monthlyCashExpensesRubles": "10",
+        "monthlyInsuranceRubles": "10",
+        "upfrontFeesRubles": "10",
+        "payment": "annuity"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:delivery_savings",
+      "variant": "registered",
+      "parameters": {
+        "budget.deliveryCost": "1000",
+        "scenario.replacementCost": "1000",
+        "scenario.weeklyCount": "1",
+        "scenario.weeks": "1"
+      },
+      "input": {
+        "kind": "delivery_savings",
+        "deliveryRubles": "10",
+        "replacementRubles": "10",
+        "weeklyCount": 1,
+        "weeks": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:transit_savings",
+      "variant": "registered",
+      "parameters": {
+        "budget.taxiCost": "1000",
+        "budget.transitCost": "1000",
+        "budget.residualTaxiCost": "1000",
+        "scenario.months": "1"
+      },
+      "input": {
+        "kind": "transit_savings",
+        "taxiRubles": "10",
+        "transitRubles": "10",
+        "residualTaxiRubles": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:savings_alternatives",
+      "variant": "registered",
+      "parameters": {
+        "scenario.base": "1000",
+        "budget.alternativePercent": [
+          "10",
+          "20",
+          "30"
+        ]
+      },
+      "input": {
+        "kind": "savings_alternatives",
+        "baseRubles": "10",
+        "percentA": "10",
+        "percentB": "20",
+        "percentC": "30"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:bonus_goal",
+      "variant": "registered",
+      "parameters": {
+        "savings.target": "1000",
+        "savings.initialCapital": "1000",
+        "savings.annualRate": "10",
+        "savings.months": "1",
+        "savings.additions": []
+      },
+      "input": {
+        "kind": "bonus_goal",
+        "targetRubles": "10",
+        "initialRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "additions": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:income_allocation",
+      "variant": "registered",
+      "parameters": {
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "budget.reserveTarget": "1000",
+        "budget.goalTarget": "1000"
+      },
+      "input": {
+        "kind": "income_allocation",
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "reserveTargetRubles": "10",
+        "goalTargetRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:fee:fee_tariff",
+      "variant": "registered",
+      "parameters": {
+        "scenario.base": "1000",
+        "scenario.percent": "10",
+        "scenario.fixedFee": "1000",
+        "scenario.actualFee": "1000"
+      },
+      "input": {
+        "kind": "fee_tariff",
+        "baseRubles": "10",
+        "percent": "10",
+        "fixedFeeRubles": "10",
+        "actualFeeRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:mortgage:secured_loan",
+      "variant": "registered",
+      "parameters": {
+        "scenario.price": "100000",
+        "mortgage.downPayment": "20000",
+        "loan.annualRate": "10",
+        "loan.months": "12",
+        "scenario.upfrontFees": "1000",
+        "insurance.monthly": "1000"
+      },
+      "input": {
+        "kind": "secured_loan",
+        "priceRubles": "1000",
+        "downPaymentRubles": "200",
+        "annualRatePercent": "10",
+        "months": 12,
+        "upfrontFeesRubles": "10",
+        "monthlyInsuranceRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:credit_card:card_grace",
+      "variant": "registered",
+      "parameters": {
+        "card.statementAmount": "1000",
+        "card.alreadyPaid": "1000",
+        "card.graceThrough": "2026-01-15",
+        "calendar.asOf": "2026-01-15"
+      },
+      "input": {
+        "kind": "card_grace",
+        "statementRubles": "10",
+        "alreadyPaidRubles": "10",
+        "graceThrough": "2026-01-15",
+        "asOf": "2026-01-15"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:income_stress",
+      "variant": "registered",
+      "parameters": {
+        "savings.initialCapital": "1000",
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "scenario.incomeDrop": "10",
+        "scenario.months": "1"
+      },
+      "input": {
+        "kind": "income_stress",
+        "initialRubles": "10",
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "incomeDropPercent": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:debt_strategies",
+      "variant": "registered",
+      "parameters": {
+        "loan.monthlyBudget": "3000",
+        "loan.debts": [
+          {
+            "loan.debtBalance": "1000",
+            "loan.debtRate": "10",
+            "loan.minimumPayment": "1000"
+          },
+          {
+            "loan.debtBalance": "1000",
+            "loan.debtRate": "10",
+            "loan.minimumPayment": "1000"
+          }
+        ]
+      },
+      "input": {
+        "kind": "debt_strategies",
+        "monthlyBudgetRubles": "30",
+        "debts": [
+          {
+            "balanceRubles": "10",
+            "annualRatePercent": "10",
+            "minimumRubles": "10"
+          },
+          {
+            "balanceRubles": "10",
+            "annualRatePercent": "10",
+            "minimumRubles": "10"
+          }
+        ]
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:cashflow:cash_schedule",
+      "variant": "registered",
+      "parameters": {
+        "calendar.initial": "1000",
+        "calendar.asOf": "2026-01-15",
+        "calendar.through": "2026-01-15",
+        "calendar.events": [
+          {
+            "calendar.events.date": "2026-01-15",
+            "calendar.events.kind": "income",
+            "calendar.events.amount": "1000"
+          }
+        ]
+      },
+      "input": {
+        "kind": "cash_schedule",
+        "initialRubles": "10",
+        "asOf": "2026-01-15",
+        "through": "2026-01-15",
+        "events": [
+          {
+            "date": "2026-01-15",
+            "kind": "income",
+            "amountRubles": "10"
+          }
+        ]
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_net",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000",
+        "deposit.annualRate": "10",
+        "deposit.months": "1",
+        "deposit.capitalization": true,
+        "deposit.monthlyAddition": "1000",
+        "deposit.fees": "1000",
+        "deposit.tax": "1000"
+      },
+      "input": {
+        "kind": "deposit_net",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "capitalization": true,
+        "monthlyAdditionRubles": "10",
+        "feesRubles": "10",
+        "taxRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_early_close",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000000",
+        "deposit.annualRate": "10",
+        "deposit.months": "12",
+        "deposit.capitalization": true,
+        "deposit.elapsedMonths": "3",
+        "deposit.closeRate": "10",
+        "deposit.closeCapitalization": true,
+        "deposit.fees": "0"
+      },
+      "input": {
+        "kind": "deposit_early_close",
+        "principalRubles": "10000",
+        "annualRatePercent": "10",
+        "months": 12,
+        "capitalization": true,
+        "elapsedMonths": 3,
+        "earlyRatePercent": "10",
+        "earlyCapitalization": true,
+        "feesRubles": "0"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings_account:savings_rate_change",
+      "variant": "registered",
+      "parameters": {
+        "savings_account.principal": "1000",
+        "savings_account.rateBeforeChange": "10",
+        "savings_account.rateAfterChange": "10",
+        "scenario.daysBefore": "1",
+        "scenario.daysAfter": "1",
+        "scenario.yearDays": "365"
+      },
+      "input": {
+        "kind": "savings_rate_change",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "newRatePercent": "10",
+        "daysBefore": 1,
+        "daysAfter": 1,
+        "yearDays": 365
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_or_prepay",
+      "variant": "registered",
+      "parameters": {
+        "loan.remainingBalance": "100000",
+        "loan.annualRate": "10",
+        "loan.months": "12",
+        "scenario.cash": "1000",
+        "scenario.depositRate": "10",
+        "deposit.capitalization": true,
+        "deposit.fees": "0",
+        "deposit.tax": "0"
+      },
+      "input": {
+        "kind": "deposit_or_prepay",
+        "principalRubles": "1000",
+        "annualRatePercent": "10",
+        "months": 12,
+        "cashRubles": "10",
+        "depositRatePercent": "10",
+        "capitalization": true,
+        "feesRubles": "0",
+        "taxRubles": "0"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_bond",
+      "variant": "registered",
+      "parameters": {
+        "investment.initial": "1000",
+        "scenario.months": "1",
+        "scenario.depositPayout": "1000",
+        "scenario.depositCosts": "1000",
+        "scenario.bondPayout": "1000",
+        "scenario.bondCosts": "1000"
+      },
+      "input": {
+        "kind": "deposit_bond",
+        "principalRubles": "10",
+        "months": 1,
+        "depositPayoutRubles": "10",
+        "depositCostsRubles": "10",
+        "bondPayoutRubles": "10",
+        "bondCostsRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:cashflow:cash_runway",
+      "variant": "registered",
+      "parameters": {
+        "savings.initialCapital": "1000",
+        "budget.monthlyExpenses": "1000"
+      },
+      "input": {
+        "kind": "cash_runway",
+        "initialRubles": "10",
+        "monthlyExpensesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:rent_increase",
+      "variant": "registered",
+      "parameters": {
+        "calendar.initial": "1000",
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "scenario.currentRent": "1000",
+        "scenario.newRent": "1000",
+        "scenario.months": "1"
+      },
+      "input": {
+        "kind": "rent_increase",
+        "initialRubles": "10",
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "currentRentRubles": "10",
+        "newRentRubles": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:reserve_vacation_split",
+      "variant": "registered",
+      "parameters": {
+        "budget.available": "1000",
+        "budget.reserveCurrent": "1000",
+        "budget.reserveTarget": "1000",
+        "budget.vacationCurrent": "1000",
+        "budget.vacationTarget": "1000",
+        "scenario.months": "1"
+      },
+      "input": {
+        "kind": "reserve_vacation_split",
+        "availableRubles": "10",
+        "reserveCurrentRubles": "10",
+        "reserveTargetRubles": "10",
+        "vacationCurrentRubles": "10",
+        "vacationTargetRubles": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:reserve_debt_compare",
+      "variant": "registered",
+      "parameters": {
+        "budget.available": "1000",
+        "budget.reserve": "1000",
+        "loan.remainingBalance": "1000",
+        "loan.annualRate": "10",
+        "loan.monthlyPayment": "1000",
+        "loan.months": "1"
+      },
+      "input": {
+        "kind": "reserve_debt_compare",
+        "availableRubles": "10",
+        "reserveRubles": "10",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "monthlyPaymentRubles": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:mortgage:minimum_down_payment",
+      "variant": "registered",
+      "parameters": {
+        "scenario.price": "1000",
+        "loan.monthlyPayment": "1000",
+        "loan.annualRate": "10",
+        "loan.months": "1",
+        "insurance.monthly": "1000",
+        "scenario.upfrontFees": "1000"
+      },
+      "input": {
+        "kind": "minimum_down_payment",
+        "priceRubles": "10",
+        "monthlyPaymentRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "monthlyInsuranceRubles": "10",
+        "upfrontFeesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings:credit_or_save",
+      "variant": "registered",
+      "parameters": {
+        "scenario.price": "1000",
+        "savings.initialCapital": "1000",
+        "loan.annualRate": "10",
+        "savings.annualRate": "10",
+        "scenario.months": "1",
+        "insurance.monthly": "1000",
+        "scenario.upfrontFees": "1000"
+      },
+      "input": {
+        "kind": "credit_or_save",
+        "priceRubles": "10",
+        "initialRubles": "10",
+        "annualRatePercent": "10",
+        "savingsRatePercent": "10",
+        "months": 1,
+        "monthlyInsuranceRubles": "10",
+        "upfrontFeesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:credit_holiday",
+      "variant": "registered",
+      "parameters": {
+        "loan.remainingBalance": "1000",
+        "loan.annualRate": "10",
+        "loan.months": "1",
+        "loan.holidayMonths": "1",
+        "scenario.holidayNewTerm": "1",
+        "loan.interestTreatment": "capitalized",
+        "scenario.fees": "1000"
+      },
+      "input": {
+        "kind": "credit_holiday",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "holidayMonths": 1,
+        "newMonths": 1,
+        "interestTreatment": "capitalized",
+        "feesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:payoff_deadline",
+      "variant": "registered",
+      "parameters": {
+        "loan.remainingBalance": "1000",
+        "loan.annualRate": "10",
+        "loan.monthlyPayment": "1000",
+        "calendar.asOf": "2026-01-15",
+        "calendar.through": "2026-01-15"
+      },
+      "input": {
+        "kind": "payoff_deadline",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "monthlyPaymentRubles": "10",
+        "asOf": "2026-01-15",
+        "through": "2026-01-15"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:credit_card:card_loan_compare",
+      "variant": "registered",
+      "parameters": {
+        "budget.available": "1000",
+        "card.balance": "1000",
+        "card.annualRate": "10",
+        "card.monthlyPayment": "1000",
+        "loan.remainingBalance": "1000",
+        "loan.annualRate": "10",
+        "loan.monthlyPayment": "1000",
+        "scenario.months": "1"
+      },
+      "input": {
+        "kind": "card_loan_compare",
+        "availableRubles": "10",
+        "cardBalanceRubles": "10",
+        "cardRatePercent": "10",
+        "cardPaymentRubles": "10",
+        "loanBalanceRubles": "10",
+        "loanRatePercent": "10",
+        "loanPaymentRubles": "10",
+        "months": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:missed_payment_budget",
+      "variant": "registered",
+      "parameters": {
+        "loan.monthlyPayment": "1000",
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "scenario.penaltyBase": "1000",
+        "scenario.penaltyRate": "10",
+        "scenario.daysLate": "1",
+        "scenario.yearDays": "365",
+        "scenario.fees": "1000",
+        "scenario.additionalInterest": "1000"
+      },
+      "input": {
+        "kind": "missed_payment_budget",
+        "monthlyPaymentRubles": "10",
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "penaltyBaseRubles": "10",
+        "penaltyRatePercent": "10",
+        "daysLate": 1,
+        "yearDays": 365,
+        "feesRubles": "10",
+        "additionalInterestRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:daily_allowance",
+      "variant": "registered",
+      "parameters": {
+        "budget.available": "1000",
+        "budget.commitments": "1000",
+        "budget.reserve": "1000",
+        "calendar.asOf": "2026-01-15",
+        "calendar.through": "2026-01-15",
+        "scenario.availabilityBasis": "cash"
+      },
+      "input": {
+        "kind": "daily_allowance",
+        "availableRubles": "10",
+        "commitmentsRubles": "10",
+        "reserveRubles": "10",
+        "asOf": "2026-01-15",
+        "through": "2026-01-15",
+        "availabilityBasis": "cash"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:loan",
+      "variant": "registered",
+      "parameters": {
+        "loan.principal": "1000",
+        "loan.annualRate": "10",
+        "loan.months": "1",
+        "loan.payment": "annuity"
+      },
+      "input": {
+        "kind": "loan",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "payment": "annuity"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000",
+        "deposit.annualRate": "10",
+        "deposit.months": "1",
+        "deposit.capitalization": true
+      },
+      "input": {
+        "kind": "deposit",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "capitalization": true
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit",
+      "variant": "related_deposit_rate_changes",
+      "parameters": {
+        "deposit.principal": "1000",
+        "deposit.annualRate": "10",
+        "deposit.months": "12",
+        "deposit.capitalization": true,
+        "deposit.rateSchedule": [
+          {
+            "deposit.rateSchedule.month": "2",
+            "deposit.rateSchedule.annualRate": "10"
+          }
+        ]
+      },
+      "input": {
+        "kind": "deposit",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 12,
+        "capitalization": true,
+        "rateChanges": [
+          {
+            "month": 2,
+            "annualRatePercent": "10"
+          }
+        ]
+      },
+      "related": true
+    },
+    {
+      "executionKey": "exec:compute:investment:real_return",
+      "variant": "registered",
+      "parameters": {
+        "investment.netReturn": "10",
+        "investment.inflation": "10"
+      },
+      "input": {
+        "kind": "real_return",
+        "netReturnPercent": "10",
+        "inflationPercent": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:bond:bond_cashflow",
+      "variant": "registered",
+      "parameters": {
+        "bond.quantity": "1",
+        "bond.nominal": "100000",
+        "bond.purchaseDate": "2026-01-15",
+        "bond.exitDate": "2027-01-15",
+        "bond.purchasePrice": "100",
+        "bond.purchaseAccrued": "0",
+        "bond.exitKind": "sale",
+        "bond.exitPrice": "100",
+        "bond.exitAccrued": "0",
+        "bond.entryFees": "0",
+        "bond.exitFees": "0",
+        "bond.coupons": [
+          {
+            "bond.coupons.date": "2026-07-15",
+            "bond.coupons.amount": "5000"
+          }
+        ],
+        "bond.redemptions": [],
+        "bond.couponTax": "10",
+        "bond.capitalTax": "10"
+      },
+      "input": {
+        "kind": "bond_cashflow",
+        "quantity": 1,
+        "nominalRubles": "1000",
+        "purchaseDate": "2026-01-15",
+        "exitDate": "2027-01-15",
+        "purchasePricePercent": "100",
+        "purchaseAccruedRubles": "0",
+        "exitKind": "sale",
+        "exitPricePercent": "100",
+        "exitAccruedRubles": "0",
+        "entryFeesRubles": "0",
+        "exitFeesRubles": "0",
+        "coupons": [
+          {
+            "date": "2026-07-15",
+            "amountRubles": "50"
+          }
+        ],
+        "redemptions": [],
+        "couponTaxPercent": "10",
+        "capitalTaxPercent": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:investment:portfolio_cashflow",
+      "variant": "registered",
+      "parameters": {
+        "investment.initial": "1000",
+        "investment.changePercent": "0",
+        "scenario.fees": "0",
+        "investment.months": "1",
+        "investment.monthlyAddition": "1000",
+        "investment.annualFee": "0",
+        "investment.cashflow": {
+          "investment.instrument": "cash"
+        }
+      },
+      "input": {
+        "kind": "portfolio_cashflow",
+        "initialRubles": "10",
+        "changePercent": "0",
+        "feesRubles": "0",
+        "months": 1,
+        "monthlyAdditionRubles": "10",
+        "annualFeePercent": "0",
+        "cashflow": {
+          "instrument": "cash"
+        }
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:tax:ru_deposit_tax",
+      "variant": "registered",
+      "parameters": {
+        "tax.taxYear": "2023",
+        "tax.residency": "resident",
+        "tax.eligibleInterest": "1000",
+        "tax.eligibleCarryover": "1000",
+        "tax.otherAggregateBase": "1000"
+      },
+      "input": {
+        "kind": "ru_deposit_tax",
+        "taxYear": 2023,
+        "residency": "resident",
+        "eligibleInterestRubles": "10",
+        "eligibleCarryoverRubles": "10",
+        "otherAggregateBaseRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:tax:ru_securities_tax",
+      "variant": "registered",
+      "parameters": {
+        "tax.taxYear": "2026",
+        "tax.residency": "resident",
+        "tax.securitiesTaxBase": {
+          "tax.securitiesTaxBase.mode": "confirmed_base",
+          "tax.confirmedBase": "1000"
+        },
+        "tax.otherAggregateBase": "1000"
+      },
+      "input": {
+        "kind": "ru_securities_tax",
+        "taxYear": 2026,
+        "residency": "resident",
+        "securitiesTaxBase": {
+          "mode": "confirmed_base",
+          "baseRubles": "10"
+        },
+        "otherAggregateBaseRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:bond:bond_risk",
+      "variant": "registered",
+      "parameters": {
+        "bond.quantity": "1",
+        "bond.nominal": "1000",
+        "bond.referencePrice": "10",
+        "bond.priceDrop": "10",
+        "bond.recovery": "10"
+      },
+      "input": {
+        "kind": "bond_risk",
+        "quantity": 1,
+        "nominalRubles": "10",
+        "referencePricePercent": "10",
+        "priceDropPercent": "10",
+        "recoveryPercent": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:cashflow:cashflow_calendar",
+      "variant": "registered",
+      "parameters": {
+        "calendar.initial": "1000",
+        "calendar.asOf": "2026-01-15",
+        "calendar.through": "2026-01-15",
+        "budget.reserve": "1000",
+        "calendar.planCoverage": "declared_complete",
+        "calendar.entries": []
+      },
+      "input": {
+        "kind": "cashflow_calendar",
+        "initialRubles": "10",
+        "asOf": "2026-01-15",
+        "through": "2026-01-15",
+        "reserveRubles": "10",
+        "planCoverage": "declared_complete",
+        "entries": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:cashflow:cashflow_calendar",
+      "variant": "related_calendar_runtime",
+      "parameters": {
+        "calendar.initial": "1000",
+        "calendar.asOf": "2026-01-15",
+        "calendar.through": "2026-01-15",
+        "budget.reserve": "1000",
+        "calendar.planCoverage": "declared_complete",
+        "calendar.entries": []
+      },
+      "input": {
+        "kind": "cashflow_calendar",
+        "initialRubles": "10",
+        "asOf": "2026-01-15",
+        "through": "2026-01-15",
+        "reserveRubles": "10",
+        "planCoverage": "declared_complete",
+        "entries": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_contract_monthly",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000000",
+        "deposit.closePolicy": "preserve",
+        "deposit.paidInterest": "0",
+        "deposit.fees": "0",
+        "deposit.tax": "0",
+        "deposit.months": "12",
+        "deposit.elapsedMonths": "6",
+        "deposit.capitalization": "none",
+        "deposit.rateSchedule": [
+          {
+            "deposit.rateSchedule.month": "1",
+            "deposit.rateSchedule.annualRate": "10"
+          }
+        ],
+        "deposit.contributionSchedule": []
+      },
+      "input": {
+        "kind": "deposit_contract_monthly",
+        "principalRubles": "10000",
+        "closePolicy": "preserve",
+        "paidInterestRubles": "0",
+        "feesRubles": "0",
+        "taxRubles": "0",
+        "months": 12,
+        "elapsedMonths": 6,
+        "capitalizationType": "none",
+        "rateSchedule": [
+          {
+            "month": 1,
+            "annualRatePercent": "10"
+          }
+        ],
+        "contributionSchedule": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_contract_daily",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000000",
+        "deposit.closePolicy": "preserve",
+        "deposit.paidInterest": "0",
+        "deposit.fees": "0",
+        "deposit.tax": "0",
+        "deposit.openingDate": "2026-01-15",
+        "deposit.maturityDate": "2027-01-15",
+        "deposit.closingDate": "2026-07-15",
+        "deposit.dayBasis": "act365",
+        "deposit.accrualRounding": "daily",
+        "deposit.capitalization": "none",
+        "deposit.rateSchedule": [
+          {
+            "deposit.rateSchedule.date": "2026-01-15",
+            "deposit.rateSchedule.annualRate": "10"
+          }
+        ],
+        "deposit.contributionSchedule": [],
+        "deposit.withdrawalSchedule": []
+      },
+      "input": {
+        "kind": "deposit_contract_daily",
+        "principalRubles": "10000",
+        "closePolicy": "preserve",
+        "paidInterestRubles": "0",
+        "feesRubles": "0",
+        "taxRubles": "0",
+        "openingDate": "2026-01-15",
+        "maturityDate": "2027-01-15",
+        "closingDate": "2026-07-15",
+        "dayBasis": "act365",
+        "accrualRounding": "daily",
+        "capitalizationType": "none",
+        "rateSchedule": [
+          {
+            "date": "2026-01-15",
+            "annualRatePercent": "10"
+          }
+        ],
+        "contributionSchedule": [],
+        "withdrawalSchedule": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:salary_allocation",
+      "variant": "registered",
+      "parameters": {
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "budget.reserveTarget": "1000",
+        "budget.goalTarget": "1000",
+        "budget.leisure": "1000"
+      },
+      "input": {
+        "kind": "salary_allocation",
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "reserveTargetRubles": "10",
+        "goalTargetRubles": "10",
+        "leisureRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:financial_concept:custom_formula_money",
+      "variant": "registered",
+      "parameters": {
+        "formula.name": "A",
+        "formula.operation": "ratio",
+        "formula.operandA": "1000",
+        "formula.operandB": "1000"
+      },
+      "input": {
+        "kind": "custom_formula_money",
+        "formulaName": "A",
+        "formulaOperation": "ratio",
+        "operandARubles": "10",
+        "operandBRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:financial_concept:custom_formula_count",
+      "variant": "registered",
+      "parameters": {
+        "formula.name": "A",
+        "formula.operation": "ratio",
+        "formula.operandA": "1",
+        "formula.operandB": "1"
+      },
+      "input": {
+        "kind": "custom_formula_count",
+        "formulaName": "A",
+        "formulaOperation": "ratio",
+        "operandACount": 1,
+        "operandBCount": 1
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:fee:fee_tariff_bounded",
+      "variant": "registered",
+      "parameters": {
+        "scenario.base": "1000",
+        "scenario.percent": "10",
+        "scenario.fixedFee": "1000",
+        "scenario.minimumFee": "1000",
+        "scenario.maximumFee": "1000"
+      },
+      "input": {
+        "kind": "fee_tariff_bounded",
+        "baseRubles": "10",
+        "percent": "10",
+        "fixedFeeRubles": "10",
+        "minimumFeeRubles": "10",
+        "maximumFeeRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:financial_concept:custom_formula_duration",
+      "variant": "registered",
+      "parameters": {
+        "formula.name": "A",
+        "savings.initialCapital": "1000",
+        "budget.monthlyExpenses": "1000"
+      },
+      "input": {
+        "kind": "custom_formula_duration",
+        "formulaName": "A",
+        "initialRubles": "10",
+        "monthlyExpensesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:budget:priority_allocation",
+      "variant": "registered",
+      "parameters": {
+        "budget.monthlyIncome": "1000",
+        "budget.monthlyExpenses": "1000",
+        "budget.allocationTargets": [
+          {
+            "budget.allocationTargets.label": "A",
+            "budget.allocationTargets.amount": "1000"
+          }
+        ]
+      },
+      "input": {
+        "kind": "priority_allocation",
+        "monthlyIncomeRubles": "10",
+        "monthlyExpensesRubles": "10",
+        "allocationTargets": [
+          {
+            "label": "A",
+            "amountRubles": "10"
+          }
+        ]
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:financial_concept:financial_expression",
+      "variant": "registered",
+      "parameters": {
+        "formula.name": "A",
+        "formula.expression": "a",
+        "formula.variables": [
+          {
+            "formula.variables.key": "a",
+            "formula.variables.label": "A",
+            "formula.variables.unit": "money",
+            "formula.variables.value": "10"
+          }
+        ]
+      },
+      "input": {
+        "kind": "financial_expression",
+        "formulaName": "A",
+        "formulaExpression": "a",
+        "formulaVariables": [
+          {
+            "key": "a",
+            "label": "A",
+            "unit": "money",
+            "value": "10"
+          }
+        ]
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings_account:savings_account_contract",
+      "variant": "direct",
+      "parameters": {
+        "savings_account.principal": "1000000",
+        "savings_account.openingDate": "2026-01-15",
+        "savings_account.closingDate": "2026-04-15",
+        "savings_account.balanceBasis": "daily",
+        "savings_account.dayBasis": "act365",
+        "savings_account.accrualStart": "opening",
+        "savings_account.accrualEnd": "before_closing",
+        "savings_account.rounding": "daily",
+        "savings_account.creditPeriod": "monthly",
+        "savings_account.capitalization": true,
+        "savings_account.rateSchedule": [
+          {
+            "savings_account.rateSchedule.date": "2026-01-15",
+            "savings_account.rateSchedule.annualRate": "10",
+            "savings_account.rateSchedule.limit": null,
+            "savings_account.rateSchedule.excessRate": null
+          }
+        ],
+        "savings_account.contributions": [],
+        "savings_account.withdrawals": []
+      },
+      "input": {
+        "kind": "savings_account_contract",
+        "principalRubles": "10000",
+        "openingDate": "2026-01-15",
+        "closingDate": "2026-04-15",
+        "balanceBasis": "daily",
+        "dayBasis": "act365",
+        "accrualStart": "opening",
+        "accrualEnd": "before_closing",
+        "rounding": "daily",
+        "creditPeriod": "monthly",
+        "capitalization": true,
+        "rateSchedule": [
+          {
+            "date": "2026-01-15",
+            "annualRatePercent": "10",
+            "limitRubles": null,
+            "excessRatePercent": null
+          }
+        ],
+        "contributions": [],
+        "withdrawals": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:refinance_contract",
+      "variant": "direct",
+      "parameters": {
+        "loan.remainingBalance": "1000",
+        "refinance.currentRate": "10",
+        "refinance.currentMonths": "1",
+        "refinance.currentPayment": "annuity",
+        "refinance.currentMonthlyCosts": "1000",
+        "refinance.newRate": "10",
+        "refinance.newMonths": "1",
+        "refinance.newPayment": "annuity",
+        "refinance.newMonthlyCosts": "1000",
+        "refinance.upfrontFees": "1000"
+      },
+      "input": {
+        "kind": "refinance_contract",
+        "principalRubles": "10",
+        "currentRatePercent": "10",
+        "currentMonths": 1,
+        "currentPayment": "annuity",
+        "currentMonthlyCostsRubles": "10",
+        "newRatePercent": "10",
+        "newMonths": 1,
+        "newPayment": "annuity",
+        "newMonthlyCostsRubles": "10",
+        "upfrontFeesRubles": "10"
+      },
+      "related": false
+    }
+  ],
+  "invalidDomain": [
+    {
+      "executionKey": "exec:compute:savings:savings_alternatives",
+      "variant": "registered",
+      "parameters": {
+        "scenario.base": "1000",
+        "budget.alternativePercent": [
+          "10",
+          "10",
+          "10"
+        ]
+      },
+      "input": {
+        "kind": "savings_alternatives",
+        "baseRubles": "10",
+        "percentA": "10",
+        "percentB": "10",
+        "percentC": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:mortgage:secured_loan",
+      "variant": "registered",
+      "parameters": {
+        "scenario.price": "1000",
+        "mortgage.downPayment": "1000",
+        "loan.annualRate": "10",
+        "loan.months": "1",
+        "scenario.upfrontFees": "1000",
+        "insurance.monthly": "1000"
+      },
+      "input": {
+        "kind": "secured_loan",
+        "priceRubles": "10",
+        "downPaymentRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "upfrontFeesRubles": "10",
+        "monthlyInsuranceRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:loan:debt_strategies",
+      "variant": "registered",
+      "parameters": {
+        "loan.monthlyBudget": "1000",
+        "loan.debts": [
+          {
+            "loan.debtBalance": "1000",
+            "loan.debtRate": "10",
+            "loan.minimumPayment": "1000"
+          },
+          {
+            "loan.debtBalance": "1000",
+            "loan.debtRate": "10",
+            "loan.minimumPayment": "1000"
+          }
+        ]
+      },
+      "input": {
+        "kind": "debt_strategies",
+        "monthlyBudgetRubles": "10",
+        "debts": [
+          {
+            "balanceRubles": "10",
+            "annualRatePercent": "10",
+            "minimumRubles": "10"
+          },
+          {
+            "balanceRubles": "10",
+            "annualRatePercent": "10",
+            "minimumRubles": "10"
+          }
+        ]
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_early_close",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000",
+        "deposit.annualRate": "10",
+        "deposit.months": "1",
+        "deposit.capitalization": true,
+        "deposit.elapsedMonths": "1",
+        "deposit.closeRate": "10",
+        "deposit.closeCapitalization": true,
+        "deposit.fees": "1000"
+      },
+      "input": {
+        "kind": "deposit_early_close",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "capitalization": true,
+        "elapsedMonths": 1,
+        "earlyRatePercent": "10",
+        "earlyCapitalization": true,
+        "feesRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_or_prepay",
+      "variant": "registered",
+      "parameters": {
+        "loan.remainingBalance": "1000",
+        "loan.annualRate": "10",
+        "loan.months": "1",
+        "scenario.cash": "1000",
+        "scenario.depositRate": "10",
+        "deposit.capitalization": true,
+        "deposit.fees": "1000",
+        "deposit.tax": "1000"
+      },
+      "input": {
+        "kind": "deposit_or_prepay",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "cashRubles": "10",
+        "depositRatePercent": "10",
+        "capitalization": true,
+        "feesRubles": "10",
+        "taxRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit",
+      "variant": "related_deposit_rate_changes",
+      "parameters": {
+        "deposit.principal": "1000",
+        "deposit.annualRate": "10",
+        "deposit.months": "1",
+        "deposit.capitalization": true,
+        "deposit.rateSchedule": [
+          {
+            "deposit.rateSchedule.month": "1",
+            "deposit.rateSchedule.annualRate": "10"
+          }
+        ]
+      },
+      "input": {
+        "kind": "deposit",
+        "principalRubles": "10",
+        "annualRatePercent": "10",
+        "months": 1,
+        "capitalization": true,
+        "rateChanges": [
+          {
+            "month": 1,
+            "annualRatePercent": "10"
+          }
+        ]
+      },
+      "related": true
+    },
+    {
+      "executionKey": "exec:compute:bond:bond_cashflow",
+      "variant": "registered",
+      "parameters": {
+        "bond.quantity": "1",
+        "bond.nominal": "1000",
+        "bond.purchaseDate": "2026-01-15",
+        "bond.exitDate": "2026-01-15",
+        "bond.purchasePrice": "10",
+        "bond.purchaseAccrued": "1000",
+        "bond.exitKind": "sale",
+        "bond.exitPrice": "10",
+        "bond.exitAccrued": "1000",
+        "bond.entryFees": "1000",
+        "bond.exitFees": "1000",
+        "bond.coupons": [],
+        "bond.redemptions": [],
+        "bond.couponTax": "10",
+        "bond.capitalTax": "10"
+      },
+      "input": {
+        "kind": "bond_cashflow",
+        "quantity": 1,
+        "nominalRubles": "10",
+        "purchaseDate": "2026-01-15",
+        "exitDate": "2026-01-15",
+        "purchasePricePercent": "10",
+        "purchaseAccruedRubles": "10",
+        "exitKind": "sale",
+        "exitPricePercent": "10",
+        "exitAccruedRubles": "10",
+        "entryFeesRubles": "10",
+        "exitFeesRubles": "10",
+        "coupons": [],
+        "redemptions": [],
+        "couponTaxPercent": "10",
+        "capitalTaxPercent": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:investment:portfolio_cashflow",
+      "variant": "registered",
+      "parameters": {
+        "investment.initial": "1000",
+        "investment.changePercent": "10",
+        "scenario.fees": "1000",
+        "investment.months": "1",
+        "investment.monthlyAddition": "1000",
+        "investment.annualFee": "10",
+        "investment.cashflow": {
+          "investment.instrument": "cash"
+        }
+      },
+      "input": {
+        "kind": "portfolio_cashflow",
+        "initialRubles": "10",
+        "changePercent": "10",
+        "feesRubles": "10",
+        "months": 1,
+        "monthlyAdditionRubles": "10",
+        "annualFeePercent": "10",
+        "cashflow": {
+          "instrument": "cash"
+        }
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:tax:ru_securities_tax",
+      "variant": "registered",
+      "parameters": {
+        "tax.taxYear": "2023",
+        "tax.residency": "resident",
+        "tax.securitiesTaxBase": {
+          "tax.securitiesTaxBase.mode": "confirmed_base",
+          "tax.confirmedBase": "1000"
+        },
+        "tax.otherAggregateBase": "1000"
+      },
+      "input": {
+        "kind": "ru_securities_tax",
+        "taxYear": 2023,
+        "residency": "resident",
+        "securitiesTaxBase": {
+          "mode": "confirmed_base",
+          "baseRubles": "10"
+        },
+        "otherAggregateBaseRubles": "10"
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_contract_monthly",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000",
+        "deposit.closePolicy": "preserve",
+        "deposit.paidInterest": "1000",
+        "deposit.fees": "1000",
+        "deposit.tax": "1000",
+        "deposit.months": "1",
+        "deposit.elapsedMonths": "1",
+        "deposit.capitalization": "none",
+        "deposit.rateSchedule": [],
+        "deposit.contributionSchedule": []
+      },
+      "input": {
+        "kind": "deposit_contract_monthly",
+        "principalRubles": "10",
+        "closePolicy": "preserve",
+        "paidInterestRubles": "10",
+        "feesRubles": "10",
+        "taxRubles": "10",
+        "months": 1,
+        "elapsedMonths": 1,
+        "capitalizationType": "none",
+        "rateSchedule": [],
+        "contributionSchedule": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:deposit:deposit_contract_daily",
+      "variant": "registered",
+      "parameters": {
+        "deposit.principal": "1000",
+        "deposit.closePolicy": "preserve",
+        "deposit.paidInterest": "1000",
+        "deposit.fees": "1000",
+        "deposit.tax": "1000",
+        "deposit.openingDate": "2026-01-15",
+        "deposit.maturityDate": "2026-01-15",
+        "deposit.closingDate": "2026-01-15",
+        "deposit.dayBasis": "act365",
+        "deposit.accrualRounding": "daily",
+        "deposit.capitalization": "none",
+        "deposit.rateSchedule": [],
+        "deposit.contributionSchedule": [],
+        "deposit.withdrawalSchedule": []
+      },
+      "input": {
+        "kind": "deposit_contract_daily",
+        "principalRubles": "10",
+        "closePolicy": "preserve",
+        "paidInterestRubles": "10",
+        "feesRubles": "10",
+        "taxRubles": "10",
+        "openingDate": "2026-01-15",
+        "maturityDate": "2026-01-15",
+        "closingDate": "2026-01-15",
+        "dayBasis": "act365",
+        "accrualRounding": "daily",
+        "capitalizationType": "none",
+        "rateSchedule": [],
+        "contributionSchedule": [],
+        "withdrawalSchedule": []
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:financial_concept:financial_expression",
+      "variant": "registered",
+      "parameters": {
+        "formula.name": "A",
+        "formula.expression": "A",
+        "formula.variables": [
+          {
+            "formula.variables.key": "a",
+            "formula.variables.label": "A",
+            "formula.variables.unit": "money"
+          }
+        ]
+      },
+      "input": {
+        "kind": "financial_expression",
+        "formulaName": "A",
+        "formulaExpression": "A",
+        "formulaVariables": [
+          {
+            "key": "a",
+            "label": "A",
+            "unit": "money"
+          }
+        ]
+      },
+      "related": false
+    },
+    {
+      "executionKey": "exec:compute:savings_account:savings_account_contract",
+      "variant": "direct",
+      "parameters": {
+        "savings_account.principal": "1000",
+        "savings_account.openingDate": "2026-01-15",
+        "savings_account.closingDate": "2026-01-15",
+        "savings_account.balanceBasis": "daily",
+        "savings_account.dayBasis": "act365",
+        "savings_account.accrualStart": "opening",
+        "savings_account.accrualEnd": "before_closing",
+        "savings_account.rounding": "daily",
+        "savings_account.creditPeriod": "monthly",
+        "savings_account.capitalization": true,
+        "savings_account.rateSchedule": [
+          {
+            "savings_account.rateSchedule.date": "2026-01-15",
+            "savings_account.rateSchedule.annualRate": "10",
+            "savings_account.rateSchedule.limit": "1000",
+            "savings_account.rateSchedule.excessRate": "10"
+          }
+        ],
+        "savings_account.contributions": [],
+        "savings_account.withdrawals": []
+      },
+      "input": {
+        "kind": "savings_account_contract",
+        "principalRubles": "10",
+        "openingDate": "2026-01-15",
+        "closingDate": "2026-01-15",
+        "balanceBasis": "daily",
+        "dayBasis": "act365",
+        "accrualStart": "opening",
+        "accrualEnd": "before_closing",
+        "rounding": "daily",
+        "creditPeriod": "monthly",
+        "capitalization": true,
+        "rateSchedule": [
+          {
+            "date": "2026-01-15",
+            "annualRatePercent": "10",
+            "limitRubles": "10",
+            "excessRatePercent": "10"
+          }
+        ],
+        "contributions": [],
+        "withdrawals": []
+      },
+      "related": false
+    }
+  ]
+}
