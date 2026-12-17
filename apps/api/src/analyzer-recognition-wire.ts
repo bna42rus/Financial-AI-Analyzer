@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 import type { AnySchema, ValidateFunction } from 'ajv';
+import { canonicalFinancial } from '../../../packages/analyzer/src/next/financial-equality.ts';
 
 export type JsonValue = null | boolean | number | string | JsonObject | JsonValue[];
 export type JsonObject = { [key: string]: JsonValue };
@@ -45,7 +46,8 @@ const bytePolicy = immutable(JSON.parse(policyFile.text) as {
   maxResponseBytes: number;
 });
 const registryFile = artifact('registry-v11.json');
-const prompt = artifact('model-prompt-v11.md');
+const prompt = artifact('model-prompt-v11.md').text.split('\n---\n')[1]?.trim();
+if (!prompt) throw new Error('ANALYZER_PROMPT_INVALID');
 const semanticFile = artifact('semantic.schema.json');
 const planFile = artifact('plan.schema.json');
 const semanticSchema = immutable(JSON.parse(semanticFile.text) as AnySchema);
@@ -54,17 +56,38 @@ const ajv = new Ajv2020({ ownProperties: true, strictTypes: false });
 const validateSemantic: ValidateFunction<RecognitionSemantic> = ajv.compile(semanticSchema);
 const validatePlan: ValidateFunction<RecognitionPlan> = ajv.compile(planSchema);
 
+export function recognitionDigest(value: JsonValue | AnySchema): string {
+  return createHash('sha256').update(canonicalFinancial(value)).digest('hex');
+}
+
+const registry = JSON.parse(registryFile.text) as JsonObject;
+const compatibility = immutable(JSON.parse(readFileSync(new URL('registry-compatibility.json', contracts), 'utf8')) as {
+  from: string;
+  to: string;
+  oldDigest: string;
+  newDigest: string;
+  scope: string;
+});
+const registryHash = recognitionDigest(registry);
+if (compatibility.to !== registry.version || compatibility.newDigest !== registryHash ||
+    compatibility.scope !== 'leaf_type_compatibility_only') throw new Error('ANALYZER_REGISTRY_MIGRATION_INVALID');
 export const recognitionWire = immutable({
-  registryHash: registryFile.hash,
-  registry: JSON.parse(registryFile.text) as JsonObject,
-  promptHash: prompt.hash,
-  prompt: prompt.text,
-  semanticHash: semanticFile.hash,
+  registryHash,
+  registry,
+  promptHash: createHash('sha256').update(prompt).digest('hex'),
+  prompt,
+  semanticHash: recognitionDigest(semanticSchema),
   semanticSchema,
   planHash: planFile.hash,
   planSchema,
   bytePolicy,
 });
+
+/** Version proof only. History still requires server authorization, basis and C04 validation. */
+export function recognitionRegistryCompatible(saved: Readonly<{ registryVersion: string; registryHash: string }>): boolean {
+  if (saved.registryVersion === registry.version) return saved.registryHash === registryHash;
+  return saved.registryVersion === compatibility.from && saved.registryHash === compatibility.oldDigest;
+}
 
 function invalid(code: string): never {
   throw new TypeError(code);

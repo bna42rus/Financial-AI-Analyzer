@@ -1716,13 +1716,22 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  * that check and its read one consistent snapshot. No permissive default. */
 type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readSavings?:(query:Query,result:WidgetResult)=>SavingsReviewBaseline[];readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;monthlyReport?:(request:MonthlyReportRequest,global:GlobalSnapshot)=>Promise<Answer>;savingsReview?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest,freshBankTerms?:true)=>Promise<FinancialSourcesResult>};
 const executedOutcomes=new WeakMap<Outcome,{task:string;outcome:string}>();
+function freezeExecutionInput<T>(value:T):T{
+ if(value&&typeof value==='object'){
+  for(const child of Object.values(value))freezeExecutionInput(child);
+  Object.freeze(value);
+ }
+ return value;
+}
 /** A successful result can enter state only after this exact prepared plan
  * has executed. Seal all ordered inputs, results, graphs and adapter output
  * without repeating financial arithmetic. The seal is process-local, not
  * a model/HTTP/checkpoint field. Durable replay uses the existing journal. */
 export async function executeTask(task:Prepared,services:ExecutionServices):Promise<Outcome>{
- const expected=canonical(task);
- const outcome=await executeTaskInternal(task,services);
+ // Take the snapshot before the first asynchronous guard or adapter.
+ const snapshot=freezeExecutionInput(clone(task));
+ const expected=canonical(snapshot);
+ const outcome=await executeTaskInternal(snapshot,services);
  if(canonical(task)!==expected)fail('TASK_RESULT_KIND_MISMATCH');
  executedOutcomes.set(outcome,{task:expected,outcome:canonical(outcome)});
  return outcome;
@@ -1835,7 +1844,7 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
     const query=bound?.query??section.query;
     // Exceptions from a private read are not assumed recoverable. Only a
     // deterministic, explicitly classified unavailable result is local.
-    const result=reader?await reader(graphRead(section,query)):reads[readIndex++]!;
+    const result=reader?await reader(clone(graphRead(section,query))):reads[readIndex++]!;
     const code=compositionReadError(query,result);
     if(code){sections.push({key:section.key,kind:'error',code});continue;}
     const needsPlan=task.sections.some(s=>s.kind==='savings_review'&&savingsReviewSourceSteps(s).includes(section.key));

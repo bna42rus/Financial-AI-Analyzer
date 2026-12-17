@@ -1,0 +1,7 @@
+{
+  "from": "cashneuro-recognition-registry/10",
+  "to": "cashneuro-recognition-registry/11",
+  "oldDigest": "56229ae319950d3ceacfcc1b38bc367d97f56795d74fafd74f3ad17ff54a412c",
+  "newDigest": "41d4f2c28c7acd4a81976fa23b818f06d23064d14f4f373f339152e304456b6e",
+  "scope": "leaf_type_compatibility_only"
+}

@@ -3,17 +3,17 @@ import test from 'node:test';
 import {
   lookupRecognitionFamily,
   projectRecognition,
-  recognitionContextDigest,
   recognitionOutputTransition,
   verifyRecognitionProjection,
 } from '../src/analyzer-recognition-catalogue.ts';
+import { recognitionDigest } from '../src/analyzer-recognition-wire.ts';
 import {
   partitionRecognitionReply,
   rebindRecognitionCase,
   recognitionTransitionSlots,
 } from '../src/analyzer-recognition-cases.ts';
 
-const basis = { requestId: 'test-turn', sourceDigest: 'question', basisDigest: 'revision', contextDigest: recognitionContextDigest(null) };
+const basis = { requestId: 'test-turn', sourceDigest: 'question', basisDigest: 'revision', contextDigest: recognitionDigest(null) };
 const maxBytes = 262144;
 const budget = () => {
   let work = 0;

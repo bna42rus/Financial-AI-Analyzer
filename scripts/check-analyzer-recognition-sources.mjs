@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { canonicalFinancial } from '../packages/analyzer/src/next/financial-equality.ts';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const contracts = resolve(repo, 'packages/analyzer/contracts/recognition');
@@ -38,7 +40,23 @@ const executionReceipts = json(resolve(acceptance, 'stage9/execution-source-rece
 const routingReceipts = json(resolve(acceptance, 'stage9/routing-source-receipts.json'));
 const calculatorReceipts = json(resolve(acceptance, 'stage9/calculator-source-receipts.json'));
 verifyBlobs(architecture, [...executionReceipts, ...routingReceipts, ...calculatorReceipts]);
-const { allSourceReceipts, sourceReceipts } = json(resolve(contracts, manifest.active.registry));
+const registry = json(resolve(contracts, manifest.active.registry));
+const { allSourceReceipts, sourceReceipts } = registry;
+const oldRegistry = json(resolve(acceptance, 'stage9/registry.json'));
+const compatibility = json(resolve(contracts, 'registry-compatibility.json'));
+for (const field of ['owners', 'catalogue', 'canonicalFamilies', 'specializedModes', 'structuredOutputs',
+  'semanticBindingAdapters', 'executionPolicy', 'nonCalculatorParameters', 'nonCalculatorFacts',
+  'adapterPolicies', 'nonCalculatorBindings', 'readCatalogue', 'extensionKeys']) {
+  if (!Object.hasOwn(oldRegistry, field) || !isDeepStrictEqual(oldRegistry[field], registry[field])) {
+    throw new Error(`Incompatible registry migration for ${field}`);
+  }
+}
+const digest = value => createHash('sha256').update(canonicalFinancial(value)).digest('hex');
+assertEqual(compatibility.from, oldRegistry.version, 'old registry version');
+assertEqual(compatibility.to, registry.version, 'new registry version');
+assertEqual(compatibility.oldDigest, digest(oldRegistry), 'old registry compatibility digest');
+assertEqual(compatibility.newDigest, digest(registry), 'new registry compatibility digest');
+assertEqual(compatibility.scope, 'leaf_type_compatibility_only', 'registry compatibility scope');
 const registryReceipts = new Map([...allSourceReceipts, ...sourceReceipts].map(row => [row.path, row.sha256]));
 const finalLinefeedDifferences = [];
 for (const [file, hash] of registryReceipts) {

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { assertRecognitionPlan, decodeRecognitionSemantic, recognitionWire } from '../src/analyzer-recognition-wire.ts';
+import { assertRecognitionPlan, decodeRecognitionSemantic, recognitionRegistryCompatible, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 
 test('the delivered Semantic and Plan schemas keep model tasks and compiled steps distinct', () => {
   const semantic = { tasks: [{ id: 'principal', action: 'compute', subject: 'loan', operation: 'loan' },
@@ -52,6 +52,18 @@ test('the package binds one immutable registry and prompt to the exact byte poli
   assert.equal(Object.keys(recognitionWire.registry.modelOperationFamilies!).length, 6);
   assert.equal(recognitionWire.bytePolicy.semanticTransportVersion, 'cashneuro-semantic-http/2');
   assert.equal(recognitionWire.bytePolicy.semanticMaxRequestBytes, 262144);
+  assert.equal(recognitionWire.promptHash, '499a06afe5b74381ba7d3aed5d58bc4f51bc5d7702ee2d0acdd6c5a868f6f72a');
   assert.ok(Object.isFrozen(recognitionWire.registry.owners));
   assert.ok(Object.isFrozen(recognitionWire.bytePolicy));
+});
+
+test('only the verified old digest and exact active identity authorize leaf type compatibility', () => {
+  const legacy = { registryVersion: 'cashneuro-recognition-registry/10',
+    registryHash: '56229ae319950d3ceacfcc1b38bc367d97f56795d74fafd74f3ad17ff54a412c' };
+  const current = { registryVersion: 'cashneuro-recognition-registry/11', registryHash: recognitionWire.registryHash };
+  assert.ok(recognitionRegistryCompatible(legacy));
+  assert.ok(recognitionRegistryCompatible(current));
+  assert.equal(recognitionRegistryCompatible({ ...legacy, registryHash: current.registryHash }), false);
+  assert.equal(recognitionRegistryCompatible({ ...current, registryHash: legacy.registryHash }), false);
+  assert.equal(recognitionRegistryCompatible({ ...legacy, registryVersion: 'cashneuro-recognition-registry/9' }), false);
 });

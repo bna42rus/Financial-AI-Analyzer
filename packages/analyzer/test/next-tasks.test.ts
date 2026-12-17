@@ -35,6 +35,29 @@ function harness(){
 }
 function ready(p:Preparation):Prepared{assert.equal(p.status,'ready');if(p.status!=='ready')throw Error(p.status);return p.task;}
 
+test('a change during authorization cannot alter the prepared read or publish its result',async()=>{
+ const h=harness();
+ const p=structuredClone(ready(h.prepare('Расходы за октябрь 2025',read('expenses',[{field:'period',op:'set',expression:'октябрь 2025'}]))));
+ assert.equal(p.kind,'read');
+ if(p.kind!=='read')throw Error('expected read');
+ let authorized!:()=>void;
+ const wait=new Promise<void>(resolve=>{authorized=resolve;});
+ const work=executeTask(p,{
+  guard:async()=>wait,
+  read:async query=>{
+   assert.deepEqual(query.filter.accountIds,[account]);
+   assert.equal(query.filter.from,'2025-10-01');
+   return h.services.read(query);
+  },
+ });
+ p.node.query.filter.accountIds=[];
+ p.node.query.filter.from='2025-09-01';
+ authorized();
+ await assert.rejects(work,/TASK_RESULT_KIND_MISMATCH/);
+ assert.equal(h.reads,1);
+ assert.equal(h.state.history.length,0);
+});
+
 test('expense chain preserves prior year, grouping and accounts; comparison rereads current data',async()=>{
  const h=harness();await h.turn('Расходы за октябрь 2025',read('expenses',[{field:'period',op:'set',expression:'октябрь 2025'}]));
  await h.turn('А по категориям?',read(null,[],keep,'category'));

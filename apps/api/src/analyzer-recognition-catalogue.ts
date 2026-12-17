@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { canonicalFinancial } from '../../../packages/analyzer/src/next/financial-equality.ts';
-import { recognitionWire } from './analyzer-recognition-wire.ts';
+import { recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonValue } from './analyzer-recognition-wire.ts';
 
 type Signature = Readonly<{ action: string; subject: string; operation?: string }>;
@@ -187,17 +186,13 @@ type ProjectionResult =
   | { status: 'unknown_candidate' }
   | { status: 'projection_limit'; bytes: number };
 
-export function recognitionContextDigest(context: JsonValue): string {
-  return createHash('sha256').update(canonicalFinancial(context)).digest('hex');
-}
-
 export function projectRecognition(
   proof: Readonly<{ candidates: readonly string[]; complete: boolean }>,
   basis: RecognitionProjectionBasis,
   context: JsonValue,
   maxBytes: number,
 ): ProjectionResult {
-  if (recognitionContextDigest(context) !== basis.contextDigest) {
+  if (recognitionDigest(context) !== basis.contextDigest) {
     throw new TypeError('ANALYZER_PROJECTION_MISMATCH');
   }
   const requested = new Set<string>();
@@ -257,7 +252,6 @@ export function projectRecognition(
     index: { computeBySubject: Object.fromEntries(computeBySubject), otherColumns: ['action', 'subject', 'operation'], other },
     signatures: Object.fromEntries(shapes),
     notExposed: ['individual_bank_offer_lookup', 'public_bank_scenario', 'unregistered_effects'],
-    ...(context != null ? { context } : {}),
   });
   const bytes = Buffer.byteLength(payload, 'utf8');
   if (!Number.isSafeInteger(maxBytes) || bytes > Math.min(maxBytes, recognitionWire.bytePolicy.semanticMaxRequestBytes)) {
