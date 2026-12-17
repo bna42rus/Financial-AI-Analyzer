@@ -10,6 +10,7 @@ import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.
 
 type WorkBudget = RecognitionWorkBudget;
 type Codec = (value: JsonValue, budget: WorkBudget) => JsonValue;
+const scalarCodecs = new WeakMap<RegistrySlot, Codec>();
 class InvalidInput extends TypeError {
   constructor() { super('ANALYZER_CALCULATOR_CODEC_INVALID'); }
 }
@@ -44,6 +45,8 @@ function decimalValue(value: JsonValue): string {
 }
 
 function scalarCodec(slot: RegistrySlot): Codec {
+  const cached = scalarCodecs.get(slot);
+  if (cached) return cached;
   if (!slot.runtimeType) throw new Error('ANALYZER_CALCULATOR_REGISTRY_INVALID');
   const validate = compileRecognitionSchema({ type: slot.runtimeType, ...slot.runtimeConstraints });
   let parse: (value: JsonValue) => JsonValue = value => value;
@@ -55,12 +58,14 @@ function scalarCodec(slot: RegistrySlot): Codec {
     try { dateFact({ precision: 'day', date: value }); } catch { return invalid(); }
     return value;
   };
-  return (value, budget) => {
+  const checked: Codec = (value, budget) => {
     budget.tick();
     const parsed = parse(value);
     if (!validate(parsed)) return invalid();
     return parsed;
   };
+  scalarCodecs.set(slot, checked);
+  return checked;
 }
 
 function makeCodec(slot: RegistrySlot): Codec {
@@ -122,13 +127,34 @@ function makeCodec(slot: RegistrySlot): Codec {
 const calculators = new Map(recognitionCalculatorDescriptors().map(([owner, leaf]) => {
   const key = recognitionExecutionKey(leaf.semanticDispatch);
   const variants = new Map(leaf.variants.map(variant => [
-    variant.variant, { decode: makeCodec(variant.input), validate: compileRecognitionSchema(variant.runtimeSchema),
+    variant.variant, { input: variant.input, decode: makeCodec(variant.input), validate: compileRecognitionSchema(variant.runtimeSchema),
       calculate: variant.dispatch === 'parseRelatedCalculatorInput' ? calculateRelatedFinancial : calculateFinancial },
   ]));
   if (variants.size !== leaf.variants.length) throw new Error('ANALYZER_CALCULATOR_DUPLICATE_VARIANT');
   return [key, { owner, variants }] as const;
 }));
 if (calculators.size !== recognitionCalculatorDescriptors().length) throw new Error('ANALYZER_CALCULATOR_DUPLICATE_SIGNATURE');
+
+export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget) {
+  const variant = calculators.get(executionKey)?.variants.get(variantId);
+  if (!variant) return undefined;
+  function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
+    budget.tick();
+    if (slot.anyOf) return slot.anyOf.flatMap(branch => lookup(branch, i));
+    if (i === path.length) return [slot];
+    if (slot.type === 'list' && slot.items && Number.isSafeInteger(path[i]) && Number(path[i]) >= 0) return lookup(slot.items, i + 1);
+    if (slot.type !== 'object') return [];
+    const row = recognitionSlotLayout(slot).find(row => row.key === path[i]);
+    if (!row) return [];
+    if (!row.indexed) return lookup(row.members[0]!.schema, i + 1);
+    const member = row.members.find(member => member.index === path[i + 1]);
+    return member ? lookup(member.schema, i + 2) : [];
+  }
+  const candidates = lookup(variant.input, 0), slot = candidates[0];
+  if (!slot || !candidates.every(candidate => isDeepStrictEqual(candidate, slot)) ||
+      !['money', 'percentage', 'integer'].includes(slot.type ?? '')) return undefined;
+  return { slot, decode(value: JsonValue) { return scalarCodec(slot)(value, budget); } };
+}
 
 /** Call on a C04-verified leaf after exact typed reference materialization. */
 export function invokeRecognitionCalculator(

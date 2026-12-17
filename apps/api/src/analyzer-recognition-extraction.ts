@@ -1,0 +1,221 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { canonicalFinancial } from '../../../packages/analyzer/src/next/financial-equality.ts';
+import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
+
+type Span = Readonly<{ start: number; end: number }>;
+type Target = Readonly<{ kind: string; key: string; qualifier?: string; entityRef?: string }>;
+type Entry = Readonly<{ target: Target; forms: readonly string[]; formQualifiers?: Readonly<Record<string, string>> }>;
+type Entity = Readonly<{ name: string; role: string; id: string }>;
+type Lexical = Readonly<Target & Span & { quoted: boolean }>;
+type Alternative = Readonly<{ kind: 'decimal' | 'date' | 'date_without_year' | 'time' | 'range' | 'expression' | 'ratio' | 'fraction'; value?: string }>;
+type NumberEvidence = Readonly<Span & { raw: string; quoted: boolean; alternatives: readonly Alternative[] }>;
+type SyntaxEvidence = Readonly<Span & { kind: 'quote' | 'unmatched_quote' | 'group_open' | 'group_close' }>;
+type Extraction = Readonly<{
+  text: string;
+  syntax: readonly SyntaxEvidence[];
+  lexical: readonly Lexical[];
+  numbers: readonly NumberEvidence[];
+  incomplete: readonly string[];
+}>;
+type LexicalIndex = { children: Map<string, LexicalIndex>; values: Map<string, Target> };
+const segmenter = new Intl.Segmenter('ru', { granularity: 'grapheme' });
+
+export function foldRecognitionText(text: string) {
+  let value = '';
+  const spans: Span[] = [];
+  for (const { segment, index } of segmenter.segment(text)) {
+    const end = index + segment.length;
+    for (const char of segment.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё', 'е')) {
+      if (/\p{White_Space}/u.test(char)) {
+        if (value.endsWith(' ')) spans[spans.length - 1] = { start: spans.at(-1)!.start, end };
+        else if (value) { value += ' '; spans.push({ start: index, end }); }
+      } else {
+        value += char;
+        const span = { start: index, end };
+        for (let i = 0; i < char.length; i++) spans.push(span);
+      }
+    }
+  }
+  if (value.endsWith(' ')) { value = value.slice(0, -1); spans.pop(); }
+  return { value, spans };
+}
+
+const root = (): LexicalIndex => ({ children: new Map(), values: new Map() });
+function add(index: LexicalIndex, text: string, target: Target) {
+  let node = index;
+  const folded = foldRecognitionText(text).value;
+  if (!folded) return;
+  for (const char of folded) {
+    if (!node.children.has(char)) node.children.set(char, root());
+    node = node.children.get(char)!;
+  }
+  node.values.set(canonicalFinancial(target), target);
+}
+const dictionaryFile = readFileSync(new URL('../../../packages/analyzer/contracts/recognition/dictionary.json', import.meta.url));
+if (createHash('sha256').update(dictionaryFile).digest('hex') !== '4cc167704f2f35b982c88e73d4a1a63888a3d13581a6e79e9fe1aa4b3aed3d53') {
+  throw new Error('ANALYZER_LEXICON_HASH_MISMATCH');
+}
+const dictionary = JSON.parse(dictionaryFile.toString('utf8')) as { entries: Entry[] };
+const lexicalIndex = root();
+for (const entry of dictionary.entries) {
+  for (const form of entry.forms) {
+    const qualifier = entry.formQualifiers?.[form];
+    add(lexicalIndex, form, qualifier ? { ...entry.target, qualifier } : entry.target);
+  }
+}
+
+const openings = new Map([['«', '»'], ['“', '”'], ['„', '“'], ['"', '"']]);
+const closings = new Set(openings.values());
+function readSyntax(text: string, budget: RecognitionWorkBudget) {
+  const stack: { start: number; close: string }[] = [];
+  const syntax: SyntaxEvidence[] = [];
+  for (let i = 0; i < text.length; i++) {
+    budget.tick();
+    const char = text[i]!, open = stack.at(-1);
+    if (open?.close === char) {
+      stack.pop();
+      syntax.push({ kind: 'quote', start: open.start, end: i + 1 });
+    } else if (openings.has(char)) stack.push({ start: i, close: openings.get(char)! });
+    else if (closings.has(char)) syntax.push({ kind: 'unmatched_quote', start: i, end: i + 1 });
+    else if (char === '(' || char === ')') syntax.push({ kind: char === '(' ? 'group_open' : 'group_close', start: i, end: i + 1 });
+  }
+  syntax.push(...stack.map(({ start }) => ({ kind: 'unmatched_quote' as const, start, end: text.length })));
+  return syntax.sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+const startsWord = (text: string) => /[\p{L}\p{N}\p{M}_]/u.test(text);
+const codeAt = (text: string, at: number) => String.fromCodePoint(text.codePointAt(at) ?? 32);
+const codeBefore = (text: string, at: number) => Array.from(text.slice(Math.max(at - 2, 0), at)).at(-1) ?? '';
+const order = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const numeric = /(?:[+−\-±][ \u00a0\u202f]*)*\p{N}+(?:(?:[ \u00a0\u202f]*[+−\-–—×÷*/][ \u00a0\u202f]*|[.,/:_'’\p{Cf}]+|[eE][+\-]?|[ \u00a0\u202f]+)\p{N}+)*/gu;
+const decimal = /^([+−-]?[ \u00a0\u202f]*)([0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,]([0-9]+))?$(?![\s\S])/u;
+function alternatives(raw: string): Alternative[] {
+  if (raw.replace(/[^0-9]/g, '').length > 64) return [];
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(raw);
+  const dated = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/u.exec(raw);
+  if (iso || dated) {
+    const year = iso?.[1] ?? dated?.[3], month = (iso?.[2] ?? dated?.[2])!, day = (iso?.[3] ?? dated?.[1])!;
+    const date = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
+    if (year === '0000') return [];
+    try { dateFact({ precision: 'day', date }); } catch { return []; }
+    return [{ kind: 'date', value: date }, ...(iso ? [{ kind: 'expression' as const }] : [])];
+  }
+  if (/^\d+(?:\/\d+){1,2}$/u.test(raw)) {
+    return raw.split('/').length === 2 ? [{ kind: 'date_without_year' }, { kind: 'expression' }, { kind: 'fraction' }] :
+      [{ kind: 'date' }, { kind: 'expression' }];
+  }
+  const time = /^(\d{1,2}):(\d{2})$/u.exec(raw);
+  if (time) return [{ kind: 'ratio' }, ...(Number(time[1]) < 24 && Number(time[2]) < 60 ? [{ kind: 'time' as const, value: raw }] : [])];
+  if (/^\d+[ \u00a0\u202f]*[−–—-][ \u00a0\u202f]*\d+$/u.test(raw)) return [{ kind: 'range' }, { kind: 'expression' }];
+  if (/^\d+[ \u00a0\u202f]*[+×÷*/][ \u00a0\u202f]*\d+$/u.test(raw)) return [{ kind: 'expression' }];
+  const magnitude = decimal.exec(raw);
+  if (!magnitude) return [];
+  const [whole, fraction] = [magnitude[2]!.replace(/[ \u00a0\u202f]/g, ''), magnitude[3]];
+  const sign = /^[-−]/u.test(raw) ? '-' : '';
+  const result: Alternative[] = [{ kind: 'decimal', value: sign + whole + (fraction ? '.' + fraction : '') }];
+  if (/^[+−-]/u.test(raw)) result.push({ kind: 'expression' });
+  const partial = /^(\d{1,2})\.(\d{1,2})$/u.exec(raw);
+  if (partial) {
+    try {
+      dateFact({ precision: 'day', date: '2000-' + partial[2]!.padStart(2, '0') + '-' + partial[1]!.padStart(2, '0') });
+      result.push({ kind: 'date_without_year' });
+    } catch { /* The same fragment remains a decimal candidate. */ }
+  }
+  return result;
+}
+
+/** R14–R21 and R23–R28 yield evidence, never financial intent. R22's
+ * closed word-number inventory is a separate required input to the binder. */
+export function extractRecognitionEvidence(
+  text: string,
+  entityScope: Readonly<{ basisDigest: string; complete: boolean; entities: readonly Entity[] }>,
+  basisDigest: string,
+  budget: RecognitionWorkBudget,
+): Extraction {
+  const incomplete: string[] = [];
+  if (!text.trim() || text.length > 16384) return freezeRecognitionValue({ text, syntax: [], lexical: [], numbers: [], incomplete: ['text_limit'] });
+  const lexical: Lexical[] = [], numbers: NumberEvidence[] = [];
+  let syntax: SyntaxEvidence[] = [];
+  try {
+    syntax = readSyntax(text, budget);
+    const quotes = syntax.filter(range => range.kind === 'quote' || range.kind === 'unmatched_quote');
+    if (syntax.some(range => range.kind === 'unmatched_quote')) incomplete.push('unmatched_quote');
+    const quoteMask = new Int32Array(text.length + 1);
+    for (const quote of quotes) { quoteMask[quote.start]!++; quoteMask[quote.end]!--; }
+    let depth = 0, quotedTotal = 0;
+    for (let i = 0; i < text.length; i++) {
+      budget.tick();
+      depth += quoteMask[i]!;
+      quotedTotal += Number(depth > 0);
+      quoteMask[i] = quotedTotal;
+    }
+    const quoted = (span: Span) => quoteMask[span.end - 1]! > (span.start ? quoteMask[span.start - 1]! : 0);
+    let groups = 0;
+    for (const token of syntax) {
+      if (quoted(token)) continue;
+      if (token.kind === 'group_open') groups++;
+      else if (token.kind === 'group_close') groups--;
+      if (groups < 0 || groups > 128) {
+        incomplete.push('group_syntax');
+        break;
+      }
+    }
+    if (groups && !incomplete.includes('group_syntax')) incomplete.push('group_syntax');
+    const dynamic = root();
+    if (!entityScope.complete || entityScope.basisDigest !== basisDigest) incomplete.push('entity_scope');
+    if (entityScope.basisDigest === basisDigest) {
+      for (const entity of entityScope.entities) {
+        budget.tick(entity.name.length);
+        add(dynamic, entity.name, { kind: 'entity', key: entity.role, entityRef: entity.id });
+      }
+    }
+    const { value, spans } = foldRecognitionText(text);
+    const seen = new Set<string>();
+    for (let i = 0; i < value.length; i++) {
+      if (i && spans[i]!.start === spans[i - 1]!.start) continue;
+      for (const rootIndex of [lexicalIndex, dynamic]) {
+        let current: LexicalIndex | undefined = rootIndex;
+        for (let j = i; j < value.length && current;) {
+          budget.tick();
+          const char = codeAt(value, j);
+          current = current.children.get(char);
+          j += char.length;
+          if (!current || (j < value.length && spans[j - 1]!.start === spans[j]!.start)) continue;
+          for (const target of current.values.values()) {
+            budget.tick();
+            if (startsWord(codeAt(value, i)) && startsWord(codeBefore(value, i)) &&
+                !(target.kind === 'unit' && /[0-9]/u.test(codeBefore(value, i)))) continue;
+            if (startsWord(codeBefore(value, j)) && startsWord(codeAt(value, j))) continue;
+            const span = { start: spans[i]!.start, end: spans[j - 1]!.end };
+            const candidate = { ...span, ...target, quoted: quoted(span) };
+            const key = canonicalFinancial(candidate);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            if (seen.size > 16384) throw new RecognitionWorkLimit();
+            lexical.push(candidate);
+          }
+        }
+      }
+    }
+    for (const match of text.matchAll(numeric)) {
+      budget.tick(match[0].length);
+      const raw = match[0].trim();
+      const start = match.index! + match[0].indexOf(raw), span = { start, end: start + raw.length };
+      let before = start - 1;
+      while (before >= 0 && /[ \u00a0\u202f]/u.test(text[before]!)) { budget.tick(); before--; }
+      const candidates = alternatives(raw);
+      const operator = /^[+−-]/u.test(raw) && /[0-9)]/u.test(text[before] ?? '');
+      numbers.push({ ...span, raw, quoted: quoted(span), alternatives: operator ? candidates.filter(candidate => candidate.kind !== 'decimal') : candidates });
+    }
+  } catch (error) {
+    if (!(error instanceof RecognitionWorkLimit)) throw error;
+    incomplete.push('work_limit');
+  }
+  lexical.sort((a, b) => a.start - b.start || a.end - b.end || order(a.kind, b.kind) || order(a.key, b.key) ||
+    order(a.entityRef ?? '', b.entityRef ?? '') || order(a.qualifier ?? '', b.qualifier ?? ''));
+  return freezeRecognitionValue({ text, syntax, lexical, numbers, incomplete });
+}

@@ -7,19 +7,30 @@ export type RegistrySlot = Readonly<{
   runtimeType?: string;
   runtimeConstraints?: Readonly<Record<string, unknown>>;
   unit?: string;
+  role?: string;
   cadence?: string;
   values?: readonly string[];
   unitFromSibling?: string;
 }>;
 
+type SlotLayout = Readonly<{
+  key: string;
+  members: readonly Readonly<{ name: string; index?: number; schema: RegistrySlot }>[];
+  required: boolean;
+  indexed: boolean;
+}>;
+const index = new WeakMap<RegistrySlot, readonly SlotLayout[]>();
+
 /** Exact canonical-to-legacy layout shared by projection and the executable codec. */
-export function recognitionSlotLayout(slot: RegistrySlot) {
+export function recognitionSlotLayout(slot: RegistrySlot): readonly SlotLayout[] {
+  const cached = index.get(slot);
+  if (cached) return cached;
   const groups = new Map<string, { name: string; index?: number; schema: RegistrySlot }[]>();
   for (const [name, { key, index, schema }] of Object.entries(slot.fields ?? {})) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push({ name, index, schema });
   }
-  return [...groups].map(([key, members]) => {
+  const layout = Object.freeze([...groups].map(([key, members]) => {
     const requiredCount = members.filter(field => slot.required?.includes(field.name)).length;
     const required = requiredCount === members.length;
     const indexed = members.some(field => field.index !== undefined);
@@ -31,6 +42,8 @@ export function recognitionSlotLayout(slot: RegistrySlot) {
         throw new Error('ANALYZER_REGISTRY_INVALID_INDEXED_SLOT');
       }
     }
-    return { key, members, required, indexed };
-  });
+    return Object.freeze({ key, members: Object.freeze(members.map(member => Object.freeze(member))), required, indexed });
+  }));
+  index.set(slot, layout);
+  return layout;
 }
