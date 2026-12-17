@@ -1,0 +1,167 @@
+import { createHash } from 'node:crypto';
+import { tokenCost, tokenPrice } from '../../../packages/analyzer/src/cost.ts';
+import type { DispatchBound, TokenPrice } from '../../../packages/analyzer/src/cost.ts';
+import { verifyRecognitionProjection } from './analyzer-recognition-catalogue.ts';
+import type { RecognitionProjection, RecognitionProjectionBasis } from './analyzer-recognition-catalogue.ts';
+import { compactRecognitionRegistry } from './analyzer-recognition-compact.ts';
+import { completionEndpoints } from './benchmark-transport.ts';
+import { recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
+import type { JsonValue } from './analyzer-recognition-wire.ts';
+
+const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
+const policy = recognitionWire.bytePolicy;
+export const recognitionContract = Object.freeze({
+  transportVersion: policy.semanticTransportVersion,
+  requestBytePolicyVersion: policy.version,
+  registryVersion: 'cashneuro-recognition-registry/11',
+  registryHash: recognitionWire.registryHash,
+  schemaVersion: 'urn:cashneuro:semantic:9',
+  schemaHash: recognitionWire.semanticHash,
+  promptHash: recognitionWire.promptHash,
+} as const);
+const system = 'Protocol ' + recognitionContract.transportVersion + '\n' + recognitionWire.prompt +
+  '\nJSON Schema:\n' + JSON.stringify(recognitionWire.semanticSchema);
+
+export type RecognitionCertificate = Readonly<{
+  contract: typeof recognitionContract;
+  primaryProfileId: string;
+  revision: string;
+  provider: 'cloud' | 'yandex';
+  endpoint: string;
+  model: string;
+  counterId: string;
+  templateHash: string;
+  deploymentScope: string;
+  pathMaxRequestBytes: number;
+  maxRequestBytes: number;
+  contextLimit: number;
+  outputLimit: number;
+  p95Ms: number;
+  timeoutMs: number;
+  features: readonly string[];
+  price: TokenPrice;
+}>;
+type CountReceipt = Readonly<{
+  wireDigest: string;
+  counterId: string;
+  templateHash: string;
+  model: string;
+  method: 'exact' | 'certified_upper';
+  inputBound: number;
+}>;
+type PreparationPorts = Readonly<{
+  now: () => number;
+  current: () => Promise<boolean>;
+  countTokens: (body: string, wireDigest: string, certificate: RecognitionCertificate) => Promise<CountReceipt>;
+}>;
+const quoteIssuer = Symbol('RecognitionDispatch');
+export type RecognitionDispatch = Readonly<{
+  [quoteIssuer]: true;
+  basis: RecognitionProjectionBasis;
+  certificate: RecognitionCertificate;
+  representation: 'plain' | 'registry-compact/1';
+  body: string;
+  bytes: number;
+  wireDigest: string;
+  bound: Readonly<DispatchBound>;
+  reserveAtoms: bigint;
+  deadline: number;
+  tailMs: number;
+}>;
+
+/** Use server-owned certification and deployment identity, before reservation. */
+export async function prepareRecognitionDispatch(
+  input: Readonly<{
+    original: string;
+    context: readonly JsonValue[];
+    projection: RecognitionProjection;
+    basis: RecognitionProjectionBasis;
+    deploymentScope: string;
+    primaryProfileId: string;
+    requiredFeatures: readonly string[];
+    maxOutputTokens: number;
+    deadline: number;
+    tailMs: number;
+  }>,
+  certificate: RecognitionCertificate | null,
+  ports: PreparationPorts,
+) {
+  const { original, projection, deploymentScope, primaryProfileId, maxOutputTokens, deadline, tailMs } = input;
+  const basis = Object.freeze({ ...input.basis });
+  verifyRecognitionProjection(projection, basis);
+  const context = structuredClone([...input.context]);
+  if (!original.trim() || original.length > 16384 ||
+      hash(JSON.stringify(original)) !== basis.sourceDigest || recognitionDigest(context) !== basis.contextDigest) {
+    return { status: 'projection_or_proof_incomplete' } as const;
+  }
+  if (!certificate || certificate.primaryProfileId !== primaryProfileId || certificate.deploymentScope !== deploymentScope ||
+      !Object.hasOwn(completionEndpoints, certificate.provider) || certificate.endpoint !== completionEndpoints[certificate.provider] ||
+      ![primaryProfileId, deploymentScope, certificate.counterId, certificate.templateHash, certificate.revision,
+        certificate.model, certificate.endpoint].every(Boolean) ||
+      !Object.entries(recognitionContract).every(([key, value]) => certificate.contract[key as keyof typeof recognitionContract] === value) ||
+      !positive(certificate.pathMaxRequestBytes) || certificate.maxRequestBytes !== Math.min(policy.semanticMaxRequestBytes, certificate.pathMaxRequestBytes)) {
+    return { status: 'profile_not_ready' } as const;
+  }
+  if (!input.requiredFeatures.every(feature => certificate.features.includes(feature))) return { status: 'capability_unavailable' } as const;
+  const snapshot = Object.freeze({
+    ...certificate, contract: recognitionContract, features: Object.freeze([...certificate.features]),
+    price: Object.freeze(tokenPrice(structuredClone(certificate.price))),
+  });
+  const timeFits = () => ports.now() + snapshot.p95Ms + tailMs <= deadline;
+  if (![maxOutputTokens, snapshot.p95Ms, snapshot.timeoutMs, snapshot.contextLimit, snapshot.outputLimit, tailMs].every(positive) ||
+      snapshot.timeoutMs > 90000 || snapshot.p95Ms > snapshot.timeoutMs ||
+      maxOutputTokens > snapshot.outputLimit || !Number.isFinite(deadline) || deadline > ports.now() + 110000 || !timeFits()) {
+    return { status: 'time_or_output_limit' } as const;
+  }
+  const registry = JSON.parse(projection.payload) as JsonValue;
+  const serialize = (catalogue: unknown) => JSON.stringify({
+    model: snapshot.model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: JSON.stringify({ original, registry: catalogue, context }) },
+    ],
+    temperature: 0, stream: false, n: 1, max_completion_tokens: maxOutputTokens, response_format: { type: 'json_object' },
+  });
+  let representation: RecognitionDispatch['representation'] = 'plain';
+  let body = serialize(registry);
+  let bytes = Buffer.byteLength(body, 'utf8');
+  if (bytes > snapshot.maxRequestBytes && snapshot.features.includes('registry_compact')) {
+    const compact = serialize(compactRecognitionRegistry(registry));
+    const compactBytes = Buffer.byteLength(compact, 'utf8');
+    if (compactBytes < bytes) {
+      body = compact;
+      bytes = compactBytes;
+      representation = 'registry-compact/1';
+    }
+  }
+  if (bytes > snapshot.maxRequestBytes) return { status: 'request_bytes_limit', bytes } as const;
+  const wireDigest = hash(body);
+  let counted: CountReceipt;
+  try {
+    counted = await ports.countTokens(body, wireDigest, snapshot);
+  } catch {
+    return { status: 'token_bound_unavailable', bytes } as const;
+  }
+  if (!counted || counted.wireDigest !== wireDigest || counted.counterId !== snapshot.counterId ||
+      counted.templateHash !== snapshot.templateHash || counted.model !== snapshot.model ||
+      (counted.method !== 'exact' && counted.method !== 'certified_upper') || !positive(counted.inputBound)) {
+    return { status: 'token_bound_unavailable', bytes } as const;
+  }
+  if (counted.inputBound + maxOutputTokens > snapshot.contextLimit ||
+      !Number.isSafeInteger(counted.inputBound + maxOutputTokens)) return { status: 'context_limit', bytes } as const;
+  if (!await ports.current() || !timeFits()) return { status: 'before_admission_stale_or_deadline', bytes } as const;
+  const bound = Object.freeze({ modelVersion: snapshot.model, inputTokens: counted.inputBound, outputTokens: maxOutputTokens });
+  const quote = { basis, certificate: snapshot, representation, body, bytes, wireDigest, bound,
+    reserveAtoms: tokenCost(snapshot.price, bound.inputTokens, bound.outputTokens), deadline, tailMs };
+  Object.defineProperty(quote, quoteIssuer, { value: true });
+  return { status: 'ready', quote: Object.freeze(quote) as RecognitionDispatch } as const;
+}
+
+/** Final byte/certificate guard for the HTTP boundary. Use the original body. */
+export function recognitionDispatchBody(quote: RecognitionDispatch, active: RecognitionCertificate): string {
+  if (quote[quoteIssuer] !== true || recognitionDigest(quote.certificate) !== recognitionDigest(active) ||
+      quote.bytes !== Buffer.byteLength(quote.body, 'utf8') || hash(quote.body) !== quote.wireDigest ||
+      quote.bytes > quote.certificate.maxRequestBytes) throw new TypeError('ANALYZER_DISPATCH_MISMATCH');
+  return quote.body;
+}

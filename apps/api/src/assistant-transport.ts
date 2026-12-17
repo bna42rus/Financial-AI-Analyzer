@@ -1,6 +1,41 @@
-import { createBenchmarkTransport } from './benchmark-transport.ts';
+import { createBenchmarkTransport, createRecognitionHttpPort } from './benchmark-transport.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
-import type { AssistantModel, CompletionInput } from './assistant-workflow.ts';
+import type { AssistantJournal, AssistantModel, CompletionInput } from './assistant-workflow.ts';
+import type { RecognitionCertificate, RecognitionDispatch } from './analyzer-recognition-dispatch.ts';
+
+/** Reuse the durable request journal and the HTTP executor with the exact quoted body. */
+export async function callRecognitionPrimary(
+  credentials: unknown,
+  fetcher: typeof fetch,
+  active: RecognitionCertificate,
+  quote: RecognitionDispatch,
+  journal: AssistantJournal,
+  dispatch: 'allow' | 'replay_only',
+) {
+  const { recognitionContract, recognitionDispatchBody } = await import('./analyzer-recognition-dispatch.ts');
+  const { nextModelCall } = await import('./analyzer-next-model-call.ts');
+  const body = recognitionDispatchBody(quote, active);
+  const cert = quote.certificate;
+  const model = cert.provider === 'yandex' ? /^gpt:\/\/[a-z0-9]{20}\/(.+)$/u.exec(cert.model)?.[1] : cert.model;
+  if (!model) throw new TypeError('ANALYZER_DISPATCH_MISMATCH');
+  const call: CompletionInput = Object.freeze({
+    phase: 'understand',
+    protocol: recognitionContract.transportVersion,
+    prompt: recognitionContract.promptHash,
+    schema: recognitionContract.schemaHash,
+    input: Object.freeze({ wireDigest: quote.wireDigest, profile: cert.primaryProfileId, revision: cert.revision }),
+  });
+  const adapter: AssistantModel = {
+    bound: quote.bound,
+    async complete(input, beforeDispatch, observeBytes, deadline) {
+      if (input !== call) throw new TypeError('ANALYZER_DISPATCH_MISMATCH');
+      const send = createRecognitionHttpPort({ provider: cert.provider, model, contextTokens: cert.contextLimit, price: cert.price },
+        credentials, fetcher, { ...cert.contract, ...cert });
+      return send(body, beforeDispatch, observeBytes, deadline);
+    },
+  };
+  return nextModelCall(adapter, journal, call, 0, dispatch, false, quote.deadline - quote.tailMs);
+}
 
 /** Explicit credentials/fetch only. No environment key lookup or runtime
  * enablement. Reuses the existing strict HTTP/usage/unknown-delivery parser. */

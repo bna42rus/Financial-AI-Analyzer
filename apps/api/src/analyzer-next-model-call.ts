@@ -17,6 +17,10 @@ export function nextCallFingerprint(input:CompletionInput){
  return createHash('sha256').update('cashneuro-next-call/1\0'+stable).digest('hex');
 }
 export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1|2=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false,deadline?:number){
+ if(input.protocol==='cashneuro-semantic-http/2'&&(index!==0||journal.receipt.route||journal.receipt.calls.length>1||legacyPilot||
+   !journal.recordDispatch||!journal.recordSettlement)){
+  throw new AssistantError('ASSISTANT_CALL_LIMIT');
+ }
  if(![0,1,2].includes(index)||!['allow','replay_only'].includes(dispatch)||typeof legacyPilot!=='boolean'||legacyPilot&&index!==0||
    !validNextReceiptRoute(journal.receipt)||input.phase!==nextReceiptPhases(journal.receipt)[index]||journal.receipt.calls.length<index)throw new AssistantError('ASSISTANT_CALL_LIMIT');
  const recoveryReview=journal.receipt.route?.reason==='invalid_review'&&index===2;

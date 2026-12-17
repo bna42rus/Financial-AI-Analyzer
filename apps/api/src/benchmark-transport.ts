@@ -2,6 +2,7 @@ import {cloudOssModel,deepSeekStrongPilotProfile} from '../../../packages/analyz
 import { object } from '../../../packages/finance-core/src/model.ts';
 import { usageTokens } from '../../../packages/analyzer/src/cost.ts';
 import type { TokenPrice, Usage, DispatchBound } from '../../../packages/analyzer/src/cost.ts';
+import requestBytePolicy from '../../../packages/analyzer/contracts/recognition/request-byte-policy.json' with { type: 'json' };
 
 // Experimental adapters only. They are deliberately not registered as runtime
 // Yandex transports and cannot enable paid calls in Finance/Control services.
@@ -25,15 +26,19 @@ function parseCompletionJson(text:string):unknown{
  // JSON.parse consumes duplicate keys silently. At the model boundary they
  // can represent two contradictory values for the same financial condition.
  const containers:(Set<string>|null)[]=[];
+ const colon=/\s*:/yu;
  for(const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]]/gsu)){
   const item=token[0];
   if(item==='{')containers.push(new Set());
   else if(item==='[')containers.push(null);
   else if(item==='}'||item===']')containers.pop();
-  else if(/^\s*:/u.test(text.slice(token.index+item.length))){
-   const key=JSON.parse(item) as string,keys=containers.at(-1);
-   if(keys?.has(key))throw new TypeError('DUPLICATE_COMPLETION_KEY');
-   keys?.add(key);
+  else {
+   colon.lastIndex=token.index+item.length;
+   if(colon.test(text)){
+    const key=JSON.parse(item) as string,keys=containers.at(-1);
+    if(keys?.has(key))throw new TypeError('DUPLICATE_COMPLETION_KEY');
+    keys?.add(key);
+   }
   }
  }
  return value;
@@ -124,40 +129,46 @@ export function replayOnlyBenchmarkTransport(candidate: Candidate, contract: Res
 export function createBenchmarkTransport(candidate: Candidate, credentials: unknown, fetcher: typeof fetch = fetch, contract: ResponseContract = 'legacy', bodyBuilder: typeof benchmarkRequestBody = benchmarkRequestBody, timeoutMs = 30000, maximumRequestBytes = 65536): BenchmarkTransport {
   if (!Object.hasOwn(candidates, candidate)) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
   return {candidate,...createCompletionTransport(candidates[candidate],credentials,fetcher,contract,
-    (bound,prompt,input,schema)=>bodyBuilder(candidate,bound,prompt,input,schema),timeoutMs,maximumRequestBytes)};
+    (bound,prompt,input,schema)=>bodyBuilder(candidate,bound,prompt,input,schema),timeoutMs,maximumRequestBytes).transport};
 }
 
 export {deepSeekStrongPilotProfile};
 
 type CompletionBody=(bound:DispatchBound,prompt:string,input:unknown,schema:unknown)=>string;
 type ModelSpec={provider:'cloud'|'yandex';model:string;contextTokens:number;price:TokenPrice};
+type RecognitionResponse={ maxResponseBytes:number; requestBytePolicyVersion:'cashneuro-request-bytes/2'; transportVersion:'cashneuro-semantic-http/2' };
+export const completionEndpoints = Object.freeze({
+  cloud:'https://foundation-models.api.cloud.ru/v1/chat/completions',
+  yandex:'https://ai.api.cloud.yandex.net/v1/chat/completions',
+} as const);
 
 export function createDeepSeekStrongPilotTransport(credentials:unknown,fetcher:typeof fetch,bodyBuilder:CompletionBody){
   const profile=deepSeekStrongPilotProfile;
   // Reserve one token per transmitted byte plus 8192 for the provider's chat
   // framing. The server verifies reported usage against both reservations.
   return createCompletionTransport(profile,credentials,fetcher,'empty-tools',bodyBuilder,profile.timeoutMs,
-    profile.maxRequestBytes,{inputTokens:profile.inputTokens,outputTokens:profile.outputTokens});
+    profile.maxRequestBytes,{inputTokens:profile.inputTokens,outputTokens:profile.outputTokens}).transport;
 }
 
 function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:typeof fetch,contract:ResponseContract,
   bodyBuilder:CompletionBody,timeoutMs:number,maximumRequestBytes:number,
-  limits={inputTokens:spec.contextTokens,outputTokens:1200}):Omit<BenchmarkTransport,'candidate'>{
-  if (!Number.isInteger(maximumRequestBytes) || maximumRequestBytes < 65536 || maximumRequestBytes > 98304) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 30000 || timeoutMs > 120000) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
+  limits={inputTokens:spec.contextTokens,outputTokens:1200},semantic?:RecognitionResponse){
+  if (!Number.isSafeInteger(maximumRequestBytes) || maximumRequestBytes < (semantic ? 1 : 65536) ||
+      (!semantic && maximumRequestBytes > 98304)) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
+  if (!Number.isInteger(timeoutMs) || timeoutMs < (semantic ? 1 : 30000) || timeoutMs > (semantic ? 90000 : 120000)) {
+    throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
+  }
   const r = object(credentials, ['apiKey', 'folderId']);
   if (typeof r.apiKey !== 'string' || !/^[\x21-\x7e]{20,512}$/.test(r.apiKey) ||
       (spec.provider === 'yandex' ? typeof r.folderId !== 'string' || !/^[a-z0-9]{20}$/.test(r.folderId) : r.folderId !== undefined)) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
   const model = spec.provider === 'yandex' ? `gpt://${r.folderId}/${spec.model}` : spec.model;
-  const endpoint = spec.provider === 'cloud' ? 'https://foundation-models.api.cloud.ru/v1/chat/completions' : 'https://ai.api.cloud.yandex.net/v1/chat/completions';
+  const endpoint = completionEndpoints[spec.provider];
   const headers: Record<string, string> = spec.provider === 'cloud' ? { authorization: 'Bearer ' + r.apiKey } : {
     authorization: 'Api-Key ' + r.apiKey, 'OpenAI-Project': String(r.folderId), 'x-data-logging-enabled': 'false' };
   // Legacy candidates still reserve their full context, as in their receipts.
   const bound = {...limits,modelVersion:model};
   const requestBody = (prompt: string, input: unknown, schema: unknown) => bodyBuilder(bound,prompt,input,schema);
-  return {price: spec.price, bound, ...contractFields(contract), requestBody,
-    async complete(prompt, input, schema, reserve,observeBytes,deadline) {
-      const body = requestBody(prompt, input, schema);
+  async function completeBody(body:string,reserve:()=>Promise<void>,observeBytes?:(bytes:number)=>void,deadline?:number):Promise<BenchmarkResult> {
       const requestBytes=Buffer.byteLength(body);
       observeBytes?.(requestBytes);
       if (requestBytes > maximumRequestBytes) throw new BenchmarkFailure('BENCH_CONTEXT_LIMIT');
@@ -194,8 +205,10 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         const reader = response.body?.getReader(); if (!reader) throw new Error();
         const parts: Uint8Array[] = []; let bytes = 0;
         while (true) { const part = await reader.read(); if (part.done) break; bytes += part.value.byteLength;
-          if (bytes > 131072) { await reader.cancel(); throw new Error(); } parts.push(part.value); }
-        const decoded = JSON.parse(Buffer.concat(parts).toString('utf8'));
+          if (bytes > (semantic?.maxResponseBytes ?? 131072)) { await reader.cancel(); throw new Error(); } parts.push(part.value); }
+        const buffer = Buffer.concat(parts);
+        const decoded = semantic ? parseCompletionJson(new TextDecoder('utf-8', { fatal: true }).decode(buffer)) as any :
+          JSON.parse(buffer.toString('utf8'));
         // Extract billable usage before interpreting choices, JSON or refusals.
         phase = 'USAGE'; const u = decoded?.usage; if (!u || typeof u !== 'object') throw new Error();
         const inputTokens = usageTokens(u.prompt_tokens), outputTokens = usageTokens(u.completion_tokens);
@@ -218,10 +231,31 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         const calls = c.message.tool_calls;
         if (contract === 'legacy' ? Boolean(calls) : calls !== undefined && calls !== null && !(Array.isArray(calls) && calls.length === 0)) throw new Error();
         phase = 'FUNCTION_CALL'; if (c.message.function_call !== undefined && c.message.function_call !== null) throw new Error();
-        phase = 'CONTENT'; if (typeof c.message.content !== 'string' || c.message.content.length > 32768) throw new Error();
-        phase = 'JSON'; const value = parseCompletionJson(c.message.content);
+        phase = 'CONTENT'; if (typeof c.message.content !== 'string' || !semantic && c.message.content.length > 32768) throw new Error();
+        phase = 'JSON'; const value = semantic ? c.message.content : parseCompletionJson(c.message.content);
         return { value, usage, fingerprint: fingerprint ?? null, cachedTokens, reasoningTokens, responseShape: shape };
       } catch (error) { const failure = new BenchmarkFailure('BENCH_RESPONSE_INVALID', usage, fingerprint); failure.responsePhase = phase; failure.responseShape = shape; failure.elapsedMs = elapsed(); if (phase === 'BODY') failure.networkCode = networkFailureCode(error); throw failure; }
+  }
+  const legacy: Omit<BenchmarkTransport,'candidate'> = {price:spec.price,bound,...contractFields(contract),requestBody,
+    async complete(prompt,input,schema,reserve,observeBytes,deadline) {
+      return completeBody(requestBody(prompt,input,schema),reserve,observeBytes,deadline);
     },
   };
+  return { transport:legacy, completeBody };
+}
+
+/** The semantic caller verifies its sealed certificate/body before invoking this port. */
+export function createRecognitionHttpPort(spec:ModelSpec,credentials:unknown,fetcher:typeof fetch,limits:Readonly<{
+  maxRequestBytes:number; timeoutMs:number; endpoint:string; model:string;
+  requestBytePolicyVersion:'cashneuro-request-bytes/2'; transportVersion:'cashneuro-semantic-http/2';
+}>) {
+  if (limits.requestBytePolicyVersion !== requestBytePolicy.version || limits.transportVersion !== requestBytePolicy.semanticTransportVersion ||
+      limits.maxRequestBytes > requestBytePolicy.semanticMaxRequestBytes || limits.endpoint !== completionEndpoints[spec.provider]) {
+    throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
+  }
+  const transport = createCompletionTransport(spec, credentials, fetcher, 'empty-tools',
+    () => { throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID'); }, limits.timeoutMs, limits.maxRequestBytes, undefined,
+    { ...limits, maxResponseBytes:requestBytePolicy.maxResponseBytes });
+  if (transport.transport.bound.modelVersion !== limits.model) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
+  return transport.completeBody;
 }
