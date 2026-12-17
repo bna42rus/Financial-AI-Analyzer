@@ -1,0 +1,10 @@
+{
+  "version": "cashneuro-request-bytes/2",
+  "semanticTransportVersion": "cashneuro-semantic-http/2",
+  "semanticMaxRequestBytes": 262144,
+  "legacyAssistantMaxRequestBytes": 98304,
+  "classificationMaxRequestBytes": 65536,
+  "benchmarkDefaultMaxRequestBytes": 65536,
+  "maxResponseBytes": 131072,
+  "unit": "UTF-8 bytes of exact serialized HTTP body, inclusive cap"
+}

@@ -1,0 +1,70 @@
+{
+  "version": "cashneuro-implementation-handoff/1",
+  "sourceBaseline": "6379eb3df99b07702b2a54b5b4d9831c64974ebc",
+  "active": {
+    "registry": "registry-v11.json",
+    "prompt": "model-prompt-v11.md",
+    "semantic": "semantic.schema.json",
+    "plan": "plan.schema.json",
+    "bytePolicy": "request-byte-policy.json",
+    "spec": "CashNeuro_architecture_09_joint_final_spec.md"
+  },
+  "historicalBuildOnly": [
+    "registry.json",
+    "model-prompt.md",
+    "plan.v9.schema.json"
+  ],
+  "modelOperationCount": 50,
+  "legacyFinancialOwners": 61,
+  "runtimeVariants": 64,
+  "modelExposedSignatures": 152,
+  "privateCalculationKernels": 5,
+  "sha256": {
+    "registry-v11.json": "159d4698b5b60e70dcf2a7a63ffc48c5fe55f0b9a8d51b0a0a1a729b43c7ead4",
+    "model-prompt-v11.md": "180efa4d78d013eab0b51992ffe9ae3203f6fac4b81600a33329ab54b9c58ef4",
+    "semantic.schema.json": "1a061e00c5ff5334468d113b7e6dd35d6ba52251df09dbf4f3e6362ce2da8df0",
+    "plan.schema.json": "2ac4430b29a3a53baa36753c219a613490328c772cef731c4cf30f78a24801ee",
+    "request-byte-policy.json": "6d5c4b0c519281a5a79eed0fcf982624371248f51d09aa6f08b2537bc2125e70",
+    "calculator-architecture.json": "c0412297fb32cd0faeb2e0c874dcd0780a6f45ced417f47591141b2e6c7703e5",
+    "calculator-refactor.patch": "af3025371bc83a5ee168e78259d0760ee8d10c158f951e2b0d81150fb3731087",
+    "reference/stage9-operations.py": "5a23f485a4fc8de0d6eef2ee91d4a3b357c82f673933a80fcb9962085a494fd4",
+    "reference/stage9-normalize.mjs": "ca2197e1cc0658cc7c1d654c62f7e063e0e8c8750443b1094d97ed64e9eed32d",
+    "reference/context.mjs": "c0ad11a91b7bfe3a222b40a01bc285f837fb6ea5d7633609395946c56077e17e",
+    "reference/dispatch.mjs": "0560d26bb0c5b2d9cce0a59317add65df8008b14ec59637ba6ad0533be91ed70",
+    "reference/routing.mjs": "27a561c782352728e2416d461783a1f773db333310b82743fe3238b8170e892c",
+    "reference/execution.mjs": "bfb3db7b77a25358006cd1eb700b8304bb41a3925169b01e961a8401ef44f930",
+    "reference/registry-compact.mjs": "8fd2fbb475e875addbd220592b1568dd92678f143460fd773b76333123a6e399",
+    "reference/request-byte-limit.mjs": "e8c875b64bc5734f8e374fcf553e6de736032e5337589b93095a7a073045ef3c",
+    "standard.md": "78e2696889b0cc7f0d4149debfb855660d3805c7642f8648fec6447c7f4c5932"
+  },
+  "implementationOrder": [
+    "restore_pinned_source_and_regenerate_registry",
+    "shared_binder_and_case_projection_and_proof",
+    "authorized_context_and_migration",
+    "one_dispatch_config_and_transport",
+    "real_graph_and_adapters",
+    "five_kernels_and_legacy_recipes",
+    "offline_real_integration_and_typecheck",
+    "approved_real_model_acceptance_and_cost_time_measurement",
+    "repeat_audit_before_release"
+  ],
+  "prohibited": [
+    "parallel_legacy_recognition",
+    "strong_model_escalation",
+    "automatic_model_retry",
+    "model_calculation",
+    "particular_phrase_handler",
+    "unchecked_source_or_effect",
+    "silently_drop_conditions",
+    "fake_fixture_proof_in_production"
+  ],
+  "stage10Gates": [
+    "authoritative_source_and_typecheck",
+    "production_database_and_RLS",
+    "actual_model_accuracy",
+    "actual_cost_and_latency",
+    "explicitly_approved_paid_budget",
+    "deployment_and_rollback_acceptance"
+  ],
+  "paidCalls": 0
+}

@@ -1,0 +1,741 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cashneuro:semantic:9",
+  "type": "object",
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/NewTask"
+          },
+          {
+            "$ref": "#/$defs/ContextTask"
+          }
+        ]
+      },
+      "minItems": 0
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Issue"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "tasks"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "tasks": {
+            "maxItems": 0
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "issues"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "Key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Ref": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "oneOf": [
+            {
+              "allOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\\s\\S])"
+                },
+                {
+                  "not": {
+                    "pattern": "^(?:h[0-9]+$(?![\\s\\S])|_ctx)"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^h[1-9][0-9]{0,126}$(?![\\s\\S])"
+            }
+          ]
+        },
+        "output": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "ref",
+        "output"
+      ],
+      "additionalProperties": false
+    },
+    "Value": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Value"
+          },
+          "minItems": 0
+        },
+        {
+          "$ref": "#/$defs/Ref"
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "allOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "not": {
+                  "enum": [
+                    "ref",
+                    "output",
+                    "__proto__",
+                    "constructor",
+                    "prototype"
+                  ]
+                }
+              }
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          }
+        }
+      ]
+    },
+    "Predicate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "gt",
+                "gte",
+                "lt",
+                "lte"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/Value"
+            }
+          },
+          "required": [
+            "field",
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "op": {
+              "enum": [
+                "in"
+              ]
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Value"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "field",
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "op": {
+              "enum": [
+                "is_known"
+              ]
+            }
+          },
+          "required": [
+            "field",
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "and": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Predicate"
+              },
+              "minItems": 2
+            }
+          },
+          "required": [
+            "and"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "or": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Predicate"
+              },
+              "minItems": 2
+            }
+          },
+          "required": [
+            "or"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/Predicate"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Record": {
+      "type": "object",
+      "propertyNames": {
+        "allOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "not": {
+              "enum": [
+                "ref",
+                "output",
+                "__proto__",
+                "constructor",
+                "prototype"
+              ]
+            }
+          }
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Value"
+      }
+    },
+    "Goal": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "enum": [
+            "min",
+            "max"
+          ]
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "metric",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
+    "Presentation": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "enum": [
+            "auto",
+            "number",
+            "table",
+            "chart",
+            "text",
+            "operations"
+          ]
+        },
+        "detail": {
+          "enum": [
+            "short",
+            "normal",
+            "detailed"
+          ]
+        },
+        "chartType": {
+          "enum": [
+            "line",
+            "bar",
+            "pie"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "chartType"
+            ]
+          },
+          "then": {
+            "properties": {
+              "format": {
+                "enum": [
+                  "chart",
+                  "auto"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "NewTask": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\\s\\S])"
+            },
+            {
+              "not": {
+                "pattern": "^(?:h[0-9]+$(?![\\s\\S])|_ctx)"
+              }
+            }
+          ]
+        },
+        "emit": {
+          "type": "boolean"
+        },
+        "presentation": {
+          "$ref": "#/$defs/Presentation"
+        },
+        "action": {
+          "enum": [
+            "read",
+            "compute",
+            "solve",
+            "explain",
+            "propose_change"
+          ]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "conditions": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "$ref": "#/$defs/Predicate"
+            },
+            "groups": {
+              "$ref": "#/$defs/Predicate"
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "parameters": {
+          "$ref": "#/$defs/Record"
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "goal": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Goal"
+          },
+          "minItems": 1
+        },
+        "constraints": {
+          "$ref": "#/$defs/Predicate"
+        }
+      },
+      "required": [
+        "action",
+        "subject"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "not": {
+                  "enum": [
+                    "solve"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "variables"
+                  ]
+                },
+                {
+                  "required": [
+                    "goal"
+                  ]
+                },
+                {
+                  "required": [
+                    "constraints"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "variables"
+            ]
+          }
+        }
+      ]
+    },
+    "Change": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "set"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "$ref": "#/$defs/Value"
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "add"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "$ref": "#/$defs/Value"
+            },
+            "join": {
+              "enum": [
+                "and",
+                "or"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "remove"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "op",
+            "target"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ContextTask": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "allOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\\s\\S])"
+                },
+                {
+                  "not": {
+                    "pattern": "^(?:h[0-9]+$(?![\\s\\S])|_ctx)"
+                  }
+                }
+              ]
+            },
+            "emit": {
+              "type": "boolean"
+            },
+            "presentation": {
+              "$ref": "#/$defs/Presentation"
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "reuse"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^h[1-9][0-9]{0,126}$(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "mode",
+                "ref"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "context"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "allOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\\s\\S])"
+                },
+                {
+                  "not": {
+                    "pattern": "^(?:h[0-9]+$(?![\\s\\S])|_ctx)"
+                  }
+                }
+              ]
+            },
+            "emit": {
+              "type": "boolean"
+            },
+            "presentation": {
+              "$ref": "#/$defs/Presentation"
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "edit"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^h[1-9][0-9]{0,126}$(?![\\s\\S])"
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Change"
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "mode",
+                "ref",
+                "changes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "context"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "emit": {
+              "const": true
+            },
+            "presentation": {
+              "$ref": "#/$defs/Presentation"
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "view"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^h[1-9][0-9]{0,126}$(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "mode",
+                "ref"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "context"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Issue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "ambiguous",
+            "missing",
+            "unsupported",
+            "unrelated"
+          ]
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1
+        },
+        "task": {
+          "allOf": [
+            {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\\s\\S])"
+            },
+            {
+              "not": {
+                "pattern": "^(?:h[0-9]+$(?![\\s\\S])|_ctx)"
+              }
+            }
+          ]
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "quote"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
