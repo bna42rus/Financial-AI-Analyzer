@@ -1195,3 +1195,125 @@ test('recognition publication blocks an unknown primary delivery and never posts
  assert.deepEqual(marker,{done:false,state:'unknown'});
  assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'unknown');
 });
+
+async function priorLedgerPublication(exact:boolean){
+ const {seedAnalyzerStandardLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const {financeView}=await import('../src/finance.ts');
+ const files:string[]=[];
+ await within(async db=>{
+  await seedAnalyzerStandardLedger(db,'first');
+  if(!exact)return;
+  const state=await financeView(db,'first'),batch=randomUUID();
+  await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('b',64),'{}','completed')",
+   [batch,state.generation,randomUUID()]);
+  assert.equal(state.accounts.length,2);
+  for(const [i,account] of state.accounts.entries()){
+   const file=randomUUID();files.push(file);
+   await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+    statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+    VALUES('first',$1,$2,$3,'tbank',$4,0,false,'2026-09-01','2026-09-30','operation',0,true,$5)`,
+    [file,batch,i+1,String(i+1).repeat(64),account.id]);
+  }
+ });
+ const head={...await body(),text:exact?'Доходы за сентябрь 2026 года':'Доходы за октябрь 2026 года'};
+ const {executeRecognitionHttpRequest,createRecognitionHttpTestRuntime}=await import('../src/analyzer-recognition-engine.ts');
+ const published=await executeRecognitionHttpRequest(pg.finance,'first',head,provider,key,async()=>{},createRecognitionHttpTestRuntime());
+ assert.equal(published.result.status,exact?'ok':'partial');
+ return {head,files,followUp:{...head,id:randomUUID(),text:'А за август 2026 года'}};
+}
+
+test('recognition ledger head issues only immutable exact recipe metadata to the same current source frame',async()=>{
+ const {head,followUp,files}=await priorLedgerPublication(true);
+ const {isIssuedRecognitionLedgerHead}=await import('../src/analyzer-next-store.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ let revoked:()=>boolean=()=>assert.fail('never issued');
+ await assert.rejects(publishRecognition(followUp,async context=>{
+  const source=await context.readRecognitionExtraction(recognitionWorkBudget(performance.now()+5000));
+  assert.equal(source.status,'issued');
+  const witness=await context.readRecognitionLedgerHead();
+  assert.deepEqual(witness,{metric:'income',period:{start:'2026-09-01',end:'2026-10-01'}});
+  assert.ok(witness&&Object.isFrozen(witness)&&Object.isFrozen(witness.period));
+  assert.ok(!JSON.stringify(witness).includes(head.id));
+  assert.ok(files.every(file=>!JSON.stringify(witness).includes(file)));
+  assert.equal(isIssuedRecognitionLedgerHead(witness,source.source.frame),true);
+  assert.equal(isIssuedRecognitionLedgerHead(witness,{...source.source.frame,requestId:head.id}),false);
+  assert.equal(isIssuedRecognitionLedgerHead(structuredClone(witness),source.source.frame),false);
+  assert.equal(await context.readRecognitionLedgerHead(),witness);
+  revoked=()=>!isIssuedRecognitionLedgerHead(witness,source.source.frame);
+  throw Error('SYNTHETIC_PROBE_ONLY');
+ }),/SYNTHETIC_PROBE_ONLY/);
+ assert.equal(revoked(),true);
+ assert.equal(await count('finance.analyzer_message'),1);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+test('recognition ledger head can reuse only a complete recipe from a coverage-limited amount after new data',async()=>{
+ const {head,followUp}=await priorLedgerPublication(false);
+ // The old answer must remain historical; the metadata belongs to the new
+ // guarded turn and contains no usable numeric input or old coverage claim.
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ await assert.rejects(publishRecognition(followUp,async context=>{
+  const witness=await context.readRecognitionLedgerHead();
+  assert.deepEqual(witness,{metric:'income',period:{start:'2026-10-01',end:'2026-11-01'}});
+  const old=(await pg.owner.query('SELECT reply FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',['first',head.id])).rows[0].reply;
+  assert.notEqual(context.environment.dataRevision,old.result.asOfRevision);
+  assert.ok(!JSON.stringify(witness).includes(old.answer.text));
+  throw Error('SYNTHETIC_PROBE_ONLY');
+ }),/SYNTHETIC_PROBE_ONLY/);
+});
+
+test('recognition ledger head never skips over a newer unrelated non-ledger result',async()=>{
+ const {head}=await priorLedgerPublication(true);
+ const newer={...head,id:randomUUID(),text:'Вклад 12000 рублей на 12 месяцев'};
+ await publishRecognition(newer);
+ await assert.rejects(publishRecognition({...head,id:randomUUID(),text:'А за август 2026 года'},async context=>{
+  assert.equal(await context.readRecognitionLedgerHead(),null);
+  throw Error('SYNTHETIC_PROBE_ONLY');
+ }),/SYNTHETIC_PROBE_ONLY/);
+});
+
+test('recognition ledger head rereads the actual surviving statement lineage in final commit',async()=>{
+ const {head,followUp,files}=await priorLedgerPublication(true);
+ await assert.rejects(publishRecognition(followUp,async context=>{
+  assert.ok(await context.readRecognitionLedgerHead());
+  // Fixture only: simulate a retention/dependency change that deliberately
+  // leaves the lifecycle pointer and workspace revision untouched.
+  await pg.owner.query('DELETE FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 AND file_id=$3',
+   ['first',head.id,files[0]]);
+  await localRecognitionPublication(context);
+ }),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal((await snapshot(head)).head,head.id);
+ assert.equal(await count('finance.analyzer_message'),1);
+});
+
+test('recognition ledger head cannot cross owners or survive access epoch changes',async()=>{
+ const {followUp}=await priorLedgerPublication(true);
+ const {runNextRecognitionPublicationRequest,isIssuedRecognitionLedgerHead}=await import('../src/analyzer-next-store.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,'second',followUp,provider,key,async()=>{},{
+  certificate:null,credentials:{},fetcher:async()=>assert.fail('No provider call'),
+ },async()=>assert.fail('No cross-owner witness callback')),e=>(e as any).code==='AI_STATE_CHANGED');
+ await assert.rejects(publishRecognition(followUp,async context=>{
+  const source=await context.readRecognitionExtraction(recognitionWorkBudget(performance.now()+5000));
+  assert.equal(source.status,'issued');
+  const witness=await context.readRecognitionLedgerHead();
+  assert.ok(isIssuedRecognitionLedgerHead(witness,source.source.frame));
+  await pg.owner.query("UPDATE identity.security_state SET epoch=epoch+1 WHERE user_id='first'");
+  await assert.rejects(context.readRecognitionLedgerHead(),e=>(e as any).code==='AI_STATE_CHANGED');
+  assert.equal(isIssuedRecognitionLedgerHead(witness,source.source.frame),false);
+  throw Error('SYNTHETIC_PROBE_ONLY');
+ }),/SYNTHETIC_PROBE_ONLY/);
+});
+
+test('recognition ledger head cannot publish a plan after a previously issued continuation authority retires',async()=>{
+ const {head,followUp,files}=await priorLedgerPublication(true);
+ await assert.rejects(publishRecognition(followUp,async context=>{
+  assert.ok(await context.readRecognitionLedgerHead());
+  await pg.owner.query('DELETE FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 AND file_id=$3',
+   ['first',head.id,files[0]]);
+  await assert.rejects(context.readRecognitionLedgerHead(),e=>(e as any).code==='AI_STATE_CHANGED');
+  await localRecognitionPublication(context);
+ }),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal((await snapshot(head)).head,head.id);
+ assert.equal(await count('finance.analyzer_message'),1);
+});

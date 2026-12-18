@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
-import { bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
+import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
 
@@ -102,4 +102,37 @@ test('independent source witness checks both directions, uses exact frame and re
   retireRecognitionExtractionSource(source);
   assert.equal(verifyRecognitionLedgerCandidate(bound,bound.expectedTask,b()),false);
   assert.equal(bindRecognitionLedgerQuery(sample('Расходы за октябрь'),baseline,b(1)).status,'unresolved');
+});
+
+test('period edit preflight does not consult the head for standalone, unsupported or inadmissible inputs', async () => {
+  const absent = async () => assert.fail('This turn must not read the conversation head');
+  for (const text of ['Расходы за октябрь', 'а расходы за октябрь', 'за октябрь', 'а сравни за октябрь',
+    'а теперь за октябрь и ноябрь', 'а если за октябрь', 'а измени за октябрь', 'а теперь за октябрь по счетам',
+    'а за декабрь 2026 года', 'а с 2026-10-01 до 2026-10-14', 'а за 2011-12-30']) {
+    const basis = text.includes('2011') ? { ...baseline, timezone:'Pacific/Apia' } : baseline;
+    const pending = await bindRecognitionLedgerPeriodEdit(sample(text, basis), basis, absent, b());
+    assert.equal(pending.status, 'unresolved', text);
+  }
+  const ordinary = result('Расходы за октябрь');
+  assert.equal(ordinary.status, 'proven');
+  assert.equal(ordinary.mode,'standalone');
+  assert.deepEqual(ordinary.semantic.tasks, [ordinary.expectedTask]);
+  assert.ok(Object.isFrozen(ordinary.semantic.tasks));
+});
+
+test('only an exact store-issued current head can fill the period edit recipe', async () => {
+  let accesses = 0;
+  for (const text of ['А за сентябрь 2026 года?', 'А за сентябрь?', 'А теперь за предыдущий месяц.',
+    'А теперь пересчитай с 2026-10-01 по 2026-10-14.', 'А за 2026-10-10?']) {
+    const source = sample(text);
+    assert.deepEqual(await bindRecognitionLedgerPeriodEdit(source, baseline, async () => {
+      accesses++;
+      // A structurally perfect object from a JSON copy/UI has no recipe authority.
+      return Object.freeze({ metric:'income', period:Object.freeze({start:'2025-12-01',end:'2026-01-01'}) });
+    }, b()), { status:'unresolved',reason:'unavailable_ledger_head' }, text);
+    assert.equal(bindRecognitionLedgerQuery(source,baseline,b()).status,'unresolved');
+    assert.equal((await bindRecognitionLedgerPeriodEdit(structuredClone(source), baseline,
+      async () => assert.fail('Forged source must fail before reading context'), b())).status,'unresolved');
+  }
+  assert.equal(accesses, 5);
 });

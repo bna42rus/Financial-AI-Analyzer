@@ -52,8 +52,10 @@ function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane
  if (stages.length && !isDeliveredRecognitionHttpStages(stages)) return invalid();
  if (stages.some(s=>s.requestId!==publication.requestId||s.basisDigest!==publication.basisDigest||
      s.sourceDigest!==publication.sourceDigest)) return invalid();
- const plan=stages.find(s=>s.stage==='compiled_plan'),semantic=stages.find(s=>s.stage==='verified_synthetic_semantic');
- if (stages.length!==Number(!!plan)+Number(!!semantic)||semantic&&lane!=='synthetic_parser'||
+ const plan=stages.find(s=>s.stage==='compiled_plan');
+ const semantic=stages.find(s=>s.stage==='verified_synthetic_semantic'||s.stage==='verified_local_semantic');
+ const semanticStage=lane==='local'?'verified_local_semantic':'verified_synthetic_semantic';
+ if (stages.length!==Number(!!plan)+Number(!!semantic)||semantic&&semantic.stage!==semanticStage||
      semantic&&plan&&stages.indexOf(plan)<=stages.indexOf(semantic)) return invalid();
  if (plan&&(plan.planDigest!==publication.planDigest||recognitionDigest(plan.plan)!==plan.planDigest||
      !isDeepStrictEqual(plan.nodes,staged.outcomes.flatMap(o=>o.nodes??[]))||

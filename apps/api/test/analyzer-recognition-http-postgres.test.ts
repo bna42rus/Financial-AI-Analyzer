@@ -10,7 +10,7 @@ import type { RecognitionHttpStageObservation } from '../src/analyzer-recognitio
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
 import { completionEndpoints } from '../src/benchmark-transport.ts';
 import { hashPassword, token } from '../src/crypto.ts';
-import { financeView, prepareFinance } from '../src/finance.ts';
+import { acceptObservation, editFinance, financeView, importEpoch, prepareFinance } from '../src/finance.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
@@ -28,6 +28,7 @@ const localQuestion = 'Доходы за октябрь 2026 года';
 const referenceTask = { action: 'compute', subject: 'report', operation: 'sum', parameters: { 'analysis.metric': 'income' },
   conditions: { rows: { field: 'period', op: 'eq', value: { start: '2026-10-01', end: '2026-11-01' } } } };
 let syntheticSemantic: unknown = { tasks: [referenceTask] };
+let syntheticQuestion = localQuestion;
 let onMock: (() => Promise<void>) | undefined;
 const observedStages = new Map<string, readonly RecognitionHttpStageObservation[]>();
 const stageDeliveries = new Map<string, number>();
@@ -75,7 +76,7 @@ function certificate(): RecognitionCertificate {
   };
 }
 async function complete(body: string) {
-  assert.ok(body.includes(localQuestion) && body.includes(recognitionContract.transportVersion));
+  assert.ok(body.includes(syntheticQuestion) && body.includes(recognitionContract.transportVersion));
   mockCalls++;
   const reserved = Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n);
   assert.equal(reserved, 1, 'admission/reservation must commit before synthetic provider invocation');
@@ -115,6 +116,8 @@ before(async () => {
       else foreignGeneration = workspace.generation;
     });
   }
+  await seedEmptyCoverage('2026-08-01', '2026-08-31');
+  await seedEmptyCoverage('2025-10-01', '2025-10-31');
   local = await createServer(config, createRecognitionHttpTestRuntime(undefined, undefined, observations => {
     rememberStages(observations);
     // Failing observer is called only after settlement, and cannot change it.
@@ -142,6 +145,45 @@ const route = (server: Awaited<ReturnType<typeof createServer>>, body: Awaited<R
 const count = async (q: string, values: unknown[] = []) => Number((await pg.owner.query(q, values)).rows[0].n);
 const reservations = (id: string) => count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE request_id=$1', [id]);
 const messages = (id: string) => count('SELECT count(*) AS n FROM finance.analyzer_message WHERE id=$1', [id]);
+const nextTurn = (head: Awaited<ReturnType<typeof request>>, text: string) => ({ ...head, id: randomUUID(), text });
+
+async function seedEmptyCoverage(from: string, through: string) {
+  return within('first', async db => {
+    const workspace = await financeView(db, 'first');
+    const batch = randomUUID();
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('b',64),'{}','completed')",
+      [batch, workspace.generation, randomUUID()]);
+    const files: string[] = [];
+    assert.equal(workspace.accounts.length, 2);
+    for (const [i, account] of workspace.accounts.entries()) {
+      const file = randomUUID();
+      files.push(file);
+      await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+         statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+         VALUES('first',$1,$2,$3,'tbank',$4,0,false,$5,$6,'operation',0,true,$7)`,
+        [file, batch, i + 1, file.replace(/-/gu, '').repeat(2), from, through, account.id]);
+    }
+    return files.sort();
+  });
+}
+
+async function addIncome(day: string, value: string) {
+  return within('first', async db => {
+    const workspace = await financeView(db, 'first');
+    const accountId = workspace.accounts[0]!.id;
+    const date = { precision: 'day' as const, date: day };
+    const { transactionId } = await acceptObservation(db, 'first', importEpoch(workspace), randomUUID(), null, {
+      accountId, operationDate: date, postedDate: date, amountMinor: value, currency: 'RUB',
+      merchantText: 'Учебное поступление', description: 'Проверка периода', bankCategory: 'Учебная категория',
+      bankRefHmac: null, versions: { parser: 'synthetic-period-edit-1', normalizer: '1', sanitizer: '1' },
+    }, 'transfer_in');
+    const current = await financeView(db, 'first');
+    await editFinance(db, 'first', { actionId: randomUUID(), generation: current.generation, revision: current.revision,
+      intent: { kind: 'operation', id: transactionId, patch: { role: 'income', categoryId: null, subcategoryId: null } } });
+    return transactionId;
+  });
+}
+
 async function financeHash() {
   const { rows } = await pg.owner.query(`SELECT
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.user_id,t.id) FROM finance.transaction t) AS transactions,
@@ -170,7 +212,10 @@ test('authenticated HTTP -> proved Semantic -> sealed Plan -> real PG read -> du
   assert.equal(compiled.planDigest, reply.result.planDigest);
   assert.equal(compiled.plan.steps[0]?.id, compiled.sourceProof.node.id);
   assert.ok(Object.isFrozen(compiled.plan.steps[0]));
-  assert.equal('semantic' in observed.evidence, false);
+  const semantic = observed.evidence.semantic;
+  assert.ok(semantic?.stage === 'verified_local_semantic' && semantic.mode === 'standalone');
+  assert.deepEqual(semantic.semantic.tasks, [referenceTask]);
+  assert.ok(Object.isFrozen(semantic.semantic.tasks[0]));
   assert.equal('routing' in observed.evidence, false);
   assert.equal(reply.id, body.id);
   assert.equal(reply.answer.mode, 'deterministic');
@@ -237,6 +282,39 @@ test('counterfactual isolated mock sends one certified parse and only a fully re
   assert.equal(mockCalls, calls + 1);
   assert.deepEqual((await route(mock, accepted)).json().answer, yes.json().answer);
   assert.equal(mockCalls, calls + 1);
+  // The confirmed recipe can seed a fresh read even when the previous
+  // amount was coverage-limited. Never use that amount or send the edit.
+  const afterPartial = nextTurn(accepted, 'А за ноябрь 2026 года?');
+  const fromPartial = await route(mock, afterPartial);
+  assert.equal(fromPartial.statusCode, 200, fromPartial.body);
+  assert.equal(fromPartial.json().answer.mode, 'deterministic');
+  assert.match(fromPartial.json().answer.text, /47\s000,00 ₽/u);
+  assert.equal(fromPartial.json().result.understandingCalls, 0);
+  assert.equal(await reservations(afterPartial.id), 0);
+  assert.equal(mockCalls, calls + 1);
+  // A separately reconciled head works with the same no-send contract.
+  const exactBasis = await request(mock, 'Доходы за август 2026 года');
+  syntheticQuestion = exactBasis.text;
+  syntheticSemantic = { tasks: [{ ...referenceTask,
+    conditions: { rows: { field: 'period', op: 'eq', value: { start: '2026-08-01', end: '2026-09-01' } } } }] };
+  try {
+    const exactPublication = await route(mock, exactBasis);
+    assert.equal(exactPublication.statusCode, 200, exactPublication.body);
+    assert.equal(exactPublication.json().result.status, 'ok');
+    assert.equal(exactPublication.json().result.understandingCalls, 1);
+    assert.match(exactPublication.json().answer.text, /0,00 ₽.*Сверено/u);
+  } finally { syntheticQuestion = localQuestion; }
+  // Verified follow-ups do not send history or their new source to a model,
+  // even when a test explicitly enables the counterfactual parser fixture.
+  const followup = nextTurn(exactBasis, 'А за ноябрь 2026 года?');
+  const continuation = await route(mock, followup);
+  assert.equal(continuation.statusCode, 200, continuation.body);
+  assert.equal(continuation.json().answer.mode, 'deterministic');
+  assert.match(continuation.json().answer.text, /47\s000,00 ₽/u);
+  assert.equal(continuation.json().result.understandingCalls, 0);
+  assert.equal(await reservations(followup.id), 0);
+  assert.equal(mockCalls, calls + 2);
+  assert.deepEqual(observedStages.get(followup.id)?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan']);
 
   const refused = await request(mock);
   syntheticSemantic = { tasks: [{ ...referenceTask, parameters: { 'analysis.metric': 'expenses' } }] };
@@ -246,7 +324,7 @@ test('counterfactual isolated mock sends one certified parse and only a fully re
   assert.equal(no.json().result.planDigest, null);
   assert.equal(observedStages.has(refused.id), false, 'rejected model output is not validated Semantic');
   assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1', [refused.id]), 0);
-  assert.equal(mockCalls, calls + 2);
+  assert.equal(mockCalls, calls + 3);
   assert.equal(legacyCalls, 0);
   assert.equal(old, await financeHash());
 });
@@ -285,23 +363,7 @@ test('actual finalization atomically refuses a lease that goes stale after the l
 });
 
 test('a verified empty total is persisted with all statement files; deleting the evidence removes rather than replays it', async () => {
-  const files = await within('first', async db => {
-    const workspace = await financeView(db, 'first');
-    const batch = randomUUID();
-    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('b',64),'{}','completed')",
-      [batch, workspace.generation, randomUUID()]);
-    const files: string[] = [];
-    assert.equal(workspace.accounts.length, 2);
-    for (const [i, account] of workspace.accounts.entries()) {
-      const file = randomUUID();
-      files.push(file);
-      await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
-         statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
-         VALUES('first',$1,$2,$3,'tbank',$4,0,false,'2026-09-01','2026-09-30','operation',0,true,$5)`,
-        [file, batch, i + 1, String(i + 1).repeat(64), account.id]);
-    }
-    return files.sort();
-  });
+  const files = await seedEmptyCoverage('2026-09-01', '2026-09-30');
   const body = await request(local, 'Доходы за сентябрь 2026 года');
   const response = await route(local, body);
   assert.equal(response.statusCode, 200, response.body);
@@ -320,6 +382,11 @@ test('a verified empty total is persisted with all statement files; deleting the
   assert.notEqual(replay.statusCode, 200, replay.body);
   assert.equal(replay.body.includes('0,00 ₽'), false);
   assert.equal(await messages(body.id), 0);
+  const edit = nextTurn(body, 'А за октябрь 2026 года?');
+  const afterErasure = await route(local, edit);
+  assert.notEqual(afterErasure.statusCode, 200, afterErasure.body);
+  assert.equal(await messages(edit.id), 0);
+  assert.equal(await reservations(edit.id), 0);
 });
 
 test('every protocol fingerprint must match before the assembly can call extraction', () => {
@@ -426,4 +493,155 @@ test('ambiguous publication COMMIT returns cost reconciliation; the same ID reco
   assert.equal(await messages(body.id), 1);
   assert.equal(mockCalls, calls);
   assert.equal(legacyCalls, 0);
+});
+
+
+test('an explicit period edit recomputes from the current authorized ledger and replays its own result', async () => {
+  const calls = mockCalls, original = await request(local, 'Доходы за август 2026 года');
+  const head = await route(local, original);
+  assert.equal(head.statusCode, 200, head.body);
+  const prior = head.json();
+  assert.equal(prior.result.status, 'ok');
+  assert.match(prior.answer.text, /0,00 ₽.*Сверено/u);
+  const added = await addIncome('2026-11-18', '100000');
+  const edited = nextTurn(original, 'А за ноябрь 2026 года?');
+  const before = await financeHash();
+  const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', edited);
+  const response = await route(local, edited);
+  assert.equal(response.statusCode, 200, response.body);
+  const reply = response.json();
+  assert.equal(reply.answer.mode, 'deterministic');
+  assert.match(reply.answer.text, /с 2026-11-01 до 2026-12-01/u);
+  assert.match(reply.answer.text, /48\s000,00 ₽/u);
+  assert.notEqual(reply.result.planDigest, prior.result.planDigest);
+  assert.notEqual(reply.result.asOfRevision, prior.result.asOfRevision);
+  assert.equal(reply.result.historical, false);
+  assert.equal(reply.result.understandingCalls, 0);
+  const stages = observedStages.get(edited.id);
+  assert.deepEqual(stages?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan']);
+  const observed = await observe(response, stages);
+  const semantic = observed.evidence.semantic, compiled = observed.evidence.plan;
+  assert.ok(semantic?.stage === 'verified_local_semantic' && semantic.mode === 'edit' && compiled);
+  assert.deepEqual(semantic.semantic.tasks, [{ context: { mode: 'edit', ref: 'h1',
+    changes: [{ op: 'set', target: 's1', value: { start: '2026-11-01', end: '2026-12-01' } }] } }]);
+  assert.equal('routing' in observed.evidence, false);
+  assert.deepEqual(compiled.plan.steps[0]?.inputs, { 'analysis.metric': 'income',
+    rows: { field: 'period', op: 'eq', value: { start: '2026-11-01', end: '2026-12-01' } } });
+  assert.deepEqual(compiled.bindings, []);
+  assert.ok('context' in compiled.sourceProof.expectedTask);
+  const deps = await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2', ['first', edited.id]);
+  assert.ok(deps.rows.some(row => row.transaction_id === added));
+  const replay = (await route(local, edited)).json();
+  assert.equal(replay.result.replayed, true);
+  assert.deepEqual(replay.answer, reply.answer);
+  assert.equal(await messages(edited.id), 1);
+  assert.equal(stageDeliveries.get(edited.id), 1);
+  assert.equal(before, await financeHash());
+  assert.equal(await reservations(edited.id), 0);
+  assert.equal(mockCalls, calls);
+  assert.equal(legacyCalls, 0);
+});
+
+test('bare month edit uses the one-year head anchor; standalone and explicit year keep their own periods', async () => {
+  await addIncome('2025-09-10', '1800000');
+  await addIncome('2026-09-10', '600000');
+  const first = await request(local, 'Доходы за октябрь 2025 года');
+  const original = await route(local, first);
+  assert.equal(original.statusCode, 200, original.body);
+  assert.equal(original.json().result.status, 'ok');
+  assert.match(original.json().answer.text, /0,00 ₽.*Сверено/u);
+  const implicitEdit = nextTurn(first, 'А теперь за сентябрь?');
+  const implicit = await route(local, implicitEdit);
+  assert.equal(implicit.statusCode, 200, implicit.body);
+  assert.match(implicit.json().answer.text, /с 2025-09-01 до 2025-10-01.*18\s000,00 ₽/u);
+  const external = nextTurn(implicitEdit, 'Доходы за сентябрь');
+  const standalone = await route(local, external);
+  assert.equal(standalone.statusCode, 200, standalone.body);
+  assert.match(standalone.json().answer.text, /с 2026-09-01 до 2026-10-01.*6\s000,00 ₽/u);
+  const freshHeadRequest = await request(local, 'Доходы за октябрь 2025 года');
+  const freshHead = await route(local, freshHeadRequest);
+  assert.equal(freshHead.statusCode, 200, freshHead.body);
+  assert.equal(freshHead.json().result.status, 'ok');
+  const explicitEdit = nextTurn(freshHeadRequest, 'А за сентябрь 2026 года?');
+  const explicit = await route(local, explicitEdit);
+  assert.equal(explicit.statusCode, 200, explicit.body);
+  assert.match(explicit.json().answer.text, /с 2026-09-01 до 2026-10-01.*6\s000,00 ₽/u);
+  for (const body of [implicitEdit, external, explicitEdit]) assert.equal(await reservations(body.id), 0);
+});
+
+test('exclusive January boundary leaves December in one year, but an actually multi-year head cannot supply a missing year', async () => {
+  await addIncome('2025-12-05', '800000');
+  await addIncome('2025-07-14', '1750000');
+  const december = await request(local, 'Доходы за декабрь 2025 года');
+  const decemberHead = await route(local, december);
+  assert.equal(decemberHead.statusCode, 200, decemberHead.body);
+  assert.match(decemberHead.json().answer.text, /с 2025-12-01 до 2026-01-01.*8\s000,00 ₽/u);
+  const decEdit = nextTurn(december, 'А теперь за июль?');
+  const afterDecember = await route(local, decEdit);
+  assert.equal(afterDecember.statusCode, 200, afterDecember.body);
+  assert.match(afterDecember.json().answer.text, /с 2025-07-01 до 2025-08-01.*17\s500,00 ₽/u);
+
+  const crossing = await request(local, 'Доходы с 2025-12-01 по 2026-01-05');
+  const crossingHead = await route(local, crossing);
+  assert.equal(crossingHead.statusCode, 200, crossingHead.body);
+  assert.match(crossingHead.json().answer.text, /с 2025-12-01 до 2026-01-06.*8\s000,00 ₽/u);
+  const uncertainEdit = nextTurn(crossing, 'А теперь за июль?');
+  const unresolved = await route(local, uncertainEdit);
+  assert.equal(unresolved.statusCode, 200, unresolved.body);
+  assert.equal(unresolved.json().result.planDigest, null);
+  assert.equal(unresolved.json().answer.mode, 'unavailable');
+  assert.equal(observedStages.has(uncertainEdit.id), false);
+  assert.equal(await reservations(decEdit.id), 0);
+  assert.equal(await reservations(uncertainEdit.id), 0);
+});
+
+test('a continuation cannot borrow another chat or skip an unsupported latest turn', async () => {
+  const inherited = 'А за ноябрь 2026 года?';
+  const calls = mockCalls;
+  const fresh = await request(mock, inherited);
+  const unbound = await route(mock, fresh);
+  assert.equal(unbound.statusCode, 200, unbound.body);
+  assert.equal(unbound.json().result.planDigest, null);
+  assert.equal(unbound.json().answer.mode, 'unavailable');
+  assert.equal(await reservations(fresh.id), 0);
+  assert.equal(mockCalls, calls);
+  assert.equal((await route(mock, fresh, foreignCookie)).statusCode, 403);
+
+  const localHead = await request(local, 'Доходы за август 2026 года');
+  const head = await route(local, localHead);
+  assert.equal(head.statusCode, 200, head.body);
+  assert.equal(head.json().result.status, 'ok');
+  const unsupported = nextTurn(localHead, 'Покажи список по дням за октябрь');
+  const middle = await route(local, unsupported);
+  assert.equal(middle.statusCode, 200, middle.body);
+  assert.equal(middle.json().result.planDigest, null);
+  const finalRequest = nextTurn(unsupported, inherited);
+  const stopped = await route(local, finalRequest);
+  assert.equal(stopped.statusCode, 200, stopped.body);
+  assert.equal(stopped.json().result.planDigest, null);
+  assert.equal(stopped.json().answer.mode, 'unavailable');
+  assert.equal(observedStages.has(finalRequest.id), false);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1', [finalRequest.id]), 0);
+  assert.equal(await reservations(finalRequest.id), 0);
+  assert.equal(mockCalls, calls);
+});
+
+test('changing global filters fences continuation of a previously valid initial-scope head', async () => {
+  const original = await request(local, 'Доходы за август 2026 года');
+  const first = await route(local, original);
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(first.json().result.status, 'ok');
+  assert.match(first.json().result.planDigest, /^[a-f0-9]{64}$/u);
+  const updated = await call(local, '/finance/analyzer-context', { generation, change: { id: randomUUID(),
+    revision: 0, filter: { from: '2026-10-01', through: '2026-10-31' }, touched: ['period'] } }, firstCookie);
+  assert.equal(updated.statusCode, 200, updated.body);
+  const edit = { ...nextTurn(original, 'А за ноябрь 2026 года?'), globalRevision: updated.json().revision as number };
+  assert.equal(edit.globalRevision, 1);
+  const response = await route(local, edit);
+  if (response.statusCode === 200) {
+    assert.equal(response.json().result.planDigest, null);
+    assert.equal(response.json().answer.mode, 'unavailable');
+  } else assert.equal(response.statusCode, 409, response.body);
+  assert.equal(observedStages.has(edit.id), false);
+  assert.equal(await reservations(edit.id), 0);
 });

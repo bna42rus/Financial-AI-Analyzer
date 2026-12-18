@@ -4,12 +4,14 @@ import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recogn
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
+import { isIssuedRecognitionLedgerHead } from './analyzer-next-store.ts';
+import type { RecognitionLedgerHead } from './analyzer-next-store.ts';
 import { recognitionExecutionDescriptors } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
-import type { JsonObject } from './analyzer-recognition-wire.ts';
+import type { JsonObject, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 
 type Evidence = RecognitionExtractionSource['evidence'];
@@ -17,14 +19,18 @@ type Span = Readonly<{ start: number; end: number }>;
 type Metric = 'income' | 'expenses';
 type Period = Readonly<{ start: string; end: string }>;
 type MetricHit = Span & { key: Metric };
-type Parsed = Readonly<{ metric: MetricHit; core: Span; period: Period; periodSpan: Span }>;
+type PeriodRead = Period | Readonly<{ month: number }>;
+type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span }>;
+type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
+type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[] }>;
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
-type Proven = Readonly<{ status: 'proven'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
-  node: VerifiedRecognitionNode; obligations: readonly Obligation[];
+type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
+  semantic: RecognitionSemantic; node: VerifiedRecognitionNode; obligations: readonly Obligation[];
 }>;
-const proofs = new WeakMap<Proven, RecognitionExtractionSource>();
+type ProofSource = Readonly<{ source: RecognitionExtractionSource; head?: RecognitionLedgerHead; inheritedYear?: number }>;
+const proofs = new WeakMap<Proven, ProofSource>();
 const metrics = new Set(['income', 'expenses']);
 const dayMs = 86_400_000;
 const months = new Map([
@@ -40,6 +46,14 @@ const descriptor = recognitionExecutionDescriptors().find(row => row.owner === '
   row.signature.operation === signature.operation && row.outputs.some(output => output.key === total));
 const nodeId = 'ledger-total';
 const scope = 'known_workspace_accounts';
+// One authenticated recipe with one visible root and one registered scalar
+// period value slot. Aliases are local to the authenticated turn; nothing
+// historical is put in the expanded Plan or carried to another turn.
+const headAlias = 'h1', periodSlotAlias = 's1';
+const contextEditKey = new Set(['context.mode.edit']);
+// These registered operator forms continue a read. Other edit lexemes
+// ("измени", "а если") do not prove a read/recomputation in this slice.
+const explicitReadContinuation = new Set(['а теперь', 'а теперь пересчитай']);
 // Narrow C04 obligations, populated only after the private proof checks below.
 // The schema decoder rejects extra fields; registry/metric/checks come from
 // the registered total occurrence; access is the issued, current, initial
@@ -54,6 +68,7 @@ const hard = {
 } as const;
 const horizontal = /[ \t\u00a0\u202f]/u;
 const wordChar = /[\p{L}\p{M}\p{N}_]/u;
+const continuation = /^[ \t\u00a0\u202f]*а(?![\p{L}\p{M}\p{N}_])/iu;
 const terminal = /^[.?!]$/u;
 const surface = (text: string) => text.toLocaleLowerCase('ru-RU').replaceAll('ё', 'е');
 type PreviousAgreement = 'm_acc' | 'f_acc' | 'm_prep';
@@ -145,16 +160,17 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
 }
 
 /** All tokens come from the already issued v4 evidence. Only closed grammatical
- * operators (за/в, с/по/до and punctuation) consume otherwise untagged text.
- * The language is a whole-turn grammar, not a search for a convenient substring. */
-function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget): Parsed[] {
+ * operators (continuation conjunction, local prepositions and punctuation)
+ * consume otherwise untagged text; this is a whole-turn grammar. */
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit'): ParsedTurn {
   const { text } = evidence;
-  if (evidence.syntax.length || evidence.incomplete.length) return [];
+  const empty = { standalone: [], edits: [] };
+  if (evidence.syntax.length || evidence.incomplete.length) return empty;
   const byStart = new Map<number, Evidence['lexical'][number][]>();
   const numbers = new Map<number, Evidence['numbers'][number]>();
   for (const token of evidence.lexical) {
     budget.tick();
-    if (token.kind === 'entity' || token.quoted) return [];
+    if (token.kind === 'entity' || token.quoted) return empty;
     const bucket = byStart.get(token.start);
     if (bucket) bucket.push(token); else byStart.set(token.start, [token]);
   }
@@ -188,9 +204,9 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget)
     const at = skip(p);
     return at === text.length || (terminal.test(text[at] ?? '') && skip(at + 1) === text.length);
   }
-  function candidates(p: number): { span: Span; period: Period }[] {
-    const out: { span: Span; period: Period }[] = [];
-    const append = (start: number, end: number, period: Period) => {
+  function candidates(p: number): { span: Span; period: PeriodRead }[] {
+    const out: { span: Span; period: PeriodRead }[] = [];
+    const append = (start: number, end: number, period: PeriodRead) => {
       budget.tick();
       if (complete(end)) out.push({ span: { start, end }, period });
     };
@@ -213,10 +229,9 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget)
               append(start, u.end, interval(from, shiftMonths(from, 1)));
           }
         } else {
-          const anchor = civil(today);
-          const year = anchor.getUTCFullYear() - Number(month > anchor.getUTCMonth() + 1);
-          const from = first(year, month);
-          append(start, m.end, interval(from, shiftMonths(from, 1)));
+          // The caller binds a yearless month once, on its own approved
+          // F01/C06 basis. Never use today's inferred year for an edit.
+          append(start, m.end, { month });
         }
       }
     }
@@ -260,6 +275,17 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget)
   }
 
   const start = skip(0);
+  if (mode === 'edit') {
+    const conjunction = word(start, 'а');
+    if (conjunction === null) return empty;
+    const ends = new Set([conjunction]);
+    for (const edit of tokens(start, 'enum', contextEditKey)) {
+      const phrase = surface(text.slice(edit.start, edit.end)).replace(/[ \t\u00a0\u202f]+/gu, ' ');
+      if (explicitReadContinuation.has(phrase)) ends.add(edit.end);
+    }
+    return { standalone: [], edits: [...ends].flatMap(end =>
+      candidates(end).map(({ span, period }) => ({ marker: { start, end }, periodSpan: span, period }))) };
+  }
   type Lexical = Evidence['lexical'][number];
   const initial = byStart.get(start) ?? [];
   const prefixes = [{ end: start, requiresAmount: false }];
@@ -312,7 +338,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget)
       }
     }
   }
-  return out;
+  return { standalone: out, edits: [] };
 }
 const yearKey = new Set(['year']);
 const yearLabels = new Set(['год', 'года', 'году', 'г.']);
@@ -331,8 +357,12 @@ const operation = (value: Atom['normalized']) => atom('operation', ['operation']
 const metric = (value: Atom['normalized']) => atom('parameter', ['parameters', 'analysis.metric'], value, 'ledger_metric');
 const period = (value: Atom['normalized']) => atom('condition', ['conditions', 'rows'], value, 'operation_date_interval');
 const defaultScope = atom('parameter', ['scope'], scope, 'initial_global_ledger_scope');
+const editMode = atom('intent', ['context', 'mode'], 'edit', 'continue_with_recomputation');
+const editRoot = atom('reference', ['context', 'ref'], headAlias, 'single_visible_compatible_head');
+const editPeriod = (value: Atom['normalized']) => atom('condition', ['context', 'changes', 0], value, 'replace_operation_date_interval');
+const calendarAnchor = (year: number) => atom('parameter', ['context', 'calendarAnchor'], year, 'authorized_recipe_year');
 const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
-function makeObligations(p: Parsed): Obligation[] {
+function makeObligations(p: Omit<Parsed, 'period'> & { period: Period }): Obligation[] {
   const o = (id: string, fact: Atom, { start, end }: Span): Obligation => ({ id, atom: fact, start, end });
   return [
     o('intent', intent(signature.action), p.core), o('subject', subject(signature.subject), p.metric),
@@ -341,67 +371,173 @@ function makeObligations(p: Parsed): Obligation[] {
   ];
 }
 
+type CalendarBasis = JsonObject & { readonly asOf: string; readonly timezone: string };
+function currentLedgerBasis(source: RecognitionExtractionSource, basis: JsonObject): basis is CalendarBasis {
+  return !!descriptor && isIssuedRecognitionExtractionSource(source) &&
+    source.frame.basisDigest === recognitionDigest(basis) && basis.globalRevision === 0 &&
+    basis.registryVersion === recognitionWire.registry.version && basis.registryHash === recognitionWire.registryHash &&
+    typeof basis.asOf === 'string' && typeof basis.timezone === 'string';
+}
+function currentDay(basis: CalendarBasis) {
+  dateFact({ precision: 'instant', instant: basis.asOf });
+  return profileCalendar(new Date(basis.asOf), basis.timezone).currentDate;
+}
+function monthPeriod(year: number, month: number): Period {
+  const from = first(year, month);
+  return interval(from, shiftMonths(from, 1));
+}
+function standalonePeriod(p: PeriodRead, today: string): Period {
+  if (!('month' in p)) return p;
+  const anchor = civil(today);
+  return monthPeriod(anchor.getUTCFullYear() - Number(p.month > anchor.getUTCMonth() + 1), p.month);
+}
+function rejectPeriod(p: Period, today: string, timezone: string, budget: RecognitionWorkBudget) {
+  if (p.end > today || p.start >= p.end ||
+      (Date.parse(p.end) - Date.parse(p.start)) / dayMs > maxStatementCoverageDays) return 'unsupported_ledger_period';
+  if (!boundaryUnique(p.start, timezone, budget) || !boundaryUnique(p.end, timezone, budget))
+    return 'ambiguous_ledger_calendar_boundary';
+  return null;
+}
+function reason(error: unknown): string {
+  if (error instanceof RecognitionWorkLimit) return 'work_limit';
+  if (error instanceof CalendarRefusal || error instanceof TypeError &&
+      ['ASSISTANT_TIMEZONE_INVALID', 'INVALID_DATE'].includes(error.message)) return 'invalid_ledger_calendar';
+  throw error;
+}
+function ledgerConditions(p: Period): JsonObject {
+  return { rows: { field: 'period', op: 'eq', value: p } };
+}
+function ledgerNode(m: Metric, p: Period): VerifiedRecognitionNode {
+  return { id: nodeId, ...signature, visible: true, proof: 'true', parameters: { 'analysis.metric': m },
+    conditions: ledgerConditions(p), requestedOutputs: [total] };
+}
+function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: JsonObject, node: VerifiedRecognitionNode,
+  obligations: readonly Obligation[], budget: RecognitionWorkBudget, head?: RecognitionLedgerHead, inheritedYear?: number) {
+  const normalized = decodeRecognitionSemantic(JSON.stringify({ tasks: [task] }));
+  const proof: Proven = freezeRecognitionValue({ status: 'proven', mode, frame: source.frame, expectedTask: normalized.tasks[0]!,
+    semantic: normalized, node, obligations });
+  proofs.set(proof, { source, head, inheritedYear });
+  if (!verifyRecognitionLedgerCandidate(proof, proof.expectedTask, budget)) {
+    proofs.delete(proof);
+    return unresolved('ledger_proof_incomplete');
+  }
+  return proof;
+}
+
 /** Independently prove one basic aggregate against real store-owned extraction
  * and fixed initial global scope. Periods including the local current day or
  * future are out of this date-only leaf (the adapter has no asOf clipping).
  * This function can neither read financial data, authorize a lease, nor execute. */
 export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, basis: JsonObject, budget: RecognitionWorkBudget) {
-  if (!descriptor || !isIssuedRecognitionExtractionSource(source) ||
-      source.frame.basisDigest !== recognitionDigest(basis) || basis.globalRevision !== 0 ||
-      basis.registryVersion !== recognitionWire.registry.version || basis.registryHash !== recognitionWire.registryHash ||
-      typeof basis.asOf !== 'string' || typeof basis.timezone !== 'string') return unresolved('unavailable_ledger_basis');
+  if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
+  if (continuation.test(source.evidence.text)) return unresolved('unproved_ledger_source');
   try {
-    dateFact({ precision: 'instant', instant: basis.asOf });
-    const today = profileCalendar(new Date(basis.asOf), basis.timezone).currentDate;
-    const matches = parse(source.evidence, today, budget);
+    const today = currentDay(basis);
+    const matches = parse(source.evidence, today, budget, 'standalone').standalone.map(row =>
+      ({ ...row, period: standalonePeriod(row.period, today) }));
     const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period }), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
     const p = unique.values().next().value!;
-    if (p.period.end > today || p.period.start >= p.period.end ||
-        (Date.parse(p.period.end) - Date.parse(p.period.start)) / dayMs > maxStatementCoverageDays) return unresolved('unsupported_ledger_period');
-    if (!boundaryUnique(p.period.start, basis.timezone, budget) || !boundaryUnique(p.period.end, basis.timezone, budget))
-      return unresolved('ambiguous_ledger_calendar_boundary');
-    const expectedTask: JsonObject = { ...signature, parameters: { 'analysis.metric': p.metric.key },
-      conditions: { rows: { field: 'period', op: 'eq', value: p.period } } };
-    const normalized = decodeRecognitionSemantic(JSON.stringify({ tasks: [expectedTask] }));
-    const proof: Proven = freezeRecognitionValue({ status: 'proven', frame: source.frame, expectedTask: normalized.tasks[0]!,
-      node: { id: nodeId, ...signature, visible: true, proof: 'true', parameters: { 'analysis.metric': p.metric.key },
-        conditions: { rows: { field: 'period', op: 'eq', value: p.period } }, requestedOutputs: [total] },
-      obligations: makeObligations(p) });
-    proofs.set(proof, source);
-    if (!verifyRecognitionLedgerCandidate(proof, proof.expectedTask, budget)) {
-      proofs.delete(proof);
-      return unresolved('ledger_proof_incomplete');
-    }
-    return proof;
+    const rejected = rejectPeriod(p.period, today, basis.timezone, budget);
+    if (rejected) return unresolved(rejected);
+    const node = ledgerNode(p.metric.key, p.period);
+    return prove('standalone', source, { ...signature, parameters: node.parameters!, conditions: ledgerConditions(p.period) },
+      node, makeObligations(p), budget);
   } catch (error) {
-    if (error instanceof RecognitionWorkLimit) return unresolved('work_limit');
-    if (error instanceof CalendarRefusal || error instanceof TypeError && ['ASSISTANT_TIMEZONE_INVALID', 'INVALID_DATE'].includes(error.message)) return unresolved('invalid_ledger_calendar');
-    throw error;
+    return unresolved(reason(error));
+  }
+}
+
+/** C03/C06: only the closed continuation conjunction plus one complete
+ * replacement period can consult the current, already verified ledger head.
+ * An unmarked fragment, unrelated query, grouped edit or open remainder never
+ * fetches context. No old amount/Plan/model material or previous text is read. */
+export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtractionSource, basis: JsonObject,
+  readHead: () => Promise<RecognitionLedgerHead | null>, budget: RecognitionWorkBudget) {
+  if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
+  if (!continuation.test(source.evidence.text)) return unresolved('unproved_ledger_continuation');
+  try {
+    const today = currentDay(basis), { edits } = parse(source.evidence, today, budget, 'edit');
+    const unique = new Map(edits.map(p => [recognitionDigest(p.period), p]));
+    if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_continuation' : 'unproved_ledger_continuation');
+    const edit = unique.values().next().value!;
+    if (!('month' in edit.period)) {
+      const rejected = rejectPeriod(edit.period, today, basis.timezone, budget);
+      if (rejected) return unresolved(rejected);
+    }
+    const head = await readHead();
+    budget.tick();
+    if (!isIssuedRecognitionExtractionSource(source) || !isIssuedRecognitionLedgerHead(head, source.frame))
+      return unresolved('unavailable_ledger_head');
+    let installed: Period, inheritedYear: number | undefined;
+    if ('month' in edit.period) {
+      inheritedYear = Number(head.period.start.slice(0, 4));
+      // C06 checks the final included day rather than endExclusive. An
+      // actually multi-year anchor cannot supply one unambiguous year.
+      if (head.period.end <= head.period.start || civil(shiftDays(head.period.end, -1)).getUTCFullYear() !== inheritedYear)
+        return unresolved('ambiguous_ledger_continuation_year');
+      installed = monthPeriod(inheritedYear, edit.period.month);
+      const rejected = rejectPeriod(installed, today, basis.timezone, budget);
+      if (rejected) return unresolved(rejected);
+    } else installed = edit.period;
+    const change = { op: 'set', target: periodSlotAlias, value: installed };
+    const task = { context: { mode: 'edit', ref: headAlias, changes: [change] } };
+    const obligations = [
+      { id: 'edit-mode', atom: editMode, ...edit.marker },
+      { id: 'edit-root', atom: editRoot, ...edit.marker },
+      { id: 'edit-period', atom: editPeriod(change), ...edit.periodSpan },
+    ];
+    // C05: rebuild the same singleton read recipe with only its registered
+    // period value replaced; the head cannot carry a prior amount or another
+    // optional surface. The result is a fresh read against the current basis.
+    return prove('edit', source, task, ledgerNode(head.metric, installed), obligations, budget, head, inheritedYear);
+  } catch (error) {
+    return unresolved(reason(error));
   }
 }
 
 /** Candidate checking never trusts model IDs or fields as source evidence.
  * We currently accept only the exact independently bound aggregate shape. */
 export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonObject, budget: RecognitionWorkBudget): boolean {
-  const source = proofs.get(proof);
-  if (!source || !isIssuedRecognitionExtractionSource(source)) return false;
+  const sourceProof = proofs.get(proof);
+  if (!sourceProof || !isIssuedRecognitionExtractionSource(sourceProof.source)) return false;
+  const { source, head, inheritedYear } = sourceProof;
   try {
     const serialized = JSON.stringify({ tasks: [candidate] });
     budget.tick(serialized.length);
     const actual = decodeRecognitionSemantic(serialized).tasks[0]!;
     const { id: _id, emit, ...rest } = actual;
     if (emit === false || !isDeepStrictEqual(rest, proof.expectedTask)) return false;
-    const claims: Coverage['claims'] = [
+    const claims: Coverage['claims'][number][] = [];
+    const origins: Coverage['origins'][number][] = [{ occurrence: 'scope', kind: 'registered_policy', atom: defaultScope }];
+    if (proof.mode === 'edit') {
+      if (!isIssuedRecognitionLedgerHead(head, source.frame)) return false;
+      const edit = actual.context as JsonObject;
+      claims.push(
+        { occurrence: 'edit-mode', atom: atom('intent', ['context', 'mode'], edit.mode!, 'continue_with_recomputation'), sourceObligations: ['edit-mode'] },
+        { occurrence: 'edit-root', atom: atom('reference', ['context', 'ref'], edit.ref!, 'single_visible_compatible_head'), sourceObligations: ['edit-root'] },
+        { occurrence: 'edit-period', atom: editPeriod((edit.changes as JsonObject[])[0]!), sourceObligations: ['edit-period'] },
+      );
+      // The exact head is the independent authorized origin for preserved
+      // semantics, not the current text, nor a model's proposed numbers.
+      const inherited = {
+        intent: intent(signature.action), subject: subject(signature.subject), operation: operation(signature.operation),
+        metric: metric(head.metric), ...(inheritedYear === undefined ? {} : { calendarAnchor: calendarAnchor(inheritedYear) }),
+      };
+      for (const [occurrence, value] of Object.entries(inherited)) {
+        claims.push({ occurrence, atom: value });
+        origins.push({ occurrence, atom: value, kind: 'authorized_context' });
+      }
+    } else claims.push(
       { occurrence: 'intent', atom: intent(actual.action!), sourceObligations: ['intent'] },
       { occurrence: 'subject', atom: subject(actual.subject!), sourceObligations: ['subject'] },
       { occurrence: 'operation', atom: operation(actual.operation!), sourceObligations: ['operation'] },
       { occurrence: 'metric', atom: metric((actual.parameters as JsonObject)['analysis.metric']!), sourceObligations: ['metric'] },
       { occurrence: 'period', atom: period((actual.conditions as JsonObject).rows!), sourceObligations: ['period'] },
-      { occurrence: 'scope', atom: defaultScope },
-    ];
+    );
+    claims.push({ occurrence: 'scope', atom: defaultScope });
     return compareRecognitionCoverage({ original: source.evidence.text, obligations: proof.obligations, claims,
-      origins: [{ occurrence: 'scope', kind: 'registered_policy', atom: defaultScope }], issues: [], hard,
+      origins, issues: [], hard,
       grammarComplete: true, model: false, readOnlyInterpretation: true, materialAlternative: false }, budget).proof === 'true';
   } catch (error) {
     if (error instanceof RecognitionWorkLimit || error instanceof TypeError) return false;

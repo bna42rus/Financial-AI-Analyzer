@@ -3,14 +3,14 @@ import { factDisplay } from '../../../packages/analyzer/src/fact-display.ts';
 import { registryVersion } from '../../../packages/analyzer/src/registry.ts';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { AssistantProvider } from './analyzer-assistant-provider.ts';
-import { runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
-import type { NextRecognitionPublicationContext } from './analyzer-next-store.ts';
+import { isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
+import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import { recognitionExecutionKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionContract } from './analyzer-recognition-dispatch.ts';
 import type { RecognitionCertificate } from './analyzer-recognition-dispatch.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
-import { bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
+import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import { coordinateRecognitionTurn } from './analyzer-recognition-turn.ts';
@@ -28,6 +28,7 @@ type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' 
 type ObservedSourceProof = Pick<PositiveLedgerProof, 'expectedTask' | 'obligations' | 'node'>;
 export type RecognitionHttpStageObservation = Readonly<ObservationScope & (
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionSemantic; taskId: string; sourceProof: ObservedSourceProof } |
+  { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: PositiveLedgerProof['mode']; sourceProof: ObservedSourceProof } |
   ({ stage: 'compiled_plan'; sourceProof: ObservedSourceProof } & Pick<SealedRecognitionPlan, 'plan' | 'planDigest' | 'registryHash' |
     'nodes' | 'bindings' | 'visibleRoots' | 'blocked' | 'pruned'>)
 )>;
@@ -154,6 +155,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const { question: original, requestId } = context.environment;
   let source: RecognitionExtractionSource | undefined;
   let proof: PositiveLedgerProof | null = null;
+  let ledgerHead: RecognitionLedgerHead | null = null;
+  const sourceProofCurrent = () => !!proof && !!source && isIssuedRecognitionExtractionSource(source) &&
+    (proof.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source.frame));
   let plan: SealedRecognitionPlan | undefined;
   let claimed = false, usedMock = false;
   const { certificate } = runtime;
@@ -184,25 +188,44 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       if (source && isIssuedRecognitionExtractionSource(source)) {
         const candidate = bindRecognitionLedgerQuery(source, frame.basis, budget);
         if (candidate.status === 'proven') proof = candidate;
+        else {
+          // The edit binder consumes the entire continuation before this
+          // lazy read. Only an authenticated immediate head can supply the
+          // metric; no saved output or prior financial value enters the Plan.
+          const issuedSource = source;
+          const edited = await bindRecognitionLedgerPeriodEdit(issuedSource, frame.basis, async () => {
+            const head = await context.readRecognitionLedgerHead();
+            if (!head || !isIssuedRecognitionLedgerHead(head, issuedSource.frame)) return null;
+            ledgerHead = head;
+            return head;
+          }, budget);
+          if (edited.status === 'proven') proof = edited;
+        }
       }
-      return { ...sourceReceipt, partition: proof && !certificate ? 'exact_partition' : 'opaque',
-        branches: [detectorBranch('request', proof, 'local', !!certificate)] };
+      const exerciseMock = !!certificate && proof?.mode !== 'edit';
+      if (captureStage && proof && !exerciseMock) {
+        captureStage({ stage: 'verified_local_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
+          basisDigest: frame.basisDigest, semantic: proof.semantic, mode: proof.mode, sourceProof: observedSourceProof(proof) });
+      }
+      return { ...sourceReceipt, partition: proof && !exerciseMock ? 'exact_partition' : 'opaque',
+        branches: [detectorBranch('request', proof, 'local', exerciseMock)] };
     },
     resolve: refused,
     project: async needs => ({
-      candidates: ['family:ledger'], complete: !!proof && needs.length === 1, canValidate: !!proof,
+      candidates: ['family:ledger'], complete: proof?.mode === 'standalone' && needs.length === 1,
+      canValidate: proof?.mode === 'standalone',
       fullSource: !!source, context: [], requiredFeatures: [],
     }),
     countTokens: runtime.countTokens,
     dispatch: async (quote, ticket) => {
-      if (!certificate || !proof || ticket !== localTicket || usedMock) return refused();
+      if (!certificate || proof?.mode !== 'standalone' || ticket !== localTicket || usedMock) return refused();
       usedMock = true;
       return context.dispatchPrimary(quote);
     },
     sourceCase: () => null,
     verifyCandidate: async (decoded, projection, needs, _source, _local, frame, budget) => {
       const row = decoded.rows[0];
-      if (!proof || !source || !isIssuedRecognitionExtractionSource(source) || needs.length !== 1 || needs[0]?.id !== 'request' ||
+      if (proof?.mode !== 'standalone' || !source || !sourceProofCurrent() || needs.length !== 1 || needs[0]?.id !== 'request' ||
           projection.basisDigest !== source.frame.basisDigest || decoded.rows.length !== 1 || decoded.frame.issues?.length ||
           decoded.blocked.length || row?.status !== 'leaf' || !verifyRecognitionLedgerCandidate(proof, row.task, budget)) return refused();
       captureStage?.({ stage: 'verified_synthetic_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
@@ -213,13 +236,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     resolveData: refused,
     resolveViewsAndCommands: refused,
     graph: async outcomes => {
-      if (!proof || outcomes.length !== 1 || outcomes[0]?.status !== 'semantic_ready' ||
+      if (!proof || !sourceProofCurrent() || outcomes.length !== 1 || outcomes[0]?.status !== 'semantic_ready' ||
           !isDeepStrictEqual(outcomes[0]?.nodes, [proof.node])) return refused();
       return { nodes: [proof.node], bindings: [] };
     },
     planProof: {
       current,
-      verifyNode: async (node, descriptor, frame) => !!source && !!proof && isIssuedRecognitionExtractionSource(source) &&
+      verifyNode: async (node, descriptor, frame) => !!source && !!proof && sourceProofCurrent() &&
         source.frame.requestId === frame.requestId && source.frame.sourceDigest === frame.sourceDigest &&
         source.frame.basisDigest === frame.basisDigest && descriptor.key === ledgerKey && isDeepStrictEqual(node, proof.node),
       verifyBinding: async () => false,
@@ -227,7 +250,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     execution: ticket => ({
       ...ledger, current,
       claimExecution: async envelope => {
-        if (ticket !== localTicket || plan || !await current()) return false;
+        if (ticket !== localTicket || plan || !await current() || !sourceProofCurrent()) return false;
+        // Reconfirm the same private head at the execution fence; C10 also
+        // checks it in the final guarded publication transaction.
+        if (proof?.mode === 'edit' && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
         plan = envelope;
         if (captureStage && proof) {
           const { requestId, sourceDigest, basisDigest, plan: compiled, planDigest, registryHash,

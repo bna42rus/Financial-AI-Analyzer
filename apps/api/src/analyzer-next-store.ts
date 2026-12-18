@@ -4,7 +4,7 @@ import type {WireNormalization} from './analyzer-next-compact.ts';
 import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Pool,PoolClient} from 'pg';
-import {object,uuid} from '../../../packages/finance-core/src/model.ts';
+import {dateFact,object,uuid} from '../../../packages/finance-core/src/model.ts';
 import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -73,7 +73,21 @@ export type NextRecognitionPublicationReply={id:string;answer:Answer;quota:Quota
  version:typeof recognitionCheckpointVersion;status:'ok'|'partial'|'unavailable'|'planless';
  planDigest:string|null;replayed:boolean;asOfRevision:string;historical:boolean;understandingCalls:number;
 }};
+/** Exact prior ledger recipe metadata only, never a saved financial result
+ * or a capability to bind a historical Ref. */
+export type RecognitionLedgerHead=Readonly<{
+ metric:'income'|'expenses';period:Readonly<{start:string;end:string}>;
+}>;
+const issuedLedgerHeads=new WeakMap<object,RecognitionSourceFrame>();
+/** A persisted/copyable object is not continuation authority. This witness
+ * is only usable within the same current extraction frame and guarded turn. */
+export function isIssuedRecognitionLedgerHead(witness:unknown,frame:RecognitionSourceFrame):witness is RecognitionLedgerHead{
+ if(!witness||typeof witness!=='object')return false;
+ const issued=issuedLedgerHeads.get(witness);
+ return !!issued&&issued.requestId===frame.requestId&&issued.sourceDigest===frame.sourceDigest&&issued.basisDigest===frame.basisDigest;
+}
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
+ readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[]):Promise<boolean>;
 }>;
 type PublicationExecute=(context:NextRecognitionPublicationContext)=>Promise<void>;
@@ -138,7 +152,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const lockKey='assistant-run:'+userId+':'+body.id;
  let claimed=false;
  let sourceRetired=false,revokeIssuedHandle:(()=>void)|undefined;
- const retireSource=()=>{sourceRetired=true;revokeIssuedHandle?.();};
+ let issuedLedgerHead:RecognitionLedgerHead|undefined,ledgerHeadWasIssued=false;
+ const retireLedgerHead=()=>{if(issuedLedgerHead)issuedLedgerHeads.delete(issuedLedgerHead);issuedLedgerHead=undefined;};
+ const retireSource=()=>{sourceRetired=true;revokeIssuedHandle?.();retireLedgerHead();};
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
   const db=await pool.connect();
   let destroy=false;
@@ -219,17 +235,21 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   const deps=(await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[userId,row.id])).rows.map(d=>d.transaction_id);
   await checkDependencies(db,deps);
   const statementFiles=await statements!.readRecognitionStatementDependencies(db,userId,row.id);
+  const recordedBasisDigest=recognition.wire.recognitionDigest(recognitionBasis(row));
   if(!publication.matchesRecognitionPublication(authenticated.publication,{requestId:row.id,requestFingerprint,
    sourceDigest:createHash('sha256').update(JSON.stringify(row.request.body.text)).digest('hex'),scope,
-   basisDigest:recognition.wire.recognitionDigest(recognitionBasis(row)),planDigest:stored.staged.planDigest,
+   basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
    resultDigest:recognition.wire.recognitionDigest(stored),
    dependencyDigest:recognition.wire.recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
-  return authenticated.checkpoint;
+  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,expected:row.expected,recordedAt:row.input.now,
+   transactionDependencyDigest:recognition.wire.recognitionDigest(deps),callState:checked.calls[0]?.state} as const;
  };
- const publicationHeadMatches=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
+ const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
   const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
    FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[userId,checkpoint.head])).rows[0];
-  return !!head&&isDeepStrictEqual(await readPublication(db,head),checkpoint);
+  if(!head)return null;
+  const result=await readPublication(db,head);
+  return isDeepStrictEqual(result.checkpoint,checkpoint)?result:null;
  };
  try{
   const claim=await within(async db=>{
@@ -259,7 +279,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      const verified=await readPublication(db,old);
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
-     if(head.head===old.id?!isDeepStrictEqual(head,verified):!await publicationHeadMatches(db,head))fail('AI_STATE_CHANGED');
+     if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await readPublicationHead(db,head))fail('AI_STATE_CHANGED');
      // Historical financial results are not silently reused by this route.
      // Until C06 supplies its authorized historical view, replay is current-only.
      if(old.expected.dataRevision!==now.workspace.revision)fail('AI_STATE_CHANGED');
@@ -298,7 +318,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const checkpoint=await savedContext(db),count=Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,body.chatId])).rows[0].n);
    if(count>=100)fail('MESSAGE_LIMIT');if(!checkpoint&&count)fail('AI_CHAT_PROTOCOL_CHANGED');
    if(checkpoint&&publication){
-    if(!await publicationHeadMatches(db,checkpoint))fail('AI_STATE_CHANGED');
+    if(!await readPublicationHead(db,checkpoint))fail('AI_STATE_CHANGED');
    }else if(checkpoint)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
    const at=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
    const calendar=profileCalendar(at,now.timezone),cycle=await analyzerCycle(db,userId);if(!cycle)fail('AI_BUDGET_PERIOD_REQUIRED');
@@ -534,8 +554,64 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   if(publicationExecute){
    if(!publication||!primary||!recognition||!sourceDigest||!basisDigest)return fail('AI_CHAT_PROTOCOL_CHANGED');
    let reply:NextRecognitionPublicationReply|undefined,attempted=false;
+   const readRecognitionLedgerHead=()=>contextWithin(async db=>{
+    const unavailable=()=>{retireLedgerHead();return null;};
+    if(sourceRetired||!recognitionOriginalPreserved||expected.globalRevision!==0)return unavailable();
+    const checkpoint=await savedContext(db);
+    if(!checkpoint||checkpoint.head!==expected.checkpointHead||checkpoint.mac!==expected.checkpointMac)return unavailable();
+    const prior=await readPublicationHead(db,checkpoint);
+    if(!prior||prior.callState&&prior.callState!=='received'||prior.expected.globalRevision!==0||
+     prior.expected.accessRevision!==expected.accessRevision||
+     prior.expected.timezone!==expected.timezone||!Number.isFinite(Date.parse(prior.recordedAt))||
+     Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return unavailable();
+    // Never skip back to older context. Only one independently complete
+    // semantic recipe is eligible. A strictly coverage-limited amount may
+    // still identify that recipe, but neither its amount nor its coverage
+    // is carried forward, and a new dataset revision always recalculates.
+    const {staged,reply}=prior.stored;
+    const execution=staged.execution;
+    const status=execution?.status;
+    if((status!=='ok'&&status!=='partial')||reply.result.status!==status||!staged.planDigest||staged.outcomes.length!==1||
+     !execution||execution.outputs.length!==1||execution.nodeStates.length!==1)return unavailable();
+    const [branch]=staged.outcomes,[root]=execution.outputs,[nodeState]=execution.nodeStates;
+    const node=branch?.nodes?.length===1?branch.nodes[0]:undefined;
+    const selected=root?.outputs.length===1?root.outputs[0]:undefined;
+    const fact=selected?.fact;
+    if(branch?.status!=='semantic_ready'||!node||node.action!=='compute'||node.subject!=='report'||node.operation!=='sum'||
+     node.proof!=='true'||node.visible!==true||node.internal||node.blocked||node.variant||
+     !isDeepStrictEqual(node.requestedOutputs,['report.total'])||root?.status!==status||root.id!==node.id||
+     !isDeepStrictEqual(nodeState,[node.id,status])||selected?.key!=='report.total'||!fact||
+     (fact.quality!=='exact'&&fact.quality!=='partial')||fact.quality!==(status==='ok'?'exact':'partial')||
+     fact.type!=='money'||fact.role!=='money'||fact.producer!==node.id||fact.output!=='report.total'||
+     fact.basisDigest!==prior.recordedBasisDigest||fact.referenceEligible!==(status==='ok'))return unavailable();
+    const p=fact.provenance,metric=p.metric,period=p.period;
+    if((metric!=='income'&&metric!=='expenses')||!period||typeof period!=='object'||Array.isArray(period)||
+     typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||
+     p.source!=='workspace_ledger'||p.scope!=='known_workspace_accounts'||p.flow!=='period_total'||p.unit!=='RUB'||
+     p.owner!=='ledger'||p.basisDigest!==prior.recordedBasisDigest||p.planDigest!==staged.planDigest||
+     p.registryHash!==recognition.wire.recognitionWire.registryHash||p.stepId!==node.id||
+     p.dataRevision!==prior.expected.dataRevision||p.accessRevision!==prior.expected.accessRevision||
+     p.dependencyDigest!==prior.transactionDependencyDigest||
+     !isDeepStrictEqual(node.parameters,{'analysis.metric':metric})||
+     !isDeepStrictEqual(node.conditions,{rows:{field:'period',op:'eq',value:{start:period.start,end:period.end}}}))return unavailable();
+    const coverage=p.coverage;
+    if(!coverage||typeof coverage!=='object'||Array.isArray(coverage)||coverage.from!==period.start||
+     (status==='ok'?coverage.status!=='reconciled':coverage.status!=='partial'&&coverage.status!=='unverified'))return unavailable();
+    try{
+     dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
+     if(coverage.through!==new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10))return unavailable();
+    }catch{return unavailable();}
+    const candidate=Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end})});
+    if(!isDeepStrictEqual(candidate,issuedLedgerHead)){
+     retireLedgerHead();
+     issuedLedgerHead=candidate;
+     ledgerHeadWasIssued=true;
+     issuedLedgerHeads.set(candidate,Object.freeze({requestId:body.id,sourceDigest,basisDigest}));
+    }
+    return issuedLedgerHead??null;
+   }).catch(error=>{retireLedgerHead();throw error;});
    await publicationExecute({...primary,calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},
-    environment:structuredClone(environment),within:contextWithin,readCanonicalNames,
+    environment:structuredClone(environment),within:contextWithin,readCanonicalNames,readRecognitionLedgerHead,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[]){
      if(attempted)return fail('AI_STATE_CHANGED');
      attempted=true;
@@ -556,6 +632,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      const answer={...answerInput,generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
      reply=await dispatchTransaction(pool,userId,deadline,async db=>{
       await guard(db);
+      // A lifecycle pointer by itself does not prove that the linked public
+      // answer and dependency rows still exist just before publication.
+      if(ledgerHeadWasIssued&&!issuedLedgerHead&&staged.planDigest!==null)return fail('AI_STATE_CHANGED');
+      if(issuedLedgerHead){
+       try{
+        const head=await savedContext(db);
+        if(!head||!await readPublicationHead(db,head))return fail('AI_STATE_CHANGED');
+       }catch(error){retireSource();throw error;}
+      }
       if(performance.now()>=deadline)return fail('ASSISTANT_TURN_DEADLINE');
       if(!await sameStoredSlots(db))return fail('AI_STATE_CHANGED');
       const slot=receipt.calls[0];
