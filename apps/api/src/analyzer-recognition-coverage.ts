@@ -77,13 +77,14 @@ export function compareRecognitionCoverage(input: Readonly<{
     }
     occurrences.add(claim.occurrence);
     const key = canonicalFinancial(claim.atom);
-    if (claim.sourceObligations?.length) {
+    if (claim.sourceObligations !== undefined) {
       budget.tick(claim.sourceObligations.length);
-      if (new Set(claim.sourceObligations).size !== claim.sourceObligations.length ||
+      if (claim.sourceObligations.length !== 1 ||
           claim.sourceObligations.some(id => obligationKeys.get(id) !== key || matched.has(id) || issueIds.has(id))) {
-        // An occurrence is consumed once unless a future, independently
-        // verified sharing contract says otherwise. It cannot be claimed
-        // as a fact while simultaneously declared unresolved by an issue.
+        // One actual occurrence must match one physical source obligation.
+        // Registered sharing needs separate, authorized virtual occurrences,
+        // not an array of obligations supplied by a semantic candidate.
+        // An occurrence declared unresolved cannot simultaneously be a fact.
         conflicts.push(claim.occurrence);
       }
       else claim.sourceObligations.forEach(id => matched.add(id));

@@ -1,20 +1,25 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery,
+import { RecognitionWorkLimit, recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { recognitionFinalSlotBudget } from '../src/analyzer-recognition-capacity.ts';
+import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
+  isIssuedRecognitionPendingCalculatorClarification, matchesRecognitionSavingsHorizonClarificationShape,
+  recognitionCalculatorClarificationPrompt, proposeRecognitionSavingsHorizonCompletion,
   isIssuedRecognitionCalculatorClarification, matchesRecognitionCalculatorClarificationShape,
+  isRecognitionSavingsHorizonSourceProof, proveRecognitionSavingsHorizonLiteral, proveRecognitionSavingsHorizonSource,
   proposeRecognitionCalculatorClarificationCompletion } from '../src/analyzer-recognition-calculator-binding.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
+import { savingsHorizonClarificationVersion } from '../src/analyzer-recognition-read-contract.ts';
 
 const baseline:JsonObject={ownerId:'owner', generation:'generation', chatId:'chat', chatEpoch:'epoch',
   dataRevision:'0', accessRevision:'0', globalRevision:0, asOf:'2026-12-18T19:00:00.000Z',
   timezone:'Europe/Moscow', registryVersion:recognitionWire.registry.version!, registryHash:recognitionWire.registryHash};
 const budget=()=>recognitionWorkBudget(1000,()=>0,65536);
-function issued(text:string,entities:{name:string;role:string;id:string}[] = []) {
-  const basisDigest=recognitionDigest(baseline);
-  const witness=issueRecognitionExtractionSource({requestId:'unit',sourceDigest:recognitionDigest(text),basisDigest},text,
+function issued(text:string,entities:{name:string;role:string;id:string}[] = [],basis=baseline,requestId='unit') {
+  const basisDigest=recognitionDigest(basis);
+  const witness=issueRecognitionExtractionSource({requestId,sourceDigest:recognitionDigest(text),basisDigest},text,
     {basisDigest,complete:true,entities},budget());
   assert.equal(witness.status,'issued',text);
   return witness.source;
@@ -132,4 +137,177 @@ test('decimal-year version does not silently widen the persisted C06 v1 carry or
  assert.equal(needTerm.status,'clarification_pending');
  assert.equal(proposeRecognitionCalculatorClarificationCompletion(needTerm.gap,
   issued('Срок вклада: 1,5 года'),baseline,budget()).status,'invalid_reply');
+});
+
+const missingHorizon='Рассчитай необходимый взнос: цель накопления: 120000 рублей; имеющиеся накопления: 20000 рублей; ставка накоплений: 12% годовых';
+test('design-only savings horizon proof isolates the exact missing slot without widening signed deposit C06',()=>{
+ const source=issued(missingHorizon);
+ const result=proveRecognitionSavingsHorizonSource(source,baseline,budget());
+ assert.equal(result.status,'savings_horizon_source_proof');
+ const {proof}=result;
+ assert.equal(proof.owner,'savings_goal');
+ assert.equal(proof.executionKey,'exec:compute:savings:savings_goal');
+ assert.deepEqual(proof.path,['savings.months']);
+ assert.equal(proof.unit,'month');assert.match(proof.descriptorDigest,/^[a-f0-9]{64}$/u);
+ assert.deepEqual(proof.frame,source.frame);
+ assert.deepEqual(proof.draft,{action:'compute',subject:'savings',operation:'goal_contribution',parameters:{
+  'savings.target':'12000000','savings.initialCapital':'2000000','savings.annualRate':'12',
+ }});
+ assert.ok(proof.obligations.every(o=>o.atom.role!=='savings.months'));
+ assert.equal(proof.obligations.length,9);
+ assert.ok(Object.isFrozen(proof)&&Object.isFrozen(proof.draft)&&Object.isFrozen(proof.obligations));
+ for(const name of ['node','plan','expectedTask','output','version'])assert.equal(Object.hasOwn(proof,name),false,name);
+ assert.equal(isRecognitionSavingsHorizonSourceProof(proof,source),true);
+ assert.equal(isRecognitionSavingsHorizonSourceProof(structuredClone(proof),source),false);
+ assert.equal(isRecognitionSavingsHorizonSourceProof(proof,structuredClone(source)),false);
+ assert.equal(matchesRecognitionCalculatorClarificationShape(proof,budget()),false,'not old signed C06');
+ assert.equal(matchesRecognitionCalculatorClarificationShape({...proof,version:'cashneuro-recognition-scalar-gap/1'},budget()),false);
+ assert.equal(bindRecognitionCalculatorOrClarification(source,baseline,budget()).status,'unresolved','live route stays unchanged');
+ assert.equal(bindRecognitionCalculatorQuery(source,baseline,budget()).status,'unresolved');
+ retireRecognitionExtractionSource(source);
+ assert.equal(isRecognitionSavingsHorizonSourceProof(proof,source),false);
+});
+
+test('missing is not unknown, invalid, ambiguous, present, out-of-scope or a different goal owner',()=>{
+ for(const bad of [
+  missingHorizon.replace('Рассчитай ',''),
+  missingHorizon.replace('необходимый взнос','срок достижения цели'),
+  missingHorizon.replace('необходимый взнос','цель и бюджет'),
+  missingHorizon.replace('; имеющиеся накопления: 20000 рублей',''),
+  missingHorizon.replace('120000 рублей','120000 евро'),
+  missingHorizon.replace('12% годовых','12% в месяц'),
+  missingHorizon.replace('12% годовых','0%'),
+  missingHorizon.replace('12% годовых','1001% годовых'),
+  missingHorizon+'; срок накопления: 12 месяцев',
+  missingHorizon+'; срок накопления: 0 месяцев',
+  missingHorizon+'; срок накопления: неизвестен',
+  missingHorizon+'; срок накопления: примерно год',
+  missingHorizon+'; срок накопления: 2028-07-01',
+  missingHorizon+'; отдельно рассчитай вклад',
+  missingHorizon+'; затем внеси деньги',
+ ])assert.equal(proveRecognitionSavingsHorizonSource(issued(bad),baseline,budget()).status,'unresolved',bad);
+ const catalogCollision=issued(missingHorizon,[{name:'накопления',id:'savings-account',role:'account'}]);
+ assert.equal(proveRecognitionSavingsHorizonSource(catalogCollision,baseline,budget()).status,'unresolved');
+ assert.equal(proveRecognitionSavingsHorizonSource(issued(missingHorizon),{...baseline,dataRevision:'1'},budget()).status,'unresolved');
+});
+
+test('the design reply proves a single exact month literal, never a completion or an edit',()=>{
+ for(const [text,expected] of [
+  ['Срок накопления: 1 месяц','1'],['Горизонт накопления: двенадцать месяцев','12'],
+  ['Срок накопления: 600 месяцев','600'],
+ ] as const){
+  const source=issued(text), result=proveRecognitionSavingsHorizonLiteral(source,baseline,budget());
+  assert.equal(result.status,'literal_proposal',text);
+  assert.deepEqual(result.path,['savings.months']);
+  assert.equal(result.sourceUnit,'month');assert.equal(result.normalizedValue,expected);
+  assert.deepEqual(result.frame,source.frame);
+  assert.equal(Object.hasOwn(result,'node'),false);
+  assert.equal(Object.hasOwn(result,'draft'),false);
+  assert.equal(text.slice(result.spans.label.start,result.spans.label.end),text.split(':')[0]);
+ }
+ for(const bad of [
+  '12 месяцев','Да','Срок: 12 месяцев','Срок вклада: 12 месяцев','Срок кредита: 12 месяцев',
+  'Срок накопления: 0 месяцев','Срок накопления: 601 месяц','Горизонт накопления: 1,5 месяца',
+  'Срок накопления: 1,5 года','Срок накопления: 2028-06-01','Срок накопления: 365 дней',
+  'Срок накопления: 12–13 месяцев','Срок накопления: примерно 12 месяцев',
+  'Срок накопления: 12 месяцев; цель накопления: 200000 рублей',
+  'Срок накопления: «12 месяцев»','Срок накопления: не 12 месяцев',
+  'Срок накопления: 12 месяцев; переведи 1000 рублей',
+ ])assert.equal(proveRecognitionSavingsHorizonLiteral(issued(bad),baseline,budget()).status,'unresolved',bad);
+ const reply=issued('Срок накопления: 12 месяцев');
+ assert.equal(proveRecognitionSavingsHorizonLiteral(reply,{...baseline,chatEpoch:'different'},budget()).status,'unresolved');
+ retireRecognitionExtractionSource(reply);
+ assert.equal(proveRecognitionSavingsHorizonLiteral(reply,baseline,budget()).status,'unresolved');
+});
+
+
+test('closed C06 /2 writer emits a separate checked draft with exact original obligations, never widening /1',()=>{
+ const source=issued(missingHorizon),written=bindRecognitionCalculatorWithSavingsHorizon(source,baseline,budget());
+ assert.equal(written.status,'savings_horizon_pending');
+ const {gap}=written;
+ assert.equal(gap.version,savingsHorizonClarificationVersion);
+ assert.equal(isIssuedRecognitionPendingCalculatorClarification(gap,source),true);
+ assert.equal(isIssuedRecognitionPendingCalculatorClarification(structuredClone(gap),source),false);
+ assert.equal(matchesRecognitionSavingsHorizonClarificationShape(gap,budget(),missingHorizon.length),true);
+ assert.equal(matchesRecognitionCalculatorClarificationShape(gap,budget()),false);
+ assert.equal(recognitionCalculatorClarificationPrompt(gap).code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+ assert.equal(bindRecognitionCalculatorOrClarification(source,baseline,budget()).status,'unresolved');
+ const deposit=issued('Рассчитай вклад 10000 ₽ под 9% годовых без капитализации');
+ assert.deepEqual(bindRecognitionCalculatorWithSavingsHorizon(deposit,baseline,budget()),
+   bindRecognitionCalculatorOrClarification(deposit,baseline,budget()),'/1 representation unchanged even with writer enabled');
+ retireRecognitionExtractionSource(source);
+ assert.equal(isIssuedRecognitionPendingCalculatorClarification(gap,source),false);
+ for(const tamper of [
+   {...gap,version:'cashneuro-recognition-scalar-gap/1'}, {...gap,version:'cashneuro-recognition-scalar-gap/77'},
+   {...gap,owner:'goal_term'}, {...gap,unit:'year'}, {...gap,path:['savings.annualRate']}, {...gap,proof:true},
+   {...gap,descriptorDigest:'a'.repeat(64)}, {...gap,draft:{...gap.draft,parameters:{...gap.draft.parameters as JsonObject,'savings.months':'12'}}},
+   {...gap,obligations:[gap.obligations[1],...gap.obligations.slice(1)]},
+   {...gap,obligations:gap.obligations.map((o,i)=> i?o:{...o,end:missingHorizon.length+1})},
+   {...gap,obligations:gap.obligations.map(o=>o.atom.role==='savings.annualRate'?{...o,atom:{...o.atom,unit:'percent'}}:o)},
+   {...gap,obligations:gap.obligations.map(o=>o.id==='calculator:intent'?{...o,atom:{...o.atom,role:'complete_hypothetical_goal'}}:o)},
+ ])assert.equal(matchesRecognitionSavingsHorizonClarificationShape(tamper,budget(),missingHorizon.length),false,JSON.stringify(tamper));
+ assert.equal(matchesRecognitionSavingsHorizonClarificationShape(gap,budget(),10),false);
+});
+
+test('C06 /2 proposal uses exact local month spans and carries only three authentic original slots',()=>{
+ const question=issued(missingHorizon),written=bindRecognitionCalculatorWithSavingsHorizon(question,baseline,budget());
+ assert.equal(written.status,'savings_horizon_pending');
+ const gap=JSON.parse(JSON.stringify(written.gap)) as typeof written.gap;
+ const basis={...baseline,checkpointHead:gap.frame.requestId,checkpointMac:'1'.repeat(64),
+   clarificationTargetDigest:recognitionDigest(gap),clarificationProtocol:savingsHorizonClarificationVersion};
+ for(const [text,term] of [['Срок накопления: 1 месяц','1'],['Горизонт накопления: двенадцать месяцев','12'],
+   ['Срок накопления: 600 месяцев','600']] as const){
+  const source=issued(text,[],basis,'reply'), result=proposeRecognitionSavingsHorizonCompletion(gap,missingHorizon.length,source,basis,budget());
+  assert.equal(result.status,'completion_proposed',text);
+  assert.equal(result.completion.mode,'calculator_clarification');
+  assert.equal(result.completion.node.operation,'savings_goal');
+  assert.deepEqual(result.completion.node.parameters,{...gap.draft.parameters as JsonObject,'savings.months':term});
+  assert.equal(result.completion.obligations.length,3,'original spans are not passed off as new source');
+  const [label,value]=text.split(':').map(x=>x.trim());
+  assert.deepEqual(result.completion.obligations.map(o=>text.slice(o.start,o.end)),[label,...value!.split(' ')]);
+  assert.ok(result.completion.obligations.every(o=>o.atom.role==='savings.months'&&o.atom.unit==='month'));
+  assert.deepEqual(result.completion.frame,source.frame);
+  retireRecognitionExtractionSource(source);
+  assert.equal(proposeRecognitionSavingsHorizonCompletion(gap,missingHorizon.length,source,basis,budget()).status,'invalid_reply');
+ }
+ for(const text of ['Да','12 месяцев','Срок вклада: 12 месяцев','Срок накопления: 1 год','Срок накопления: 12–13 месяцев',
+   'Срок накопления: 0 месяцев','Срок накопления: 601 месяц','Срок накопления: 12 месяцев; цель накопления: 200000 рублей',
+   'Срок накопления: 12 месяцев; затем переведи деньги','Ставка накоплений: 15% годовых','Рассчитай срок достижения цели: 12 месяцев']){
+  assert.equal(proposeRecognitionSavingsHorizonCompletion(gap,missingHorizon.length,issued(text,[],basis,'reply'),basis,budget()).status,'invalid_reply',text);
+ }
+ const reply='Срок накопления: 12 месяцев';
+ for(const badBasis of [{...basis,checkpointHead:'unrelated'}, {...basis,checkpointMac:'bad'}, {...basis,clarificationProtocol:undefined},
+    {...basis,clarificationTargetDigest:'0'.repeat(64)}, {...basis,globalScope:'restricted',globalSnapshotDigest:'2'.repeat(64)}]){
+  assert.equal(proposeRecognitionSavingsHorizonCompletion(gap,missingHorizon.length,
+    issued(reply,[],badBasis as JsonObject,'reply'),badBasis as JsonObject,budget()).status,'invalid_reply');
+ }
+ assert.equal(proposeRecognitionSavingsHorizonCompletion(gap,missingHorizon.length,issued(reply,[],basis,gap.frame.requestId),basis,budget()).status,'invalid_reply');
+ assert.equal(proposeRecognitionSavingsHorizonCompletion(gap,missingHorizon.length,
+   issued(reply,[],{...basis,chatId:'other'},'reply'),basis,budget()).status,'invalid_reply');
+});
+
+
+test('last-slot capacity does not treat an absorbed work allowance as a proved absence',()=>{
+ let now=0;
+ const limit=recognitionFinalSlotBudget(recognitionWorkBudget(1000,()=>now,50));
+ // The underlying tick rejects the 51-unit demand without spending it. A
+ // later successful cheap tick would still be non-authorizing, even though
+ // the real caller catches the originating exception behind an outcome.
+ assert.throws(()=>limit.budget.tick(51),RecognitionWorkLimit);
+ assert.throws(()=>limit.check(),RecognitionWorkLimit);
+ assert.throws(()=>limit.budget.tick(1),RecognitionWorkLimit);
+ const deadline=recognitionFinalSlotBudget(recognitionWorkBudget(10,()=>now,65536));
+ assert.equal(proveRecognitionSavingsHorizonSource(issued(missingHorizon),baseline,deadline.budget).status,
+   'savings_horizon_source_proof');
+ now=10;
+ assert.throws(()=>deadline.check(),RecognitionWorkLimit);
+ now=0;
+ const indeterminate=recognitionFinalSlotBudget(recognitionWorkBudget(1000,()=>now,1));
+ // Actual source binder deliberately absorbs exhausted budget into unresolved.
+ assert.equal(proveRecognitionSavingsHorizonSource(issued(missingHorizon),baseline,indeterminate.budget).status,'unresolved');
+ assert.throws(()=>indeterminate.check(),RecognitionWorkLimit);
+ const completed=recognitionFinalSlotBudget(budget());
+ const full=issued(missingHorizon+'; срок накопления: 12 месяцев');
+ assert.equal(proveRecognitionSavingsHorizonSource(full,baseline,completed.budget).status,'unresolved');
+ assert.doesNotThrow(()=>completed.check(),'a complete ordinary calculation may use the last slot');
 });

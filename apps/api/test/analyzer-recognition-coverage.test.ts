@@ -19,9 +19,12 @@ const check = (input: Parameters<typeof compareRecognitionCoverage>[0]) =>
 
 test('equal numeric values cannot silently cover separate source occurrences or substitute a role', () => {
   assert.deepEqual(check(frame).missing, ['two']);
-  const both = [{ ...frame.claims[0]!, sourceObligations: ['one', 'two'] }];
-  assert.equal(check({ ...frame, claims: both }).proof, 'true');
-  assert.equal(check({ ...frame, claims: [{ ...both[0]!, atom: { ...amount, role: 'repayment' } }] }).proof, 'false');
+  const first=frame.claims[0]!;
+  assert.equal(check({ ...frame, claims: [{...first, sourceObligations:['one','two']}] }).proof, 'false');
+  assert.equal(check({ ...frame, claims: [{...first, sourceObligations:[]}] }).proof, 'false');
+  const second={...first,occurrence:'loan:second',sourceObligations:['two']};
+  assert.equal(check({ ...frame, claims: [first,second] }).proof, 'true');
+  assert.equal(check({ ...frame, claims: [first,{ ...second, atom: { ...amount, role: 'repayment' } }] }).proof, 'false');
 });
 
 test('issues need an exact proven scope and block the affected branch', () => {
@@ -48,11 +51,12 @@ test('one source occurrence cannot support two claims or be both established and
 
 test('model-only interpretation is limited to semantic claims with every hard obligation proved', () => {
   const claims = [
-    { ...frame.claims[0]!, sourceObligations: ['one', 'two'] },
+    frame.claims[0]!,
+    { occurrence: 'loan:second', atom:amount, sourceObligations:['two'] },
     { occurrence: 'loan:meaning', atom: { ...amount, kind: 'intent' as const, normalized: 'compare' } },
   ];
   assert.equal(check({ ...frame, claims, grammarComplete: false }).proof, 'model_only');
   assert.equal(check({ ...frame, claims, hard: { ...hard, logic: 'unknown' } }).proof, 'unknown');
   assert.equal(check({ ...frame, claims, readOnlyInterpretation: false }).proof, 'unknown');
-  assert.equal(check({ ...frame, claims: [{ ...claims[1]!, atom: amount }, claims[0]!] }).proof, 'unknown');
+  assert.equal(check({ ...frame, claims: [{ ...claims[2]!, atom: amount },claims[0]!,claims[1]!] }).proof, 'unknown');
 });

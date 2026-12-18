@@ -1402,6 +1402,209 @@ test('durable C06 erasure fences the reserved target before guarded final public
   }finally{await late.close();}
 });
 
+const savingsHorizonQuestion='Рассчитай необходимый взнос: цель накопления: 120000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых';
+async function isolatedSavingsHorizonActor(label:string){
+  // The main corpus shares its 100-chat account. A separate real owner keeps
+  // the extra clarification chats from masking later unrelated assertions.
+  const user='savings-clarification-'+label;
+  const {generation}=await seedHttpActor(user,undefined,true,true);
+  const cookie=await signIn(user);
+  const privateConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const reader=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  return {user,generation,cookie,privateConfig,reader,
+    writer:()=>createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
+      {writeSavingsHorizonClarification:true})),
+    issue:(server:Awaited<ReturnType<typeof createServer>>,text:string)=>request(server,text,cookie,generation),
+    send:(server:Awaited<ReturnType<typeof createServer>>,body:Awaited<ReturnType<typeof request>>,using=cookie)=>route(server,body,using),
+    head:async(chatId:string)=>(await pg.owner.query(
+      'SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,chatId])).rows[0]?.conversation};
+}
+
+test('durable savings C06 /2 reader remains enabled when the isolated writer is disabled',async t=>{
+  const actor=await isolatedSavingsHorizonActor('reader');
+  const {user,privateConfig,reader:local,issue,send,head:savedRecognitionHead}=actor;
+  t.after(()=>local.close());
+  const revision=0,before=await financeHash(user), sends=mockCalls,legacy=legacyCalls;
+  const mock=await createServer(privateConfig,mockRuntime(certificate()));
+  t.after(()=>mock.close());
+  const disabled={...await issue(local,savingsHorizonQuestion),globalRevision:revision};
+  const readerOnly=await send(local,disabled);
+  assert.equal(readerOnly.statusCode,200,readerOnly.body);
+  assert.equal(readerOnly.json().answer.mode,'unavailable','reader-only runtime does not write /2');
+  const writer=await actor.writer();
+  try{
+    const ask={...await issue(writer,savingsHorizonQuestion),globalRevision:revision};
+    const first=await send(writer,ask);
+    assert.equal(first.statusCode,200,first.body);
+    const pending=first.json();
+    assert.equal(pending.answer.mode,'clarification');
+    assert.equal(pending.answer.notice?.code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+    assert.equal(pending.result.planDigest,null);
+    assert.equal(pending.result.understandingCalls,0);
+    assert.equal(pending.answer.calculation,undefined);
+    const active=await savedRecognitionHead(ask.chatId);
+    assert.equal(active.head,ask.id);
+    const getReceipt=async(id:string)=>(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id])).rows[0]?.receipt;
+    const prior=await getReceipt(ask.id),draft=prior.result.staged.outcomes[0]?.pendingClarification;
+    assert.equal(draft.version,'cashneuro-recognition-scalar-gap/2');
+    assert.deepEqual(draft.path,['savings.months']);
+    assert.equal(draft.draft.parameters['savings.months'],undefined);
+    assert.deepEqual(prior.calls,[]);
+    for(const text of ['12 месяцев','Да','Срок накопления: 1 год',
+      'Срок накопления: 12 месяцев; цель накопления: 200000 рублей',
+      'Рассчитай срок достижения цели: 120000 рублей',
+      'Рассчитай вклад 10000 ₽ под 9% годовых без капитализации на 12 месяцев',
+      'Доходы за октябрь 2026 года; стиль ответа: «кратко»']){
+      const incompatible=nextTurn(ask,text),reply=await send(mock,incompatible);
+      assert.equal(reply.statusCode,409,reply.body);
+      assert.match(reply.body,/ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE/u);
+      assert.deepEqual(await savedRecognitionHead(ask.chatId),active,text);
+      assert.equal(await messages(incompatible.id),0,'never consumes a transcript slot');
+      assert.equal(await reservations(incompatible.id),0);
+      assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE id=$1',[incompatible.id]),0,'invalid /2 never reserves a turn');
+    }
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[user,ask.chatId]),1);
+    const reply=nextTurn(ask,'Горизонт накопления: двенадцать месяцев');
+    assert.equal((await send(local,reply,foreignCookie)).statusCode,403);
+    const other={...await issue(local,reply.text),globalRevision:revision};
+    assert.equal((await send(local,other)).json().result.planDigest,null,'different chat has no source draft');
+    const watch=await beginLocalRecognitionHttpObservation(pg.owner,user,reply);
+    const yes=await send(local,reply);
+    assert.equal(yes.statusCode,200,yes.body);
+    const {answer,result}=yes.json();
+    assert.equal(answer.mode,'deterministic');
+    assert.equal(answer.calculation?.kind,'savings_goal');
+    assert.equal(answer.calculation?.input.months,12);
+    assert.equal(answer.calculation?.metrics.find((m:{metricId:string})=>m.metricId==='monthly_addition')?.value,'1000000');
+    assert.equal(answer.calculation?.rows.length,12);
+    assert.deepEqual(answer.calculation?.rows.at(-1),{month:12,amountMinor:'1000000',closingMinor:'12000000'});
+    const {evidence}=await watch(yes,observedStages.get(reply.id));
+    assert.deepEqual(evidence.execution?.metrics,{invocations:1,materializations:0});
+    assert.deepEqual(evidence.plan?.bindings,[]);
+    const fact=evidence.execution!.outputs[0]!.outputs[0]!.fact;
+    assert.equal(fact.quality,'exact');
+    assert.ok(fact.quality==='exact'&&!fact.referenceEligible);
+    assert.deepEqual(fact.value,answer.calculation);
+    assert.equal(answer.proposal,undefined);
+    assert.match(result.planDigest,/^[a-f0-9]{64}$/u);
+    assert.equal(result.understandingCalls,0);
+    assert.equal((await savedRecognitionHead(ask.chatId)).head,reply.id);
+    assert.deepEqual(await getReceipt(ask.id),prior,'prior signed question untouched');
+    assert.equal(await reservations(reply.id),0);
+    assert.equal(await messages(reply.id),1);
+    const later=(await send(local,reply)).json();
+    assert.equal(later.result.replayed,true);
+    assert.deepEqual(later.answer,answer);
+    assert.equal((await send(local,{...reply,text:'Срок накопления: 13 месяцев'})).statusCode,409,'same id cannot change original bytes');
+    assert.equal((await send(local,ask)).json().result.replayed,true);
+    assert.equal((await send(local,nextTurn(ask,'Срок накопления: 13 месяцев'))).json().result.planDigest,null);
+    assert.equal(mockCalls,sends);assert.equal(legacyCalls,legacy);assert.equal(await financeHash(user),before);
+  }finally{await writer.close();}
+});
+
+test('durable savings C06 /2 uses one CAS winner for competing exact replies and rejects an erased parent at commit',async t=>{
+  const actor=await isolatedSavingsHorizonActor('cas');
+  const {privateConfig,reader:local,issue,send,head:savedRecognitionHead}=actor;
+  t.after(()=>local.close());
+  const revision=0,writer=await actor.writer();
+  try{
+    const ask={...await issue(writer,savingsHorizonQuestion),globalRevision:revision};
+    assert.equal((await send(writer,ask)).json().answer.notice?.code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+    const left=nextTurn(ask,'Срок накопления: 12 месяцев'),right=nextTurn(ask,'Срок накопления: 24 месяца');
+    const replies=await Promise.all([send(local,left),send(local,right)]);
+    const owners=replies.flatMap((response,i)=>response.statusCode===200&&response.json().result.planDigest?[i]:[]);
+    assert.equal(owners.length,1,JSON.stringify(replies.map(response=>response.body)));
+    assert.equal((await savedRecognitionHead(ask.chatId)).head,[left,right][owners[0]!]!.id);
+    assert.equal(await reservations(left.id)+await reservations(right.id),0);
+    const doomed={...await issue(writer,savingsHorizonQuestion),globalRevision:revision};
+    assert.equal((await send(writer,doomed)).json().answer.notice?.code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+    let visits=0;
+    const erasing=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,async()=>{
+      visits++;await pg.owner.query('DELETE FROM finance.analyzer_message WHERE id=$1',[doomed.id]);
+    },rememberStages));
+    try{
+      const child=nextTurn(doomed,'Срок накопления: 12 месяцев');
+      const blocked=await send(erasing,child);
+      assert.equal(blocked.statusCode,409,blocked.body);
+      assert.equal(visits,1);
+      assert.equal(await messages(child.id),0);
+      assert.equal(await reservations(child.id),0);
+      assert.equal(observedStages.has(child.id),false);
+      assert.equal((await send(local,doomed)).statusCode,409,'no replay after original was erased');
+    }finally{await erasing.close();}
+    const stale={...await issue(writer,savingsHorizonQuestion),globalRevision:revision};
+    assert.equal((await send(writer,stale)).json().answer.notice?.code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+    const oldHead=await savedRecognitionHead(stale.chatId);
+    const retouch=await call(local,'/finance/analyzer-context',{generation:actor.generation,change:{id:randomUUID(),revision,
+      filter:{},touched:['period']}},actor.cookie);
+    assert.equal(retouch.statusCode,200,retouch.body);
+    assert.equal(retouch.json().revision,revision+1,'even the neutral filter has a new scope stamp');
+    const child={...nextTurn(stale,'Срок накопления: 12 месяцев'),globalRevision:revision+1};
+    assert.equal((await send(local,child)).statusCode,409,'same visible filter is not the same authorized snapshot');
+    assert.equal((await send(local,stale)).statusCode,409,'old source cannot be replayed as current');
+    assert.equal(await reservations(child.id),0);assert.equal(await messages(child.id),0);
+    assert.deepEqual(await savedRecognitionHead(stale.chatId),oldHead);
+  }finally{await writer.close();}
+});
+
+test('durable savings C06 /2 preserves one near-cap slot and resumes the same interrupted admitted reply',async t=>{
+  const actor=await isolatedSavingsHorizonActor('cap');
+  const {user,privateConfig,reader:local,issue,send,head:savedRecognitionHead}=actor;
+  t.after(()=>local.close());
+  const revision=0,writer=await actor.writer();
+  let attempts=0;
+  const interrupted=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,async()=>{
+    if(++attempts===1)throw Error('interrupted synthetic C06 /2 publication');
+  },rememberStages));
+  const seedNearCap=async(rows:number)=>{
+    const seed={...await issue(local,'Синтетическая реплика для проверки лимита'),globalRevision:revision};
+    const initial=await send(local,seed);
+    assert.equal(initial.statusCode,200,initial.body);
+    // These are only inert historical rows in a disposable authenticated
+    // test chat. The real active head stays the first published receipt.
+    await pg.owner.query(`INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request)
+      SELECT $1,gen_random_uuid(),$2,'Строка для проверки лимита','{}'::jsonb,'{}'::jsonb FROM generate_series(1,$3::integer)`,[user,seed.chatId,rows]);
+    return seed;
+  };
+  try{
+    const full=await seedNearCap(98),fullHead=await savedRecognitionHead(full.chatId);
+    const cannotAsk=nextTurn(full,savingsHorizonQuestion),closed=await send(writer,cannotAsk);
+    assert.equal(closed.statusCode,409,closed.body);
+    assert.match(closed.body,/MESSAGE_LIMIT/u);
+    assert.equal(await messages(cannotAsk.id),0,'never publishes a question that cannot be answered');
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE id=$1',[cannotAsk.id]),0);
+    assert.deepEqual(await savedRecognitionHead(full.chatId),fullHead);
+    const complete=nextTurn(full,savingsHorizonQuestion+'; срок накопления: 12 месяцев');
+    const remaining=await send(writer,complete);
+    assert.equal(remaining.statusCode,200,remaining.body);
+    assert.equal(remaining.json().answer.calculation?.kind,'savings_goal','a normal complete request may use the last slot');
+
+    const room=await seedNearCap(97),ask=nextTurn(room,savingsHorizonQuestion);
+    assert.equal((await send(writer,ask)).json().answer.notice?.code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+    const active=await savedRecognitionHead(ask.chatId);
+    for(let i=0;i<3;i++){
+      const incompatible=nextTurn(ask,'Уточнение без подписи');
+      assert.equal((await send(local,incompatible)).statusCode,409);
+      assert.equal(await messages(incompatible.id),0);
+      assert.equal(await reservations(incompatible.id),0);
+    }
+    const reply=nextTurn(ask,'Срок накопления: 12 месяцев'),first=await send(interrupted,reply);
+    assert.equal(first.statusCode,409,first.body);
+    assert.equal(await messages(reply.id),0);
+    assert.deepEqual(await savedRecognitionHead(ask.chatId),active);
+    const recovered=await send(interrupted,reply);
+    assert.equal(recovered.statusCode,200,recovered.body);
+    assert.equal(recovered.json().answer.calculation?.kind,'savings_goal');
+    assert.equal(recovered.json().result.replayed,false);
+    assert.equal(recovered.json().result.understandingCalls,0);
+    assert.equal((await send(local,reply)).json().result.replayed,true);
+    assert.equal(attempts,2);
+    assert.equal(await messages(reply.id),1);
+    assert.equal(await reservations(reply.id),0);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[user,ask.chatId]),100);
+  }finally{await interrupted.close();await writer.close();}
+});
+
 test('a configured parser transport preserves proved local routing and cannot turn an unsupported natural utterance into a transport probe', async () => {
   const revision = await ensureUnfilteredRecognitionScope();
   let called = 0, counted = 0;
@@ -2295,6 +2498,63 @@ test('authenticated hypothetical goal budget keeps monthly flows distinct from a
   assert.equal(refused.json().result.planDigest,null);
   assert.equal(refused.json().answer.calculation,undefined);
   assert.equal(await reservations(ambiguous.id),0);
+  assert.deepEqual([legacyCalls,mockCalls],sends);
+  assert.equal(await financeHash(),before);
+});
+
+test('R38 publishes a proved native calculation beside a separately typed missing horizon, in source order',async()=>{
+  const revision=await ensureUnfilteredRecognitionScope();
+  const before=await financeHash(), sends=[legacyCalls,mockCalls];
+  const percent='Посчитай 12% от 100 рублей';
+  const savings='Рассчитай необходимый взнос: цель накопления: 120000 рублей; имеющиеся накопления: 20000 рублей; ставка накоплений: 12% годовых';
+  for(const [text,readyFirst,expected] of [
+    [percent+'; отдельно: '+savings,true,/12,00\s*₽/u],
+    [savings+'; независимо друг от друга: '+percent,false,/12,00\s*₽/u],
+    [depositQuestion+'; отдельно: '+savings,true,/11\s200,00\s*₽/u],
+  ] as const){
+    const body={...await request(local,text),globalRevision:revision};
+    const response=await route(local,body);
+    assert.equal(response.statusCode,200,response.body);
+    const reply=response.json();
+    assert.equal(reply.result.status,'partial');
+    assert.equal(reply.result.understandingCalls,0);
+    const lines=reply.answer.text.split('\n');
+    assert.equal(lines.length,2);
+    assert.match(lines[readyFirst?0:1],expected);
+    assert.match(lines[readyFirst?1:0],/не указан срок накопления/u);
+    for(const field of ['calculation','query','analysis','result','report','proposal','notice'])assert.equal(reply.answer[field],undefined,field);
+    const stage=observedStages.get(body.id);
+    assert.equal(stage?.some(row=>row.stage==='verified_local_semantic'),false);
+    const compiled=stage?.find(row=>row.stage==='compiled_plan');
+    assert.equal(compiled?.plan.steps.length,1);
+    assert.deepEqual(compiled?.bindings,[]);
+    const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[body.id])).rows[0]!.receipt;
+    const staged=saved.result.staged;
+    assert.deepEqual(staged.execution.metrics,{invocations:1,materializations:0});
+    assert.deepEqual(staged.outcomes.map((item:{status:string;nodes:unknown[]})=>[item.status,item.nodes.length]),
+      readyFirst?[['semantic_ready',1],['unresolved',0]]:[['unresolved',0],['semantic_ready',1]]);
+    assert.ok(staged.outcomes.every((item:Record<string,unknown>)=>!Object.hasOwn(item,'pendingClarification')));
+    assert.equal(await reservations(body.id),0);
+    const replay=await route(local,body);
+    assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().result.replayed,true);
+    assert.deepEqual(replay.json().answer,reply.answer);
+    assert.equal(stageDeliveries.get(body.id),1);
+  }
+  for(const text of [percent+'; затем: '+savings,percent+'; отдельно: Не знаю что сделать',
+    percent+'; отдельно: '+savings+'; переведи 1000 рублей',percent+'; отдельно: '+savings+'; срок накопления: примерно 12 месяцев']){
+    const body={...await request(local,text),globalRevision:revision};
+    const response=await route(local,body);
+    assert.equal(response.statusCode,200,response.body);
+    assert.equal(response.json().result.planDigest,null,text);
+    assert.equal(response.json().answer.calculation,undefined);
+    assert.equal(response.json().answer.proposal,undefined);
+    assert.equal(await reservations(body.id),0);
+  }
+  const complete=await checkedLocal(percent+'; отдельно: '+savings+'; срок накопления: 12 месяцев',revision);
+  assert.equal(complete.reply.result.status,'ok');
+  assert.equal(complete.artifacts.evidence.plan!.nodes.length,2);
+  assert.deepEqual(complete.artifacts.evidence.execution!.metrics,{invocations:2,materializations:0});
   assert.deepEqual([legacyCalls,mockCalls],sends);
   assert.equal(await financeHash(),before);
 });

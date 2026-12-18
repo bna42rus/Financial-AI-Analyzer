@@ -18,6 +18,20 @@ const publicNativeBrowserIds=new Set([
  'goal-term-baseline','goal-term-conversational','goal-term-structural','goal-term-boundary',
 ].map(id=>'empty-calculators-and-routes/'+id));
 export const publicNativeBrowserOriginal=(id)=>typeof id==='string'&&publicNativeBrowserIds.has(id);
+export const publicNativeMobileCustomer=Object.freeze({
+ descriptor:'iPhone 13',viewportWidth:390,viewportHeight:664,screenWidth:390,screenHeight:844,devicePixelRatio:3,
+ touch:true,coarsePointer:true,
+});
+export function matchesPublicBrowserThroughProfile(browser,profile){
+ if(!browser||Object.getPrototypeOf(browser)!==Object.prototype||browser.engine!=='chromium'||browser.profile!==profile)return false;
+ if(profile==='desktop')return !Object.hasOwn(browser,'customerDevice');
+ if(profile!=='mobile')return false;
+ const device=browser.customerDevice;
+ return !!device&&Object.getPrototypeOf(device)===Object.prototype&&
+  Object.keys(device).length===Object.keys(publicNativeMobileCustomer).length&&
+  Object.entries(publicNativeMobileCustomer).every(([k,v])=>Object.hasOwn(device,k)&&device[k]===v);
+}
+
 const datasets=new Set(['standard_ledger','credit_ledger','goal_history','empty_workspace']);
 const dig=/^[a-f0-9]{64}$/u;
 const reason=/^(?:(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+|CHECKOUT_CHANGED|CLEAN_CHECKOUT_REQUIRED)$/u;
@@ -73,14 +87,15 @@ export function parseRecognitionOfflineArguments(args){
  if(args.length<3||args[0]!=='--package'||!isAbsolute(args[1]??''))return error('PUBLIC_10A_OPERATOR_USAGE');
  const [,,...rest]=args;
  const dataset=rest[0]?.startsWith('--dataset=')?rest.shift().slice('--dataset='.length):'standard_ledger';
- const browserThrough=rest[0]==='--browser-through';if(browserThrough)rest.shift();
+ const browserProfile=rest[0]==='--browser-through=mobile'?'mobile':rest[0]==='--browser-through'?'desktop':undefined;
+ const browserThrough=browserProfile!==undefined;if(browserThrough)rest.shift();
  const replayDirectory=rest[0]?.startsWith('--browser-replay=')?rest.shift().slice('--browser-replay='.length):undefined;
  if(replayDirectory!==undefined&&(!isAbsolute(replayDirectory)||dataset!=='empty_workspace'))return error('PUBLIC_10A_OPERATOR_USAGE');
  if(browserThrough&&(replayDirectory!==undefined||dataset!=='empty_workspace'||rest.length!==1||!publicNativeBrowserOriginal(rest[0])))
   return error('PUBLIC_10A_OPERATOR_USAGE');
  if(!datasets.has(dataset)||rest.length<1||rest.length>64||rest.some(x=>!ref.test(x))||new Set(rest).size!==rest.length)
   return error('PUBLIC_10A_OPERATOR_USAGE');
- return {filename:args[1],dataset,cases:rest,...(replayDirectory?{replayDirectory}:{}),...(browserThrough?{browserThrough}:{})};
+ return {filename:args[1],dataset,cases:rest,...(replayDirectory?{replayDirectory}:{}),...(browserThrough?{browserThrough,browserProfile}:{})};
 }
 export function localRecognitionPostgres(value){
  try{const u=new URL(value);return ['postgres:','postgresql:'].includes(u.protocol)&&['127.0.0.1','localhost'].includes(u.hostname)&&u.pathname==='/postgres'&&Number(u.port)>0&&!u.search&&!u.hash;}
@@ -94,7 +109,7 @@ const failure=(child,stage)=>{
  return error(typeof known==='string'&&reason.test(known)?known:stage);
 };
 
-function runApproved({filename,dataset,cases,replayDirectory,browserThrough}){
+function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile}){
  if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
  const api=join(root,'apps','api'),base=realpathSync(mkdtempSync(join(tmpdir(),'cashneuro-public-10a-')));
  try{
@@ -104,11 +119,11 @@ function runApproved({filename,dataset,cases,replayDirectory,browserThrough}){
   const unpack=run('python3',['-I','-S','-B','-c',extract,filename,fixtures,approved],{cwd:api});
   if(unpack.status!==0)error('PUBLIC_10A_APPROVED_ARCHIVE_REQUIRED');
   if(browserThrough){
-   const browser=run(process.execPath,['--import','tsx','test/run-recognition-public-10a-browser.ts',fixtures,output,cases[0]],{cwd:api});
+   const browser=run(process.execPath,['--import','tsx','test/run-recognition-public-10a-browser.ts',fixtures,output,cases[0],browserProfile],{cwd:api});
    if(browser.status!==0)failure(browser,'PUBLIC_10A_BROWSER_THROUGH_FAILED');
    const report=json(browser.stdout,'cashneuro-public-10a-browser-through/1');
    if(!report||report.caseId!==cases[0]||report.turn!==1||report.admission!=='BLOCKED'||
-     report.presentation!=='NOT_RUN'||report.paidCalls!==0||report.browser?.requestSigned!==true||
+     report.presentation!=='NOT_RUN'||report.paidCalls!==0||!matchesPublicBrowserThroughProfile(report.browser,browserProfile)||report.browser?.requestSigned!==true||
      report.control?.sanitizedDownload!==true||report.verifiedNativeProfile!==true||
      report.control?.financeOnlyDenied!==true||report.browser?.sameSignedAnswerAfterReload!==true||report.browser?.clockMatchesSignedAnswer!==true)error('PUBLIC_10A_BROWSER_THROUGH_UNATTESTED');
    return report;

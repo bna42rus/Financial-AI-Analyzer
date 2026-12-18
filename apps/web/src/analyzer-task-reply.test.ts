@@ -1,6 +1,7 @@
 import {describe,expect,it} from 'vitest';
 import type {AnalyzerState,Answer,Message,PendingTask} from '../../../packages/analyzer/src/types';
 import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerTaskMessageDisplay,hasRecognitionTranscriptDisplay,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
+import {knownAssistantFailureText} from '../../../packages/analyzer/src/assistant-feedback';
 import type {OverviewPoint} from '../../../packages/finance-core/src/overview';
 
 const task:PendingTask={id:'one',chatId:'chat',chatEpoch:'epoch',generation:'workspace',globalRevision:0,text:'Расходы за октябрь'};
@@ -148,6 +149,13 @@ describe('read-only recognition replay',()=>{
    expect(live.chats[0]?.messages[0]).toBe(existing);
   }
  });
+});
+
+it('keeps an incompatible clarification answer editable instead of retrying it',()=>{
+ const code='ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE';
+ expect(knownAssistantFailureText(code)).toMatch(/только условие.*по образцу/u);
+ expect(analyzerRetryableCodes.has(code)).toBe(false);
+ expect(analyzerStaleCodes.has(code)).toBe(false);
 });
 
 it('distinguishes frozen historical results from current or hypothetical answers',()=>{

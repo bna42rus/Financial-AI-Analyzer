@@ -49,6 +49,7 @@ await expect(article).toHaveCount(1);await expect(article).toBeVisible();
   expect(label).toContain(`${moneyInDom(value(first))} в первый месяц, ${moneyInDom(value(last))} в последний`);
  }else await expect(article.getByRole('img')).toHaveCount(0);
  if(project==='desktop'){await summary.focus();await expect(summary).toBeFocused();await summary.press('Enter');}
+ else if(project==='mobile')await summary.tap();
  else await summary.click();
  const details=article.locator('details[open]');await expect(details).toHaveCount(1);
  if(native.kind==='loan'){
@@ -77,7 +78,8 @@ await expect(article).toHaveCount(1);await expect(article).toBeVisible();
   if(rowCount>12){
    await expect(schedule.getByRole('row')).toHaveCount(13);
    for(let shown=12;shown<rowCount;shown+=24){
-     await expect(more).toBeVisible();await more.click();
+     await expect(more).toBeVisible();
+     if(project==='mobile')await more.tap();else await more.click();
      await expect(schedule.getByRole('row')).toHaveCount(Math.min(shown+24,rowCount)+1);
    }
   }

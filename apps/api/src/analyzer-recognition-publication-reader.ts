@@ -18,13 +18,40 @@ import {hasCurrentRecognitionPeriodComparisonPolicy} from './analyzer-recognitio
 import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
 import {requiredRecognitionLedgerWindows,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
-import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
+import {matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows};
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
+
+// Called after HMAC verification, before any consumer (including same-ID
+// replay and transcript) treats a signed /2 envelope as a result or makes a
+// legacy nullable target decision. HMAC authenticates storage, not shape.
+function assertValidSignedSavingsHorizon(stored:PublishedResult, frame:Readonly<{requestId:string;sourceDigest:string;basisDigest:string}>,
+ originalLength:number,basis:JsonObject,scopeVersion:Expected['recognitionScopeVersion'],callCount:number,hasDependencies:boolean){
+ const {reply,staged}=stored;
+ const outcomes=Array.isArray(staged.outcomes)?staged.outcomes:[];
+ const notice=reply.answer.notice;
+ if(notice?.code!==savingsHorizonClarificationNotice&&!outcomes.some(branch=>branch?.pendingClarification?.version===savingsHorizonClarificationVersion))return;
+ const branch=outcomes.length===1?outcomes[0]:undefined;
+ const pending=branch?.pendingClarification;
+ const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());
+ if(!branch||branch.id!=='request'||branch.status!=='clarify'||!Array.isArray(branch.nodes)||branch.nodes.length||
+  Object.keys(branch).length!==4||!pending||!isDeepStrictEqual(pending.frame,frame)||
+  staged.execution!==null||staged.planDigest!==null||stored.ledgerWindows!==undefined||callCount||hasDependencies||
+  scopeVersion!==1||!pgRevision(basis.erasureRevision)||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
+  basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||
+  reply.answer.generation!==basis.generation||reply.answer.revision!==basis.dataRevision||reply.answer.computedAt!==basis.asOf||
+  reply.result.status!=='planless'||reply.result.understandingCalls!==0||reply.answer.mode!=='clarification'||
+  !matchesRecognitionSavingsHorizonClarificationShape(pending,budget,originalLength))return fail('AI_STATE_CHANGED');
+ const {code,text}=recognitionCalculatorClarificationPrompt(pending);
+ if(!isDeepStrictEqual(notice,{kind:'clarification',code})||reply.answer.text!==text||Object.keys(reply.answer).some(key=>
+  !['registryVersion','mode','notice','text','generation','revision','computedAt'].includes(key)))return fail('AI_STATE_CHANGED');
+}
 // A revision alone cannot authorize an unfiltered financial read. New
 // publication receipts sign the exact server-held filter AND all touch stamps.
 // Only a neutral C04 source scope is eligible here; non-empty/unknown filters
@@ -43,13 +70,16 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
-  if(expected.recognitionScopeVersion!==undefined&&expected.recognitionScopeVersion!==1)return fail('AI_STATE_CHANGED');
+  if(expected.recognitionScopeVersion!==undefined&&expected.recognitionScopeVersion!==1||
+   expected.clarificationProtocol!==undefined&&(!publication||expected.clarificationProtocol!==savingsHorizonClarificationVersion||
+    !expected.clarificationTargetDigest||!expected.checkpointHead||!expected.checkpointMac))return fail('AI_STATE_CHANGED');
   return freezeRecognitionValue<JsonObject>({
    ...scope,registryVersion:recognitionContract.registryVersion,registryHash:recognitionWire.registryHash,
    semanticHash:recognitionWire.semanticHash,planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash,
    policyVersion:recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
+   ...(publication&&expected.clarificationProtocol?{clarificationProtocol:expected.clarificationProtocol}:{}),
    ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
    ...(publication&&expected.erasureRevision!==undefined?{erasureRevision:expected.erasureRevision}:{}),
    dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
@@ -107,6 +137,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
    resultDigest:recognitionDigest(stored),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
+  const hasDependencies=deps.length!==0||statementFiles.length!==0;
+  assertValidSignedSavingsHorizon(stored,{requestId:row.id,sourceDigest:recordedSourceDigest,basisDigest:recordedBasisDigest},
+   row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
   const requiredWindows=requiredRecognitionLedgerWindows(stored.staged.execution);
   const statementSet=new Set(statementFiles);
   const windows=stored.ledgerWindows;
@@ -114,8 +147,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const currentLedgerWindowPolicy=scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
-  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,recordedBasis,expected:row.expected,currentLedgerWindowPolicy,
-   recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies:deps.length!==0||statementFiles.length!==0,
+  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,
+   recordedSourceLength:row.request.body.text.length,recordedBasis,expected:row.expected,currentLedgerWindowPolicy,
+   recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies,
    transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
  };
@@ -172,7 +206,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    reply.answer.mode!=='clarification'||reply.answer.notice?.kind!=='clarification'||
    !isDeepStrictEqual(pending.frame,{requestId:prior.checkpoint.head,sourceDigest:prior.recordedSourceDigest,basisDigest:prior.recordedBasisDigest}))
    return null;
-  return {pending,digest:recognitionDigest(pending),checkpoint:prior.checkpoint};
+  if(pending.version!==savingsHorizonClarificationVersion&&pending.version!=='cashneuro-recognition-scalar-gap/1')return fail('AI_STATE_CHANGED');
+  return {pending,digest:recognitionDigest(pending),checkpoint:prior.checkpoint,originalLength:prior.recordedSourceLength};
  };
  const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
   const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"

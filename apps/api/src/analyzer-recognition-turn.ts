@@ -3,7 +3,7 @@ import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts
 import { HttpError } from './types.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import type { RecognitionCalculatorClarification } from './analyzer-recognition-calculator-binding.ts';
+import type { RecognitionPendingCalculatorClarification } from './analyzer-recognition-calculator-binding.ts';
 import { partitionRecognitionReply } from './analyzer-recognition-cases.ts';
 import { projectRecognition } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionProjection } from './analyzer-recognition-catalogue.ts';
@@ -20,7 +20,7 @@ import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 
 type Frame = Readonly<{ requestId: string; sourceDigest: string; basisDigest: string; basis: JsonObject }>;
 type Source = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & { evidence: JsonObject }>;
-type Branch = Readonly<{ id: string; facts: RecognitionFacts; nodes: readonly VerifiedRecognitionNode[]; mode?: 'view' | 'command'; pendingClarification?: RecognitionCalculatorClarification }>;
+type Branch = Readonly<{ id: string; facts: RecognitionFacts; nodes: readonly VerifiedRecognitionNode[]; mode?: 'view' | 'command'; pendingClarification?: RecognitionPendingCalculatorClarification }>;
 type Bound = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & {
   partition: 'exact_partition' | 'opaque'; branches: readonly Branch[];
 }>;
@@ -31,7 +31,7 @@ type Terminal = Readonly<{
   detail?: string;
   nodes?: readonly VerifiedRecognitionNode[];
   output?: JsonValue;
-  pendingClarification?: RecognitionCalculatorClarification;
+  pendingClarification?: RecognitionPendingCalculatorClarification;
 }>;
 type GraphFrame = Readonly<{ nodes: readonly VerifiedRecognitionNode[]; bindings: readonly RecognitionBinding[] }>;
 type Staged = Readonly<{

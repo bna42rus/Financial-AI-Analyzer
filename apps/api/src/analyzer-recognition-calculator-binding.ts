@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
+import { recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
 import { calculatorRateBasisPoints, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -38,6 +38,35 @@ export type RecognitionCalculatorClarification = Readonly<{
   obligations:readonly Obligation[];
 }>;
 const gaps = new WeakMap<RecognitionCalculatorClarification,RecognitionExtractionSource>();
+
+/** Raw original-source proof only. Not a historical witness, executable
+ * recipe, or authority to bind different turns. Only C10 signs receipts. */
+export type RecognitionSavingsHorizonSourceProof = Readonly<{
+  frame:RecognitionSourceFrame;
+  owner:'savings_goal';
+  executionKey:string;
+  variant:'registered';
+  path:readonly ['savings.months'];
+  unit:'month';
+  descriptorDigest:string;
+  draft:JsonObject;
+  obligations:readonly Obligation[];
+}>;
+export type RecognitionSavingsHorizonClarification = RecognitionSavingsHorizonSourceProof &
+  Readonly<{version:typeof savingsHorizonClarificationVersion}>;
+export type RecognitionPendingCalculatorClarification = RecognitionCalculatorClarification | RecognitionSavingsHorizonClarification;
+const savingsHorizonProofs=new WeakMap<RecognitionSavingsHorizonSourceProof,RecognitionExtractionSource>();
+const savingsHorizonBranches=new WeakMap<RecognitionSavingsHorizonSourceProof,Readonly<{source:RecognitionExtractionSource;segment:Segment}>>();
+const savingsHorizonGaps=new WeakMap<RecognitionSavingsHorizonClarification,RecognitionExtractionSource>();
+
+export function recognitionCalculatorClarificationPrompt(gap:RecognitionPendingCalculatorClarification) {
+  if(gap.version===savingsHorizonClarificationVersion)return {code:savingsHorizonClarificationNotice,
+    text:'Для расчёта взноса нужен срок накопления в целых месяцах (от 1 до 600). Напишите, например: «Срок накопления: 12 месяцев».'};
+  return gap.path[0]==='deposit.annualRate'?{code:'ANALYZER_DEPOSIT_RATE_REQUIRED',
+    text:'Для расчёта вклада нужна годовая ставка. Напишите, например: «Ставка вклада: 12% годовых».'}:
+    {code:'ANALYZER_DEPOSIT_TERM_REQUIRED',text:'Для расчёта вклада нужен срок. Напишите, например: «Срок вклада: 12 месяцев».'};
+}
+const savingsHorizonKnown=new Set(['savings.target','savings.initialCapital','savings.annualRate']);
 const firstGapKeys = new Set(['deposit.annualRate','deposit.months']);
 const firstGapDraftFields = new Set(['deposit.principal','deposit.capitalization',...firstGapKeys]);
 
@@ -239,7 +268,7 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
  * A caller may publish more than one such clause only after proving how the entire
  * original source is partitioned. This does not read accounts or perform actions. */
 function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment,
-  allowClarification=false) {
+  missingMode:'none'|'deposit-v1'|'savings-horizon-source'|'savings-horizon-writer'|'savings-horizon-branch'='none') {
   if(!isIssuedRecognitionExtractionSource(source) || source.frame.basisDigest!==recognitionDigest(basis) ||
      basis.registryVersion!==recognitionWire.registry.version || basis.registryHash!==recognitionWire.registryHash ||
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
@@ -393,9 +422,13 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(categoryShadow&&!bound.some(x=>x.dischargesCategoryShadow))return unresolved('ambiguous_source');
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
     const gapKey=missing[0]?.[0];
-    // C06 v1 admits a previously proved whole-year carry, not the new
-    // decimal-year provenance. A partial task must not create that receipt.
-    if(missing.length&&(!allowClarification||segment||!first||owner!=='deposit'||missing.length!==1||
+    const designSavingsHorizon=(((missingMode==='savings-horizon-source'||missingMode==='savings-horizon-writer')&&!segment)||
+      (missingMode==='savings-horizon-branch'&&!!segment))&&!!first&&owner===savingsGoal&&
+      missing.length===1&&gapKey==='savings.months'&&bound.length===savingsHorizonKnown.size&&
+      bound.every(x=>savingsHorizonKnown.has(x.key)&&!x.normalization);
+    // C06 v1 is still deposit-only and cannot carry the separate
+    // decimal-year provenance. Savings horizon uses a distinct draft version.
+    if(missing.length&&!designSavingsHorizon&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
         !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key)||
           x.normalization===exactDecimalYearTermPolicy)))
       return unresolved('missing_calculator_role');
@@ -412,6 +445,27 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     for(const x of bound){
       const path=['parameters',x.key];add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan,x.normalization);
       add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan,x.normalization);
+    }
+    if(designSavingsHorizon){
+      const schema=missing[0]?.[1].members[0]?.schema;
+      if(schema?.role!=='savings.months'||schema.type!=='integer'||schema.unit!=='month'||
+          schema.runtimeConstraints?.minimum!==1||schema.runtimeConstraints?.maximum!==600||
+          typeof native.annualRatePercent!=='string')return unresolved('unregistered_savings_horizon_slot');
+      calculatorRateBasisPoints(native.annualRatePercent);
+      const draft=semantic.tasks[0]!;
+      if(!verifyCalculatorSourceClaims(draft,obligations,source,budget))return unresolved('calculator_coverage_unknown');
+      const proof:RecognitionSavingsHorizonSourceProof=freezeRecognitionValue({
+        frame:source.frame,owner:'savings_goal',executionKey:meta.key,variant:meta.variant,
+        path:['savings.months'],unit:'month',descriptorDigest:recognitionDigest(schema),draft,obligations,
+      });
+      if(missingMode==='savings-horizon-writer') {
+        const gap:RecognitionSavingsHorizonClarification=freezeRecognitionValue({version:savingsHorizonClarificationVersion,...proof});
+        savingsHorizonGaps.set(gap,source);
+        return {status:'savings_horizon_pending' as const,gap};
+      }
+      if(segment)savingsHorizonBranches.set(proof,{source,segment:Object.freeze({...segment})});
+      else savingsHorizonProofs.set(proof,source);
+      return {status:'savings_horizon_source_proof' as const,proof};
     }
     if(missing.length) {
       // The registry codec already validated each observed slot. The native
@@ -454,10 +508,59 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
  * source, never for a segment or relationship. */
 export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment) {
   const bound=bindCalculatorSource(source,basis,budget,segment);
-  return bound.status==='clarification_pending'?unresolved('missing_calculator_role'):bound;
+  return bound.status==='clarification_pending'||bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?
+    unresolved('missing_calculator_role'):bound;
 }
 export function bindRecognitionCalculatorOrClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget) {
-  return bindCalculatorSource(source,basis,budget,undefined,true);
+  const bound=bindCalculatorSource(source,basis,budget,undefined,'deposit-v1');
+  return bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?unresolved('missing_calculator_role'):bound;
+}
+
+/** Separate opt-in writer entry point. End-to-end source binding is the same
+ * pass as for complete calculators and /1; it never rescans or calls a model. */
+export function bindRecognitionCalculatorWithSavingsHorizon(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+  const bound=bindCalculatorSource(source,basis,budget,undefined,'savings-horizon-writer');
+  return bound.status==='savings_horizon_source_proof'?unresolved('missing_calculator_role'):bound;
+}
+
+export function isIssuedRecognitionPendingCalculatorClarification(gap:RecognitionPendingCalculatorClarification,source:RecognitionExtractionSource){
+  return gap.version===savingsHorizonClarificationVersion?savingsHorizonGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source):
+    isIssuedRecognitionCalculatorClarification(gap,source);
+}
+
+export function proveRecognitionSavingsHorizonSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget) {
+  const result=bindCalculatorSource(source,basis,budget,undefined,'savings-horizon-source');
+  return result.status==='savings_horizon_source_proof'?result:unresolved('not_one_missing_savings_horizon');
+}
+
+export function isRecognitionSavingsHorizonSourceProof(proof:RecognitionSavingsHorizonSourceProof,source:RecognitionExtractionSource){
+  return savingsHorizonProofs.get(proof)===source&&isIssuedRecognitionExtractionSource(source);
+}
+
+/** Supplies only a typed blocked occurrence inside an independently proved
+ * branch partition; it is deliberately not a whole-source C06 receipt. */
+export function proveRecognitionSavingsHorizonBranchSource(source:RecognitionExtractionSource,basis:JsonObject,
+  budget:RecognitionWorkBudget,segment:Segment){
+  const result=bindCalculatorSource(source,basis,budget,segment,'savings-horizon-branch');
+  return result.status==='savings_horizon_source_proof'?result:unresolved('not_one_missing_savings_horizon');
+}
+
+export function isRecognitionSavingsHorizonBranchSourceProof(proof:RecognitionSavingsHorizonSourceProof,
+  source:RecognitionExtractionSource,segment:Segment){
+  const issued=savingsHorizonBranches.get(proof);
+  return issued?.source===source&&isDeepStrictEqual(issued.segment,segment)&&isIssuedRecognitionExtractionSource(source);
+}
+
+/** A labeled exact reply literal for one registered slot. This does not
+ * consume a pending question, reuse its basis, or authorize compiling even
+ * if a caller has an in-process source proof for another request. */
+export function proveRecognitionSavingsHorizonLiteral(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
+      basis.registryVersion!==recognitionWire.registry.version||basis.registryHash!==recognitionWire.registryHash||
+      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_savings_horizon_source');
+  const goal=owners.get(savingsGoal)!;
+  return proposeRecognitionLiteral(source,{frame:source.frame,executionKey:goal.key,variant:goal.variant,
+    path:['savings.months'],mode:'hypothesis'},budget);
 }
 
 const jsonRecord = (value:unknown):value is JsonObject => value!==null&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype;
@@ -534,6 +637,50 @@ export function matchesRecognitionCalculatorClarificationShape(raw:unknown,budge
   }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return false;throw error;}
 }
 
+/** A /2 draft remains an inert JSON value. This checker may only be used
+ * after C10 has verified the containing scoped publication's HMAC. */
+export function matchesRecognitionSavingsHorizonClarificationShape(raw:unknown,budget:RecognitionWorkBudget,sourceLength:number):
+ raw is RecognitionSavingsHorizonClarification {
+  if(!jsonRecord(raw)||!exactKeys(raw,['version','frame','owner','executionKey','variant','path','unit','descriptorDigest','draft','obligations']))return false;
+  const {frame,path,unit,draft,obligations}=raw,goal=owners.get(savingsGoal);
+  if(!goal||raw.version!==savingsHorizonClarificationVersion||raw.owner!==savingsGoal||raw.executionKey!==goal.key||
+      raw.variant!==goal.variant||!Array.isArray(path)||path.length!==1||path[0]!=='savings.months'||unit!=='month'||
+      !jsonRecord(frame)||!exactKeys(frame,['requestId','basisDigest','sourceDigest'])||typeof frame.requestId!=='string'||!frame.requestId||
+      !hash(frame.sourceDigest)||!hash(frame.basisDigest)||!Number.isSafeInteger(sourceLength)||sourceLength<1||sourceLength>16384||
+      !jsonRecord(draft)||!exactKeys(draft,['action','subject','operation','parameters'])||!jsonRecord(draft.parameters)||
+      !exactKeys(draft.parameters,[...savingsHorizonKnown])||!Array.isArray(obligations)||obligations.length!==9||
+      !isDeepStrictEqual({action:draft.action,subject:draft.subject,operation:draft.operation},goal.surface))return false;
+  try{
+    const descriptor=recognitionCalculatorSlot(goal.key,goal.variant,['savings.months'],budget)?.slot;
+    if(descriptor?.role!=='savings.months'||descriptor.type!=='integer'||descriptor.unit!=='month'||
+      descriptor.runtimeConstraints?.minimum!==1||descriptor.runtimeConstraints?.maximum!==600||
+      recognitionDigest(descriptor)!==raw.descriptorDigest)return false;
+    const wanted=new Map<string,Pick<Atom,'kind'|'path'|'normalized'|'role'|'unit'>>([
+      ['calculator:intent',{kind:'intent',path:['action'],normalized:draft.action!,role:'arithmetic_calculation',unit:null}],
+      ['calculator:subject',{kind:'subject',path:['subject'],normalized:draft.subject!,role:'typed_subject',unit:null}],
+      ['calculator:operation',{kind:'operation',path:['operation'],normalized:draft.operation!,role:'registry_operation',unit:null}],
+    ]);
+    for(const field of savingsHorizonKnown){
+      const scalar=recognitionCalculatorSlot(goal.key,goal.variant,[field],budget);
+      if(!scalar||!scalar.slot.unit)return false;
+      const value=draft.parameters[field]!, actual=scalar.decode(value);
+      if(field==='savings.annualRate')calculatorRateBasisPoints(actual as string);
+      const atom={kind:'parameter' as const,path:['parameters',field],normalized:value,role:field,unit:scalar.slot.unit};
+      for(const token of ['role','value'])wanted.set(`calculator:${field}:${token}`,atom);
+    }
+    for(const obligation of obligations){
+      budget.tick();
+      if(!jsonRecord(obligation)||!exactKeys(obligation,['id','atom','start','end'])||typeof obligation.id!=='string'||
+        typeof obligation.start!=='number'||typeof obligation.end!=='number'||!Number.isSafeInteger(obligation.start)||
+        !Number.isSafeInteger(obligation.end)||obligation.start<0||obligation.end<=obligation.start||obligation.end>sourceLength)return false;
+      const atom=wanted.get(obligation.id);
+      if(!atom||!isDeepStrictEqual(obligation.atom,{...atom,branch:'calculator',owner:savingsGoal,polarity:'positive',scope:'hypothetical'}))return false;
+      wanted.delete(obligation.id);
+    }
+    return wanted.size===0;
+  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return false;throw error;}
+}
+
 export type RecognitionCalculatorClarificationCompletion = Readonly<{
   frame:RecognitionSourceFrame;
   expectedTask:JsonObject;
@@ -563,7 +710,25 @@ export function proposeRecognitionCalculatorClarificationCompletion(gap:Recognit
   const literal=proposeRecognitionLiteral(source,{frame:source.frame,executionKey:gap.executionKey,variant:gap.variant,
     path:[key],mode:'hypothesis'},budget);
   if(literal.status!=='literal_proposal')return {status:'invalid_reply' as const};
-  const meta=owners.get(gap.owner)!;
+  return proposeLiteralCompletion(gap,source,literal,budget);
+}
+
+/** C10/store must separately authenticate and reserve the exact active /2
+ * parent. Never calls a model or recognizes this as an independent request. */
+export function proposeRecognitionSavingsHorizonCompletion(gap:RecognitionSavingsHorizonClarification,
+  originalLength:number,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget) {
+  if(!isIssuedRecognitionExtractionSource(source)||gap.frame.requestId===source.frame.requestId||
+      basis.checkpointHead!==gap.frame.requestId||basis.clarificationTargetDigest!==recognitionDigest(gap)||
+      basis.clarificationProtocol!==savingsHorizonClarificationVersion||!hash(basis.checkpointMac)||
+      !matchesRecognitionSavingsHorizonClarificationShape(gap,budget,originalLength))return {status:'invalid_reply' as const};
+  const literal=proveRecognitionSavingsHorizonLiteral(source,basis,budget);
+  if(literal.status!=='literal_proposal'||literal.sourceUnit!=='month')return {status:'invalid_reply' as const};
+  return proposeLiteralCompletion(gap,source,literal,budget);
+}
+
+function proposeLiteralCompletion(gap:RecognitionPendingCalculatorClarification, source:RecognitionExtractionSource,
+  literal:Extract<ReturnType<typeof proposeRecognitionLiteral>,{status:'literal_proposal'}>,budget:RecognitionWorkBudget){
+  const key=gap.path[0],text=source.evidence.text,meta=owners.get(gap.owner)!;
   const parameters={...gap.draft.parameters as JsonObject,[key]:literal.normalizedValue};
   const native:JsonObject={};
   try{
@@ -579,6 +744,8 @@ export function proposeRecognitionCalculatorClarificationCompletion(gap:Recognit
       role:key,unit:literal.sourceUnit,polarity:'positive',scope:'hypothetical',normalized:literal.normalizedValue};
     const obligations:Obligation[]=[{id:'calculator:'+key+':role',atom:localAtom,...literal.spans.label},
       {id:'calculator:'+key+':value',atom:localAtom,...literal.spans.value}];
+    if(gap.version===savingsHorizonClarificationVersion)
+      obligations.push({id:'calculator:'+key+':unit',atom:localAtom,...literal.spans.unit});
     const planNode:VerifiedRecognitionNode={id:'calculator',...meta.leaf,visible:true,variant:'registered',proof:'true',parameters};
     const coverage=compareRecognitionCoverage({original:text,obligations,
       claims:[...gap.obligations.map(o=>({occurrence:o.id,atom:o.atom})),

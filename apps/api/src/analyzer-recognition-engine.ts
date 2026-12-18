@@ -11,8 +11,11 @@ import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { AssistantProvider } from './analyzer-assistant-provider.ts';
 import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
-import type { RecognitionCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
-import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, isIssuedRecognitionCalculatorClarification } from './analyzer-recognition-calculator-binding.ts';
+import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
+import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
+  isIssuedRecognitionPendingCalculatorClarification, recognitionCalculatorClarificationPrompt } from './analyzer-recognition-calculator-binding.ts';
+import { bindRecognitionIsolatedLocalPair, isRecognitionIsolatedLocalPair } from './analyzer-recognition-isolated-local-pair.ts';
+import type { RecognitionIsolatedLocalPair } from './analyzer-recognition-isolated-local-pair.ts';
 import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
 import { bindRecognitionFormula, recognitionFormulaPorts } from './analyzer-recognition-formula.ts';
 import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
@@ -86,6 +89,7 @@ type Runtime = Readonly<{
   credentials: Readonly<{ apiKey: string }>;
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
+  writeSavingsHorizonClarification?:true;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
 const counterfactualParserProbes = new WeakSet<Runtime>();
@@ -105,6 +109,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
+  options?: Readonly<{writeSavingsHorizonClarification?:true}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -113,7 +118,8 @@ export function createRecognitionHttpTestRuntime(
     if (!certificate || !complete || String(target) !== certificate.endpoint || typeof options?.body !== 'string') return refused();
     return complete(options.body);
   };
-  const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication });
+  const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
+    ...(options?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
@@ -276,10 +282,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
 function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
   const pending = staged.outcomes.length===1 && staged.outcomes[0]?.status==='clarify' ? staged.outcomes[0].pendingClarification : undefined;
   if(pending&&!staged.execution&&staged.planDigest===null) {
-    const rate=pending.path[0]==='deposit.annualRate';
-    return {registryVersion,mode:'clarification',notice:{kind:'clarification',code:rate?'ANALYZER_DEPOSIT_RATE_REQUIRED':'ANALYZER_DEPOSIT_TERM_REQUIRED'},
-      text:rate?'Для расчёта вклада нужна годовая ставка. Напишите, например: «Ставка вклада: 12% годовых».':
-        'Для расчёта вклада нужен срок. Напишите, например: «Срок вклада: 12 месяцев».'};
+    const {code,text}=recognitionCalculatorClarificationPrompt(pending);
+    return {registryVersion,mode:'clarification',notice:{kind:'clarification',code},text};
   }
 
   if (!staged.execution?.outputs.length) return { registryVersion, mode: 'unavailable',
@@ -381,7 +385,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const { question: original, requestId } = context.environment;
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
-  let clarification: RecognitionCalculatorClarification | null = null;
+  let clarification: RecognitionPendingCalculatorClarification | null = null;
   let reference: PositiveReference | null = null;
   let comparison: PositiveComparison | null = null;
   let creditPorts: ReturnType<typeof recognitionCreditModePorts> | null = null;
@@ -393,13 +397,22 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let glossary: ReturnType<typeof bindRecognitionGlossary> = null;
   let glossaryPorts: ReturnType<typeof recognitionGlossaryPorts> | null = null;
   let ledgerHead: RecognitionLedgerHead | null = null;
+  let isolatedPair: RecognitionIsolatedLocalPair | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
+    (!isolatedPair || isRecognitionIsolatedLocalPair(isolatedPair,source)) &&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
       (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
-  const branchId = (proof: Meaning) => proofs.length === 1 ? 'request' : proof.node.id;
+  const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedPair ? 'request' : proof.node.id;
+  const matchesPairOutcomes = (pair:RecognitionIsolatedLocalPair,outcomes:Staged['outcomes']) =>
+    outcomes.length===2 && pair.isolation.groups.every((group,i)=>{
+      const row=outcomes[i];
+      if(!row||row.id!==group.id||row.pendingClarification!==undefined||row.output!==undefined)return false;
+      return group.id===pair.blockedId ? row.status==='unresolved'&&isDeepStrictEqual(row.nodes,[]) :
+        row.status==='semantic_ready'&&isDeepStrictEqual(row.nodes,[pair.ready.node]);
+    });
   let plan: SealedRecognitionPlan | undefined;
   let claimed = false, dispatched = false;
   const { certificate } = runtime;
@@ -446,6 +459,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         };
         const continuation=await context.readRecognitionCalculatorContinuation();
         if (continuation&&isIssuedRecognitionCalculatorContinuation(continuation,issuedSource.frame)) proofs=[continuation];
+        if(context.requiresSavingsHorizonReply&&!proofs.length)return {...sourceReceipt,partition:'opaque',
+          branches:[detectorBranch('request',null,'local',false)]};
         glossary=continuation?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
         const segments = continuation || glossary ? null : independentSegments(issuedSource, budget);
         if (continuation) {
@@ -470,6 +485,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         } else if (segments) {
           const bound = segments.map(span => bindLeaf(span));
           if (bound.every((p, i): p is NonNullable<typeof p> => !!p && p.node.id === segments[i]!.id)) proofs = bound;
+          else {
+            isolatedPair=bindRecognitionIsolatedLocalPair(issuedSource,frame.basis,segments,budget);
+            if(isolatedPair)proofs=[isolatedPair.ready];
+          }
         } else {
           const compared = bindRecognitionLedgerComparison(issuedSource, frame.basis, budget);
           if (compared.status === 'proven') {
@@ -482,9 +501,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
             if (read.status === 'proven') { proofs = [read]; if (read.mode==='standalone' && read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
             else {
-              const calc = bindRecognitionCalculatorOrClarification(issuedSource, frame.basis, budget);
+              const calc = context.permitsSavingsHorizonWriter?
+                bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget):
+                bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget);
               if (calc.status === 'proven') proofs = [calc];
-              else if(calc.status==='clarification_pending'&&isIssuedRecognitionCalculatorClarification(calc.gap,issuedSource))
+              else if((calc.status==='clarification_pending'||calc.status==='savings_horizon_pending')&&
+                isIssuedRecognitionPendingCalculatorClarification(calc.gap,issuedSource))
                 clarification=calc.gap;
               else {
                 const formula = bindRecognitionFormula(issuedSource, frame.basis, budget);
@@ -523,7 +545,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       // the observer must not change admissibility. Only binders, never the
       // request, assign task IDs. Inherited edits stay single and unmodified.
       const first = proofs[0];
-      if (first && !mockProof) {
+      if (first && !mockProof && !isolatedPair) {
         const semantic = comparison?.semantic ?? (reference ? reference.semantic : proofs.length === 1 ? first.semantic : decodeRecognitionSemantic(JSON.stringify({
           tasks: proofs.map(p => ({ ...p.expectedTask, id: p.node.id })),
         })));
@@ -531,12 +553,19 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           basisDigest: frame.basisDigest, semantic, mode: reference ? 'same_turn_reference' : first.mode, sourceProof: observedSourceProof(first),
           sourceProofs: proofs.map(observedSourceProof) });
       }
-      if (clarification&&source&&isIssuedRecognitionCalculatorClarification(clarification,source)) return {
+      if (clarification&&source&&isIssuedRecognitionPendingCalculatorClarification(clarification,source)) return {
         ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],pendingClarification:clarification,facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
           noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
         }}],
       };
+      if(isolatedPair){
+        if(!sourceProofCurrent())return refused();
+        const pair=isolatedPair;
+        return {...sourceReceipt,partition:'exact_partition',branches:pair.isolation.groups.map((group):Branch=>
+          group.id===pair.blockedId ? {id:group.id,nodes:[],facts:{origin:'local',access:'allowed',schemaOK:true,
+            sourceIntact:true,proof:'unknown',modelPermitted:false}} : detectorBranch(group.id,pair.ready,'local',false))};
+      }
       const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'?'compute':null;
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
         branches: first ? proofs.map(p => detectorBranch(branchId(p), p, 'local', !!mockProof)) : natural
@@ -608,6 +637,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     resolveData: refused,
     resolveViewsAndCommands: refused,
     graph: async outcomes => {
+      if(isolatedPair){
+        if(!sourceProofCurrent()||!matchesPairOutcomes(isolatedPair,outcomes))return refused();
+        return {nodes:[isolatedPair.ready.node],bindings:[]};
+      }
       if (!sourceProofCurrent() || outcomes.length !== proofs.length || !proofs.every(p => {
         const branch = outcomes.find(o => o.id === branchId(p));
         return branch?.status === (p.node.proof==='model_only'?'interpreted_needs_compilation':'semantic_ready') &&
@@ -692,7 +725,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
       }
       let answer: Answer;
-      if (comparison) {
+      if(isolatedPair){
+        const pair=isolatedPair, roots=staged.execution?.outputs, root=roots?.length===1?roots[0]:undefined;
+        if(!plan||dispatched||!sourceProofCurrent()||!matchesPairOutcomes(pair,staged.outcomes)||
+           !root||root.id!==pair.ready.node.id||transactions.size||files.size||staged.planDigest!==plan.planDigest)return false;
+        const part=rootAnswer(root,'deterministic',pair.ready,true).answer;
+        // A text-only result cannot act as the typed output of a sibling or
+        // imply an active C06 question for an incompletely implemented graph.
+        answer={registryVersion,mode:part.mode,text:pair.isolation.groups.map((g,i)=>(i+1)+'. '+(g.id===pair.blockedId?
+          'Взнос на цель не рассчитан: не указан срок накопления.':part.text)).join('\n')};
+      }else if (comparison) {
         const rows=staged.execution?.outputs, root=rows?.length===1?rows[0]:undefined;
         const output=root?.outputs.length===1?root.outputs[0]:undefined, fact=output?.fact;
         if(!plan||root?.id!==comparison.nodes[2]!.id||output?.key!==recognitionLedgerComparisonOutput||!fact)return false;

@@ -34,10 +34,11 @@ import {HttpError} from './types.ts';
 import type {RecognitionCertificate,RecognitionDispatch} from './analyzer-recognition-dispatch.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import type {RecognitionCalculatorClarification,RecognitionCalculatorClarificationCompletion} from './analyzer-recognition-calculator-binding.ts';
+import {recognitionFinalSlotBudget} from './analyzer-recognition-capacity.ts';
+import type {RecognitionPendingCalculatorClarification,RecognitionCalculatorClarificationCompletion} from './analyzer-recognition-calculator-binding.ts';
 import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
-import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
@@ -57,6 +58,7 @@ export type NextStoreContext={session:PrototypeSession;environment:Environment;c
  readCanonicalNames(budget:Parameters<BindNames>[2]):Promise<ReturnType<BindNames>>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
 const fail=(code:string):never=>{throw new HttpError(409,code);};
+const maxStoredMessages=100;
 // An old unstamped row can retain only its original unchanged-revision replay/claim
 // when no message erasure has occurred since migration. This does not issue it
 // an epoch, and is never sufficient for history or a continuation witness.
@@ -65,6 +67,8 @@ const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeIntege
 
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher:typeof fetch;
+ /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
+ writeSavingsHorizonClarification?:true;
 }>;
 type LedgerCalendarModule=typeof import('./analyzer-recognition-ledger-window.ts');
 type ExactLedgerWindowRead=LedgerCalendarModule['readExactRecognitionCalendarWindow'];
@@ -109,6 +113,9 @@ export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:Re
 }
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
  readRecognitionCalculatorContinuation():Promise<RecognitionCalculatorClarificationCompletion|null>;
+ readonly requiresSavingsHorizonReply:boolean;
+ /** Store-owned capacity permission, measured also when resuming an old lease. */
+ readonly permitsSavingsHorizonWriter:boolean;
  readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[]):Promise<boolean>;
 }>;
@@ -171,22 +178,38 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   catalogSource:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>;completion?:RecognitionCalculatorClarificationCompletion}>;
  let admissionSource:AdmissionSource|undefined;
  let issuedCalculatorContinuation:RecognitionCalculatorClarificationCompletion|undefined;
- const bindAdmittedCalculatorReply=async(db:PoolClient,gap:RecognitionCalculatorClarification,expected:Expected,
-  input:{now:string;global?:unknown},anchorExact:string,periodExact:string):Promise<AdmissionSource>=>{
-  // Only for the active authenticated question and only for an apparent
-  // explicit slot assignment. The normal route retains lazy extraction.
+ const extractCalculatorAtAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},
+  anchorExact:string,periodExact:string,finalSlot=false)=>{
+  // Only the active scalar reply and the rare /2 admission-cap check need
+  // extraction here. All normal turns retain lazy source issuance.
   const sourceModule=await import('./analyzer-recognition-entity-source.ts');
-  const calculator=await import('./analyzer-recognition-calculator-binding.ts');
   const basis=reader!.recognitionBasis({request,expected,input,anchorExact,periodExact},true);
   const frame=Object.freeze({requestId:body.id,sourceDigest:hashSource(),basisDigest:recognition!.wire.recognitionDigest(basis)});
-  const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+  const started=performance.now();
   const catalogSource=await yandexCatalogWithNameEvidence(db,userId);
+  const allowance=recognitionWorkBudget((finalSlot?performance.now():started)+5000,()=>performance.now());
+  const capacity=finalSlot?recognitionFinalSlotBudget(allowance):undefined;
+  const budget=capacity?.budget??allowance;
   const issued=Object.freeze(sourceModule.issueRecognitionCatalogSource(frame,body.text,catalogSource,budget));
-  if(issued.status!=='issued')return {frame,issued,catalogSource};
-  const extraction=await import('./analyzer-recognition-extraction-source.ts');
-  revokeIssuedHandle=()=>extraction.retireRecognitionExtractionSource(issued.source);
-  const proposed=calculator.proposeRecognitionCalculatorClarificationCompletion(gap,issued.source,basis,budget);
-  if(proposed.status==='invalid_reply')return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+  if(issued.status==='issued'){
+   const extraction=await import('./analyzer-recognition-extraction-source.ts');
+   revokeIssuedHandle=()=>extraction.retireRecognitionExtractionSource(issued.source);
+  }
+  return {frame,issued,catalogSource,basis,budget,capacity};
+ };
+ const bindAdmittedCalculatorReply=async(db:PoolClient,gap:RecognitionPendingCalculatorClarification,originalLength:number,expected:Expected,
+  input:{now:string;global?:unknown},anchorExact:string,periodExact:string):Promise<AdmissionSource>=>{
+  const calculator=await import('./analyzer-recognition-calculator-binding.ts');
+  const {frame,issued,catalogSource,basis,budget}=await extractCalculatorAtAdmission(db,expected,input,anchorExact,periodExact);
+  if(issued.status!=='issued'){
+   if(gap.version===savingsHorizonClarificationVersion)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+   return {frame,issued,catalogSource};
+  }
+  const proposed=gap.version===savingsHorizonClarificationVersion?
+   calculator.proposeRecognitionSavingsHorizonCompletion(gap,originalLength,issued.source,basis,budget):
+   calculator.proposeRecognitionCalculatorClarificationCompletion(gap,issued.source,basis,budget);
+  if(proposed.status==='invalid_reply'||gap.version===savingsHorizonClarificationVersion&&proposed.status!=='completion_proposed')
+   return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
   return {frame,issued,catalogSource,...(proposed.status==='completion_proposed'?{completion:proposed.completion}:{})};
  };
  const submitted=recognition?createHmac('sha256',key).update('recognition-input/1\0'+
@@ -221,6 +244,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  };
  const own=(db:PoolClient)=>db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact",
   execution_until>clock_timestamp() AS "leaseActive" FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 FOR UPDATE`,[userId,body.id]);
+ const messageCount=async(db:PoolClient)=>Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',
+  [userId,body.chatId])).rows[0].n);
  const savedContext=async(db:PoolClient)=>{
   const row=(await db.query('SELECT conversation,chat_epoch,generation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[userId,body.chatId])).rows[0];
   if(row&&(row.chat_epoch!==scope.chatEpoch||row.generation!==scope.generation))fail('AI_STATE_CHANGED');
@@ -316,8 +341,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    const global=await analyzerTaskContext(db,userId,{generation:body.generation});
    if(global.revision!==body.globalRevision||(await db.query('SELECT invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0].invalidated)fail('AI_CONTEXT_CHANGED');
-   const checkpoint=await savedContext(db),count=Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,body.chatId])).rows[0].n);
-   if(count>=100)fail('MESSAGE_LIMIT');if(!checkpoint&&count)fail('AI_CHAT_PROTOCOL_CHANGED');
+   const checkpoint=await savedContext(db),count=await messageCount(db);
+   if(count>=maxStoredMessages)fail('MESSAGE_LIMIT');if(!checkpoint&&count)fail('AI_CHAT_PROTOCOL_CHANGED');
    const previous=checkpoint&&publication?await reader!.readPublicationHead(db,checkpoint):null;
    if(checkpoint&&publication&&!previous)fail('AI_STATE_CHANGED');
    if(checkpoint&&!publication)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
@@ -326,19 +351,40 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
    const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const,erasureRevision:now.erasureRevision}:{}),
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,timezone:now.timezone};
-   if(previous&&previous.expected.erasureRevision===expected.erasureRevision&&
-     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
-     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
-     recognitionHasUnfilteredLedgerScope(previous.recordedBasis)){
-    const gap=reader!.calculatorGapFromPublication(previous);
-    if(gap){
-     // The existing per-chat advisory lock and workspace lock are held.
-     // Persist the exact current question target in this immutable lease,
-     // and parse/rebind the new literal in the same admission transaction.
-     expected.clarificationTargetDigest=gap.digest;
-     if(body.text.includes(':'))
-      admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,expected,input,cycle.anchorExact,cycle.startExact);
-    }
+   const gap=previous&&reader!.calculatorGapFromPublication(previous);
+   const sameClarificationBasis=previous&&previous.expected.erasureRevision===expected.erasureRevision&&
+    previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
+    previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
+    recognitionHasUnfilteredLedgerScope(previous.recordedBasis);
+   if(gap?.pending.version===savingsHorizonClarificationVersion){
+    // Reject a revoked target before it can fall through to ordinary topic
+    // recognition or silently replace the still-authenticated question.
+    if(!sameClarificationBasis||!pgRevision(expected.erasureRevision))return fail('AI_STATE_CHANGED');
+    if(!body.text.includes(':'))return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+    expected.clarificationProtocol=savingsHorizonClarificationVersion;
+   }
+   if(gap&&sameClarificationBasis){
+    // Per-chat advisory and workspace locks are both held. The durable
+    // challenge includes the exact active head, MAC and target digest.
+    expected.clarificationTargetDigest=gap.digest;
+    if(body.text.includes(':'))
+     admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,gap.originalLength,expected,input,cycle.anchorExact,cycle.startExact);
+   }
+   if(publication&&transport?.writeSavingsHorizonClarification===true&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
+    // Do not admit a durable request which can never publish its question.
+    // Only the proved /2 case is refused: a complete ordinary calculation
+    // still gets the final slot. Reuse this exact source if it is admitted.
+    const {frame,issued,catalogSource,basis,budget,capacity}=await extractCalculatorAtAdmission(db,expected,input,
+     cycle.anchorExact,cycle.startExact,true);
+    try{
+     capacity!.check();
+     if(issued.status!=='issued')return fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
+     const calculator=await import('./analyzer-recognition-calculator-binding.ts');
+     const checked=calculator.proveRecognitionSavingsHorizonSource(issued.source,basis,budget);
+     capacity!.check(); // including limits caught by the scalar or whole-source binder
+     if(checked.status==='savings_horizon_source_proof')return fail('MESSAGE_LIMIT');
+    }catch(error){if(error instanceof RecognitionWorkLimit)return fail('ASSISTANT_TURN_DEADLINE');throw error;}
+    admissionSource={frame,issued,catalogSource};
    }
    // Only a new request in the same authorized chat may retire an expired
    // claim that cannot execute against these revisions. Retain all paid
@@ -373,6 +419,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   }
   claimed=true;
   const expected=claim.row.expected as Expected;
+  const requiresSavingsHorizonReply=expected.clarificationProtocol===savingsHorizonClarificationVersion;
   const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
@@ -381,7 +428,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     publication&&!canResumeErasure(expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
-      active.expected.clarificationTargetDigest!==expected.clarificationTargetDigest)))fail('AI_CONTEXT_CHANGED');
+      active.expected.clarificationTargetDigest!==expected.clarificationTargetDigest||
+      active.expected.clarificationProtocol!==expected.clarificationProtocol)))fail('AI_CONTEXT_CHANGED');
    await guardGlobal(db,expected,claim.row.input.global);
    const checkpoint=await savedContext(db);
    if((checkpoint?.mac??null)!==expected.checkpointMac||
@@ -423,19 +471,27 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     }
    }
    const checkpoint=await savedContext(db);
-   if(expected.clarificationTargetDigest&&body.text.includes(':')&&!admissionSource){
+   if(expected.clarificationTargetDigest&&(requiresSavingsHorizonReply||body.text.includes(':'))&&!admissionSource){
     // Expired-owner recovery checks the same immutable target before
     // issuing another turn-scoped capability; completed IDs never enter.
     const previous=checkpoint?await reader!.readPublicationHead(db,checkpoint):null;
     const target=previous&&reader!.calculatorGapFromPublication(previous);
-    if(!target||target.digest!==expected.clarificationTargetDigest)return fail('AI_STATE_CHANGED');
-    admissionSource=await bindAdmittedCalculatorReply(db,target.pending,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact);
+    if(!target||target.digest!==expected.clarificationTargetDigest||
+      requiresSavingsHorizonReply!==(target.pending.version===savingsHorizonClarificationVersion))return fail('AI_STATE_CHANGED');
+    if(body.text.includes(':'))admissionSource=await bindAdmittedCalculatorReply(db,target.pending,target.originalLength,expected,
+      claim.row.input,claim.row.anchorExact,claim.row.periodExact);
    }
-   return {checkpoint,catalogSource:admissionSource?.catalogSource??await yandexCatalogWithNameEvidence(db,userId),receipt:recovered};
+   if(requiresSavingsHorizonReply&&!admissionSource?.completion)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+   // Never re-enable /2 at the final slot from a new engine allowance or a
+   // recovered older claim. No new durable field or /1 basis change.
+   const permitsSavingsHorizonWriter=!!publication&&transport?.writeSavingsHorizonClarification===true&&
+    !expected.clarificationTargetDigest&&await messageCount(db)<maxStoredMessages-1;
+   return {checkpoint,catalogSource:admissionSource?.catalogSource??await yandexCatalogWithNameEvidence(db,userId),
+    receipt:recovered,permitsSavingsHorizonWriter};
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
-   if(!validNextReceiptRoute(receipt)||recognition&&(receipt.route||receipt.calls.length>1)||
+   if(!validNextReceiptRoute(receipt)||requiresSavingsHorizonReply&&receipt.calls.length||recognition&&(receipt.route||receipt.calls.length>1)||
     receipt.route&&(weakRecoveryRoute(receipt)?provider.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
@@ -554,6 +610,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const {dispatch,certificate,http,credentials,fetcher}=recognition;
    return {basis,readRecognitionExtraction:(budget:Parameters<BindNames>[2])=>withExtraction(budget,(_module,_frame,issued)=>issued),
    async dispatchPrimary(quote:RecognitionDispatch){
+    if(requiresSavingsHorizonReply)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
     if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
     if(!certificate||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
      !isDeepStrictEqual(quote.certificate.price,provider.policy.price)||quote.bound.modelVersion!==provider.model.bound.modelVersion||
@@ -588,7 +645,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    await db.query("UPDATE commerce.analyzer_request SET state='completed',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received'",[userId,body.id]);
   };
   if(publicationExecute){
-   if(!publication||!primary||!recognition||!sourceDigest||!basisDigest)return fail('AI_CHAT_PROTOCOL_CHANGED');
+   if(!publication||!primary||!recognition||!basis||!sourceDigest||!basisDigest)return fail('AI_CHAT_PROTOCOL_CHANGED');
    let reply:NextRecognitionPublicationReply|undefined,attempted=false;
    // Admission and C10 must agree on the same live authenticated recipe.
    // Re-reading only the receipt/HMAC would miss lost source authority.
@@ -632,6 +689,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      ledgerWindowReads.set(key,result.manifest);
      return result;
     }}:{}),
+    requiresSavingsHorizonReply,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
     readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[]){
      if(attempted)return fail('AI_STATE_CHANGED');
@@ -666,17 +724,35 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       if(!pending||staged.outcomes.length!==1||staged.outcomes[0]?.status!=='clarify'||staged.outcomes[0].nodes?.length||
        staged.planDigest!==null||staged.execution!==null||dependencies.length||statementFiles.length||receipt.calls.length||
        answerInput.mode!=='clarification'||answerInput.notice?.kind!=='clarification'||
-       answerInput.notice.code!==(pending.path[0]==='deposit.annualRate'?'ANALYZER_DEPOSIT_RATE_REQUIRED':'ANALYZER_DEPOSIT_TERM_REQUIRED')||
+       answerInput.notice.code!==calculator.recognitionCalculatorClarificationPrompt(pending).code||
        answerInput.calculation!==undefined||answerInput.sources!==undefined||answerInput.report!==undefined||
-       !isDeepStrictEqual(pending.frame,{requestId:body.id,sourceDigest,basisDigest})||
-       !calculator.matchesRecognitionCalculatorClarificationShape(pending,recognitionWorkBudget(deadline,()=>performance.now())))
-        return fail('NEXT_RESULT_INVALID');
+       !isDeepStrictEqual(pending.frame,{requestId:body.id,sourceDigest,basisDigest}))return fail('NEXT_RESULT_INVALID');
+      const budget=recognitionWorkBudget(deadline,()=>performance.now());
+      if(pending.version===savingsHorizonClarificationVersion){
+       if(!initial.permitsSavingsHorizonWriter||expected.clarificationTargetDigest||expected.clarificationProtocol||
+          expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||
+          basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
+          !isDeepStrictEqual(answerInput.notice,{kind:'clarification',code:calculator.recognitionCalculatorClarificationPrompt(pending).code})||
+          answerInput.text!==calculator.recognitionCalculatorClarificationPrompt(pending).text||
+          Object.keys(answerInput).some(key=>!['registryVersion','mode','notice','text'].includes(key))||
+          !calculator.matchesRecognitionSavingsHorizonClarificationShape(pending,budget,body.text.length))return fail('NEXT_RESULT_INVALID');
+      }else if(!calculator.matchesRecognitionCalculatorClarificationShape(pending,budget))return fail('NEXT_RESULT_INVALID');
      }
      if(issuedCalculatorContinuation&&(!sourceFrame||!isIssuedRecognitionCalculatorContinuation(issuedCalculatorContinuation,sourceFrame)||
         !expected.clarificationTargetDigest||staged.outcomes.length!==1||staged.outcomes[0]?.status!=='semantic_ready'||
         !isDeepStrictEqual(staged.outcomes[0].nodes,[issuedCalculatorContinuation.node])||
         !staged.planDigest||staged.execution?.status!=='ok'||dependencies.length||statementFiles.length||receipt.calls.length))
       return fail('NEXT_RESULT_INVALID');
+     if(requiresSavingsHorizonReply){
+      if(!issuedCalculatorContinuation||pending||receipt.calls.length||dependencies.length||statementFiles.length)
+       return fail('NEXT_RESULT_INVALID');
+      const output=staged.execution?.outputs.length===1&&staged.execution.outputs[0];
+      const fact=output&&output.outputs.length===1&&output.outputs[0]?.fact;
+      if(answerInput.mode!=='deterministic'||answerInput.calculation?.kind!=='savings_goal'||
+        !fact||fact.quality!=='exact'||fact.type!=='display_result'||fact.referenceEligible||
+        fact.provenance.owner!=='savings_goal'||!isDeepStrictEqual(fact.value,answerInput.calculation)||
+        Object.keys(answerInput).some(key=>!['registryVersion','mode','text','calculation'].includes(key)))return fail('NEXT_RESULT_INVALID');
+     }
      const preservePending=!!expected.clarificationTargetDigest&&!pending&&!staged.planDigest&&!issuedCalculatorContinuation;
      const answer={...answerInput,...(preservePending?{
       text:'Ответ не удалось связать с предыдущим уточнением. Укажите значение с той же подписью и единицей, что в вопросе.',
@@ -701,8 +777,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        const head=await savedContext(db);
        const prior=head?await reader!.readPublicationHead(db,head):null;
        const target=prior&&reader!.calculatorGapFromPublication(prior);
-       if(!head||!target||target.digest!==expected.clarificationTargetDigest||head.head!==expected.checkpointHead||head.mac!==expected.checkpointMac)
-        return fail('AI_STATE_CHANGED');
+       if(!head||!target||target.digest!==expected.clarificationTargetDigest||head.head!==expected.checkpointHead||head.mac!==expected.checkpointMac||
+        requiresSavingsHorizonReply!==(target.pending.version===savingsHorizonClarificationVersion))return fail('AI_STATE_CHANGED');
        if(issuedCalculatorContinuation)consumed=target.checkpoint;
       }
       if(performance.now()>=deadline)return fail('ASSISTANT_TURN_DEADLINE');
@@ -712,6 +788,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       // turn this technical failure into a successful planless clarification.
       if(slot?.state==='sent'||slot?.state==='unknown')return fail('ASSISTANT_DELIVERY_UNKNOWN');
       await reader!.checkDependencies(db,dependencies);
+      if(pending?.version===savingsHorizonClarificationVersion){
+       // Do not publish a question at the transcript cap: its one valid
+       // answer must still have a slot. Invalid /2 replies create no rows.
+       if(await messageCount(db)>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
+      }
       // Query-shaped compatibility metadata in a Recognition Answer is
       // display-only; it never becomes a persisted legacy context handle.
       await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,NULL,$6)',

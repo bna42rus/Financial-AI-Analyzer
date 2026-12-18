@@ -92,3 +92,21 @@ the applicable default and explicitly requested formats; ledger coverage and
 correct drill/actions; blocked, partial, recovery, and real model diagnostics
 (including latency and costs); and the full frozen public suite. There is no
 change to the original evaluator or standards.
+
+For the opt-in touch profile, use this separate one-case command:
+
+```bash
+node scripts/run-recognition-public-10a.mjs \
+  --package /absolute/CashNeuro_Codex_final_package.zip \
+  --dataset=empty_workspace --browser-through=mobile \
+  empty-calculators-and-routes/goal-term-boundary
+```
+
+All prior authenticated finance, reload, protected effects and control export
+checks still apply. The customer uses real taps at the Playwright iPhone 13
+viewport (390×664 CSS px, emulated screen 390×844, coarse pointer, touch);
+the control UI stays desktop. The report verifies the customer device from
+the active browser document before and after the reload, not from a label.
+This is Chromium touch emulation, not testing a physical iPhone or Safari.
+The default `--browser-through` report stays desktop and unchanged in shape.
+Neither customer profile is a formal T8 pass.

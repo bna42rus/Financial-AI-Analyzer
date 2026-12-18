@@ -10,10 +10,11 @@ import {isAbsolute,join,relative,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {chromium,devices,expect} from '@playwright/test';
-import type {BrowserContext,Page,Request,Response} from '@playwright/test';
+import type {BrowserContext,Locator,Page,Request,Response} from '@playwright/test';
 import type {PoolClient} from 'pg';
 import {recognitionLegacyAssertions} from '../../../scripts/analyzer-recognition-regression.ts';
-import {localRecognitionPostgres,publicNativeBrowserOriginal} from '../../../scripts/run-recognition-public-10a.mjs';
+import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,publicNativeBrowserOriginal,publicNativeMobileCustomer} from '../../../scripts/run-recognition-public-10a.mjs';
+import type {PublicBrowserThroughProfile} from '../../../scripts/run-recognition-public-10a.mjs';
 import {verifyNativeRendered} from '../../web/e2e/native-calculation-dom.ts';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {assistantRuntimeManifest} from '../src/analyzer-assistant-manifest.ts';
@@ -73,11 +74,23 @@ function frontOrigin(front:Front){
 }
 const isReply=(origin:string,path:string,method='POST')=>(res:Response)=>
  res.request().method()===method&&new URL(res.url()).origin===origin&&new URL(res.url()).pathname===path;
-async function signIn(page:Page,api:string,credentials:{email:string;password:string}){
+const activateCustomer=(target:Locator,profile:PublicBrowserThroughProfile)=>profile==='mobile'?target.tap():target.click();
+async function observeMobileCustomer(page:Page){
+ const viewport=page.viewportSize();
+ const device={descriptor:'iPhone 13',viewportWidth:viewport?.width,viewportHeight:viewport?.height,
+  ...await page.evaluate(()=>({screenWidth:screen.width,screenHeight:screen.height,devicePixelRatio,
+   touch:navigator.maxTouchPoints>0,coarsePointer:matchMedia('(pointer:coarse)').matches})),
+ };
+ if(!matchesPublicBrowserThroughProfile({engine:'chromium',profile:'mobile',customerDevice:device},'mobile')||
+    await page.evaluate(()=>innerWidth)!==publicNativeMobileCustomer.viewportWidth)
+    return fail('MOBILE_PROFILE_MISMATCH');
+ return device;
+}
+async function signIn(page:Page,api:string,credentials:{email:string;password:string},profile:PublicBrowserThroughProfile='desktop'){
  const response=page.waitForResponse(isReply(api,'/auth/sign-in/email'));
  await page.getByLabel('Почта',{exact:true}).fill(credentials.email);
  await page.getByLabel('Пароль',{exact:true}).fill(credentials.password);
- await page.getByRole('button',{name:'Войти',exact:true}).click();
+ await activateCustomer(page.getByRole('button',{name:'Войти',exact:true}),profile);
  if((await response).status()!==200)return fail('SIGN_IN');
 }
 function otp(secret:string,time=Date.now()){
@@ -140,7 +153,7 @@ function readPayload(value:unknown,text:string,generation:string,revision:number
  return r as unknown as TurnPayload;
 }
 
-async function run(publicDir:string,outputDir:string,caseId:string){
+async function run(publicDir:string,outputDir:string,caseId:string,profile:PublicBrowserThroughProfile){
  if(!isAbsolute(publicDir)||!isAbsolute(outputDir)||!publicNativeBrowserOriginal(caseId)||
   !localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))return fail('USAGE');
  const output=await lstat(outputDir);
@@ -201,8 +214,13 @@ async function run(publicDir:string,outputDir:string,caseId:string){
   if(exe!==undefined&&!isAbsolute(exe))return fail('CHROMIUM_PATH');
   const browser=await chromium.launch(exe?{executablePath:exe,args:['--disable-dev-shm-usage']}:undefined);
   close.unshift(()=>browser.close());
-  const contextOpts={...devices['Desktop Chrome'],locale:'ru-RU',timezoneId:'Europe/Moscow',serviceWorkers:'block' as const};
-  const fc=await browser.newContext(contextOpts),ac=await browser.newContext({...contextOpts,acceptDownloads:true});
+  const contextOpts={locale:'ru-RU',timezoneId:'Europe/Moscow',serviceWorkers:'block' as const};
+  const {defaultBrowserType:_financeEngine,...financeDevice}=devices[profile==='mobile'?publicNativeMobileCustomer.descriptor:'Desktop Chrome']!;
+  const {defaultBrowserType:_adminEngine,...adminDevice}=devices['Desktop Chrome']!;
+  // Chromium is deliberate for both. The mobile browser emulates a touch
+  // viewport, not a physical iPhone or Safari/WebKit.
+  const fc=await browser.newContext({...financeDevice,...contextOpts});
+  const ac=await browser.newContext({...adminDevice,...contextOpts,acceptDownloads:true});
   // The finance context needs a second, isolated page to attempt control.
   // Never install a second competing context handler which would affect the
   // open finance page; both layers keep accidental external traffic closed.
@@ -221,8 +239,9 @@ async function run(publicDir:string,outputDir:string,caseId:string){
   await enrollAdmin(controller,adminOrigin,adminApi,admin);
   phase='FINANCE_AUTH';
   await customer.goto(webOrigin+'/#login');
-  await signIn(customer,financeApi,credentials);
+  await signIn(customer,financeApi,credentials,profile);
   await customer.getByRole('navigation',{name:'Разделы сайта',exact:true}).waitFor();
+  const customerDevice=profile==='mobile'?await observeMobileCustomer(customer):undefined;
   // Another page in this exact finance browser context, not a reused control
   // session or an injected cookie. The browser sends the real finance cookie.
   phase='FINANCE_ONLY_CONTROL';
@@ -232,9 +251,9 @@ async function run(publicDir:string,outputDir:string,caseId:string){
 /** Real UI performs its initial neutral C04 acknowledgement before the task.
    * Start the measured DB snapshots only after that authenticated setup. */
   const readEffects=await installPublic10aReadEffectsObserver(releases.owner);
-  await customer.getByRole('link',{name:'Анализатор',exact:true}).click();
+  await activateCustomer(customer.getByRole('link',{name:'Анализатор',exact:true}),profile);
   const filters=customer.getByRole('group',{name:'Общие фильтры',exact:true});
-  await filters.getByRole('button',{name:'Сбросить',exact:true}).click();
+  await activateCustomer(filters.getByRole('button',{name:'Сбросить',exact:true}),profile);
   const question=customer.getByLabel('Ваш финансовый вопрос',{exact:true});
   await question.waitFor();
   phase='TURN';
@@ -265,7 +284,7 @@ async function run(publicDir:string,outputDir:string,caseId:string){
   // This is the real composer, not browserCall, injection or route.fulfill.
   const taskResponse=customer.waitForResponse(isReply(financeApi,'/finance/analyzer-task'));
   await question.fill(row.expected.text);
-  await customer.getByRole('button',{name:'Отправить вопрос',exact:true}).click();
+  await activateCustomer(customer.getByRole('button',{name:'Отправить вопрос',exact:true}),profile);
   const response=await taskResponse.catch(()=>{if(requestError)throw Error(requestError);return fail('TASK_RESPONSE_UNAVAILABLE');});
   const captured=pending as Active|undefined;
   if(requestError||!captured||response.status()!==200||attempts!==0)return fail('TURN_NETWORK');
@@ -306,7 +325,7 @@ async function run(publicDir:string,outputDir:string,caseId:string){
    .filter({has:customer.getByText(row.expected.text,{exact:true})});
   const calculation=verifiedPublic10aBrowserCalculation(evidence,validators,row.expected);
   if(!calculation)return fail('UNVERIFIED_NATIVE_PROFILE');
-  await verifyNativeRendered(article,calculation,received.result.planDigest,'desktop');
+  await verifyNativeRendered(article,calculation,received.result.planDigest,profile);
   const userViewPrivacy=async()=>{
    const userDom=await article.textContent()??'';
    if([payload.id,payload.chatId,payload.chatEpoch,payload.generation,evidence.stageJournal.publication.mac,
@@ -329,7 +348,8 @@ async function run(publicDir:string,outputDir:string,caseId:string){
   const wire=await state.json();
   if(state.status()!==200||await customer.evaluate(()=>performance.timeOrigin)===oldDocument||
     !verifiedPublic10aBrowserReload(wire,payload,signedAnswer,received.result.asOfRevision))return fail('RELOAD_PUBLICATION');
-  await verifyNativeRendered(article,calculation,received.result.planDigest,'desktop');
+  if(customerDevice&&!isDeepStrictEqual(customerDevice,await observeMobileCustomer(customer)))return fail('MOBILE_RELOAD_PROFILE');
+  await verifyNativeRendered(article,calculation,received.result.planDigest,profile);
   await userViewPrivacy();
   const afterReload=await reloadEffects(evidence);
   if(gradePublic10aReadEffects({...evidence.effects,readOnlyAttestation:afterReload},{...evidence,
@@ -359,7 +379,7 @@ async function run(publicDir:string,outputDir:string,caseId:string){
   if(privateMarkers.some(v=>bytes.includes(v)||controlVisible.includes(v))||forbidden||tasked!==1||attempts||browserErrors||
    !isDeepStrictEqual(exact,target()))return fail('FINAL_INVARIANT');
   return {version:'cashneuro-public-10a-browser-through/1',target:exact,caseId,turn:1,admission:'BLOCKED',presentation:'NOT_RUN',
-   paidCalls:0,oldChecks:original.length,verifiedNativeProfile:true,browser:{engine:'chromium',profile:'desktop',runtimeTaskCount:1,
+   paidCalls:0,oldChecks:original.length,verifiedNativeProfile:true,browser:{engine:'chromium',profile,...(customerDevice?{customerDevice}:{}),runtimeTaskCount:1,
     local:true,requestSigned:true,protectedEffects:'unchanged',nativeKind:calculation.kind,
     sameSignedAnswerAfterReload:true,clockMatchesSignedAnswer:true,chart:calculation.rows.length>=2?'verified':'required_absence_verified',
     scheduleTable:calculation.rows.length>0?'verified':'required_absence_verified',scheduleRows:calculation.rows.length},
@@ -375,9 +395,9 @@ async function run(publicDir:string,outputDir:string,caseId:string){
  }
 }
 try{
- const [publicDir,outputDir,caseId,...tail]=process.argv.slice(2);
- if(!publicDir||!outputDir||!caseId||tail.length)fail('USAGE');
- console.log(JSON.stringify(await run(publicDir!,outputDir!,caseId!),null,2));
+ const [publicDir,outputDir,caseId,profile='desktop',...tail]=process.argv.slice(2);
+ if(!publicDir||!outputDir||!caseId||tail.length||(profile!=='desktop'&&profile!=='mobile'))fail('USAGE');
+ console.log(JSON.stringify(await run(publicDir!,outputDir!,caseId!,profile as PublicBrowserThroughProfile),null,2));
 }catch(error){
  const reason=error instanceof Error&&/^PUBLIC_10A_BROWSER_[A-Z_]+$/u.test(error.message)?error.message:'PUBLIC_10A_BROWSER_FAILED';
  console.error(JSON.stringify({version:'cashneuro-public-10a-runtime/1',admission:'BLOCKED',reason}));process.exitCode=1;
