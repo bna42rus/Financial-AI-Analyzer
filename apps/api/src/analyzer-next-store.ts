@@ -4,7 +4,7 @@ import type {WireNormalization} from './analyzer-next-compact.ts';
 import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Pool,PoolClient} from 'pg';
-import {dateFact,object,uuid} from '../../../packages/finance-core/src/model.ts';
+import {object,uuid} from '../../../packages/finance-core/src/model.ts';
 import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -35,9 +35,11 @@ import type {JsonObject} from './analyzer-recognition-wire.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
-import type {RecognitionPublicationReceipt} from './analyzer-recognition-publication.ts';
+import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 
-export const nextStoreVersion='cashneuro-next-store/1';
+export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
+
 export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
 export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;reviewMs:number;readMs:number;
  routeMs:number;prepareMs:number;verifyMs:number;executeMs:number;serverWallBeforeCommitMs:number;
@@ -52,31 +54,13 @@ export type NextStoreContext={session:PrototypeSession;environment:Environment;c
  // Optional recognition port is lazy: legacy turns do not pay for a second scan.
  readCanonicalNames(budget:Parameters<BindNames>[2]):Promise<ReturnType<BindNames>>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
-type Expected={checkpointMac:string|null;checkpointHead?:string|null;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 // An old unstamped row can retain only its original unchanged-revision replay/claim
 // when no message erasure has occurred since migration. This does not issue it
 // an epoch, and is never sufficient for history or a continuation witness.
-const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 const canResumeErasure=(recorded:unknown,current:unknown)=>recorded===undefined?current==='0':typeof recorded==='string'&&recorded===current;
 const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)fail('TASK_REVISION_INVALID');return value as number;};
 
-// A revision alone cannot authorize an unfiltered financial read. New
-// publication receipts sign the exact server-held filter AND all touch stamps.
-// Only a neutral C04 source scope is eligible here; non-empty/unknown filters
-// must remain blocked until the ledger adapter implements their exact predicate.
-function snapshotProof(raw:unknown,revision:number) {
- const g=globalSnapshot(raw);
- if(g.revision!==revision||!isDeepStrictEqual(raw,g))return fail('AI_CONTEXT_CHANGED');
- return {globalSnapshotDigest:createHash('sha256').update('cashneuro-global-snapshot/1\0'+stableJSON(g)).digest('hex'),
-  globalScope:Object.keys(g.filter).length===0?'unfiltered':'restricted'} as const;
-}
-/** Call only after the actual issued source frame and its basis digest match. */
-export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {
- if(basis.globalSnapshotDigest===undefined&&basis.globalScope===undefined)return basis.globalRevision===0;
- return typeof basis.globalRevision==='number'&&Number.isSafeInteger(basis.globalRevision)&&basis.globalRevision>=0&&
-  typeof basis.globalSnapshotDigest==='string'&&basis.globalSnapshotDigest.length===64&&/^[a-f0-9]{64}$/u.test(basis.globalSnapshotDigest)&&basis.globalScope==='unfiltered';
-}
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher:typeof fetch;
 }>;
@@ -88,9 +72,7 @@ export type NextRecognitionStoreContext=Omit<NextStoreContext,'journal'|'strong'
 }>;
 type NextExecute=(context:NextStoreContext,recognition?:Pick<NextRecognitionStoreContext,'basis'|'dispatchPrimary'|'readRecognitionExtraction'>)=>Promise<NextExecution>;
 type NextAuthorize=(db:PoolClient)=>Promise<void>;
-const recognitionCheckpointVersion='cashneuro-recognition-checkpoint/1';
 export type NextRecognitionStaged=Parameters<RecognitionCoordinatorPorts<never>['commit']>[1];
-type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
 export type NextRecognitionPublicationReply={id:string;answer:Answer;quota:Quota;result:{
  version:typeof recognitionCheckpointVersion;status:'ok'|'partial'|'unavailable'|'planless';
  planDigest:string|null;replayed:boolean;asOfRevision:string;historical:boolean;understandingCalls:number;
@@ -159,6 +141,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  // Compare exact authenticated payloads on replay without retaining raw
  // unredacted input. All runtime/model spans address the same safe text.
  const publication=publicationExecute?await import('./analyzer-recognition-publication.ts'):undefined;
+ const reader=recognition?(await import('./analyzer-recognition-publication-reader.ts')).recognitionPublicationReader(scope,key):undefined;
  const statements=publicationExecute?await import('./analyzer-recognition-statement-dependencies.ts'):undefined;
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
  const hashSource=()=>createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
@@ -210,131 +193,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   const access=(await db.query('SELECT epoch FROM identity.security_state WHERE user_id=$1',[userId])).rows[0];
   return {workspace,timezone:String(profile.timezone),accessRevision:String(access.epoch),erasureRevision:chat.erasureRevision as string|undefined};
  };
- const isRecognitionCheckpoint=(value:unknown):value is RecognitionCheckpoint=>{
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==3)return false;
-  const c=value as RecognitionCheckpoint;
-  try{return c.version===recognitionCheckpointVersion&&uuid(c.head)===c.head&&typeof c.mac==='string'&&c.mac.length===64&&/^[a-f0-9]+$/u.test(c.mac);}
-  catch{return false;}
- };
- const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string})=>{
-  if(!recognition||!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
-  const expected=row.expected;
-  if(expected.recognitionScopeVersion!==undefined&&expected.recognitionScopeVersion!==1)return fail('AI_STATE_CHANGED');
-  return recognition.wire.freezeRecognitionValue<JsonObject>({
-   ...scope,registryVersion:recognition.dispatch.recognitionContract.registryVersion,registryHash:recognition.wire.recognitionWire.registryHash,
-   semanticHash:recognition.wire.recognitionWire.semanticHash,planHash:recognition.wire.recognitionWire.planHash,promptHash:recognition.wire.recognitionWire.promptHash,
-   policyVersion:recognition.wire.recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
-   ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
-   ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
-   ...(publication&&expected.erasureRevision!==undefined?{erasureRevision:expected.erasureRevision}:{}),
-   dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
-   timezone:expected.timezone,asOf:String(row.input.now),anchorAt:String(row.anchorExact),periodStart:String(row.periodExact),
-   certificate:row.request.recognition.certificate,
-  });
- };
- // Called while the authenticated workspace is locked. Original snapshots are
- // never accepted as current state, including on a completed-ID replay.
+ // Legacy same-ID reads see only the revision. Recognition guards use the
+ // exact canonical server snapshot from the shared read-only reader.
  const guardGlobal=async(db:PoolClient,expected:Expected,inputGlobal:unknown)=>{
-  const row=(await db.query(recognition?
-   'SELECT revision,invalidated,snapshot,generation FROM finance.analyzer_globals WHERE user_id=$1 FOR SHARE':
-   'SELECT revision,invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0];
+  if(reader)return reader.guardGlobal(db,expected,inputGlobal);
+  const row=(await db.query('SELECT revision,invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0];
   if(!row||row.invalidated||Number(row.revision)!==expected.globalRevision)return fail('AI_CONTEXT_CHANGED');
-  if(recognition){
-   if(row.generation!==scope.generation||!isDeepStrictEqual(row.snapshot,inputGlobal))return fail('AI_CONTEXT_CHANGED');
-   // New receipts compute the digest once for their immutable claim. No
-   // repeated normalization/hash of large filters inside the read fence.
-   if(expected.recognitionScopeVersion!==1&&(expected.recognitionScopeVersion!==undefined||
-    (expected.globalRevision===0&&!isDeepStrictEqual(globalSnapshot(inputGlobal).filter,{}))))return fail('AI_CONTEXT_CHANGED');
-  }
- };
- const checkDependencies=async(db:PoolClient,dependencies:readonly string[])=>{
-  if(!dependencies.length)return;
-  const owned=await db.query('SELECT id FROM finance.transaction WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR KEY SHARE',[userId,dependencies]);
-  if(owned.rowCount!==dependencies.length)fail('DEPENDENCY_UNAVAILABLE');
- };
- const readPublication=async(db:PoolClient,row:{
-  id:string;chat_id:string;chat_epoch:string;generation:string;state:string;
-  request:{body:{id:string;text:string};recognition?:{publication?:string;certificate?:string}};
-  expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string;reply:unknown;
- })=>{
-  if(!publication||!recognition||row.state!=='completed'||row.request.recognition?.publication!==recognitionCheckpointVersion||
-   row.chat_id!==body.chatId||row.chat_epoch!==body.chatEpoch||row.generation!==body.generation||row.request.body.id!==row.id)return fail('AI_STATE_CHANGED');
-  const [message,run]=[
-   (await db.query('SELECT chat_id,question,answer,request,context,action_id FROM finance.analyzer_message WHERE user_id=$1 AND id=$2 FOR KEY SHARE',[userId,row.id])).rows[0],
-   (await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,row.id])).rows[0],
-  ];
-  if(!message||message.chat_id!==body.chatId||message.question!==row.request.body.text||message.action_id!==null||run?.workflow!==nextStoreVersion||
-   !isDeepStrictEqual(message.request,row.request.body))return fail('AI_STATE_CHANGED');
-  const requestFingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(row.request)).digest('hex');
-  const checked=checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},requestFingerprint);
-  const stored=checked.result as unknown as PublishedResult|undefined;
-  const authenticated=checked.conversation as unknown as {checkpoint:RecognitionCheckpoint;publication:RecognitionPublicationReceipt}|undefined;
-  if(checked.route||checked.calls.length>1||!stored?.staged||!authenticated||!isRecognitionCheckpoint(authenticated.checkpoint)||
-   authenticated.checkpoint.head!==row.id||authenticated.checkpoint.mac!==authenticated.publication?.mac||
-   stored.reply?.id!==row.id||stored.reply?.result.version!==recognitionCheckpointVersion||stored.reply.result.replayed||
-   stored.reply.result.asOfRevision!==row.expected.dataRevision||stored.reply.result.planDigest!==stored.staged.planDigest||
-   !isDeepStrictEqual(stored.reply,row.reply)||!isDeepStrictEqual(stored.reply.answer,message.answer)||
-   !isDeepStrictEqual(stored.reply.answer.query??null,message.context))return fail('AI_STATE_CHANGED');
-  const deps=(await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[userId,row.id])).rows.map(d=>d.transaction_id);
-  await checkDependencies(db,deps);
-  const statementFiles=await statements!.readRecognitionStatementDependencies(db,userId,row.id);
-  const recordedBasis=recognitionBasis(row);
-  const recordedBasisDigest=recognition.wire.recognitionDigest(recordedBasis);
-  if(!publication.matchesRecognitionPublication(authenticated.publication,{requestId:row.id,requestFingerprint,
-   sourceDigest:createHash('sha256').update(JSON.stringify(row.request.body.text)).digest('hex'),scope,
-   basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
-   resultDigest:recognition.wire.recognitionDigest(stored),
-   dependencyDigest:recognition.wire.recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
-  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedBasis,expected:row.expected,recordedAt:row.input.now,
-   transactionDependencyDigest:recognition.wire.recognitionDigest(deps),callState:checked.calls[0]?.state} as const;
- };
- // Shared, pure receipt interpretation. It authenticates no storage and
- // issues no witness: callers must have re-read the authenticated publication
- // and scoped dependencies in their own current transaction. Both showing
- // old text and reusing a recipe require the same exact visible ledger root.
- const ledgerRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>):RecognitionLedgerHead|null=>{
-  if(!recognition)return null;
-  const {staged,reply}=prior.stored;
-  const execution=staged.execution;
-  const status=execution?.status;
-  if((status!=='ok'&&status!=='partial')||reply.result.status!==status||!staged.planDigest||staged.outcomes.length!==1||
-   !execution||execution.outputs.length!==1||execution.nodeStates.length!==1)return null;
-  const [branch]=staged.outcomes,[root]=execution.outputs,[nodeState]=execution.nodeStates;
-  const node=branch?.nodes?.length===1?branch.nodes[0]:undefined;
-  const selected=root?.outputs.length===1?root.outputs[0]:undefined;
-  const fact=selected?.fact;
-  if(branch?.status!=='semantic_ready'||!node||node.action!=='compute'||node.subject!=='report'||node.operation!=='sum'||
-   node.proof!=='true'||node.visible!==true||node.internal||node.blocked||node.variant||
-   !isDeepStrictEqual(node.requestedOutputs,['report.total'])||root?.status!==status||root.id!==node.id||
-   !isDeepStrictEqual(nodeState,[node.id,status])||selected?.key!=='report.total'||!fact||
-   (fact.quality!=='exact'&&fact.quality!=='partial')||fact.quality!==(status==='ok'?'exact':'partial')||
-   fact.type!=='money'||fact.role!=='money'||fact.producer!==node.id||fact.output!=='report.total'||
-   fact.basisDigest!==prior.recordedBasisDigest||fact.referenceEligible!==(status==='ok'))return null;
-  const p=fact.provenance,metric=p.metric,period=p.period;
-  if((metric!=='income'&&metric!=='expenses')||!period||typeof period!=='object'||Array.isArray(period)||
-   typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||
-   p.source!=='workspace_ledger'||p.scope!=='known_workspace_accounts'||p.flow!=='period_total'||p.unit!=='RUB'||
-   p.owner!=='ledger'||p.basisDigest!==prior.recordedBasisDigest||p.planDigest!==staged.planDigest||
-   p.registryHash!==recognition.wire.recognitionWire.registryHash||p.stepId!==node.id||
-   p.dataRevision!==prior.expected.dataRevision||p.accessRevision!==prior.expected.accessRevision||
-   p.dependencyDigest!==prior.transactionDependencyDigest||
-   !isDeepStrictEqual(node.parameters,{'analysis.metric':metric})||
-   !isDeepStrictEqual(node.conditions,{rows:{field:'period',op:'eq',value:{start:period.start,end:period.end}}}))return null;
-  const coverage=p.coverage;
-  if(!coverage||typeof coverage!=='object'||Array.isArray(coverage)||coverage.from!==period.start||
-   (status==='ok'?coverage.status!=='reconciled':coverage.status!=='partial'&&coverage.status!=='unverified'))return null;
-  try{
-   dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
-   if(coverage.through!==new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10))return null;
-  }catch{return null;}
-  return Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end})});
- };
- const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
-  const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
-   FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[userId,checkpoint.head])).rows[0];
-  if(!head)return null;
-  const result=await readPublication(db,head);
-  return isDeepStrictEqual(result.checkpoint,checkpoint)?result:null;
  };
  try{
   const claim=await within(async db=>{
@@ -362,36 +226,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     if(old.expected?.accessRevision!==now.accessRevision||
      publication&&!canResumeErasure(old.expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
     if(old.state==='completed'&&publication){
-     const verified=await readPublication(db,old);
+     const verified=await reader!.readPublication(db,old);
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
-     if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await readPublicationHead(db,head))fail('AI_STATE_CHANGED');
-     await guardGlobal(db,old.expected,old.input.global);
+     if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await reader!.readPublicationHead(db,head))fail('AI_STATE_CHANGED');
      if(old.expected.dataRevision!==now.workspace.revision){
       // A stale-ID replay is display of an already committed answer, never a
       // new calculation, typed Ref, financial version, focus move or cache hit.
       // The old MAC, surviving source dependencies and exact scope were checked
       // above. Never manufacture a historical proof for pre-snapshot receipts.
-      if(head.head!==old.id||old.expected.recognitionScopeVersion!==1||verified.callState||
-       !pgRevision(old.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(old.expected.dataRevision)>=BigInt(now.workspace.revision)||
-       !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||
-       verified.recordedBasis.erasureRevision!==now.erasureRevision||
-       verified.stored.staged.execution?.status!=='ok'||!ledgerRecipeFromPublication(verified))return fail('AI_STATE_CHANGED');
-      const {historicalRecognitionTextDisplay}=await import('./analyzer-recognition-historical-display.ts');
-      const readAt=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
-      const signed=verified.recordedBasis;
-      const savedBasis={scope,scopeKey:signed.globalSnapshotDigest,accessRevision:signed.accessRevision,
-       erasureRevision:signed.erasureRevision,registryVersion:signed.registryVersion,registryHash:signed.registryHash,
-       policyVersion:signed.policyVersion,zone:signed.timezone,dataRevision:signed.dataRevision,
-       asOf:verified.recordedAt,now:verified.recordedAt};
-      // Current scope digest was freshly compared under guardGlobal. The
-      // current registry/policy was also used to verify the persisted HMAC.
-      const currentBasis={...savedBasis,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,
-       zone:now.timezone,dataRevision:now.workspace.revision,asOf:readAt.toISOString(),now:readAt.toISOString()};
-      const view=historicalRecognitionTextDisplay(verified.stored.reply,savedBasis,currentBasis);
-      if(!view)return fail('AI_STATE_CHANGED');
+      const view=await reader!.historicalDisplay(db,head.head,verified,now);
       return {row:old,now,historicalView:view};
      }
+     await guardGlobal(db,old.expected,old.input.global);
     }else if(old.state==='completed'){
      // Check the authoritative message and committed journal inside the
      // authorized transaction. Never resurrect a removed message from a
@@ -425,7 +272,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const checkpoint=await savedContext(db),count=Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,body.chatId])).rows[0].n);
    if(count>=100)fail('MESSAGE_LIMIT');if(!checkpoint&&count)fail('AI_CHAT_PROTOCOL_CHANGED');
    if(checkpoint&&publication){
-    if(!await readPublicationHead(db,checkpoint))fail('AI_STATE_CHANGED');
+    if(!await reader!.readPublicationHead(db,checkpoint))fail('AI_STATE_CHANGED');
    }else if(checkpoint)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
    const at=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
    const calendar=profileCalendar(at,now.timezone),cycle=await analyzerCycle(db,userId);if(!cycle)fail('AI_BUDGET_PERIOD_REQUIRED');
@@ -594,7 +441,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   const contextWithin:NextStoreContext['within']=action=>within(async db=>{await guard(db);return action(db);});
   let nameEvidence:ReturnType<BindNames>|undefined,issuedSource:IssuedSource|undefined,sourceFrame:RecognitionSourceFrame|undefined;
   const sourceDigest=recognition?hashSource():undefined;
-  const basis=recognition?recognitionBasis(claim.row):undefined;
+  const basis=reader?.recognitionBasis(claim.row,!!publication);
   const basisDigest=basis&&recognition?.wire.recognitionDigest(basis);
   const withExtraction=async<T>(budget:Parameters<BindNames>[2],
    use:(module:NameSourceModule,frame:RecognitionSourceFrame,issued:IssuedSource)=>T):Promise<T>=>{
@@ -672,7 +519,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      !recognitionHasUnfilteredLedgerScope(basis))return unavailable();
     const checkpoint=await savedContext(db);
     if(!checkpoint||checkpoint.head!==expected.checkpointHead||checkpoint.mac!==expected.checkpointMac)return unavailable();
-    const prior=await readPublicationHead(db,checkpoint);
+    const prior=await reader!.readPublicationHead(db,checkpoint);
     if(!prior||prior.callState&&prior.callState!=='received'||
      !recognitionHasUnfilteredLedgerScope(prior.recordedBasis)||typeof basis.erasureRevision!=='string'||
      basis.erasureRevision!==prior.recordedBasis.erasureRevision||
@@ -682,7 +529,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return unavailable();
     // No earlier head or previous value is substituted. Even a partial
     // approved recipe requires fresh financial computation on the new turn.
-    const candidate=ledgerRecipeFromPublication(prior);
+    const candidate=reader!.ledgerRecipeFromPublication(prior);
     if(!candidate)return unavailable();
     if(!isDeepStrictEqual(candidate,issuedLedgerHead)){
      retireLedgerHead();
@@ -720,7 +567,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       if(issuedLedgerHead){
        try{
         const head=await savedContext(db);
-        if(!head||!await readPublicationHead(db,head))return fail('AI_STATE_CHANGED');
+        if(!head||!await reader!.readPublicationHead(db,head))return fail('AI_STATE_CHANGED');
        }catch(error){retireSource();throw error;}
       }
       if(performance.now()>=deadline)return fail('ASSISTANT_TURN_DEADLINE');
@@ -729,7 +576,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       // The ambiguous dispatch marker and its hold are authoritative. Never
       // turn this technical failure into a successful planless clarification.
       if(slot?.state==='sent'||slot?.state==='unknown')return fail('ASSISTANT_DELIVERY_UNKNOWN');
-      await checkDependencies(db,dependencies);
+      await reader!.checkDependencies(db,dependencies);
       await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,$6,$7)',
        [userId,body.id,body.chatId,body.text,JSON.stringify(answer),answer.query?JSON.stringify(answer.query):null,JSON.stringify(body)]);
       if(dependencies.length)await db.query('INSERT INTO finance.analyzer_dependency(user_id,message_id,transaction_id) SELECT $1,$2,unnest($3::uuid[])',[userId,body.id,dependencies]);

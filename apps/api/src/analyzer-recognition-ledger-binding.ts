@@ -23,7 +23,8 @@ type MetricHit = Span & { key: Metric };
 type PeriodRead = Period | Readonly<{ month: number }>;
 type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
-type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[] }>;
+type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead }>;
+type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods: ParsedPeriod[] }>;
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
@@ -173,10 +174,10 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
 /** All tokens come from the already issued v4 evidence. Only closed grammatical
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
-function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit',
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period',
   segment?: RecognitionLedgerSegment): ParsedTurn {
   const { text } = evidence;
-  const empty = { standalone: [], edits: [] };
+  const empty = { standalone: [], edits: [], periods: [] };
   const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
   // This leaf does not certify quoting/group scope. In particular a pair of
   // delimiters outside the selected span can give the whole span another meaning.
@@ -231,14 +232,14 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     const at = skip(p);
     return at === limit || (at < limit && terminal.test(text[at] ?? '') && skip(at + 1) === limit);
   }
-  function candidates(p: number): { span: Span; period: PeriodRead }[] {
+  function candidates(p: number): ParsedPeriod[] {
     const out: { span: Span; period: PeriodRead }[] = [];
     const append = (start: number, end: number, period: PeriodRead) => {
       budget.tick();
       if (complete(end)) out.push({ span: { start, end }, period });
     };
     const start = skip(p);
-    const pref = [word(start, 'за'), word(start, 'в')].filter(x => x !== null);
+    const pref = [word(start, 'за'), word(start, 'в'), ...(mode === 'comparison_period' ? [start] : [])].filter(x => x !== null);
     for (const i of pref) {
       const explicitDate = date(i);
       if (explicitDate) append(start, explicitDate.end, interval(explicitDate.day, shiftDays(explicitDate.day, 1)));
@@ -302,6 +303,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   }
 
   const start = skip(begin);
+  if (mode === 'comparison_period') return { ...empty, periods: candidates(start) };
   if (mode === 'edit') {
     const conjunction = word(start, 'а');
     if (conjunction === null) return empty;
@@ -310,7 +312,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       const phrase = surface(text.slice(edit.start, edit.end)).replace(/[ \t\u00a0\u202f]+/gu, ' ');
       if (explicitReadContinuation.has(phrase)) ends.add(edit.end);
     }
-    return { standalone: [], edits: [...ends].flatMap(end =>
+    return { ...empty, edits: [...ends].flatMap(end =>
       candidates(end).map(({ span, period }) => ({ marker: { start, end }, periodSpan: span, period }))) };
   }
   type Lexical = Evidence['lexical'][number];
@@ -365,7 +367,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       }
     }
   }
-  return { standalone: out, edits: [] };
+  return { ...empty, standalone: out };
 }
 const yearKey = new Set(['year']);
 const yearLabels = new Set(['год', 'года', 'году', 'г.']);
@@ -456,7 +458,7 @@ function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: 
  * future are out of this date-only leaf (the adapter has no asOf clipping).
  * This function can neither read financial data, authorize a lease, nor execute. */
 export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, basis: JsonObject, budget: RecognitionWorkBudget,
-  segment?: RecognitionLedgerSegment) {
+  segment?: RecognitionLedgerSegment, periodPolicy?: 'explicit_or_bound_relative') {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
   const text = source.evidence.text;
   // The coordinator owns proof of the complete partition and branch independence;
@@ -471,7 +473,8 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   if (continuation.test(segment ? text.slice(segment.start, segment.end) : text)) return unresolved('unproved_ledger_source');
   try {
     const today = currentDay(basis);
-    const matches = parse(source.evidence, today, budget, 'standalone', segment).standalone.map(row =>
+    const matches = parse(source.evidence, today, budget, 'standalone', segment).standalone
+      .filter(row => periodPolicy !== 'explicit_or_bound_relative' || !('month' in row.period)).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
     const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period }), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
@@ -487,6 +490,27 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   } catch (error) {
     return unresolved(reason(error));
   }
+}
+
+/** Exact second comparison operand: a single registered/relative source
+ * interval with no carried amount or year. No independent read is authorized
+ * here; the caller must prove the enclosing comparison and matching metric. */
+export function readRecognitionLedgerComparisonPeriod(source: RecognitionExtractionSource, basis: JsonObject,
+  segment: RecognitionLedgerSegment, budget: RecognitionWorkBudget) {
+  if (!currentLedgerBasis(source, basis) || !segment || !Number.isSafeInteger(segment.start) ||
+      !Number.isSafeInteger(segment.end) || segment.start < 0 || segment.end > source.evidence.text.length ||
+      segment.end <= segment.start || !safeLexicalCut(source.evidence.text, segment.start) ||
+      !safeLexicalCut(source.evidence.text, segment.end)) return unresolved('unavailable_ledger_comparison_period');
+  try {
+    const today = currentDay(basis);
+    const candidates = parse(source.evidence, today, budget, 'comparison_period', segment).periods
+      .filter((parsed): parsed is ParsedPeriod & { period: Period } => !('month' in parsed.period));
+    const unique = new Map(candidates.map(p => [recognitionDigest(p.period), p]));
+    if (unique.size !== 1) return unresolved('unproved_ledger_comparison_period');
+    const proved = unique.values().next().value!;
+    const rejected = rejectPeriod(proved.period, today, basis.timezone, budget);
+    return rejected ? unresolved(rejected) : { status:'proved_period' as const, ...proved };
+  } catch (error) { return unresolved(reason(error)); }
 }
 
 /** C03/C06: only the closed continuation conjunction plus one complete

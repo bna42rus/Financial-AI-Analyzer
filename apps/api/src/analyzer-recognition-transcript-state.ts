@@ -1,0 +1,90 @@
+import type {PoolClient} from 'pg';
+import type {AnalyzerState,Answer,Message} from '../../../packages/analyzer/src/types.ts';
+import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
+import {HttpError} from './types.ts';
+
+const transcriptVersion='cashneuro-recognition-transcript/1';
+type Workspace=Readonly<{generation:string;revision:string}>;
+type Marker={id:string;recognized:boolean;taskMessage:boolean;current:boolean};
+type RecognitionDisplay=Readonly<{
+ version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
+}>;
+const unavailable='Сохранённый расчёт недоступен. Для актуальных сумм выполните новый расчёт.';
+
+/** Authorized selected-chat presentation, not a financial result read API.
+ * No normal R11 transcript changes, no mutation and no new transaction.
+ * Called only with the still-authenticated, locked workspace from the route.
+ * At most one existing active head can be verified; never scan receipts or
+ * return unchecked saved recognition values, including at the same revision. */
+export async function projectRecognitionTranscript<T extends AnalyzerState>(
+ db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,
+):Promise<T>{
+ const selected=state.chats.find(chat=>chat.messages.length);
+ if(!selected?.chatEpoch)return state;
+ const head=(await db.query(`SELECT c.erasure_revision::text AS "erasureRevision",s.epoch::text AS "accessRevision",p.timezone,
+  CASE WHEN a.conversation->>'version'=$4 THEN a.conversation END AS conversation,
+  a.chat_epoch AS "headChatEpoch",a.generation AS "headGeneration"
+  FROM finance.analyzer_chat c JOIN identity.security_state s ON s.user_id=c.user_id
+  LEFT JOIN finance.assistant_profile p ON p.user_id=c.user_id
+  LEFT JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id)=(c.user_id,c.id)
+  WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 AND (a.conversation->>'version'=$4 OR EXISTS (
+   SELECT 1 FROM finance.analyzer_message m JOIN finance.analyzer_task_request r ON (r.user_id,r.id,r.chat_id)=(m.user_id,m.id,m.chat_id)
+   WHERE (m.user_id,m.chat_id)=(c.user_id,c.id) AND r.request->'recognition'->>'publication'=$4
+  )) FOR SHARE OF c`,
+ [userId,selected.id,selected.chatEpoch,recognitionCheckpointVersion])).rows[0];
+ if(!head)return state;
+ // Use durable request protocol to recognize these rows. A finance generation
+ // reset can erase the request journal even when an unrelated message survives;
+ // the owned chat's recognition protocol plus exact task-shaped stored record
+ // then identifies only a row to redact, never a proof authorizing display.
+ const markers=(await db.query<Marker>(`SELECT m.id,COALESCE(r.request->'recognition'->>'publication'=$4,false) AS recognized,
+  COALESCE(r.id IS NULL AND m.request->>'id'=m.id::text AND m.request->>'chatId'=m.chat_id::text AND m.request->>'chatEpoch'=$3,false) AS "taskMessage",
+  COALESCE(r.state='completed' AND r.chat_epoch::text=$3 AND r.generation::text=$5 AND
+   r.expected->>'dataRevision'=$6 AND m.answer->>'generation'=$5 AND m.answer->>'revision'=$6 AND
+   r.expected->>'accessRevision'=$7 AND COALESCE(r.expected->>'erasureRevision','0')=$8 AND r.expected->>'timezone'=$9 AND
+   NOT g.invalidated AND g.generation::text=$5 AND g.revision::text=r.expected->>'globalRevision' AND g.snapshot=r.input->'global',false) AS current
+  FROM finance.analyzer_message m
+  LEFT JOIN finance.analyzer_task_request r ON (r.user_id,r.id,r.chat_id)=(m.user_id,m.id,m.chat_id)
+  LEFT JOIN finance.analyzer_globals g ON g.user_id=m.user_id
+  WHERE m.user_id=$1 AND m.chat_id=$2`,
+ [userId,selected.id,selected.chatEpoch,recognitionCheckpointVersion,workspace.generation,workspace.revision,
+  head.accessRevision,head.erasureRevision,head.timezone])).rows;
+ const isRecognitionChat=head.conversation?.version===recognitionCheckpointVersion&&head.headChatEpoch===selected.chatEpoch;
+ const recognitionRows=new Map(markers.filter(m=>m.recognized||isRecognitionChat&&m.taskMessage).map(m=>[m.id,m]));
+ if(!recognitionRows.size)return state;
+ let view:Readonly<Answer>|null=null,viewId:string|null=null,historical=false;
+ if(verifyHead&&isRecognitionChat&&head.headGeneration===workspace.generation&&isRecognitionCheckpoint(head.conversation)&&
+    recognitionRows.has(head.conversation.head)&&pgRevision(head.erasureRevision)&&typeof head.accessRevision==='string'&&typeof head.timezone==='string'){
+  const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
+  const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
+  const reader=recognitionPublicationReader(scope,key);
+  try{
+   const verified=await reader.readPublicationHead(db,head.conversation);
+   if(verified){
+    const row=recognitionRows.get(head.conversation.head)!;
+    if(row.current){
+     await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
+     view=verified.stored.reply.answer;
+    }else{
+     view=await reader.historicalDisplay(db,head.conversation.head,verified,
+      {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
+     historical=true;
+    }
+    viewId=head.conversation.head;
+   }
+  }catch(error){
+   // A bad immutable receipt or missing authority is unavailable. SQL/infra
+   // faults propagate so a broken transaction cannot return private raw data.
+   if(!(error instanceof TypeError)&&!(error instanceof HttpError&&error.status===409))throw error;
+  }
+ }
+ const messages=selected.messages.map((m):Message&{recognitionDisplay?:RecognitionDisplay}=>{
+  if(!recognitionRows.has(m.id))return m;
+  const displayed=view&&m.id===viewId?view:null;
+  return {id:m.id,question:m.question,createdAt:m.createdAt,actionId:null,
+   answer:displayed??{mode:'unavailable',registryVersion:state.registryVersion,text:unavailable},
+   recognitionDisplay:{version:transcriptVersion,kind:displayed?historical?'historical_read_only':'current_verified':'historical_unavailable',
+    generation:workspace.generation,observedRevision:workspace.revision}};
+ });
+ return {...state,chats:state.chats.map(chat=>chat===selected?{...chat,messages}:chat)};
+}

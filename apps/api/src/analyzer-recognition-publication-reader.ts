@@ -1,0 +1,180 @@
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import type {PoolClient} from 'pg';
+import {dateFact} from '../../../packages/finance-core/src/model.ts';
+import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
+import {assistantWorkflowVersion} from './assistant-workflow.ts';
+import {checkedAssistantReceipt} from './assistant-journal.ts';
+import {stableJSON} from './finance-history.ts';
+import {HttpError} from './types.ts';
+import {recognitionContract} from './analyzer-recognition-dispatch.ts';
+import {recognitionWire,recognitionDigest,freezeRecognitionValue} from './analyzer-recognition-wire.ts';
+import type {JsonObject} from './analyzer-recognition-wire.ts';
+import {matchesRecognitionPublication} from './analyzer-recognition-publication.ts';
+import type {RecognitionPublicationReceipt} from './analyzer-recognition-publication.ts';
+import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
+import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
+import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
+
+const fail=(code:string):never=>{throw new HttpError(409,code);};
+type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged};
+type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
+// A revision alone cannot authorize an unfiltered financial read. New
+// publication receipts sign the exact server-held filter AND all touch stamps.
+// Only a neutral C04 source scope is eligible here; non-empty/unknown filters
+// must remain blocked until the ledger adapter implements their exact predicate.
+function snapshotProof(raw:unknown,revision:number) {
+ const g=globalSnapshot(raw);
+ if(g.revision!==revision||!isDeepStrictEqual(raw,g))return fail('AI_CONTEXT_CHANGED');
+ return {globalSnapshotDigest:createHash('sha256').update('cashneuro-global-snapshot/1\0'+stableJSON(g)).digest('hex'),
+  globalScope:Object.keys(g.filter).length===0?'unfiltered':'restricted'} as const;
+}
+
+/** Reads only. Both callers must be inside an authorized transaction with
+ * the workspace lock already held. No lease, model, quota or focus writes. */
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
+ const userId=scope.ownerId;
+ const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
+  if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
+  const expected=row.expected;
+  if(expected.recognitionScopeVersion!==undefined&&expected.recognitionScopeVersion!==1)return fail('AI_STATE_CHANGED');
+  return freezeRecognitionValue<JsonObject>({
+   ...scope,registryVersion:recognitionContract.registryVersion,registryHash:recognitionWire.registryHash,
+   semanticHash:recognitionWire.semanticHash,planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash,
+   policyVersion:recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
+   ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
+   ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
+   ...(publication&&expected.erasureRevision!==undefined?{erasureRevision:expected.erasureRevision}:{}),
+   dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
+   timezone:expected.timezone,asOf:String(row.input.now),anchorAt:String(row.anchorExact),periodStart:String(row.periodExact),
+   certificate:row.request.recognition.certificate,
+  });
+ };
+ // Called while the authenticated workspace is locked. Original snapshots are
+ // never accepted as current state, including on a completed-ID replay.
+ const guardGlobal=async(db:PoolClient,expected:Expected,inputGlobal:unknown)=>{
+  const row=(await db.query('SELECT revision,invalidated,snapshot,generation FROM finance.analyzer_globals WHERE user_id=$1 FOR SHARE',[userId])).rows[0];
+  if(!row||row.invalidated||Number(row.revision)!==expected.globalRevision)return fail('AI_CONTEXT_CHANGED');
+   if(row.generation!==scope.generation||!isDeepStrictEqual(row.snapshot,inputGlobal))return fail('AI_CONTEXT_CHANGED');
+   // New receipts compute the digest once for their immutable claim. No
+   // repeated normalization/hash of large filters inside the read fence.
+   if(expected.recognitionScopeVersion!==1&&(expected.recognitionScopeVersion!==undefined||
+    (expected.globalRevision===0&&!isDeepStrictEqual(globalSnapshot(inputGlobal).filter,{}))))return fail('AI_CONTEXT_CHANGED');
+ };
+ const checkDependencies=async(db:PoolClient,dependencies:readonly string[])=>{
+  if(!dependencies.length)return;
+  const owned=await db.query('SELECT id FROM finance.transaction WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR KEY SHARE',[userId,dependencies]);
+  if(owned.rowCount!==dependencies.length)fail('DEPENDENCY_UNAVAILABLE');
+ };
+ const readPublication=async(db:PoolClient,row:{
+  id:string;chat_id:string;chat_epoch:string;generation:string;state:string;
+  request:{body:{id:string;text:string};recognition?:{publication?:string;certificate?:string}};
+  expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string;reply:unknown;
+ })=>{
+  if(row.state!=='completed'||row.request.recognition?.publication!==recognitionCheckpointVersion||
+   row.chat_id!==scope.chatId||row.chat_epoch!==scope.chatEpoch||row.generation!==scope.generation||row.request.body.id!==row.id)return fail('AI_STATE_CHANGED');
+  const [message,run]=[
+   (await db.query('SELECT chat_id,question,answer,request,context,action_id FROM finance.analyzer_message WHERE user_id=$1 AND id=$2 FOR KEY SHARE',[userId,row.id])).rows[0],
+   (await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,row.id])).rows[0],
+  ];
+  if(!message||message.chat_id!==scope.chatId||message.question!==row.request.body.text||message.action_id!==null||run?.workflow!==nextStoreVersion||
+   !isDeepStrictEqual(message.request,row.request.body))return fail('AI_STATE_CHANGED');
+  const requestFingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(row.request)).digest('hex');
+  const checked=checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},requestFingerprint);
+  const stored=checked.result as unknown as PublishedResult|undefined;
+  const authenticated=checked.conversation as unknown as {checkpoint:RecognitionCheckpoint;publication:RecognitionPublicationReceipt}|undefined;
+  if(checked.route||checked.calls.length>1||!stored?.staged||!authenticated||!isRecognitionCheckpoint(authenticated.checkpoint)||
+   authenticated.checkpoint.head!==row.id||authenticated.checkpoint.mac!==authenticated.publication?.mac||
+   stored.reply?.id!==row.id||stored.reply?.result.version!==recognitionCheckpointVersion||stored.reply.result.replayed||
+   stored.reply.result.asOfRevision!==row.expected.dataRevision||stored.reply.result.planDigest!==stored.staged.planDigest||
+   !isDeepStrictEqual(stored.reply,row.reply)||!isDeepStrictEqual(stored.reply.answer,message.answer)||
+   !isDeepStrictEqual(stored.reply.answer.query??null,message.context))return fail('AI_STATE_CHANGED');
+  const deps=(await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[userId,row.id])).rows.map(d=>d.transaction_id);
+  await checkDependencies(db,deps);
+  const statementFiles=await readRecognitionStatementDependencies(db,userId,row.id);
+  const recordedBasis=recognitionBasis(row,true);
+  const recordedBasisDigest=recognitionDigest(recordedBasis);
+  if(!matchesRecognitionPublication(authenticated.publication,{requestId:row.id,requestFingerprint,
+   sourceDigest:createHash('sha256').update(JSON.stringify(row.request.body.text)).digest('hex'),scope,
+   basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
+   resultDigest:recognitionDigest(stored),
+   dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
+  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedBasis,expected:row.expected,recordedAt:row.input.now,inputGlobal:row.input.global,
+   transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state} as const;
+ };
+ // Shared, pure receipt interpretation. It authenticates no storage and
+ // issues no witness: callers must have re-read the authenticated publication
+ // and scoped dependencies in their own current transaction. Both showing
+ // old text and reusing a recipe require the same exact visible ledger root.
+ const ledgerRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>):RecognitionLedgerHead|null=>{
+  const {staged,reply}=prior.stored;
+  const execution=staged.execution;
+  const status=execution?.status;
+  if((status!=='ok'&&status!=='partial')||reply.result.status!==status||!staged.planDigest||staged.outcomes.length!==1||
+   !execution||execution.outputs.length!==1||execution.nodeStates.length!==1)return null;
+  const [branch]=staged.outcomes,[root]=execution.outputs,[nodeState]=execution.nodeStates;
+  const node=branch?.nodes?.length===1?branch.nodes[0]:undefined;
+  const selected=root?.outputs.length===1?root.outputs[0]:undefined;
+  const fact=selected?.fact;
+  if(branch?.status!=='semantic_ready'||!node||node.action!=='compute'||node.subject!=='report'||node.operation!=='sum'||
+   node.proof!=='true'||node.visible!==true||node.internal||node.blocked||node.variant||
+   !isDeepStrictEqual(node.requestedOutputs,['report.total'])||root?.status!==status||root.id!==node.id||
+   !isDeepStrictEqual(nodeState,[node.id,status])||selected?.key!=='report.total'||!fact||
+   (fact.quality!=='exact'&&fact.quality!=='partial')||fact.quality!==(status==='ok'?'exact':'partial')||
+   fact.type!=='money'||fact.role!=='money'||fact.producer!==node.id||fact.output!=='report.total'||
+   fact.basisDigest!==prior.recordedBasisDigest||fact.referenceEligible!==(status==='ok'))return null;
+  const p=fact.provenance,metric=p.metric,period=p.period;
+  if((metric!=='income'&&metric!=='expenses')||!period||typeof period!=='object'||Array.isArray(period)||
+   typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||
+   p.source!=='workspace_ledger'||p.scope!=='known_workspace_accounts'||p.flow!=='period_total'||p.unit!=='RUB'||
+   p.owner!=='ledger'||p.basisDigest!==prior.recordedBasisDigest||p.planDigest!==staged.planDigest||
+   p.registryHash!==recognitionWire.registryHash||p.stepId!==node.id||
+   p.dataRevision!==prior.expected.dataRevision||p.accessRevision!==prior.expected.accessRevision||
+   p.dependencyDigest!==prior.transactionDependencyDigest||
+   !isDeepStrictEqual(node.parameters,{'analysis.metric':metric})||
+   !isDeepStrictEqual(node.conditions,{rows:{field:'period',op:'eq',value:{start:period.start,end:period.end}}}))return null;
+  const coverage=p.coverage;
+  if(!coverage||typeof coverage!=='object'||Array.isArray(coverage)||coverage.from!==period.start||
+   (status==='ok'?coverage.status!=='reconciled':coverage.status!=='partial'&&coverage.status!=='unverified'))return null;
+  try{
+   dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
+   if(coverage.through!==new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10))return null;
+  }catch{return null;}
+  return Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end})});
+ };
+ const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
+  const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
+   FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[userId,checkpoint.head])).rows[0];
+  if(!head)return null;
+  const result=await readPublication(db,head);
+  return isDeepStrictEqual(result.checkpoint,checkpoint)?result:null;
+ };
+
+ // Only the active already verified head can yield detached historical text.
+ const historicalDisplay=async(db:PoolClient,headId:string,verified:Awaited<ReturnType<typeof readPublication>>,
+  now:{workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string})=>{
+  if(headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
+   verified.expected.timezone!==now.timezone||verified.expected.accessRevision!==now.accessRevision||
+   !pgRevision(verified.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(verified.expected.dataRevision)>=BigInt(now.workspace.revision)||
+   !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||
+   verified.recordedBasis.erasureRevision!==now.erasureRevision||
+   verified.stored.staged.execution?.status!=='ok'||!ledgerRecipeFromPublication(verified))return fail('AI_STATE_CHANGED');
+  await guardGlobal(db,verified.expected,verified.inputGlobal);
+  const readAt=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+  const signed=verified.recordedBasis;
+  const savedBasis={scope,scopeKey:signed.globalSnapshotDigest,accessRevision:signed.accessRevision,
+   erasureRevision:signed.erasureRevision,registryVersion:signed.registryVersion,registryHash:signed.registryHash,
+   policyVersion:signed.policyVersion,zone:signed.timezone,dataRevision:signed.dataRevision,
+   asOf:verified.recordedAt,now:verified.recordedAt};
+  // Current scope digest was freshly compared under guardGlobal. The
+  // current registry/policy was also used to verify the persisted HMAC.
+  const currentBasis={...savedBasis,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,
+   zone:now.timezone,dataRevision:now.workspace.revision,asOf:readAt.toISOString(),now:readAt.toISOString()};
+  const view=historicalRecognitionTextDisplay(verified.stored.reply,savedBasis,currentBasis);
+  if(!view)return fail('AI_STATE_CHANGED');
+  return view;
+ };
+ return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,ledgerRecipeFromPublication,historicalDisplay};
+}

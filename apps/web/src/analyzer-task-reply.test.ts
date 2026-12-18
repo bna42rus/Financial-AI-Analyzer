@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {AnalyzerState,Answer,Message,PendingTask} from '../../../packages/analyzer/src/types';
-import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerTaskMessageDisplay,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
+import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerTaskMessageDisplay,hasRecognitionTranscriptDisplay,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
 import type {OverviewPoint} from '../../../packages/finance-core/src/overview';
 
 const task:PendingTask={id:'one',chatId:'chat',chatEpoch:'epoch',generation:'workspace',globalRevision:0,text:'Расходы за октябрь'};
@@ -64,17 +64,50 @@ describe('read-only recognition replay',()=>{
   const sameTextNewTask={...task,id:'new'};
   expect(applyAnalyzerTaskReply(state,sameTextNewTask,historical,workspace)).toBeNull();
  });
+ it('renders only the fresh explicitly authorized server projection and drops it from cached chat use',()=>{
+  const recognitionDisplay={version:'cashneuro-recognition-transcript/1',kind:'historical_read_only',
+   generation:workspace.generation,observedRevision:workspace.revision};
+  const verified={...previous,answer:display,recognitionDisplay};
+  expect(analyzerTaskMessageDisplay(structuredClone(verified),workspace)).toBe('historical_replay');
+  expect(hasRecognitionTranscriptDisplay(verified)).toBe(true);
+  expect(hasRecognitionTranscriptDisplay(previous)).toBe(false);
+  expect(analyzerTaskMessageDisplay(verified,{...workspace,revision:'11'})).toBe('waiting_for_state');
+  expect(analyzerTaskMessageDisplay(verified,{...workspace,generation:'other'})).toBe('waiting_for_state');
+  expect(analyzerTaskMessageDisplay({...verified,actionId:'no'},workspace)).toBe('waiting_for_state');
+  expect(analyzerTaskMessageDisplay({...verified,answer:{...display,computedAt:'not a date'}},workspace)).toBe('waiting_for_state');
+  const malformed={...verified,recognitionDisplay:{...recognitionDisplay,version:'unrecognized'}};
+  expect(analyzerTaskMessageDisplay(malformed,workspace)).toBe('waiting_for_state');
+  const denied={...verified,recognitionDisplay:{...recognitionDisplay,kind:'historical_unavailable'},
+   answer:{mode:'unavailable' as const,registryVersion:state.registryVersion,text:'Сохранённый расчёт недоступен.'}};
+  expect(analyzerTaskMessageDisplay(denied,workspace)).toBe('historical_unavailable');
+  expect(analyzerTaskMessageDisplay({...denied,answer:display},workspace)).toBe('waiting_for_state');
+  const current={...verified,recognitionDisplay:{...recognitionDisplay,kind:'current_verified'},answer:{...saved,revision:'10'}};
+  expect(analyzerTaskMessageDisplay(current,workspace)).toBe('normal');
+  expect(hasRecognitionTranscriptDisplay(current)).toBe(true);
+  expect(analyzerTaskMessageDisplay(current,{...workspace,revision:'11'})).toBe('waiting_for_state');
+
+ });
  it('does not infer a read-only replay from text, old finance result formats or a normal committed reply',()=>{
   for(const envelope of [
    {answer:display},
    {answer:display,result:{historical:true,replayed:true,status:'completed',asOfRevision:'9'}},
-   {answer:display,result:{...result,historical:false,replayed:false}},
   ]){
    const applied=applyAnalyzerTaskReply(state,task,{...reply,...envelope},workspace);
    expect(analyzerTaskMessageDisplay(applied!.chats[0]!.messages[0]!,workspace)).toBe('normal');
    expect(applied?.quota).toBe(reply.quota);
   }
   expect(historicalAnalyzerAnswer(display,workspace)).toBe(false);
+ });
+ it('does not render a recognized normal acknowledgment across a live revision change before refetch',()=>{
+  const current={...reply,answer:{...saved,revision:'10'},result:{...result,historical:false,replayed:false,asOfRevision:'10'}};
+  const applied=applyAnalyzerTaskReply(state,task,current,workspace);
+  const acknowledged=applied!.chats[0]!.messages[0]!;
+  expect(analyzerTaskMessageDisplay(acknowledged,workspace)).toBe('normal');
+  expect(hasRecognitionTranscriptDisplay(acknowledged)).toBe(true);
+  expect(analyzerTaskMessageDisplay(acknowledged,{...workspace,revision:'11'})).toBe('waiting_for_state');
+  expect(applyAnalyzerTaskReply(state,task,current,{...workspace,revision:'11'})).toBeNull();
+  expect(applyAnalyzerTaskReply(state,task,{...current,result:{...current.result,asOfRevision:'9'}},workspace)).toBeNull();
+  expect(applyAnalyzerTaskReply(state,task,current)).toBeNull();
  });
  it('rejects explicit replay without exact status, versions, basis, date, zone and zero calls',()=>{
   for(const changes of [{version:'cashneuro-recognition-checkpoint/2'},{replayed:false},{replayed:'true'},

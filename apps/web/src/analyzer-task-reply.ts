@@ -4,6 +4,8 @@ import type {OverviewPoint} from '../../../packages/finance-core/src/overview';
 export type TaskReply={id:string;answer:Answer;quota:Quota;result?:unknown};
 type LiveWorkspace=Readonly<{generation:string;revision:string}>;
 const recognitionCheckpoint='cashneuro-recognition-checkpoint/1';
+const transcriptVersion='cashneuro-recognition-transcript/1';
+const recognitionStatuses=new Set(['ok','partial','unavailable','planless']);
 const revisionPattern=/^(?:0|[1-9][0-9]*)$(?![\s\S])/u;
 const revisionPrecedes=(old:string,live:string)=>old.length<live.length||old.length===live.length&&old<live;
 const planDigestPattern=/^[a-f0-9]{64}$/u;
@@ -20,27 +22,50 @@ export function claimsHistoricalRecognitionReplay(result:unknown):boolean{
   result.version!==undefined&&result.historical===true);
 }
 
+function historicalTextAnswer(answer:Answer,basis:LiveWorkspace):boolean{
+ if(!record(answer)||Reflect.ownKeys(answer).some(k=>typeof k!=='string'||!textFields.has(k))||
+   answer.mode!=='deterministic'||typeof answer.text!=='string'||!answer.text.trim()||
+   typeof answer.registryVersion!=='string'||!answer.registryVersion||
+   typeof answer.timezone!=='string'||!answer.timezone||typeof answer.computedAt!=='string'||
+   typeof answer.revision!=='string'||!revisionPattern.test(answer.revision)||!revisionPattern.test(basis.revision)||
+   !revisionPrecedes(answer.revision,basis.revision)||answer.generation!==basis.generation)return false;
+ try{
+  return new Date(answer.computedAt).toISOString()===answer.computedAt&&
+   !!new Intl.DateTimeFormat('ru-RU',{timeZone:answer.timezone});
+ }catch{return false;}
+}
+
 function historicalReplayAnswer(reply:TaskReply,basis:LiveWorkspace|undefined):Readonly<Answer>|null{
  const {result,answer}=reply;
  if(!basis||!record(result)||result.version!==recognitionCheckpoint||
    result.historical!==true||result.replayed!==true||result.status!=='ok'||result.understandingCalls!==0||
    typeof result.planDigest!=='string'||result.planDigest.length!==64||!planDigestPattern.test(result.planDigest)||
-   typeof result.asOfRevision!=='string'||!revisionPattern.test(result.asOfRevision)||!revisionPattern.test(basis.revision)||
-   !revisionPrecedes(result.asOfRevision,basis.revision)||result.asOfRevision!==answer.revision||answer.generation!==basis.generation||
-   !record(answer)||Reflect.ownKeys(answer).some(k=>typeof k!=='string'||!textFields.has(k))||
-   answer.mode!=='deterministic'||!answer.text.trim()||typeof answer.timezone!=='string'||!answer.timezone||
-   typeof answer.computedAt!=='string'||new Date(answer.computedAt).toISOString()!==answer.computedAt)return null;
- try{new Intl.DateTimeFormat('ru-RU',{timeZone:answer.timezone});}
- catch{return null;}
+   result.asOfRevision!==answer.revision||!historicalTextAnswer(answer,basis))return null;
  // Make a text-only detached copy; result/plan data never enter the transcript or controls.
  return Object.freeze({text:answer.text,mode:answer.mode,computedAt:answer.computedAt,timezone:answer.timezone,
   registryVersion:answer.registryVersion,generation:answer.generation,revision:answer.revision});
 }
 
-export function analyzerTaskMessageDisplay(message:Message,basis:LiveWorkspace):'normal'|'historical_replay'|'waiting_for_state'{
+export function hasRecognitionTranscriptDisplay(message:Message):boolean{
+ return Object.hasOwn(message,'recognitionDisplay')||historicalReplays.has(message);
+}
+
+export function analyzerTaskMessageDisplay(message:Message,basis:LiveWorkspace):
+ 'normal'|'historical_replay'|'historical_unavailable'|'waiting_for_state'{
  const replay=historicalReplays.get(message);
- if(!replay)return 'normal';
- return replay.generation===basis.generation&&replay.revision===basis.revision?'historical_replay':'waiting_for_state';
+ if(replay)return replay.generation===basis.generation&&replay.revision===basis.revision?'historical_replay':'waiting_for_state';
+ if(!hasRecognitionTranscriptDisplay(message))return 'normal';
+ const projected=(message as Message&{recognitionDisplay?:unknown}).recognitionDisplay;
+ if(!record(projected)||projected.version!==transcriptVersion||
+   projected.generation!==basis.generation||projected.observedRevision!==basis.revision||
+   message.actionId!==null||message.outcome!=null)return 'waiting_for_state';
+ if(projected.kind==='current_verified'&&record(message.answer)&&typeof message.answer.text==='string'&&
+   message.answer.generation===basis.generation&&message.answer.revision===basis.revision)return 'normal';
+ if(projected.kind==='historical_read_only'&&historicalTextAnswer(message.answer,basis))return 'historical_replay';
+ if(projected.kind==='historical_unavailable'&&record(message.answer)&&message.answer.mode==='unavailable'&&
+   typeof message.answer.text==='string'&&message.answer.text.trim()&&typeof message.answer.registryVersion==='string'&&
+   Reflect.ownKeys(message.answer).every(k=>k==='mode'||k==='text'||k==='registryVersion'))return 'historical_unavailable';
+ return 'waiting_for_state';
 }
 
 /** Render a committed response while the full chat state refreshes. Historical
@@ -68,7 +93,22 @@ export function applyAnalyzerTaskReply<T extends AnalyzerState>(state:T,task:Pen
   const messages=existing?chat.messages.map((m,i)=>i===index?message:m):[...chat.messages,message];
   return update(messages,chat.modifiedAt,state.quota);
  }
- const messages=existing?chat.messages:[...chat.messages,{id:task.id,question:task.text,answer:reply.answer,createdAt,actionId:null}];
+ const baseMessage:Message=existing??{id:task.id,question:task.text,answer:reply.answer,createdAt,actionId:null};
+ let message:Message&{recognitionDisplay?:Record<string,string>}=baseMessage;
+ if(record(reply.result)&&reply.result.version===recognitionCheckpoint){
+  // The committed Recognition response is authoritative only at the data
+  // revision that actually calculated it. Do not optimistically display old
+  // numbers as current while the matching analyzer-state request is in flight.
+  if(!basis||reply.result.historical!==false||typeof reply.result.replayed!=='boolean'||
+    typeof reply.result.status!=='string'||!recognitionStatuses.has(reply.result.status)||
+    reply.result.asOfRevision!==basis.revision||reply.answer.revision!==basis.revision||reply.answer.generation!==basis.generation||
+    !revisionPattern.test(basis.revision)||new Date(createdAt).toISOString()!==createdAt||reply.answer.proposal!==undefined||
+    baseMessage.answer.revision!==basis.revision||baseMessage.answer.generation!==basis.generation||
+    baseMessage.question!==task.text||baseMessage.answer.computedAt!==createdAt||baseMessage.actionId!==null||baseMessage.outcome!=null)return null;
+  message={...baseMessage,answer:reply.answer,recognitionDisplay:{version:transcriptVersion,kind:'current_verified',
+    generation:basis.generation,observedRevision:basis.revision}};
+ }
+ const messages=existing?(message===existing?chat.messages:chat.messages.map((m,i)=>i===index?message:m)):[...chat.messages,message];
  return update(messages,createdAt>chat.modifiedAt?createdAt:chat.modifiedAt,reply.quota);
 }
 

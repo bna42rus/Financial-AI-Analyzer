@@ -1,0 +1,140 @@
+/** Public 10A offline only. Gate input before touching the disposable
+ * database. Never send expectations or IDs to the application as prompts. */
+import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { PoolClient } from 'pg';
+import { recognitionLegacyAssertions } from '../../../scripts/analyzer-recognition-regression.ts';
+import { createIndependentObservationCapture } from '../../../scripts/analyzer-independent-observation.mjs';
+import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
+import { assistantRuntimeManifest } from '../src/analyzer-assistant-manifest.ts';
+import { prepareStandardAcceptance } from '../src/analyzer-acceptance-provision.ts';
+import { inspectAcceptanceSeal } from '../src/analyzer-acceptance-seal.ts';
+import { createRecognitionHttpTestRuntime } from '../src/analyzer-recognition-engine.ts';
+import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
+import { recognitionWire } from '../src/analyzer-recognition-wire.ts';
+import { hashPassword, token } from '../src/crypto.ts';
+import { prepareFinance } from '../src/finance.ts';
+import { createServer } from '../src/server.ts';
+import type { Config } from '../src/types.ts';
+import { postgresFixture } from './postgres.ts';
+import { beginLocalRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
+import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates } from './recognition-public-10a-selection.ts';
+
+const repo=realpathSync(fileURLToPath(new URL('../../../',import.meta.url)));
+const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+const sha=(text:string)=>createHash('sha256').update(text).digest('hex');
+function target(){
+  if(git('status','--porcelain','--untracked-files=normal'))throw Error('PUBLIC_10A_CLEAN_CHECKOUT_REQUIRED');
+  return {sha:git('rev-parse','--verify','HEAD^{commit}'),tree:git('rev-parse','--verify','HEAD^{tree}'),
+    registryHash:recognitionWire.registryHash,semanticHash:recognitionWire.semanticHash,
+    planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash};
+}
+function output(path:string){
+  if(!isAbsolute(path)||resolve(path)!==path||realpathSync(path)!==path||!relative(repo,path).startsWith('..'+sep))
+    throw Error('PUBLIC_10A_PRIVATE_OUTPUT_REQUIRED');
+  const st=lstatSync(path);
+  if(!st.isDirectory()||st.uid!==process.getuid?.()||(st.mode&0o077)!==0||readdirSync(path).length)
+    throw Error('PUBLIC_10A_PRIVATE_OUTPUT_REQUIRED');
+  return path;
+}
+async function run(args:string[]){
+  if(args.length<3||!isAbsolute(args[0]!))throw Error('PUBLIC_10A_USAGE');
+  const [publicDir,outputDir,...selection]=args,identity=target(),directory=output(outputDir!);
+  const {cases,standardInventory}=loadPublic10ALedgerCases(publicDir!,selection),notes:unknown[]=[];
+  if(cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
+    admission:'BLOCKED',standardInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked}))};
+  const source=(await assistantRuntimeManifest()).sourceSha256;
+  const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=token()+'!Aa';
+  let attempts=0,app:Awaited<ReturnType<typeof createServer>>|undefined;
+  const within=async<T>(fn:(db:PoolClient)=>Promise<T>)=>{
+    const db=await pg.finance.connect();
+    try{
+      await db.query('BEGIN');await prepareFinance(db,actor);
+      const value=await fn(db);await db.query('COMMIT');return value;
+    }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+  };
+  try{
+    await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Public 10A test',$2,true,now(),now())",[actor,email]);
+    await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[actor]);
+    await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[actor+'-account',actor,await hashPassword(password)]);
+    await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')",[actor]);
+    await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[actor]);
+    const seal=await within(db=>prepareStandardAcceptance(db,actor,source,'standard_ledger'));
+    const inspect=()=>within(db=>inspectAcceptanceSeal(db,actor,source,seal));
+    const workspace=await inspect();if(workspace?.dataSet!=='standard_ledger')throw Error('PUBLIC_10A_DATASET_SEAL_INVALID');
+    const config:Config={profile:'finance',pool:pg.finance,baseURL:'https://public-10a-api.example.test',
+      origin:'https://public-10a-app.example.test',authSecret:token(),wrappingKey:randomBytes(32),environment:'test',
+      analyzerNextEmails:[email],assistantProvider:createTestAssistantProvider(pg.finance,async()=>{
+        attempts++;throw Error('PUBLIC_10A_PROVIDER_DISALLOWED');
+      },{projectId:'test/public-10a',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'})};
+    const stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
+    app=await createServer(config,createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
+      const id=rows[0]?.requestId;if(id)stages.set(id,rows);
+    }));
+    const server=app;
+    const call=(url:string,payload:Record<string,unknown>,cookie?:string)=>server.fastify.inject({method:'POST',url,payload,
+      headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
+    const login=await call('/auth/sign-in/email',{email,password});
+    if(login.statusCode!==200||!login.cookies.length)throw Error('PUBLIC_10A_AUTH_FAILED');
+    const cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+    const manifest={version:'cashneuro-public-10a-capture-manifest/1',target:identity,primaryModel:'',syntheticOnly:true,
+      migration:public10aMigration,candidates:public10aCandidates,datasetSeals:{standard_ledger:workspace.sealSha256}};
+    const manifestBytes=JSON.stringify(manifest)+'\n',manifestSha256=sha(manifestBytes);
+    const manifestPath=join(directory,'manifest.json'),capturePath=join(directory,'capture');
+    writeFileSync(manifestPath,manifestBytes,{flag:'wx',mode:0o600});mkdirSync(capturePath,{mode:0o700});
+    const capture=createIndependentObservationCapture({outputDirectory:capturePath,targetSha:identity.sha,frozenManifestSha256:manifestSha256});
+    let observedTurns=0,localRouteTurns=0;
+    for(const entry of cases){
+      if(entry.blocked){notes.push({caseId:entry.caseId,outcome:'BLOCKED',reason:entry.blocked});continue;}
+      const chat=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},cookie);
+      if(chat.statusCode!==200)throw Error('PUBLIC_10A_CHAT_UNAVAILABLE');
+      const c=chat.json() as {id:string;chatEpoch:string};
+      let priorBlocked=false;
+      for(const row of entry.turns){
+        if(priorBlocked){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'PRIOR_TURN_UNAVAILABLE'});continue;}
+        // The application receives only the frozen utterance and authenticated
+        // routing fields. No legacy check, oracle or expected value is sent.
+        const payload={id:randomUUID(),chatId:c.id,chatEpoch:c.chatEpoch,generation:workspace.generation,globalRevision:0,text:row.expected.text};
+        const finish=await beginLocalRecognitionHttpObservation(pg.owner,actor,payload);
+        const response=await call('/finance/analyzer-task',payload,cookie);
+        if(attempts)throw Error('PUBLIC_10A_PROVIDER_DISALLOWED');
+        if(response.statusCode!==200){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'HTTP_UNAVAILABLE',httpStatus:response.statusCode});priorBlocked=true;continue;}
+        const completed=await finish(response,stages.get(payload.id));stages.delete(payload.id);
+        const actualSeal=await inspect();
+        if(actualSeal?.sealSha256!==workspace.sealSha256||completed.financialBeforeHash!==completed.financialAfterHash)
+          throw Error('PUBLIC_10A_DATASET_OR_EFFECTS_CHANGED');
+        capture.record({turnId:'migration/'+entry.caseId+'/'+row.turn,scenarioId:entry.caseId,fixtureId:row.fixture.id,
+          ...completed,evidence:{...completed.evidence,request:{...completed.evidence.request,dataset:actualSeal.dataSet,
+          datasetSeal:actualSeal.sealSha256,fixtureSha256:row.fixture.sha256}}});
+        observedTurns++;
+        const route=completed.evidence.stageJournal.localRouteTrace;
+        if(!route){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}
+        localRouteTurns++;
+        const checks=recognitionLegacyAssertions(row,completed.evidence.visibleResponse.body);
+        const failed=checks.filter(check=>check.status==='FAIL').map(check=>check.id);
+        notes.push({caseId:entry.caseId,turn:row.turn,outcome:failed.length?'LEGACY_ASSERTIONS_FAIL':'CAPTURED_NOT_GRADED',
+          route:route.path,oldChecks:checks.length,failed});
+      }
+    }
+    const index=capture.finish();
+    assert.equal(attempts,0);
+    if(JSON.stringify(target())!==JSON.stringify(identity))throw Error('PUBLIC_10A_TARGET_CHANGED');
+    return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns,localRouteTurns,standardInventory,
+      dataset:{kind:workspace.dataSet,operations:workspace.workspaceTotal},admission:'BLOCKED',outcomes:notes,
+      evidence:{manifestPath,manifestSha256,capturePath,indexSha256:index.sha256}};
+  }finally{try{await app?.close();}finally{await pg.close();}}
+}
+try{
+  console.log(JSON.stringify(await run(process.argv.slice(2)),null,2));
+}catch(error){
+  // Do not export synthetic amounts, auth/database identifiers, raw HTTP or
+  // credentials even on a failed fixture or server invariant.
+  const reason=error instanceof Error&&/^(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+$/u.test(error.message)?
+    error.message:'PUBLIC_10A_RUNTIME_UNAVAILABLE';
+  console.error(JSON.stringify({version:'cashneuro-public-10a-runtime/1',admission:'BLOCKED',reason}));
+  process.exitCode=1;
+}

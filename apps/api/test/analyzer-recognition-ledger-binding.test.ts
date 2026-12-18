@@ -196,3 +196,37 @@ test('segment boundaries never split source evidence or discard modifiers inside
     assert.equal(bindRecognitionLedgerQuery(src,baseline,b(),{id:'t1',start,end}).status,'unresolved',text);
   }
 });
+
+test('ordered comparison binds exact source periods, hidden producers and two distinct typed edges', async () => {
+  const { bindRecognitionLedgerComparison }=await import('../src/analyzer-recognition-ledger-comparison.ts');
+  for(const [text,periods] of [
+    ['Сравни доходы за октябрь 2026 года и ноябрь 2026 года?', [{start:'2026-10-01',end:'2026-11-01'},{start:'2026-11-01',end:'2026-12-01'}]],
+    ['Сопоставь расходы за предыдущий месяц с 2026-10-01', [{start:'2026-11-01',end:'2026-12-01'},{start:'2026-10-01',end:'2026-10-02'}]],
+    ['Сравни сумму доходов с 2026-09-11 по 2026-09-23 и с 2026-10-11 до 2026-10-24 не включая',
+     [{start:'2026-09-11',end:'2026-09-24'},{start:'2026-10-11',end:'2026-10-24'}]],
+  ] as const){
+    const src=sample(text), p=bindRecognitionLedgerComparison(src,baseline,b());
+    assert.equal(p.status,'proven',JSON.stringify({text,p}));
+    assert.deepEqual(p.periods,periods);
+    assert.deepEqual(p.nodes.map(n=>[n.operation,n.visible]),[['sum',false],['sum',false],['compare',true]]);
+    assert.deepEqual(p.semantic.tasks.map(t=>t.emit),[false,false,undefined]);
+    assert.deepEqual(p.bindings.map(e=>[e.producer,e.consumer,e.output,...e.path]),
+      [['cmp-left','cmp','report.total','inputs','comparison.values',0],['cmp-right','cmp','report.total','inputs','comparison.values',1]]);
+    assert.equal(bindRecognitionLedgerComparison(structuredClone(src),baseline,b()).status,'unresolved');
+    retireRecognitionExtractionSource(src);
+    assert.equal(bindRecognitionLedgerComparison(src,baseline,b()).status,'unresolved');
+  }
+  for(const text of ['Сравни доходы за октябрь и ноябрь 2026','Сравни доходы за октябрь 2026 и ноябрь',
+    'Сравни доходы за ноябрь 2026 и за ноябрь 2026','Сравни доходы за ноябрь 2026 и декабрь 2026',
+    'Сравни доходы за октябрь 2026 или ноябрь 2026','Сравни доходы за октябрь 2026 и расходы за ноябрь 2026',
+    'Сравни доходы за октябрь 2026 и ноябрь 2026 и сентябрь 2026','Не сравни доходы за октябрь 2026 и ноябрь 2026',
+    'Сравни расходы за октябрь 2026 и ноябрь 2026, без комиссий','Сравни доходы за октябрь 2026 и ноябрь 2026 с карты',
+    'Что выгоднее: доходы за октябрь 2026 и ноябрь 2026?','Сравни «доходы за октябрь 2026» и ноябрь 2026',
+    'Сравни доходы с 2026-10-01 по 2026-11-02 и ноябрь 2026']) {
+    assert.equal(bindRecognitionLedgerComparison(sample(text),baseline,b()).status,'unresolved',text);
+  }
+  const q='Сравни доходы за октябрь 2026 и ноябрь 2026';
+  assert.equal(bindRecognitionLedgerComparison(sample(q,baseline,[{id:'oct',name:'октябрь',role:'account'}]),baseline,b()).status,'unresolved');
+  const restricted={...baseline,globalRevision:2,globalScope:'restricted',globalSnapshotDigest:'9'.repeat(64)};
+  assert.equal(bindRecognitionLedgerComparison(sample(q,restricted),restricted,b()).status,'unresolved');
+});

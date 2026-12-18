@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { readAcceptanceBytes } from './analyzer-acceptance-input.ts';
 import { resolve } from 'node:path';
 import { evaluateChecks, parseAcceptanceFixture } from './analyzer-acceptance-fixture.ts';
 import type { AcceptanceFixture } from './analyzer-acceptance-fixture.ts';
@@ -23,8 +24,8 @@ function need(value: unknown, detail: string): asserts value {
 
 /** Reuse the legacy fixture parser. Work from the sealed 10A inputs and retain
  * the original text, conversation order, oracles and exact fixture SHA. */
-export function loadRecognitionRegression(acceptanceDirectory: string): LoadedTurn[] {
-  const index = JSON.parse(readFileSync(resolve(acceptanceDirectory, 'migration-index.json'), 'utf8')) as {
+export function loadRecognitionRegression(acceptanceDirectory: string, verifiedIndexText?: string): LoadedTurn[] {
+  const index = JSON.parse(verifiedIndexText ?? readFileSync(resolve(acceptanceDirectory, 'migration-index.json'), 'utf8')) as {
     version: string; legacyRef: string; architectureSourceRef: string; cases: Migration[];
   };
   need(index.version === 'cashneuro-acceptance-migration/1' &&
@@ -38,9 +39,10 @@ export function loadRecognitionRegression(acceptanceDirectory: string): LoadedTu
     cases.add(migration.caseId);
     let fixture = fixtures.get(migration.fixture);
     if (!fixture) {
-      const bytes = readFileSync(resolve(acceptanceDirectory, 'legacy', migration.fixture));
-      need(sha(bytes) === migration.fixtureSha256, migration.fixture);
-      fixture = parseAcceptanceFixture(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+      const path = resolve(acceptanceDirectory, 'legacy', migration.fixture);
+      const input = readAcceptanceBytes(path, 2_000_000, 'ACCEPTANCE_RECOGNITION_FIXTURE_UNAVAILABLE');
+      need(input.canonical === path && sha(input.bytes) === migration.fixtureSha256, migration.fixture);
+      fixture = parseAcceptanceFixture(input.text);
       fixtures.set(migration.fixture, fixture);
     }
     need(fixture.sha256 === migration.fixtureSha256 && fixture.dataSet === migration.dataset, migration.fixture);

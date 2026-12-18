@@ -38,11 +38,14 @@ function numeric(raw:string,unit:Unit='number'):Rat{
 }
 type CompareOp='<'|'<='|'>'|'>='|'=='|'!=';
 type Node={kind:'number';value:string;percent:boolean}|{kind:'variable';key:string}|{kind:'negate';child:Node}|{kind:'absolute';child:Node}|{kind:'binary';op:'+'|'-'|'*'|'/'|'min'|'max'|'^';left:Node;right:Node}|{kind:'conditional';op:CompareOp;left:Node;right:Node;yes:Node;no:Node};
-function normalize(s:string){return s.toLowerCase().replaceAll('−','-').replaceAll('×','*').replaceAll('÷','/').replaceAll('≤','<=').replaceAll('≥','>=').replaceAll('≠','!=').replace(/\s+/gu,'');}
-function parse(raw:string):{tree:Node;keys:Set<string>}{
+function operatorSpelling(s:string){return s.toLowerCase().replaceAll('−','-').replaceAll('×','*').replaceAll('÷','/').replaceAll('≤','<=').replaceAll('≥','>=').replaceAll('≠','!=');}
+function parse(raw:string):{tree:Node;keys:Set<string>;canonical:string}{
  if(typeof raw!=='string'||raw.length>240)bad();
- const q=normalize(raw),tokens=q.match(/min|max|abs|if|<=|>=|==|!=|[a-z]|\d+(?:\.\d{1,6})?|[<>()+*/%,^\-]/gu)??[];
- if(tokens.join('')!==q||tokens.length>128||!tokens.length)bad();
+ // Preserve token boundaries before normalizing presentation whitespace:
+ // 1 2, 1 .25, m in(…) and < = are not invariant spellings.
+ const q=operatorSpelling(raw),tokens=q.match(/min|max|abs|if|<=|>=|==|!=|[a-z]|\d+(?:\.\d{1,6})?|[<>()+*/%,^\-]/gu)??[];
+ const canonical=tokens.join('');
+ if(canonical!==q.replace(/\s+/gu,'')||tokens.length>128||!tokens.length)bad();
  let i=0,depth=0,nodes=0;const keys=new Set<string>();
  const consume=(token:string)=>{if(tokens[i]!==token)bad();i++;};
  const node=(n:Node)=>{if(++nodes>64)bad();return n;};
@@ -70,7 +73,7 @@ function parse(raw:string):{tree:Node;keys:Set<string>}{
  }
  function product():Node{let a=unary();while(tokens[i]==='*'||tokens[i]==='/'){const op=tokens[i++] as '*'|'/';a=node({kind:'binary',op,left:a,right:unary()});}return a;}
  function sum():Node{let a=product();while(tokens[i]==='+'||tokens[i]==='-'){const op=tokens[i++] as '+'|'-';a=node({kind:'binary',op,left:a,right:product()});}return a;}
- const tree=sum();if(i!==tokens.length||!keys.size)bad();return {tree,keys};
+ const tree=sum();if(i!==tokens.length||!keys.size)bad();return {tree,keys,canonical};
 }
 const scalarDim:Dim=[0,0,0];
 function integerPower(r:Rat){if(!equalDim(r.dim,scalarDim)||r.n%r.d!==0n||abs(r.n/r.d)>60n)bad();return r.n/r.d;}
@@ -124,36 +127,47 @@ function evaluate(node:Node,variables:Map<string,Rat>):Rat{
  const sign=node.op==='*'?1:-1,dim=a.dim.map((v,i)=>v+sign*b.dim[i]!) as Dim;
  return node.op==='*'?rat(a.n*b.n,a.d*b.d,dim):rat(a.n*b.d,a.d*b.n,dim);
 }
-function checked(raw:unknown){
+function provedDefinition(raw:unknown,parsed?:ReturnType<typeof parse>){
  assertClosedSchema(raw,expressionSchema);const input=structuredClone(raw) as ExpressionInput;
  if(!input.formulaName.trim()||sanitizeText(input.formulaName)!==input.formulaName)bad();
- const {tree,keys}=parse(input.formulaExpression),vars=new Map<string,Rat>();
+ const {tree,keys}=parsed??parse(input.formulaExpression),vars=new Map<string,Rat>();
  for(const v of input.formulaVariables){
   if(!keys.has(v.key)||vars.has(v.key)||!v.label.trim()||sanitizeText(v.label)!==v.label||v.value===undefined)return bad();
   vars.set(v.key,numeric(v.value,v.unit));
  }
  if(vars.size!==keys.size)bad();
- const dimension=dimensions(tree,vars),result=evaluate(tree,vars);
+ const dimension=dimensions(tree,vars);
+ const unit=(['money','monthly_money','months','count','number'] as const).find(u=>equalDim(dims[u],dimension));
+ if(!unit||input.formulaOutput!==undefined&&unit!=='number')bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
+ return {input,tree,vars,dimension,unit:unit!};
+}
+function checked(raw:unknown){
+ const {input,tree,vars,dimension,unit}=provedDefinition(raw),result=evaluate(tree,vars);
  if(!equalDim(result.dim,dimension))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
- const unit=(['money','monthly_money','months','count','number'] as const).find(u=>equalDim(dims[u],result.dim));
- if(!unit||input.formulaOutput==='percent'&&unit!=='number')bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
- return {input,result,unit:unit!};
+ return {input,result,unit};
 }
 export function parseExpressionInput(raw:unknown){return checked(raw).input;}
 export function expressionMissing(input:Record<string,unknown>){return Array.isArray(input.formulaVariables)&&input.formulaVariables.some(v=>!v||typeof v.value!=='string')?['formulaVariables']:[];}
 const scaled=(r:Rat,k:bigint)=>{const a=(2n*abs(r.n)*k+r.d)/(2n*r.d);return r.n<0n?-a:a;};
 function display(r:Rat,places=4,multiplier=1n){const scale=10n**BigInt(places),n=scaled(r,scale*multiplier),v=abs(n);return (n<0n?'−':'')+String(v/scale)+(places?(','+String(v%scale).padStart(places,'0')).replace(/0+$/u,'').replace(/,$/u,''):'');}
-export function calculateExpression(raw:unknown):ScenarioResult{
- const {input,result:r,unit}=checked(raw),metrics:ScenarioResult['metrics']=[];
+function resultFrom({input,result:r,unit}:ReturnType<typeof checked>):ScenarioResult{
+ const metrics:ScenarioResult['metrics']=[];
  if(unit==='money'||unit==='monthly_money')metrics.push({metricId:unit==='money'?'formula_money':'formula_monthly_money',label:unit==='money'?'Результат формулы, рубли':'Результат формулы за месяц',value:scaled(r,100n).toString(),unit:'money'});
  else if(unit==='number')metrics.push({metricId:'formula_percentage',label:'Эквивалент безразмерного результата в процентах',value:scaled(r,10000n).toString(),unit:'percent'});
  else if(r.n%r.d===0n)metrics.push({metricId:unit==='months'?'formula_months':'formula_count',label:unit==='months'?'Результат формулы, месяцев':'Результат формулы, операций',value:(r.n/r.d).toString(),unit:'count'});
  return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Пользовательская формула «'+input.formulaName+'»',metrics,rows:[],assumptions:['Операции +, −, ×, ÷, min, max; скобки и числовые константы. Единицы проверены. Вычисление с точными дробями, округление только при отображении. Не исполняет пользовательский код.',...(/\^|abs\s*\(|if\s*\(/iu.test(input.formulaExpression)?['Дополнительно: целая степень от −60 до 60, модуль abs, условие if(сравнение, значение при истине, значение при лжи). Ветви должны иметь одинаковые единицы; вычисляется только выбранная ветвь. Действуют пределы точного представления числа.']:[])]};
 }
-export function expressionResultText(raw:ScenarioResult){
- const {input,result:r,unit}=checked(raw.input);
+function textFrom(raw:ScenarioResult,{input,result:r,unit}:ReturnType<typeof checked>){
  const value=unit==='money'||unit==='monthly_money'?moneyDisplay(scaled(r,100n))+(unit==='monthly_money'?' в месяц':''):input.formulaOutput==='percent'?display(r,2,100n)+'%':display(r)+(unit==='months'?' мес.':unit==='count'?' оп.':'');
  return raw.title+'. Формула: '+input.formulaExpression+'. '+input.formulaVariables.map(v=>v.key.toUpperCase()+' — '+v.label).join('; ')+'. Результат: '+value+'. '+raw.assumptions.join(' ');
+}
+export function calculateExpression(raw:unknown):ScenarioResult{return resultFrom(checked(raw));}
+export function expressionResultText(raw:ScenarioResult){return textFrom(raw,checked(raw.input));}
+/** Native dispatch and canonical display share one checked rational value;
+ * neither the computation nor the result schema changes for existing callers. */
+export function calculateExpressionWithText(raw:unknown){
+ const value=checked(raw),result=resultFrom(value);
+ return {result,text:textFrom(result,value)};
 }
 const unitNames:Record<string,Unit>={'рубли':'money','рублей':'money','рубль':'money','рубля':'money','руб':'money','руб.':'money','р.':'money','₽':'money','рублей в месяц':'monthly_money','рубли в месяц':'monthly_money','₽ в месяц':'monthly_money','месяцы':'months','месяцев':'months','месяца':'months','месяц':'months','мес':'months','мес.':'months','операций':'count','операции':'count','операция':'count','штук':'count','шт':'count','шт.':'count','число':'number','%':'percent','процентов':'percent'};
 function valueLiteral(raw:string,unit:Unit,allowBare:boolean):string|null{
@@ -164,26 +178,60 @@ function valueLiteral(raw:string,unit:Unit,allowBare:boolean):string|null{
  try{let value:string;if(unit==='money'||unit==='monthly_money'){const n=BigInt(parseMoneyLiteral(literal)),a=abs(n);value=(n<0n?'-':'')+(a/100n).toString()+'.'+(a%100n).toString().padStart(2,'0');}
  else value=literal.replace(',','.');numeric(value,unit);return value;}catch{return null;}
 }
-function variablesLiteral(raw:string):FormulaVariable[]|null{
- const list=raw.split(/\s*\|\s*/u),out:FormulaVariable[]=[];
+type Span=Readonly<{start:number;end:number}>;
+type VariableAssignment=Readonly<{variable:FormulaVariable;spans:Readonly<Partial<Record<keyof FormulaVariable,Span>>>}>;
+function sourceSpan(indices:readonly [number,number],delta=0):Span {return {start:indices[0]+delta,end:indices[1]+delta};}
+function variableAssignments(raw:string,delta=0):VariableAssignment[]|null{
+ const list=raw.split('|'),out:VariableAssignment[]=[];
  if(!list.length||list.length>16)return null;
  for(const part of list){
   // A (накопления, рубли) = 120000; value may be absent.
-  const m=/^([a-z])\s*\(([^(),]{1,120}),\s*([^()]+)\)(?:\s*=\s*(.+))?$/u.exec(part);
-  if(!m||!Object.hasOwn(unitNames,m[3]!))return null;
-  const unit=unitNames[m[3]!]!,value=m[4]?valueLiteral(m[4],unit,true):undefined;
-  if(value===null)return null;out.push({key:m[1]!,label:m[2]!.trim(),unit,...(value!==undefined?{value}:{})});
+  const m=/^\s*([a-z])\s*\(([^(),\r\n]{1,120}),\s*([^()\r\n]+)\)(?:\s*=\s*(.+?))?\s*$/diu.exec(part);
+  if(!m)return null;
+  const unitName=foldSource(m[3]!);
+  if(!Object.hasOwn(unitNames,unitName))return null;
+  const unit=unitNames[unitName]!,value=m[4]?valueLiteral(m[4],unit,true):undefined;
+  if(value===null)return null;
+  out.push({variable:{key:m[1]!.toLowerCase(),label:foldSource(m[2]!),unit,...(value!==undefined?{value}:{})},
+   spans:{key:sourceSpan(m.indices![1]!,delta),label:sourceSpan(m.indices![2]!,delta),unit:sourceSpan(m.indices![3]!,delta),
+    ...(m.indices![4]?{value:sourceSpan(m.indices![4]!,delta)}:{})}});
+  delta+=part.length+1;
  }
- return new Set(out.map(v=>v.key)).size===out.length?out:null;
+ return new Set(out.map(v=>v.variable.key)).size===out.length?out:null;
+}
+function variablesLiteral(raw:string):FormulaVariable[]|null{
+ return variableAssignments(raw)?.map(v=>v.variable)??null;
+}
+// This is an explicit mathematical notation adapter, not an NL paraphrase.
+// The active binding and the existing draft use the same grammar/literal
+// conversion; only the former requires an arithmetic intent and all values.
+function formulaDefinition(raw:string){
+ const match=/^\s*(?:((?:посчитай|рассчитай|вычисли|подсчитай)(?:те)?|посчитать|рассчитать|вычислить|подсчитать|объясни и посчитай|объясни и рассчитай)\s+)?(пользовательск(?:ая формула|ую формулу)|формул[ау]|мой показатель|мой коэффициент|показатель|коэффициент)\s+(["«“])([^"«»“”\r\n]{1,120})(["»”])\s*[:;]\s*(?:формула\s*[:=]?\s*)?([^;\r\n]{1,240});\s*(?:переменные|значения переменных|где)\s*[:=]?\s*([^;\r\n]+?)(?:;\s*результат (в процентах|числом))?\s*$/diu.exec(raw);
+ if(!match||!['""','«»','“”'].includes(match[3]!+match[5]!))return null;
+ const idx=match.indices!,assignments=variableAssignments(match[7]!,idx[7]![0]);if(!assignments)return null;
+ try{
+  const parsed=parse(match[6]!),{keys,canonical}=parsed;
+  if(assignments.some(v=>!keys.has(v.variable.key))||keys.size!==assignments.length)return null;
+  const input:ExpressionInput={kind:'financial_expression',formulaName:foldSource(match[4]!),formulaExpression:canonical,
+   formulaVariables:assignments.map(v=>v.variable),...(match[8]?{formulaOutput:foldSource(match[8]!)==='в процентах'?'percent':'number'}:{})};
+  return {input,assignments,parsed,spans:{
+   ...(idx[1]?{intent:sourceSpan(idx[1])}:{}),operation:sourceSpan(idx[2]!),name:sourceSpan(idx[4]!),expression:sourceSpan(idx[6]!),
+   ...(idx[8]?{output:sourceSpan(idx[8])}:{})}};
+ }catch(error){if(error instanceof TypeError)return null;throw error;}
+}
+/** Single complete definition and original-source spans. No arithmetic or
+ * placeholder is executed: the native calculator owns that one operation. */
+export function proveExpressionDefinition(question:string){
+ const definition=formulaDefinition(question.trimEnd().replace(/[.!?]+$/u,''));
+ if(!definition?.spans.intent)return null;
+ const {parsed,...proof}=definition;
+ try{provedDefinition(proof.input,parsed);return proof;}catch(error){if(error instanceof TypeError)return null;throw error;}
 }
 export function expressionDraft(question:string):{kind:'financial_expression';values:Record<string,unknown>}|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim(),name=/^(?:посчитай|рассчитай|вычисли|объясни и посчитай) мой (?:коэффициент|показатель) ([\p{L}][\p{L} -]{0,119})$/u.exec(q);
  if(name&&!/(?:^| )(?:и|затем|потом|удали|измени|переведи|сохрани)(?: |$)/u.test(name[1]!))return {kind:'financial_expression',values:{formulaName:name[1]!}};
- const full=/^(?:(?:посчитай|рассчитай|вычисли|объясни и посчитай|объясни и рассчитай) )?(?:пользовательская формула|формула|мой показатель|мой коэффициент|показатель|коэффициент) "([^"\r\n]{1,120})"[:;]\s*(?:формула\s*[:=]?\s*)?(.+?);\s*(?:переменные|значения переменных|где)\s*[:=]?\s*(.+?)(?:;\s*результат (в процентах|числом))?$/u.exec(q);
- if(!full)return null;
- const vars=variablesLiteral(full[3]!);if(!vars)return null;
- try{const parsed=parse(full[2]!);if(vars.some(v=>!parsed.keys.has(v.key))||parsed.keys.size!==vars.length)return null;}catch{return null;}
- return {kind:'financial_expression',values:{formulaName:full[1]!,formulaExpression:normalize(full[2]!),formulaVariables:vars,...(full[4]?{formulaOutput:full[4]==='в процентах'?'percent':'number'}:{})}};
+ const definition=formulaDefinition(q);if(!definition)return null;
+ const {kind,...values}=definition.input;return {kind,values};
 }
 /** The same structural source proof is used for pending, completed and
  * composed calculations. Existing keys retain their meaning and value unless
@@ -211,7 +259,7 @@ function formulaRevision(q:string,known:Readonly<Record<string,unknown>>):Record
  }
  for(const v of supplied)if(!existing.some(old=>old.key===v.key))variables.push(v);
  if(variables.length!==parsed.keys.size||variables.some(v=>!parsed.keys.has(v.key)))return null;
- const values:Record<string,unknown>={formulaExpression:normalize(definition[1]!)};
+ const values:Record<string,unknown>={formulaExpression:parsed.canonical};
  if(JSON.stringify(variables)!==JSON.stringify(existing))values.formulaVariables=variables;
  if(definition[3])values.formulaOutput=definition[3]==='в процентах'?'percent':'number';
  // Even with missing values, the two branches must have compatible units.
@@ -219,7 +267,7 @@ function formulaRevision(q:string,known:Readonly<Record<string,unknown>>):Record
  try{
   const units=new Map(variables.map(v=>[v.key,rat(1n,1n,dims[v.unit])]));
   const dimension=dimensions(parsed.tree,units),output=values.formulaOutput??known.formulaOutput;
-  if(!Object.values(dims).some(d=>equalDim(d,dimension))||output==='percent'&&!equalDim(dimension,scalarDim))return null;
+  if(!Object.values(dims).some(d=>equalDim(d,dimension))||output!==undefined&&!equalDim(dimension,scalarDim))return null;
  }catch{return null;}
  return values;
 }
@@ -240,7 +288,7 @@ export function expressionPatch(question:string,known:Readonly<Record<string,unk
  if(known.formulaExpression===undefined){
   if(/^(?:хочу|посчитай|рассчитай|определи) отношение накоплений к обязательным (?:месячным|ежемесячным) расходам$/u.test(q))return result({formulaExpression:'a/b',formulaVariables:[{key:'a',label:'накопления',unit:'money'},{key:'b',label:'обязательные месячные расходы',unit:'monthly_money'}]});
   const definition=/^формула (.+?);\s*переменные (.+)$/u.exec(q);
-  if(definition){const vars=variablesLiteral(definition[2]!);if(!vars)return conflict;try{const p=parse(definition[1]!);if(vars.some(v=>!p.keys.has(v.key))||p.keys.size!==vars.length)return conflict;}catch{return conflict;}return result({formulaExpression:normalize(definition[1]!),formulaVariables:vars});}
+  if(definition){const vars=variablesLiteral(definition[2]!);if(!vars)return conflict;try{const p=parse(definition[1]!);if(vars.some(v=>!p.keys.has(v.key))||p.keys.size!==vars.length)return conflict;return result({formulaExpression:p.canonical,formulaVariables:vars});}catch{return conflict;}}
   return unknown;
  }
  const revision=formulaRevision(q,known);
@@ -250,7 +298,7 @@ export function expressionPatch(question:string,known:Readonly<Record<string,unk
  const format=/^(?:а )?(?:теперь|покажи|вырази) (?:результат )?(в процентах|числом)$/u.exec(q);
  if(format){
   if(vars.some(v=>v.value===undefined))return conflict;
-  try{const x=checked({kind:'financial_expression',...known,formulaOutput:'number'});if(format[1]==='в процентах'&&x.unit!=='number')return conflict;}catch{return conflict;}
+  try{provedDefinition({kind:'financial_expression',...known,formulaOutput:'number'});}catch{return conflict;}
   return result({formulaOutput:format[1]==='в процентах'?'percent':'number'});
  }
  const correction=/^(?:(?:а )?(?:если|теперь)|измени|исправь|поменяй|замени)\s+/u.exec(q),body=correction?q.slice(correction[0].length):q,used=new Set<string>();
@@ -371,12 +419,12 @@ export function sourceGroundedExpressionEdits(question:string,known:Readonly<Rec
   if(choices.some((_,i)=>!assign(i,new Set())))return false;
   if(!formulaConstantsGrounded(parsed.tree,literals))return false;
   const dimension=dimensions(parsed.tree,unitMap);
-  if(!Object.values(dims).some(d=>equalDim(d,dimension))||x.formulaOutput==='percent'&&!equalDim(dimension,scalarDim))return false;
+  if(!Object.values(dims).some(d=>equalDim(d,dimension))||x.formulaOutput!==undefined&&!equalDim(dimension,scalarDim))return false;
   if(x.formulaOutput==='percent'&&!/(?:в процентах|процентн\p{L}* (?:результат|дол[яю])|(?:дол[яю]|результат) в %)/u.test(source))return false;
   // Explicit symbolic formulas require their exact source expression; only
   // requests with no symbolic formula can use the semantic translation path.
   const explicit=/формула\s*[:=]?\s*([a-z][a-z0-9\s()+*/^<>=!%,.\-]{1,239})(?=$|[;]|\s+\p{Script=Cyrillic})/u.exec(source);
-  if(explicit&&normalize(explicit[1]!.trim())!==normalize(x.formulaExpression))return false;
+  if(explicit&&parse(explicit[1]!.trim()).canonical!==parsed.canonical)return false;
   return true;
  }catch{return false;}
 }

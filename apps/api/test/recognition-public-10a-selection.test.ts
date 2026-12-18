@@ -1,0 +1,23 @@
+import { strict as assert } from 'node:assert';
+import test from 'node:test';
+import { parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
+import { selectPublic10ALedgerCases } from './recognition-public-10a-selection.ts';
+
+const sample=(id:string,dataSet='standard_ledger',route='server',execution?:string)=>{
+ const fixture=parseAcceptanceFixture(JSON.stringify({version:'cashneuro-acceptance-fixture/1',id,
+  corpus:'public_dev',dataSet,...(execution?{execution}:{}),scenarios:[{id:'one',links:['S01'],variant:'baseline',
+   turns:[{text:'Публичная тестовая реплика',status:'unsupported',route,checks:[{id:'no-write',path:'answer.proposal',op:'absent'}]}]}]}));
+ const scenario=fixture.scenarios[0]!;
+ return {caseId:id+'/'+scenario.id,turn:1,fixture,scenario,expected:scenario.turns[0]!,probeRequired:false};
+};
+test('public runner keeps official corpus order and explicitly reports unsupported lanes or datasets',()=>{
+ const rows=[sample('beta'),sample('alpha','empty_workspace'),sample('gamma','standard_ledger','weak'),sample('delta','standard_ledger','server','isolated_read')];
+ assert.deepEqual(selectPublic10ALedgerCases(rows,['delta/one','gamma/one','alpha/one','beta/one']).map(({caseId,blocked})=>[caseId,blocked]),
+  [['beta/one',null],['alpha/one','DATASET_NOT_SUPPORTED'],['gamma/one','LOCAL_ROUTE_NOT_DECLARED'],['delta/one','SPECIAL_EXECUTION_NOT_SUPPORTED']]);
+});
+test('public runner refuses unknown, duplicate, private or detached/misordered dialogue rows before executing',()=>{
+ const row=sample('base');
+ for(const ids of [[],['base/one','base/one'],['../case'],['unseeded/one']])assert.throws(()=>selectPublic10ALedgerCases([row],ids),/PUBLIC_10A_/u);
+ assert.throws(()=>selectPublic10ALedgerCases([{...row,turn:2}],['base/one']),/SEQUENCE/u);
+ assert.throws(()=>selectPublic10ALedgerCases([{...row,fixture:{...row.fixture,corpus:'independent_holdout'}}],['base/one']),/PUBLIC_ONLY/u);
+});

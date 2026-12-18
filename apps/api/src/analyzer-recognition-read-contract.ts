@@ -1,0 +1,19 @@
+import {uuid} from '../../../packages/finance-core/src/model.ts';
+import type {JsonObject} from './analyzer-recognition-wire.ts';
+export const nextStoreVersion='cashneuro-next-store/1';
+export const recognitionCheckpointVersion='cashneuro-recognition-checkpoint/1';
+export type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
+export type Expected={checkpointMac:string|null;checkpointHead?:string|null;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
+/** Call only after the actual issued source frame and its basis digest match. */
+export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {
+ if(basis.globalSnapshotDigest===undefined&&basis.globalScope===undefined)return basis.globalRevision===0;
+ return typeof basis.globalRevision==='number'&&Number.isSafeInteger(basis.globalRevision)&&basis.globalRevision>=0&&
+  typeof basis.globalSnapshotDigest==='string'&&basis.globalSnapshotDigest.length===64&&/^[a-f0-9]{64}$/u.test(basis.globalSnapshotDigest)&&basis.globalScope==='unfiltered';
+}
+export const isRecognitionCheckpoint=(value:unknown):value is RecognitionCheckpoint=>{
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==3)return false;
+  const c=value as RecognitionCheckpoint;
+  try{return c.version===recognitionCheckpointVersion&&uuid(c.head)===c.head&&typeof c.mac==='string'&&c.mac.length===64&&/^[a-f0-9]+$/u.test(c.mac);}
+  catch{return false;}
+ };

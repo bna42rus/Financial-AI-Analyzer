@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { calculateFinancial, calculateRelatedFinancial } from '../../../packages/analyzer/src/calculators.ts';
+import { calculateFinancial, calculateRelatedFinancial, calculatorText } from '../../../packages/analyzer/src/calculators.ts';
+import { calculateExpressionWithText } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
@@ -156,8 +157,7 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
   return { slot, decode(value: JsonValue) { return scalarCodec(slot)(value, budget); } };
 }
 
-/** Call on a C04-verified leaf after exact typed reference materialization. */
-export function invokeRecognitionCalculator(
+function decodeRecognitionCalculator(
   executionKey: string,
   variantId: string,
   parameters: JsonObject,
@@ -167,7 +167,20 @@ export function invokeRecognitionCalculator(
   if (!entry || !variant) throw new TypeError('ANALYZER_CALCULATOR_UNREGISTERED');
   const raw = { kind: entry.owner, ...requiredObject(variant.decode(parameters, budget)) };
   if (!variant.validate(raw)) return invalid();
-  // The actual calculator owns domain checks, results, policy and the public
-  // output. A legal wire shape is never a substitute for financial validity.
-  return variant.calculate(raw);
+  return {owner:entry.owner,variant,raw};
+}
+/** Call on a C04-verified leaf after exact typed reference materialization. */
+export function invokeRecognitionCalculator(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget){
+  const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
+  // A legal wire shape is never a substitute for native financial validity.
+  return decoded.variant.calculate(decoded.raw);
+}
+/** Native presentation of verified display-only results. When the legacy
+ * formatter needs the exact rational value, retain that value through the
+ * original run rather than evaluating an arbitrary expression again. */
+export function invokeRecognitionCalculatorDisplay(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget){
+  const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
+  if(decoded.owner==='financial_expression')return calculateExpressionWithText(decoded.raw);
+  const result=decoded.variant.calculate(decoded.raw);
+  return {result,text:calculatorText(result)};
 }

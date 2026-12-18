@@ -1,0 +1,50 @@
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { readAcceptanceBytes } from '../../../scripts/analyzer-acceptance-input.ts';
+import { loadRecognitionRegression } from '../../../scripts/analyzer-recognition-regression.ts';
+
+const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
+// Pins are the approved public attachment bytes, not local fixture edits or
+// proofs made by the runner. The grader independently repeats these checks.
+export const public10aMigration='970485b86214b3143ec292667de35138b2f34d8a8571ef9697941de4ca86a061';
+export const public10aCandidates='94ccd2cc79370b88289fce0a1e77af30daced1206df527b5a443adce7f268319';
+type Turn=ReturnType<typeof loadRecognitionRegression>[number];
+type Admission=Readonly<{caseId:string;turns:readonly Turn[];blocked:string|null}>;
+const validCase=/^[a-z0-9][a-z0-9-]{0,59}\/[a-z0-9][a-z0-9-]{0,59}$/u;
+
+export function selectPublic10ALedgerCases(loaded:readonly Turn[],ids:readonly string[]):Admission[]{
+  if(!ids.length||ids.length>12||ids.some(id=>!validCase.test(id))||new Set(ids).size!==ids.length)
+    throw Error('PUBLIC_10A_CASE_SELECTION_INVALID');
+  const selected=new Set(ids),ordered=new Map<string,Turn[]>();
+  for(const row of loaded)if(selected.has(row.caseId)){
+    if(!ordered.has(row.caseId))ordered.set(row.caseId,[]);
+    ordered.get(row.caseId)!.push(row);
+  }
+  if(ordered.size!==selected.size)throw Error('PUBLIC_10A_CASE_UNKNOWN');
+  return [...ordered].map(([caseId,turns])=>{
+    if(turns.length!==turns[0]!.scenario.turns.length||turns.some((t,i)=>t.turn!==i+1||t.fixture!==turns[0]!.fixture||
+      t.scenario!==turns[0]!.scenario||t.expected!==t.scenario.turns[i]))
+      throw Error('PUBLIC_10A_CASE_SEQUENCE_INVALID');
+    let blocked:string|null=null;
+    if(turns.some(t=>t.fixture.corpus!=='public_dev'))throw Error('PUBLIC_10A_PUBLIC_ONLY');
+    if(turns.some(t=>t.fixture.dataSet!=='standard_ledger'))blocked='DATASET_NOT_SUPPORTED';
+    else if(turns.some(t=>t.fixture.execution!==undefined||t.expected.revisionMutation||t.expected.revisionQuery||
+      t.expected.transportFault||t.expected.replayFault||t.expected.proposalOracle))blocked='SPECIAL_EXECUTION_NOT_SUPPORTED';
+    else if(turns.some(t=>t.expected.route!=='server'))blocked='LOCAL_ROUTE_NOT_DECLARED';
+    return {caseId,turns,blocked};
+  });
+}
+export function loadPublic10ALedgerCases(directory:string,ids:readonly string[]){
+  const root=realpathSync(directory),migrationPath=join(root,'migration-index.json'),candidatesPath=join(root,'public-candidate-corpus.json');
+  const migration=readAcceptanceBytes(migrationPath,4_000_000,'PUBLIC_10A_INDEX_REQUIRED');
+  const candidates=readAcceptanceBytes(candidatesPath,500_000,'PUBLIC_10A_CANDIDATES_REQUIRED');
+  if(migration.canonical!==migrationPath||candidates.canonical!==candidatesPath||digest(migration.bytes)!==public10aMigration||
+    digest(candidates.bytes)!==public10aCandidates)throw Error('PUBLIC_10A_PIN_MISMATCH');
+  const loaded=loadRecognitionRegression(root,migration.text);
+  // Even unused rows must stay public; this tool must never grade 10B.
+  if(loaded.some(row=>row.fixture.corpus!=='public_dev'))throw Error('PUBLIC_10A_PUBLIC_ONLY');
+  const standard=loaded.filter(row=>row.fixture.dataSet==='standard_ledger');
+  return {cases:selectPublic10ALedgerCases(loaded,ids),standardInventory:{cases:new Set(standard.map(row=>row.caseId)).size,
+    turns:standard.length,oldChecks:standard.reduce((count,row)=>count+row.expected.checks.length,0)}};
+}

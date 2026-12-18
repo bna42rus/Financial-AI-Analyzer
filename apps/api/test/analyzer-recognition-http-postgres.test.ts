@@ -953,3 +953,257 @@ test('signed neutral global reset admits native and mixed turns; a later materia
     assert.equal(await reservations(body.id), 0);
   }
 });
+
+const explicitFormula = (name: string, expression: string, variables: string, output?: string) =>
+  'Рассчитай пользовательскую формулу «' + name + '»: ' + expression + '; где ' + variables +
+    (output ? '; результат ' + output : '');
+const mixedMoneyFormula = explicitFormula('Остаток', 'max(A × t - B, abs(B))',
+  'A (поток, рублей в месяц)=12000,35 | B (разовый расход, рубли)=7 000 руб. 75 коп. | T (горизонт, месяцев)=3');
+
+// This file also replays deliberately restrictive global revisions. Reset
+// through the authenticated route, never bypass the server snapshot guard.
+async function ensureUnfilteredRecognitionScope() {
+  const row = (await pg.owner.query("SELECT revision, snapshot FROM finance.analyzer_globals WHERE user_id='first'")).rows[0];
+  const revision = Number(row?.revision ?? 0);
+  if (!row || Object.keys(row.snapshot.filter).length === 0) return revision;
+  const changed = await call(local, '/finance/analyzer-context', {generation, change:{id:randomUUID(),
+    revision, filter:{}, touched:['period']}}, firstCookie);
+  assert.equal(changed.statusCode, 200, changed.body);
+  return Number(changed.json().revision);
+}
+
+test('explicit typed financial formula executes through real authenticated HTTP + registered graph with no model or ledger dependency', async () => {
+  const revision = await ensureUnfilteredRecognitionScope();
+  const formulas = [
+    [mixedMoneyFormula, 'formula_money', '2900030', /29\s000,30 ₽/u],
+    [explicitFormula('Покрытие', 'A / B',
+      'A (капитал, рубли)=90 000 | B (расход в месяц, рублей в месяц)=30000'), 'formula_months', '3', /Результат: 3 мес\./u],
+    [explicitFormula('Доля вложения', 'if(b==z,a/a,a/b)',
+      'B (капитал, рубли)=0 | A (сумма, рубли)=2500,15 | Z (нулевой капитал, рубли)=0', 'в процентах'),
+      'formula_percentage', '10000', /Результат: 100%/u],
+    [explicitFormula('Разница', 'max(a,b)-min(a,b)',
+      'A (первый лимит, рубли)=-0,32 | B (второй лимит, рубли)=-0,08'), 'formula_money', '24', /0,24 ₽/u],
+  ] as const;
+  const calls = mockCalls;
+  for (const [source, metric, value, text] of formulas) {
+    const { requestBody, reply, artifacts } = await checkedLocal(source, revision);
+    const formula = reply.answer.calculation as CalculatorResult;
+    assert.equal(reply.result.status, 'ok');
+    assert.equal(reply.answer.mode, 'deterministic');
+    assert.equal(formula.kind, 'financial_expression');
+    assert.match(reply.answer.text, text);
+    assert.deepEqual(formula.metrics.map(m => [m.metricId,m.value]), [[metric,value]], source);
+    assert.equal(artifacts.evidence.semantic!.semantic.tasks[0]!.operation, 'financial_expression');
+    assert.deepEqual(artifacts.evidence.plan!.bindings, []);
+    assert.deepEqual(artifacts.evidence.plan!.plan.outputs, [{ ref:'formula', output:'result.display' }]);
+    assert.deepEqual(artifacts.evidence.execution!.metrics, { invocations:1, materializations:0 });
+    const output = artifacts.evidence.execution!.outputs[0]!.outputs[0]!;
+    assert.equal(output.key, 'result.display');
+    assert.equal(output.fact.quality, 'exact');
+    assert.equal(output.fact.referenceEligible, false);
+    assert.equal(output.fact.provenance.owner, 'financial_expression');
+    assert.equal(output.fact.provenance.locator, 'native_result');
+    assert.equal(output.fact.provenance.renderedText, reply.answer.text);
+    assert.deepEqual(output.fact.value, formula);
+    for (const table of ['analyzer_dependency', 'analyzer_statement_dependency'])
+      assert.equal(await count('SELECT count(*) AS n FROM finance.' + table + ' WHERE user_id=$1 AND message_id=$2', ['first', requestBody.id]), 0);
+    const replay = await route(local, requestBody);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.equal(replay.json().result.replayed, true);
+    assert.deepEqual(replay.json().answer, reply.answer);
+    assert.equal(stageDeliveries.get(requestBody.id), 1);
+  }
+  // The actual counterfactual parser is enabled on this runtime but never enters its dispatch port.
+  const body = {...await request(mock, mixedMoneyFormula), globalRevision:revision};
+  const verified = await route(mock, body);
+  assert.equal(verified.statusCode, 200, verified.body);
+  assert.equal(verified.json().answer.calculation.kind, 'financial_expression');
+  assert.equal(verified.json().result.understandingCalls, 0);
+  assert.equal(mockCalls, calls);
+  assert.equal(await reservations(body.id), 0);
+});
+
+test('formula without a mathematically defined value has a verified unavailable result, never a zero value or materializable output', async () => {
+  const revision = await ensureUnfilteredRecognitionScope();
+  const source = explicitFormula('Отношение', 'a/b', 'a (капитал, рубли)=100 | b (лимит, рубли)=0');
+  const { requestBody, reply, artifacts } = await checkedLocal(source, revision);
+  assert.equal(reply.result.status, 'unavailable');
+  assert.equal(reply.answer.mode, 'unavailable');
+  assert.match(reply.answer.text, /делит на ноль/u);
+  assert.equal(reply.answer.calculation, undefined);
+  assert.deepEqual(artifacts.evidence.execution!.outputs[0]!.outputs,
+    [{ key:'result.display', fact:{quality:'unavailable', reason:'CUSTOM_FORMULA_ZERO_DENOMINATOR'} }]);
+  assert.deepEqual(artifacts.evidence.execution!.metrics, { invocations:1, materializations:0 });
+  const replay = await route(local, requestBody);
+  assert.equal(replay.statusCode, 200, replay.body);
+  assert.equal(replay.json().result.replayed, true);
+  assert.deepEqual(replay.json().answer, reply.answer);
+});
+
+test('the explicit formula route cannot infer undeclared variables or silently drop a second action, binding, or unit', async () => {
+  const revision = await ensureUnfilteredRecognitionScope();
+  const inputs = [
+    explicitFormula('Недостающая сумма', 'a+b', 'a (капитал, рубли)=500'),
+    explicitFormula('Чужие деньги', 'a/2', 'a (капитал, рубли)=сумма расходов за январь'),
+    explicitFormula('Разные размерности', 'a+b', 'a (сумма, рубли)=500 | b (срок, месяцев)=12'),
+    explicitFormula('Некорректное число', 'a*1 2', 'a (сумма, рубли)=500'),
+    explicitFormula('Неверные единицы вывода', 'a/2', 'a (капитал, рубли)=100', 'числом'),
+    mixedMoneyFormula + '; переведи деньги на другой счет',
+    mixedMoneyFormula + parallel + shareQuestion,
+    mixedMoneyFormula + '; затем посчитай 10% из результата: итог формулы',
+  ];
+  for (const text of inputs) {
+    const body = { ...await request(local, text), globalRevision:revision };
+    const refusal = await route(local, body);
+    assert.equal(refusal.statusCode, 200, refusal.body);
+    assert.equal(refusal.json().result.planDigest, null, text);
+    assert.equal(refusal.json().answer.mode, 'unavailable');
+    assert.equal(refusal.json().result.understandingCalls, 0);
+    assert.equal(await reservations(body.id), 0);
+    assert.equal(observedStages.has(body.id), false);
+  }
+});
+
+async function comparisonFixture(month:'10'|'11',minor:string) {
+  const operation=await addIncome('2023-'+month+'-15',minor);
+  const files=await within('first',async db=>{
+    const workspace=await financeView(db,'first'),batch=randomUUID(),files:string[]=[];
+    const row=(await db.query("SELECT o.account_id,o.id FROM finance.source_observation o JOIN finance.transaction t ON t.user_id=o.user_id AND t.source_observation_id=o.id WHERE t.user_id='first' AND t.id=$1",[operation])).rows[0];
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('e',64),'{}','completed')",[batch,workspace.generation,randomUUID()]);
+    for (const [i,account] of workspace.accounts.entries()){
+      const file=randomUUID(), used=Number(account.id===row.account_id);
+      files.push(file);
+      await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+        statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+        VALUES('first',$1,$2,$3,'tbank',$4,$5,false,$6,$7,'operation',$5,true,$8)`,
+        [file,batch,i+1,file.replace(/-/gu,'').repeat(2),used,'2023-'+month+'-01','2023-'+month+'-'+(month==='10'?'31':'30'),used?null:account.id]);
+      if(used)await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+        VALUES('first',$1,$2,1,'imported','existing',$3,'bank_account',repeat('d',64),'credit')`,[randomUUID(),file,row.id]);
+    }
+    return files.sort();
+  });
+  return {files,operation};
+}
+
+test('exact authenticated ledger comparison computes two fresh totals and signed delta with both statement scopes', async()=>{
+  const text='Сравни доходы за октябрь 2023 года и ноябрь 2023 года';
+  const left=await comparisonFixture('10','12500');
+  const revision=await ensureUnfilteredRecognitionScope();
+  const body={...await request(local,text),globalRevision:revision}, missing=await route(local,body);
+  assert.equal(missing.statusCode,200,missing.body);
+  assert.equal(missing.json().result.status,'unavailable');
+  assert.match(missing.json().answer.text,/не удалось подтвердить оба итога/u);
+  assert.doesNotMatch(missing.json().answer.text,/\d+,\d+ ₽/u);
+  const unavailablePlan=observedStages.get(body.id)?.find(x=>x.stage==='compiled_plan');
+  assert.deepEqual(unavailablePlan?.visibleRoots,['cmp']);
+  assert.equal(await reservations(body.id),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE message_id=$1',[body.id]),0);
+  const right=await comparisonFixture('11','20000');
+  const fresh=nextTurn(body,text), res=await route(local,fresh);
+  assert.equal(res.statusCode,200,res.body);
+  const {answer,result}=res.json();
+  assert.equal(result.status,'ok');assert.equal(result.understandingCalls,0);
+  // Independent fixture arithmetic: 12,500 and 20,000 minor RUB.
+  assert.match(answer.text,/1\. С 2023-10-01 до 2023-11-01 \(не включая\): 125,00 ₽/u);
+  assert.match(answer.text,/2\. С 2023-11-01 до 2023-12-01 \(не включая\): 200,00 ₽/u);
+  assert.match(answer.text,/Разница \(первый период минус второй\): −75,00 ₽/u);
+  assert.equal(answer.query,undefined);assert.equal(answer.proposal,undefined);
+  const stages=observedStages.get(fresh.id);
+  const semantic=stages?.find(x=>x.stage==='verified_local_semantic');
+  const compiled=stages?.find(x=>x.stage==='compiled_plan');
+  assert.equal(semantic?.mode,'ledger_comparison');
+  assert.deepEqual(compiled?.visibleRoots,['cmp']);assert.equal(compiled?.bindings.length,2);
+  assert.deepEqual(compiled?.plan.outputs,[{ref:'cmp',output:'comparison.delta'}]);
+  const files=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE message_id=$1 ORDER BY file_id',[fresh.id])).rows.map(r=>r.file_id);
+  assert.deepEqual(files,[...left.files,...right.files].sort());
+  const transactions=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1 ORDER BY transaction_id',[fresh.id])).rows.map(r=>r.transaction_id);
+  assert.deepEqual(transactions,[left.operation,right.operation].sort());
+  assert.equal(await reservations(fresh.id),0);assert.equal(await messages(fresh.id),1);
+  const foreign=await route(local,fresh,foreignCookie);
+  assert.notEqual(foreign.statusCode,200);assert.doesNotMatch(foreign.body,/125,00 ₽|200,00 ₽/u);
+  const replay=await route(local,fresh);
+  assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.equal(replay.json().answer.text,answer.text);
+  await within('first',async db=>{
+    const state=await financeView(db,'first');
+    await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,
+      intent:{kind:'operation',id:right.operation,patch:{analyticsOverride:'exclude'}}});
+  });
+  const changed=nextTurn(fresh,text), recalc=await route(local,changed);
+  assert.equal(recalc.statusCode,200,recalc.body);
+  assert.match(recalc.json().answer.text,/первый период минус второй\): 125,00 ₽/u);
+  assert.equal((await route(local,fresh)).statusCode,409,'old comparison cannot impersonate current work or historical scalar');
+  await within('first',db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id='first' AND id=$1",[right.files[0]]));
+  assert.equal(await messages(changed.id),0);
+  assert.equal((await route(local,changed)).statusCode,409);
+});
+
+test('owned analyzer-state verifies only the active stale recognition receipt and never displays an unchecked old amount',async()=>{
+ const initialGlobal=Number((await pg.owner.query("SELECT revision FROM finance.analyzer_globals WHERE user_id='first'")).rows[0]?.revision??0);
+ const reset=await call(local,'/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:initialGlobal,filter:{},touched:['period']}},firstCookie);
+ assert.equal(reset.statusCode,200,reset.body);
+ const original={...await request(local,'Доходы за август 2026 года'),globalRevision:reset.json().revision as number};
+ const first=await route(local,original);assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'ok');
+ const active=nextTurn(original,original.text);
+ const current=await route(local,active);assert.equal(current.statusCode,200,current.body);assert.equal(current.json().result.status,'ok');
+ const oldAnswer=current.json().answer;
+ const state=async(cookie=firstCookie)=>call(local,'/finance/analyzer-state',{chatId:original.chatId},cookie);
+ const messagesOf=(body:{chats:{id:string;messages:any[]}[]})=>body.chats.find(c=>c.id===original.chatId)!.messages;
+ const pre=await state();assert.equal(pre.statusCode,200,pre.body);
+ assert.deepEqual(messagesOf(pre.json())[1].answer,oldAnswer);
+ assert.equal(messagesOf(pre.json())[1].recognitionDisplay.kind,'current_verified');
+ assert.equal(messagesOf(pre.json())[0].recognitionDisplay.kind,'historical_unavailable');
+ // A raw row at current revisions is not enough: a tampered amount still has
+ // correct generation, date and access but cannot pass the signed receipt.
+ await pg.owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SAME_BASIS_TAMPER'::text)) WHERE id=$1",[active.id]);
+ try{
+  const freshTampered=await state();assert.equal(freshTampered.statusCode,200,freshTampered.body);
+  assert.equal(messagesOf(freshTampered.json())[1].recognitionDisplay.kind,'historical_unavailable');
+  assert.doesNotMatch(freshTampered.body,/SAME_BASIS_TAMPER|₽/u);
+ }finally{await pg.owner.query('UPDATE finance.analyzer_message SET answer=$2 WHERE id=$1',[active.id,JSON.stringify(oldAnswer)]);}
+
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ const observedRevision=(await pg.owner.query("SELECT revision::text AS rev FROM finance.workspace WHERE user_id='first'")).rows[0].rev;
+ const refresh=await state();assert.equal(refresh.statusCode,200,refresh.body);
+ const [superseded,shown]=messagesOf(refresh.json());
+ assert.equal(shown.id,active.id);assert.equal(shown.actionId,null);assert.equal(shown.outcome,undefined);
+ assert.deepEqual(shown.recognitionDisplay,{version:'cashneuro-recognition-transcript/1',kind:'historical_read_only',generation,observedRevision});
+ assert.equal(shown.answer.computedAt,oldAnswer.computedAt);
+ assert.equal(shown.answer.revision,oldAnswer.revision);
+ // Disabling Recognition may remove authority to reveal a saved number, but
+ // must not revert to a raw chat transcript containing that number.
+ const disabled=await createServer(config);
+ try{
+  const fallback=await call(disabled,'/finance/analyzer-state',{chatId:original.chatId},firstCookie);
+  assert.equal(fallback.statusCode,200,fallback.body);
+  assert.equal(messagesOf(fallback.json())[1].recognitionDisplay.kind,'historical_unavailable');
+  assert.doesNotMatch(fallback.body,/₽/u);
+ }finally{await disabled.close();}
+
+ assert.match(shown.answer.text,/Сохранённый расчёт/);assert.ok(shown.answer.text.includes(oldAnswer.text));
+ assert.equal(superseded.id,original.id);assert.equal(superseded.recognitionDisplay.kind,'historical_unavailable');
+ assert.equal(superseded.answer.mode,'unavailable');assert.doesNotMatch(superseded.answer.text,/₽/u);
+ const foreign=await state(foreignCookie);assert.equal(foreign.statusCode,404,foreign.body);
+ assert.doesNotMatch(foreign.body,/Сохранённый расчёт/);
+ assert.equal(await reservations(active.id),0);
+ assert.deepEqual((await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE id=$1',[active.id])).rows[0].answer,oldAnswer);
+ await pg.owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE id=$1",[active.id]);
+ try{
+  const tampered=await state();assert.equal(tampered.statusCode,200,tampered.body);
+  const quarantined=messagesOf(tampered.json())[1];
+  assert.equal(quarantined.recognitionDisplay.kind,'historical_unavailable');assert.equal(quarantined.answer.mode,'unavailable');
+  assert.doesNotMatch(tampered.body,/SYNTHETIC_TAMPER|₽/u);
+ }finally{await pg.owner.query('UPDATE finance.analyzer_message SET answer=$2 WHERE id=$1',[active.id,JSON.stringify(oldAnswer)]);}
+ // An erasure elsewhere in the same still-live chat invalidates even the
+ // surviving active receipt. This must not be a historical-cache hit.
+ await pg.owner.query('DELETE FROM finance.analyzer_message WHERE id=$1',[original.id]);
+ const erased=await state();assert.equal(erased.statusCode,200,erased.body);
+ const [survivor]=messagesOf(erased.json());assert.equal(survivor.id,active.id);
+ assert.equal(survivor.recognitionDisplay.kind,'historical_unavailable');assert.doesNotMatch(survivor.answer.text,/₽/u);
+ const nextGeneration=randomUUID();
+ await pg.owner.query("UPDATE finance.workspace SET generation=$1,revision=revision+1 WHERE user_id='first'",[nextGeneration]);
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE id=$1',[active.id]),0);
+ const resetView=await state();assert.equal(resetView.statusCode,200,resetView.body);
+ const [withoutJournal]=messagesOf(resetView.json());
+ assert.equal(withoutJournal.recognitionDisplay.kind,'historical_unavailable');
+ assert.equal(withoutJournal.recognitionDisplay.generation,nextGeneration);assert.doesNotMatch(withoutJournal.answer.text,/₽/u);
+});

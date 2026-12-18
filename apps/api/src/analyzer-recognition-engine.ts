@@ -11,6 +11,7 @@ import { isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } f
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import { bindRecognitionCalculatorQuery } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
+import { bindRecognitionFormula, recognitionFormulaPorts } from './analyzer-recognition-formula.ts';
 import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 import type { RecognitionExecution } from './analyzer-recognition-plan.ts';
@@ -21,6 +22,8 @@ import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extr
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
+import { bindRecognitionLedgerComparison, recognitionLedgerComparisonKey, recognitionLedgerComparisonOutput,
+  recognitionLedgerComparisonPorts, recognitionLedgerComparisonText } from './analyzer-recognition-ledger-comparison.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import { coordinateRecognitionTurn } from './analyzer-recognition-turn.ts';
 import type { RecognitionCoordinatorPorts, RecognitionCoordinatorTrace } from './analyzer-recognition-turn.ts';
@@ -35,7 +38,12 @@ type Branch = Awaited<ReturnType<RecognitionCoordinatorPorts<object>['bind']>>['
 type PositiveLedgerProof = Extract<ReturnType<typeof bindRecognitionLedgerQuery>, { status: 'proven' }>;
 type PositiveCalculatorProof = Extract<ReturnType<typeof bindRecognitionCalculatorQuery>, { status: 'proven' }>;
 type PositiveReference = Extract<ReturnType<typeof bindRecognitionMoneyResultPercentage>, { status: 'proven' }>;
-type Meaning = PositiveLedgerProof | PositiveCalculatorProof | (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' });
+type PositiveFormulaProof = Extract<ReturnType<typeof bindRecognitionFormula>, { status: 'proven' }>;
+type PositiveComparison = Extract<ReturnType<typeof bindRecognitionLedgerComparison>, { status: 'proven' }>;
+type Meaning = PositiveLedgerProof | PositiveCalculatorProof | PositiveFormulaProof |
+  (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' | 'ledger_comparison' });
+type RegisteredGraphPorts = ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
+  ReturnType<typeof recognitionLedgerComparisonPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
 export type RecognitionHttpStageObservation = Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
@@ -127,7 +135,10 @@ const object = (value: JsonValue | undefined): value is JsonObject => value !== 
   typeof value === 'object' && !Array.isArray(value);
 
 const nativeOwners = new Set(['loan', 'deposit', 'percentage']);
-const nativeLabels: Readonly<Record<string, string>> = { loan: 'Кредит', deposit: 'Вклад', percentage: 'Процент от суммы' };
+const formulaOwner = 'financial_expression';
+const nativeLabels: Readonly<Record<string, string>> = {
+  loan: 'Кредит', deposit: 'Вклад', percentage: 'Процент от суммы', [formulaOwner]: 'Пользовательская формула',
+};
 type RootOutput = NonNullable<Staged['execution']>['outputs'][number];
 
 // Only present server-issued factual outputs, with the exact native calculator
@@ -139,18 +150,27 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning): { a
   if (!fact || fact.quality === 'unavailable') {
     return { label: 'Не рассчитано', answer: { registryVersion, mode: 'unavailable',
       text: descriptor === ledgerKey ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
-        'Для этого расчёта не подтверждён результат.' } };
+        proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
+          'Результата нет: формула делит на ноль.' : 'Для этого расчёта не подтверждён результат.' } };
   }
   if (output.key === recognitionResultKey && fact.quality === 'exact' && fact.type === 'display_result' &&
       fact.role === 'display' && !fact.referenceEligible && fact.provenance.locator === 'native_result' &&
-      typeof fact.provenance.owner === 'string' && nativeOwners.has(fact.provenance.owner) && object(fact.value) &&
+      typeof fact.provenance.owner === 'string' && Object.hasOwn(nativeLabels, fact.provenance.owner) &&
+      fact.provenance.owner === proof.node.operation && object(fact.value) &&
       fact.value.kind === fact.provenance.owner && object(fact.value.input) && fact.value.input.kind === fact.value.kind &&
       proof.node.variant === 'registered' && descriptor !== ledgerKey) {
     // Verified at native invoke/verifyResult/verifyOutput. This is not a
     // provider-supplied object and is never rehydrated from an arbitrary JSON.
     const calculation = fact.value as unknown as CalculatorResult;
-    return { label: nativeLabels[fact.provenance.owner]!, answer: { registryVersion, mode, calculation,
-      text: calculatorText(calculation) } };
+    let text: string;
+    if (calculation.kind === formulaOwner) {
+      // The formula's native adapter already authenticated text from the same
+      // rational result. Do not recalculate it a second time to render.
+      const rendered = fact.provenance.renderedText;
+      if (typeof rendered !== 'string' || !rendered.trim()) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+      text = rendered;
+    } else text = calculatorText(calculation);
+    return { label: nativeLabels[fact.provenance.owner]!, answer: { registryVersion, mode, calculation, text } };
   }
   const metric = fact.provenance.metric, period = fact.provenance.period;
   if (descriptor !== ledgerKey || output.key !== ledgerTotalKey || fact.type !== 'money' || fact.role !== 'money' ||
@@ -267,7 +287,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
   let reference: PositiveReference | null = null;
-  let referencePorts: ReturnType<typeof recognitionMoneyResultPercentagePorts> | null = null;
+  let comparison: PositiveComparison | null = null;
+  let registeredGraphPorts: RegisteredGraphPorts | null = null;
   // The explicitly counterfactual parser fixture applies only to the same
   // independently proved whole-source ledger query as before.
   let mockProof: PositiveLedgerProof | null = null;
@@ -329,7 +350,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           if (!segments && g.status === 'proven') {
             const consumer = g.nodes[1]!, expectedTask = g.semantic.tasks[1]!;
             reference = g;
-            referencePorts = recognitionMoneyResultPercentagePorts(g);
+            registeredGraphPorts = recognitionMoneyResultPercentagePorts(g);
             proofs = [g.producer, { status:'proven', mode:'same_turn_reference', frame:g.frame,
               node:consumer, expectedTask, semantic:g.semantic, obligations:g.obligations.filter(x => x.atom.branch === consumer.id) }];
           }
@@ -337,19 +358,34 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           const bound = segments.map(span => bindLeaf(span));
           if (bound.every((p, i): p is NonNullable<typeof p> => !!p && p.node.id === segments[i]!.id)) proofs = bound;
         } else {
-          const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
-          if (read.status === 'proven') { proofs = [read]; if (certificate) mockProof = read; }
-          else {
-            const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget);
-            if (calc.status === 'proven') proofs = [calc];
+          const compared = bindRecognitionLedgerComparison(issuedSource, frame.basis, budget);
+          if (compared.status === 'proven') {
+            comparison = compared;
+            registeredGraphPorts = recognitionLedgerComparisonPorts(compared, ledger);
+            proofs = compared.nodes.map((node, i) => ({ status:'proven', mode:'ledger_comparison', frame:compared.frame,
+              node, expectedTask:compared.semantic.tasks[i]!, semantic:compared.semantic,
+              obligations:compared.obligations.filter(x => x.atom.branch === node.id) }));
+          } else {
+            const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
+            if (read.status === 'proven') { proofs = [read]; if (certificate) mockProof = read; }
             else {
-              const edited = await bindRecognitionLedgerPeriodEdit(issuedSource, frame.basis, async () => {
-                const head = await context.readRecognitionLedgerHead();
-                if (!head || !isIssuedRecognitionLedgerHead(head, issuedSource.frame)) return null;
-                ledgerHead = head;
-                return head;
-              }, budget);
-              if (edited.status === 'proven') proofs = [edited];
+              const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget);
+              if (calc.status === 'proven') proofs = [calc];
+              else {
+                const formula = bindRecognitionFormula(issuedSource, frame.basis, budget);
+                if (formula.status === 'proven') {
+                  proofs = [formula];
+                  registeredGraphPorts = recognitionFormulaPorts(formula);
+                } else {
+                  const edited = await bindRecognitionLedgerPeriodEdit(issuedSource, frame.basis, async () => {
+                    const head = await context.readRecognitionLedgerHead();
+                    if (!head || !isIssuedRecognitionLedgerHead(head, issuedSource.frame)) return null;
+                    ledgerHead = head;
+                    return head;
+                  }, budget);
+                  if (edited.status === 'proven') proofs = [edited];
+                }
+              }
             }
           }
         }
@@ -359,9 +395,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       // request, assign task IDs. Inherited edits stay single and unmodified.
       const first = proofs[0];
       if (first && !mockProof) {
-        const semantic = reference ? reference.semantic : proofs.length === 1 ? first.semantic : decodeRecognitionSemantic(JSON.stringify({
+        const semantic = comparison?.semantic ?? (reference ? reference.semantic : proofs.length === 1 ? first.semantic : decodeRecognitionSemantic(JSON.stringify({
           tasks: proofs.map(p => ({ ...p.expectedTask, id: p.node.id })),
-        }));
+        })));
         captureStage?.({ stage: 'verified_local_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
           basisDigest: frame.basisDigest, semantic, mode: reference ? 'same_turn_reference' : first.mode, sourceProof: observedSourceProof(first),
           sourceProofs: proofs.map(observedSourceProof) });
@@ -400,7 +436,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const branch = outcomes.find(o => o.id === branchId(p));
         return branch?.status === 'semantic_ready' && isDeepStrictEqual(branch.nodes, [p.node]);
       })) return refused();
-      return { nodes: proofs.map(p => p.node), bindings: reference ? [reference.binding] : [] };
+      return { nodes: proofs.map(p => p.node), bindings: comparison?.bindings ?? (reference ? [reference.binding] : []) };
     },
     planProof: {
       current,
@@ -408,16 +444,18 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         source.frame.requestId === frame.requestId && source.frame.sourceDigest === frame.sourceDigest &&
         source.frame.basisDigest === frame.basisDigest && descriptor.key === recognitionExecutionKey(node) &&
         (descriptor.key === ledgerKey && descriptor.owner === 'ledger' ||
-          descriptor.adapter === 'calculator' && nativeOwners.has(descriptor.owner) && node.variant === 'registered') &&
+          !!comparison && descriptor.key === recognitionLedgerComparisonKey && descriptor.owner === 'compare_values' ||
+          descriptor.adapter === 'calculator' && node.variant === 'registered' &&
+          (nativeOwners.has(descriptor.owner) || descriptor.owner === formulaOwner && !!registeredGraphPorts)) &&
         proofs.some(p => isDeepStrictEqual(p.node, node)) &&
-        (!referencePorts || await referencePorts.verifyNode(node, descriptor, frame, budget)),
-      verifyBinding: async (...args) => !!referencePorts && sourceProofCurrent() && await referencePorts.verifyBinding(...args),
+        (!registeredGraphPorts || await registeredGraphPorts.verifyNode(node, descriptor, frame, budget)),
+      verifyBinding: async (...args) => !!registeredGraphPorts && sourceProofCurrent() && await registeredGraphPorts.verifyBinding(...args),
     },
     execution: ticket => ({
       current,
-      invoke: (step, desc, inputs, sealed, budget) => (referencePorts ?? port(desc)).invoke(step, desc, inputs, sealed, budget),
-      verifyResult: (result, step, desc, sealed, budget) => (referencePorts ?? port(desc)).verifyResult(result, step, desc, sealed, budget),
-      verifyOutput: (fact, output, result, desc, sealed, budget) => (referencePorts ?? port(desc)).verifyOutput(fact, output, result, desc, sealed, budget),
+      invoke: (step, desc, inputs, sealed, budget) => (registeredGraphPorts ?? port(desc)).invoke(step, desc, inputs, sealed, budget),
+      verifyResult: (result, step, desc, sealed, budget) => (registeredGraphPorts ?? port(desc)).verifyResult(result, step, desc, sealed, budget),
+      verifyOutput: (fact, output, result, desc, sealed, budget) => (registeredGraphPorts ?? port(desc)).verifyOutput(fact, output, result, desc, sealed, budget),
       verifyIndependentOutput: async () => false,
       claimExecution: async envelope => {
         if (ticket !== localTicket || plan || !await current() || !sourceProofCurrent()) return false;
@@ -433,16 +471,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
         return true;
       },
-      verifyResultBinding: async (binding, receipt, descriptor, envelope, budget) => !!referencePorts &&
+      verifyResultBinding: async (binding, receipt, descriptor, envelope, budget) => !!registeredGraphPorts &&
         ticket === localTicket && envelope === plan && sourceProofCurrent() &&
-        await referencePorts.verifyResultBinding(binding, receipt, descriptor, envelope, budget),
-      materialize: async (binding, receipt, descriptor, envelope, budget) => referencePorts &&
+        await registeredGraphPorts.verifyResultBinding(binding, receipt, descriptor, envelope, budget),
+      materialize: async (binding, receipt, descriptor, envelope, budget) => registeredGraphPorts &&
         ticket === localTicket && envelope === plan && sourceProofCurrent() ?
-          referencePorts.materialize(binding, receipt, descriptor, envelope, budget) : refused(),
+          registeredGraphPorts.materialize(binding, receipt, descriptor, envelope, budget) : refused(),
       validateMaterialized: async (step, execution, sources, envelope, budget) => ticket === localTicket && envelope === plan &&
         sourceProofCurrent() && step.operation === execution.key &&
         proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key) &&
-        (referencePorts ? await referencePorts.validateMaterialized(step, execution, sources, envelope, budget) :
+        (registeredGraphPorts ? await registeredGraphPorts.validateMaterialized(step, execution, sources, envelope, budget) :
           sources.length === 0 && isDeepStrictEqual(step, envelope.plan.steps.find(candidate => candidate.id === step.id))),
       classifyError: async () => 'global',
     }),
@@ -461,8 +499,29 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         for (const id of deps.transactions) transactions.add(id);
         for (const id of deps.statements) files.add(id);
       }
+      let answer: Answer;
+      if (comparison) {
+        const rows=staged.execution?.outputs, root=rows?.length===1?rows[0]:undefined;
+        const output=root?.outputs.length===1?root.outputs[0]:undefined, fact=output?.fact;
+        if(!plan||root?.id!==comparison.nodes[2]!.id||output?.key!==recognitionLedgerComparisonOutput||!fact)return false;
+        if(fact.quality==='unavailable'){
+          answer={registryVersion,mode:'unavailable',text:'Не могу надёжно сравнить периоды: не удалось подтвердить оба итога по выпискам.'};
+        }else{
+          const text=recognitionLedgerComparisonText(comparison,fact);
+          if(root.status!=='ok'||staged.execution?.status!=='ok'||!text)return false;
+          const operandIds=comparison.bindings.map(edge=>edge.producer);
+          const evidence=await ledger.readVerifiedRootLineages(plan,operandIds);
+          for(const id of operandIds){
+            const deps=evidence?.get(id);
+            if(!deps?.statements.length)return false;
+            for(const transaction of deps.transactions)transactions.add(transaction);
+            for(const statement of deps.statements)files.add(statement);
+          }
+          answer={registryVersion,mode:'deterministic',text};
+        }
+      } else answer=answerFrom(staged,usedMock,proofs);
       await runtime.beforePublication?.();
-      return context.commit(staged, answerFrom(staged, usedMock, proofs), [...transactions].sort(), deadline, [...files].sort());
+      return context.commit(staged, answer, [...transactions].sort(), deadline, [...files].sort());
     },
     // The durable lease is always released by the outer store's finally block.
     release: async () => {},
