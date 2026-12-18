@@ -39,3 +39,9 @@ export function issueRecognitionExtractionSource(frame: RecognitionSourceFrame, 
 export function isIssuedRecognitionExtractionSource(source: RecognitionExtractionSource) {
   return issuedSources.has(source);
 }
+
+/** The owning request retires authority on stale guard or after completion.
+ * A retained handle's immutable bytes do not establish current authority. */
+export function retireRecognitionExtractionSource(source: RecognitionExtractionSource) {
+  issuedSources.delete(source);
+}

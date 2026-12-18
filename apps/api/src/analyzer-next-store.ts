@@ -31,6 +31,8 @@ import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
 import type {RecognitionCertificate,RecognitionDispatch} from './analyzer-recognition-dispatch.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
+import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 
 export const nextStoreVersion='cashneuro-next-store/1';
 export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
@@ -40,10 +42,12 @@ export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;
  readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
 export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
-type BindNames = typeof import('./analyzer-recognition-entity-source.ts').bindRecognitionCatalogNames;
+type NameSourceModule=typeof import('./analyzer-recognition-entity-source.ts');
+type BindNames=NameSourceModule['bindRecognitionCatalogNames'];
+type IssuedSource=ReturnType<NameSourceModule['issueRecognitionCatalogSource']>;
 export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
  // Optional recognition port is lazy: legacy turns do not pay for a second scan.
- readCanonicalNames(budget:Parameters<BindNames>[3]):Promise<ReturnType<BindNames>>;
+ readCanonicalNames(budget:Parameters<BindNames>[2]):Promise<ReturnType<BindNames>>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
 type Expected={checkpointMac:string|null;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 const fail=(code:string):never=>{throw new HttpError(409,code);};
@@ -54,9 +58,11 @@ type RecognitionDispatchRuntime = Readonly<{
 }>;
 export type NextRecognitionStoreContext=Omit<NextStoreContext,'journal'|'strong'>&Readonly<{
  basis:Readonly<JsonObject>;
+ // In-process identity, not a serializable coordinator port payload.
+ readRecognitionExtraction(budget:Parameters<BindNames>[2]):Promise<IssuedSource>;
  dispatchPrimary(quote:RecognitionDispatch):Promise<{value:string}>;
 }>;
-type NextExecute=(context:NextStoreContext,recognition?:Pick<NextRecognitionStoreContext,'basis'|'dispatchPrimary'>)=>Promise<NextExecution>;
+type NextExecute=(context:NextStoreContext,recognition?:Pick<NextRecognitionStoreContext,'basis'|'dispatchPrimary'|'readRecognitionExtraction'>)=>Promise<NextExecution>;
 type NextAuthorize=(db:PoolClient)=>Promise<void>;
 
 export function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
@@ -100,6 +106,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const token=randomUUID();
  const lockKey='assistant-run:'+userId+':'+body.id;
  let claimed=false;
+ let sourceRetired=false,revokeIssuedHandle:(()=>void)|undefined;
+ const retireSource=()=>{sourceRetired=true;revokeIssuedHandle?.();};
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
   const db=await pool.connect();
   let destroy=false;
@@ -215,7 +223,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   }
   claimed=true;
   const expected=claim.row.expected as Expected;
-  const guard=async(db:PoolClient)=>{
+  const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
    if(active.execution_token!==token||!active.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
@@ -224,6 +232,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(!global||global.invalidated||Number(global.revision)!==expected.globalRevision)fail('AI_CONTEXT_CHANGED');
    if(((await savedContext(db))?.mac??null)!==expected.checkpointMac)fail('AI_STATE_CHANGED');
    const cycle=await analyzerCycle(db,userId);if(cycle?.anchorExact!==claim.row.anchorExact||cycle?.startExact!==claim.row.periodExact)fail('AI_QUOTA_PERIOD_CHANGED');
+  };
+  const guard=async(db:PoolClient)=>{
+   if(recognition&&sourceRetired)fail('AI_STATE_CHANGED');
+   try{await checkCurrent(db);}catch(error){retireSource();throw error;}
   };
   const strong=recognition?undefined:provider.strongForNextRequest?.();
   const initial=await within(async db=>{
@@ -323,8 +335,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      const calls=receipt.calls.slice();calls[index]=terminal;
      await writeReceipt(db,{...receipt,calls},true);
      return {recorded:true,terminal,violation};
-    });
+    }).catch(error=>{retireSource();throw error;});
     receipt.calls[index]=result.terminal;
+    if(!result.recorded)retireSource();
     if(result.violation)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');
     if(!result.recorded)fail('AI_STATE_CHANGED');
    },
@@ -333,28 +346,52 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   const session=initial.checkpoint?restoreNextSessionForStore(scope,initial.checkpoint,key,body.generation):new PrototypeSession(scope);
   const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,timezone:expected.timezone};
   const contextWithin:NextStoreContext['within']=action=>within(async db=>{await guard(db);return action(db);});
-  let nameEvidence:ReturnType<BindNames>|undefined;
-  const readCanonicalNames:NextStoreContext['readCanonicalNames']=async budget=>{
-    const {bindRecognitionCatalogNames}=await import('./analyzer-recognition-entity-source.ts');
-    return contextWithin(async()=>{budget.tick();
-     // A cleaned/redacted original is never evidence for UTF-16 offsets in the
-     // user's source. Do not retain or expose the unredacted input to fix this.
-     if(!recognitionOriginalPreserved)fail('ANALYZER_SOURCE_CHANGED');
-     return nameEvidence??=bindRecognitionCatalogNames(body.text,{scope,requestId:body.id,
-     dataRevision:expected.dataRevision,accessRevision:expected.accessRevision},initial.catalogSource,budget);});
-   };
-  const primary=recognition?(()=>{
-   const {wire,dispatch,certificate,http,credentials,fetcher}=recognition;
-   const basis=wire.freezeRecognitionValue<JsonObject>({
-    ...scope,registryVersion:dispatch.recognitionContract.registryVersion,registryHash:wire.recognitionWire.registryHash,
-    semanticHash:wire.recognitionWire.semanticHash,planHash:wire.recognitionWire.planHash,promptHash:wire.recognitionWire.promptHash,
-    policyVersion:wire.recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
+  let nameEvidence:ReturnType<BindNames>|undefined,issuedSource:IssuedSource|undefined,sourceFrame:RecognitionSourceFrame|undefined;
+  const hashSource=()=>createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
+  const sourceDigest=recognition?hashSource():undefined;
+  const basis=recognition?recognition.wire.freezeRecognitionValue<JsonObject>({
+    ...scope,registryVersion:recognition.dispatch.recognitionContract.registryVersion,registryHash:recognition.wire.recognitionWire.registryHash,
+    semanticHash:recognition.wire.recognitionWire.semanticHash,planHash:recognition.wire.recognitionWire.planHash,promptHash:recognition.wire.recognitionWire.promptHash,
+    policyVersion:recognition.wire.recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
     dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
     timezone:expected.timezone,asOf:String(claim.row.input.now),anchorAt:String(claim.row.anchorExact),
-    periodStart:String(claim.row.periodExact),certificate:wire.recognitionDigest(certificate),
+    periodStart:String(claim.row.periodExact),certificate:recognition.wire.recognitionDigest(recognition.certificate),
+   }):undefined;
+  const basisDigest=basis&&recognition?.wire.recognitionDigest(basis);
+  const withExtraction=async<T>(budget:Parameters<BindNames>[2],
+   use:(module:NameSourceModule,frame:RecognitionSourceFrame,issued:IssuedSource)=>T):Promise<T>=>{
+   const module=await import('./analyzer-recognition-entity-source.ts');
+   const {retireRecognitionExtractionSource}=await import('./analyzer-recognition-extraction-source.ts');
+   const wire=recognition?.wire??await import('./analyzer-recognition-wire.ts');
+   return contextWithin(async()=>{
+    budget.tick();
+    if(sourceRetired)fail('AI_STATE_CHANGED');
+    // A cleaned/redacted original is never evidence for UTF-16 offsets in the
+    // user's source. Do not retain or expose the unredacted input to fix this.
+    if(!recognitionOriginalPreserved)fail('ANALYZER_SOURCE_CHANGED');
+    sourceFrame??=Object.freeze({requestId:body.id,sourceDigest:sourceDigest??hashSource(),basisDigest:basisDigest??wire.recognitionDigest({
+     scope,requestId:body.id,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,
+    })});
+    if(!issuedSource){
+     issuedSource=Object.freeze(module.issueRecognitionCatalogSource(sourceFrame,body.text,initial.catalogSource,budget));
+     if(issuedSource.status==='issued'){
+      const handle=issuedSource.source;
+      revokeIssuedHandle=()=>retireRecognitionExtractionSource(handle);
+     }
+    }
+    return use(module,sourceFrame,issuedSource);
+   }).catch(error=>{
+    if(!(error instanceof RecognitionWorkLimit))retireSource();
+    throw error;
    });
-   const basisDigest=wire.recognitionDigest(basis),sourceDigest=createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
-   return {basis,async dispatchPrimary(quote:RecognitionDispatch){
+  };
+  const readCanonicalNames:NextStoreContext['readCanonicalNames']=budget=>withExtraction(budget,(module,frame,issued)=>
+   nameEvidence??=(issued.status==='issued'?module.bindRecognitionCatalogNames(issued.source,frame,budget):
+    module.unresolvedRecognitionNames(frame,issued.reason)));
+  const primary=recognition&&basis?(()=>{
+   const {dispatch,certificate,http,credentials,fetcher}=recognition;
+   return {basis,readRecognitionExtraction:(budget:Parameters<BindNames>[2])=>withExtraction(budget,(_module,_frame,issued)=>issued),
+   async dispatchPrimary(quote:RecognitionDispatch){
     if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
     if(!certificate||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
      !isDeepStrictEqual(quote.certificate.price,provider.policy.price)||quote.bound.modelVersion!==provider.model.bound.modelVersion||
@@ -369,7 +406,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      const result=await http.callRecognitionPrimary(credentials,fetcher,certificate!,quote,journal,'allow');
      if(typeof result.value!=='string')return fail('ASSISTANT_RESPONSE_INVALID');
      return {value:result.value};
-    }finally{activeQuote=undefined;}
+    }finally{
+     try{
+      // Accounting settles first, even on stale data. A transport/response
+      // failure alone cannot revoke independently proven local evidence.
+      // Keep the handle only after the actual guarded basis is rechecked.
+      if(issuedSource?.status==='issued')await contextWithin(async()=>{});
+     }finally{activeQuote=undefined;}
+    }
    }};
   })():undefined;
   const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:contextWithin,readCanonicalNames},primary));
@@ -416,6 +460,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    return reply;
   });
  }finally{
+  retireSource();
   if(claimed)await within(db=>db.query(`UPDATE finance.analyzer_task_request
    SET execution_token=NULL,execution_until=NULL WHERE user_id=$1 AND id=$2 AND execution_token=$3`,
    [userId,body.id,token])).catch(()=>{/* The lease expires if cleanup cannot use the DB. */});

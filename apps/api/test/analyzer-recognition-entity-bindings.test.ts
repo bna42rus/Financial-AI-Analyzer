@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { bindRecognitionCatalogNames } from '../src/analyzer-recognition-entity-source.ts';
+import { createHash } from 'node:crypto';
+import { bindRecognitionCatalogNames, issueRecognitionCatalogSource, unresolvedRecognitionNames } from '../src/analyzer-recognition-entity-source.ts';
+import { retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 
-const pin = { requestId: 'request', scope: { ownerId: 'owner', chatId: 'chat', chatEpoch: 'epoch', generation: 'gen' },
-  dataRevision: '0', accessRevision: '8' };
+const frameFor = (text: string) => ({ requestId: 'turn', basisDigest: 'a'.repeat(64),
+  sourceDigest: createHash('sha256').update(JSON.stringify(text)).digest('hex') });
 const catalog = { accounts: [{ id: 'one', name: 'Ёж 500' }],
   categories: [{ id: 'plan', name: 'Дом', parentId: null, role: 'expense' },
     { id: 'two', name: 'Ёж 500', parentId: 'plan', role: 'expense' }],
@@ -14,8 +16,12 @@ const allExact = (data: typeof catalog) => ({
   categories: new Set(data.categories.map(row => row.id)),
   counterparties: new Set(data.counterparties.map(row => row.id)),
 });
-const check = (text: string, data = catalog, allowance = 65536, exactNames = allExact(data)) =>
-  bindRecognitionCatalogNames(text, pin, { catalog: data, exactNames }, recognitionWorkBudget(1000, () => 0, allowance));
+const check = (text: string, data = catalog, allowance = 65536, exactNames = allExact(data)) => {
+  const b = recognitionWorkBudget(1000, () => 0, allowance), frame = frameFor(text);
+  const issued = issueRecognitionCatalogSource(frame, text, { catalog: data, exactNames }, b);
+  return issued.status === 'issued' ? bindRecognitionCatalogNames(issued.source, frame, b) :
+    unresolvedRecognitionNames(frame, issued.reason);
+};
 test('one visible canonical ID per independently anchored role, including UTF-16 and parent identity', () => {
   const text = '😀 счет «Ёж 500», подкатегория „Ёж 500“, контрагент "Ёж 500"';
   const r = check(text);
@@ -57,4 +63,15 @@ test('a sanitized label is not canonical evidence but still competes with an exa
   const possible = { ...catalog, accounts: [...catalog.accounts, { id: 'alternate', name: 'Ёж 500' }] };
   exact.accounts.add('alternate');
   assert.equal(check('счет «Ёж 500»', possible, 65536, exact).mentions[0]?.status, 'ambiguous_name');
+});
+
+test('canonical names require the exact unretired catalog handle and turn frame', () => {
+  const b = recognitionWorkBudget(1000, () => 0), text = 'счет «Ёж 500»', frame = frameFor(text);
+  const issued = issueRecognitionCatalogSource(frame, text, { catalog, exactNames: allExact(catalog) }, b);
+  assert.equal(issued.status, 'issued');
+  assert.equal(bindRecognitionCatalogNames(issued.source, frame, b).mentions[0]?.status, 'bound_name');
+  assert.deepEqual(bindRecognitionCatalogNames(structuredClone(issued.source), frame, b).mentions, []);
+  assert.deepEqual(bindRecognitionCatalogNames(issued.source, { ...frame, requestId: 'other' }, b).mentions, []);
+  retireRecognitionExtractionSource(issued.source);
+  assert.deepEqual(bindRecognitionCatalogNames(issued.source, frame, b).mentions, []);
 });

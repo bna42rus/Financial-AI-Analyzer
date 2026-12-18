@@ -576,6 +576,8 @@ test('recognition name port binds only the claimed user and input; stale data ca
 });
 
 test('recognition primary reserves its certified bounds in PostgreSQL before mock HTTP and reuses a stored reply after transaction failure',async()=>{
+ const {isIssuedRecognitionExtractionSource}=await import('../src/analyzer-recognition-extraction-source.ts');
+ let latest:import('../src/analyzer-recognition-extraction-source.ts').RecognitionExtractionSource|undefined;
  const b=await body();
  let fetches=0,quotedBytes='',quotedAtoms=0n;
  const settled=JSON.stringify({tasks:[],issues:[{kind:'ambiguous',quote:'Кредит'}]});
@@ -595,15 +597,21 @@ test('recognition primary reserves its certified bounds in PostgreSQL before moc
   quotedBytes=quote.body;quotedAtoms=quote.reserveAtoms;
   const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
   assert.equal((await context.readCanonicalNames(recognitionWorkBudget(performance.now()+1000))).scanComplete,true);
+  const issued=await context.readRecognitionExtraction(recognitionWorkBudget(performance.now()+1000,undefined,1));
+  assert.equal(issued.status,'issued');
+  latest=issued.source;
   assert.equal((await context.dispatchPrimary(quote)).value,settled);
+  assert.equal(isIssuedRecognitionExtractionSource(issued.source),true); // Needed for verification after normal settlement.
   if(failAfterDispatch)throw Error('SYNTHETIC_PUBLICATION_FAILURE');
   return recognitionFixtureOutcome(context,1);
  });
  await assert.rejects(execute(),/SYNTHETIC_PUBLICATION_FAILURE/);
+ assert.ok(latest&&!isIssuedRecognitionExtractionSource(latest));
  assert.equal(await count('finance.analyzer_message'),0);
  assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'settled');
  failAfterDispatch=false;
  await execute();
+ assert.ok(latest&&!isIssuedRecognitionExtractionSource(latest));
  assert.equal(fetches,1);
  assert.equal(await count('finance.analyzer_message'),1);
  assert.equal(await count('commerce.ai_cost_reservation'),1);
@@ -615,14 +623,23 @@ test('recognition primary reserves its certified bounds in PostgreSQL before moc
   e=>(e as any).code==='AI_REQUEST_CHANGED');
 });
 
-test('recognition primary does not post again after an unknown delivery',async()=>{
- const b=await body();
+test('recognition primary preserves source proof on an ordinary unknown delivery and never posts again',async()=>{
+ const b={...await body(),text:'размер займа: две тысячи 500 рублей'};
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const {proposeRecognitionLiteral}=await import('../src/analyzer-recognition-literal.ts');
+ const makeBudget=(limit=65536)=>recognitionWorkBudget(performance.now()+1000,undefined,limit);
  let fetches=0;
  const transport=await recognitionFixtureTransport(async()=>{fetches++;throw Error('Mock transport lost response');});
  const {runNextRecognitionRequest}=await import('../src/analyzer-next-store.ts');
  const execute=()=>runNextRecognitionRequest(pg.finance,'first',b,provider,key,async()=>{},transport,async context=>{
+  const issued=await context.readRecognitionExtraction(makeBudget());
+  assert.equal(issued.status,'issued');
   const quote=await recognitionFixtureQuote(context,transport.certificate);
   await assert.rejects(context.dispatchPrimary(quote),/ASSISTANT_DELIVERY_UNKNOWN/);
+  assert.strictEqual(await context.readRecognitionExtraction(makeBudget(1)),issued);
+  // Only the narrow local literal witness survives; no task/publication is granted.
+  assert.equal(proposeRecognitionLiteral(issued.source,{frame:issued.source.frame,executionKey:'exec:compute:loan:loan',
+    variant:'registered',path:['loan.principal'],mode:'hypothesis'},makeBudget()).status,'literal_proposal');
   throw Error('SYNTHETIC_RETURN_LOST');
  });
  for(let i=0;i<2;i++)await assert.rejects(execute(),/SYNTHETIC_RETURN_LOST/);
@@ -780,4 +797,135 @@ test('recognition releases a reservation only when a committed slot expires loca
  assert.equal(journal.state,'failed');assert.equal(journal.code,'ASSISTANT_TURN_DEADLINE');assert.equal(journal.usage,undefined);
  assert.deepEqual((await pg.owner.query('SELECT spent_atoms,reserved_atoms FROM commerce.ai_project_budget')).rows[0],
   {spent_atoms:'0',reserved_atoms:'0'});
+});
+
+
+test('real recognition store shares the exact issued source across canonical names and literal binding, then retires on stale data',async()=>{
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const {proposeRecognitionLiteral}=await import('../src/analyzer-recognition-literal.ts');
+ const {recognitionDigest}=await import('../src/analyzer-recognition-wire.ts');
+ const {isIssuedRecognitionExtractionSource}=await import('../src/analyzer-recognition-extraction-source.ts');
+ const {runNextRecognitionRequest}=await import('../src/analyzer-next-store.ts');
+ const budget=(limit=65536)=>recognitionWorkBudget(performance.now()+5000,undefined,limit);
+ const exact=await body(), text='размер займа: две тысячи 500 рублей';
+ const transport=await recognitionFixtureTransport(async()=>assert.fail('no provider during local evidence'));
+ const end=new Error('end of synthetic observation');
+ await assert.rejects(runNextRecognitionRequest(pg.finance,'first',{...exact,text},provider,key,async()=>{},transport,
+  async context=>{
+   // Mutating the consumer's copies cannot change what was stored and claimed.
+   context.environment.question='размер займа: 7 рублей';
+   context.environment.dataRevision='fake';
+   const names=await context.readCanonicalNames(budget());
+   assert.equal(names.scanComplete,true);
+   const issued=await context.readRecognitionExtraction(budget(1));
+   assert.equal(issued.status,'issued'); // enough only for a guarded cache hit, not a rescan
+   assert.equal(await context.readRecognitionExtraction(budget(1)),issued);
+   assert.equal(issued.source.frame.basisDigest,recognitionDigest(context.basis));
+   assert.equal(issued.source.frame.basisDigest,names.basisDigest);
+   assert.equal(issued.source.frame.sourceDigest,names.sourceDigest);
+   assert.equal(issued.source.frame.requestId,exact.id);
+   assert.equal(issued.source.evidence.text,text);
+   assert.ok(Object.isFrozen(issued) && Object.isFrozen(issued.source));
+   const dst={frame:issued.source.frame,executionKey:'exec:compute:loan:loan',
+    variant:'registered',path:['loan.principal'],mode:'hypothesis'} as const;
+   const candidate=proposeRecognitionLiteral(issued.source,dst,budget());
+   assert.ok(candidate.status==='literal_proposal'&&candidate.normalizedValue==='250000');
+   assert.equal(proposeRecognitionLiteral(structuredClone(issued.source),dst,budget()).status,'unresolved');
+   await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+   await assert.rejects(context.readRecognitionExtraction(budget(1)),/AI_STATE_CHANGED/);
+   assert.equal(isIssuedRecognitionExtractionSource(issued.source),false);
+   assert.equal(proposeRecognitionLiteral(issued.source,dst,budget()).status,'unresolved');
+   await assert.rejects(context.readCanonicalNames(budget(1)),/AI_STATE_CHANGED/);
+   throw end;
+  }), e=>e===end);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+ assert.equal(await count('finance.analyzer_message'),0);
+});
+
+
+test('a stale snapshot during mock transport still settles known usage but immediately retires extraction',async()=>{
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const {isIssuedRecognitionExtractionSource}=await import('../src/analyzer-recognition-extraction-source.ts');
+ const {runNextRecognitionRequest}=await import('../src/analyzer-next-store.ts');
+ const b=await body();
+ const transport=await recognitionFixtureTransport(async()=>{
+  await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+  return Response.json({model:provider.model.bound.modelVersion,choices:[{finish_reason:'stop',message:{role:'assistant',
+   content:JSON.stringify({tasks:[],issues:[{kind:'ambiguous',quote:'Кредит'}]})}}],
+   usage:{prompt_tokens:1200,completion_tokens:20,total_tokens:1220}});
+ });
+ const end=new Error('end of synthetic observation');
+ await assert.rejects(runNextRecognitionRequest(pg.finance,'first',b,provider,key,async()=>{},transport,
+  async context=>{
+   const issued=await context.readRecognitionExtraction(recognitionWorkBudget(performance.now()+1000));
+   assert.equal(issued.status,'issued');
+   await assert.rejects(context.dispatchPrimary(await recognitionFixtureQuote(context,transport.certificate)),/AI_STATE_CHANGED/);
+   assert.equal(isIssuedRecognitionExtractionSource(issued.source),false);
+   throw end;
+  }), e=>e===end);
+ assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'settled');
+ assert.equal(await count('finance.analyzer_message'),0);
+});
+
+
+test('a caught failed recognition authority check cannot later reserve or publish within the same request',async()=>{
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const {isIssuedRecognitionExtractionSource}=await import('../src/analyzer-recognition-extraction-source.ts');
+ const {runNextRecognitionRequest}=await import('../src/analyzer-next-store.ts');
+ const b=await body();
+ const transport=await recognitionFixtureTransport(async()=>assert.fail('no provider on retired scope'));
+ const period=()=>recognitionWorkBudget(performance.now()+1000);
+ let allowed=true;
+ await assert.rejects(runNextRecognitionRequest(pg.finance,'first',b,provider,key,async()=>{
+  if(!allowed)throw Error('SYNTHETIC_GUARD_DENIED');
+ },transport,async context=>{
+  const issued=await context.readRecognitionExtraction(period());
+  assert.equal(issued.status,'issued');
+  const quote=await recognitionFixtureQuote(context,transport.certificate);
+  allowed=false;
+  await assert.rejects(context.readRecognitionExtraction(period()),/SYNTHETIC_GUARD_DENIED/);
+  assert.equal(isIssuedRecognitionExtractionSource(issued.source),false);
+  allowed=true;
+  await assert.rejects(context.dispatchPrimary(quote),/AI_STATE_CHANGED/);
+  return recognitionFixtureOutcome(context,0); // Store's final guard also refuses.
+ }), /AI_STATE_CHANGED/);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+ assert.equal(await count('finance.analyzer_message'),0);
+});
+
+
+test('a concurrent ownership refusal cannot expose a later successful model payload',async()=>{
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const {isIssuedRecognitionExtractionSource}=await import('../src/analyzer-recognition-extraction-source.ts');
+ const {runNextRecognitionRequest}=await import('../src/analyzer-next-store.ts');
+ const b=await body();
+ let arrived!:()=>void,resume!:()=>void;
+ const started=new Promise<void>(r=>arrived=r),finish=new Promise<void>(r=>resume=r);
+ const transport=await recognitionFixtureTransport(async()=>{
+  arrived();await finish;
+  return Response.json({model:provider.model.bound.modelVersion,choices:[{finish_reason:'stop',message:{role:'assistant',
+   content:JSON.stringify({tasks:[],issues:[{kind:'ambiguous',quote:'Кредит'}]})}}],
+   usage:{prompt_tokens:1200,completion_tokens:20,total_tokens:1220}});
+ });
+ const period=()=>recognitionWorkBudget(performance.now()+1000);
+ let allowed=true;
+ const reply=runNextRecognitionRequest(pg.finance,'first',b,provider,key,async()=>{
+  if(!allowed)throw Error('SYNTHETIC_GUARD_DENIED');
+ },transport,async context=>{
+  const issued=await context.readRecognitionExtraction(period());
+  assert.equal(issued.status,'issued');
+  const pending=context.dispatchPrimary(await recognitionFixtureQuote(context,transport.certificate));
+  const checked=assert.rejects(pending,/AI_STATE_CHANGED/);
+  try{
+   await started;
+   allowed=false;
+   await assert.rejects(context.readRecognitionExtraction(period()),/SYNTHETIC_GUARD_DENIED/);
+   assert.equal(isIssuedRecognitionExtractionSource(issued.source),false);
+  }finally{allowed=true;resume();}
+  await checked;
+  return recognitionFixtureOutcome(context,1);
+ });
+ await assert.rejects(reply,/AI_STATE_CHANGED/);
+ assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'settled');
+ assert.equal(await count('finance.analyzer_message'),0);
 });

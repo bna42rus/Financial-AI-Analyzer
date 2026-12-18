@@ -1,41 +1,38 @@
-import { createHash } from 'node:crypto';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import type { TaskScope } from '../../../packages/analyzer/src/task-context.ts';
 import type { YandexCatalogNameEvidence } from './yandex-runtime.ts';
-import { extractRecognitionEvidence } from './analyzer-recognition-extraction.ts';
-import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
+import { isIssuedRecognitionExtractionSource, issueRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
+import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
 
 type Role = 'account' | 'category' | 'subcategory' | 'counterparty';
 type Span = Readonly<{ start: number; end: number }>;
 type Entity = { id: string; name: string; role: Role; exactName: boolean; parentId?: string };
-type Pin = Readonly<{ scope: TaskScope; requestId: string; dataRevision: string; accessRevision: string }>;
+
 type Mention = Readonly<{ role: Role; anchor: Span; name: Span; quote: Span }> & (
   | Readonly<{ status: 'bound_name'; entityId: string; parentId?: string }>
   | Readonly<{ status: 'unresolved_name' | 'ambiguous_name' }>
 );
 const roles = new Set<string>(['account', 'category', 'subcategory', 'counterparty']);
 
-/**
- * Source-side witness for a narrow grammar: an explicit registered role/field
- * followed by a single quoted, exact, visible canonical name. This is not a
- * task, an assertion of positive filter polarity, a write permit, or a full
- * search of transaction text and import identifiers. Never accepts model IDs.
- * Only call with the original text and the store-owned, revision-guarded
- * catalog; the compiler still has to reauthorize the selected ID.
- */
-export function bindRecognitionCatalogNames(original: string, pin: Pin, source: YandexCatalogNameEvidence, budget: RecognitionWorkBudget) {
+type EntityTable = Map<string, Map<string, Entity>>;
+const authorizedNames = new WeakMap<RecognitionExtractionSource, EntityTable>();
+const unresolvedSource = (reason: string) => ({ status: 'unresolved' as const, reason });
+const nameFrame = (frame: RecognitionSourceFrame) => ({
+  sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest, domain: 'canonical_catalog_name' as const,
+});
+export const unresolvedRecognitionNames = (frame: RecognitionSourceFrame, reason: string) =>
+  freezeRecognitionValue({ ...nameFrame(frame), scanComplete: false as const, reason, mentions: [] as readonly Mention[] });
+
+/** Server-only adapter for the store-owned, revision-guarded name catalog. The
+ * exactness index and extractor are bound to one original handle, not to an
+ * independently supplied copy of a catalog or text. */
+export function issueRecognitionCatalogSource(frame: RecognitionSourceFrame, original: string,
+  source: YandexCatalogNameEvidence, budget: RecognitionWorkBudget) {
   const { catalog, exactNames } = source;
-  const basisDigest = recognitionDigest(pin);
-  const sourceDigest = createHash('sha256').update(JSON.stringify(original)).digest('hex');
-  const frame = { sourceDigest, basisDigest, domain: 'canonical_catalog_name' as const };
-  const failed = (reason: string) => freezeRecognitionValue({ ...frame, scanComplete: false as const,
-    reason, mentions: [] as readonly Mention[] });
-  if (!pin.requestId || !pin.scope.ownerId || !pin.scope.chatId || !pin.scope.chatEpoch ||
-      !pin.scope.generation || !pin.dataRevision || !pin.accessRevision) return failed('basis_missing');
   try {
     const entities: Entity[] = [];
-    const rows = new Map<string, Map<string, Entity>>();
+    const rows: EntityTable = new Map();
     function add(role: Role, id: string, name: string, exactName: boolean, parentId?: string) {
       budget.tick(1 + name.length);
       let names = rows.get(role);
@@ -44,13 +41,32 @@ export function bindRecognitionCatalogNames(original: string, pin: Pin, source: 
       const entity = { role, id, name, exactName, ...(parentId ? { parentId } : {}) };
       entities.push(entity); names.set(id, entity); return true;
     }
-    for (const row of catalog.accounts) if (!add('account', row.id, row.name, exactNames.accounts.has(row.id))) return failed('catalog_invalid');
-    for (const row of catalog.counterparties) if (!add('counterparty', row.id, row.name, exactNames.counterparties.has(row.id))) return failed('catalog_invalid');
+    for (const row of catalog.accounts) if (!add('account', row.id, row.name, exactNames.accounts.has(row.id))) return unresolvedSource('catalog_invalid');
+    for (const row of catalog.counterparties) if (!add('counterparty', row.id, row.name, exactNames.counterparties.has(row.id))) return unresolvedSource('catalog_invalid');
     for (const row of catalog.categories) if (!add(row.parentId === null ? 'category' : 'subcategory',
-      row.id, row.name, exactNames.categories.has(row.id), row.parentId ?? undefined)) return failed('catalog_invalid');
+      row.id, row.name, exactNames.categories.has(row.id), row.parentId ?? undefined)) return unresolvedSource('catalog_invalid');
 
-    const extraction = extractRecognitionEvidence(original, { basisDigest, entities, complete: true }, basisDigest, budget);
-    if (extraction.incomplete.length) return failed(extraction.incomplete[0]!);
+    const issued = issueRecognitionExtractionSource(frame, original, { basisDigest: frame.basisDigest, entities, complete: true }, budget);
+    if (issued.status === 'issued') authorizedNames.set(issued.source, rows);
+    return issued;
+  } catch (error) {
+    if (error instanceof RecognitionWorkLimit) return unresolvedSource('work_limit');
+    throw error;
+  }
+}
+
+/** Source-side witness for a registered role followed by an exact quoted
+ * canonical name. Not a task, positive filter, or permit. The authorization
+ * and source fences must still hold when an ID is materialized by C04. */
+export function bindRecognitionCatalogNames(source: RecognitionExtractionSource, frame: RecognitionSourceFrame,
+  budget: RecognitionWorkBudget) {
+  const rows = authorizedNames.get(source);
+  if (!rows || !isIssuedRecognitionExtractionSource(source) ||
+      source.frame.requestId !== frame.requestId || source.frame.sourceDigest !== frame.sourceDigest ||
+      source.frame.basisDigest !== frame.basisDigest) return unresolvedRecognitionNames(frame, 'unissued_catalog_source');
+  const extraction = source.evidence;
+  const original = extraction.text;
+  try {
     const labels = new Map<number, Map<string, Span>>();
     const names = new Map<number, typeof extraction.lexical[number][]>();
     // A role word overlapping an authorized, unquoted name can itself be
@@ -104,9 +120,9 @@ export function bindRecognitionCatalogNames(original: string, pin: Pin, source: 
           ...(unique.parentId ? { parentId: unique.parentId } : {}) });
       } else mentions.push({ role, anchor, quote, name, status: targets.size > 1 ? 'ambiguous_name' : 'unresolved_name' });
     }
-    return freezeRecognitionValue({ ...frame, scanComplete: true as const, mentions });
+    return freezeRecognitionValue({ ...nameFrame(frame), scanComplete: true as const, mentions });
   } catch (error) {
-    if (error instanceof RecognitionWorkLimit) return failed('work_limit');
+    if (error instanceof RecognitionWorkLimit) return unresolvedRecognitionNames(frame, 'work_limit');
     throw error;
   }
 }
