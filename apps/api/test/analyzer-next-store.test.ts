@@ -678,7 +678,7 @@ async function recognitionFixtureTransport(fetcher:typeof fetch){
  };
  return {certificate,fetcher,credentials:{apiKey:'synthetic-recognition-no-network'}};
 }
-async function recognitionFixtureQuote(context:import('../src/analyzer-next-store.ts').NextRecognitionStoreContext,
+async function recognitionFixtureQuote(context:Pick<import('../src/analyzer-next-store.ts').NextRecognitionStoreContext,'basis'|'environment'>,
  certificate:import('../src/analyzer-recognition-dispatch.ts').RecognitionCertificate,change?:string){
  const {recognitionDigest}=await import('../src/analyzer-recognition-wire.ts');
  const {prepareRecognitionDispatch}=await import('../src/analyzer-recognition-dispatch.ts');
@@ -978,4 +978,220 @@ test('same SQLSTATE at COMMIT acknowledgment is not classified as confirmed roll
  assert.equal(await count('commerce.ai_cost_reservation'),0);
  assert.equal(posts,0);
  assert.equal((await pool.query('SELECT 1 AS n')).rows[0].n,1);
+});
+
+test('recognition publication persists a verified calculator result and replays without a PrototypeSession',async()=>{
+ const b=await body();
+ const reply=await publishRecognition(b);
+ assert.equal(reply.result.status,'ok');assert.equal(reply.result.understandingCalls,0);assert.ok(reply.result.planDigest);
+ assert.equal(reply.answer.calculation?.kind,'deposit');
+ const checkpoint=await snapshot(b);
+ assert.deepEqual(Object.keys(checkpoint).sort(),['head','mac','version']);
+ assert.equal(checkpoint.head,b.id);
+ assert.equal(checkpoint.version,'cashneuro-recognition-checkpoint/1');
+ const sealed=(await pg.owner.query('SELECT receipt FROM finance.assistant_run')).rows[0].receipt;
+ assert.equal(sealed.conversation.checkpoint.mac,checkpoint.mac);
+ assert.equal(sealed.conversation.publication.version,'cashneuro-recognition-publication/1');
+ assert.equal(sealed.result.staged.planDigest,reply.result.planDigest);
+ assert.deepEqual(sealed.calls,[]);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+ assert.equal(await count('finance.analyzer_message'),1);
+ const replay=await publishRecognition(b,async()=>assert.fail('Durable replay must not execute'));
+ assert.equal(replay.result.replayed,true);assert.deepEqual(replay.answer,reply.answer);
+ await assert.rejects(run(b),e=>(e as any).code==='AI_REQUEST_CHANGED');
+ const following={...b,id:randomUUID(),text:'Вклад 12000 рублей на 12 месяцев'};
+ await publishRecognition(following);
+ assert.equal((await snapshot(b)).head,following.id);
+ const old=await publishRecognition(b,async()=>assert.fail('Old committed result must not promote the head'));
+ assert.equal(old.result.replayed,true);assert.equal((await snapshot(b)).head,following.id);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ await assert.rejects(publishRecognition(b,async()=>assert.fail('Stale result must not execute')),e=>(e as any).code==='AI_STATE_CHANGED');
+});
+
+test('recognition publication atomically rolls back its result, sealed receipt and head on a database failure',async()=>{
+ const b=await body();
+ await pg.owner.query("CREATE FUNCTION finance.test_fail_publication() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.state='completed' THEN RAISE EXCEPTION 'SYNTHETIC_PUBLICATION_ROLLBACK'; END IF; RETURN NEW; END$$; CREATE TRIGGER test_fail_publication BEFORE UPDATE ON finance.analyzer_task_request FOR EACH ROW EXECUTE FUNCTION finance.test_fail_publication();");
+ try{await assert.rejects(publishRecognition(b),/SYNTHETIC_PUBLICATION_ROLLBACK/);}
+ finally{await pg.owner.query('DROP TRIGGER test_fail_publication ON finance.analyzer_task_request; DROP FUNCTION finance.test_fail_publication();');}
+ assert.equal(await count('finance.analyzer_message'),0);
+ assert.equal(await count('finance.assistant_conversation'),0);
+ assert.equal(await count('finance.analyzer_dependency'),0);
+ assert.equal((await pg.owner.query("SELECT receipt ? 'result' AS done FROM finance.assistant_run")).rows[0].done,false);
+ assert.equal((await publishRecognition(b)).result.status,'ok');
+ assert.equal(await count('finance.analyzer_message'),1);
+});
+
+test('recognition publication cannot commit a cancelled request or return an erased dependent result',async()=>{
+ const b=await body();
+ await assert.rejects(publishRecognition(b,c=>localRecognitionPublication(c,[],[],async()=>{
+  await within(db=>cancelAnalyzerTask(db,'first',{id:b.id,chatId:b.chatId,chatEpoch:b.chatEpoch}));
+ })),e=>(e as any).code==='AI_REQUEST_CANCELLED');
+ assert.equal(await count('finance.analyzer_message'),0);
+ assert.equal(await count('finance.assistant_conversation'),0);
+ const old=await body(),missing=randomUUID();
+ await assert.rejects(publishRecognition(old,c=>localRecognitionPublication(c,[missing])),e=>(e as any).code==='DEPENDENCY_UNAVAILABLE');
+ assert.equal(await count('finance.analyzer_message'),0);
+ const other=await body();
+ await publishRecognition(other);
+ await within(db=>db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[other.id]));
+ await assert.rejects(publishRecognition(other,async()=>assert.fail('Do not restore an erased reply')),
+  e=>(e as any).code==='AI_STATE_CHANGED');
+});
+
+async function publishRecognition(
+ b:Awaited<ReturnType<typeof body>>,
+ callback: (context:import('../src/analyzer-next-store.ts').NextRecognitionPublicationContext)=>Promise<void>=localRecognitionPublication,
+){
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ return runNextRecognitionPublicationRequest(pg.finance,'first',b,provider,key,async()=>{},{
+  certificate:null,credentials:{},fetcher:async()=>assert.fail('No traffic in a local publication'),
+ },callback);
+}
+async function localRecognitionPublication(
+ context:import('../src/analyzer-next-store.ts').NextRecognitionPublicationContext,dependencyIds:readonly string[]=[],
+ statementFileIds:readonly string[]=[], beforeCommit?:()=>Promise<void>, cloneStaged=false,
+ options:Readonly<{partial?:true;unknown?:true}>={},
+){
+ const {coordinateRecognitionTurn}=await import('../src/analyzer-recognition-turn.ts');
+ const {recognitionCalculatorExecutionPorts}=await import('../src/analyzer-recognition-calculator-execution.ts');
+ const deadline=performance.now()+20000,current=()=>context.within(async()=>true);
+ const node={id:'one',action:'compute',subject:'deposit',operation:'deposit',variant:'registered',visible:true,proof:'true' as const,
+  parameters:{'deposit.principal':'1000000','deposit.annualRate':'0','deposit.months':'12','deposit.capitalization':false}};
+ const facts:import('../src/analyzer-recognition-routing.ts').RecognitionFacts={
+  origin:'local',access:'allowed',proof:'true',schemaOK:true,catalogComplete:true,representable:'true',
+  modelPermitted:false,sourceIntact:true,budgetAvailable:true,proofPossible:true,action:'compute',
+ };
+ const branches=[
+  ...(!options.unknown?[{id:'one',nodes:[node],facts}]:[]),
+  ...(options.partial||options.unknown?[{id:'unresolved',nodes:[],facts:{...facts,proof:'unknown' as const}}]:[]),
+ ];
+ let commitError:unknown;
+ const result=await coordinateRecognitionTurn({requestId:context.environment.requestId,original:context.environment.question,
+  basis:context.basis,deadline,tailMs:1000,certificate:null,deploymentScope:'test',primaryProfileId:'offline',maxOutputTokens:200,
+ },{
+  now:()=>performance.now(),authorize:current,claim:async()=>({state:'claimed',ticket:'store-lease'}),
+  extract:async(_original,frame)=>({sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest,evidence:{}}),
+  bind:async source=>({...source,partition:'exact_partition',branches}),
+  resolve:async()=>assert.fail('Unexpected scope resolution'),project:async()=>assert.fail('No model projection'),
+  countTokens:async()=>assert.fail('No model accounting'),dispatch:async()=>assert.fail('No model dispatch'),sourceCase:()=>null,
+  verifyCandidate:async()=>assert.fail('No model result'),resolveData:async()=>assert.fail('No data port'),
+  resolveViewsAndCommands:async()=>assert.fail('No view or command'),
+  graph:async outcomes=>({nodes:outcomes.flatMap(outcome=>outcome.nodes??[]),bindings:[]}),
+  planProof:{current,verifyNode:async(_node,descriptor)=>descriptor.adapter==='calculator',verifyBinding:async()=>false},
+  execution:()=>({...recognitionCalculatorExecutionPorts(),claimExecution:current,current,
+   verifyResultBinding:async()=>false,materialize:async()=>assert.fail('No materialization'),validateMaterialized:async()=>true,
+   classifyError:async()=> 'global',
+  }),
+  async commit(_ticket,staged){
+   if(options.unknown)assert.equal(staged.execution,null);
+   else assert.equal(staged.execution?.status,'ok');
+   const shown=staged.execution?.outputs[0]?.outputs.find(o=>o.fact.quality==='exact'&&o.fact.type==='display_result')?.fact;
+   if(!options.unknown)assert.ok(shown&&shown.quality==='exact');
+   const calculation=(shown?.quality==='exact'?shown.value:undefined) as unknown as import('../../../packages/analyzer/src/types.ts').Answer['calculation'];
+   await beforeCommit?.();
+   try{
+    return await context.commit(cloneStaged?structuredClone(staged):staged,{registryVersion,
+     mode:options.unknown?'clarification':'deterministic',
+     text:options.unknown?'Что нужно вычислить?':options.partial?'Вклад рассчитан. Уточните вторую часть.':'Расчёт вклада выполнен.',
+     ...(calculation?{calculation}:{})},dependencyIds,deadline,statementFileIds);
+   }catch(error){commitError=error;return false;}
+  },
+  release:async()=>{},
+ });
+ if(commitError)throw commitError;
+ assert.equal(result.status,'committed');
+}
+
+test('recognition publication requires the coordinator-issued staged object for the admitted request',async()=>{
+ const b=await body();
+ await assert.rejects(publishRecognition(b,c=>localRecognitionPublication(c,[],[],undefined,true)),
+  e=>(e as any).code==='ANALYZER_PUBLICATION_EVIDENCE_INVALID');
+ assert.equal(await count('finance.assistant_conversation'),0);
+ assert.equal(await count('finance.analyzer_message'),0);
+});
+
+test('recognition publication binds real owned statement file lineage without exposing it in the answer',async()=>{
+ const {financeView,acceptAccount,importEpoch}=await import('../src/finance.ts');
+ const {syntheticOperations}=await import('./operations-fixture.ts');
+ const account=randomUUID(),batch=randomUUID(),statement=randomUUID();
+ const [dependent]=await within(async db=>{
+  const state=await financeView(db,'first');
+  await acceptAccount(db,'first',importEpoch(state),{id:account,bankId:'tbank',systemName:'Synthetic statement account',type:'bank_account'});
+  await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('a',64),'{}','completed')",
+   [batch,state.generation,randomUUID()]);
+  await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+   statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+   VALUES('first',$1,$2,1,'tbank',repeat('1',64),0,false,'2026-09-01','2026-09-30','operation',0,true,$3)`,[statement,batch,account]);
+  return syntheticOperations(db,'first',1,account,state.categories[0]!.id);
+ });
+ assert.ok(dependent);
+ const b=await body();
+ const reply=await publishRecognition(b,c=>localRecognitionPublication(c,[dependent],[statement]));
+ // This is a storage fixture, not a calculator claim about statement data.
+ assert.equal(await count('finance.analyzer_statement_dependency'),1);
+ assert.equal(await count('finance.analyzer_dependency'),1);
+ assert.ok(!JSON.stringify(reply).includes(statement));
+ assert.ok(!JSON.stringify(reply).includes(dependent));
+ assert.equal((await publishRecognition(b)).result.replayed,true);
+ // The protected bookkeeping independently proves the exact dependency set.
+ await pg.owner.query('DELETE FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',['first',b.id]);
+ await assert.rejects(publishRecognition(b,async()=>assert.fail('Missing proof must not execute')),e=>(e as any).code==='AI_STATE_CHANGED');
+});
+
+test('recognition publication expires after final SQL but before the known COMMIT boundary',async()=>{
+ const b=await body();
+ const pool=pg.finance,connect=pool.connect;
+ const previous=Object.getOwnPropertyDescriptor(performance,'now');
+ const restore=()=>{if(previous)Object.defineProperty(performance,'now',previous);else Reflect.deleteProperty(performance,'now');};
+ let finishedSql=false;
+ pool.connect=(async()=>{
+  const db=await (connect as ()=>Promise<PoolClient>).call(pool),query=db.query,release=db.release;
+  db.query=(async(...args:unknown[])=>{
+   const answer=await Reflect.apply(query,db,args);
+   if(typeof args[0]==='string'&&args[0].startsWith('UPDATE finance.analyzer_chat SET modified_at')){
+    finishedSql=true;
+    Object.defineProperty(performance,'now',{configurable:true,value:()=>Number.MAX_SAFE_INTEGER});
+   }
+   return answer;
+  }) as PoolClient['query'];
+  db.release=((...args:unknown[])=>{db.query=query;db.release=release;return Reflect.apply(release,db,args);}) as PoolClient['release'];
+  return db;
+ }) as typeof pool.connect;
+ try{
+  await assert.rejects(publishRecognition(b),/ASSISTANT_DISPATCH_BUSY/);
+ }finally{pool.connect=connect;restore();}
+ assert.equal(finishedSql,true);
+ assert.equal(await count('finance.analyzer_message'),0);
+ assert.equal(await count('finance.assistant_conversation'),0);
+ assert.equal((await pg.owner.query("SELECT receipt ? 'result' AS done FROM finance.assistant_run")).rows[0].done,false);
+});
+
+test('recognition publication reports partial when only independent siblings were resolved',async()=>{
+ const b=await body();
+ const reply=await publishRecognition(b,c=>localRecognitionPublication(c,[],[],undefined,false,{partial:true}));
+ assert.equal(reply.result.status,'partial');
+ assert.equal(reply.answer.calculation?.kind,'deposit');
+ assert.equal((await publishRecognition(b)).result.status,'partial');
+});
+
+test('recognition publication blocks an unknown primary delivery and never posts again for the same request',async()=>{
+ const b=await body();
+ let fetches=0;
+ const transport=await recognitionFixtureTransport(async()=>{fetches++;throw Error('Synthetic transport disconnected');});
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ const turn=()=>runNextRecognitionPublicationRequest(pg.finance,'first',b,provider,key,async()=>{},transport,async c=>{
+  // Exercise the defense at publication independently of the earlier
+  // production coordinator's own unknown-delivery stop.
+  const quote=await recognitionFixtureQuote(c,transport.certificate);
+  await assert.rejects(c.dispatchPrimary(quote),/ASSISTANT_DELIVERY_UNKNOWN/);
+  await localRecognitionPublication(c,[],[],undefined,false,{unknown:true});
+ });
+ for(let i=0;i<2;i++)await assert.rejects(turn(),e=>(e as any).code==='ASSISTANT_DELIVERY_UNKNOWN');
+ assert.equal(fetches,1);
+ assert.equal(await count('finance.analyzer_message'),0);
+ assert.equal(await count('finance.assistant_conversation'),0);
+ assert.equal(await count('commerce.analyzer_usage'),0);
+ const marker=(await pg.owner.query("SELECT receipt ? 'result' AS done,receipt->'calls'->0->>'state' AS state FROM finance.assistant_run")).rows[0];
+ assert.deepEqual(marker,{done:false,state:'unknown'});
+ assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'unknown');
 });

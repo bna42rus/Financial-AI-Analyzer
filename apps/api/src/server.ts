@@ -31,13 +31,18 @@ import { realm, HttpError, LinkEditError, fields, string, email, event, outbox }
 import type { Config } from './types.ts';
 import { isAssistantProvider, syntheticAcceptanceState } from './analyzer-assistant-provider.ts';
 import { isCloudTaskProvider } from './analyzer-task-provider.ts';
+import type { RecognitionHttpTestRuntime } from './analyzer-recognition-engine.ts';
 
 import {accountLegal,recordLegal} from './launch-legal.ts';
 import {cancelAccessCheckout,checkoutAccountState,disableAutoRenewal,firstCheckoutState,quoteAccess,startAccessCheckout,startFirstCheckout,disableFirstAutoRenewal,syncAccessCheckout} from './access-checkout.ts';
 
-export async function createServer(config: Config) {
+export async function createServer(config: Config, recognitionTestRuntime?: RecognitionHttpTestRuntime) {
   if (config.assistantProvider && (config.profile !== 'finance' || !['test','staging'].includes(config.environment) || !isAssistantProvider(config.assistantProvider) || config.environment !== config.assistantProvider.environment || config.assistantProvider.pool !== config.pool || config.taskProvider || config.yandexAnalyzer || config.analyzerAdapter)) throw new Error('Assistant provider requires explicit matching acceptance configuration');
   const nextEmails=validateNextConfiguration(config.analyzerNextEmails,config.profile,config.environment,config.assistantProvider,config.analyzerNextAll??false);
+  if (recognitionTestRuntime && (config.profile !== 'finance' || config.environment !== 'test' ||
+      !config.assistantProvider || !nextEmails?.length || config.analyzerNextAll)) throw new Error('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  const recognitionEngine = recognitionTestRuntime ? await import('./analyzer-recognition-engine.ts') : null;
+  if (recognitionEngine) recognitionEngine.validateRecognitionHttpTestRuntime(recognitionTestRuntime!, config.assistantProvider!);
   const allStagingAnalyzer=config.environment==='staging'&&config.analyzerNextAll===true;
   if (config.taskProvider && (config.profile !== 'finance' || config.environment !== 'test' || !isCloudTaskProvider(config.taskProvider) || config.taskProvider.pool !== config.pool)) throw new Error('Task provider requires isolated test acceptance');
   if (config.accessPayments && (config.profile!=='finance'||config.accessPayments.test!==true||!['test','staging'].includes(config.environment)))throw Error('Access checkout requires an isolated test shop');
@@ -347,7 +352,8 @@ export async function createServer(config: Config) {
         await finance.prepareFinance(db,s.user.id);
         if(config.assistantProvider&&(path.startsWith('/finance/analyzer')||path==='/finance/assistant-profile')&&!(await analyzerAccess(db,s.user.id,s.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
         if(tasks&&path==='/finance/analyzer-task'){
-          const nextSelected=!!assistant&&await nextRequestRoute(db,s.user.id,request.body,!!nextEngine&&nextAccountEnabled(s.user.email,nextEmails,config.analyzerNextAll===true));
+          if(recognitionEngine&&!nextAccountEnabled(s.user.email,nextEmails,false))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+          const nextSelected=!!recognitionEngine||!!assistant&&await nextRequestRoute(db,s.user.id,request.body,!!nextEngine&&nextAccountEnabled(s.user.email,nextEmails,config.analyzerNextAll===true));
           const acceptanceRun=request.headers['x-cashneuro-acceptance-run'];
           let selectedProvider=config.assistantProvider;
           if(acceptanceRun!==undefined){
@@ -364,7 +370,9 @@ export async function createServer(config: Config) {
             if(config.assistantProvider&&!(await analyzerAccess(connection,session.user.id,session.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
             if(nextSelected&&!nextAccountEnabled(session.user.email,nextEmails,config.analyzerNextAll===true))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
           };
-          const result=nextSelected
+          const result=recognitionEngine
+            ?await recognitionEngine.executeRecognitionHttpRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,recognitionTestRuntime!)
+            :nextSelected
             ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize)
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)

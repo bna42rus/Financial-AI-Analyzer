@@ -7,11 +7,13 @@ import { runNextRecognitionRequest } from '../src/analyzer-next-store.ts';
 import type { NextRecognitionStoreContext } from '../src/analyzer-next-store.ts';
 import { executeRecognitionPlan } from '../src/analyzer-recognition-execute.ts';
 import { recognitionLedgerExecutionPorts } from '../src/analyzer-recognition-ledger-execution.ts';
+import { bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
+import { isDeepStrictEqual } from 'node:util';
 import { compileRecognitionPlan, recognitionStepDescriptor } from '../src/analyzer-recognition-plan.ts';
 import type { VerifiedRecognitionNode } from '../src/analyzer-recognition-plan.ts';
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
 import { analyzerChat } from '../src/analyzer.ts';
-import { prepareFinance, financeView } from '../src/finance.ts';
+import { acceptObservation, editFinance, importEpoch, prepareFinance, financeView } from '../src/finance.ts';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import { postgresFixture } from './postgres.ts';
 import { recognitionDigest } from '../src/analyzer-recognition-wire.ts';
@@ -136,8 +138,14 @@ test('zero becomes an exact known-account amount only after all known accounts h
   await claim('Доход за сентябрь 2026 года.', async context => {
     const intendedZero = total('verified-zero', 'income', '2026-09-01', '2026-10-01');
     const envelope = await plan(context, [intendedZero]);
-    const result = await executeRecognitionPlan(envelope, ports(context), budget());
+    const adapter = ports(context);
+    const result = await executeRecognitionPlan(envelope, adapter, budget());
     assert.equal(result.status, 'ok');
+    const statementIds = await adapter.readVerifiedStatementDependencies(envelope);
+    const owned = (await pg.owner.query("SELECT id FROM finance.ingestion_file WHERE user_id='first' AND statement_from='2026-09-01' ORDER BY id")).rows.map(row => row.id);
+    assert.equal(owned.length, 2);
+    assert.deepEqual(statementIds, owned);
+    assert.ok(owned.every(id => !JSON.stringify(result).includes(id)));
     const fact = result.outputs[0]!.outputs[0]!.fact;
     assert.ok(fact.quality === 'exact' && fact.referenceEligible && fact.type === 'money' && fact.role === 'money');
     assert.equal(fact.value, '0');
@@ -195,5 +203,105 @@ test('mutable working context cannot grant authority to different request text o
     assert.equal(reads, 0);
     assert.equal(await adapter.readVerifiedDependencies(fromWorkingCopy), null);
     assert.equal((await executeRecognitionPlan(original, ports(context), budget())).status, 'partial');
+  });
+});
+
+
+test('a real admitted natural-language turn produces a source-bound plan and reads exact known rows without a model', async () => {
+  await claim('Покажи сумму расходов с 2026-10-01 по 2026-10-14.', async context => {
+    const work = budget();
+    const extracted = await context.readRecognitionExtraction(work);
+    assert.equal(extracted.status, 'issued');
+    const proof = bindRecognitionLedgerQuery(extracted.source, context.basis, work);
+    assert.equal(proof.status, 'proven');
+    const compiled = await compileRecognitionPlan({ requestId: proof.frame.requestId, sourceDigest: proof.frame.sourceDigest,
+      basis: context.basis, nodes: [proof.node], bindings: [] }, {
+      current: () => context.within(async () => true),
+      verifyNode: async (node, descriptor, frame) => descriptor.owner === 'ledger' && isDeepStrictEqual(node,proof.node) &&
+        frame.basisDigest===proof.frame.basisDigest && frame.sourceDigest===proof.frame.sourceDigest &&
+        verifyRecognitionLedgerCandidate(proof, proof.expectedTask, work),
+      verifyBinding: async () => false,
+    }, work);
+    assert.ok(compiled.envelope);
+    const adapter = ports(context);
+    const result = await executeRecognitionPlan(compiled.envelope, adapter, work);
+    assert.equal(result.status, 'partial'); // Known operations, no proof of full October coverage.
+    const fact = result.outputs[0]!.outputs[0]!.fact;
+    assert.ok(fact.quality === 'partial' && !fact.referenceEligible);
+    assert.equal(fact.value, '560000');
+    assert.deepEqual(fact.provenance.period, { start:'2026-10-01',end:'2026-10-15' });
+    assert.ok((await adapter.readVerifiedDependencies(compiled.envelope))?.length);
+  });
+  assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n), 0);
+});
+
+test('profile civil periods cannot publish a source-day total for an instant crossing midnight', async () => {
+  await within('first', async db => {
+    const state = await financeView(db, 'first');
+    const date = { precision: 'instant', instant: '2026-10-01T22:30:00Z', sourceOffsetMinutes: 0 };
+    const { transactionId } = await acceptObservation(db, 'first', importEpoch(state), randomUUID(), null, {
+      accountId: state.accounts[0]!.id, operationDate: date, postedDate: date, amountMinor: '-12345', currency:'RUB',
+      merchantText:'Учебный продавец',description:'Учебная покупка',bankCategory:'Учебная категория',bankRefHmac:null,
+      versions:{parser:'synthetic-midnight-1',normalizer:'1',sanitizer:'1'},
+    }, 'purchase');
+    const current = await financeView(db,'first');
+    await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,
+      intent:{kind:'operation',id:transactionId,patch:{role:'expense'}}});
+    const updated = await financeView(db,'first');
+    const withoutOffset={precision:'instant',instant:'2026-02-13T12:00:00Z'};
+    await acceptObservation(db,'first',importEpoch(updated),randomUUID(),null,{
+      accountId:updated.accounts[0]!.id,operationDate:withoutOffset,postedDate:withoutOffset,amountMinor:'-101',currency:'RUB',
+      merchantText:'Учебный продавец',description:'Учебная покупка без смещения',bankCategory:'Учебная категория',bankRefHmac:null,
+      versions:{parser:'synthetic-midnight-1',normalizer:'1',sanitizer:'1'},
+    },'purchase');
+    const historicalState = await financeView(db,'first');
+    const historical={precision:'instant',instant:'0001-10-01T22:30:00Z',sourceOffsetMinutes:0};
+    await acceptObservation(db,'first',importEpoch(historicalState),randomUUID(),null,{
+      accountId:historicalState.accounts[0]!.id,operationDate:historical,postedDate:historical,amountMinor:'-123',currency:'RUB',
+      merchantText:'Учебный продавец',description:'Учебная историческая покупка',bankCategory:'Учебная категория',bankRefHmac:null,
+      versions:{parser:'synthetic-midnight-1',normalizer:'1',sanitizer:'1'},
+    },'purchase');
+  });
+  await claim('Расходы за заданные календарные дни.', async context => {
+    const envelope = await plan(context, [total('bank-day','expenses','2026-10-01','2026-10-02'),
+      total('profile-day','expenses','2026-10-02','2026-10-03'),
+      total('unknown-offset','expenses','2026-02-13','2026-02-14'),
+      total('early-profile-day','expenses','0001-10-02','0001-10-03')]);
+    const adapter = ports(context);
+    const result = await executeRecognitionPlan(envelope, adapter, budget());
+    assert.equal(result.status,'unavailable');
+    const unavailable={quality:'unavailable',reason:'ledger_calendar_basis_not_supported'};
+    assert.deepEqual(result.outputs.map(root=>root.outputs[0]!.fact),[unavailable,unavailable,unavailable,unavailable]);
+    assert.equal(await adapter.readVerifiedDependencies(envelope),null);
+    assert.equal(await adapter.readVerifiedStatementDependencies(envelope),null);
+  });
+});
+
+test('a selected amount retains live import-file lineage even without statement-period metadata', async () => {
+  const fileId = randomUUID();
+  await within('first', async db => {
+    const state = await financeView(db,'first'), batch = randomUUID(), observationId = randomUUID();
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('b',64),'{}','completed')",[batch,state.generation,randomUUID()]);
+    await db.query("INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked) VALUES('first',$1,$2,1,'tbank',repeat('c',64),1,false)",[fileId,batch]);
+    const date={precision:'day',date:'2026-03-01'};
+    const { transactionId } = await acceptObservation(db,'first',importEpoch(state),observationId,null,{
+      accountId:state.accounts[0]!.id,operationDate:date,postedDate:date,amountMinor:'-45678',currency:'RUB',
+      merchantText:'Учебный импорт',description:'Учебный импорт',bankCategory:'Учебная категория',bankRefHmac:null,
+      versions:{parser:'synthetic-no-period-1',normalizer:'1',sanitizer:'1'},
+    },'purchase');
+    const current=await financeView(db,'first');
+    await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,
+      intent:{kind:'operation',id:transactionId,patch:{role:'expense'}}});
+    await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+      VALUES('first',$1,$2,1,'imported','existing',$3,'bank_account',repeat('d',64),'debit')`,[randomUUID(),fileId,observationId]);
+  });
+  await claim('Расходы за март 2026 года.',async context=>{
+    const envelope=await plan(context,[total('march','expenses','2026-03-01','2026-04-01')]);
+    const adapter=ports(context);
+    const result=await executeRecognitionPlan(envelope,adapter,budget());
+    const fact=result.outputs[0]!.outputs[0]!.fact;
+    assert.ok(fact.quality==='partial'&&fact.value==='45678');
+    assert.deepEqual(await adapter.readVerifiedStatementDependencies(envelope),[fileId]);
+    assert.ok(!JSON.stringify(result).includes(fileId));
   });
 });

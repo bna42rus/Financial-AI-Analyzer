@@ -580,6 +580,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         ("SELECT to_regclass('finance.obligation') IS NOT NULL", '0066_obligations.sql'),
         ("SELECT to_regclass('finance.obligation_settlement') IS NOT NULL", '0067_obligation_settlements.sql'),
         ("SELECT to_regprocedure('control.analyzer_diagnostic_summary_version()') IS NOT NULL", '0068_analyzer_diagnostic_summary.sql'),
+        ("SELECT to_regclass('finance.analyzer_statement_dependency') IS NOT NULL", '0069_analyzer_statement_dependencies.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')

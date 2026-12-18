@@ -1,0 +1,429 @@
+import { strict as assert } from 'node:assert';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { after, before, test } from 'node:test';
+import type { PoolClient } from 'pg';
+import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
+import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
+import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatch.ts';
+import { createRecognitionHttpTestRuntime, isDeliveredRecognitionHttpStages, matchesRecognitionHttpBasis } from '../src/analyzer-recognition-engine.ts';
+import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
+import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
+import { completionEndpoints } from '../src/benchmark-transport.ts';
+import { hashPassword, token } from '../src/crypto.ts';
+import { financeView, prepareFinance } from '../src/finance.ts';
+import { createServer } from '../src/server.ts';
+import type { Config } from '../src/types.ts';
+import { postgresFixture } from './postgres.ts';
+import { beginLocalRecognitionHttpObservation, beginSyntheticParserRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
+import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
+
+let pg: Awaited<ReturnType<typeof postgresFixture>>;
+let config: Config;
+let local: Awaited<ReturnType<typeof createServer>>;
+let mock: Awaited<ReturnType<typeof createServer>>;
+let firstCookie: string, foreignCookie: string, generation: string, foreignGeneration: string;
+let legacyCalls = 0, mockCalls = 0;
+const password = 'Synthetic recognition HTTP password 128!';
+const localQuestion = 'Доходы за октябрь 2026 года';
+const referenceTask = { action: 'compute', subject: 'report', operation: 'sum', parameters: { 'analysis.metric': 'income' },
+  conditions: { rows: { field: 'period', op: 'eq', value: { start: '2026-10-01', end: '2026-11-01' } } } };
+let syntheticSemantic: unknown = { tasks: [referenceTask] };
+let onMock: (() => Promise<void>) | undefined;
+const observedStages = new Map<string, readonly RecognitionHttpStageObservation[]>();
+const stageDeliveries = new Map<string, number>();
+function rememberStages(observations: readonly RecognitionHttpStageObservation[]) {
+  const requestId = observations[0]?.requestId;
+  if (!requestId) throw Error('SYNTHETIC_OBSERVATION_WITHOUT_REQUEST');
+  stageDeliveries.set(requestId, (stageDeliveries.get(requestId) ?? 0) + 1);
+  observedStages.set(requestId, observations);
+}
+
+
+async function within<T>(user: string, fn: (db: PoolClient) => Promise<T>) {
+  const db = await pg.finance.connect();
+  try {
+    await db.query('BEGIN');
+    await prepareFinance(db, user);
+    const result = await fn(db);
+    await db.query('COMMIT');
+    return result;
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  } finally { db.release(); }
+}
+
+function call(server: Awaited<ReturnType<typeof createServer>>, path: string, payload: unknown, cookie?: string,
+  headers: Record<string, string> = {}) {
+  return server.fastify.inject({ method: 'POST', url: path, payload: payload as Record<string, unknown>,
+    headers: { origin: config.origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers } });
+}
+async function signIn(user: string) {
+  const login = await call(local, '/auth/sign-in/email', { email: user + '@example.test', password });
+  assert.equal(login.statusCode, 200, login.body);
+  return login.cookies.map(c => c.name + '=' + c.value).join('; ');
+}
+
+function certificate(): RecognitionCertificate {
+  const provider = config.assistantProvider!;
+  return {
+    contract: recognitionContract, primaryProfileId: 'authenticated-http-fixture', revision: 'fixed-local-certificate',
+    provider: 'cloud', endpoint: completionEndpoints.cloud, model: provider.model.bound.modelVersion,
+    counterId: 'synthetic-counter-exact-fixture', templateHash: 'synthetic-template-fixture', deploymentScope: 'test',
+    pathMaxRequestBytes: 262144, maxRequestBytes: 262144, contextLimit: 32768, outputLimit: 1800,
+    p95Ms: 200, timeoutMs: 5000, features: [], price: provider.policy.price,
+  };
+}
+async function complete(body: string) {
+  assert.ok(body.includes(localQuestion) && body.includes(recognitionContract.transportVersion));
+  mockCalls++;
+  const reserved = Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n);
+  assert.equal(reserved, 1, 'admission/reservation must commit before synthetic provider invocation');
+  await onMock?.();
+  return Response.json({ model: certificate().model,
+    choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(syntheticSemantic) } }],
+    usage: { prompt_tokens: 1200, completion_tokens: 30, total_tokens: 1230 } });
+}
+const mockRuntime = (card: RecognitionCertificate, callback = complete) => createRecognitionHttpTestRuntime({
+  certificate: card, complete: callback,
+  async countTokens(_body, wireDigest, active) {
+    return { wireDigest, model: active.model, counterId: active.counterId, templateHash: active.templateHash, inputBound: 3000, method: 'exact' };
+  },
+}, undefined, rememberStages);
+
+before(async () => {
+  pg = await postgresFixture();
+  const provider = createTestAssistantProvider(pg.finance, async () => {
+    legacyCalls++;
+    throw new Error('Legacy and real provider routes are prohibited in this test');
+  }, { projectId: 'test/recognition-http', projectPeriodStart: '2020-01-01T00:00:00Z',
+    projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' });
+  config = { profile: 'finance', pool: pg.finance, baseURL: 'https://api.example.test', origin: 'https://app.example.test',
+    authSecret: token(), wrappingKey: randomBytes(32), environment: 'test', assistantProvider: provider,
+    analyzerNextEmails: ['first@example.test'] };
+  for (const user of ['first', 'second']) {
+    await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic user',$2,true,now(),now())", [user, user + '@example.test']);
+    await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)', [user]);
+    await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())", [user + '-account', user, await hashPassword(password)]);
+    await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')", [user]);
+    await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1", [user]);
+    await within(user, async db => {
+      await seedAnalyzerStandardLedger(db, user, user === 'second' ?
+        ['2026-10-09', 'T', 'transfer_in', 99999, 'Постороннее учебное поступление', 'salary'] : undefined);
+      const workspace = await financeView(db, user);
+      if (user === 'first') generation = workspace.generation;
+      else foreignGeneration = workspace.generation;
+    });
+  }
+  local = await createServer(config, createRecognitionHttpTestRuntime(undefined, undefined, observations => {
+    rememberStages(observations);
+    // Failing observer is called only after settlement, and cannot change it.
+    throw Error('SYNTHETIC_OBSERVATION_SINK_FAILED');
+  }));
+  mock = await createServer(config, mockRuntime(certificate()));
+  firstCookie = await signIn('first');
+  foreignCookie = await signIn('second');
+  assert.equal((await call(local, '/finance/assistant-profile', { timezone: 'Europe/Moscow' }, firstCookie)).statusCode, 200);
+});
+after(async () => {
+  await Promise.all([local?.close(), mock?.close()]);
+  await pg?.close();
+});
+
+async function request(server: Awaited<ReturnType<typeof createServer>>, text = localQuestion, cookie = firstCookie) {
+  const chat = await call(server, '/finance/analyzer-chat', { id: randomUUID(), create: true }, cookie);
+  assert.equal(chat.statusCode, 200, chat.body);
+  const c = chat.json();
+  return { id: randomUUID(), chatId: c.id as string, chatEpoch: c.chatEpoch as string, text, globalRevision: 0,
+    generation: cookie === firstCookie ? generation : foreignGeneration };
+}
+const route = (server: Awaited<ReturnType<typeof createServer>>, body: Awaited<ReturnType<typeof request>>, cookie = firstCookie) =>
+  call(server, '/finance/analyzer-task', body, cookie);
+const count = async (q: string, values: unknown[] = []) => Number((await pg.owner.query(q, values)).rows[0].n);
+const reservations = (id: string) => count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE request_id=$1', [id]);
+const messages = (id: string) => count('SELECT count(*) AS n FROM finance.analyzer_message WHERE id=$1', [id]);
+async function financeHash() {
+  const { rows } = await pg.owner.query(`SELECT
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.user_id,t.id) FROM finance.transaction t) AS transactions,
+    (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.user_id,l.id) FROM finance.link l) AS links,
+    (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.user_id,a.id) FROM finance.account a) AS accounts,
+    (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id,c.id) FROM finance.category c) AS categories`);
+  return recognitionDigest(rows);
+}
+
+test('authenticated HTTP -> proved Semantic -> sealed Plan -> real PG read -> durable receipt; replay sends no model', async () => {
+  const body = await request(local), old = await financeHash();
+  const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', body);
+  const result = await call(local, '/finance/analyzer-task', body, firstCookie, { 'x-recognition-mode': 'model' });
+  assert.equal(result.statusCode, 200, result.body);
+  const reply = result.json();
+  const observed = await observe(result, observedStages.get(body.id));
+  assert.equal(observed.requestId, body.id);
+  assert.equal(observed.financialBeforeHash, observed.financialAfterHash);
+  assert.equal(observed.evidence.stageJournal.publication.planDigest, reply.result.planDigest);
+  assert.equal(observed.evidence.execution?.outputs.length, 1);
+  assert.equal(observed.evidence.request.text, body.text);
+  assert.equal(observed.evidence.request.httpRequestId, body.id);
+  const compiled = observed.evidence.plan;
+  assert.ok(compiled);
+  assert.equal(compiled.stage, 'compiled_plan');
+  assert.equal(compiled.planDigest, reply.result.planDigest);
+  assert.equal(compiled.plan.steps[0]?.id, compiled.sourceProof.node.id);
+  assert.ok(Object.isFrozen(compiled.plan.steps[0]));
+  assert.equal('semantic' in observed.evidence, false);
+  assert.equal('routing' in observed.evidence, false);
+  assert.equal(reply.id, body.id);
+  assert.equal(reply.answer.mode, 'deterministic');
+  assert.match(reply.answer.text, /45\s300,00 ₽/u);
+  assert.match(reply.answer.text, /Полнота выписок не подтверждена/u);
+  assert.ok(!reply.answer.query && !reply.answer.result && !reply.answer.proposal);
+  assert.equal(reply.result.understandingCalls, 0);
+  assert.match(reply.result.planDigest, /^[a-f0-9]{64}$/u);
+  assert.equal(await reservations(body.id), 0);
+  assert.equal(await messages(body.id), 1);
+  assert.ok(await count("SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1 AND user_id='first'", [body.id]) > 0);
+  assert.equal(await count("SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1 AND user_id<>'first'", [body.id]), 0);
+  const replay = (await route(local, body)).json();
+  assert.equal(replay.result.replayed, true);
+  assert.deepEqual(replay.answer, reply.answer);
+  assert.equal(replay.result.planDigest, reply.result.planDigest);
+  assert.equal(stageDeliveries.get(body.id), 1, 'replay must not invent a fresh compile');
+  assert.equal(await messages(body.id), 1);
+  assert.equal(old, await financeHash());
+  assert.equal(legacyCalls, 0);
+  assert.equal(mockCalls, 0);
+  assert.equal((await call(local, '/finance/analyzer-task', body)).statusCode, 401);
+  assert.equal((await route(local, body, foreignCookie)).statusCode, 403);
+});
+
+test('unsupported task and unapproved mock certificate do not execute or switch to legacy', async () => {
+  const before = await financeHash();
+  const body = await request(local, 'Покажи список операций по дням за октябрь 2026 года');
+  const response = await route(local, body);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().result.planDigest, null);
+  assert.equal(response.json().answer.mode, 'unavailable');
+  assert.equal(await reservations(body.id), 0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1', [body.id]), 0);
+  assert.equal(before, await financeHash());
+  assert.equal(legacyCalls, 0);
+  await assert.rejects(createServer(config, mockRuntime({ ...certificate(),
+    contract: { ...recognitionContract, schemaHash: 'f'.repeat(64) } })), /ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/);
+});
+
+test('counterfactual isolated mock sends one certified parse and only a fully rebound task can execute', async () => {
+  const old = await financeHash(), calls = mockCalls, accepted = await request(mock);
+  syntheticSemantic = { tasks: [referenceTask] };
+  const observe = await beginSyntheticParserRecognitionHttpObservation(pg.owner, 'first', accepted);
+  const yes = await route(mock, accepted);
+  assert.equal(yes.statusCode, 200, yes.body);
+  assert.equal(yes.json().answer.mode, 'ai');
+  assert.match(yes.json().answer.text, /45\s300,00 ₽/u);
+  assert.equal(yes.json().result.understandingCalls, 1);
+  assert.match(yes.json().result.planDigest, /^[a-f0-9]{64}$/u);
+  const stageBundle = observedStages.get(accepted.id);
+  assert.ok(stageBundle && isDeliveredRecognitionHttpStages(stageBundle));
+  assert.equal(isDeliveredRecognitionHttpStages([...stageBundle]), false);
+  assert.deepEqual(stageBundle?.map(stage => stage.stage), ['verified_synthetic_semantic', 'compiled_plan']);
+  const observed = await observe(yes, stageBundle);
+  assert.deepEqual(observed.evidence.semantic?.semantic.tasks, [referenceTask]);
+  assert.deepEqual(observed.evidence.semantic?.sourceProof.expectedTask, referenceTask);
+  assert.equal(observed.evidence.plan?.planDigest, yes.json().result.planDigest);
+  assert.equal(observed.evidence.plan?.plan.steps[0]?.id, observed.evidence.semantic?.sourceProof.node.id);
+  assert.deepEqual(observed.evidence.stageJournal.simulationUsage, { tokenIn: null, tokenOut: null, costRub: null });
+  assert.equal(observed.paidCalls, 0);
+  assert.equal('routing' in observed.evidence, false);
+  assert.equal(await reservations(accepted.id), 1);
+  assert.equal(mockCalls, calls + 1);
+  assert.deepEqual((await route(mock, accepted)).json().answer, yes.json().answer);
+  assert.equal(mockCalls, calls + 1);
+
+  const refused = await request(mock);
+  syntheticSemantic = { tasks: [{ ...referenceTask, parameters: { 'analysis.metric': 'expenses' } }] };
+  const no = await route(mock, refused);
+  assert.equal(no.statusCode, 200, no.body);
+  assert.equal(no.json().answer.mode, 'unavailable');
+  assert.equal(no.json().result.planDigest, null);
+  assert.equal(observedStages.has(refused.id), false, 'rejected model output is not validated Semantic');
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1', [refused.id]), 0);
+  assert.equal(mockCalls, calls + 2);
+  assert.equal(legacyCalls, 0);
+  assert.equal(old, await financeHash());
+});
+
+test('workspace changes while mock is out of transaction block later financial execution and publication', async () => {
+  const body = await request(mock), before = await financeHash(), calls = mockCalls;
+  syntheticSemantic = { tasks: [referenceTask] };
+  onMock = async () => { await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'"); };
+  try {
+    const response = await route(mock, body);
+    assert.equal(response.statusCode, 409, response.body);
+    assert.equal(await messages(body.id), 0);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1', [body.id]), 0);
+    assert.equal(mockCalls, calls + 1);
+    assert.equal(legacyCalls, 0);
+    assert.equal(before, await financeHash());
+  } finally { onMock = undefined; }
+});
+
+test('actual finalization atomically refuses a lease that goes stale after the ledger has been read', async () => {
+  let finalizationReached = 0;
+  const late = await createServer(config, createRecognitionHttpTestRuntime(undefined, async () => {
+    finalizationReached++;
+    await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+  }, rememberStages));
+  try {
+    const body = await request(late);
+    const response = await route(late, body);
+    assert.equal(response.statusCode, 409, response.body);
+    assert.equal(finalizationReached, 1);
+    assert.equal(stageDeliveries.get(body.id), undefined, 'revoked pre-commit stages must not reach the observer');
+    assert.equal(await messages(body.id), 0);
+    assert.equal(await reservations(body.id), 0);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1', [body.id]), 0);
+  } finally { await late.close(); }
+});
+
+test('a verified empty total is persisted with all statement files; deleting the evidence removes rather than replays it', async () => {
+  const files = await within('first', async db => {
+    const workspace = await financeView(db, 'first');
+    const batch = randomUUID();
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('b',64),'{}','completed')",
+      [batch, workspace.generation, randomUUID()]);
+    const files: string[] = [];
+    assert.equal(workspace.accounts.length, 2);
+    for (const [i, account] of workspace.accounts.entries()) {
+      const file = randomUUID();
+      files.push(file);
+      await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+         statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+         VALUES('first',$1,$2,$3,'tbank',$4,0,false,'2026-09-01','2026-09-30','operation',0,true,$5)`,
+        [file, batch, i + 1, String(i + 1).repeat(64), account.id]);
+    }
+    return files.sort();
+  });
+  const body = await request(local, 'Доходы за сентябрь 2026 года');
+  const response = await route(local, body);
+  assert.equal(response.statusCode, 200, response.body);
+  const reply = response.json();
+  assert.equal(reply.result.status, 'ok');
+  assert.match(reply.answer.text, /0,00 ₽.*Сверено/u);
+  assert.equal(await reservations(body.id), 0);
+  assert.equal(await messages(body.id), 1);
+  assert.ok(files.every(id => !response.body.includes(id)));
+  const deps = await pg.owner.query("SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id='first' AND message_id=$1 ORDER BY file_id", [body.id]);
+  assert.deepEqual(deps.rows.map(row => row.file_id), files);
+  await pg.owner.query(`UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),
+    statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id='first' AND id=$1`, [files[0]]);
+  assert.equal(await messages(body.id), 0);
+  const replay = await route(local, body);
+  assert.notEqual(replay.statusCode, 200, replay.body);
+  assert.equal(replay.body.includes('0,00 ₽'), false);
+  assert.equal(await messages(body.id), 0);
+});
+
+test('every protocol fingerprint must match before the assembly can call extraction', () => {
+  const basis = { registryVersion: recognitionContract.registryVersion, registryHash: recognitionWire.registryHash,
+    semanticHash: recognitionWire.semanticHash, planHash: recognitionWire.planHash, promptHash: recognitionWire.promptHash,
+    policyVersion: recognitionWire.bytePolicy.version, certificate: recognitionDigest(null) };
+  assert.equal(matchesRecognitionHttpBasis(basis, null), true);
+  for (const key of Object.keys(basis)) assert.equal(matchesRecognitionHttpBasis({ ...basis, [key]: 'changed' }, null), false, key);
+  assert.equal(matchesRecognitionHttpBasis(basis, certificate()), false);
+});
+
+test('unknown mock transport delivery remains blocked with one retained reservation and no model resend', async () => {
+  const body = await request(mock), before = await financeHash(), calls = mockCalls;
+  onMock = async () => { throw new Error('injected loss after synthetic send'); };
+  try {
+    for (const attempt of [1, 2]) {
+      const result = await route(mock, body);
+      assert.equal(result.statusCode, 409, 'attempt ' + attempt + ': ' + result.body);
+      assert.match(result.body, /ASSISTANT_DELIVERY_UNKNOWN/u);
+      assert.equal(mockCalls, calls + 1);
+      assert.equal(await messages(body.id), 0);
+      assert.equal(await reservations(body.id), 1);
+    }
+    const hold = await pg.owner.query('SELECT state, reserved_atoms, settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1', [body.id]);
+    assert.equal(hold.rows.length, 1);
+    assert.equal(hold.rows[0].state, 'unknown');
+    assert.equal(hold.rows[0].settled_atoms, null);
+    assert.ok(BigInt(hold.rows[0].reserved_atoms) > 0n);
+    assert.equal(before, await financeHash());
+    assert.equal(legacyCalls, 0);
+  } finally { onMock = undefined; }
+});
+
+
+async function loseCommitAcknowledgement<T>(marker: string, action: () => Promise<T>) {
+  const pool = pg.finance, connect = pool.connect;
+  let lost = false;
+  const observingConnect = async () => {
+    const db = await (connect as () => Promise<PoolClient>).call(pool), query = db.query, release = db.release;
+    let marked = false;
+    db.query = (async (...args: unknown[]) => {
+      const result = await Reflect.apply(query, db, args);
+      if (typeof args[0] === 'string' && args[0].includes(marker)) marked = true;
+      if (marked && args[0] === 'COMMIT' && !lost) {
+        lost = true;
+        throw Object.assign(new Error('synthetic acknowledgment lost after real COMMIT'), { code: 'ECONNRESET' });
+      }
+      return result;
+    }) as PoolClient['query'];
+    db.release = ((...args: unknown[]) => { db.query = query; db.release = release; return Reflect.apply(release, db, args); }) as PoolClient['release'];
+    return db;
+  };
+  // Pool.query uses the callback overload; only instrument explicit checked-out
+  // connections, as those own the guarded publication/admission transaction.
+  pool.connect = ((...args: unknown[]) => args.length ? Reflect.apply(connect, pool, args) : observingConnect()) as typeof pool.connect;
+  try {
+    const result = await action();
+    assert.equal(lost, true, 'the selected real COMMIT must have been acknowledged only by the fixture');
+    return result;
+  } finally { pool.connect = connect; }
+}
+
+test('ambiguous admission COMMIT is a cost reconciliation block, not clarification or a second dispatch', async () => {
+  // Give this scenario a separate synthetic owner and project. The prior
+  // fixture's unknown hold must quarantine dispatch in its own project.
+  const provider = createTestAssistantProvider(pg.finance, async () => {
+    legacyCalls++;
+    throw new Error('Legacy provider must not run while reconciling');
+  }, { projectId: 'test/recognition-http-admission-ack', projectPeriodStart: '2020-01-01T00:00:00Z',
+    projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' });
+  const second = await createServer({ ...config, assistantProvider: provider, analyzerNextEmails: ['second@example.test'] },
+    mockRuntime(certificate()));
+  try {
+    assert.equal((await call(second, '/finance/assistant-profile', { timezone: 'Europe/Moscow' }, foreignCookie)).statusCode, 200);
+    const body = await request(second, localQuestion, foreignCookie), calls = mockCalls;
+    const first = await loseCommitAcknowledgement('INSERT INTO commerce.ai_cost_reservation', () => route(second, body, foreignCookie));
+    assert.equal(first.statusCode, 409, first.body);
+    assert.match(first.body, /AI_COST_RECONCILIATION_REQUIRED/u);
+    assert.equal(await reservations(body.id), 1);
+    assert.equal(await messages(body.id), 0);
+    assert.equal(mockCalls, calls);
+    const retry = await route(second, body, foreignCookie);
+    assert.equal(retry.statusCode, 409, retry.body);
+    assert.match(retry.body, /ASSISTANT_DELIVERY_UNKNOWN/u);
+    assert.equal(await reservations(body.id), 1);
+    assert.equal(await messages(body.id), 0);
+    assert.equal(mockCalls, calls);
+  } finally { await second.close(); }
+});
+
+test('ambiguous publication COMMIT returns cost reconciliation; the same ID recovers one actually committed result', async () => {
+  const body = await request(local), calls = mockCalls;
+  const first = await loseCommitAcknowledgement('INSERT INTO finance.analyzer_message', () => route(local, body));
+  assert.equal(first.statusCode, 409, first.body);
+  assert.match(first.body, /AI_COST_RECONCILIATION_REQUIRED/u);
+  assert.equal(await messages(body.id), 1, 'fixture committed the authoritative reply before losing the acknowledgment');
+  assert.equal(stageDeliveries.get(body.id), undefined, 'ambiguous publication must not deliver raw stages');
+  assert.equal(await reservations(body.id), 0);
+  const retry = await route(local, body);
+  assert.equal(retry.statusCode, 200, retry.body);
+  assert.equal(retry.json().result.replayed, true);
+  assert.match(retry.json().answer.text, /45\s300,00 ₽/u);
+  assert.equal(stageDeliveries.get(body.id), undefined, 'replay cannot recover an undisclosed stage buffer');
+  assert.equal(await messages(body.id), 1);
+  assert.equal(mockCalls, calls);
+  assert.equal(legacyCalls, 0);
+});

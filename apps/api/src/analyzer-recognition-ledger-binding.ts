@@ -1,0 +1,410 @@
+import { isDeepStrictEqual } from 'node:util';
+import { profileCalendar } from '../../../packages/analyzer/src/assistant-plan.ts';
+import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
+import { recognitionExecutionDescriptors } from './analyzer-recognition-catalogue.ts';
+import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
+import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
+import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
+import type { JsonObject } from './analyzer-recognition-wire.ts';
+import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
+
+type Evidence = RecognitionExtractionSource['evidence'];
+type Span = Readonly<{ start: number; end: number }>;
+type Metric = 'income' | 'expenses';
+type Period = Readonly<{ start: string; end: string }>;
+type MetricHit = Span & { key: Metric };
+type Parsed = Readonly<{ metric: MetricHit; core: Span; period: Period; periodSpan: Span }>;
+type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
+type Atom = Coverage['claims'][number]['atom'];
+type Obligation = Coverage['obligations'][number];
+type Proven = Readonly<{ status: 'proven'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
+  node: VerifiedRecognitionNode; obligations: readonly Obligation[];
+}>;
+const proofs = new WeakMap<Proven, RecognitionExtractionSource>();
+const metrics = new Set(['income', 'expenses']);
+const dayMs = 86_400_000;
+const months = new Map([
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
+  'october', 'november', 'december',
+].map((month, i) => ['calendar.month.' + month, i + 1]));
+const monthKeys = new Set(months.keys());
+const units = new Set(['day', 'week', 'month', 'quarter', 'year']);
+const signature = { action: 'compute', subject: 'report', operation: 'sum' } as const;
+const total = 'report.total';
+const descriptor = recognitionExecutionDescriptors().find(row => row.owner === 'ledger' &&
+  row.signature.action === signature.action && row.signature.subject === signature.subject &&
+  row.signature.operation === signature.operation && row.outputs.some(output => output.key === total));
+const nodeId = 'ledger-total';
+const scope = 'known_workspace_accounts';
+// Narrow C04 obligations, populated only after the private proof checks below.
+// The schema decoder rejects extra fields; registry/metric/checks come from
+// the registered total occurrence; access is the issued, current, initial
+// workspace *source scope*, not authorization to read or perform an effect.
+// Calendar is the completed typed interval with both exact endpoints. Logic,
+// dependencies, presentation and effects follow from whole-text coverage and
+// the one exact read-only aggregate shape (no extra filters, refs, output
+// overrides, or commands). These are not claims about database completeness.
+const hard = {
+  schema: 'pass', registry: 'pass', access: 'pass', roles: 'pass', calendar: 'pass', logic: 'pass',
+  dependencies: 'pass', presentation: 'pass', effects: 'pass',
+} as const;
+const horizontal = /[ \t\u00a0\u202f]/u;
+const wordChar = /[\p{L}\p{M}\p{N}_]/u;
+const terminal = /^[.?!]$/u;
+const surface = (text: string) => text.toLocaleLowerCase('ru-RU').replaceAll('ё', 'е');
+type PreviousAgreement = 'm_acc' | 'f_acc' | 'm_prep';
+// Lexeme-level grammar over independently extracted v4 spans, not query
+// exceptions. Dictionary role codes do not distinguish case/number.
+const previousAdjectives = new Map<string, PreviousAgreement>([
+  ['прошлый', 'm_acc'], ['предыдущий', 'm_acc'], ['минувший', 'm_acc'],
+  ['прошлую', 'f_acc'], ['предыдущую', 'f_acc'], ['прошлом', 'm_prep'], ['предыдущем', 'm_prep'],
+]);
+const previousNouns: Readonly<Record<string, ReadonlyMap<string, PreviousAgreement>>> = {
+  day: new Map([['день', 'm_acc'], ['дне', 'm_prep']]),
+  week: new Map([['неделю', 'f_acc']]),
+  month: new Map([['месяц', 'm_acc'], ['месяце', 'm_prep']]),
+  quarter: new Map([['квартал', 'm_acc'], ['квартале', 'm_prep']]),
+  year: new Map([['год', 'm_acc'], ['году', 'm_prep']]),
+};
+// A calculation verb can take the registered expenses/income measure. A
+// search, comparative, analytic or approximate action doesn't imply a sum.
+const arithmeticRequests = new Set([
+  'посчитай', 'посчитайте', 'посчитать', 'рассчитай', 'рассчитайте', 'рассчитать',
+  'подсчитай', 'подсчитать', 'вычисли', 'вычислить',
+]);
+const amountNouns = new Set(['сумма', 'суммы', 'сумму']);
+const moneyInterrogatives = new Set(['сколько', 'сколько всего']);
+const moneyPredicates: Readonly<Record<Metric, ReadonlySet<string>>> = {
+  expenses: new Set(['потрачено', 'потратил', 'потратила', 'потратили', 'истратил', 'истратил деньги']),
+  income: new Set(['заработал', 'заработала', 'заработано']),
+};
+
+const interval = (start: string, end: string): Period => ({ start, end });
+class CalendarRefusal extends Error {}
+function civil(iso: string) {
+  try {
+    if (iso.startsWith('0000-')) throw new CalendarRefusal();
+    dateFact({ precision: 'day', date: iso });
+    return new Date(iso + 'T00:00:00.000Z');
+  } catch { throw new CalendarRefusal(); }
+}
+function iso(date: Date) {
+  const year = date.getUTCFullYear();
+  if (!Number.isInteger(year) || year < 1 || year > 9999) throw new CalendarRefusal();
+  return date.toISOString().slice(0, 10);
+}
+const first = (year: number, month: number) => iso(new Date(new Date(0).setUTCFullYear(year, month - 1, 1)));
+const shiftDays = (date: string, days: number) => iso(new Date(+civil(date) + days * dayMs));
+function shiftMonths(date: string, months: number) {
+  const d = civil(date);
+  return iso(new Date(d.setUTCMonth(d.getUTCMonth() + months)));
+}
+function previous(today: string, unit: string): Period {
+  const d = civil(today), year = d.getUTCFullYear(), mo = d.getUTCMonth() + 1;
+  if (unit === 'day') return interval(shiftDays(today, -1), today);
+  if (unit === 'week') {
+    const monday = shiftDays(today, -((d.getUTCDay() + 6) % 7));
+    return interval(shiftDays(monday, -7), monday);
+  }
+  const span = unit === 'month' ? 1 : unit === 'quarter' ? 3 : unit === 'year' ? 12 : 0;
+  if (!span) throw new CalendarRefusal();
+  const base = first(year, Math.floor((mo - 1) / span) * span + 1);
+  return interval(shiftMonths(base, -span), base);
+}
+
+/** For civil-day bounds, do not silently let a nonexistent or repeated
+ * local midnight choose an instant (for example a skipped Pacific date).
+ * Derive offsets from IANA for the neighborhood of that bound, then accept
+ * only exact round trips to the requested wall time. Not a new period policy. */
+function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget) {
+  const localFormat = new Intl.DateTimeFormat('en-CA', { timeZone: zone, calendar: 'gregory', numberingSystem: 'latn',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const stamp = (value: number) => {
+    const parts = Object.fromEntries(localFormat.formatToParts(new Date(value)).map(p => [p.type, p.value]));
+    return parts.year!.padStart(4, '0') + '-' + parts.month + '-' + parts.day +
+      'T' + parts.hour + ':' + parts.minute + ':' + parts.second;
+  };
+  const time = +civil(day), offsets = new Set<number>();
+  for (let hour = -36; hour <= 36; hour += 6) {
+    budget.tick();
+    const at = time + hour * 3_600_000;
+    const shifted = Date.parse(stamp(at) + 'Z');
+    if (!Number.isFinite(shifted)) throw new CalendarRefusal();
+    offsets.add(shifted - at);
+  }
+  let matches = 0;
+  for (const offset of offsets) {
+    budget.tick();
+    if (stamp(time - offset) === day + 'T00:00:00') matches++;
+  }
+  return matches === 1;
+}
+
+/** All tokens come from the already issued v4 evidence. Only closed grammatical
+ * operators (за/в, с/по/до and punctuation) consume otherwise untagged text.
+ * The language is a whole-turn grammar, not a search for a convenient substring. */
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget): Parsed[] {
+  const { text } = evidence;
+  if (evidence.syntax.length || evidence.incomplete.length) return [];
+  const byStart = new Map<number, Evidence['lexical'][number][]>();
+  const numbers = new Map<number, Evidence['numbers'][number]>();
+  for (const token of evidence.lexical) {
+    budget.tick();
+    if (token.kind === 'entity' || token.quoted) return [];
+    const bucket = byStart.get(token.start);
+    if (bucket) bucket.push(token); else byStart.set(token.start, [token]);
+  }
+  for (const n of evidence.numbers) { budget.tick(); numbers.set(n.start, n); }
+  const skip = (p: number) => {
+    while (p < text.length && horizontal.test(text[p]!)) { budget.tick(); p++; }
+    return p;
+  };
+  function tokens(p: number, kind: string, allowed: ReadonlySet<string>) {
+    const at = skip(p), rows = byStart.get(at) ?? [];
+    budget.tick(rows.length + 1);
+    return rows.filter(x => x.kind === kind && allowed.has(x.key));
+  }
+  function word(p: number, keyword: string) {
+    const at = skip(p), end = at + keyword.length;
+    return text.slice(at, end).toLocaleLowerCase('ru-RU') === keyword &&
+      !wordChar.test(text[at - 1] ?? '') && !wordChar.test(text[end] ?? '') ? end : null;
+  }
+  function number(p: number) {
+    const at = skip(p), n = numbers.get(at);
+    if (!n || n.quoted || n.wordNumberSpan || wordChar.test(text[n.start - 1] ?? '') ||
+        wordChar.test(text[n.end] ?? '')) return undefined;
+    return n;
+  }
+  function date(p: number) {
+    const n = number(p);
+    const exact = n?.alternatives.find(a => a.kind === 'date' && a.value !== undefined);
+    return n && exact ? { end: n.end, day: exact.value! } : null;
+  }
+  function complete(p: number) {
+    const at = skip(p);
+    return at === text.length || (terminal.test(text[at] ?? '') && skip(at + 1) === text.length);
+  }
+  function candidates(p: number): { span: Span; period: Period }[] {
+    const out: { span: Span; period: Period }[] = [];
+    const append = (start: number, end: number, period: Period) => {
+      budget.tick();
+      if (complete(end)) out.push({ span: { start, end }, period });
+    };
+    const start = skip(p);
+    const pref = [word(start, 'за'), word(start, 'в')].filter(x => x !== null);
+    for (const i of pref) {
+      const explicitDate = date(i);
+      if (explicitDate) append(start, explicitDate.end, interval(explicitDate.day, shiftDays(explicitDate.day, 1)));
+      for (const m of tokens(i, 'enum', monthKeys)) {
+        const month = months.get(m.key)!;
+        const year = number(m.end);
+        if (year && /^[0-9]{4}$/u.test(year.raw) && year.alternatives.length === 1 &&
+            year.alternatives[0]?.kind === 'decimal' && year.raw !== '0000') {
+          const from = first(Number(year.raw), month);
+          append(start, year.end, interval(from, shiftMonths(from, 1)));
+          for (const u of tokens(year.end, 'unit', yearKey)) {
+            // An inflection of the year label follows the calendar year.
+            // Cadence ("в год") or duration ("лет") does not.
+            if (yearLabels.has(text.slice(u.start, u.end).toLocaleLowerCase('ru-RU')))
+              append(start, u.end, interval(from, shiftMonths(from, 1)));
+          }
+        } else {
+          const anchor = civil(today);
+          const year = anchor.getUTCFullYear() - Number(month > anchor.getUTCMonth() + 1);
+          const from = first(year, month);
+          append(start, m.end, interval(from, shiftMonths(from, 1)));
+        }
+      }
+    }
+    const relatives = [{ at: start, preposition: null },
+      ...(['за', 'в'] as const).flatMap(preposition => {
+        const at = word(start, preposition);
+        return at === null ? [] : [{ at, preposition }];
+      })];
+    for (const { at, preposition } of relatives) {
+      for (const m of tokens(at, 'marker', relativeMarkers)) {
+        const form = surface(text.slice(m.start, m.end));
+        if (m.key === 'yesterday') {
+          if (preposition === null || preposition === 'за' && form === 'вчера')
+            append(start, m.end, previous(today, 'day'));
+          continue;
+        }
+        const agreement = previousAdjectives.get(form);
+        if (!agreement || (agreement === 'm_prep') !== (preposition === 'в')) continue;
+        for (const unit of tokens(m.end, 'unit', units)) {
+          if (previousNouns[unit.key]?.get(surface(text.slice(unit.start, unit.end))) === agreement)
+            append(start, unit.end, previous(today, unit.key));
+        }
+      }
+    }
+    const from = word(start, 'с') ?? word(start, 'от');
+    const left = from === null ? null : date(from);
+    if (left) for (const op of ['по', 'до']) {
+      const until = word(left.end, op);
+      const right = until === null ? null : date(until);
+      if (!right || right.day < left.day) continue;
+      const inclusiveEnd = shiftDays(right.day, 1);
+      if (op === 'по') append(start, right.end, interval(left.day, inclusiveEnd));
+      for (const tail of tokens(right.end, 'marker', inclusionMarkers)) {
+        const inclusive = tail.key === 'inclusive';
+        // "по B" is already inclusive, so contrary text is not a precedence guess.
+        if (op === 'по' && !inclusive) continue;
+        append(start, tail.end, interval(left.day, inclusive ? inclusiveEnd : right.day));
+      }
+    }
+    return out;
+  }
+
+  const start = skip(0);
+  type Lexical = Evidence['lexical'][number];
+  const initial = byStart.get(start) ?? [];
+  const prefixes = [{ end: start, requiresAmount: false }];
+  for (const action of tokens(start, 'action', computeKey)) {
+    const form = surface(text.slice(action.start, action.end));
+    const readCollision = initial.some(x => x.end === action.end && x.kind === 'action' && x.key === 'read');
+    const conflict = initial.some(x => x.end >= action.end &&
+      (x.kind === 'operation' && x.key !== 'sum' || x.kind === 'action' && !actionKeys.has(x.key)));
+    if (!conflict && (readCollision || arithmeticRequests.has(form)))
+      prefixes.push({ end: action.end, requiresAmount: readCollision });
+  }
+  const out: Parsed[] = [];
+  function consumeMetric(m: Lexical) {
+    budget.tick();
+    if (m.kind !== 'metric' || !metrics.has(m.key) ||
+        (byStart.get(m.start) ?? []).some(x => x.kind === 'metric' && x.key !== m.key && x.end >= m.end)) return;
+    for (const r of candidates(m.end)) {
+      budget.tick();
+      if (out.length >= 64) throw new RecognitionWorkLimit();
+      out.push({ metric: { start: m.start, end: m.end, key: m.key as Metric },
+        core: { start, end: m.end }, period: r.period, periodSpan: r.span });
+    }
+  }
+  function provesAmount(span: Span) {
+    // Look only at issued sum lexemes within the actual span. Generic "всего"
+    // means an aggregate, but it does not choose monetary amount over count.
+    for (let at = span.start; at < span.end; at++) {
+      budget.tick();
+      if ((byStart.get(at) ?? []).some(x => x.end <= span.end && x.kind === 'operation' && x.key === 'sum' &&
+          amountNouns.has(surface(text.slice(x.start, x.end))))) return true;
+    }
+    return false;
+  }
+  for (const prefix of prefixes) {
+    const sums = tokens(prefix.end, 'operation', sumKey).filter(x => !prefix.requiresAmount || provesAmount(x));
+    if (!prefix.requiresAmount) for (const m of tokens(prefix.end, 'metric', metrics)) {
+      // A compound dictionary form bearing an initial quantity marker is
+      // not a plain metric; verify that its predicate really asks for money.
+      if (!(byStart.get(m.start) ?? []).some(q => q.kind === 'marker' && q.key === 'request_quantity' && q.end < m.end))
+        consumeMetric(m);
+    }
+    for (const sum of sums) for (const m of tokens(sum.end, 'metric', metrics)) consumeMetric(m);
+    for (const q of tokens(prefix.end, 'marker', quantityKey)) {
+      if (provesAmount(q)) for (const m of tokens(q.end, 'metric', metrics)) consumeMetric(m);
+      const qForm = surface(text.slice(q.start, q.end)).replace(/[ \t\u00a0\u202f]+/gu, ' ');
+      if (prefix.requiresAmount || !moneyInterrogatives.has(qForm)) continue;
+      for (const m of [...tokens(q.end, 'metric', metrics), ...tokens(q.start, 'metric', metrics).filter(m => m.end > q.end)]) {
+        const predicate = surface(text.slice(m.start === q.start ? skip(q.end) : m.start, m.end));
+        if (moneyPredicates[m.key as Metric].has(predicate)) consumeMetric(m);
+      }
+    }
+  }
+  return out;
+}
+const yearKey = new Set(['year']);
+const yearLabels = new Set(['год', 'года', 'году', 'г.']);
+const relativeMarkers = new Set(['previous', 'yesterday']);
+const inclusionMarkers = new Set(['inclusive', 'exclusive']);
+const actionKeys = new Set(['compute', 'read']);
+const computeKey = new Set(['compute']);
+const sumKey = new Set(['sum']);
+const quantityKey = new Set(['request_quantity']);
+
+const atom = (kind: Atom['kind'], path: Atom['path'], normalized: Atom['normalized'], role: string): Atom =>
+  ({ branch: nodeId, owner: 'ledger', kind, path, normalized, role, unit: null, polarity: 'positive', scope });
+const intent = (value: Atom['normalized']) => atom('intent', ['action'], value, 'aggregate_intent');
+const subject = (value: Atom['normalized']) => atom('subject', ['subject'], value, 'aggregate_subject');
+const operation = (value: Atom['normalized']) => atom('operation', ['operation'], value, 'money_aggregation');
+const metric = (value: Atom['normalized']) => atom('parameter', ['parameters', 'analysis.metric'], value, 'ledger_metric');
+const period = (value: Atom['normalized']) => atom('condition', ['conditions', 'rows'], value, 'operation_date_interval');
+const defaultScope = atom('parameter', ['scope'], scope, 'initial_global_ledger_scope');
+const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
+function makeObligations(p: Parsed): Obligation[] {
+  const o = (id: string, fact: Atom, { start, end }: Span): Obligation => ({ id, atom: fact, start, end });
+  return [
+    o('intent', intent(signature.action), p.core), o('subject', subject(signature.subject), p.metric),
+    o('operation', operation(signature.operation), p.core), o('metric', metric(p.metric.key), p.metric),
+    o('period', period({ field: 'period', op: 'eq', value: p.period }), p.periodSpan),
+  ];
+}
+
+/** Independently prove one basic aggregate against real store-owned extraction
+ * and fixed initial global scope. Periods including the local current day or
+ * future are out of this date-only leaf (the adapter has no asOf clipping).
+ * This function can neither read financial data, authorize a lease, nor execute. */
+export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, basis: JsonObject, budget: RecognitionWorkBudget) {
+  if (!descriptor || !isIssuedRecognitionExtractionSource(source) ||
+      source.frame.basisDigest !== recognitionDigest(basis) || basis.globalRevision !== 0 ||
+      basis.registryVersion !== recognitionWire.registry.version || basis.registryHash !== recognitionWire.registryHash ||
+      typeof basis.asOf !== 'string' || typeof basis.timezone !== 'string') return unresolved('unavailable_ledger_basis');
+  try {
+    dateFact({ precision: 'instant', instant: basis.asOf });
+    const today = profileCalendar(new Date(basis.asOf), basis.timezone).currentDate;
+    const matches = parse(source.evidence, today, budget);
+    const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period }), p]));
+    if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
+    const p = unique.values().next().value!;
+    if (p.period.end > today || p.period.start >= p.period.end ||
+        (Date.parse(p.period.end) - Date.parse(p.period.start)) / dayMs > maxStatementCoverageDays) return unresolved('unsupported_ledger_period');
+    if (!boundaryUnique(p.period.start, basis.timezone, budget) || !boundaryUnique(p.period.end, basis.timezone, budget))
+      return unresolved('ambiguous_ledger_calendar_boundary');
+    const expectedTask: JsonObject = { ...signature, parameters: { 'analysis.metric': p.metric.key },
+      conditions: { rows: { field: 'period', op: 'eq', value: p.period } } };
+    const normalized = decodeRecognitionSemantic(JSON.stringify({ tasks: [expectedTask] }));
+    const proof: Proven = freezeRecognitionValue({ status: 'proven', frame: source.frame, expectedTask: normalized.tasks[0]!,
+      node: { id: nodeId, ...signature, visible: true, proof: 'true', parameters: { 'analysis.metric': p.metric.key },
+        conditions: { rows: { field: 'period', op: 'eq', value: p.period } }, requestedOutputs: [total] },
+      obligations: makeObligations(p) });
+    proofs.set(proof, source);
+    if (!verifyRecognitionLedgerCandidate(proof, proof.expectedTask, budget)) {
+      proofs.delete(proof);
+      return unresolved('ledger_proof_incomplete');
+    }
+    return proof;
+  } catch (error) {
+    if (error instanceof RecognitionWorkLimit) return unresolved('work_limit');
+    if (error instanceof CalendarRefusal || error instanceof TypeError && ['ASSISTANT_TIMEZONE_INVALID', 'INVALID_DATE'].includes(error.message)) return unresolved('invalid_ledger_calendar');
+    throw error;
+  }
+}
+
+/** Candidate checking never trusts model IDs or fields as source evidence.
+ * We currently accept only the exact independently bound aggregate shape. */
+export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonObject, budget: RecognitionWorkBudget): boolean {
+  const source = proofs.get(proof);
+  if (!source || !isIssuedRecognitionExtractionSource(source)) return false;
+  try {
+    const serialized = JSON.stringify({ tasks: [candidate] });
+    budget.tick(serialized.length);
+    const actual = decodeRecognitionSemantic(serialized).tasks[0]!;
+    const { id: _id, emit, ...rest } = actual;
+    if (emit === false || !isDeepStrictEqual(rest, proof.expectedTask)) return false;
+    const claims: Coverage['claims'] = [
+      { occurrence: 'intent', atom: intent(actual.action!), sourceObligations: ['intent'] },
+      { occurrence: 'subject', atom: subject(actual.subject!), sourceObligations: ['subject'] },
+      { occurrence: 'operation', atom: operation(actual.operation!), sourceObligations: ['operation'] },
+      { occurrence: 'metric', atom: metric((actual.parameters as JsonObject)['analysis.metric']!), sourceObligations: ['metric'] },
+      { occurrence: 'period', atom: period((actual.conditions as JsonObject).rows!), sourceObligations: ['period'] },
+      { occurrence: 'scope', atom: defaultScope },
+    ];
+    return compareRecognitionCoverage({ original: source.evidence.text, obligations: proof.obligations, claims,
+      origins: [{ occurrence: 'scope', kind: 'registered_policy', atom: defaultScope }], issues: [], hard,
+      grammarComplete: true, model: false, readOnlyInterpretation: true, materialAlternative: false }, budget).proof === 'true';
+  } catch (error) {
+    if (error instanceof RecognitionWorkLimit || error instanceof TypeError) return false;
+    throw error;
+  }
+}

@@ -12,13 +12,19 @@ type FileRow={id:string;from:string;through:string;rows_found:number;rows_reconc
  * A deletion, cancellation, duplicate merge or reassignment must not leave
  * a stale positive coverage claim. Only a single surviving account qualifies. */
 export async function readStatementCoverage(db:PoolClient,userId:string,dataset:Awaited<ReturnType<typeof operationsDataset>>,range:DayRange,basis:'operation'|'posted'='operation'){
+ return (await readStatementCoverageWithLineage(db,userId,dataset,range,basis)).coverage;
+}
+
+/** Bounded, private dependency superset. Keep file IDs out of presentation
+ * and use them only in the same guarded transaction as answer publication. */
+export async function readStatementCoverageWithLineage(db:PoolClient,userId:string,dataset:Awaited<ReturnType<typeof operationsDataset>>,range:DayRange,basis:'operation'|'posted'='operation'){
  const accounts=dataset.state.accounts.filter(a=>!a.mergedIntoId);
- if(!await statementPeriodStorageAvailable(db))return statementCoverage(range,accounts,[],false,basis);
+ if(!await statementPeriodStorageAvailable(db))return {coverage:statementCoverage(range,accounts,[],false,basis),fileIds:[] as readonly string[]};
  const extended=await statementPeriodV2StorageAvailable(db),totals=await statementTotalsStorageAvailable(db);
  const rows=(await db.query<FileRow>(
   "WITH files AS (SELECT f.id,f.statement_from::text AS \"from\",f.statement_through::text AS through,f.rows_found,f.statement_rows_reconciled AS rows_reconciled,"+(extended?"f.statement_account_id":"NULL::uuid")+" AS statement_account_id,"+(totals?"f.statement_totals_status AS totals_status,f.statement_opening_minor::text AS opening_minor,f.statement_closing_minor::text AS closing_minor,f.statement_credit_minor::text AS credit_minor,f.statement_debit_minor::text AS debit_minor":"NULL::text AS totals_status,NULL::text AS opening_minor,NULL::text AS closing_minor,NULL::text AS credit_minor,NULL::text AS debit_minor")+" FROM finance.ingestion_file f JOIN finance.ingestion_batch b ON (b.user_id,b.id)=(f.user_id,f.batch_id) WHERE f.user_id=$1 AND f.statement_from<=$3::date AND f.statement_through>=$2::date AND f.statement_basis=$4 AND NOT f.blocked AND f.cancelled_at IS NULL AND b.status IN ('completed','partial') ORDER BY f.id LIMIT 1001) SELECT f.*,count(r.id)::int AS row_count,count(r.id) FILTER(WHERE r.status='imported' AND oa.account_id IS NOT NULL)::int AS imported_count,count(DISTINCT oa.account_id)::int AS account_count,min(oa.account_id::text) AS account_id,count(DISTINCT src.account_id)::int AS source_account_count,min(src.account_id::text) AS source_account_id FROM files f LEFT JOIN finance.ingestion_row r ON r.user_id=$1 AND r.file_id=f.id LEFT JOIN finance.observation_account oa ON oa.user_id=r.user_id AND oa.observation_id=r.observation_id LEFT JOIN finance.source_observation src ON src.user_id=r.user_id AND src.id=r.observation_id GROUP BY f.id,f.\"from\",f.through,f.rows_found,f.rows_reconciled,f.statement_account_id,f.totals_status,f.opening_minor,f.closing_minor,f.credit_minor,f.debit_minor",
   [userId,range.from,range.through,basis])).rows;
- if(rows.length>1000)return statementCoverage(range,accounts,[],true,basis);
+ if(rows.length>1000)return {coverage:statementCoverage(range,accounts,[],true,basis),fileIds:[] as readonly string[]};
  const ids=new Set(rows.map(r=>r.id)),mapped=new Map<string,typeof dataset.operations>();
  for(const operation of dataset.operations)for(const id of new Set((operation.imports??[]).map(i=>i.fileId)))if(ids.has(id)){
   const list=mapped.get(id)??[];list.push(operation);mapped.set(id,list);
@@ -59,5 +65,6 @@ export async function readStatementCoverage(db:PoolClient,userId:string,dataset:
   if(reconciled&&r.totals_status==='reconciled'&&r.opening_minor!==null&&r.closing_minor!==null)balances.push({fileId:r.id,accountId,from:r.from,through:r.through,openingMinor:r.opening_minor,closingMinor:r.closing_minor,flows:ops.map(o=>({date:knownDay(o)!,amountMinor:o.amountMinor}))});
  }
  const conflicts=conflictingStatementBalances(range,balances);
- return statementCoverage(range,accounts,applyBalanceConflicts(intervals,conflicts),false,basis);
+ return {coverage:statementCoverage(range,accounts,applyBalanceConflicts(intervals,conflicts),false,basis),
+  fileIds:Object.freeze(intervals.map(interval=>interval.fileId).sort())};
 }

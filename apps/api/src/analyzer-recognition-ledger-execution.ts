@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readCapability } from '../../../packages/analyzer/src/registry.ts';
-import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import { dateFact, operationDay } from '../../../packages/finance-core/src/model.ts';
 import { assessStatementCoverage, maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import { calculateAnalyzerQuery } from './analyzer.ts';
 import type { NextRecognitionStoreContext } from './analyzer-next-store.ts';
@@ -11,13 +11,14 @@ import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
-import { readStatementCoverage } from './import-statement-coverage.ts';
+import { readStatementCoverageWithLineage } from './import-statement-coverage.ts';
 import { operationsDataset } from './operations.ts';
 
 type Receipt = Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutput' | 'verifyIndependentOutput'> & {
   // For the server-side finalizer after successful staging only; never goes on the wire.
   readVerifiedDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
+  readVerifiedStatementDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
 };
 type Context = Pick<NextRecognitionStoreContext, 'basis' | 'within' | 'readRecognitionExtraction'>;
 const sumKey = recognitionExecutionKey({ action: 'compute', subject: 'report', operation: 'sum' });
@@ -61,17 +62,33 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
       typeof accessRevision !== 'string' || typeof timezone !== 'string' || typeof asOf !== 'string' ||
       !Number.isFinite(Date.parse(asOf))) throw new TypeError('ANALYZER_LEDGER_CONTEXT_MISMATCH');
   const now = new Date(asOf);
+  // Keep the profile's Gregorian civil dates in the same fixed-width,
+  // era-aware domain as the requested interval, even before year 1000.
+  const civilFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, calendar: 'gregory', numberingSystem: 'latn',
+    era: 'short', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const profileDay = (instant: Date) => {
+    const parts = civilFormatter.formatToParts(instant);
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(row => row.type === type)?.value ?? '';
+    const era = part('era'), year = part('year'), month = part('month'), day = part('day');
+    if (era !== 'AD' || !/^[1-9][0-9]{0,3}$/u.test(year) || !/^[0-9]{2}$/u.test(month) || !/^[0-9]{2}$/u.test(day)) return null;
+    return year.padStart(4, '0') + '-' + month + '-' + day;
+  };
   // Only initial globals are supported. The mutable environment does not
   // certify filters, original text, or request ownership.
   const inherited = basis.globalRevision !== 0;
-  const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt; dependencyIds: readonly string[] }>>();
+  const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt; dependencyIds: readonly string[]; statementFileIds: readonly string[] }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
-  const verified = new WeakMap<SealedRecognitionPlan, Map<string, readonly string[]>>();
+  const verified = new WeakMap<SealedRecognitionPlan, Map<string, { transactions: readonly string[]; statements: readonly string[] }>>();
   return {
     async readVerifiedDependencies(plan) {
       const byStep = verified.get(plan);
       if (!byStep) return null;
-      return within(async () => Object.freeze([...new Set([...byStep.values()].flat())].sort()));
+      return within(async () => Object.freeze([...new Set([...byStep.values()].flatMap(row => row.transactions))].sort()));
+    },
+    async readVerifiedStatementDependencies(plan) {
+      const byStep = verified.get(plan);
+      if (!byStep) return null;
+      return within(async () => Object.freeze([...new Set([...byStep.values()].flatMap(row => row.statements))].sort()));
     },
     async invoke(step, execution, sources, plan, budget) {
       const sealedStep = plan.plan.steps.find(candidate => candidate.id === step.id);
@@ -87,10 +104,10 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
       const selected = new Set([...plan.plan.outputs.filter(row => row.ref === stepId).map(row => row.output),
         ...plan.bindings.filter(row => row.producer === stepId).map(row => row.output)]);
       const inputDigest = recognitionDigest(step);
-      const emit = (status: Receipt['status'], outputs: Receipt['outputs'], dependencyIds: readonly string[] = []) => {
+      const emit = (status: Receipt['status'], outputs: Receipt['outputs'], dependencyIds: readonly string[] = [], statementFileIds: readonly string[] = []) => {
         const receipt = freezeRecognitionValue({ stepId, executionKey: execution.key, basisDigest, status, outputs });
         if (!issued.has(plan)) issued.set(plan, new Map());
-        issued.get(plan)!.set(stepId, { inputDigest, receipt, dependencyIds });
+        issued.get(plan)!.set(stepId, { inputDigest, receipt, dependencyIds, statementFileIds });
         return receipt;
       };
       const unavailable = (reason: string) => emit('unavailable',
@@ -108,6 +125,27 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
         if (dataset.state.generation !== generation || dataset.state.revision !== dataRevision) {
           throw new TypeError('ANALYZER_LEDGER_STALE_DATA');
         }
+        // The shared selector uses the operation's source civil day. Until
+        // statement reconciliation and allocation can both use the profile's
+        // civil period, disagreements cannot produce even a partial total.
+        const inPeriod = (day: string) => day >= period.start && day < period.end;
+        // The supported bank offsets are within ±14h. A wider one-day
+        // buffer avoids certifying completeness if the true source day is unknown.
+        const earliest = Date.parse(period.start) - 86_400_000, latest = Date.parse(period.end) + 86_400_000;
+        for (const operation of dataset.operations) {
+          if (operation.date.precision !== 'instant') continue;
+          budget.tick();
+          const instant = new Date(operation.date.instant);
+          // No supported timezone/offset can move an instant beyond the
+          // one-day envelope around this civil interval.
+          if (instant.getTime() < earliest || instant.getTime() >= latest) continue;
+          const localDay = profileDay(instant), sourceDay = operationDay(operation.date);
+          if (operation.date.sourceOffsetMinutes == null || !localDay ||
+              !/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/u.test(sourceDay) ||
+              inPeriod(sourceDay) !== inPeriod(localDay)) {
+            return unavailable('ledger_calendar_basis_not_supported');
+          }
+        }
         const { answer, dependencyIds } = await calculateAnalyzerQuery(db, ownerId, query, now,
           { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone }, dataset);
         const value = answer.result?.totals[query.metric];
@@ -116,8 +154,23 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
           throw new TypeError('ANALYZER_LEDGER_OUTPUT_INVALID');
         }
         budget.tick(dependencyIds.length + 1);
-        const coverage = assessStatementCoverage(await readStatementCoverage(db, ownerId, dataset, range), range);
-        budget.tick();
+        const {coverage: rawCoverage, fileIds} = await readStatementCoverageWithLineage(db, ownerId, dataset, range);
+        const coverage = assessStatementCoverage(rawCoverage, range);
+        // The operations dataset carries live import lineage even when a file
+        // lacks statement-period metadata. A cancellation can update a
+        // canonical operation without deleting its ID.
+        const sourceFiles = new Set(fileIds), dependencies = new Set(dependencyIds);
+        for (const operation of dataset.operations) {
+          budget.tick();
+          if (!dependencies.has(operation.id)) continue;
+          for (const imported of operation.imports ?? []) {
+            budget.tick();
+            sourceFiles.add(imported.fileId);
+            if (sourceFiles.size > 1000) return unavailable('ledger_lineage_not_supported');
+          }
+        }
+        const statementFileIds = Object.freeze([...sourceFiles].sort());
+        budget.tick(statementFileIds.length + 1);
         const exact = coverage.status === 'reconciled';
         if (!exact && value === '0') return unavailable('ledger_unverified_zero');
         const quality = exact ? 'exact' : 'partial';
@@ -130,7 +183,7 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
           { quality, value, type: 'money', role: 'money', referenceEligible: exact, provenance } :
           { quality, value: { metric: query.metric, totalMinor: value, period, coverage,
             scope: 'known_workspace_accounts' }, type: 'display_result', role: 'display', referenceEligible: false, provenance }])),
-          Object.freeze([...dependencyIds]));
+          Object.freeze([...dependencyIds]), statementFileIds);
       });
     },
     async verifyResult(result, step, execution, plan) {
@@ -149,7 +202,7 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
         const record = issued.get(plan)?.get(result.stepId);
         if (!record) return false;
         if (!verified.has(plan)) verified.set(plan, new Map());
-        verified.get(plan)!.set(result.stepId, record.dependencyIds);
+        verified.get(plan)!.set(result.stepId, { transactions: record.dependencyIds, statements: record.statementFileIds });
       }
       return valid;
     },

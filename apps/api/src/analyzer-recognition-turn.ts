@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts';
+import { HttpError } from './types.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { partitionRecognitionReply } from './analyzer-recognition-cases.ts';
@@ -35,6 +37,18 @@ type Staged = Readonly<{
   execution: Awaited<ReturnType<typeof executeRecognitionPlan>> | null;
   planDigest: string | null;
 }>;
+type CommitFrame = Readonly<Pick<Frame, 'requestId' | 'sourceDigest' | 'basisDigest'>>;
+const commitEvidence = new WeakMap<object, CommitFrame>();
+
+/** One request-local commit payload. A JSON clone, saved result or caller
+ * fabricated object is not proof that the coordinator ran this turn. */
+export function isIssuedRecognitionStaged(staged: unknown, frame: CommitFrame): boolean {
+  if (typeof staged !== 'object' || staged === null) return false;
+  const issued = commitEvidence.get(staged);
+  return !!issued && issued.requestId === frame.requestId && issued.sourceDigest === frame.sourceDigest &&
+    issued.basisDigest === frame.basisDigest;
+}
+
 export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
   now: () => number;
   authorize: (frame: Frame, ticket?: Ticket) => Promise<boolean>;
@@ -62,6 +76,17 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
   commit: (ticket: Ticket, result: Staged, current: () => Promise<boolean>) => Promise<boolean>;
   release: (ticket: Ticket) => Promise<void>;
 }>;
+
+const terminalTransportDetail = (error: unknown) => {
+  if (!(error instanceof AssistantError || error instanceof HttpError)) return null;
+  switch (error.code) {
+    case 'ASSISTANT_DELIVERY_UNKNOWN': return 'delivery_unknown';
+    case 'AI_COST_RECONCILIATION_REQUIRED': return 'cost_reconciliation_required';
+    case 'ASSISTANT_DISPATCH_BUSY': return 'dispatch_busy';
+    case 'ASSISTANT_TURN_DEADLINE': return 'deadline_expired';
+    default: return null;
+  }
+};
 
 const ready = (outcome: Terminal) => outcome.status === 'semantic_ready' || outcome.status === 'interpreted_needs_compilation';
 const resolution = (value: RecognitionDecision): value is Resolution =>
@@ -195,7 +220,9 @@ export async function coordinateRecognitionTurn<Ticket>(
           throw new TypeError('ANALYZER_VALIDATION_RECEIPT');
         }
         verified = checked;
-      } catch {
+      } catch (error) {
+        const transportBlock = terminalTransportDetail(error);
+        if (transportBlock) return blocked(transportBlock);
         for (const branch of needs) outcomes.set(branch.id, { id: branch.id, status: 'unresolved', detail: 'model_result_unavailable' });
       }
       if (verified) await classify(verified.branches, source, 'model');
@@ -235,10 +262,14 @@ export async function coordinateRecognitionTurn<Ticket>(
       }
     }
     const result = freezeRecognitionValue({ outcomes: ordered, execution, planDigest });
-    committed = await current() && await ports.commit(ticket, result, current);
+    if (await current()) {
+      commitEvidence.set(result, { requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest });
+      try { committed = await ports.commit(ticket, result, current); }
+      finally { commitEvidence.delete(result); }
+    }
     return committed ? { status: 'committed' as const, result } : blocked('commit_fenced');
-  } catch {
-    return blocked('guarded_execution_failed');
+  } catch (error) {
+    return blocked(terminalTransportDetail(error) ?? 'guarded_execution_failed');
   } finally {
     if (!committed) {
       try { await ports.release(ticket); } catch { /* The existing lease retains its normal expiry and fences. */ }
