@@ -25,8 +25,8 @@ const fields=(x:Obj,ks:readonly string[])=>Object.keys(x).length===ks.length&&ks
 const hash=(x:unknown)=>recognitionDigest(x as JsonValue);
 const signature=(x:Obj)=>[x.action,x.subject,x.operation];
 const scenarioVersion:ScenarioResult['version']='cashneuro-scenario/1';
-const savingsGoal='savings_goal';
-const owners=new Set(['deposit','loan','percentage',savingsGoal]), ajv=new Ajv2020({strictTypes:false,ownProperties:true});
+const savingsGoal='savings_goal', goalTerm='goal_term';
+const owners=new Set(['deposit','loan','percentage',savingsGoal,goalTerm]), ajv=new Ajv2020({strictTypes:false,ownProperties:true});
 const entries=recognitionCalculatorDescriptors().flatMap(([owner,leaf])=>{
  if(!owners.has(owner))return [];
  const variant=leaf.variants.find(v=>v.variant==='registered');
@@ -108,16 +108,21 @@ export function grade10ANativePlan(input:Readonly<{
    return lex.some(x=>!x.quoted&&x.kind===kind&&x.key===key&&isSpan(s,x));
   }
   if(source.evidence.syntax.length)return 'FAIL';
-  const goal=entry.owner===savingsGoal;
+  const duration=entry.owner===goalTerm,goal=entry.owner===savingsGoal||duration;
   if(goal){
-   const named=savingsGoalLexical.titles.some(title=>title===label(original.slice(subject.start,subject.end)));
-   const dictionaryHead=hit(subject,'operation',savingsGoal)||
-     typeof task.operation==='string'&&hit(subject,'metric',task.operation);
+   const titles=duration?savingsGoalLexical.termTitles:savingsGoalLexical.titles;
+   const named=titles.some(title=>title===label(original.slice(subject.start,subject.end)));
+   const monthCount=duration&&lex.some(x=>x.kind==='metric'&&x.key==='goal_months'&&!x.quoted&&x.start>act.end&&
+     x.end===subject.end&&/^\s+$/u.test(original.slice(act.end,x.start))&&
+     lex.some(u=>u.kind==='unit'&&u.key==='month'&&!u.quoted&&u.start===x.start&&u.end<=x.end));
+   const fixedOperation=hit(subject,'operation',entry.owner);
+   const dictionaryHead=fixedOperation||monthCount||
+     !duration&&typeof task.operation==='string'&&hit(subject,'metric',task.operation);
    if(!named&&!dictionaryHead)return 'FAIL';
    const verb=label(original.slice(act.start,act.end));
    const atStart=original.slice(0,act.start).trim()==='';
    if(act.atom.role==='complete_hypothetical_goal'){
-    if(!atStart||!named||!isSpan(act,subject))return 'FAIL';
+    if(!atStart||!(named||duration&&fixedOperation)||!isSpan(act,subject))return 'FAIL';
    }else if(act.atom.role!=='arithmetic_calculation'||!atStart||!hit(act,'action','compute')||
      !(verb==='сколько'&&act.start===subject.start&&act.end<subject.end&&dictionaryHead||
        explicitCalculation.test(verb)&&act.end<subject.start&&/^\s+$/u.test(original.slice(act.end,subject.start))))
@@ -147,7 +152,8 @@ export function grade10ANativePlan(input:Readonly<{
     const normalizationScope=goal||r.end===v.end&&r.start<v.start&&normalizedPrefix==='под'?
       'complete_nominal_fixed_product':'registered_calendar_term';
     const candidate=proposeRecognitionScalarAt(source,{frame,executionKey:entry.executionKey,variant:'registered',
-      path:[slot.key],mode:'hypothesis',normalizationScope},budget,v);
+      path:[slot.key],mode:'hypothesis',normalizationScope,
+      ...(duration&&slot.key==='savings.monthlyAddition'?{cadenceRoleSpan:r}:{})},budget,v);
     if(candidate.status!=='scalar_proposal'||!same(candidate.normalizedValue,value)||candidate.sourceUnit!==v.atom.unit||
        candidate.normalization!==v.atom.normalization||candidate.normalization!==r.atom.normalization)return 'FAIL';
     // Explicit labels, the hypothetical product's typed preposition/magnitude,
@@ -180,7 +186,8 @@ export function grade10ANativePlan(input:Readonly<{
    if(!share||!base||share.start!==subject.start||base.end!==subject.end||share.end>=base.start||
       original.slice(share.end,base.start).trim().toLocaleLowerCase('ru-RU')!=='от')return 'FAIL';
   }
-  if(goal&&!completeGoalExtents(original,subject,declared)||!entry.validate(native))return 'FAIL';
+  if(goal&&!completeGoalExtents(original,subject,declared)||duration&&params['savings.target']==='0'||
+    !entry.validate(native))return 'FAIL';
   const parsed=parseCalculatorInput(native),step={id,action:'compute',operation:entry.executionKey,inputs:params};
   if(!same(plan.plan,{steps:[step],outputs:[{ref:id,output:recognitionResultKey}]})||!same(plan.visibleRoots,[id])||
      !same(execution.nodeStates,[[id,'ok']])||!Array.isArray(execution.outputs)||execution.outputs.length!==1)return 'FAIL';

@@ -1,4 +1,5 @@
 import { calculatorRublesMinor } from '../../../packages/analyzer/src/calculators.ts';
+import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
@@ -21,10 +22,15 @@ type Destination = Readonly<{
   // source role may request the named lossless policies. Proposal still
   // grants no execution authority.
   normalizationScope?: RecognitionLiteralNormalizationScope;
+  // For a registered monthly contribution, the adjacent original role label
+  // may explicitly carry cadence while the amount carries only its currency.
+  cadenceRoleSpan?: Span;
 }>;
 const horizontal = /[ \t\u00a0\u202f]/u;
 const span = (start: number, end: number): Span => ({ start, end });
 const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
+const goalCadenceTag='explicit_goal_month_cadence_from_role_label' as const;
+const recurringUnits=new Set(['money_per_day','money_per_week','money_per_month','money_per_year']);
 
 const inside = (a: Span, b: Span) => a.start >= b.start && a.end <= b.end;
 const overlap = (a: Span, b: Span) => a.start < b.end && a.end > b.start;
@@ -35,6 +41,33 @@ const trim = (text: string, a: number, b: number) => {
   while (a < b && horizontal.test(text[b - 1]!)) b--;
   return span(a, b);
 };
+
+function ownsGoalMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Span,unit:Span,budget:RecognitionWorkBudget){
+  const {text,syntax,lexical}=source.evidence;
+  if(!bounded(label,text)||label.end>rhs.start)return false;
+  let left=label.start;
+  while(left>0&&horizontal.test(text[left-1]!)){budget.tick();left--;}
+  if(left>0&&!/[:;,\r\n]/u.test(text[left-1]!))return false;
+  const gap=text.slice(label.end,rhs.start);
+  if(!/^(?:[ \t\u00a0\u202f]+|[ \t\u00a0\u202f]*:[ \t\u00a0\u202f]*)$/u.test(gap))return false;
+  const assigned={start:label.start,end:rhs.end};
+  if(syntax.some(s=>overlap(s,assigned)))return false;
+  let next=unit.end;
+  while(next<text.length&&horizontal.test(text[next]!)){budget.tick();next++;}
+  let explicitlyMonthly=false;
+  for(const l of lexical){
+    budget.tick();
+    if(l.kind==='entity'&&overlap(l,assigned))return false;
+    if(l.quoted)continue;
+    if(l.kind==='parameter'&&l.key==='savings.monthlyAddition'&&l.start===label.start&&l.end===label.end)explicitlyMonthly=true;
+    // Do not crop explicit rate/currency cadence when a caller proposes a
+    // shorter value span. Full RHS parsing still checks the exact literal.
+    if(l.kind==='unit'&&recurringUnits.has(l.key)&&
+       (l.start===unit.start&&l.end>unit.end||l.start===next))return false;
+  }
+  return explicitlyMonthly||text.slice(label.start,label.end).toLocaleLowerCase('ru').replace(/\s+/gu,' ')===
+    savingsGoalLexical.fields.monthlyAdditionRubles;
+}
 
 /** A numeric value plus an explicit source unit for an already proved role.
  * Reads only the request's original extraction, never tokenizes a substring.
@@ -95,7 +128,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       registeredRecognitionLiteralNormalization({executionKey:destination.executionKey,variant:destination.variant,
         role:key,slot,sourceUnit,decimal:n.value,consumedScale:n.consumedScale,scope:destination.normalizationScope}) : null;
     if(normalization?.normalization==='explicit_zero_fixed_loan_rate_invariant'||
-       normalization?.normalization==='explicit_zero_fixed_savings_goal_rate_invariant'){
+       normalization?.normalization==='explicit_zero_fixed_savings_goal_rate_invariant'||
+       normalization?.normalization==='explicit_zero_goal_term_rate_invariant'){
       // An explicit cadence belongs to the entire literal, even if a caller
       // offered the shorter bare-percent prefix while testing role boundaries.
       let after=unit.end;
@@ -106,8 +140,11 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
            (token.start===unit.start&&token.end>unit.end||token.start===after))return unresolved('explicit_rate_unit_outside_span');
       }
     }
+    const cadenceFromLabel=slot.type==='money'&&slot.cadence==='month'&&sourceUnit==='RUB'&&
+      key==='savings.monthlyAddition'&&destination.executionKey==='exec:compute:savings:goal_term'&&destination.variant==='registered'&&
+      destination.cadenceRoleSpan&&ownsGoalMonthlyCadence(source,destination.cadenceRoleSpan,rhs,unit,budget);
     if (slot.type === 'money') {
-      if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' :
+      if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' && !cadenceFromLabel :
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
     } else if (sourceUnit !== slot.unit && !normalization) return unresolved('unit_mismatch');
     const normalized = slot.type === 'money' ? calculatorRublesMinor(n.value) : normalization?.canonical ?? n.value;
@@ -115,7 +152,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     return freezeRecognitionValue({ status: 'scalar_proposal' as const, frame: { requestId: frame.requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest },
       executionKey: destination.executionKey, variant: destination.variant, path: [key], role: key,
       normalizedValue: normalized, legacyValue: decoded, sourceUnit, slotUnit: slot.unit, cadence: slot.cadence ?? null,
-      ...(normalization ? {normalization:normalization.normalization} : {}),
+      ...(normalization ? {normalization:normalization.normalization} : cadenceFromLabel ? {normalization:goalCadenceTag} : {}),
       consumedScale: n.consumedScale, spans: { value: span(n.start, n.end), unit } });
   } catch (error) {
     if (error instanceof RecognitionWorkLimit) return unresolved('work_limit');

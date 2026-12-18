@@ -119,7 +119,7 @@ const annual:Field=['annualRatePercent','ставка',localLoanRate];
 const term:Field=['months','срок',months];
 const initial:Field=['initialRubles',savingsGoalLexical.fields.initialRubles,money];
 const target:Field=['targetRubles',savingsGoalLexical.fields.targetRubles,money];
-const addition:Field=['monthlyAdditionRubles','ежемесячное пополнение',money];
+const addition:Field=['monthlyAdditionRubles',savingsGoalLexical.fields.monthlyAdditionRubles,money];
 const payment:Field=['monthlyPaymentRubles','ежемесячный платеж',money];
 const principal:Field=['principalRubles','сумма',money];
 const expense:Field=['monthlyExpensesRubles','ежемесячные расходы',money];
@@ -257,7 +257,7 @@ const calculators:readonly Calculator[]=[
  {kind:'loan_capacity',names:['доступная сумма кредита'],fields:[payment,annual,term]},
  {kind:'loan_term',names:['срок погашения кредита','кредитка с фиксированным минимальным платежом'],fields:[principal,annual,payment]},
  {kind:'savings_goal',names:savingsGoalLexical.titles,fields:[target,initial,annual,term]},
- {kind:'goal_term',names:['срок накопления'],fields:[target,initial,annual,addition]},
+ {kind:'goal_term',names:savingsGoalLexical.termTitles,fields:[target,initial,annual,addition]},
  {kind:'refinance',names:['рефинансирование'],fields:[
   ['principalRubles','остаток',money],['currentRatePercent','текущая ставка',localLoanRate],['currentMonths','оставшийся срок',months],
   ['newRatePercent','новая ставка',localLoanRate],['newMonths','новый срок',months],['upfrontFeesRubles','разовые расходы',money],

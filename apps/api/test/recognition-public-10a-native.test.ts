@@ -201,9 +201,11 @@ if(publicPackage)test('all four exact public 10A fixtures support the native exe
  }
 });
 
-const frozenGoals=()=>parseAcceptanceFixture(readFileSync(new URL(
+const frozenGoalFixture=()=>parseAcceptanceFixture(readFileSync(new URL(
  '../../../docs/architecture/analyzer-v2/fixtures/empty-calculators-and-routes.json',import.meta.url),'utf8'
-)).scenarios.filter(s=>s.id==='goal-monthly'||s.id.startsWith('saving-goal-'));
+)).scenarios;
+const frozenGoals=()=>frozenGoalFixture().filter(s=>s.id==='goal-monthly'||s.id.startsWith('saving-goal-'));
+const frozenGoalTerms=()=>frozenGoalFixture().filter(s=>s.id.startsWith('goal-term-'));
 
 test('five untouched public 10A fixed goals independently certify complete extents, typed Plan and zero-rate schedule',()=>{
  const original=frozenGoals();
@@ -251,4 +253,35 @@ test('same-deadline forged goals, typed unit claims, incomplete or untyped oracl
  assert.deepEqual(grade10AStructures(annual,validators,{...t,checks:t.checks.map(c=>c.id==='monthly'?{...c,value:'490000'}:
   c.id==='total'?{...c,value:'1500000'}:c.id==='schedule'?{...c,value:1}:c)}),pass,
   'a positive-rate goal cannot borrow the zero-rate execution grade');
+});
+
+test('four original goal_term fixtures certify the independent first-hit proof, including a funded empty schedule',()=>{
+ const original=frozenGoalTerms();assert.equal(original.length,4);
+ for(const scenario of original){
+  const t=scenario.turns[0]!,f=fixture('goal_term',t.text);
+  assert.deepEqual(grade10AStructures(f,validators,t),{...pass,execution_facts:'PASS'},scenario.id);
+  assert.deepEqual(grade10AStructures(f,validators,f.expected),pass,'a proved Plan with only a kind oracle is still not money evidence');
+ }
+ const positive=fixture('goal_term','Сколько месяцев до цели: ставка накоплений: 12% годовых; начальный капитал: 10000 рублей; взнос в месяц: 4000 рублей; целевая сумма: 18000 рублей?');
+ assert.deepEqual(grade10AStructures(positive,validators,positive.expected),pass);
+});
+
+test('a later or missing term is not certified by a synchronized fictional schedule, wrong cadence or incomplete old oracle',()=>{
+ const t=frozenGoalTerms().find(s=>s.id==='goal-term-baseline')!.turns[0]!;
+ const late=fixture('goal_term',t.text);
+ setBoth(late,r=>{
+  r.rows.push({month:4,amountMinor:'30000',closingMinor:'130000'});
+  const metrics=r.metrics as Record<string,unknown>[];
+  metrics[2]!.value='4';metrics[3]!.value='130000';
+ });late.rebind();
+ // Even if an entirely synthetic oracle accepted the extra coherent month
+ // and its balance, the typed first-hit check must reject overcontinuation.
+ const counter={...t,checks:t.checks.map(c=>c.id==='fact-3'?{...c,value:'4'}:c.id==='fact-4'?{...c,value:'130000'}:c)};
+ assert.deepEqual(grade10AStructures(late,validators,counter),{...pass,execution_facts:'FAIL'});
+ const cadence=fixture('goal_term',t.text);
+ const arm=cadence.proof.obligations.find(o=>o.id.endsWith('savings.monthlyAddition:role'))!;
+ Object.assign(arm.atom,{unit:'money_per_month',normalization:undefined});
+ assert.deepEqual(grade10AStructures(cadence,validators,t),{semantic_schema:'PASS',plan_types_graph:'FAIL'});
+ const noTime={...t,checks:t.checks.filter(c=>c.id!=='fact-3')};
+ assert.deepEqual(grade10AStructures(fixture('goal_term',t.text),validators,noTime),pass);
 });

@@ -19,7 +19,7 @@ type Mapping = {
   metric?: { unit: string } | null;
 };
 const owners = new Map(recognitionCalculatorDescriptors());
-const supported = new Set(['loan', 'deposit', 'percentage', 'savings_goal']);
+const supported = new Set(['loan', 'deposit', 'percentage', 'savings_goal', 'goal_term']);
 const integer = /^-?(?:0|[1-9][0-9]*)$(?![\s\S])/u;
 const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined && x !== null && typeof x === 'object' && !Array.isArray(x);
 
@@ -90,9 +90,17 @@ export function recognitionCalculatorExecutionPorts(): Ports {
       // A modeled regular contribution is a proposed future cash flow of
       // this scenario, not actual money nor a reusable period total. Admit
       // only the native display of this bounded standalone recipe.
-      if (execution.owner === 'savings_goal' &&
+      if ((execution.owner === 'savings_goal' || execution.owner === 'goal_term') &&
           (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey))) return unavailable('calculator_output_not_certified');
-      const native = invokeRecognitionCalculator(execution.key, node.variant, step.inputs, budget);
+      if (execution.owner === 'goal_term' && step.inputs['savings.target'] === '0')
+        return unavailable('calculator_nonpositive_goal_term_target');
+      let native:ReturnType<typeof invokeRecognitionCalculator>;
+      try { native=invokeRecognitionCalculator(execution.key,node.variant,step.inputs,budget); }
+      catch(error) {
+        if(execution.owner==='goal_term'&&error instanceof TypeError&&error.message==='CALCULATOR_GOAL_NOT_REACHED')
+          return unavailable('calculator_goal_not_reached');
+        throw error;
+      }
       if (native.kind !== execution.owner || native.input.kind !== execution.owner) throw new TypeError('ANALYZER_CALCULATOR_OWNER_MISMATCH');
       if (native.kind === 'loan' && native.unappliedPrepayments.length) return unavailable('calculator_unapplied_prepayment');
       const leaf = owners.get(execution.owner)!;

@@ -170,11 +170,11 @@ const integer = /^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u;
 const object = (value: JsonValue | undefined): value is JsonObject => value !== null && value !== undefined &&
   typeof value === 'object' && !Array.isArray(value);
 
-const nativeOwners = new Set(['loan', 'deposit', 'percentage', 'savings_goal']);
+const nativeOwners = new Set(['loan', 'deposit', 'percentage', 'savings_goal', 'goal_term']);
 const formulaOwner = 'financial_expression';
 const nativeLabels: Readonly<Record<string, string>> = {
   loan: 'Кредит', deposit: 'Вклад', percentage: 'Процент от суммы', savings_goal: 'План накопления на цель',
-  [formulaOwner]: 'Пользовательская формула',
+  goal_term: 'Срок накопления при заданном платеже', [formulaOwner]: 'Пользовательская формула',
 };
 type RootOutput = NonNullable<Staged['execution']>['outputs'][number];
 
@@ -189,7 +189,9 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       text: descriptor===creditModeExecutionKey?'Не могу сравнить режимы: за этот период нет подтверждённых наблюдаемых кредитных платежей.':
         handledLedger(descriptor) ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
         proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
-          'Результата нет: формула делит на ноль.' : 'Для этого расчёта не подтверждён результат.' } };
+          'Результата нет: формула делит на ноль.' :
+        proof.node.operation === 'goal_term' && fact?.reason === 'calculator_goal_not_reached' ?
+          'При этих условиях цель не достигается за расчётный горизонт.' : 'Для этого расчёта не подтверждён результат.' } };
   }
   if (proof.mode==='loan_modes') {
     const text=creditModeDisplay(output,proof);
@@ -234,7 +236,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       if (typeof rendered !== 'string' || !rendered.trim()) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
       text = rendered;
     } else text = calculatorText(calculation) +
-      (calculation.kind === 'savings_goal' ? ' ' + calculation.assumptions.join(' ') : '');
+      (calculation.kind === 'savings_goal' || calculation.kind === 'goal_term' ? ' ' + calculation.assumptions.join(' ') : '');
     return { label: nativeLabels[fact.provenance.owner]!, answer: { registryVersion, mode, calculation, text } };
   }
   const metric = fact.provenance.metric, period = fact.provenance.period;

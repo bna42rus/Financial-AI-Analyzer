@@ -3,7 +3,8 @@ import type { RegistrySlot } from './analyzer-recognition-slots.ts';
 /** Explicit lossless policies for registered, already-owned hypothetical
  * product roles. These never retag the source unit or infer a missing value. */
 export type RecognitionLiteralNormalization='whole_year_term_to_months'|'explicit_zero_fixed_loan_rate_invariant'|
- 'explicit_zero_fixed_savings_goal_rate_invariant';
+ 'explicit_zero_fixed_savings_goal_rate_invariant'|'explicit_zero_goal_term_rate_invariant'|
+ 'explicit_goal_month_cadence_from_role_label';
 export type RecognitionLiteralNormalizationScope='registered_calendar_term'|'complete_nominal_fixed_product';
 type Value=Readonly<{canonical:string;normalization:RecognitionLiteralNormalization}>;
 
@@ -35,6 +36,11 @@ export function registeredRecognitionLiteralNormalization(input:Readonly<{
   // is cadence-invariant; the source itself remains bare percent.
   if(executionKey==='exec:compute:savings:savings_goal'&&role==='savings.annualRate')
     return {canonical:'0',normalization:'explicit_zero_fixed_savings_goal_rate_invariant'};
+  // The goal_term leaf stops after its first achieved month instead of
+  // requiring a fixed horizon. Converting exact zero still produces zero
+  // interest in every evaluated month and cannot move that stopping point.
+  if(executionKey==='exec:compute:savings:goal_term'&&role==='savings.annualRate')
+    return {canonical:'0',normalization:'explicit_zero_goal_term_rate_invariant'};
  }
  return null;
 }
