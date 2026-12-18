@@ -3,6 +3,7 @@ import { readCapability } from '../../../packages/analyzer/src/registry.ts';
 import { dateFact, operationDay } from '../../../packages/finance-core/src/model.ts';
 import { assessStatementCoverage, maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import { calculateAnalyzerQuery } from './analyzer.ts';
+import { recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { NextRecognitionStoreContext } from './analyzer-next-store.ts';
 import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
@@ -17,6 +18,8 @@ import { operationsDataset } from './operations.ts';
 type Receipt = Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutput' | 'verifyIndependentOutput'> & {
   // For the server-side finalizer after successful staging only; never goes on the wire.
+  readVerifiedRootLineages(plan: SealedRecognitionPlan, ids: readonly string[]): Promise<ReadonlyMap<string, Readonly<{
+    transactions: readonly string[]; statements: readonly string[] }>> | null>;
   readVerifiedDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
   readVerifiedStatementDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
 };
@@ -73,13 +76,27 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
     if (era !== 'AD' || !/^[1-9][0-9]{0,3}$/u.test(year) || !/^[0-9]{2}$/u.test(month) || !/^[0-9]{2}$/u.test(day)) return null;
     return year.padStart(4, '0') + '-' + month + '-' + day;
   };
-  // Only initial globals are supported. The mutable environment does not
-  // certify filters, original text, or request ownership.
-  const inherited = basis.globalRevision !== 0;
+  // Only a proved unfiltered basis can use the all-known-accounts recipe.
+  const inherited = !recognitionHasUnfilteredLedgerScope(basis);
   const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt; dependencyIds: readonly string[]; statementFileIds: readonly string[] }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
   const verified = new WeakMap<SealedRecognitionPlan, Map<string, { transactions: readonly string[]; statements: readonly string[] }>>();
   return {
+    async readVerifiedRootLineages(plan, ids) {
+      // No new ledger read and only one current access/lease check for every
+      // independently certified output, rather than one transaction per root.
+      if (!ids.length || new Set(ids).size !== ids.length) return null;
+      return within(async () => {
+        const byStep = verified.get(plan);
+        const selected = new Map<string, Readonly<{ transactions: readonly string[]; statements: readonly string[] }>>();
+        for (const id of ids) {
+          const row = byStep?.get(id);
+          if (!row) return null; // never silently skip a missing receipt
+          selected.set(id, Object.freeze({ transactions: row.transactions, statements: row.statements }));
+        }
+        return selected;
+      });
+    },
     async readVerifiedDependencies(plan) {
       const byStep = verified.get(plan);
       if (!byStep) return null;

@@ -1,6 +1,7 @@
+import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
 import { strict as assert } from 'node:assert';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
@@ -54,9 +55,15 @@ async function within<T>(user: string, fn: (db: PoolClient) => Promise<T>) {
   } finally { db.release(); }
 }
 
+// Give each sequential case its own reserved test client IP, while the actual
+// Postgres-backed endpoint and IP rate budgets still apply within each case.
+// Sessions/cookies and cross-actor assertions are unchanged.
+let clientIndex = 0;
+beforeEach(() => { clientIndex++; });
+
 function call(server: Awaited<ReturnType<typeof createServer>>, path: string, payload: unknown, cookie?: string,
   headers: Record<string, string> = {}) {
-  return server.fastify.inject({ method: 'POST', url: path, payload: payload as Record<string, unknown>,
+  return server.fastify.inject({ method: 'POST', url: path, remoteAddress: '192.0.2.' + (1 + clientIndex), payload: payload as Record<string, unknown>,
     headers: { origin: config.origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers } });
 }
 async function signIn(user: string) {
@@ -269,7 +276,7 @@ test('counterfactual isolated mock sends one certified parse and only a fully re
   const stageBundle = observedStages.get(accepted.id);
   assert.ok(stageBundle && isDeliveredRecognitionHttpStages(stageBundle));
   assert.equal(isDeliveredRecognitionHttpStages([...stageBundle]), false);
-  assert.deepEqual(stageBundle?.map(stage => stage.stage), ['verified_synthetic_semantic', 'compiled_plan']);
+  assert.deepEqual(stageBundle?.map(stage => stage.stage), ['verified_synthetic_semantic', 'compiled_plan', 'coordinator_trace']);
   const observed = await observe(yes, stageBundle);
   assert.deepEqual(observed.evidence.semantic?.semantic.tasks, [referenceTask]);
   assert.deepEqual(observed.evidence.semantic?.sourceProof.expectedTask, referenceTask);
@@ -314,7 +321,7 @@ test('counterfactual isolated mock sends one certified parse and only a fully re
   assert.equal(continuation.json().result.understandingCalls, 0);
   assert.equal(await reservations(followup.id), 0);
   assert.equal(mockCalls, calls + 2);
-  assert.deepEqual(observedStages.get(followup.id)?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan']);
+  assert.deepEqual(observedStages.get(followup.id)?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan', 'coordinator_trace']);
 
   const refused = await request(mock);
   syntheticSemantic = { tasks: [{ ...referenceTask, parameters: { 'analysis.metric': 'expenses' } }] };
@@ -518,7 +525,7 @@ test('an explicit period edit recomputes from the current authorized ledger and 
   assert.equal(reply.result.historical, false);
   assert.equal(reply.result.understandingCalls, 0);
   const stages = observedStages.get(edited.id);
-  assert.deepEqual(stages?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan']);
+  assert.deepEqual(stages?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan', 'coordinator_trace']);
   const observed = await observe(response, stages);
   const semantic = observed.evidence.semantic, compiled = observed.evidence.plan;
   assert.ok(semantic?.stage === 'verified_local_semantic' && semantic.mode === 'edit' && compiled);
@@ -624,6 +631,201 @@ test('a continuation cannot borrow another chat or skip an unsupported latest tu
   assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1', [finalRequest.id]), 0);
   assert.equal(await reservations(finalRequest.id), 0);
   assert.equal(mockCalls, calls);
+});
+
+
+const depositQuestion = 'Рассчитай вклад: сумма вклада: 10000 рублей; ставка вклада: 12 процентов годовых; срок вклада: 12 месяцев; капитализация: без капитализации';
+const loanQuestion = 'Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 0 процентов годовых; срок кредита: 12 месяцев; тип платежей: аннуитет';
+const shareQuestion = 'Рассчитай процент от суммы: исходная сумма: 12000 рублей; процент: 10 процентов';
+const ledgerMonth = 'Доходы за октябрь 2026 года';
+const parallel = '; отдельно: ';
+
+async function checkedLocal(text: string) {
+  const requestBody = await request(local, text);
+  const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', requestBody);
+  const result = await route(local, requestBody);
+  assert.equal(result.statusCode, 200, result.body);
+  const reply = result.json();
+  assert.ok(reply.result.planDigest, text + ': ' + reply.answer.text);
+  const artifacts = await observe(result, observedStages.get(requestBody.id));
+  assert.equal(artifacts.financialBeforeHash, artifacts.financialAfterHash);
+  assert.equal(artifacts.evidence.stageJournal.coordinatorTrace?.stages.at(-1)?.stage, 'committed');
+  assert.equal(artifacts.evidence.stageJournal.coordinatorTrace?.stages.some(s => s.stage === 'dispatch_port_entered'), false);
+  const routeTrace = artifacts.evidence.stageJournal.localRouteTrace;
+  assert.ok(routeTrace);
+  assert.equal(routeTrace.path, 'local');
+  assert.equal(routeTrace.dispatches, 0);
+  assert.ok(routeTrace.phaseMs.extract >= 0 && routeTrace.phaseMs.compile >= 0 && routeTrace.phaseMs.execute >= 0);
+  assert.equal(routeTrace.phaseMs.provider, null);
+  assert.equal(reply.result.understandingCalls, 0);
+  assert.equal(await reservations(requestBody.id), 0);
+  assert.equal(await messages(requestBody.id), 1);
+  assert.ok(artifacts.evidence.semantic && artifacts.evidence.plan && artifacts.evidence.execution);
+  assert.equal(artifacts.evidence.semantic.sourceProofs.length, artifacts.evidence.execution.outputs.length);
+  assert.deepEqual(artifacts.evidence.plan.sourceProofs.map(p => p.node), artifacts.evidence.plan.nodes);
+  return { requestBody, reply, artifacts };
+}
+
+test('standalone native loan, deposit and percentage settle without fictitious ledger dependencies or model usage', async () => {
+  for (const [source, kind, expected] of [
+    [depositQuestion, 'deposit', /11\s200,00 ₽/u],
+    [loanQuestion, 'loan', /1\s000,00 ₽/u],
+    [shareQuestion, 'percentage', /1\s200,00 ₽/u],
+  ] as const) {
+    const { requestBody, reply, artifacts } = await checkedLocal(source);
+    assert.equal(reply.result.status, 'ok');
+    assert.equal(reply.answer.calculation.kind, kind);
+    assert.match(reply.answer.text, expected);
+    assert.equal(artifacts.evidence.execution!.metrics.invocations, 1);
+    assert.equal(artifacts.evidence.execution!.metrics.materializations, 0);
+    for (const table of ['analyzer_dependency', 'analyzer_statement_dependency']) {
+      assert.equal(await count('SELECT count(*) AS n FROM finance.' + table + ' WHERE user_id=$1 AND message_id=$2', ['first', requestBody.id]), 0);
+    }
+    const replay = await route(local, requestBody);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.equal(replay.json().result.replayed, true);
+    assert.deepEqual(replay.json().answer, reply.answer);
+    assert.equal(stageDeliveries.get(requestBody.id), 1);
+  }
+});
+
+test('server evidence covers each truly independent native/ledger root in source order; partial is not exact', async () => {
+  for (const swap of [false, true]) {
+    const { requestBody, reply, artifacts } = await checkedLocal((swap ? [ledgerMonth, shareQuestion] : [shareQuestion, ledgerMonth]).join(swap ? '; независимо друг от друга: ' : parallel));
+    const parts = reply.answer.report.sections;
+    assert.equal(parts[swap ? 1 : 0].calculation.kind, 'percentage');
+    assert.match(parts[swap ? 0 : 1].answer.text, /45\s300,00 ₽/u);
+    assert.match(parts[swap ? 0 : 1].answer.text, /Полнота выписок не подтверждена/u);
+    assert.equal(reply.result.status, 'partial');
+    assert.deepEqual(artifacts.evidence.semantic!.semantic.tasks.map(t => t.id), ['part-1', 'part-2']);
+    assert.deepEqual(artifacts.evidence.plan!.sourceProofs.map(p => p.node.id), ['part-1', 'part-2']);
+    assert.equal(artifacts.evidence.execution!.metrics.invocations, 2);
+    assert.equal(artifacts.evidence.execution!.metrics.materializations, 0);
+    assert.ok(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1 AND user_id=$2', [requestBody.id, 'first']) > 0);
+    const replay = await route(local, requestBody);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.equal(replay.json().result.replayed, true);
+    assert.deepEqual(replay.json().answer.report.sections, parts);
+    const attempt = nextTurn(requestBody, 'А теперь за сентябрь?');
+    assert.equal((await route(local, attempt)).json().result.planDigest, null, 'a mixed head is not a single certified ledger recipe');
+  }
+  const both = await checkedLocal(shareQuestion + parallel + shareQuestion.replace('12000', '5000'));
+  assert.equal(both.reply.result.status, 'ok');
+  assert.match(both.reply.answer.text, /1\s200,00 ₽/u);
+  assert.match(both.reply.answer.text, /500,00 ₽/u);
+  assert.equal(both.reply.answer.report.sections.length, 2);
+  assert.notDeepEqual(both.reply.answer.report.sections[0].calculation, both.reply.answer.report.sections[1].calculation);
+});
+
+test('known calculator result survives unavailable independent ledger zero, but not unproved or sequential scope', async () => {
+  const mixed = await checkedLocal(shareQuestion + parallel + 'Доходы за февраль 2021 года');
+  assert.equal(mixed.reply.result.status, 'partial');
+  assert.equal(mixed.reply.answer.report.sections[1].error.code, 'UNAVAILABLE');
+  assert.ok(!mixed.reply.answer.report.sections[1].answer);
+  assert.match(mixed.reply.answer.text, /Не могу подтвердить сумму/u);
+  for (const text of [
+    shareQuestion + '; ' + ledgerMonth,
+    shareQuestion + '; затем: ' + ledgerMonth,
+    shareQuestion + parallel + 'Доходы с учётом этого результата за октябрь 2026 года',
+    shareQuestion + parallel + 'тот же вклад',
+    '«' + shareQuestion + parallel + ledgerMonth + '»',
+    shareQuestion + parallel + ledgerMonth + '; кроме комиссий',
+  ]) {
+    const body = await request(local, text);
+    const result = await route(local, body);
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.json().result.planDigest, null, text);
+    assert.equal(result.json().answer.mode, 'unavailable', text);
+    assert.equal(result.json().result.understandingCalls, 0);
+    assert.equal(await reservations(body.id), 0);
+  }
+});
+
+test('exact mixed zero retains its actual statement lineage; erasing that coverage invalidates the combined response', async () => {
+  const sources = await seedEmptyCoverage('2020-06-01', '2020-06-30');
+  const { requestBody, reply } = await checkedLocal(loanQuestion + parallel + 'Доходы за июнь 2020 года');
+  assert.equal(reply.result.status, 'ok');
+  assert.equal(reply.answer.report.sections[0].calculation.kind, 'loan');
+  assert.match(reply.answer.report.sections[1].answer.text, /0,00 ₽/u);
+  const links = (await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+    ['first', requestBody.id])).rows.map(r => r.file_id);
+  assert.deepEqual(links, sources);
+  await pg.owner.query(`UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),
+    statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id='first' AND id=$1`, [sources[0]]);
+  assert.equal(await messages(requestBody.id), 0);
+  assert.equal((await route(local, requestBody)).statusCode, 409);
+  assert.equal(await reservations(requestBody.id), 0);
+});
+
+test('enabling synthetic parser does not send an independently proved native calculator to a model', async () => {
+  const calls = mockCalls, body = await request(mock, shareQuestion);
+  const response = await route(mock, body);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().result.status, 'ok');
+  assert.equal(response.json().answer.calculation.kind, 'percentage');
+  assert.equal(response.json().result.understandingCalls, 0);
+  assert.equal(mockCalls, calls);
+  assert.equal(await reservations(body.id), 0);
+});
+
+test('v4 parallel operator supports a complete second clause without a required colon', async () => {
+  for (const join of ['; отдельно ', ', а отдельно ', ' и отдельно ', '; независимо друг от друга ']) {
+    const row = await checkedLocal('Посчитай 10% от 1000 ₽' + join + 'посчитай 20% от 1000 ₽');
+    assert.equal(row.reply.result.status, 'ok', join);
+    assert.deepEqual(row.reply.answer.report.sections.map((s: { calculation: CalculatorResult }) => s.calculation.kind),
+      ['percentage', 'percentage']);
+    assert.equal(row.artifacts.evidence.execution!.metrics.invocations, 2);
+  }
+});
+
+test('unlabelled but dimensionally proved credit and deposit combine into independent native HTTP sections', async () => {
+  const { reply, artifacts } = await checkedLocal(
+    'Посчитай займ 12000 ₽ на двенадцать месяцев под 10 процентов в год, дифференцированные' +
+    ', а отдельно рассчитай вклад на 50000 рублей на 12 месяцев под 10% годовых без капитализации');
+  assert.equal(reply.result.status, 'ok');
+  assert.deepEqual(reply.answer.report.sections.map((s: { calculation: CalculatorResult }) => s.calculation.kind),
+    ['loan', 'deposit']);
+  // 12,000 / 12 principal plus 12,000 × 10% / 12 interest, both in minor RUB.
+  assert.equal(reply.answer.report.sections[0].calculation.regularPaymentMinor, '110000');
+  // Each monthly 416.666… RUB rounds to 416.67 independently, so 12 × 416.67.
+  assert.equal(reply.answer.report.sections[1].calculation.endingMinor, '5500004');
+  assert.equal(artifacts.evidence.execution!.metrics.materializations, 0);
+});
+
+test('Report/1 accepts five proved native roots and fails closed at six without silently truncating', async () => {
+  const sources = Array.from({ length: 6 }, (_, index) => 'Посчитай 10% от ' + (index + 1) * 100 + ' ₽.');
+  const result = await checkedLocal(sources.slice(0, 5).join(parallel));
+  assert.equal(result.reply.answer.report.sections.length, 5);
+  assert.equal(result.artifacts.evidence.execution!.metrics.invocations, 5);
+  assert.deepEqual(result.artifacts.evidence.plan!.sourceProofs.map(p => p.node.id),
+    ['part-1', 'part-2', 'part-3', 'part-4', 'part-5']);
+  assert.ok(result.reply.answer.report.facts.every((f: { ref: string }) => /^s[1-5]\./u.test(f.ref)));
+  const tooMany = await request(local, sources.join(parallel));
+  const refused = await route(local, tooMany);
+  assert.equal(refused.statusCode, 200, refused.body);
+  assert.equal(refused.json().result.planDigest, null);
+  assert.equal(refused.json().answer.report, undefined);
+  assert.equal(await reservations(tooMany.id), 0);
+});
+
+test('unverified zero and an exact zero stay distinct around a proved native root; only exact zero has source files', async () => {
+  const sources = await seedEmptyCoverage('2020-07-01', '2020-07-31');
+  const { requestBody, reply, artifacts } = await checkedLocal([
+    'Доходы за февраль 2021 года', shareQuestion, 'Доходы за июль 2020 года',
+  ].join(parallel));
+  assert.equal(reply.result.status, 'partial');
+  assert.equal(reply.answer.report.sections[0].error.code, 'UNAVAILABLE');
+  assert.equal(reply.answer.report.sections[0].answer, undefined);
+  assert.equal(reply.answer.report.sections[1].calculation.kind, 'percentage');
+  assert.match(reply.answer.report.sections[2].answer.text, /0,00 ₽/u);
+  const receipts = artifacts.evidence.execution!.outputs;
+  assert.deepEqual(receipts.map(r => [r.id, r.status]), [['part-1', 'unavailable'], ['part-2', 'ok'], ['part-3', 'ok']]);
+  assert.equal(receipts[0]!.outputs[0]!.fact.quality, 'unavailable');
+  assert.ok(!Object.hasOwn(receipts[0]!.outputs[0]!.fact, 'value'));
+  assert.equal(receipts[2]!.outputs[0]!.fact.quality, 'exact');
+  const files = (await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+    ['first', requestBody.id])).rows.map(r => r.file_id);
+  assert.deepEqual(files, sources);
 });
 
 test('changing global filters fences continuation of a previously valid initial-scope head', async () => {

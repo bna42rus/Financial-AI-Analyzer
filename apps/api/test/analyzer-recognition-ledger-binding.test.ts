@@ -136,3 +136,63 @@ test('only an exact store-issued current head can fill the period edit recipe', 
   }
   assert.equal(accesses, 5);
 });
+
+test('two segment proofs retain original absolute UTF-16 spans, disjoint IDs and source authority', () => {
+  const text = '💰; Доходы за октябрь и отдельно расходы за ноябрь.';
+  const source = sample(text), first = { start:text.indexOf('Доходы'), end:text.indexOf(' и отдельно'), id:'t1' };
+  const last = { start:text.indexOf('расходы'), end:text.length, id:'t2' };
+  const ranges = [first, last];
+  for (const [i, segment] of ranges.entries()) {
+    const proof = bindRecognitionLedgerQuery(source,baseline,b(),segment);
+    assert.equal(proof.status,'proven');
+    assert.equal(proof.node.id,segment.id);
+    assert.equal(proof.expectedTask.id,segment.id);
+    assert.deepEqual(proof.semantic.tasks,[proof.expectedTask]);
+    assert.deepEqual(proof.node.parameters, { 'analysis.metric':i ? 'expenses':'income' });
+    assert.equal(proof.frame.sourceDigest,recognitionDigest(text));
+    assert.deepEqual(proof.obligations.map(o => o.id),
+      ['intent','subject','operation','metric','period'].map(k => segment.id+':'+k));
+    for (const o of proof.obligations) {
+      assert.equal(o.atom.branch,segment.id);
+      assert.ok(o.start>=segment.start && o.end<=segment.end && o.start<o.end);
+    }
+    const metric = proof.obligations.find(o => o.id===segment.id+':metric')!;
+    assert.equal(text.slice(metric.start,metric.end),i?'расходы':'Доходы');
+    const period = proof.obligations.find(o => o.id===segment.id+':period')!;
+    assert.equal(text.slice(period.start,period.end),i?'за ноябрь':'за октябрь');
+    assert.equal(verifyRecognitionLedgerCandidate(proof,{...proof.expectedTask,emit:true},b()),true);
+    assert.equal(verifyRecognitionLedgerCandidate(proof,{...proof.expectedTask,id:ranges[1-i]!.id},b()),false);
+    assert.equal(verifyRecognitionLedgerCandidate(proof,{...proof.expectedTask,conditions:{}},b()),false);
+  }
+  assert.equal(bindRecognitionLedgerQuery(source,baseline,b()).status,'unresolved');
+  assert.equal(bindRecognitionLedgerQuery(structuredClone(source),baseline,b(),last).status,'unresolved');
+  const bound = bindRecognitionLedgerQuery(source,baseline,b(),first);
+  assert.equal(bound.status,'proven');
+  retireRecognitionExtractionSource(source);
+  assert.equal(verifyRecognitionLedgerCandidate(bound,bound.expectedTask,b()),false);
+  assert.equal(bindRecognitionLedgerQuery(source,baseline,b(),first).status,'unresolved');
+});
+
+test('segment boundaries never split source evidence or discard modifiers inside a selected clause', () => {
+  const text='💰; Доходы за ноябрь без возвратов';
+  const source=sample(text), start=text.indexOf('Доходы'), end=text.length;
+  for (const range of [
+    {start,end}, {start:1,end:3}, {start:start+1,end}, {start,end:text.indexOf('ноябрь')+3},
+    {start:-1,end}, {start:0.5,end}, {start:end,end}, {start,end:end+1}, {start,end:NaN}
+  ]) assert.equal(bindRecognitionLedgerQuery(source,baseline,b(),{...range,id:'t1'}).status,'unresolved');
+  assert.deepEqual(bindRecognitionLedgerQuery(source,baseline,b(),{start:1,end:3,id:'t1'}),
+    {status:'unresolved',reason:'invalid_ledger_segment'});
+  const q='расходы за октябрь', src=sample(q);
+  for (const id of ['', 'h1', '_ctx2', '@0', 'a:b', 't2\n', 'x'.repeat(129)]) {
+    assert.equal(bindRecognitionLedgerQuery(src,baseline,b(),{start:0,end:q.length,id}).status,'unresolved',id);
+  }
+  for(const [text,start,end,entities] of [
+    ['(расходы за октябрь)',1,1+q.length,[]], ['«расходы за октябрь»',1,1+q.length,[]],
+    // An individually valid clause cannot chop off an overlapping authorized entity name.
+    ['метка расходы за октябрь',6,24,[{id:'one',role:'account',name:'метка расходы'}]],
+    ['А за октябрь',0,12,[]],
+  ] as const) {
+    const src=sample(text,baseline,[...entities]);
+    assert.equal(bindRecognitionLedgerQuery(src,baseline,b(),{id:'t1',start,end}).status,'unresolved',text);
+  }
+});

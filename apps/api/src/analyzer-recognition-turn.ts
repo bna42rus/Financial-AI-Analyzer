@@ -49,6 +49,18 @@ export function isIssuedRecognitionStaged(staged: unknown, frame: CommitFrame): 
     issued.basisDigest === frame.basisDigest;
 }
 
+/** Occurred coordinator milestones, measured from a claimed turn. This is
+ * not HTTP end-to-end timing or proof of a model transport/network send. */
+export type RecognitionCoordinatorTrace = Readonly<{
+  stages: readonly Readonly<{ stage:
+    'claimed' | 'extract_started' | 'source_extracted' | 'local_bound' | 'local_classified' | 'dispatch_port_entered' |
+    'dispatch_port_returned' | 'model_verified' | 'data_resolved' | 'context_resolved' | 'graph_built' |
+    'compile_started' | 'plan_compiled' | 'execute_started' | 'plan_executed' | 'committed'; elapsedMs: number }>[];
+  sourcePartition: 'exact_partition' | 'opaque';
+  classifiedBranches: number;
+}>;
+type TraceStage = RecognitionCoordinatorTrace['stages'][number]['stage'];
+
 export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
   now: () => number;
   authorize: (frame: Frame, ticket?: Ticket) => Promise<boolean>;
@@ -75,6 +87,7 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
   execution: (ticket: Ticket) => RecognitionPlanPorts;
   commit: (ticket: Ticket, result: Staged, current: () => Promise<boolean>) => Promise<boolean>;
   release: (ticket: Ticket) => Promise<void>;
+  observeTrace?: (trace: RecognitionCoordinatorTrace, frame: CommitFrame) => void;
 }>;
 
 const terminalTransportDetail = (error: unknown) => {
@@ -126,6 +139,17 @@ export async function coordinateRecognitionTurn<Ticket>(
   if (claim.state !== 'claimed') return blocked('request_in_progress');
   const ticket = claim.ticket;
   let committed = false;
+  const trace = ports.observeTrace ? { began: performance.now(), stages: [] as { stage: TraceStage; elapsedMs: number }[], valid: true } : null;
+  const mark = (stage: TraceStage) => {
+    if (!trace?.valid) return;
+    const elapsedMs = performance.now() - trace.began;
+    if (!Number.isFinite(elapsedMs) || elapsedMs < (trace.stages.at(-1)?.elapsedMs ?? 0) || trace.stages.length >= 16) {
+      trace.valid = false;
+      return;
+    }
+    trace.stages.push({ stage, elapsedMs });
+  };
+  mark('claimed');
   const current = async () => ports.now() < deadline && await ports.authorize(frame, ticket);
   const budget = recognitionWorkBudget(deadline, ports.now);
   const outcomes = new Map<string, Terminal>(), attempts = new Set<string>();
@@ -179,8 +203,10 @@ export async function coordinateRecognitionTurn<Ticket>(
   }
   try {
     if (!await current()) return blocked('basis_changed');
+    mark('extract_started');
     const source = snapshot(await ports.extract(original, frame, budget));
     if (!sameReceipt(source)) return blocked('source_receipt');
+    mark('source_extracted');
     const local = snapshot(await ports.bind(source, frame, budget));
     const ids = new Set(local.branches.map(branch => branch.id));
     if (!sameReceipt(local) || !local.branches.length || local.branches.some(branch => !branch.id) ||
@@ -188,6 +214,7 @@ export async function coordinateRecognitionTurn<Ticket>(
         local.partition === 'opaque' && (local.branches.length !== 1 || local.branches[0]!.mode || local.branches[0]!.facts.proof === 'true')) {
       return blocked('source_partition');
     }
+    mark('local_bound');
     for (const branch of local.branches) {
       if (!branch.mode) continue;
       if (branch.facts.proof === 'true' && branch.facts.access === 'allowed' && branch.facts.schemaOK &&
@@ -195,6 +222,7 @@ export async function coordinateRecognitionTurn<Ticket>(
       else outcomes.set(branch.id, { id: branch.id, status: 'unresolved', detail: 'command_or_view_unproved' });
     }
     await classify(local.branches.filter(branch => !branch.mode), source, 'local');
+    mark('local_classified');
     if (needs.length) {
       Object.freeze(needs);
       let verified: Bound | null = null;
@@ -211,7 +239,9 @@ export async function coordinateRecognitionTurn<Ticket>(
           requiredFeatures: slice.requiredFeatures,
         }, certificate, { now: ports.now, current, countTokens: ports.countTokens });
         if (prepared.status !== 'ready' || !await current()) throw new TypeError('ANALYZER_DISPATCH_UNAVAILABLE');
+        mark('dispatch_port_entered');
         const reply = await ports.dispatch(prepared.quote, ticket);
+        mark('dispatch_port_returned');
         if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
         const normalized = partitionRecognitionReply(reply.value, projection, projectionBasis, budget,
           id => ports.sourceCase(id, source, frame));
@@ -220,6 +250,7 @@ export async function coordinateRecognitionTurn<Ticket>(
           throw new TypeError('ANALYZER_VALIDATION_RECEIPT');
         }
         verified = checked;
+        mark('model_verified');
       } catch (error) {
         const transportBlock = terminalTransportDetail(error);
         if (transportBlock) return blocked(transportBlock);
@@ -233,6 +264,7 @@ export async function coordinateRecognitionTurn<Ticket>(
       if (!rowsMatch(resolved, unresolvedData) || resolved.some(row => ['ready_needs_data', 'view_ready', 'command_ready'].includes(row.status))) {
         return blocked('data_receipt');
       }
+      mark('data_resolved');
       for (const row of resolved) {
         const modelOnly = unresolvedData.find(branch => branch.id === row.id)?.facts.proof === 'model_only';
         outcomes.set(row.id, modelOnly && ready(row) ? { ...row, status: 'interpreted_needs_compilation',
@@ -244,6 +276,7 @@ export async function coordinateRecognitionTurn<Ticket>(
       const modes = new Map(views.map(row => [row.id, row.mode + '_ready']));
       const resolved = snapshot(await ports.resolveViewsAndCommands(Object.freeze(views), source, frame, budget));
       if (!rowsMatch(resolved, views) || resolved.some(row => row.status !== modes.get(row.id))) return blocked('view_receipt');
+      mark('context_resolved');
       for (const row of resolved) outcomes.set(row.id, row);
     }
     if (!await current()) return blocked('basis_changed');
@@ -252,10 +285,15 @@ export async function coordinateRecognitionTurn<Ticket>(
     if (ordered.some(ready)) {
       const { nodes, bindings } = await ports.graph(ordered, source, frame, budget);
       if (!nodes.some(node => node.visible)) return blocked('graph_receipt');
+      mark('graph_built');
+      mark('compile_started');
       const { envelope } = await compileRecognitionPlan({ nodes, bindings, ...frame }, ports.planProof, budget);
       if (envelope) {
+        mark('plan_compiled');
+        mark('execute_started');
         execution = await executeRecognitionPlan(envelope, ports.execution(ticket), budget);
         if (execution.status === 'stale' || execution.status === 'technical_block') return blocked(execution.status);
+        mark('plan_executed');
         planDigest = envelope.planDigest;
       } else {
         ordered = ordered.map(row => ready(row) ? { id: row.id, status: 'unresolved', detail: 'graph_blocked' } : row);
@@ -266,6 +304,14 @@ export async function coordinateRecognitionTurn<Ticket>(
       commitEvidence.set(result, { requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest });
       try { committed = await ports.commit(ticket, result, current); }
       finally { commitEvidence.delete(result); }
+    }
+    if (committed && trace?.valid) {
+      mark('committed');
+      if (trace.valid) try {
+        ports.observeTrace?.(freezeRecognitionValue({ stages: trace.stages,
+          sourcePartition: local.partition, classifiedBranches: ordered.length }),
+          Object.freeze({ requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest }));
+      } catch { /* Private observation cannot change a committed result. */ }
     }
     return committed ? { status: 'committed' as const, result } : blocked('commit_fenced');
   } catch (error) {

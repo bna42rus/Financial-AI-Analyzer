@@ -1,0 +1,103 @@
+import { strict as assert } from 'node:assert';
+import test from 'node:test';
+import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
+import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
+import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
+import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
+const b=(n=65536)=>recognitionWorkBudget(1000,()=>0,n);
+const basis={registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash,globalRevision:0};
+function source(text:string,entities:{name:string;id:string;role:string}[]=[], issuedBasis:JsonObject=basis){
+  const frame={requestId:'test-request',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(issuedBasis)};
+  const x=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities},b());
+  assert.equal(x.status,'issued');return x.source;
+}
+const loan='Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 0 процентов годовых; срок кредита: 12 месяцев; тип платежей: аннуитет';
+const deposit='Рассчитай вклад: сумма вклада: 10000 рублей; ставка вклада: 12 процентов годовых; срок вклада: 12 месяцев; капитализация: без капитализации';
+const percent='Рассчитай процент от суммы: исходная сумма: 12000 рублей; процент: 10 процентов';
+const val=(s:string)=>bindRecognitionCalculatorQuery(source(s),basis,b());
+test('whole-source registered calculators verify typed roles without invented defaults and use public Semantic signature',()=>{
+  for(const [text,op,args] of [[loan,'loan',{'loan.principal':'1200000','loan.annualRate':'0','loan.months':'12','loan.payment':'annuity'}],
+    [deposit,'deposit',{'deposit.principal':'1000000','deposit.annualRate':'12','deposit.months':'12','deposit.capitalization':false}],
+    [percent,'percentage',{'scenario.base':'1200000','scenario.percent':'10'}]] as const){
+    const p=val(text);assert.equal(p.status,'proven',JSON.stringify(p));
+    assert.deepEqual(p.node.parameters,args);assert.deepEqual(p.expectedTask.parameters,args);assert.equal(p.node.operation,op);
+    assert.equal(p.node.variant,'registered');assert.equal(p.expectedTask.operation,op==='deposit'?'deposit_projection':op);
+    assert.equal(p.node.requestedOutputs,undefined);assert.ok(Object.isFrozen(p.node.parameters));
+    assert.ok(p.obligations.every(o=>o.start<o.end&&text.slice(o.start,o.end)));
+    assert.equal(verifyRecognitionCalculatorCandidate(p,p.expectedTask,b()),true);
+  }
+});
+test('lexical variants, parameter order, explicit enums, word scales, comma decimals and proportional roles are compositional',()=>{
+  for(const text of ['Вычисли доля от суммы: процент: десять процентов; база расчета: две тысячи 500 рублей',
+    'Подсчитай десять процентов от две тысячи 500 рублей?', 'Посчитай 10% от 2500 ₽.',
+    'Посчитай доля от суммы: база расчета 2500 руб.; доля 10%']){
+    const p=val(text);assert.equal(p.status,'proven',text+' '+JSON.stringify(p));assert.deepEqual(p.node.parameters,{'scenario.percent':'10','scenario.base':'250000'});
+  }
+  const x=val('Подсчитай депозит: срок: 3 месяца; капитализация: ежемесячная капитализация; ставка: 12,5 процентов годовых; первоначальная сумма: 1000 рублей; ежемесячное пополнение: 100 рублей в месяц');
+  assert.equal(x.status,'proven',JSON.stringify(x));assert.equal(x.node.parameters!['deposit.annualRate'],'12.5');
+  assert.equal(x.node.parameters!['deposit.capitalization'],true);assert.equal(x.node.parameters!['deposit.monthlyAddition'],'10000');
+  const z=val(loan.replace('аннуитет','дифференцированные платежи'));assert.equal(z.status,'proven');assert.equal(z.node.parameters!['loan.payment'],'differentiated');
+});
+test('unknown, contradictory, stale, incomplete and effect-bearing requests do not receive a verified plan',()=>{
+  for(const text of [loan.replace('сумма кредита','ставка вклада'),loan.replace('12000 рублей','0 рублей'),
+    loan.replace('0 процентов годовых','0 процентов'),loan.replace('12 месяцев','12 дней'),loan.replace('аннуитет','аннуитет или дифференцированный'),loan.replace('аннуитет','равные регулярные платежи'),
+    loan+'; ставка кредита: 0 процентов годовых',loan+' если нет комиссий',loan+'; заплати с карты',loan.replace('Рассчитай','Сравни'),
+    loan.replace('Рассчитай кредит','Рассчитай график погашения'),loan.replace('тип платежей: аннуитет',''),deposit.replace('; капитализация: без капитализации',''),
+    deposit.replace('без капитализации','ежедневная капитализация'),deposit.replace('10000 рублей','10000 долларов'),deposit+'; налог: 13 процентов',
+    percent.replace('12000 рублей','12-15 рублей'),percent.replace('процент: 10','процент: 01.02'),percent.replace('10 процентов','10 процентов в месяц'),
+    'Рассчитай 2% от 100 рублей с комиссии','Рассчитай 2–3% от 100 рублей','Рассчитай 2% от суммы из прошлого отчета',
+    'Рассчитай 2 процента от 2 тысячи тысяч рублей','Переведи 5% от 100 рублей','Не рассчитай 2% от 100 рублей',
+    'Рассчитай 2% от 100 рублей, а затем заплати','Рассчитай 2 от 100 рублей','Рассчитай 2% от 100'])assert.equal(val(text).status,'unresolved',text);
+  const x=source(loan), p=bindRecognitionCalculatorQuery(x,basis,b());assert.equal(p.status,'proven');
+  assert.equal(bindRecognitionCalculatorQuery(structuredClone(x),basis,b()).status,'unresolved');
+  assert.equal(bindRecognitionCalculatorQuery(x,{...basis,globalRevision:1},b()).status,'unresolved');
+  assert.equal(bindRecognitionCalculatorQuery(x,basis,b(5)).status,'unresolved');
+  assert.equal(bindRecognitionCalculatorQuery(source(loan,[{id:'one',name:'кредит',role:'account'}]),basis,b()).status,'unresolved');
+  assert.equal(verifyRecognitionCalculatorCandidate(p,{...p.expectedTask,parameters:{...p.node.parameters,'loan.months':'13'}},b()),false);
+  assert.equal(verifyRecognitionCalculatorCandidate(p,{...p.expectedTask,conditions:{rows:{field:'status',op:'eq',value:'approved'}}},b()),false);
+  assert.equal(verifyRecognitionCalculatorCandidate(structuredClone(p),p.expectedTask,b()),false);
+  retireRecognitionExtractionSource(x);assert.equal(verifyRecognitionCalculatorCandidate(p,p.expectedTask,b()),false);
+});
+test('a bounded clause keeps original coordinates and its frame, without asserting independence of the whole source',()=>{
+  const text=loan+'\n'+percent,s=source(text),start=loan.length+1;
+  const a=bindRecognitionCalculatorQuery(s,basis,b(),{start,end:text.length,id:'second'});assert.equal(a.status,'proven',JSON.stringify(a));
+  assert.ok(a.obligations.every(o=>o.id.startsWith('second:')));assert.equal(a.expectedTask.id,'second');assert.equal(a.node.id,'second');assert.equal(a.frame.sourceDigest,recognitionDigest(text));
+  assert.ok(a.obligations.every(x=>x.start>=start));
+  assert.equal(bindRecognitionCalculatorQuery(s,basis,b()).status,'unresolved');
+  for(const spec of [{start:-1,end:text.length,id:'x'},{start,end:text.length+1,id:'x'},{start,end:text.length,id:'h1'}])
+    assert.equal(bindRecognitionCalculatorQuery(s,basis,b(),spec).status,'unresolved');
+});
+test('ordinary product clauses distinguish money, annual rate, duration and model from their grammatical roles, not number order',()=>{
+  const questions=[
+    ['Рассчитай кредит двенадцать тысяч рублей под 10% годовых на 12 месяцев, аннуитет','loan'],
+    ['Посчитай займ 12000 ₽ на двенадцать месяцев под 10 процентов в год, дифференцированные','loan'],
+    ['Рассчитай вклад на 50000 рублей на 12 месяцев под 10% годовых без капитализации','deposit'],
+    ['Вычисли депозит 50000 рублей под 10 годовых на 12 месяцев, ежемесячная капитализация','deposit'],
+  ] as const;
+  for(const [text,owner] of questions){const p=val(text);assert.equal(p.status,'proven',text+' '+JSON.stringify(p));
+    assert.equal(p.node.operation,owner);assert.equal(p.node.parameters![owner+'.months'],'12');assert.equal(p.node.parameters![owner+'.annualRate'],'10');
+    assert.equal(p.node.parameters![owner+'.principal'],owner==='loan'?'1200000':'5000000');
+  }
+  for(const q of ['Рассчитай кредит 12000 рублей под 10% на 12 месяцев, аннуитет',
+    'Рассчитай кредит 12000 рублей под 10% годовых на 12 рублей, аннуитет',
+    'Рассчитай кредит 12000 рублей под 10% годовых на 12 месяцев, равные регулярные платежи',
+    'Рассчитай кредит 12000 рублей под 10% годовых на 12 месяцев без страховки, аннуитет',
+    'Рассчитай кредит 12000 рублей под 10% годовых на 12 месяцев, аннуитет или дифференцированный',
+    'Рассчитай вклад 50000 рублей под 10 процентов годовых на 12 месяцев',
+    'Рассчитай вклад 50000 рублей под 10 процентов годовых на 12 месяцев с капитализацией',
+    'Рассчитай вклад 50000 рублей под 10 процентов годовых на 12 месяцев без капитализации по моему счету',
+    'Рассчитай вклад 50000 рублей под 10 процентов годовых на 12 месяцев ежедневная капитализация'])
+    assert.equal(val(q).status,'unresolved',q);
+});
+
+test('calculator source uses only an issued basis with explicitly neutral scoped globals, never a restricted or missing revision receipt',()=>{
+  const text='Посчитай 10% от 100 ₽';
+  const neutral={...basis,globalRevision:2,globalScope:'unfiltered',globalSnapshotDigest:'a'.repeat(64)};
+  const s=source(text,[],neutral);assert.equal(bindRecognitionCalculatorQuery(s,neutral,b()).status,'proven');
+  for(const sample of [{...neutral,globalScope:'restricted'},{...neutral,globalSnapshotDigest:'not-a-digest'},
+    {...basis,globalRevision:2}, {...basis,globalScope:'restricted',globalSnapshotDigest:neutral.globalSnapshotDigest}]){
+    assert.equal(bindRecognitionCalculatorQuery(source(text,[],sample),sample,b()).status,'unresolved');
+  }
+  assert.equal(bindRecognitionCalculatorQuery(s,{...neutral,globalRevision:3},b()).status,'unresolved');
+});

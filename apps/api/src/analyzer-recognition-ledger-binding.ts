@@ -4,7 +4,7 @@ import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recogn
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
-import { isIssuedRecognitionLedgerHead } from './analyzer-next-store.ts';
+import { isIssuedRecognitionLedgerHead, recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { RecognitionLedgerHead } from './analyzer-next-store.ts';
 import { recognitionExecutionDescriptors } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
@@ -16,6 +16,7 @@ import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 
 type Evidence = RecognitionExtractionSource['evidence'];
 type Span = Readonly<{ start: number; end: number }>;
+export type RecognitionLedgerSegment = Span & Readonly<{ id: string }>;
 type Metric = 'income' | 'expenses';
 type Period = Readonly<{ start: string; end: string }>;
 type MetricHit = Span & { key: Metric };
@@ -70,6 +71,16 @@ const horizontal = /[ \t\u00a0\u202f]/u;
 const wordChar = /[\p{L}\p{M}\p{N}_]/u;
 const continuation = /^[ \t\u00a0\u202f]*а(?![\p{L}\p{M}\p{N}_])/iu;
 const terminal = /^[.?!]$/u;
+// Clause ids are explicit Semantic /9 NewTask names, not generated Plan or
+// historic reference aliases. Canonical schema validation also runs in prove().
+const segmentId = /^(?!_ctx|h[0-9]+$(?![\s\S]))[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\s\S])/u;
+function safeLexicalCut(text: string, offset: number) {
+  if (offset === 0 || offset === text.length) return true;
+  const before = Array.from(text.slice(Math.max(0, offset - 2), offset)).at(-1)!;
+  const after = String.fromCodePoint(text.codePointAt(offset)!);
+  return !(/[\uD800-\uDBFF]/u.test(before) && /[\uDC00-\uDFFF]/u.test(after)) &&
+    !(wordChar.test(before) && wordChar.test(after)) && !/^\p{M}/u.test(after);
+}
 const surface = (text: string) => text.toLocaleLowerCase('ru-RU').replaceAll('ё', 'е');
 type PreviousAgreement = 'm_acc' | 'f_acc' | 'm_prep';
 // Lexeme-level grammar over independently extracted v4 spans, not query
@@ -162,21 +173,37 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
 /** All tokens come from the already issued v4 evidence. Only closed grammatical
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
-function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit'): ParsedTurn {
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit',
+  segment?: RecognitionLedgerSegment): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [] };
+  const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
+  // This leaf does not certify quoting/group scope. In particular a pair of
+  // delimiters outside the selected span can give the whole span another meaning.
   if (evidence.syntax.length || evidence.incomplete.length) return empty;
+  const outside = (s: Span) => s.end <= begin || s.start >= limit;
+  const crosses = (s: Span) => s.start < begin || s.end > limit;
+  if (segment) for (const n of evidence.wordNumbers) {
+    budget.tick();
+    if (!outside(n) && crosses(n)) return empty;
+  }
   const byStart = new Map<number, Evidence['lexical'][number][]>();
   const numbers = new Map<number, Evidence['numbers'][number]>();
   for (const token of evidence.lexical) {
     budget.tick();
-    if (token.kind === 'entity' || token.quoted) return empty;
+    if (outside(token)) continue;
+    if (crosses(token) || token.kind === 'entity' || token.quoted) return empty;
     const bucket = byStart.get(token.start);
     if (bucket) bucket.push(token); else byStart.set(token.start, [token]);
   }
-  for (const n of evidence.numbers) { budget.tick(); numbers.set(n.start, n); }
+  for (const n of evidence.numbers) {
+    budget.tick();
+    if (outside(n)) continue;
+    if (crosses(n)) return empty;
+    numbers.set(n.start, n);
+  }
   const skip = (p: number) => {
-    while (p < text.length && horizontal.test(text[p]!)) { budget.tick(); p++; }
+    while (p < limit && horizontal.test(text[p]!)) { budget.tick(); p++; }
     return p;
   };
   function tokens(p: number, kind: string, allowed: ReadonlySet<string>) {
@@ -186,7 +213,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   }
   function word(p: number, keyword: string) {
     const at = skip(p), end = at + keyword.length;
-    return text.slice(at, end).toLocaleLowerCase('ru-RU') === keyword &&
+    return end <= limit && text.slice(at, end).toLocaleLowerCase('ru-RU') === keyword &&
       !wordChar.test(text[at - 1] ?? '') && !wordChar.test(text[end] ?? '') ? end : null;
   }
   function number(p: number) {
@@ -202,7 +229,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   }
   function complete(p: number) {
     const at = skip(p);
-    return at === text.length || (terminal.test(text[at] ?? '') && skip(at + 1) === text.length);
+    return at === limit || (at < limit && terminal.test(text[at] ?? '') && skip(at + 1) === limit);
   }
   function candidates(p: number): { span: Span; period: PeriodRead }[] {
     const out: { span: Span; period: PeriodRead }[] = [];
@@ -274,7 +301,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     return out;
   }
 
-  const start = skip(0);
+  const start = skip(begin);
   if (mode === 'edit') {
     const conjunction = word(start, 'а');
     if (conjunction === null) return empty;
@@ -374,7 +401,7 @@ function makeObligations(p: Omit<Parsed, 'period'> & { period: Period }): Obliga
 type CalendarBasis = JsonObject & { readonly asOf: string; readonly timezone: string };
 function currentLedgerBasis(source: RecognitionExtractionSource, basis: JsonObject): basis is CalendarBasis {
   return !!descriptor && isIssuedRecognitionExtractionSource(source) &&
-    source.frame.basisDigest === recognitionDigest(basis) && basis.globalRevision === 0 &&
+    source.frame.basisDigest === recognitionDigest(basis) && recognitionHasUnfilteredLedgerScope(basis) &&
     basis.registryVersion === recognitionWire.registry.version && basis.registryHash === recognitionWire.registryHash &&
     typeof basis.asOf === 'string' && typeof basis.timezone === 'string';
 }
@@ -428,21 +455,35 @@ function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: 
  * and fixed initial global scope. Periods including the local current day or
  * future are out of this date-only leaf (the adapter has no asOf clipping).
  * This function can neither read financial data, authorize a lease, nor execute. */
-export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, basis: JsonObject, budget: RecognitionWorkBudget) {
+export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, basis: JsonObject, budget: RecognitionWorkBudget,
+  segment?: RecognitionLedgerSegment) {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
-  if (continuation.test(source.evidence.text)) return unresolved('unproved_ledger_source');
+  const text = source.evidence.text;
+  // The coordinator owns proof of the complete partition and branch independence;
+  // this binder proves just this interval, using *only* original issued evidence.
+  // Never create a substring extraction source or shift normalized offsets.
+  if (segment !== undefined && (!segment || !Number.isSafeInteger(segment.start) || !Number.isSafeInteger(segment.end) ||
+      segment.start < 0 || segment.end > text.length || segment.end <= segment.start ||
+      typeof segment.id !== 'string' || !segmentId.test(segment.id) ||
+      !safeLexicalCut(text, segment.start) || !safeLexicalCut(text, segment.end))) {
+    return unresolved('invalid_ledger_segment');
+  }
+  if (continuation.test(segment ? text.slice(segment.start, segment.end) : text)) return unresolved('unproved_ledger_source');
   try {
     const today = currentDay(basis);
-    const matches = parse(source.evidence, today, budget, 'standalone').standalone.map(row =>
+    const matches = parse(source.evidence, today, budget, 'standalone', segment).standalone.map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
     const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period }), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
     const p = unique.values().next().value!;
     const rejected = rejectPeriod(p.period, today, basis.timezone, budget);
     if (rejected) return unresolved(rejected);
-    const node = ledgerNode(p.metric.key, p.period);
-    return prove('standalone', source, { ...signature, parameters: node.parameters!, conditions: ledgerConditions(p.period) },
-      node, makeObligations(p), budget);
+    const node = { ...ledgerNode(p.metric.key, p.period), id: segment?.id ?? nodeId };
+    const task = { ...signature, ...(segment ? { id: segment.id } : {}),
+      parameters: node.parameters!, conditions: ledgerConditions(p.period) };
+    const obligations = makeObligations(p).map(o => segment
+      ? { ...o, id: segment.id + ':' + o.id, atom: { ...o.atom, branch: segment.id } } : o);
+    return prove('standalone', source, task, node, obligations, budget);
   } catch (error) {
     return unresolved(reason(error));
   }
@@ -506,8 +547,9 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
     const serialized = JSON.stringify({ tasks: [candidate] });
     budget.tick(serialized.length);
     const actual = decodeRecognitionSemantic(serialized).tasks[0]!;
-    const { id: _id, emit, ...rest } = actual;
-    if (emit === false || !isDeepStrictEqual(rest, proof.expectedTask)) return false;
+    const { id, emit, ...rest } = actual;
+    const scoped = proof.expectedTask.id !== undefined;
+    if (emit === false || !isDeepStrictEqual(scoped ? { ...rest, id } : rest, proof.expectedTask)) return false;
     const claims: Coverage['claims'][number][] = [];
     const origins: Coverage['origins'][number][] = [{ occurrence: 'scope', kind: 'registered_policy', atom: defaultScope }];
     if (proof.mode === 'edit') {
@@ -536,8 +578,12 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
       { occurrence: 'period', atom: period((actual.conditions as JsonObject).rows!), sourceObligations: ['period'] },
     );
     claims.push({ occurrence: 'scope', atom: defaultScope });
-    return compareRecognitionCoverage({ original: source.evidence.text, obligations: proof.obligations, claims,
-      origins, issues: [], hard,
+    const key = (name: string) => proof.node.id + ':' + name;
+    return compareRecognitionCoverage({ original: source.evidence.text, obligations: proof.obligations,
+      claims: scoped ? claims.map(c => ({ ...c, occurrence: key(c.occurrence), atom: { ...c.atom, branch: proof.node.id },
+        ...(c.sourceObligations ? { sourceObligations: c.sourceObligations.map(key) } : {}) })) : claims,
+      origins: scoped ? origins.map(o => ({ ...o, occurrence: key(o.occurrence), atom: { ...o.atom, branch: proof.node.id } })) : origins,
+      issues: [], hard,
       grammarComplete: true, model: false, readOnlyInterpretation: true, materialAlternative: false }, budget).proof === 'true';
   } catch (error) {
     if (error instanceof RecognitionWorkLimit || error instanceof TypeError) return false;

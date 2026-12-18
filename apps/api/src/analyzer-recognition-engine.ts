@@ -1,11 +1,19 @@
 import { isDeepStrictEqual } from 'node:util';
+import { calculatorText } from '../../../packages/analyzer/src/calculators.ts';
+import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
+import { sectionFacts } from '../../../packages/analyzer/src/report.ts';
+import type { ReportSection } from '../../../packages/analyzer/src/report.ts';
 import { factDisplay } from '../../../packages/analyzer/src/fact-display.ts';
 import { registryVersion } from '../../../packages/analyzer/src/registry.ts';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { AssistantProvider } from './analyzer-assistant-provider.ts';
 import { isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
-import { recognitionExecutionKey } from './analyzer-recognition-catalogue.ts';
+import { bindRecognitionCalculatorQuery } from './analyzer-recognition-calculator-binding.ts';
+import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
+import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
+import type { RecognitionExecution } from './analyzer-recognition-plan.ts';
+import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionContract } from './analyzer-recognition-dispatch.ts';
 import type { RecognitionCertificate } from './analyzer-recognition-dispatch.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
@@ -14,8 +22,8 @@ import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyReco
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import { coordinateRecognitionTurn } from './analyzer-recognition-turn.ts';
-import type { RecognitionCoordinatorPorts } from './analyzer-recognition-turn.ts';
-import { freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
+import type { RecognitionCoordinatorPorts, RecognitionCoordinatorTrace } from './analyzer-recognition-turn.ts';
+import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import { completionEndpoints } from './benchmark-transport.ts';
 import { HttpError } from './types.ts';
@@ -24,9 +32,11 @@ type StoreArgs = Parameters<typeof runNextRecognitionPublicationRequest>;
 type Staged = Parameters<RecognitionCoordinatorPorts<object>['commit']>[1];
 type Branch = Awaited<ReturnType<RecognitionCoordinatorPorts<object>['bind']>>['branches'][number];
 type PositiveLedgerProof = Extract<ReturnType<typeof bindRecognitionLedgerQuery>, { status: 'proven' }>;
+type PositiveCalculatorProof = Extract<ReturnType<typeof bindRecognitionCalculatorQuery>, { status: 'proven' }>;
+type Meaning = PositiveLedgerProof | PositiveCalculatorProof;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
-type ObservedSourceProof = Pick<PositiveLedgerProof, 'expectedTask' | 'obligations' | 'node'>;
-export type RecognitionHttpStageObservation = Readonly<ObservationScope & (
+type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
+export type RecognitionHttpStageObservation = Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionSemantic; taskId: string; sourceProof: ObservedSourceProof } |
   { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: PositiveLedgerProof['mode']; sourceProof: ObservedSourceProof } |
   ({ stage: 'compiled_plan'; sourceProof: ObservedSourceProof } & Pick<SealedRecognitionPlan, 'plan' | 'planDigest' | 'registryHash' |
@@ -100,7 +110,7 @@ export function matchesRecognitionHttpBasis(basis: Readonly<JsonObject>, certifi
   return Object.entries(required).every(([key, value]) => Object.hasOwn(basis, key) && basis[key] === value);
 }
 
-function detectorBranch(id: string, proof: PositiveLedgerProof | null, origin: 'local' | 'model', mockParser: boolean): Branch {
+function detectorBranch(id: string, proof: Meaning | null, origin: 'local' | 'model', mockParser: boolean): Branch {
   const verified = !!proof && (origin === 'model' || !mockParser);
   return { id, facts: { origin, access: 'allowed', proof: verified ? 'true' : 'unknown',
     sourceIntact: !!proof, modelPermitted: !!proof && mockParser, budgetAvailable: !!proof && mockParser,
@@ -114,26 +124,125 @@ const integer = /^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u;
 const object = (value: JsonValue | undefined): value is JsonObject => value !== null && value !== undefined &&
   typeof value === 'object' && !Array.isArray(value);
 
-function answerFrom(staged: Staged, usedMock: boolean): Answer {
-  const { execution } = staged;
-  const fact = execution?.outputs.length === 1 && execution.outputs[0]?.outputs.length === 1 &&
-    execution.outputs[0].outputs[0]?.key === ledgerTotalKey && execution.outputs[0].outputs[0].fact;
+const nativeOwners = new Set(['loan', 'deposit', 'percentage']);
+const nativeLabels: Readonly<Record<string, string>> = { loan: 'Кредит', deposit: 'Вклад', percentage: 'Процент от суммы' };
+type RootOutput = NonNullable<Staged['execution']>['outputs'][number];
+
+// Only present server-issued factual outputs, with the exact native calculator
+// formatter. The engine is not an alternate evaluator or a free-text renderer.
+function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning): { answer: Answer; label: string } {
+  const descriptor = recognitionExecutionKey(proof.node);
+  const output = root.outputs.length === 1 ? root.outputs[0] : null;
+  const fact = output?.fact;
   if (!fact || fact.quality === 'unavailable') {
-    return { registryVersion, mode: 'unavailable',
-      text: execution ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
-        'Этот запрос не удалось подтвердить. В этом режиме доступна только общая сумма доходов или расходов за конкретный период.' };
+    return { label: 'Не рассчитано', answer: { registryVersion, mode: 'unavailable',
+      text: descriptor === ledgerKey ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
+        'Для этого расчёта не подтверждён результат.' } };
+  }
+  if (output.key === recognitionResultKey && fact.quality === 'exact' && fact.type === 'display_result' &&
+      fact.role === 'display' && !fact.referenceEligible && fact.provenance.locator === 'native_result' &&
+      typeof fact.provenance.owner === 'string' && nativeOwners.has(fact.provenance.owner) && object(fact.value) &&
+      fact.value.kind === fact.provenance.owner && object(fact.value.input) && fact.value.input.kind === fact.value.kind &&
+      proof.node.variant === 'registered' && descriptor !== ledgerKey) {
+    // Verified at native invoke/verifyResult/verifyOutput. This is not a
+    // provider-supplied object and is never rehydrated from an arbitrary JSON.
+    const calculation = fact.value as unknown as CalculatorResult;
+    return { label: nativeLabels[fact.provenance.owner]!, answer: { registryVersion, mode, calculation,
+      text: calculatorText(calculation) } };
   }
   const metric = fact.provenance.metric, period = fact.provenance.period;
-  if (fact.type !== 'money' || fact.role !== 'money' || fact.provenance.unit !== 'RUB' || typeof fact.value !== 'string' ||
-      !integer.test(fact.value) || (metric !== 'income' && metric !== 'expenses') ||
-      !object(period) || typeof period.start !== 'string' || typeof period.end !== 'string') {
+  if (descriptor !== ledgerKey || output.key !== ledgerTotalKey || fact.type !== 'money' || fact.role !== 'money' ||
+      fact.provenance.unit !== 'RUB' || typeof fact.value !== 'string' || !integer.test(fact.value) ||
+      (metric !== 'income' && metric !== 'expenses') || !object(period) ||
+      typeof period.start !== 'string' || typeof period.end !== 'string') {
     throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
   }
   const label = metric === 'income' ? 'Доходы' : 'Расходы';
-  return { registryVersion, mode: usedMock ? 'ai' : 'deterministic',
+  return { label, answer: { registryVersion, mode,
     text: label + ' по сохранённым операциям за период с ' + period.start + ' до ' + period.end + ' (не включая): ' +
       factDisplay(fact.value, 'money') + (fact.quality === 'partial' ? '. Полнота выписок не подтверждена.' :
-        '. Сверено по известным счетам в рабочем пространстве.') };
+        '. Сверено по известным счетам в рабочем пространстве.') } };
+}
+
+function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
+  if (!staged.execution?.outputs.length) return { registryVersion, mode: 'unavailable',
+    text: 'Не удалось однозначно определить расчёт и все его условия.' };
+  const mode = usedMock ? 'ai' : 'deterministic';
+  // Preserve the request order, not an incidental graph traversal order.
+  const parts = proofs.map(proof => {
+    const row = staged.execution!.outputs.find(row => row.id === proof.node.id);
+    if (!row) throw new TypeError('ANALYZER_RECOGNITION_MISSING_ROOT');
+    return rootAnswer(row, mode, proof);
+  });
+  if (!parts.length || parts.length !== staged.execution.outputs.length) throw new TypeError('ANALYZER_RECOGNITION_MISSING_ROOT');
+  if (parts.length === 1) return parts[0]!.answer;
+  const sections: ReportSection[] = parts.map(({ answer, label }, i) => ({ index: i + 1, label,
+    ...(answer.mode === 'unavailable' ? { error: { code: 'UNAVAILABLE', text: answer.text } } :
+      answer.calculation ? { calculation: answer.calculation } : { answer }) }));
+  return { registryVersion, mode: parts.every(p => p.answer.mode === 'unavailable') ? 'unavailable' : mode,
+    text: parts.map(({ answer, label }, i) => (i + 1) + '. ' + label + ': ' + answer.text).join('\n'),
+    report: { version: 'cashneuro-report/1', sections, facts: sections.flatMap(sectionFacts), narrative: [] } };
+}
+
+type Segment = { start: number; end: number; id: string };
+// A punctuation mark alone is not independence. A dictionary parallel
+// operator must sit between two complete, self-contained affirmative tasks.
+// An internal semicolon is deliberately left to a leaf's field grammar.
+function independentSegments(source: RecognitionExtractionSource, budget: RecognitionWorkBudget): Segment[] | null {
+  const { text, lexical, syntax } = source.evidence;
+  if (syntax.length) return null;
+  const marks: { start: number; end: number; marker: {start:number;end:number};
+    conjunction: {start:number;end:number} | null }[] = [];
+  const space = /[ \t\n\r\u00a0\u202f]/u;
+  const word = /[\p{L}\p{M}\p{N}_]/u;
+  const beforeSpace = (at: number) => { while (at > 0 && space.test(text[at - 1]!)) { budget.tick(); at--; } return at; };
+  for (const token of lexical) {
+    budget.tick();
+    if (token.kind !== 'marker' || token.key !== 'parallel' || token.quoted) continue;
+    // A semicolon or comma, or a separately written copulative/adversative
+    // conjunction, must introduce the explicit parallel operator. The colon
+    // is optional before a new complete task, never an omitted parameter.
+    let left = beforeSpace(token.start), right = token.end;
+    let conjunction: {start:number;end:number} | null = null;
+    if (left < token.start && left > 0 && /^[иа]$/iu.test(text[left - 1]!) &&
+        (!text[left - 2] || !word.test(text[left - 2]!))) {
+      conjunction = { start:left - 1, end:left };
+      left = beforeSpace(left - 1);
+    }
+    if (left > 0 && (text[left - 1] === ';' || text[left - 1] === ',')) left--;
+    else if (!conjunction) continue;
+    if (text[right] === ':') right++;
+    else if (!space.test(text[right] ?? '')) continue;
+    // Report/1 only defines fact references s1..s5.
+    if (marks.length >= 4) return null;
+    marks.push({ start: left, end: right, marker: token, conjunction });
+  }
+  if (!marks.length) return null;
+  const segments: Segment[] = [];
+  let start = 0;
+  for (const mark of marks) {
+    if (mark.start <= start || lexical.some(x => {
+      budget.tick();
+      if (x.start >= mark.end || x.end <= mark.start) return false;
+      if (!x.quoted && x.kind === 'marker' && x.key === 'parallel' &&
+          x.start === mark.marker.start && x.end === mark.marker.end) return false;
+      // «независимо друг от друга» includes the separate preposition «от»
+      // (range). It has no range arguments here: the whole v4 lexicalized
+      // operator consumes it. Reject entity matches, cross-boundary tokens,
+      // and distinct alternative readings of the complete operator.
+      if (!x.quoted && x.kind === 'marker' && x.key === 'range' &&
+          x.start > mark.marker.start && x.end < mark.marker.end &&
+          text.slice(x.start, x.end).toLocaleLowerCase('ru') === 'от') return false;
+      if (!x.quoted && (x.kind === 'marker' || x.kind === 'operator') && mark.conjunction &&
+          x.start === mark.conjunction.start && x.end === mark.conjunction.end) return false;
+      return true;
+    })) return null;
+    segments.push({ start, end: mark.start, id: 'part-' + (segments.length + 1) });
+    start = mark.end;
+  }
+  if (start >= text.length) return null;
+  segments.push({ start, end: text.length, id: 'part-' + (segments.length + 1) });
+  return segments;
 }
 
 function blockedStatus(detail: string): string {
@@ -146,7 +255,7 @@ function blockedStatus(detail: string): string {
   }
 }
 
-const observedSourceProof = ({ expectedTask, obligations, node }: PositiveLedgerProof): ObservedSourceProof =>
+const observedSourceProof = ({ expectedTask, obligations, node }: Meaning): ObservedSourceProof =>
   ({ expectedTask, obligations, node });
 
 async function executeTurn(context: NextRecognitionPublicationContext, runtime: Runtime, deadline: number,
@@ -154,10 +263,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const { question: original, requestId } = context.environment;
   let source: RecognitionExtractionSource | undefined;
-  let proof: PositiveLedgerProof | null = null;
+  let proofs: Meaning[] = [];
+  // The explicitly counterfactual parser fixture applies only to the same
+  // independently proved whole-source ledger query as before.
+  let mockProof: PositiveLedgerProof | null = null;
   let ledgerHead: RecognitionLedgerHead | null = null;
-  const sourceProofCurrent = () => !!proof && !!source && isIssuedRecognitionExtractionSource(source) &&
-    (proof.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source.frame));
+  const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
+    proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
+      p.frame.basisDigest === source!.frame.basisDigest &&
+      (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)));
+  const branchId = (proof: Meaning) => proofs.length === 1 ? 'request' : proof.node.id;
   let plan: SealedRecognitionPlan | undefined;
   let claimed = false, usedMock = false;
   const { certificate } = runtime;
@@ -173,9 +288,18 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     return { sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest, evidence: { authority: source ? 'issued' : 'unavailable' } };
   };
   const ledger = recognitionLedgerExecutionPorts(context);
+  const calculator = recognitionCalculatorExecutionPorts();
+  function port(d: RecognitionExecution) {
+    if (d.key === ledgerKey && d.owner === 'ledger') return ledger;
+    if (d.adapter === 'calculator' && nativeOwners.has(d.owner)) return calculator;
+    throw new TypeError('ANALYZER_RECOGNITION_ADAPTER_UNSUPPORTED');
+  }
   const localTicket = Object.freeze({});
   const ports: RecognitionCoordinatorPorts<object> = {
     now: () => performance.now(),
+    ...(captureStage ? { observeTrace: (trace: RecognitionCoordinatorTrace, frame: ObservationScope) =>
+      captureStage({ stage: 'coordinator_trace', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
+        basisDigest: frame.basisDigest, trace }) } : {}),
     authorize: (frame, ticket) => frame.basisDigest === recognitionDigest(context.basis) &&
       frame.requestId === requestId && (ticket === undefined || ticket === localTicket) ? current() : Promise.resolve(false),
     claim: async () => {
@@ -186,97 +310,138 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     extract: requireSource,
     bind: async (sourceReceipt, frame, budget) => {
       if (source && isIssuedRecognitionExtractionSource(source)) {
-        const candidate = bindRecognitionLedgerQuery(source, frame.basis, budget);
-        if (candidate.status === 'proven') proof = candidate;
-        else {
-          // The edit binder consumes the entire continuation before this
-          // lazy read. Only an authenticated immediate head can supply the
-          // metric; no saved output or prior financial value enters the Plan.
-          const issuedSource = source;
-          const edited = await bindRecognitionLedgerPeriodEdit(issuedSource, frame.basis, async () => {
-            const head = await context.readRecognitionLedgerHead();
-            if (!head || !isIssuedRecognitionLedgerHead(head, issuedSource.frame)) return null;
-            ledgerHead = head;
-            return head;
-          }, budget);
-          if (edited.status === 'proven') proof = edited;
+        const issuedSource = source;
+        const bindLeaf = (span?: Segment) => {
+          const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget, span);
+          if (read.status === 'proven') return read;
+          const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget, span);
+          return calc.status === 'proven' ? calc : null;
+        };
+        const segments = independentSegments(issuedSource, budget);
+        if (segments) {
+          const bound = segments.map(span => bindLeaf(span));
+          if (bound.every((p, i): p is Meaning => !!p && p.node.id === segments[i]!.id)) proofs = bound;
+        } else {
+          const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
+          if (read.status === 'proven') { proofs = [read]; if (certificate) mockProof = read; }
+          else {
+            const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget);
+            if (calc.status === 'proven') proofs = [calc];
+            else {
+              const edited = await bindRecognitionLedgerPeriodEdit(issuedSource, frame.basis, async () => {
+                const head = await context.readRecognitionLedgerHead();
+                if (!head || !isIssuedRecognitionLedgerHead(head, issuedSource.frame)) return null;
+                ledgerHead = head;
+                return head;
+              }, budget);
+              if (edited.status === 'proven') proofs = [edited];
+            }
+          }
         }
       }
-      const exerciseMock = !!certificate && proof?.mode !== 'edit';
-      if (captureStage && proof && !exerciseMock) {
-        captureStage({ stage: 'verified_local_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
-          basisDigest: frame.basisDigest, semantic: proof.semantic, mode: proof.mode, sourceProof: observedSourceProof(proof) });
+      // Normalize composed Semantic /9 even when no observer is attached;
+      // the observer must not change admissibility. Only binders, never the
+      // request, assign task IDs. Inherited edits stay single and unmodified.
+      const first = proofs[0];
+      if (first && !mockProof) {
+        const semantic = proofs.length === 1 ? first.semantic : decodeRecognitionSemantic(JSON.stringify({
+          tasks: proofs.map(p => ({ ...p.expectedTask, id: p.node.id })),
+        }));
+        captureStage?.({ stage: 'verified_local_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
+          basisDigest: frame.basisDigest, semantic, mode: first.mode, sourceProof: observedSourceProof(first),
+          sourceProofs: proofs.map(observedSourceProof) });
       }
-      return { ...sourceReceipt, partition: proof && !exerciseMock ? 'exact_partition' : 'opaque',
-        branches: [detectorBranch('request', proof, 'local', exerciseMock)] };
+      return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
+        branches: first ? proofs.map(p => detectorBranch(branchId(p), p, 'local', !!mockProof)) :
+          [detectorBranch('request', null, 'local', false)] };
     },
     resolve: refused,
     project: async needs => ({
-      candidates: ['family:ledger'], complete: proof?.mode === 'standalone' && needs.length === 1,
-      canValidate: proof?.mode === 'standalone',
+      candidates: ['family:ledger'], complete: !!mockProof && needs.length === 1,
+      canValidate: !!mockProof,
       fullSource: !!source, context: [], requiredFeatures: [],
     }),
     countTokens: runtime.countTokens,
     dispatch: async (quote, ticket) => {
-      if (!certificate || proof?.mode !== 'standalone' || ticket !== localTicket || usedMock) return refused();
+      if (!certificate || !mockProof || ticket !== localTicket || usedMock) return refused();
       usedMock = true;
       return context.dispatchPrimary(quote);
     },
     sourceCase: () => null,
     verifyCandidate: async (decoded, projection, needs, _source, _local, frame, budget) => {
       const row = decoded.rows[0];
-      if (proof?.mode !== 'standalone' || !source || !sourceProofCurrent() || needs.length !== 1 || needs[0]?.id !== 'request' ||
+      if (!mockProof || !source || !sourceProofCurrent() || needs.length !== 1 || needs[0]?.id !== 'request' ||
           projection.basisDigest !== source.frame.basisDigest || decoded.rows.length !== 1 || decoded.frame.issues?.length ||
-          decoded.blocked.length || row?.status !== 'leaf' || !verifyRecognitionLedgerCandidate(proof, row.task, budget)) return refused();
+          decoded.blocked.length || row?.status !== 'leaf' || !verifyRecognitionLedgerCandidate(mockProof, row.task, budget)) return refused();
       captureStage?.({ stage: 'verified_synthetic_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
-        basisDigest: frame.basisDigest, semantic: decoded.frame, taskId: row.id, sourceProof: observedSourceProof(proof) });
+        basisDigest: frame.basisDigest, semantic: decoded.frame, taskId: row.id, sourceProof: observedSourceProof(mockProof), sourceProofs: [observedSourceProof(mockProof)] });
       return { sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest, partition: 'exact_partition',
-        fullCoverage: true, localPreserved: true, branches: [detectorBranch('request', proof, 'model', true)] };
+        fullCoverage: true, localPreserved: true, branches: [detectorBranch('request', mockProof, 'model', true)] };
     },
     resolveData: refused,
     resolveViewsAndCommands: refused,
     graph: async outcomes => {
-      if (!proof || !sourceProofCurrent() || outcomes.length !== 1 || outcomes[0]?.status !== 'semantic_ready' ||
-          !isDeepStrictEqual(outcomes[0]?.nodes, [proof.node])) return refused();
-      return { nodes: [proof.node], bindings: [] };
+      if (!sourceProofCurrent() || outcomes.length !== proofs.length || !proofs.every(p => {
+        const branch = outcomes.find(o => o.id === branchId(p));
+        return branch?.status === 'semantic_ready' && isDeepStrictEqual(branch.nodes, [p.node]);
+      })) return refused();
+      return { nodes: proofs.map(p => p.node), bindings: [] };
     },
     planProof: {
       current,
-      verifyNode: async (node, descriptor, frame) => !!source && !!proof && sourceProofCurrent() &&
+      verifyNode: async (node, descriptor, frame) => !!source && sourceProofCurrent() &&
         source.frame.requestId === frame.requestId && source.frame.sourceDigest === frame.sourceDigest &&
-        source.frame.basisDigest === frame.basisDigest && descriptor.key === ledgerKey && isDeepStrictEqual(node, proof.node),
+        source.frame.basisDigest === frame.basisDigest && descriptor.key === recognitionExecutionKey(node) &&
+        (descriptor.key === ledgerKey && descriptor.owner === 'ledger' ||
+          descriptor.adapter === 'calculator' && nativeOwners.has(descriptor.owner) && node.variant === 'registered') &&
+        proofs.some(p => isDeepStrictEqual(p.node, node)),
       verifyBinding: async () => false,
     },
     execution: ticket => ({
-      ...ledger, current,
+      current,
+      invoke: (step, desc, inputs, sealed, budget) => port(desc).invoke(step, desc, inputs, sealed, budget),
+      verifyResult: (result, step, desc, sealed, budget) => port(desc).verifyResult(result, step, desc, sealed, budget),
+      verifyOutput: (fact, output, result, desc, sealed, budget) => port(desc).verifyOutput(fact, output, result, desc, sealed, budget),
+      verifyIndependentOutput: async () => false,
       claimExecution: async envelope => {
         if (ticket !== localTicket || plan || !await current() || !sourceProofCurrent()) return false;
         // Reconfirm the same private head at the execution fence; C10 also
         // checks it in the final guarded publication transaction.
-        if (proof?.mode === 'edit' && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
+        if (proofs.some(p => p.mode === 'edit') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
         plan = envelope;
-        if (captureStage && proof) {
+        if (captureStage && proofs[0]) {
           const { requestId, sourceDigest, basisDigest, plan: compiled, planDigest, registryHash,
             nodes, bindings, visibleRoots, blocked, pruned } = envelope;
           captureStage({ stage: 'compiled_plan', requestId, sourceDigest, basisDigest, plan: compiled, planDigest, registryHash,
-            nodes, bindings, visibleRoots, blocked, pruned, sourceProof: observedSourceProof(proof) });
+            nodes, bindings, visibleRoots, blocked, pruned, sourceProof: observedSourceProof(proofs[0]), sourceProofs: proofs.map(observedSourceProof) });
         }
         return true;
       },
       verifyResultBinding: async () => false,
       materialize: refused,
       validateMaterialized: async (step, execution, sources, envelope) => ticket === localTicket && envelope === plan &&
-        sources.length === 0 && step.operation === ledgerKey && execution.key === ledgerKey,
+        sources.length === 0 && sourceProofCurrent() && step.operation === execution.key &&
+        isDeepStrictEqual(step, envelope.plan.steps.find(candidate => candidate.id === step.id)) &&
+        proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key),
       classifyError: async () => 'global',
     }),
     commit: async (ticket, staged, stillCurrent) => {
       if (ticket !== localTicket || staged.planDigest !== (plan?.planDigest ?? null) || !await stillCurrent()) return false;
-      const dependencyIds = plan ? await ledger.readVerifiedDependencies(plan) : null;
-      if ((staged.execution?.status === 'ok' || staged.execution?.status === 'partial') && !dependencyIds) return false;
-      const statementFileIds = plan ? await ledger.readVerifiedStatementDependencies(plan) : null;
-      if (staged.execution?.status === 'ok' && !statementFileIds?.length) return false;
+      const transactions = new Set<string>(), files = new Set<string>(), ledgerRows: RootOutput[] = [];
+      for (const row of staged.execution?.outputs ?? []) {
+        const p = proofs.find(p => p.node.id === row.id);
+        if (!p || !plan) return false;
+        if (recognitionExecutionKey(p.node) === ledgerKey && row.outputs.some(x => x.fact.quality !== 'unavailable')) ledgerRows.push(row);
+      }
+      const lineage = plan && ledgerRows.length ? await ledger.readVerifiedRootLineages(plan, ledgerRows.map(row => row.id)) : null;
+      for (const row of ledgerRows) {
+        const deps = lineage?.get(row.id);
+        if (!deps || row.outputs.some(x => x.fact.quality === 'exact') && !deps.statements.length) return false;
+        for (const id of deps.transactions) transactions.add(id);
+        for (const id of deps.statements) files.add(id);
+      }
       await runtime.beforePublication?.();
-      return context.commit(staged, answerFrom(staged, usedMock), dependencyIds ?? [], deadline, statementFileIds ?? []);
+      return context.commit(staged, answerFrom(staged, usedMock, proofs), [...transactions].sort(), deadline, [...files].sort());
     },
     // The durable lease is always released by the outer store's finally block.
     release: async () => {},

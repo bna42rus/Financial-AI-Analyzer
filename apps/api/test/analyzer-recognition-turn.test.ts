@@ -180,3 +180,43 @@ test('model-only interpretation requires all hard checks and never admits an eff
   assert.equal(decideRecognition({ ...safe, proof: 'false', repairAvailable: true, repairUsed: true }), 'unresolved');
   assert.equal(decideRecognition({ ...facts, access: 'denied' }), 'reject_access');
 });
+
+test('private trace records only occurred coordinator milestones after a successful commit', async () => {
+  for (const mode of ['local', 'model'] as const) {
+    const h = harness(mode);
+    const traces: Parameters<NonNullable<RecognitionCoordinatorPorts<string>['observeTrace']>>[] = [];
+    const ports: RecognitionCoordinatorPorts<string> = { ...h.ports,
+      observeTrace(...args) { traces.push(args); throw Error('private observer cannot change a committed result'); },
+    };
+    const turn = input();
+    assert.equal((await coordinateRecognitionTurn(turn, ports)).status, 'committed');
+    assert.equal((await coordinateRecognitionTurn(turn, ports)).status, 'replay');
+    assert.equal(traces.length, 1);
+    const [trace, frame] = traces[0]!;
+    assert.deepEqual(Object.keys(frame).sort(), ['basisDigest', 'requestId', 'sourceDigest']);
+    assert.equal(frame.requestId, turn.requestId);
+    assert.deepEqual(trace.stages.map(row => row.stage), ['claimed', 'extract_started', 'source_extracted', 'local_bound', 'local_classified',
+      ...(mode === 'model' ? ['dispatch_port_entered', 'dispatch_port_returned', 'model_verified'] : []),
+      'graph_built', 'compile_started', 'plan_compiled', 'execute_started', 'plan_executed', 'committed']);
+    assert.equal(trace.sourcePartition, mode === 'model' ? 'opaque' : 'exact_partition');
+    assert.equal(trace.classifiedBranches, 1);
+    assert.ok(Object.isFrozen(trace) && Object.isFrozen(trace.stages) && trace.stages.every(row => Object.isFrozen(row)));
+    assert.ok(trace.stages.every((row, i) => row.elapsedMs >= (trace.stages[i - 1]?.elapsedMs ?? 0)));
+    assert.equal(h.seen.dispatch, mode === 'model' ? 1 : 0);
+  }
+});
+
+test('a refused or unconfirmed commit has no delivered coordinator trace', async () => {
+  for (const fail of ['refuse', 'unknown'] as const) {
+    const h = harness('local');
+    let seen = 0;
+    const result = await coordinateRecognitionTurn(input(), { ...h.ports,
+      async commit() { if (fail === 'unknown') throw Error('ambiguous commit'); return false; },
+      observeTrace() { seen++; },
+    });
+    assert.equal(result.status, 'blocked');
+    assert.equal(h.seen.calculate, 1);
+    assert.equal(h.seen.released, 1);
+    assert.equal(seen, 0);
+  }
+});

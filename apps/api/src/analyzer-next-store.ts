@@ -10,6 +10,7 @@ import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Answer,Quota} from '../../../packages/analyzer/src/types.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
+import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
 import {AssistantError,cleanAssistantQuestion,profileCalendar} from '../../../packages/analyzer/src/assistant-plan.ts';
 import {sealNextSession,restoreNextSessionForStore,nextCheckpointVersion} from './analyzer-next-checkpoint.ts';
 import {assistantWorkflowVersion} from './assistant-workflow.ts';
@@ -51,10 +52,26 @@ export type NextStoreContext={session:PrototypeSession;environment:Environment;c
  // Optional recognition port is lazy: legacy turns do not pay for a second scan.
  readCanonicalNames(budget:Parameters<BindNames>[2]):Promise<ReturnType<BindNames>>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
-type Expected={checkpointMac:string|null;checkpointHead?:string|null;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+type Expected={checkpointMac:string|null;checkpointHead?:string|null;recognitionScopeVersion?:1;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)fail('TASK_REVISION_INVALID');return value as number;};
 
+// A revision alone cannot authorize an unfiltered financial read. New
+// publication receipts sign the exact server-held filter AND all touch stamps.
+// Only a neutral C04 source scope is eligible here; non-empty/unknown filters
+// must remain blocked until the ledger adapter implements their exact predicate.
+function snapshotProof(raw:unknown,revision:number) {
+ const g=globalSnapshot(raw);
+ if(g.revision!==revision||!isDeepStrictEqual(raw,g))return fail('AI_CONTEXT_CHANGED');
+ return {globalSnapshotDigest:createHash('sha256').update('cashneuro-global-snapshot/1\0'+stableJSON(g)).digest('hex'),
+  globalScope:Object.keys(g.filter).length===0?'unfiltered':'restricted'} as const;
+}
+/** Call only after the actual issued source frame and its basis digest match. */
+export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {
+ if(basis.globalSnapshotDigest===undefined&&basis.globalScope===undefined)return basis.globalRevision===0;
+ return typeof basis.globalRevision==='number'&&Number.isSafeInteger(basis.globalRevision)&&basis.globalRevision>=0&&
+  typeof basis.globalSnapshotDigest==='string'&&basis.globalSnapshotDigest.length===64&&/^[a-f0-9]{64}$/u.test(basis.globalSnapshotDigest)&&basis.globalScope==='unfiltered';
+}
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher:typeof fetch;
 }>;
@@ -191,18 +208,35 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   try{return c.version===recognitionCheckpointVersion&&uuid(c.head)===c.head&&typeof c.mac==='string'&&c.mac.length===64&&/^[a-f0-9]+$/u.test(c.mac);}
   catch{return false;}
  };
- const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string};anchorExact:string;periodExact:string})=>{
+ const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string})=>{
   if(!recognition||!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  if(expected.recognitionScopeVersion!==undefined&&expected.recognitionScopeVersion!==1)return fail('AI_STATE_CHANGED');
   return recognition.wire.freezeRecognitionValue<JsonObject>({
    ...scope,registryVersion:recognition.dispatch.recognitionContract.registryVersion,registryHash:recognition.wire.recognitionWire.registryHash,
    semanticHash:recognition.wire.recognitionWire.semanticHash,planHash:recognition.wire.recognitionWire.planHash,promptHash:recognition.wire.recognitionWire.promptHash,
    policyVersion:recognition.wire.recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
+   ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
    dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
    timezone:expected.timezone,asOf:String(row.input.now),anchorAt:String(row.anchorExact),periodStart:String(row.periodExact),
    certificate:row.request.recognition.certificate,
   });
+ };
+ // Called while the authenticated workspace is locked. Original snapshots are
+ // never accepted as current state, including on a completed-ID replay.
+ const guardGlobal=async(db:PoolClient,expected:Expected,inputGlobal:unknown)=>{
+  const row=(await db.query(recognition?
+   'SELECT revision,invalidated,snapshot,generation FROM finance.analyzer_globals WHERE user_id=$1 FOR SHARE':
+   'SELECT revision,invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0];
+  if(!row||row.invalidated||Number(row.revision)!==expected.globalRevision)return fail('AI_CONTEXT_CHANGED');
+  if(recognition){
+   if(row.generation!==scope.generation||!isDeepStrictEqual(row.snapshot,inputGlobal))return fail('AI_CONTEXT_CHANGED');
+   // New receipts compute the digest once for their immutable claim. No
+   // repeated normalization/hash of large filters inside the read fence.
+   if(expected.recognitionScopeVersion!==1&&(expected.recognitionScopeVersion!==undefined||
+    (expected.globalRevision===0&&!isDeepStrictEqual(globalSnapshot(inputGlobal).filter,{}))))return fail('AI_CONTEXT_CHANGED');
+  }
  };
  const checkDependencies=async(db:PoolClient,dependencies:readonly string[])=>{
   if(!dependencies.length)return;
@@ -212,7 +246,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const readPublication=async(db:PoolClient,row:{
   id:string;chat_id:string;chat_epoch:string;generation:string;state:string;
   request:{body:{id:string;text:string};recognition?:{publication?:string;certificate?:string}};
-  expected:Expected;input:{now:string};anchorExact:string;periodExact:string;reply:unknown;
+  expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string;reply:unknown;
  })=>{
   if(!publication||!recognition||row.state!=='completed'||row.request.recognition?.publication!==recognitionCheckpointVersion||
    row.chat_id!==body.chatId||row.chat_epoch!==body.chatEpoch||row.generation!==body.generation||row.request.body.id!==row.id)return fail('AI_STATE_CHANGED');
@@ -235,13 +269,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   const deps=(await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[userId,row.id])).rows.map(d=>d.transaction_id);
   await checkDependencies(db,deps);
   const statementFiles=await statements!.readRecognitionStatementDependencies(db,userId,row.id);
-  const recordedBasisDigest=recognition.wire.recognitionDigest(recognitionBasis(row));
+  const recordedBasis=recognitionBasis(row);
+  const recordedBasisDigest=recognition.wire.recognitionDigest(recordedBasis);
   if(!publication.matchesRecognitionPublication(authenticated.publication,{requestId:row.id,requestFingerprint,
    sourceDigest:createHash('sha256').update(JSON.stringify(row.request.body.text)).digest('hex'),scope,
    basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
    resultDigest:recognition.wire.recognitionDigest(stored),
    dependencyDigest:recognition.wire.recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
-  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,expected:row.expected,recordedAt:row.input.now,
+  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedBasis,expected:row.expected,recordedAt:row.input.now,
    transactionDependencyDigest:recognition.wire.recognitionDigest(deps),callState:checked.calls[0]?.state} as const;
  };
  const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
@@ -283,8 +318,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      // Historical financial results are not silently reused by this route.
      // Until C06 supplies its authorized historical view, replay is current-only.
      if(old.expected.dataRevision!==now.workspace.revision)fail('AI_STATE_CHANGED');
-     const global=(await db.query('SELECT revision,invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0];
-     if(!global||global.invalidated||Number(global.revision)!==old.expected.globalRevision)fail('AI_CONTEXT_CHANGED');
+     await guardGlobal(db,old.expected,old.input.global);
     }else if(old.state==='completed'){
      // Check the authoritative message and committed journal inside the
      // authorized transaction. Never resurrect a removed message from a
@@ -323,7 +357,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const at=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
    const calendar=profileCalendar(at,now.timezone),cycle=await analyzerCycle(db,userId);if(!cycle)fail('AI_BUDGET_PERIOD_REQUIRED');
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
-   const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null}:{}),
+   const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,timezone:now.timezone};
    // Only a new request in the same authorized chat may retire an expired
    // claim that cannot execute against these revisions. Retain all paid
@@ -360,8 +394,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
    if(active.execution_token!==token||!active.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
    if(now.workspace.revision!==expected.dataRevision||now.accessRevision!==expected.accessRevision||now.timezone!==expected.timezone)fail('AI_STATE_CHANGED');
-   const global=(await db.query('SELECT revision,invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0];
-   if(!global||global.invalidated||Number(global.revision)!==expected.globalRevision)fail('AI_CONTEXT_CHANGED');
+   if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
+    active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion))fail('AI_CONTEXT_CHANGED');
+   await guardGlobal(db,expected,claim.row.input.global);
    const checkpoint=await savedContext(db);
    if((checkpoint?.mac??null)!==expected.checkpointMac||
     publication&&(checkpoint?.head??null)!==expected.checkpointHead)fail('AI_STATE_CHANGED');
@@ -556,11 +591,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    let reply:NextRecognitionPublicationReply|undefined,attempted=false;
    const readRecognitionLedgerHead=()=>contextWithin(async db=>{
     const unavailable=()=>{retireLedgerHead();return null;};
-    if(sourceRetired||!recognitionOriginalPreserved||expected.globalRevision!==0)return unavailable();
+    if(sourceRetired||!recognitionOriginalPreserved||!basis||basis.globalSnapshotDigest===undefined||
+     !recognitionHasUnfilteredLedgerScope(basis))return unavailable();
     const checkpoint=await savedContext(db);
     if(!checkpoint||checkpoint.head!==expected.checkpointHead||checkpoint.mac!==expected.checkpointMac)return unavailable();
     const prior=await readPublicationHead(db,checkpoint);
-    if(!prior||prior.callState&&prior.callState!=='received'||prior.expected.globalRevision!==0||
+    if(!prior||prior.callState&&prior.callState!=='received'||
+     !recognitionHasUnfilteredLedgerScope(prior.recordedBasis)||
+     prior.recordedBasis.globalSnapshotDigest!==basis.globalSnapshotDigest||
      prior.expected.accessRevision!==expected.accessRevision||
      prior.expected.timezone!==expected.timezone||!Number.isFinite(Date.parse(prior.recordedAt))||
      Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return unavailable();

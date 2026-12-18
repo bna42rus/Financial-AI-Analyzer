@@ -1196,7 +1196,7 @@ test('recognition publication blocks an unknown primary delivery and never posts
  assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'unknown');
 });
 
-async function priorLedgerPublication(exact:boolean){
+async function priorLedgerPublication(exact:boolean,neutralRevision=false){
  const {seedAnalyzerStandardLedger}=await import('../src/analyzer-standard-ledger.ts');
  const {financeView}=await import('../src/finance.ts');
  const files:string[]=[];
@@ -1216,6 +1216,11 @@ async function priorLedgerPublication(exact:boolean){
   }
  });
  const head={...await body(),text:exact?'Доходы за сентябрь 2026 года':'Доходы за октябрь 2026 года'};
+ if(neutralRevision){
+  const next=await within(db=>analyzerTaskContext(db,'first',{generation:head.generation,
+   change:{id:randomUUID(),revision:0,filter:{},touched:['period']}}));
+  assert.equal(next.revision,1);head.globalRevision=next.revision;
+ }
  const {executeRecognitionHttpRequest,createRecognitionHttpTestRuntime}=await import('../src/analyzer-recognition-engine.ts');
  const published=await executeRecognitionHttpRequest(pg.finance,'first',head,provider,key,async()=>{},createRecognitionHttpTestRuntime());
  assert.equal(published.result.status,exact?'ok':'partial');
@@ -1316,4 +1321,72 @@ test('recognition ledger head cannot publish a plan after a previously issued co
  }),e=>(e as any).code==='AI_STATE_CHANGED');
  assert.equal((await snapshot(head)).head,head.id);
  assert.equal(await count('finance.analyzer_message'),1);
+});
+
+
+test('recognition neutral scope signs exact filter and touch state; a nonzero unchanged neutral head recalculates',async()=>{
+ const {head}=await priorLedgerPublication(true,true);
+ const followUp={...head,id:randomUUID(),text:'А за октябрь 2026 года?'};
+ const {executeRecognitionHttpRequest,createRecognitionHttpTestRuntime}=await import('../src/analyzer-recognition-engine.ts');
+ const run=(b:typeof head)=>executeRecognitionHttpRequest(pg.finance,'first',b,provider,key,async()=>{},createRecognitionHttpTestRuntime());
+ const answer=await run(followUp);
+ assert.ok(answer.result.planDigest);assert.notEqual(answer.result.planDigest,(await run(head)).result.planDigest);
+ assert.equal(answer.result.understandingCalls,0);assert.equal(answer.result.status,'partial');assert.match(answer.answer.text,/2026-10-01/);
+ assert.equal((await run(followUp)).result.replayed,true);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+ // Even a later neutral snapshot is a different scope contract. Do not
+ // carry the recipe across explicitly touched state by comparing filters alone.
+ const change=await within(db=>analyzerTaskContext(db,'first',{generation:head.generation,
+  change:{id:randomUUID(),revision:1,filter:{},touched:['period']}}));
+ const refused=await run({...followUp,id:randomUUID(),globalRevision:change.revision});
+ assert.equal(refused.result.planDigest,null);assert.equal(refused.result.understandingCalls,0);
+});
+
+test('same-revision changed filters or touches cannot replay or publish a recognition answer',async()=>{
+ const initial=await body();
+ await publishRecognition(initial);const next={...initial,id:randomUUID()};
+ await assert.rejects(publishRecognition(next,c=>localRecognitionPublication(c,[],[],async()=>{
+  // Controlled fixture: exercise a torn update to the denormalized snapshot
+  // without incrementing its revision. The old revision-only check missed it.
+  await pg.owner.query("UPDATE finance.analyzer_globals SET snapshot=jsonb_set(snapshot,'{filter}','{\"from\":\"2026-10-01\"}') WHERE user_id='first'");
+ })),e=>(e as any).code==='AI_CONTEXT_CHANGED');
+ assert.equal(await count('finance.analyzer_message'),1);
+ await assert.rejects(publishRecognition(initial,async()=>assert.fail('stale replay')),e=>(e as any).code==='AI_CONTEXT_CHANGED');
+ await pg.owner.query("UPDATE finance.analyzer_globals SET snapshot=jsonb_set(jsonb_set(snapshot,'{filter}','{}'),'{touched}','{\"period\":0}') WHERE user_id='first'");
+ await assert.rejects(publishRecognition(initial,async()=>assert.fail('stale touches')),e=>(e as any).code==='AI_CONTEXT_CHANGED');
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+test('a legacy signed unfiltered publication replays but its old basis cannot authorize a new continuation',async()=>{
+ // Emit the earlier canonical envelope shape; never re-sign its contents
+ // after the fact. The prior version did not bind the full filter snapshot.
+ await pg.owner.query(`CREATE FUNCTION finance.test_pre_scope_receipt() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
+   NEW.expected=NEW.expected-'recognitionScopeVersion';RETURN NEW;END$$;
+   CREATE TRIGGER test_pre_scope BEFORE INSERT ON finance.analyzer_task_request
+   FOR EACH ROW EXECUTE FUNCTION finance.test_pre_scope_receipt()`);
+ let result:Awaited<ReturnType<typeof priorLedgerPublication>>;
+ try{result=await priorLedgerPublication(true);}
+ finally{await pg.owner.query('DROP TRIGGER test_pre_scope ON finance.analyzer_task_request; DROP FUNCTION finance.test_pre_scope_receipt()');}
+ const {head,followUp}=result;
+ const {executeRecognitionHttpRequest,createRecognitionHttpTestRuntime}=await import('../src/analyzer-recognition-engine.ts');
+ const run=(b:typeof head)=>executeRecognitionHttpRequest(pg.finance,'first',b,provider,key,async()=>{},createRecognitionHttpTestRuntime());
+ assert.equal((await run(head)).result.replayed,true);
+ assert.equal((await run(followUp)).result.planDigest,null);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+test('an active global account filter never becomes all accounts in standalone or follow-up ledger reads',async()=>{
+ const {head}=await priorLedgerPublication(false);
+ const account=(await pg.owner.query("SELECT id FROM finance.account WHERE user_id='first' ORDER BY id LIMIT 1")).rows[0].id;
+ const update=await within(db=>analyzerTaskContext(db,'first',{generation:head.generation,
+  change:{id:randomUUID(),revision:0,filter:{accountIds:[account]},touched:[]}}));
+ assert.deepEqual(update.filter.accountIds,[account]);
+ const {executeRecognitionHttpRequest,createRecognitionHttpTestRuntime}=await import('../src/analyzer-recognition-engine.ts');
+ for(const text of ['Доходы за октябрь 2026 года','А за сентябрь 2026 года?']){
+  const b={...head,id:randomUUID(),globalRevision:update.revision,text};
+  const r=await executeRecognitionHttpRequest(pg.finance,'first',b,provider,key,async()=>{},createRecognitionHttpTestRuntime());
+  assert.equal(r.result.planDigest,null);assert.equal(r.result.understandingCalls,0);
+  assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_dependency WHERE message_id=$1',[b.id])).rows[0].n,0);
+ }
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
 });

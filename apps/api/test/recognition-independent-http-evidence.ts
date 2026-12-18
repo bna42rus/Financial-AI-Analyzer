@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
+import { localRecognitionRouteTrace } from './recognition-local-route-evidence.ts';
+import { recordDeliveredCoverage } from '../../../scripts/analyzer-recognition-release-accounting.ts';
 import type { Pool } from 'pg';
 import type { NextRecognitionPublicationReply, NextRecognitionStaged } from '../src/analyzer-next-store.ts';
 import { isDeliveredRecognitionHttpStages } from '../src/analyzer-recognition-engine.ts';
@@ -54,14 +56,24 @@ function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane
      s.sourceDigest!==publication.sourceDigest)) return invalid();
  const plan=stages.find(s=>s.stage==='compiled_plan');
  const semantic=stages.find(s=>s.stage==='verified_synthetic_semantic'||s.stage==='verified_local_semantic');
+ const coordinator=stages.find(s=>s.stage==='coordinator_trace');
+ const coordinatorTrace=coordinator?.trace;
+ if(coordinator&&(stages.at(-1)!==coordinator||coordinatorTrace?.stages.at(-1)?.stage!=='committed'))return invalid();
  const semanticStage=lane==='local'?'verified_local_semantic':'verified_synthetic_semantic';
- if (stages.length!==Number(!!plan)+Number(!!semantic)||semantic&&semantic.stage!==semanticStage||
+ if (stages.length!==Number(!!plan)+Number(!!semantic)+Number(!!coordinator)||semantic&&semantic.stage!==semanticStage||
      semantic&&plan&&stages.indexOf(plan)<=stages.indexOf(semantic)) return invalid();
+ // The original single-root certificate has one source proof. New compound
+ // envelopes carry the ordered set; the first alias cannot substitute for others.
+ const proofs=(row: {sourceProof: {node: unknown}; sourceProofs?: readonly {node: unknown}[]})=>{
+  const list=row.sourceProofs??[row.sourceProof];
+  if(!list.length||!isDeepStrictEqual(row.sourceProof,list[0]))return invalid();
+  return list;
+ };
  if (plan&&(plan.planDigest!==publication.planDigest||recognitionDigest(plan.plan)!==plan.planDigest||
      !isDeepStrictEqual(plan.nodes,staged.outcomes.flatMap(o=>o.nodes??[]))||
-     !plan.nodes.some(n=>isDeepStrictEqual(n,plan.sourceProof.node)))) return invalid();
- if (plan&&semantic&&!isDeepStrictEqual(plan.sourceProof,semantic.sourceProof)) return invalid();
- return {...(plan?{plan}:{}),...(semantic?{semantic}:{})};
+     !isDeepStrictEqual(plan.nodes,proofs(plan).map(p=>p.node)))) return invalid();
+ if (plan&&semantic&&!isDeepStrictEqual(proofs(plan),proofs(semantic))) return invalid();
+ return {coordinatorTrace, ...(plan?{plan}:{}),...(semantic?{semantic}:{})};
 }
 
 /**
@@ -78,7 +90,9 @@ async function beginRecognitionHttpObservation(
   globalRevision: input.globalRevision, text: input.text });
  const financialBeforeHash = await financeSnapshot(owner, actor);
  let finished = false;
+ const start = performance.now(); // after before-state collection, immediately before the fixture sends HTTP
  return async (response: HttpObservation, stages: readonly RecognitionHttpStageObservation[] = []) => {
+  const durationMs = performance.now()-start; // before any post-response DB reads
   if (finished || response.statusCode !== 200) return invalid();
   finished = true;
   const observed = response.json() as NextRecognitionPublicationReply;
@@ -104,8 +118,12 @@ async function beginRecognitionHttpObservation(
       publication.resultDigest !== recognitionDigest(row.stored) ||
       publication.planDigest !== observed.result.planDigest || staged.planDigest !== observed.result.planDigest) return invalid();
 
-  const artifacts = matchingStages(stages, lane, publication, staged);
+  const {coordinatorTrace,...artifacts} = matchingStages(stages, lane, publication, staged);
+  const localRouteTrace=lane==='local'&&artifacts.plan&&artifacts.semantic&&coordinatorTrace?
+   localRecognitionRouteTrace({requestId:request.id,timing:coordinatorTrace,durationMs,
+    observedCallReceipts:row.callCount,observedReservations:row.reservationCount}):null;
   const financialAfterHash = await financeSnapshot(owner, actor);
+  recordDeliveredCoverage(lane, stages, staged);
   return {
    requestId: request.id, paidCalls: 0 as const, financialBeforeHash, financialAfterHash,
    evidence: {
@@ -114,6 +132,7 @@ async function beginRecognitionHttpObservation(
     visibleResponse: { httpStatus: response.statusCode, body: observed },
     stageJournal: { requestState: row.state, observedCallReceipts: row.callCount, observedReservations: row.reservationCount,
      publication, outcomes: staged.outcomes, observedLane: lane,
+     ...(coordinatorTrace?{coordinatorTrace}:{}), ...(localRouteTrace?{localRouteTrace}:{}),
      ...(lane==='synthetic_parser' ? { simulationUsage: { tokenIn: null, tokenOut: null, costRub: null } } : {}) },
     ...artifacts,
     ...(staged.execution===null ? {} : { execution: staged.execution }),
