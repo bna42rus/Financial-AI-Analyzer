@@ -3,6 +3,7 @@ import type {AnalyzerState,Answer,Message} from '../../../packages/analyzer/src/
 import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import {HttpError} from './types.ts';
 import {analyzerMessageProtocolJoins,isRecognitionMessageSql} from './analyzer-message-protocol.ts';
+import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
@@ -18,7 +19,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
  * At most one existing active head can be verified; never scan receipts or
  * return unchecked saved recognition values, including at the same revision. */
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
- db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,
+ db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -56,10 +57,11 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
     recognitionRows.has(head.conversation.head)&&pgRevision(head.erasureRevision)&&typeof head.accessRevision==='string'&&typeof head.timezone==='string'){
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
   const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
-  const reader=recognitionPublicationReader(scope,key);
+  const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider));
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
-   if(verified?.currentPeriodComparisonPolicy){
+   if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
     const row=recognitionRows.get(head.conversation.head)!;
     if(row.current){
      await reader.guardGlobal(db,verified.expected,verified.inputGlobal);

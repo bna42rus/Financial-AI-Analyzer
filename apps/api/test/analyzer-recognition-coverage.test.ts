@@ -32,6 +32,20 @@ test('issues need an exact proven scope and block the affected branch', () => {
   assert.equal(check({ ...frame, issues: [{ ...issue, quote: 'рублей' }] }).proof, 'false');
 });
 
+test('one source occurrence cannot support two claims or be both established and unresolved', () => {
+  const first = frame.claims[0]!;
+  const independentlySourced = { occurrence: 'loan:second', atom: amount, sourceObligations: ['two'] };
+  assert.equal(check({ ...frame, claims: [first, independentlySourced] }).proof, 'true');
+  const reused = check({ ...frame, claims: [first, { ...independentlySourced, sourceObligations: ['one', 'two'] }] });
+  assert.equal(reused.proof, 'false');
+  assert.deepEqual(reused.conflicts, ['loan:second']);
+  assert.deepEqual(reused.missing, ['two']);
+  const contradiction = check({ ...frame, claims: [first, independentlySourced],
+    issues: [{ obligation: 'two', branch: 'loan', quote: '100 рублей' }] });
+  assert.equal(contradiction.proof, 'false');
+  assert.deepEqual(contradiction.conflicts, ['loan:second']);
+});
+
 test('model-only interpretation is limited to semantic claims with every hard obligation proved', () => {
   const claims = [
     { ...frame.claims[0]!, sourceObligations: ['one', 'two'] },

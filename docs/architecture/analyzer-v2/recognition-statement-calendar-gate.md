@@ -1,8 +1,15 @@
 # Exact statement-calendar authority: deployment gate
 
-**Status: BLOCKED_SOURCE_CALENDAR_PROOF.** This note and the dormant calendar
-receipt verifier do not enable a read route, ship a migration, certify a live
-bank format, or change existing source-day coverage diagnostics.
+**Status: BLOCKED_SOURCE_CALENDAR_PROOF.** Recognition verifies calendar
+evidence before producing any exact ledger total, zero, daily mean, or
+comparison. No real issuer is registered. Ordinary imports and existing
+source-day diagnostics are unchanged; they cannot supply this authority.
+
+The isolated test provider can verify v2 evidence only for explicitly seeded
+synthetic statements and their current rows. C10 and authenticated history
+recheck the same signed window manifests; pre-calendar exact results remain
+unavailable. The test qualification does not deploy a route, certify a live
+bank, add an issuer-verification service, or authorize raw document uploads.
 
 ## What the actual import knows
 
@@ -65,7 +72,7 @@ Even a verified declared interval does not attest all personal finances.
    profile hash, pinned TZDB and a domain-separated MAC; no filenames,
    unredacted header, bank account identifiers or statement bytes.
 2. Issue the MAC **after** the trusted pathway verifies both the issuer's
-   window **and the same source rows**. The dormant v2 verifier checks
+   window **and the same source rows**. The v2 verifier, now connected only to the synthetic test path, checks
    canonical financial serialization with domain
    `cashneuro-statement-declared-calendar/2\0`. It binds exact owner,
    generation, batch, file, account, inclusive dates, operation axis,
@@ -84,8 +91,8 @@ Even a verified declared interval does not attest all personal finances.
 4. Before claiming exact coverage in the recognition ledger, require both
    independent gates: existing row/balance reconciliation and verified
    declared calendar compatibility with the true request profile and date
-   basis. The dormant proof accepts only the same named calendar under the
-   same TZDB (canonical IANA alias equality) and operation-date axis. Both
+   basis. The linked test-only verifier accepts only the same named calendar under
+   the same TZDB (canonical IANA alias equality) and operation-date axis. Both
    signed boundaries must round-trip to the corresponding local midnights;
    the window must have closed no later than request as-of. This verifies
    one statement only. It does not confer access, clip the requested window,

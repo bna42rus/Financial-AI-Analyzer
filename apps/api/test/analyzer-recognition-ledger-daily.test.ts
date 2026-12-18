@@ -163,3 +163,44 @@ test('C10 daily display rejects wrong provenance, detached analysis, inflated de
  }
 
 });
+
+test('each denominator day has a real IANA civil-date witness, including interior skipped dates and DST',async()=>{
+ const {proveRecognitionDailyCalendarDays:days}=await import('../src/analyzer-recognition-ledger-daily.ts');
+ const dateLine={start:'2011-12-29',end:'2012-01-02'};
+ assert.equal(days(dateLine,'Pacific/Apia',budget()),null,'2011-12-30 is missing although both endpoints exist');
+ assert.equal(days(dateLine,'Europe/Moscow',budget()),4,'same date labels exist in a different zone');
+ assert.equal(days({start:'2011-12-31',end:'2012-01-02'},'Pacific/Apia',budget()),2);
+ assert.equal(days({start:'2026-03-07',end:'2026-03-10'},'America/New_York',budget()),3,'23-hour day counts once');
+ assert.equal(days({start:'2026-10-31',end:'2026-11-03'},'America/New_York',budget()),3,'25-hour day counts once');
+ assert.equal(days({start:'2020-11-01',end:'2020-11-03'},'America/Havana',budget()),2,'repeated local midnight does not repeat a date');
+ assert.equal(days({start:'2024-02-28',end:'2024-03-02'},'Pacific/Kiritimati',budget()),3,'leap day in UTC+14');
+ assert.equal(days(dateLine,'+14:00',budget()),null,'numeric offset is not a named zone');
+ assert.equal(days({start:'2023-02-29',end:'2023-03-01'},'UTC',budget()),null);
+ assert.equal(days({start:'2023-03-02',end:'2023-03-01'},'UTC',budget()),null);
+ assert.throws(()=>days(dateLine,'Europe/Moscow',recognitionWorkBudget(1000,()=>0,1)),/ANALYZER_WORK_LIMIT/);
+});
+
+test('arithmetically consistent authenticated daily outputs cannot replay a skipped civil-date denominator',async()=>{
+ const {currentRecognitionDailyCalendar:current,recognitionLedgerDailyMetadata,dailyLedgerDisplayLocator}=
+  await import('../src/analyzer-recognition-ledger-daily.ts');
+ const {recognitionDigest}=await import('../src/analyzer-recognition-wire.ts');
+ const period={start:'2011-12-29',end:'2012-01-02'};
+ const query=readCapability.parse({name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',
+   filter:{from:'2011-12-29',through:'2012-01-01'},options:{analysisMode:'calendar_daily_mean',statistic:'mean'}});
+ const provenance={locator:dailyLedgerDisplayLocator,owner:'ledger',scope:'known_workspace_accounts',
+   source:'workspace_ledger',flow:'daily_rate',unit:'RUB',encoding:'minor_integer_string',metric:'expenses',period,
+   queryDigest:recognitionDigest(query)};
+ for(const quality of ['exact','partial'] as const){
+  const analysis={version:'cashneuro-analysis/1',analysisMode:'calendar_daily_mean',statistic:'mean',unit:'money',
+   value:'100',sum:'400',count:1,mean:null,median:null,minimum:null,maximum:null,calendarDays:4,
+   notes:quality==='partial'?['Полнота выписок не подтверждена.']:[]};
+  const output={key:recognitionResultKey,fact:{quality,type:'display_result',role:'display',
+    referenceEligible:false,producer:'daily',output:recognitionResultKey,basisDigest:'b',value:{query,analysis},provenance}} as
+      unknown as Parameters<typeof recognitionLedgerDailyMetadata>[0];
+  assert.ok(recognitionLedgerDailyMetadata(output),'legacy arithmetic and visible shape alone would accept this');
+  const execution={outputs:[{outputs:[output]}]} as unknown as Parameters<typeof current>[0];
+  assert.equal(current(execution,'Europe/Moscow'),true);
+  assert.equal(current(execution,'Pacific/Apia'),false);
+ }
+ assert.equal(current(null,'Pacific/Apia'),true,'other routes require no daily proof');
+});

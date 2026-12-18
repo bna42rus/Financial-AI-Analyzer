@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {test} from 'node:test';
+import type {Pool} from 'pg';
+import {applySyntheticPreArchiveErasure,signSyntheticErasureWindow} from './recognition-pre-archive-erasure-fixture.ts';
+import type {SyntheticErasureMark} from './recognition-pre-archive-erasure-fixture.ts';
+
+const fixtureKey=randomBytes(32);
+const window={archiveSha256:'c'.repeat(64),beforeAt:'2026-10-01T10:00:00.000Z',
+ throughAt:'2026-10-01T10:01:00.000Z',offset:70,through:72};
+const first:SyntheticErasureMark={ownerId:randomUUID(),generation:randomUUID(),chatId:randomUUID(),chatEpoch:randomUUID(),
+ priorErasureRevision:'0',kind:'chat_lifetime_delete',sequence:71,erasedAt:'2026-10-01T10:00:20.000Z'};
+const second:SyntheticErasureMark={...first,sequence:72,chatId:randomUUID(),chatEpoch:randomUUID(),
+ priorErasureRevision:'1',erasedAt:'2026-10-01T10:00:40.000Z'};
+const journal={...window,version:'synthetic-recognition-erasure/1' as const,marks:[first,second]};
+const signed=signSyntheticErasureWindow(journal,fixtureKey);
+
+test('incomplete, untrusted or overbroad synthetic erasure marks cannot start a database transaction',async()=>{
+ const absent={connect:async()=>assert.fail('Unverified marks must not reach the restored database')} as unknown as Pool;
+ const forbidden={...second,note:'synthetic forbidden field'};
+ const hole=[first,,] as unknown as SyntheticErasureMark[];hole.length=2;
+ const hidden=Object.defineProperty({...second},'hidden',{value:'not accepted'});
+ const cases=[
+  {proof:null}, {proof:{...signed,mac:signed.mac+'\n'}}, {proof:signed,key:randomBytes(32)},
+  {proof:signed,hash:'f'.repeat(64)},
+  {proof:signSyntheticErasureWindow({...journal,through:71,marks:[first]},fixtureKey)},
+  {proof:signSyntheticErasureWindow({...journal,marks:[first,forbidden]},fixtureKey)},
+  {proof:signSyntheticErasureWindow({...journal,marks:[first,hidden]},fixtureKey)},
+  {proof:signSyntheticErasureWindow({...journal,marks:hole},fixtureKey)},
+  {proof:signSyntheticErasureWindow({...journal,marks:[first,{...second,chatId:second.chatId+'\n'}]},fixtureKey)},
+  {proof:signSyntheticErasureWindow({...journal,marks:[first,{...second,priorErasureRevision:'9223372036854775808'}]},fixtureKey)},
+  {proof:signSyntheticErasureWindow({...journal,marks:[first,{...second,erasedAt:window.beforeAt}]},fixtureKey)},
+  {proof:signSyntheticErasureWindow({...journal,marks:[second,first]},fixtureKey)},
+ ];
+ for(const {proof,key,hash} of cases)await assert.rejects(
+  applySyntheticPreArchiveErasure(absent,proof,window,hash??window.archiveSha256,key??fixtureKey),
+  /SYNTHETIC_RESTORE_ERASURE_JOURNAL_INVALID/u,
+ );
+});
+
+function fakeTarget(options:{open?:boolean;badSecond?:boolean}){
+ let attemptedDelete=0,released=false;
+ const events:string[]=[];
+ const affected=[first.chatId,second.chatId];
+ let working=[...affected];
+ const target={connect:async()=>({release(){released=true;},async query(sql:string,params:unknown[]=[]){
+  if(sql==='BEGIN'||sql==='COMMIT'||sql==='ROLLBACK'){
+   events.push(sql);if(sql==='ROLLBACK')working=[...affected];return {rows:[],rowCount:0};
+  }
+  if(sql.includes('pg_roles'))return {rows:[{closed:!options.open}],rowCount:1};
+  if(sql.includes('FOR UPDATE'))return {rows:[],rowCount:options.badSecond&&params[1]===second.chatId?0:1};
+  if(sql.includes('AS requests'))return {rows:[{requests:[],messages:[]}],rowCount:1};
+  if(sql.startsWith('DELETE FROM finance.analyzer_chat')){
+   attemptedDelete++;assert.ok(working.includes(params[1] as string));
+   working=working.filter(id=>id!==params[1]);return {rows:[],rowCount:1};
+  }
+  if(sql.includes('analyzer_statement_dependency'))return {rows:[{any:false}],rowCount:1};
+  return assert.fail('Unexpected SQL');
+ }})} as unknown as Pool;
+ return {target,status:()=>({attemptedDelete,released,remaining:working.length,events})};
+}
+
+test('open runtime role or mismatch refuses cleanup; second mark mismatch rolls back the first',async()=>{
+ const open=fakeTarget({open:true});
+ await assert.rejects(applySyntheticPreArchiveErasure(open.target,signed,window,window.archiveSha256,fixtureKey),/SYNTHETIC_RESTORE_TARGET_NOT_CLOSED/u);
+ assert.deepEqual(open.status(),{attemptedDelete:0,released:true,remaining:2,events:['BEGIN','ROLLBACK']});
+ const mismatch=fakeTarget({badSecond:true});
+ await assert.rejects(applySyntheticPreArchiveErasure(mismatch.target,signed,window,window.archiveSha256,fixtureKey),/SYNTHETIC_RESTORE_ERASURE_SCOPE_CHANGED/u);
+ assert.deepEqual(mismatch.status(),{attemptedDelete:1,released:true,remaining:2,events:['BEGIN','ROLLBACK']});
+ const valid=fakeTarget({});
+ assert.deepEqual(await applySyntheticPreArchiveErasure(valid.target,signed,window,window.archiveSha256,fixtureKey),{applied:2,runtime:'closed'});
+ assert.deepEqual(valid.status(),{attemptedDelete:2,released:true,remaining:0,events:['BEGIN','COMMIT']});
+});

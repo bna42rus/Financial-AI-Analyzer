@@ -12,6 +12,7 @@ import type {Answer,Quota} from '../../../packages/analyzer/src/types.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
 import {AssistantError,cleanAssistantQuestion,profileCalendar} from '../../../packages/analyzer/src/assistant-plan.ts';
+import {preparePublishedRecognitionQuestion} from './analyzer-recognition-source-admission.ts';
 import {sealNextSession,restoreNextSessionForStore,nextCheckpointVersion} from './analyzer-next-checkpoint.ts';
 import {assistantWorkflowVersion} from './assistant-workflow.ts';
 import type {AssistantJournal,CallReceipt,NextModelRoute,RunReceipt} from './assistant-workflow.ts';
@@ -65,8 +66,16 @@ const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeIntege
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher:typeof fetch;
 }>;
+type LedgerCalendarModule=typeof import('./analyzer-recognition-ledger-window.ts');
+type ExactLedgerWindowRead=LedgerCalendarModule['readExactRecognitionCalendarWindow'];
+type RecognitionLedgerWindows=import('./analyzer-recognition-ledger-window.ts').RecognitionLedgerWindows;
 export type NextRecognitionStoreContext=Omit<NextStoreContext,'journal'|'strong'>&Readonly<{
  basis:Readonly<JsonObject>;
+ /** Same authorized transaction/as-of as the ledger query; absent authority is not exact. */
+ readExactLedgerCalendar?(
+  db:Parameters<ExactLedgerWindowRead>[0],range:Parameters<ExactLedgerWindowRead>[2],
+  dataset:Parameters<ExactLedgerWindowRead>[4],declared:Parameters<ExactLedgerWindowRead>[5],
+ ):ReturnType<ExactLedgerWindowRead>;
  // In-process identity, not a serializable coordinator port payload.
  readRecognitionExtraction(budget:Parameters<BindNames>[2]):Promise<IssuedSource>;
  dispatchPrimary(quote:RecognitionDispatch):Promise<{value:string}>;
@@ -104,7 +113,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[]):Promise<boolean>;
 }>;
 type PublicationExecute=(context:NextRecognitionPublicationContext)=>Promise<void>;
-type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged};
+type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows};
 
 export function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
  authorize:NextAuthorize,execute:(context:NextStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
@@ -138,7 +147,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  if(!isAssistantProvider(provider)||provider.pool!==pool)throw new HttpError(503,'AI_UNAVAILABLE');
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const rawText=b.text;
- const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),text:cleanAssistantQuestion(rawText)};
+ const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),
+  text:publicationExecute&&transport?await preparePublishedRecognitionQuestion(rawText):cleanAssistantQuestion(rawText)};
  if(!body.text)fail('EMPTY_QUERY');
  const recognitionOriginalPreserved=b.text===body.text;
  const scope={ownerId:userId,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation};
@@ -147,10 +157,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   http:await import('./assistant-transport.ts'),fetcher:transport.fetcher,credentials:transport.credentials,
   certificate:structuredClone(transport.certificate),
  }:null;
- // Compare exact authenticated payloads on replay without retaining raw
- // unredacted input. All runtime/model spans address the same safe text.
+ // Compare exact authenticated payloads on replay without retaining
+ // privacy-altering originals. Runtime/model spans address the same safe text.
  const publication=publicationExecute?await import('./analyzer-recognition-publication.ts'):undefined;
- const reader=recognition?(await import('./analyzer-recognition-publication-reader.ts')).recognitionPublicationReader(scope,key):undefined;
+ const ledgerCalendar=publication?await import('./analyzer-recognition-ledger-window.ts'):undefined;
+ const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
+ const reader=recognition?(await import('./analyzer-recognition-publication-reader.ts')).recognitionPublicationReader(scope,key,calendarTrust):undefined;
  const statements=publicationExecute?await import('./analyzer-recognition-statement-dependencies.ts'):undefined;
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
  const displayPolicy=publicationExecute?await import('./analyzer-recognition-display-policy.ts'):undefined;
@@ -262,7 +274,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      publication&&!canResumeErasure(old.expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
     if(old.state==='completed'&&publication){
      const verified=await reader!.readPublication(db,old);
-     if(!verified.currentPeriodComparisonPolicy)return fail('AI_STATE_CHANGED');
+     if(!verified.currentPeriodComparisonPolicy||!verified.currentLedgerWindowPolicy)return fail('AI_STATE_CHANGED');
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
      if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await reader!.readPublicationHead(db,head))fail('AI_STATE_CHANGED');
@@ -298,10 +310,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     }
     return {row:old,now};
    }
-   // The existing question sanitizer may alter financial evidence (whitespace,
-   // NFKC, or redaction). Reject transformed input until a safe span-preserving
-   // bridge exists. Never send or store its raw text in the new protocol.
-   if(recognition&&rawText!==body.text)fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
+   // The publication-only guard can admit validated original numeric
+   // grouping; no transformed or redacted text can address original spans.
+   if(recognition&&!recognitionOriginalPreserved)fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    const global=await analyzerTaskContext(db,userId,{generation:body.generation});
    if(global.revision!==body.globalRevision||(await db.query('SELECT invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0].invalidated)fail('AI_CONTEXT_CHANGED');
@@ -579,12 +590,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   if(publicationExecute){
    if(!publication||!primary||!recognition||!sourceDigest||!basisDigest)return fail('AI_CHAT_PROTOCOL_CHANGED');
    let reply:NextRecognitionPublicationReply|undefined,attempted=false;
-   const readRecognitionLedgerHead=()=>contextWithin(async db=>{
-    const unavailable=()=>{retireLedgerHead();return null;};
+   // Admission and C10 must agree on the same live authenticated recipe.
+   // Re-reading only the receipt/HMAC would miss lost source authority.
+   const currentRecognitionLedgerRecipe=async(db:PoolClient)=>{
     if(sourceRetired||!recognitionOriginalPreserved||!basis||basis.globalSnapshotDigest===undefined||
-     !recognitionHasUnfilteredLedgerScope(basis))return unavailable();
+     !recognitionHasUnfilteredLedgerScope(basis))return null;
     const checkpoint=await savedContext(db);
-    if(!checkpoint||checkpoint.head!==expected.checkpointHead||checkpoint.mac!==expected.checkpointMac)return unavailable();
+    if(!checkpoint||checkpoint.head!==expected.checkpointHead||checkpoint.mac!==expected.checkpointMac)return null;
     const prior=await reader!.readPublicationHead(db,checkpoint);
     if(!prior||prior.callState&&prior.callState!=='received'||
      !recognitionHasUnfilteredLedgerScope(prior.recordedBasis)||typeof basis.erasureRevision!=='string'||
@@ -592,11 +604,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      prior.recordedBasis.globalSnapshotDigest!==basis.globalSnapshotDigest||
      prior.expected.accessRevision!==expected.accessRevision||
      prior.expected.timezone!==expected.timezone||!Number.isFinite(Date.parse(prior.recordedAt))||
-     Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return unavailable();
+     Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return null;
     // No earlier head or previous value is substituted. Even a partial
     // approved recipe requires fresh financial computation on the new turn.
-    const candidate=reader!.ledgerRecipeFromPublication(prior);
-    if(!candidate)return unavailable();
+    return reader!.ledgerRecipeFromPublication(prior);
+   };
+   const readRecognitionLedgerHead=()=>contextWithin(async db=>{
+    const candidate=await currentRecognitionLedgerRecipe(db);
+    if(!candidate){retireLedgerHead();return null;}
     if(!isDeepStrictEqual(candidate,issuedLedgerHead)){
      retireLedgerHead();
      issuedLedgerHead=candidate;
@@ -605,8 +620,18 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     }
     return issuedLedgerHead??null;
    }).catch(error=>{retireLedgerHead();throw error;});
+   const ledgerWindowReads=new Map<string,RecognitionLedgerWindows[number]>();
+   const calendarBasis={ownerId:userId,generation:scope.generation,timezone:expected.timezone,asOf:claim.row.input.now};
    await publicationExecute({...primary,calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},
     environment:structuredClone(environment),within:contextWithin,readCanonicalNames,readRecognitionLedgerHead,
+    ...(calendarTrust?{async readExactLedgerCalendar(db,range,dataset,declared){
+     const result=await ledgerCalendar!.readExactRecognitionCalendarWindow(db,calendarBasis,range,calendarTrust,dataset,declared);
+     if(!result)return null;
+     const key=ledgerCalendar!.recognitionLedgerWindowKey(range),prior=ledgerWindowReads.get(key);
+     if(prior&&!isDeepStrictEqual(prior,result.manifest))return fail('AI_STATE_CHANGED');
+     ledgerWindowReads.set(key,result.manifest);
+     return result;
+    }}:{}),
     readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[]){
      if(attempted)return fail('AI_STATE_CHANGED');
@@ -623,6 +648,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      const answerInput=JSON.parse(JSON.stringify(rawAnswer)) as Answer;
      const dependencies=[...new Set(rawDependencies.map(uuid))].sort();
      const statementFiles=[...new Set(rawStatementFiles.map(uuid))].sort();
+     const requiredWindows=ledgerCalendar!.requiredRecognitionLedgerWindows(staged.execution);
+     if(!requiredWindows)return fail('NEXT_RESULT_INVALID');
+     const exactWindows=requiredWindows.map(r=>ledgerWindowReads.get(ledgerCalendar!.recognitionLedgerWindowKey(r)));
+     if(exactWindows.some(m=>!m||m.fileIds.some(id=>!statementFiles.includes(id))))return fail('DEPENDENCY_UNAVAILABLE');
+     const ledgerWindows=exactWindows.length?(exactWindows as RecognitionLedgerWindows):undefined;
      if(!Array.isArray(staged.outcomes)||!staged.outcomes.length||staged.outcomes.some(o=>o.status==='view_ready'||o.status==='command_ready')||
       (staged.planDigest===null)!==(staged.execution===null)||
       staged.execution!==null&&!['ok','partial','unavailable'].includes(staged.execution.status)||
@@ -654,13 +684,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      }:{}),generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
      reply=await dispatchTransaction(pool,userId,deadline,async db=>{
       await guard(db);
-      // A lifecycle pointer by itself does not prove that the linked public
-      // answer and dependency rows still exist just before publication.
+      if(ledgerWindows&&!await ledgerCalendar!.verifiesRecognitionLedgerWindows(db,calendarBasis,requiredWindows,ledgerWindows,calendarTrust))
+       return fail('DEPENDENCY_UNAVAILABLE');
+      // Check the admitted parent recipe with the same authority predicate,
+      // not merely its still-valid checkpoint. Do not issue a replacement
+      // witness at C10; computation already used the original admission.
       if(ledgerHeadWasIssued&&!issuedLedgerHead&&staged.planDigest!==null)return fail('AI_STATE_CHANGED');
       if(issuedLedgerHead){
        try{
-        const head=await savedContext(db);
-        if(!head||!await reader!.readPublicationHead(db,head))return fail('AI_STATE_CHANGED');
+        const current=await currentRecognitionLedgerRecipe(db);
+        if(!current||!isDeepStrictEqual(current,issuedLedgerHead))return fail('AI_STATE_CHANGED');
        }catch(error){retireSource();throw error;}
       }
       let consumed:RecognitionCheckpoint|undefined;
@@ -695,7 +728,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        version:recognitionCheckpointVersion,status,planDigest:staged.planDigest,replayed:false,asOfRevision:expected.dataRevision,
        historical:false,understandingCalls:slot&&!(slot.state==='failed'&&slot.code==='ASSISTANT_TURN_DEADLINE')?1:0,
       }};
-      const result:PublishedResult={reply:next,staged};
+      const result:PublishedResult={reply:next,staged,...(ledgerWindows?{ledgerWindows}:{})};
       const signed=publication.prepareRecognitionPublication({requestId:body.id,requestFingerprint:fingerprint,sourceDigest,scope,basisDigest,
        planDigest:staged.planDigest,resultDigest:recognition.wire.recognitionDigest(result),
        dependencyDigest:recognition.wire.recognitionDigest({transactions:dependencies,statementFiles})},key);

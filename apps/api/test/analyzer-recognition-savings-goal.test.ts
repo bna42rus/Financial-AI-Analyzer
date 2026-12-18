@@ -240,3 +240,16 @@ test('a stated zero contribution is real: already funded, rate-only growth, and 
  assert.deepEqual(failed.result.outputs[0]?.outputs[0]?.fact,{quality:'unavailable',reason:'calculator_goal_not_reached'});
  assert.equal(proof(zeroAddition.replace('; взнос в месяц: 0 рублей','')).status,'unresolved','missing is not known zero');
 });
+
+test('fixed-horizon savings receives exact month-convertible durations, not a calendar guess',async()=>{
+ const q=zero.replace('один год','0,75 года');
+ const {p,result}=await graph(q);
+ assert.equal(p.node.parameters?.['savings.months'],'9');
+ assert.equal(result.status,'ok');const f=result.outputs[0]?.outputs[0]?.fact;
+ assert.ok(f?.quality==='exact');assert.equal((f.value as unknown as {rows:unknown[]}).rows.length,9);
+ assert.ok(p.obligations.filter(x=>x.atom.role==='savings.months').every(x=>x.atom.unit==='year'&&
+  x.atom.normalization==='exact_decimal_year_term_to_months_v1'));
+ assert.equal(proof(zero.replace('один год','0,1 года')).status,'unresolved');
+ assert.equal(proof(zero.replace('один год','полмесяца')).status,'unresolved');
+ assert.equal(proof(term.replace('целевая сумма: 18000 рублей','целевая сумма: 18000 рублей; срок накопления: 1,5 года')).status,'unresolved');
+});

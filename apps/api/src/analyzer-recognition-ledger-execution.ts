@@ -11,7 +11,8 @@ import type { NextRecognitionStoreContext } from './analyzer-next-store.ts';
 import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { categoryLedgerDisplayLocator,categoryLedgerGrouping,categoryRecognitionQuery,verifiedCategoryLedgerDisplay } from './analyzer-recognition-ledger-category.ts';
-import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQuery, verifiedDailyMeanDisplay } from './analyzer-recognition-ledger-daily.ts';
+import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQuery,
+  proveRecognitionDailyCalendarDays, verifiedDailyMeanDisplay } from './analyzer-recognition-ledger-daily.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
@@ -28,7 +29,7 @@ type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutpu
   readVerifiedDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
   readVerifiedStatementDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
 };
-type Context = Pick<NextRecognitionStoreContext, 'basis' | 'within' | 'readRecognitionExtraction'>;
+type Context = Pick<NextRecognitionStoreContext, 'basis' | 'within' | 'readRecognitionExtraction' | 'readExactLedgerCalendar'>;
 const sumKey = recognitionExecutionKey({ action: 'compute', subject: 'report', operation: 'sum' });
 const allowedInput = new Set(['analysis.metric', 'analysis.statistic', 'analysis.grouping', 'analysis.comparison', 'rows']);
 const totalKey = 'report.total';
@@ -63,7 +64,7 @@ function queryFor(input: JsonObject, inherited: boolean) {
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
 export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false): Ports {
-  const { within, basis, readRecognitionExtraction } = context;
+  const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
   if (typeof ownerId !== 'string' || typeof generation !== 'string' || typeof dataRevision !== 'string' ||
@@ -143,6 +144,8 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         return unavailable('ledger_scope_not_supported');
       }
       const { query, period, range } = entry;
+      const verifiedDays=daily?proveRecognitionDailyCalendarDays(period,timezone,budget):null;
+      if(daily&&verifiedDays===null)return unavailable('ledger_daily_calendar_day_unverified');
       return within(async db => {
         budget.tick();
         if (!isIssuedRecognitionExtractionSource(extracted.source)) throw new TypeError('ANALYZER_LEDGER_SOURCE_MISMATCH');
@@ -184,20 +187,28 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         if (answer.generation !== generation || answer.revision !== dataRevision ||
             typeof value !== 'string' || !integer.test(value) || readCapability.factUnit(query.metric) !== 'minor_rub' ||
             !analysis || !isDeepStrictEqual(answer.query, query) ||
-            (daily ? !dailyDisplay : analysis.statistic !== 'sum' || analysis.unit !== 'money' || analysis.value !== value ||
+            (daily ? !dailyDisplay || dailyDisplay.analysis.calendarDays!==verifiedDays :
+              analysis.statistic !== 'sum' || analysis.unit !== 'money' || analysis.value !== value ||
               analysis.sum !== value)) {
           throw new TypeError('ANALYZER_LEDGER_OUTPUT_INVALID');
         }
         budget.tick(dependencyIds.length + 1);
-        const {coverage: rawCoverage, fileIds} = await readStatementCoverageWithLineage(db, ownerId, dataset, range);
-        const coverage = assessStatementCoverage(rawCoverage, range);
+        // Declared dates and reconciled rows are useful diagnostics, not
+        // coverage authority. Without independently verified full windows
+        // only already observed, nonzero amounts in the source-day basis can display.
+        const declared = !grouped && readExactLedgerCalendar ? await readStatementCoverageWithLineage(db,ownerId,dataset,range) : undefined;
+        const certified = declared && readExactLedgerCalendar ? await readExactLedgerCalendar(db,range,dataset,declared) : null;
+        const knownAccounts=dataset.state.accounts.filter(account=>!account.mergedIntoId).length;
+        const coverage = certified?.assessment ?? {...assessStatementCoverage(undefined,range),knownAccounts,
+          requiredAccountDays:knownAccounts*((Date.parse(range.through)-Date.parse(range.from))/86_400_000+1)};
         if(grouped&&value==='0')return unavailable('ledger_unverified_zero');
         const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status):null;
         if(grouped&&!groupedDisplay)return unavailable('ledger_category_partition_unavailable');
         // The operations dataset carries live import lineage even when a file
         // lacks statement-period metadata. A cancellation can update a
         // canonical operation without deleting its ID.
-        const sourceFiles = new Set(fileIds), dependencies = new Set(dependencyIds);
+        // Unsigned, unrelated declarations are not dependencies of an observed total.
+        const sourceFiles = new Set(certified?.manifest.fileIds), dependencies = new Set(dependencyIds);
         for (const operation of dataset.operations) {
           budget.tick();
           if (!dependencies.has(operation.id)) continue;
@@ -209,10 +220,9 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         }
         const statementFileIds = Object.freeze([...sourceFiles].sort());
         budget.tick(statementFileIds.length + 1);
-        // An imported date interval is not yet a certified profile-calendar
-        // interval. Groups are observation-only until the explicit source
-        // calendar gate ships; do not make exact results, refs or zeros.
-        const exact = !grouped && coverage.status === 'reconciled';
+        // No exact zero, daily mean, reusable financial fact, or hidden
+        // comparison operand based on mere legacy reconciliation.
+        const exact = !!certified && coverage.status === 'reconciled';
         if (!exact && (value === '0' || dailyDisplay?.analysis.value === '0')) return unavailable('ledger_unverified_zero');
         const quality = exact ? 'exact' : 'partial';
         const queryDigest = recognitionDigest(query);

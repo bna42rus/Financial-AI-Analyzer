@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { financialMetric } from '../../../packages/analyzer/src/financial-metrics.ts';
 import { invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
-import { recognitionCalculatorDescriptors, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { recognitionNativeCalculatorVariant } from './analyzer-recognition-native-calculators.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
@@ -18,8 +19,6 @@ type Mapping = {
   directSource?: { locator: string; unit: string };
   metric?: { unit: string } | null;
 };
-const owners = new Map(recognitionCalculatorDescriptors());
-const supported = new Set(['loan', 'deposit', 'percentage', 'savings_goal', 'goal_term']);
 const integer = /^-?(?:0|[1-9][0-9]*)$(?![\s\S])/u;
 const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined && x !== null && typeof x === 'object' && !Array.isArray(x);
 
@@ -86,16 +85,17 @@ export function recognitionCalculatorExecutionPorts(): Ports {
         for (const key of selected) outputs[key] = { quality: 'unavailable', reason };
         return emit('unavailable');
       };
-      if (!supported.has(execution.owner) || node?.variant !== 'registered') return unavailable('calculator_variant_not_supported');
+      const capability = recognitionNativeCalculatorVariant(execution, node?.variant);
+      if (!capability) return unavailable('calculator_variant_not_supported');
       // A modeled regular contribution is a proposed future cash flow of
       // this scenario, not actual money nor a reusable period total. Admit
       // only the native display of this bounded standalone recipe.
-      if ((execution.owner === 'savings_goal' || execution.owner === 'goal_term') &&
+      if (capability.displayOnly &&
           (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey))) return unavailable('calculator_output_not_certified');
       if (execution.owner === 'goal_term' && step.inputs['savings.target'] === '0')
         return unavailable('calculator_nonpositive_goal_term_target');
       let native:ReturnType<typeof invokeRecognitionCalculator>;
-      try { native=invokeRecognitionCalculator(execution.key,node.variant,step.inputs,budget); }
+      try { native=invokeRecognitionCalculator(capability.key,capability.variant,step.inputs,budget); }
       catch(error) {
         if(execution.owner==='goal_term'&&error instanceof TypeError&&error.message==='CALCULATOR_GOAL_NOT_REACHED')
           return unavailable('calculator_goal_not_reached');
@@ -103,9 +103,8 @@ export function recognitionCalculatorExecutionPorts(): Ports {
       }
       if (native.kind !== execution.owner || native.input.kind !== execution.owner) throw new TypeError('ANALYZER_CALCULATOR_OWNER_MISMATCH');
       if (native.kind === 'loan' && native.unappliedPrepayments.length) return unavailable('calculator_unapplied_prepayment');
-      const leaf = owners.get(execution.owner)!;
       const provenance = { basisDigest: plan.basisDigest, planDigest: plan.planDigest, registryHash: plan.registryHash,
-        stepId, owner: execution.owner, variant: node.variant, inputDigest, calculatorVersion: native.version,
+        stepId, owner: execution.owner, variant: capability.variant, inputDigest, calculatorVersion: native.version,
         sourceReceipts: sources.map(source => recognitionDigest(source.receipt)) };
       for (const key of selected) {
         budget.tick();
@@ -114,7 +113,7 @@ export function recognitionCalculatorExecutionPorts(): Ports {
             value: wireValue(native, budget), provenance: { ...provenance, locator: 'native_result' } };
           continue;
         }
-        const pair = Object.entries(leaf.outputs).find(([, output]) => output.wireKey === key);
+        const pair = Object.entries(capability.outputs).find(([, output]) => output.wireKey === key);
         const descriptor = execution.outputs.find(output => output.key === key);
         const mapped = pair && scalar(execution.owner, native, pair[0], pair[1]);
         if (!mapped || descriptor?.reference !== true || !descriptor.role || !descriptor.type ||

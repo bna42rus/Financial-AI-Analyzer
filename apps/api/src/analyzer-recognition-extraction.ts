@@ -144,6 +144,66 @@ function alternatives(raw: string): Alternative[] {
   return result;
 }
 
+function readNumberEnvelopes(text:string,budget:RecognitionWorkBudget,quoted:(s:Span)=>boolean):NumberEvidence[] {
+  const numbers:NumberEvidence[]=[];
+  for (let at = 0; at < text.length;) {
+    const start = at, head = codeAt(text, at);
+    budget.tick();
+    if (sign.test(head)) {
+      // Skip a sign run with no following number in one pass. A global
+      // regex would retry every suffix of the run in a damaged input.
+      do {
+        at++;
+        while (horizontalSpace.test(text[at] ?? '')) { budget.tick(); at++; }
+        budget.tick();
+      } while (sign.test(text[at] ?? ''));
+    }
+    if (!numericHead.test(codeAt(text, at))) {
+      if (at === start) at += head.length;
+      continue;
+    }
+    numeric.lastIndex = start;
+    const raw = numeric.exec(text)![0];
+    budget.tick(raw.length);
+    const span = { start, end: start + raw.length };
+    at = span.end;
+    let before = start - 1;
+    while (before >= 0 && horizontalSpace.test(text[before]!)) { budget.tick(); before--; }
+    const candidates = alternatives(raw);
+    const operator = /^[+−-]/u.test(raw) && /[0-9)\]]/u.test(text[before] ?? '');
+    numbers.push({ ...span, raw, quoted: quoted(span), alternatives: operator ? candidates.filter(candidate => candidate.kind !== 'decimal') : candidates });
+  }
+  return numbers;
+}
+
+/** Privacy was already checked by the existing assistant sanitizer. This
+ * checks the only otherwise-rejected differences this exact-input lane may
+ * admit: one-code-unit grouping spaces within an entire unambiguous original
+ * R18 decimal. It grants no financial role, semantic interpretation or ID. */
+export function hasOnlyRecognitionNumericSpacingDifferences(original:string,cleaned:string,budget:RecognitionWorkBudget) {
+  if(original.length!==cleaned.length||original.length>2000)return false;
+  const changes=new Set<number>();
+  for(let i=0;i<original.length;i++){
+    budget.tick();
+    if(original[i]===cleaned[i])continue;
+    if(cleaned[i]!==' '||!/[\u00a0\u202f]/u.test(original[i]!)||
+       !/[0-9]/u.test(original[i-1]??'')||!/[0-9]/u.test(original[i+1]??''))return false;
+    changes.add(i);
+  }
+  if(!changes.size)return false;
+  const syntax=readSyntax(original,budget);
+  if(syntax.some(x=>x.kind==='unmatched_quote'))return false;
+  const quotes=syntax.filter(x=>x.kind==='quote');
+  const quoted=(span:Span)=>quotes.some(q=>{budget.tick();return q.start<span.end&&span.start<q.end;});
+  // Using the production maximal scanner is essential: a valid suffix of a
+  // damaged range, exponent, fraction or grouped value is not its own scalar.
+  for(const n of readNumberEnvelopes(original,budget,quoted)){
+    if(n.quoted||n.alternatives.length!==1||n.alternatives[0]?.kind!=='decimal')continue;
+    for(let i=n.start+1;i<n.end-1;i++){budget.tick();changes.delete(i);}
+  }
+  return changes.size===0;
+}
+
 /** R14–R28 yield source evidence, never authority or financial intent. */
 export function extractRecognitionEvidence(
   text: string,
@@ -217,33 +277,7 @@ export function extractRecognitionEvidence(
         }
       }
     }
-    for (let at = 0; at < text.length;) {
-      const start = at, head = codeAt(text, at);
-      budget.tick();
-      if (sign.test(head)) {
-        // Skip a sign run with no following number in one pass. A global
-        // regex would retry every suffix of the run in a damaged input.
-        do {
-          at++;
-          while (horizontalSpace.test(text[at] ?? '')) { budget.tick(); at++; }
-          budget.tick();
-        } while (sign.test(text[at] ?? ''));
-      }
-      if (!numericHead.test(codeAt(text, at))) {
-        if (at === start) at += head.length;
-        continue;
-      }
-      numeric.lastIndex = start;
-      const raw = numeric.exec(text)![0];
-      budget.tick(raw.length);
-      const span = { start, end: start + raw.length };
-      at = span.end;
-      let before = start - 1;
-      while (before >= 0 && horizontalSpace.test(text[before]!)) { budget.tick(); before--; }
-      const candidates = alternatives(raw);
-      const operator = /^[+−-]/u.test(raw) && /[0-9)\]]/u.test(text[before] ?? '');
-      numbers.push({ ...span, raw, quoted: quoted(span), alternatives: operator ? candidates.filter(candidate => candidate.kind !== 'decimal') : candidates });
-    }
+    numbers.push(...readNumberEnvelopes(text, budget, quoted));
     wordNumbers = scanRecognitionWordNumbers(text, numbers, wordNumberScales, quoted, budget);
     // Preserve each child candidate and its alternatives, but record its
     // envelope explicitly. Word-number spans are disjoint and ordered.

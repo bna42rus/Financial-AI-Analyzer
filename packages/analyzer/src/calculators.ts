@@ -1,3 +1,4 @@
+import {nativeLoanText,nativeRublesText as rubles,nativeScenarioMetricsText} from './native-calculation-text.ts';
 import {monthlyAccount} from './monthly-account-core.ts';
 import {amortizingDebt,annuityPayment} from './debt-fixed-core.ts';
 import {realReturnRate} from './calculator-math-core.ts';
@@ -143,16 +144,15 @@ function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule
  const baseline=terms.prepayments.size?amortizingDebt({...terms,prepayments:new Map()}):result;
  return {version:calculatorVersion,kind:input.kind,input,principalMinor:result.principal.toString(),regularPaymentMinor:result.rows[0]!.paymentMinor,totalPaidMinor:result.total.toString(),interestMinor:result.interestTotal.toString(),months:result.rows.length,interestSavedMinor:(baseline.interestTotal-result.interestTotal).toString(),monthsSaved:baseline.rows.length-result.rows.length,unappliedPrepayments:(input.prepayments??[]).filter(e=>e.month>result.rows.length).map(e=>e.month),rows:result.rows,assumptions:['Расчётная модель: проценты на остаток долга по годовой ставке / 12, равные месяцы, округление до копейки; последний платёж выравнивает остаток. Аннуитетный платёж при необходимости увеличивается до суммы округлённых процентов и одной копейки основного долга.',...(input.rateChanges?.length?['Изменение ставки действует перед указанным ежемесячным платежом; платёж пересчитывается до текущего планового срока.']:[]),...(input.prepayments?.length?['Досрочное погашение — после обычного платежа в указанном месяце. Уменьшение срока сохраняет платёж (у дифференцированного — основной долг в платеже); уменьшение платежа сохраняет текущий плановый срок.']:[]),...(input.prepayments?.length?['Экономия сравнивается с той же последовательностью ставок без досрочных платежей. Неиспользованные досрочные суммы показаны отдельно.']:[]),'Комиссии, страховки, налоги, переносы дат и банковский ежедневный метод не включены. Это не официальный график банка; реальные операции и обязательства не изменяются.']};
 }
-function rubles(s:string){const n=BigInt(s),a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
 export function calculatorText(r:CalculatorResult){
  if('metrics'in r&&r.kind==='financial_expression')return expressionResultText(r);
  if('metrics'in r&&isExtendedDecisionKind(r.kind))return extendedDecisionResultText(r);
  if('metrics'in r&&isExplicitDecisionKind(r.kind))return explicitDecisionResultText(r);
  if('metrics'in r&&isDepositContractKind(r.kind))return depositContractResultText(r);
- if('metrics'in r)return r.title+': '+r.metrics.map(m=>m.label+' — '+(m.unit==='money'?rubles(m.value):m.unit==='percent'?((BigInt(m.value)<0n?'-':'')+(BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))/100n+'.'+((BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))%100n).toString().padStart(2,'0')+'%'):m.value)).join('; ')+'.';
+ if('metrics'in r)return nativeScenarioMetricsText(r);
  if(r.kind==='real_return')return `Реальная доходность по введённым условиям: ${r.realReturnPercent.replace('.',',')}%. Это расчётная модель, а не прогноз.`;
  if(r.kind==='deposit')return `По введённым условиям за ${r.input.months} мес.: внесено ${rubles(r.contributedMinor)}, проценты ${rubles(r.interestMinor)}, всего ${rubles(r.endingMinor)}. Расчётная модель без налогов и комиссий.`;
- return `Расчётная модель кредита: первый платёж ${rubles(r.regularPaymentMinor)}, срок ${r.months} мес., проценты ${rubles(r.interestMinor)}, всего ${rubles(r.totalPaidMinor)}. `+(r.input.prepayments?.length?`Экономия процентов по сравнению с тем же кредитом без досрочного погашения: ${rubles(r.interestSavedMinor)}. `:'')+'Это не официальный график банка.';
+ return nativeLoanText(r);
 }
 
 export function calculatorRublesMinor(value:string){return amount(value).toString();}

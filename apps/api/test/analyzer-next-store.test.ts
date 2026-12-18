@@ -223,7 +223,7 @@ test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without to
   await db.query('BEGIN');
   const monetary=async()=>(await db.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows;
   const before=await monetary();
-  await db.query('DROP FUNCTION control.analyzer_diagnostic_summary_version(); DROP INDEX commerce.analyzer_diagnostics_cost_created; DROP POLICY analyzer_diagnostics_commerce_owner ON commerce.analyzer_request; DROP FUNCTION control.analyzer_diagnostic_dispatch_version()');
+  await db.query('DROP FUNCTION control.analyzer_recognition_diagnostics_version(); DROP FUNCTION control.analyzer_diagnostic_summary_version(); DROP INDEX commerce.analyzer_diagnostics_cost_created; DROP POLICY analyzer_diagnostics_commerce_owner ON commerce.analyzer_request; DROP FUNCTION control.analyzer_diagnostic_dispatch_version()');
   await db.query(legacy.slice(legacy.indexOf('CREATE FUNCTION'),legacy.indexOf('REVOKE ALL ON FUNCTION')).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION'));
   assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false)->'summary' ? 'dispatching' AS has")).rows[0].has,false);
   await db.query(`DROP FUNCTION control.analyzer_diagnostics(integer,boolean);
@@ -247,6 +247,13 @@ test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without to
   assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false)->'summary' ? 'dispatching' AS has")).rows[0].has,true);
   await db.query(await migration('0068_analyzer_diagnostic_summary'));
   assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false) ? 'monetary' AS has")).rows[0].has,true);
+  const comparable = async()=>{
+   const {generatedAt,from,through,...projection}=(await db.query('SELECT control.analyzer_diagnostics(1,false) AS p')).rows[0].p;
+   return projection;
+  };
+  const legacyProjection = await comparable();
+  await db.query(await migration('0071_analyzer_recognition_diagnostics'));
+  assert.deepEqual(await comparable(),legacyProjection);
   assert.deepEqual(await monetary(),before);
  }finally{await db.query('ROLLBACK');db.release();}
 });
@@ -1204,6 +1211,8 @@ async function priorLedgerPublication(exact:boolean,neutralRevision=false){
   await seedAnalyzerStandardLedger(db,'first');
   if(!exact)return;
   const state=await financeView(db,'first'),batch=randomUUID();
+  const {syntheticRecognitionCalendar}=await import('./recognition-synthetic-window-evidence.ts');
+  const synthetic:Parameters<ReturnType<typeof syntheticRecognitionCalendar>['record']>[3][number][]=[];
   await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('b',64),'{}','completed')",
    [batch,state.generation,randomUUID()]);
   assert.equal(state.accounts.length,2);
@@ -1213,7 +1222,9 @@ async function priorLedgerPublication(exact:boolean,neutralRevision=false){
     statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
     VALUES('first',$1,$2,$3,'tbank',$4,0,false,'2026-09-01','2026-09-30','operation',0,true,$5)`,
     [file,batch,i+1,String(i+1).repeat(64),account.id]);
+   synthetic.push({fileId:file,accountId:account.id,from:'2026-09-01',through:'2026-09-30',rows:[]});
   }
+  await syntheticRecognitionCalendar(provider).record(db,'first',state.generation,synthetic);
  });
  const head={...await body(),text:exact?'Доходы за сентябрь 2026 года':'Доходы за октябрь 2026 года'};
  if(neutralRevision){

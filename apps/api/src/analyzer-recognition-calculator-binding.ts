@@ -4,12 +4,13 @@ import { calculatorRateBasisPoints, parseCalculatorInput } from '../../../packag
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { recognitionCalculatorDescriptors, recognitionExecutionKey, recognitionFamilyForOwner, recognitionLeafSignature } from './analyzer-recognition-catalogue.ts';
+import { recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { proposeRecognitionLiteral, proposeRecognitionScalarAt } from './analyzer-recognition-literal.ts';
+import { exactDecimalYearTermPolicy } from './analyzer-recognition-literal-normalization.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
@@ -48,12 +49,8 @@ export function isIssuedRecognitionCalculatorClarification(gap:RecognitionCalcul
 
 const savingsGoal='savings_goal', goalTerm='goal_term';
 const goals=new Set<string>([savingsGoal,goalTerm]);
-const active = new Set(['deposit','loan','percentage',...goals]);
-const owners = new Map(recognitionCalculatorDescriptors().filter(([owner]) => active.has(owner)).map(([owner,leaf]) => {
-  const shape = leaf.variants.find(x=>x.variant==='registered')!.input;
-  return [owner,{leaf:recognitionLeafSignature(owner),surface:recognitionFamilyForOwner(owner)?.signature ?? recognitionLeafSignature(owner),
-    roles:new Map(recognitionSlotLayout(shape).map(g=>[g.key,g])), key:recognitionExecutionKey(leaf.semanticDispatch)}] as const;
-}));
+const owners = new Map(recognitionNativeCalculators.map(c=>[c.owner as string,{leaf:c.leaf,surface:c.surface,key:c.key,
+  variant:c.variant,roles:new Map(recognitionSlotLayout(c.input).map(g=>[g.key,g]))}] as const));
 const unresolved = (reason:string) => ({status:'unresolved' as const,reason});
 const ws = /[ \t\r\n\u00a0\u202f]/u;
 const trim = (t:string, a:number,b:number) => {
@@ -158,7 +155,7 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
       const choices:Slot[]=[];
       for(const key of keys)for(const stop of endpoints){
         const r={start:at,end:stop};
-        const proposal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[key],mode:'hypothesis',normalizationScope:'complete_nominal_fixed_product'},budget,r);
+        const proposal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[key],mode:'hypothesis',normalizationScope:'complete_nominal_fixed_product'},budget,r);
         if(proposal.status!=='scalar_proposal')continue;
         choices.push({key,normalized:proposal.normalizedValue,native:proposal.legacyValue,sourceUnit:proposal.sourceUnit,normalization:proposal.normalization,
           roleSpan:{start,end:stop},valueSpan:r});
@@ -279,7 +276,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       owner='percentage';head={start:left.start,end:right.end};
       const meta=owners.get(owner)!;
       for(const [key,r] of [['scenario.percent',left],['scenario.base',right]] as const) {
-        const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[key],mode:'hypothesis'},budget,r);
+        const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[key],mode:'hypothesis'},budget,r);
         if(val.status!=='scalar_proposal')return unresolved(val.reason);
         bound.push({key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,roleSpan:val.spans.unit,valueSpan:r});
       }
@@ -321,7 +318,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             options.push({key:m.key,normalized:value,native:value,sourceUnit:null,roleSpan:m,valueSpan:rhs});
           }
         }else{
-          const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[m.key],
+          const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[m.key],
             mode:'hypothesis',normalizationScope:goals.has(owner)?'complete_nominal_fixed_product':'registered_calendar_term',
             ...(owner===goalTerm&&m.key==='savings.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs);
           if(val.status==='scalar_proposal') options.push({key:m.key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,normalization:val.normalization,roleSpan:m,valueSpan:rhs});
@@ -332,8 +329,11 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     }
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
     const gapKey=missing[0]?.[0];
+    // C06 v1 admits a previously proved whole-year carry, not the new
+    // decimal-year provenance. A partial task must not create that receipt.
     if(missing.length&&(!allowClarification||segment||!first||owner!=='deposit'||missing.length!==1||
-        !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key))))
+        !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key)||
+          x.normalization===exactDecimalYearTermPolicy)))
       return unresolved('missing_calculator_role');
     const parameters=Object.fromEntries(bound.map(x=>[x.key,x.normalized]));
     const native=Object.fromEntries(bound.map(x=>[meta.roles.get(x.key)!.members[0]!.name,x.native]));
@@ -374,7 +374,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // The branch above cannot produce an execution node or call this parser.
     if(owner===goalTerm&&parameters['savings.target']==='0')return unresolved('nonpositive_goal_term_target');
     parseCalculatorInput({kind:owner,...native});
-    const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:'registered',proof:'true',parameters};
+    const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters};
     const p:Proven=freezeRecognitionValue({status:'proven',mode:'standalone',frame:source.frame,expectedTask:semantic.tasks[0]!,semantic,node,obligations});
     issued.set(p,source);
     if(!verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget)){issued.delete(p);return unresolved('calculator_coverage_unknown');}

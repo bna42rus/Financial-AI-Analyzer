@@ -77,6 +77,8 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
     canValidate: boolean; fullSource: boolean; requiredFeatures: readonly string[];
   }>>;
   countTokens: Parameters<typeof prepareRecognitionDispatch>[2]['countTokens'];
+  defaultUnsentOptionalPresentation?: (needs: readonly Branch[], source: Source, frame: Frame,
+    budget: RecognitionWorkBudget) => Promise<Bound | null>;
   dispatch: (quote: RecognitionDispatch, ticket: Ticket) => Promise<{ value: string }>;
   sourceCase: (taskId: string, source: Source, frame: Frame) => string | null;
   verifyCandidate: (decoded: ReturnType<typeof partitionRecognitionReply>, projection: RecognitionProjection,
@@ -231,6 +233,7 @@ export async function coordinateRecognitionTurn<Ticket>(
     if (needs.length) {
       Object.freeze(needs);
       let verified: Bound | null = null;
+      let verifiedOrigin: 'local' | 'model' = 'model';
       try {
         const slice = snapshot(await ports.project(needs, source, frame, budget));
         if (!slice.canValidate || !slice.fullSource) throw new TypeError('ANALYZER_PROJECTION_INCOMPLETE');
@@ -243,25 +246,40 @@ export async function coordinateRecognitionTurn<Ticket>(
           basis: projectionBasis, deadline, tailMs, maxOutputTokens, deploymentScope, primaryProfileId,
           requiredFeatures: slice.requiredFeatures,
         }, certificate, { now: ports.now, current, countTokens: ports.countTokens });
-        if (prepared.status !== 'ready' || !await current()) throw new TypeError('ANALYZER_DISPATCH_UNAVAILABLE');
-        mark('dispatch_port_entered');
-        const reply = await ports.dispatch(prepared.quote, ticket);
-        mark('dispatch_port_returned');
         if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
-        const normalized = partitionRecognitionReply(reply.value, projection, projectionBasis, budget,
-          id => ports.sourceCase(id, source, frame));
-        const checked = snapshot(await ports.verifyCandidate(normalized, projection, needs, source, local.branches, frame, budget));
-        if (!sameReceipt(checked) || !checked.fullCoverage || !checked.localPreserved || !rowsMatch(checked.branches, needs)) {
-          throw new TypeError('ANALYZER_VALIDATION_RECEIPT');
+        if (prepared.status !== 'ready') {
+          // A disproved source, stale basis or an entered dispatch port is
+          // not evidence of an optional, unsent presentation decision.
+          if (!['profile_not_ready', 'capability_unavailable', 'time_or_output_limit', 'request_bytes_limit',
+            'token_bound_unavailable', 'context_limit'].includes(prepared.status)) throw new TypeError('ANALYZER_DISPATCH_UNAVAILABLE');
+          const fallback = snapshot(await ports.defaultUnsentOptionalPresentation?.(needs, source, frame, budget));
+          if (!fallback || !sameReceipt(fallback) || fallback.partition !== 'exact_partition' || !rowsMatch(fallback.branches, needs) ||
+              fallback.branches.some(branch => branch.mode || branch.facts.proof !== 'true' || branch.facts.effect ||
+                branch.facts.action !== 'compute' || branch.facts.modelPermitted || branch.nodes.length !== 1 ||
+                branch.nodes.some(node => node.proof !== 'true' || node.action !== 'compute' ||
+                  node.subject !== 'report' || node.operation !== 'sum'))) throw new TypeError('ANALYZER_DISPATCH_UNAVAILABLE');
+          verified = fallback;
+          verifiedOrigin = 'local';
+        } else {
+          mark('dispatch_port_entered');
+          const reply = await ports.dispatch(prepared.quote, ticket);
+          mark('dispatch_port_returned');
+          if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
+          const normalized = partitionRecognitionReply(reply.value, projection, projectionBasis, budget,
+            id => ports.sourceCase(id, source, frame));
+          const checked = snapshot(await ports.verifyCandidate(normalized, projection, needs, source, local.branches, frame, budget));
+          if (!sameReceipt(checked) || !checked.fullCoverage || !checked.localPreserved || !rowsMatch(checked.branches, needs)) {
+            throw new TypeError('ANALYZER_VALIDATION_RECEIPT');
+          }
+          verified = checked;
+          mark('model_verified');
         }
-        verified = checked;
-        mark('model_verified');
       } catch (error) {
         const transportBlock = terminalTransportDetail(error);
         if (transportBlock) return blocked(transportBlock);
         for (const branch of needs) outcomes.set(branch.id, { id: branch.id, status: 'unresolved', detail: 'model_result_unavailable' });
       }
-      if (verified) await classify(verified.branches, source, 'model');
+      if (verified) await classify(verified.branches, source, verifiedOrigin);
     }
     if (!await current()) return blocked('basis_changed');
     if (unresolvedData.length) {

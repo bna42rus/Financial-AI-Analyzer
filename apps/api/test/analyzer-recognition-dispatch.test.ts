@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { projectRecognition } from '../src/analyzer-recognition-catalogue.ts';
+import { preparePublishedRecognitionQuestion } from '../src/analyzer-recognition-source-admission.ts';
 import { prepareRecognitionDispatch, recognitionContract, recognitionDispatchBody } from '../src/analyzer-recognition-dispatch.ts';
 import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatch.ts';
 import { decodeRecognitionSemantic, recognitionDigest } from '../src/analyzer-recognition-wire.ts';
@@ -186,4 +187,26 @@ test('semantic transport never starts HTTP if the deadline expires during admiss
   assert.equal(ledger.record.receipt.calls.length,1);
   assert.equal(ledger.record.receipt.calls[0]?.state,'failed');
  }finally{restore();}
+});
+
+test('validated numeric space never sends altered input or borrows normalized byte limits',async()=>{
+ const raw='Посчитай 10% от 1\u00a0234\u202f567 рублей';
+ const original=await preparePublishedRecognitionQuestion(raw);
+ assert.equal(original,raw);
+ const basis={...input.basis,sourceDigest:hash(JSON.stringify(original))};
+ const projection=projectRecognition({candidates:['calc:fee_assessment'],complete:true},basis,context,maxBytes);
+ assert.equal(projection.status,'projection_ready');
+ const exact={...input,original,basis,projection:projection.projection};
+ const result=await prepare(certificate,exact);
+ assert.equal(result.status,'ready');
+ const body=recognitionDispatchBody(result.quote,certificate);
+ assert.equal(JSON.parse(JSON.parse(body).messages[1].content).original,raw);
+ assert.equal(result.quote.bytes,Buffer.byteLength(body,'utf8'));
+ const normalized=raw.replace(/[\u00a0\u202f]/gu,' ');
+ assert.equal(Buffer.byteLength(body,'utf8')-Buffer.byteLength(body.replace(raw,normalized),'utf8'),3);
+ assert.equal((await prepare(certificate,{...exact,original:normalized})).status,'projection_or_proof_incomplete');
+ const justUnder={...certificate,features:[],maxRequestBytes:result.quote.bytes-1,pathMaxRequestBytes:result.quote.bytes-1};
+ const notCounted=ports();
+ assert.equal((await prepare(justUnder,exact,notCounted)).status,'request_bytes_limit');
+ assert.equal(notCounted.counted,0);
 });

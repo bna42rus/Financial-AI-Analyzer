@@ -15,12 +15,15 @@ import type {RecognitionPublicationReceipt} from './analyzer-recognition-publica
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
 import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
 import {hasCurrentRecognitionPeriodComparisonPolicy} from './analyzer-recognition-period-comparison-policy.ts';
+import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
+import {requiredRecognitionLedgerWindows,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
+import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
-type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged};
+type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows};
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
 // A revision alone cannot authorize an unfiltered financial read. New
 // publication receipts sign the exact server-held filter AND all touch stamps.
@@ -35,7 +38,7 @@ function snapshotProof(raw:unknown,revision:number) {
 
 /** Reads only. Both callers must be inside an authorized transaction with
  * the workspace lock already held. No lease, model, quota or focus writes. */
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4]){
  const userId=scope.ownerId;
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
@@ -104,7 +107,14 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
    basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
    resultDigest:recognitionDigest(stored),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
-  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,recordedBasis,expected:row.expected,
+  const requiredWindows=requiredRecognitionLedgerWindows(stored.staged.execution);
+  const statementSet=new Set(statementFiles);
+  const windows=stored.ledgerWindows;
+  const scopedWindows=windows===undefined||Array.isArray(windows)&&windows.every(m=>m&&Array.isArray(m.fileIds)&&m.fileIds.every((id:unknown)=>typeof id==='string'&&statementSet.has(id)));
+  const currentLedgerWindowPolicy=scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
+   await verifiesRecognitionLedgerWindows(db,
+   {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
+  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,recordedBasis,expected:row.expected,currentLedgerWindowPolicy,
    recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies:deps.length!==0||statementFiles.length!==0,
    transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
@@ -117,7 +127,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
   const {staged,reply}=prior.stored;
   const execution=staged.execution;
   const status=execution?.status;
-  if((status!=='ok'&&status!=='partial')||reply.result.status!==status||!staged.planDigest||staged.outcomes.length!==1||
+  if((status!=='ok'&&status!=='partial')||status==='ok'&&!prior.currentLedgerWindowPolicy||
+   reply.result.status!==status||!staged.planDigest||staged.outcomes.length!==1||
    !execution||execution.outputs.length!==1||execution.nodeStates.length!==1)return null;
   const [branch]=staged.outcomes,[root]=execution.outputs,[nodeState]=execution.nodeStates;
   const node=branch?.nodes?.length===1?branch.nodes[0]:undefined;

@@ -21,7 +21,7 @@ const contracts = Object.freeze({
 // can continue on later exact SHAs without changing the boot audit.
 const auditedBoot = Object.freeze({
   'apps/api/src/main.ts': 'd8480e73b917b5fce835c0fcc336b27212490c0c602e42af16cc29ad952f3fc3',
-  'apps/api/src/server.ts': '9177ca1cb5cda72bd18153ed135ea2319e8448314f20626dff591709642bc4b5',
+  'apps/api/src/server.ts': '8c749f807807587e7eb63ec1d442a7f89d29f1560e7fd38903c38396207e1ac8',
 });
 
 const unsatisfiedAdmissions = Object.freeze([

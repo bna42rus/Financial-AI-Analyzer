@@ -1,6 +1,8 @@
-import {calculateFinancial} from '../../../packages/analyzer/src/calculators';
+import {calculateFinancial,calculatorText} from '../../../packages/analyzer/src/calculators';
+import type {CalculatorInput,CalculatorResult} from '../../../packages/analyzer/src/calculators';
+import {createHash} from 'node:crypto';
 import {test,expect} from '@playwright/test';
-import type {Page} from '@playwright/test';
+import type {Locator,Page} from '@playwright/test';
 import {createServer} from 'vite';
 import type {ViteDevServer} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -11,13 +13,17 @@ import {calculateOverview,defaultOverview,parseOverviewView} from '../../../pack
 import {queryOperations,parseOperationsQuery} from '../../../packages/finance-core/src/operations';
 import type {FinanceState} from '../src/finance-client';
 import {interpret,registryVersion} from '../../../packages/analyzer/src/registry';
-import type {Chat,Message} from '../../../packages/analyzer/src/types';
+import type {Chat,Message,PendingTask,Quota} from '../../../packages/analyzer/src/types';
+import type {TaskReply} from '../src/analyzer-task-reply';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview';
 let server:ViteDevServer,base:string;
 test.beforeAll(async()=>{server=await createServer({root:fileURLToPath(new URL('..',import.meta.url)),cacheDir:fileURLToPath(new URL('../node_modules/.vite-overview-'+process.pid,import.meta.url)),server:{host:'127.0.0.1',port:0},define:{'import.meta.env.VITE_API_ORIGIN':JSON.stringify('http://127.0.0.1:3000')}});await server.listen();base=server.resolvedUrls!.local[0]!;});
 test.afterAll(async()=>{await server?.close();});
-async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{limit:number;remaining:number;extra:number;resetAt:string}){await page.clock.setFixedTime(new Date('2026-09-10T12:00:00Z'));const consoleKeys:string[]=[];page.on('console',m=>{if(m.text().includes('same key'))consoleKeys.push(m.text());});const detail=syntheticDetail(),category=crypto.randomUUID(),other=crypto.randomUUID(),op={...detail.projection,classification:detail.semantics,comment:''};op.date={precision:'day',date:'2026-09-03'};op.amountMinor='-10000';op.parts=op.parts.map(p=>({...p,amountMinor:'-10000',categoryId:category,role:'expense' as const,included:true}));op.classification.category.value=category;op.classification.merchant.value='Synthetic shop';op.reviewReasons=[];const second=structuredClone(op);second.id=crypto.randomUUID();second.amountMinor='-20000';second.parts[0]!.amountMinor='-20000';second.parts[0]!.categoryId=other;second.classification.category.value=other;second.classification.merchant.value='Synthetic shop plus';second.date={precision:'day',date:'2026-09-05'};
+type SyntheticNativeReply = (body:PendingTask,state:FinanceState,quota:Quota)=>TaskReply;
+async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{limit:number;remaining:number;extra:number;resetAt:string},nativeReply?:SyntheticNativeReply){await page.clock.setFixedTime(new Date('2026-09-10T12:00:00Z'));const consoleKeys:string[]=[];page.on('console',m=>{if(m.text().includes('same key'))consoleKeys.push(m.text());});const detail=syntheticDetail(),category=crypto.randomUUID(),other=crypto.randomUUID(),op={...detail.projection,classification:detail.semantics,comment:''};op.date={precision:'day',date:'2026-09-03'};op.amountMinor='-10000';op.parts=op.parts.map(p=>({...p,amountMinor:'-10000',categoryId:category,role:'expense' as const,included:true}));op.classification.category.value=category;op.classification.merchant.value='Synthetic shop';op.reviewReasons=[];const second=structuredClone(op);second.id=crypto.randomUUID();second.amountMinor='-20000';second.parts[0]!.amountMinor='-20000';second.parts[0]!.categoryId=other;second.classification.category.value=other;second.classification.merchant.value='Synthetic shop plus';second.date={precision:'day',date:'2026-09-05'};
  const state:FinanceState={generation:detail.generation,revision:'1',accounts:[{id:detail.source.accountId,name:'Synthetic account',bankId:'tbank',type:'bank_account',analyticsEnabled:true,defaultVisible:true,loanMode:null}],mergedAccounts:[],categories:[{id:category,name:'Synthetic food',parentId:null,role:'expense',hidden:false},{id:other,name:'Synthetic other',parentId:null,role:'expense',hidden:false}],counterparties:[],rules:[],operations:[op,second],summary:aggregate([op,second])},views:any[]=[],calls:{path:string;body:Record<string,any>}[]=[],pending=new Map<string,Record<string,any>>();let blocked=false;const chats:Chat[]=[];let failNext=false,failActionNext=false;
+ const quota:Quota={available:false,limit:null,used:0,remaining:null,periodStart:null,resetAt:null,warning:null};
+ let globalRevision=0, globalFilter:unknown={};
  await page.route('http://127.0.0.1:3000/**',async route=>{const req=route.request(),path=new URL(req.url()).pathname,body=req.postDataJSON()??{},headers={'Access-Control-Allow-Origin':req.headers().origin??new URL(base).origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});calls.push({path,body});let result:unknown={},status=200;
  if(path==='/session')result={name:'Synthetic user',scope:blocked?'restricted':'active',capabilities:['finance'],indefinite:true,timezone:'Europe/Moscow'};
  else if(path==='/access/tariffs')result={tariffs:[]};else if(path.startsWith('/access/')){status=404;result={code:'NOT_FOUND'};}
@@ -25,8 +31,30 @@ async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{li
  else if(path==='/finance/summary'||path==='/finance/state')result={...state,summary:aggregate(state.operations,body)};
  else if(path==='/finance/imports')result={batches:[],nextCursor:null};
  else if(path==='/finance/review-sessions')result={sessions:[]};
- else if(path==='/finance/analyzer-state')result={customerBudget,chats:chats.map(c=>({...c,matches:!body.search||(c.title+' '+c.messages.map(m=>m.question).join(' ')).toLocaleLowerCase('ru').includes(body.search.toLocaleLowerCase('ru')),messages:c.id===(body.chatId??chats[0]?.id)?c.messages:[]})),quota:{available:false,limit:null,used:0,remaining:null,periodStart:null,resetAt:null,warning:null},providerAvailable:false,registryVersion};
- else if(path==='/finance/analyzer-chat'){let c=chats.find(c=>c.id===body.id);if(body.create&&!c){c={id:body.id,title:'Новый диалог',pinned:false,createdAt:new Date().toISOString(),modifiedAt:new Date().toISOString(),messages:[]};chats.unshift(c);}if(body.delete)chats.splice(chats.findIndex(c=>c.id===body.id),1);else if(c){if(body.title)c.title=body.title;if(body.pinned!==undefined)c.pinned=body.pinned;}result={id:body.id};}
+ else if(path==='/finance/analyzer-state')result={customerBudget,chats:chats.map(c=>({...c,matches:!body.search||(c.title+' '+c.messages.map(m=>m.question).join(' ')).toLocaleLowerCase('ru').includes(body.search.toLocaleLowerCase('ru')),messages:c.id===(body.chatId??chats[0]?.id)?c.messages:[]})),quota,providerAvailable:false,registryVersion,...(nativeReply?{taskProtocol:'cashneuro-analyzer-tasks/1'}:{})};
+ else if(path==='/finance/analyzer-chat'){let c=chats.find(c=>c.id===body.id);if(body.create&&!c){c={id:body.id,title:'Новый диалог',pinned:false,createdAt:new Date().toISOString(),modifiedAt:new Date().toISOString(),messages:[],...(nativeReply?{chatEpoch:crypto.randomUUID()}:{})};chats.unshift(c);}if(body.delete)chats.splice(chats.findIndex(c=>c.id===body.id),1);else if(c){if(body.title)c.title=body.title;if(body.pinned!==undefined)c.pinned=body.pinned;}result={id:body.id,...(nativeReply&&c?{chatEpoch:c.chatEpoch}:{})};}
+ else if(path==='/finance/analyzer-context'&&nativeReply){
+  if(body.generation!==state.generation||(body.change&&body.change.revision!==globalRevision)){
+   status=409;result={code:'AI_CONTEXT_CHANGED'};
+  }else{
+   if(body.change){globalRevision++;globalFilter=body.change.filter;}
+   result={revision:globalRevision,filter:globalFilter,touched:{}};
+  }
+ }
+ else if(path==='/finance/analyzer-task'&&nativeReply){
+  const chat=chats.find(c=>c.id===body.chatId&&c.chatEpoch===body.chatEpoch);
+  if(!chat||body.generation!==state.generation||body.globalRevision!==globalRevision){status=409;result={code:'AI_STATE_CHANGED'};}
+  else{
+   const reply=nativeReply(body as PendingTask,state,quota);
+   if(reply.answer.revision===state.revision){
+    const message={id:body.id,question:body.text,answer:reply.answer,createdAt:reply.answer.computedAt!,actionId:null,
+     recognitionDisplay:{version:'cashneuro-recognition-transcript/1',kind:'current_verified',generation:state.generation,observedRevision:state.revision}};
+    if(chat.messages.some(m=>m.id===message.id))throw Error('DUPLICATE_SYNTHETIC_T8_REQUEST');
+    chat.messages.push(message);
+   }
+   result=reply;
+  }
+ }
  else if(path==='/finance/analyzer-query'){const c=chats.find(c=>c.id===body.chatId)!;let m=c.messages.find(m=>m.id===body.id);if(!m){const prior=c.messages.find(m=>m.id===body.contextId),i=interpret(body.text,body.filter,prior?.answer.query,new Date('2026-10-11T12:00:00Z'));let answer:any={mode:i.relevance==='unrelated'?'redirect':i.relevance==='ambiguous'?'clarification':'unavailable',text:i.relevance==='unrelated'?'Я помогаю разбираться в финансах.':i.relevance==='ambiguous'?'Уточните показатель и период.':'Для такого вопроса нужна подключённая AI-модель.',registryVersion};if(i.query){const w=parseWidget({id:crypto.randomUUID(),name:'Расходы',metrics:[i.query.metric],grouping:i.query.grouping,comparison:{kind:i.query.comparison},filter:i.query.filter,chart:'table'});answer={...answer,mode:'deterministic',text:'Расчёт по вашим сохранённым операциям.',query:i.query,widget:w,result:calculateWidget(w,state.operations,state,{}),generation:state.generation,revision:state.revision,accountCount:1,periodFromQuestion:i.periodFromQuestion,followUp:i.followUp,computedAt:'2026-10-11T12:00:00Z'};c.title=body.text.slice(0,100);}m={id:body.id,question:body.text,answer,createdAt:new Date().toISOString(),actionId:null};c.messages.push(m);}result={id:m.id,answer:m.answer};if(failNext){failNext=false;return route.abort('failed');}}
  else if(path==='/finance/analyzer-propose'){const m=chats.flatMap(c=>c.messages).find(m=>m.id===body.tool.answerId)!;m.actionId=body.actionId;m.outcome={status:'previewed',tool:body.tool,confirmation:true};pending.set(body.actionId,body.tool.name==='finance_action'?body.tool.intent:{kind:'bulk_operations',operationIds:state.operations.map(o=>o.id),patch:body.tool.name==='set_inclusion'?{analyticsOverride:body.tool.value}:body.tool.patch});result={...syntheticPreview(body.actionId,detail),impact:{...syntheticPreview(body.actionId,detail).impact,details:{kind:pending.get(body.actionId)!.kind,operationIds:state.operations.map(o=>o.id)}},generation:state.generation,requiresConfirmation:true};}
  else if(path==='/finance/overview-views')result={views};
@@ -239,4 +267,149 @@ test('verified category groups are responsive read-only rows with one signed cov
  await expect(article.locator('a,button,[data-operation-id]')).toHaveCount(0);
  expect(h.calls.filter(c=>['/finance/analyzer-query','/finance/analyzer-task','/finance/analyzer-answer-rows','/finance/analyzer-propose','/finance/commit'].includes(c.path))).toHaveLength(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
+});
+
+// A connected browser regression against the existing component tree. The
+// native financial result is real typed calculator output; the task transport
+// is explicitly synthetic. It cannot certify PostgreSQL, admin export or 10A.
+const hypotheticalProfiles = [
+ {name:'already reached goal', question:'До какой даты нужна сумма цели 500000 рублей при начальных 500000, ставке 0% и взносе 150000 в месяц?',
+  input:{kind:'goal_term',targetRubles:'500000',initialRubles:'500000',annualRatePercent:'0',monthlyAdditionRubles:'150000'},
+  facts:['50000000','15000000','0','50000000'],rows:0},
+ {name:'goal term growth',question:'Какой срок накопления 5000 рублей при начальных 2000, ставке 12% и взносе 1000 рублей в месяц?',
+  input:{kind:'goal_term',targetRubles:'5000',initialRubles:'2000',annualRatePercent:'12',monthlyAdditionRubles:'1000'},
+  facts:['500000','100000','3','509070'],rows:3},
+ {name:'saving goal with full schedule',question:'Сколько нужно откладывать, чтобы за 14 месяцев накопить 14000 рублей с 0% от нуля?',
+  input:{kind:'savings_goal',targetRubles:'14000',initialRubles:'0',annualRatePercent:'0',months:14},
+  facts:['1400000','100000','14','1400000'],rows:14},
+ {name:'native deposit',question:'Рассчитай вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.',
+  input:{kind:'deposit',principalRubles:'100000',annualRatePercent:'12',months:2,capitalization:true},
+  facts:['10000000','201000','10201000'],rows:2},
+ {name:'native zero-rate loan',question:'Кредит 120000 рублей под 0% на 1 год, дифференцированный платёж.',
+  input:{kind:'loan',principalRubles:'120000',annualRatePercent:'0',months:12,payment:'differentiated'},
+  facts:['12000000','1000000','0','12000000'],rows:12},
+] as const satisfies readonly {name:string;question:string;input:CalculatorInput;facts:readonly string[];rows:number}[];
+const moneyInDom=(v:string)=>{
+ if(!/^(?:0|[1-9][0-9]*)$/u.test(v))throw Error('UNEXPECTED_T8_MONEY');
+ const n=BigInt(v),cent=n%100n;
+ return (n/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+(cent?','+cent.toString().padStart(2,'0'):'')+' ₽';
+};
+const checkNativeReply=(calculation:CalculatorResult,question:string,stale=false):SyntheticNativeReply=>(task,state,quota)=>{
+ expect(task.text).toBe(question);
+ const revision=stale?'0':state.revision;
+ const isGoal=calculation.kind==='savings_goal'||calculation.kind==='goal_term';
+ const answer={mode:'deterministic' as const,registryVersion,generation:state.generation,revision,
+  computedAt:'2026-09-10T12:00:00.000Z',calculation,
+  text:calculatorText(calculation)+(isGoal?' '+calculation.assumptions.join(' '):'')};
+ // This digest is an opaque synthetic wire sentinel, never a real C10 MAC.
+ const planDigest=createHash('sha256').update('synthetic browser fixture\0').update(JSON.stringify([task.id,calculation.input])).digest('hex');
+ return {id:task.id,answer,quota,result:{version:'cashneuro-recognition-checkpoint/1',status:'ok',asOfRevision:revision,
+   replayed:false,historical:false,understandingCalls:0,planDigest}};
+};
+const containOnlyLocalNetwork=async(page:Page)=>page.route('**/*',route=>{
+ const url=new URL(route.request().url());
+ return url.protocol==='http:'&&url.hostname==='127.0.0.1'?route.fallback():route.abort();
+});
+const moneySummary=(a:Locator)=>a.locator('[aria-label="Итоги расчёта кредита"]');
+function metricPair(a:Locator,label:string){return a.locator(':scope > div').filter({has:a.page().locator('dt').getByText(label,{exact:true})});}
+const forbiddenActionNames=/Открыть в [Оо]перациях|Открыть исходную выборку|Исключить операции|Применить|Изменить|Сохранить на обзор|Предложение изменения|Проверить последствия/u;
+
+for(const spec of hypotheticalProfiles)test('synthetic T8 web: '+spec.name,async({page},info)=>{
+ const native=calculateFinancial(spec.input),jsErrors:string[]=[];
+ page.on('pageerror',error=>jsErrors.push(error.name));
+ expect(native.kind).toBe(spec.input.kind);
+ expect('rows'in native&&native.rows.length).toBe(spec.rows);
+ await containOnlyLocalNetwork(page);
+ const h=await setup(page,undefined,undefined,checkNativeReply(native,spec.question));
+ const at=()=>log(page).getByRole('article').filter({has:page.getByText(spec.question,{exact:true})});
+ const api=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/finance/analyzer-task');
+ await send(page,spec.question);
+ const response=await api,wire=await response.json() as TaskReply;
+ expect(response.status()).toBe(200);expect(wire.answer.calculation).toEqual(native);
+ expect(wire.id).toBe(response.request().postDataJSON().id);
+ const article=at();await expect(article).toHaveCount(1);await expect(article).toBeVisible();
+ await expect(article).not.toContainText((wire.result as {planDigest:string}).planDigest);
+ await expect(article.getByRole('alert')).toHaveCount(0);
+ const summary=article.locator('summary');await expect(summary).toHaveCount(1);await expect(summary).toBeVisible();
+ if(native.kind==='savings_goal'||native.kind==='goal_term') {
+  expect('metrics'in native&&native.metrics.map(m=>m.value)).toEqual(spec.facts);
+  if(!('metrics'in native))throw Error('MISSING_NATIVE_GOAL_METRICS');
+  const region=article.getByRole('region',{name:native.title,exact:true});await expect(region).toBeVisible();
+  for(const metric of native.metrics){
+   const row=metricPair(region.locator('dl').first(),metric.label);await expect(row).toHaveCount(1);
+   await expect(row.locator('dd')).toHaveText(metric.unit==='money'?moneyInDom(metric.value):metric.value);
+  }
+  await expect(article).not.toContainText('Цель —');await expect(article).not.toContainText('Итог накоплений —');
+  for(const assumption of native.assumptions)await expect(article.getByText(assumption,{exact:false})).toHaveCount(1);
+ }else if(native.kind==='deposit'){
+  expect([native.contributedMinor,native.interestMinor,native.endingMinor]).toEqual(spec.facts);
+  await expect(article).toContainText('По введённым условиям');await expect(article).toContainText('без налогов и комиссий');
+  const summaryText=article.locator('p').filter({hasText:'По введённым условиям'});await expect(summaryText).toHaveCount(1);
+  for(const amount of spec.facts)await expect(summaryText).toContainText(moneyInDom(amount).replace(' ₽',',00 ₽'));
+ }else if(native.kind==='loan'){
+  expect([native.principalMinor,native.regularPaymentMinor,native.interestMinor,native.totalPaidMinor]).toEqual(spec.facts);
+  const totals=moneySummary(article);await expect(totals).toBeVisible();
+  const values=[['Первый платёж',native.regularPaymentMinor],['Последний платёж',native.rows.at(-1)!.paymentMinor],
+   ['Всего процентов',native.interestMinor],['Всего выплат',native.totalPaidMinor]] as const;
+  for(const [label,amount]of values)await expect(metricPair(totals,label).locator('dd')).toHaveText(moneyInDom(amount));
+  await expect(article).toContainText('Дифференцированный платёж');await expect(article).not.toContainText('первый платёж 10');
+  await expect(article).toContainText('не официальный график банка');
+ }else throw Error('UNSUPPORTED_NATIVE_T8_PROFILE');
+ if(spec.rows>=2){
+  const chart=article.getByRole('img',{name:/Точные суммы по месяцам доступны в таблице/u});await expect(chart).toBeVisible();
+  const first=native.rows[0]!,last=native.rows.at(-1)!;
+  const value=(r:typeof first|typeof last)=>'paymentMinor'in r?(BigInt(r.paymentMinor)+BigInt(r.extraMinor)).toString():r.closingMinor;
+  const clean=(s:string)=>s.replace(/\s/gu,' ');
+  const label=clean((await chart.getAttribute('aria-label'))??'');
+  expect(label).toContain(`${moneyInDom(value(first))} в первый месяц, ${moneyInDom(value(last))} в последний`);
+ }else await expect(article.getByRole('img')).toHaveCount(0);
+ if(info.project.name==='desktop'){await summary.focus();await expect(summary).toBeFocused();await summary.press('Enter');}
+ else await summary.click();
+ const details=article.locator('details[open]');await expect(details).toHaveCount(1);
+ if(native.kind==='loan'){
+  await expect(details).toContainText('Сумма кредита: '+moneyInDom(native.principalMinor));
+  await expect(details).toContainText('Исходная ставка: '+native.input.annualRatePercent+'%');
+ }else if(native.kind==='deposit'){
+  await expect(details).toContainText('Начальная сумма: '+native.input.principalRubles+' ₽');
+  await expect(details).toContainText('С капитализацией');
+ }else if(native.kind==='goal_term'||native.kind==='savings_goal'){
+  if(native.input.kind!=='goal_term'&&native.input.kind!=='savings_goal')throw Error('MISMATCHED_NATIVE_GOAL_INPUT');
+  const terms=details.locator('dl').first();
+  await expect(metricPair(terms,'Начальный капитал, ₽').locator('dd')).toHaveText(native.input.initialRubles);
+  await expect(metricPair(terms,'Годовая ставка, %').locator('dd')).toHaveText(native.input.annualRatePercent);
+ }
+ if(!spec.rows){await expect(article.getByRole('table')).toHaveCount(0);}
+ else {
+  const name=native.kind==='loan'?'Расчётный график кредита':native.kind==='deposit'?'Расчётный график накоплений':'Расчётный график сценария';
+  const schedule=article.getByRole('region',{name,exact:true});await expect(schedule).toBeVisible();
+  await expect(schedule).toHaveAttribute('tabindex','0');
+  await expect(schedule.getByRole('columnheader').first()).toHaveText('Месяц');
+  const displayRow= (r:(typeof native.rows)[number])=>[
+   String(r.month),...('paymentMinor'in r?[r.paymentMinor,r.principalMinor,r.interestMinor]:
+     'additionMinor'in r?[r.openingMinor,r.interestMinor,r.additionMinor]:[r.amountMinor]).map(moneyInDom),moneyInDom(r.closingMinor),
+  ];
+  const more=article.getByRole('button',{name:/Показать ещё/u});
+  if(spec.rows>12){await expect(schedule.getByRole('row')).toHaveCount(13);await expect(more).toBeVisible();await more.click();}
+  await expect(more).toHaveCount(0);await expect(schedule.getByRole('row')).toHaveCount(spec.rows+1);
+  for(const [i,r]of native.rows.entries())await expect(schedule.getByRole('row').nth(i+1).getByRole('cell')).toHaveText(displayRow(r));
+ }
+ await expect(article.getByRole('button',{name:forbiddenActionNames})).toHaveCount(0);
+ await expect(article.getByRole('link')).toHaveCount(0);
+ expect(h.calls.filter(c=>c.path==='/finance/analyzer-task')).toHaveLength(1);
+ expect(h.calls.filter(c=>['/finance/analyzer-query','/finance/analyzer-answer-rows','/finance/analyzer-propose',
+  '/finance/preview','/finance/commit'].includes(c.path))).toHaveLength(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
+ expect(jsErrors).toEqual([]);
+});
+
+test('synthetic T8 web: stale calculator reply cannot render a current result or offer an action',async({page})=>{
+ const spec=hypotheticalProfiles[2],native=calculateFinancial(spec.input);
+ await containOnlyLocalNetwork(page);
+ const h=await setup(page,undefined,undefined,checkNativeReply(native,spec.question,true));
+ await send(page,spec.question);
+ await expect(page.getByRole('alert')).toContainText('Сервер не подтвердил сохранение ответа');
+ await expect(page.getByRole('region',{name:'План накопления на цель'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:forbiddenActionNames})).toHaveCount(0);
+ expect(h.chats.flatMap(c=>c.messages)).toHaveLength(0);
+ expect(h.calls.filter(c=>c.path==='/finance/analyzer-task')).toHaveLength(1);
 });

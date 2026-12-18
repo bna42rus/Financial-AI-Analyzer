@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { roundSignedRatio } from '../../../packages/analyzer/src/calculator-math-core.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import type { AnalysisResult } from '../../../packages/analyzer/src/analysis.ts';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import { readCapability } from '../../../packages/analyzer/src/registry.ts';
@@ -166,7 +167,47 @@ export function verifiedDailyMeanDisplay(answer: Answer, extent: Extent) {
 
 export const dailyLedgerDisplayLocator = 'ledger_calendar_daily_mean';
 
-type DailyOutput = Awaited<ReturnType<typeof executeRecognitionPlan>>['outputs'][number]['outputs'][number];
+type CivilPeriod=Readonly<{start:string;end:string}>;
+/** A denominator counts actual named-zone calendar days, not elapsed time
+ * or just validated endpoints. UTC here only enumerates Gregorian labels;
+ * Intl must witness each label at a real UTC instant in the recorded zone.
+ * A short or repeated day counts once; a skipped/unproved day refuses the
+ * entire mean rather than guessing its denominator or changing the period. */
+export function proveRecognitionDailyCalendarDays(period:CivilPeriod,zone:string,budget?:RecognitionWorkBudget):number|null{
+  let format:Intl.DateTimeFormat;
+  try{
+    if(!/^(?:UTC|[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+)$(?![\s\S])/u.test(zone) ||
+       period.start.startsWith('0000-')||period.end.startsWith('0000-')||period.start>=period.end)return null;
+    dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
+    format=new Intl.DateTimeFormat('en-CA',{timeZone:zone,calendar:'gregory',numberingSystem:'latn',era:'short',
+      year:'numeric',month:'2-digit',day:'2-digit'});
+  }catch{return null;}
+  const cursor=new Date(period.start+'T12:00:00.000Z');
+  function labelAt(instant:number){
+    budget?.tick();
+    const parts=Object.fromEntries(format.formatToParts(new Date(instant)).map(p=>[p.type,p.value]));
+    return parts.era==='AD'&&parts.year&&parts.year.length<=4?parts.year.padStart(4,'0')+'-'+parts.month+'-'+parts.day:null;
+  }
+  let count=0;
+  for(let label=period.start;label<period.end;label=cursor.toISOString().slice(0,10)){
+    if(count===maxStatementCoverageDays)return null;
+    const instant=cursor.getTime(),hour=3_600_000;
+    // Most days have a noon-UTC witness. Look more closely only around a
+    // date-line shift or historical truncated day. A sampled witness is
+    // positive evidence, not an extrapolation from neighbouring offsets.
+    let found=labelAt(instant)===label||labelAt(instant-6*hour)===label||labelAt(instant+6*hour)===label;
+    for(let i=1;!found&&i<=36;i++){
+      if(i!==6)found=labelAt(instant-i*hour)===label||labelAt(instant+i*hour)===label;
+    }
+    if(!found)return null;
+    count++;
+    cursor.setUTCDate(cursor.getUTCDate()+1);
+  }
+  return count||null;
+}
+
+type DailyExecution=Awaited<ReturnType<typeof executeRecognitionPlan>>;
+type DailyOutput = DailyExecution['outputs'][number]['outputs'][number];
 type Metadata = Required<Pick<Answer, 'query' | 'analysis'>>;
 const object = (v: JsonValue|undefined): v is JsonObject => !!v && typeof v === 'object' && !Array.isArray(v);
 const money = (v: JsonValue|undefined): v is string => typeof v === 'string' && v.length <= 64 && integer.test(v);
@@ -204,4 +245,20 @@ export function recognitionLedgerDailyMetadata(output: DailyOutput): Metadata | 
       calendarDays,notes: [...notes] as string[]};
     return {query,analysis};
   }catch{return null;}
+}
+
+/** Independently recheck the divisor of an authenticated stored daily output.
+ * Older correctly signed arithmetic may still have counted a nonexistent
+ * interior date; other financial reports and calculators are unchanged. */
+export function currentRecognitionDailyCalendar(execution:DailyExecution|null,zone:string):boolean{
+  for(const root of execution?.outputs??[])for(const output of root.outputs){
+    const fact=output.fact;
+    if(fact.quality==='unavailable')continue;
+    const p=fact.provenance;
+    if(p?.locator!==dailyLedgerDisplayLocator&&!(p?.owner==='ledger'&&p.flow==='daily_rate'))continue;
+    const metadata=recognitionLedgerDailyMetadata(output),period=p.period;
+    if(!metadata||!object(period)||typeof period.start!=='string'||typeof period.end!=='string'||
+      proveRecognitionDailyCalendarDays({start:period.start,end:period.end},zone)!==metadata.analysis.calendarDays)return false;
+  }
+  return true;
 }

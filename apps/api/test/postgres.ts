@@ -1,19 +1,38 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { dirname, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 
 /** Dedicated disposable cluster only. CI provisions official PostgreSQL 18 as a service. */
-export async function postgresFixture(options: { name?: 'finance_staging' } = {}) {
-  const connectionString = process.env.SECURITY_TEST_DATABASE_URL;
-  if (!connectionString) throw new Error('SECURITY_TEST_DATABASE_URL must point to an isolated PostgreSQL 18 test cluster');
-  const url = new URL(connectionString);
-  if (!['127.0.0.1','localhost'].includes(url.hostname)) throw new Error('Security tests require a local disposable database');
-  const operator = new Pool({ connectionString });
+export async function postgresFixture(options: { name?: 'finance_staging'; privateSocket?: {
+  directory:string;dataDirectory:string;port:number;
+} } = {}) {
+  const socket=options.privateSocket,connectionString=socket?undefined:process.env.SECURITY_TEST_DATABASE_URL;
+  if (!socket&&!connectionString) throw new Error('SECURITY_TEST_DATABASE_URL must point to an isolated PostgreSQL 18 test cluster');
+  const url=connectionString?new URL(connectionString):undefined;
+  if(url&&!['127.0.0.1','localhost'].includes(url.hostname))throw new Error('Security tests require a local disposable database');
+  if(socket){
+    if(options.name||!isAbsolute(socket.directory)||!isAbsolute(socket.dataDirectory)||dirname(socket.directory)!==dirname(socket.dataDirectory)||
+      !Number.isInteger(socket.port)||socket.port<1024||socket.port>65535)throw new Error('Synthetic private PostgreSQL socket required');
+    for(const dir of [socket.directory,socket.dataDirectory]){
+      const info=await stat(dir);
+      if(dir!==await realpath(dir)||!info.isDirectory()||(info.mode&0o077)!==0||info.uid!==process.getuid?.())
+        throw new Error('Synthetic private PostgreSQL directory required');
+    }
+  }
+  const socketConnection=socket?{host:socket.directory,port:socket.port,user:'postgres',password:randomBytes(24).toString('hex'),ssl:false}:undefined;
+  const operator = new Pool(socketConnection?{...socketConnection,database:'postgres'}:{connectionString});
+  if(socket){
+    try{
+      const {rows:[r]}=await operator.query("SELECT current_setting('data_directory') AS data, current_setting('listen_addresses') AS listen,current_setting('unix_socket_directories') AS sockets,current_setting('server_version_num') AS version");
+      if(r?.data!==socket.dataDirectory||r.listen!==''||r.sockets!==socket.directory||!/^18[0-9]{4}$/u.test(r.version))throw new Error('Synthetic private PostgreSQL instance required');
+    }catch(error){await operator.end();throw error;}
+  }
   const existing = await operator.query("SELECT 1 FROM pg_roles WHERE rolname IN ('finance_api','control_api','mail_finance','mail_control','analyzer_erasure_writer')");
   if (existing.rowCount) { await operator.end(); throw new Error('Runtime roles already exist: use a fresh isolated test cluster'); }
   const name = options.name ?? 'finance_security_test_' + randomBytes(8).toString('hex');
-  await operator.query(`CREATE DATABASE ${name}`); url.pathname = '/' + name;
-  const owner = new Pool({ connectionString: url.toString() });
+  await operator.query(`CREATE DATABASE ${name}`); if(url)url.pathname='/'+name;
+  const owner = new Pool(socketConnection?{...socketConnection,database:name}:{connectionString:url!.toString()});
   const migration = await readFile(new URL('../../../packages/database/migrations/0001_access_security.sql', import.meta.url), 'utf8');
   await owner.query(migration);
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0002_invitation_registration.sql',import.meta.url),'utf8'));
@@ -64,11 +83,11 @@ export async function postgresFixture(options: { name?: 'finance_staging' } = {}
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0042_device_timezone.sql',import.meta.url),'utf8'));
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0043_analyzer_allowance_restoration.sql',import.meta.url),'utf8'));
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0044_counterparty_proposals.sql',import.meta.url),'utf8'));
-  for(const name of ['0045_admin_operations','0046_account_deletion','0047_admin_workspace','0048_customer_allowance','0049_manual_allowance_extension','0050_yookassa_webhook','0051_signup_trial','0052_allowance_lifecycle','0053_checkout_lifecycle','0054_payment_cards','0055_periods_cards_trials','0056_maintenance','0057_bank_event_repair','0058_classifier_dictionary','0059_category_continuity','0060_analyzer_diagnostics','0061_analyzer_dispatch_ownership','0062_analyzer_diagnostic_dispatch_state','0063_import_statement_period','0064_import_statement_period_v2','0065_import_statement_totals','0066_obligations','0067_obligation_settlements','0068_analyzer_diagnostic_summary','0069_analyzer_statement_dependencies','0070_analyzer_chat_erasure'])await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for(const name of ['0045_admin_operations','0046_account_deletion','0047_admin_workspace','0048_customer_allowance','0049_manual_allowance_extension','0050_yookassa_webhook','0051_signup_trial','0052_allowance_lifecycle','0053_checkout_lifecycle','0054_payment_cards','0055_periods_cards_trials','0056_maintenance','0057_bank_event_repair','0058_classifier_dictionary','0059_category_continuity','0060_analyzer_diagnostics','0061_analyzer_dispatch_ownership','0062_analyzer_diagnostic_dispatch_state','0063_import_statement_period','0064_import_statement_period_v2','0065_import_statement_totals','0066_obligations','0067_obligation_settlements','0068_analyzer_diagnostic_summary','0069_analyzer_statement_dependencies','0070_analyzer_chat_erasure','0071_analyzer_recognition_diagnostics'])await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
   const financePassword = randomBytes(32).toString('hex'), controlPassword = randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE finance_api LOGIN PASSWORD '${financePassword}'`);
   await owner.query(`ALTER ROLE control_api LOGIN PASSWORD '${controlPassword}'`);
-  const connection = { host: url.hostname, port: Number(url.port || 5432), database: name, max: 10 };
+  const connection = { host: socket?.directory??url!.hostname, port: socket?.port??Number(url!.port || 5432), database: name, max: 10, ...(socket?{ssl:false}:{}) };
   const finance = new Pool({ ...connection, user: 'finance_api', password: financePassword });
   const control = new Pool({ ...connection, user: 'control_api', password: controlPassword });
   const mfPassword=randomBytes(32).toString('hex'),mcPassword=randomBytes(32).toString('hex');

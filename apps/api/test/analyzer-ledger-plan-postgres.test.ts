@@ -123,7 +123,7 @@ test('the sealed graph gets guarded reconciled-operation arithmetic, not synthet
   });
 });
 
-test('zero becomes an exact known-account amount only after all known accounts have reconciled statement evidence', async () => {
+test('reconciled imported dates alone cannot prove zero or grant a monetary reference in the execution port', async () => {
   await within('first', async db => {
     const state = await financeView(db, 'first');
     const batch = randomUUID();
@@ -142,18 +142,10 @@ test('zero becomes an exact known-account amount only after all known accounts h
     const envelope = await plan(context, [intendedZero]);
     const adapter = ports(context);
     const result = await executeRecognitionPlan(envelope, adapter, budget());
-    assert.equal(result.status, 'ok');
-    const statementIds = await adapter.readVerifiedStatementDependencies(envelope);
-    const owned = (await pg.owner.query("SELECT id FROM finance.ingestion_file WHERE user_id='first' AND statement_from='2026-09-01' ORDER BY id")).rows.map(row => row.id);
-    assert.equal(owned.length, 2);
-    assert.deepEqual(statementIds, owned);
-    assert.ok(owned.every(id => !JSON.stringify(result).includes(id)));
-    const fact = result.outputs[0]!.outputs[0]!.fact;
-    assert.ok(fact.quality === 'exact' && fact.referenceEligible && fact.type === 'money' && fact.role === 'money');
-    assert.equal(fact.value, '0');
-    assert.equal(fact.provenance.scope, 'known_workspace_accounts');
-    assert.deepEqual(fact.provenance.coverage, { from: '2026-09-01', through: '2026-09-30', status: 'reconciled',
-      knownAccounts: 2, reconciledAccounts: 2, coveredAccountDays: 60, requiredAccountDays: 60 });
+    assert.equal(result.status, 'unavailable');
+    const fact=result.outputs[0]!.outputs[0]!.fact;
+    assert.deepEqual(fact,{quality:'unavailable',reason:'ledger_unverified_zero'});
+    assert.equal(await adapter.readVerifiedStatementDependencies(envelope),null);
   });
 });
 

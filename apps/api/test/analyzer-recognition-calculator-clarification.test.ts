@@ -114,3 +114,22 @@ test('a known whole-year term keeps its real source unit across a rate clarifica
   a.unit='month'; delete a.normalization;
   assert.equal(matchesRecognitionCalculatorClarificationShape(saved,budget()),false,'signed role/value interpretation must agree');
 });
+
+test('decimal-year version does not silently widen the persisted C06 v1 carry or reply',()=>{
+ const exact='Рассчитай вклад 10000 ₽ на 1,5 года без капитализации';
+ const unresolved=bindRecognitionCalculatorOrClarification(issued(exact),baseline,budget());
+ assert.equal(unresolved.status,'unresolved','partial occurrence cannot mint a new v1 receipt');
+ const pending=bindRecognitionCalculatorOrClarification(
+  issued('Рассчитай вклад 10000 ₽ на 1 год без капитализации'),baseline,budget());
+ assert.equal(pending.status,'clarification_pending');
+ const saved=JSON.parse(JSON.stringify(pending.gap));
+ saved.draft.parameters['deposit.months']='18';
+ for(const obligation of saved.obligations.filter((o:{id:string})=>o.id.startsWith('calculator:deposit.months:')))
+  Object.assign(obligation.atom,{normalized:'18',normalization:'exact_decimal_year_term_to_months_v1'});
+ assert.equal(matchesRecognitionCalculatorClarificationShape(saved,budget()),false,'v1 reader is unchanged');
+ const needTerm=bindRecognitionCalculatorOrClarification(
+  issued('Рассчитай вклад 10000 ₽ под 9% годовых без капитализации'),baseline,budget());
+ assert.equal(needTerm.status,'clarification_pending');
+ assert.equal(proposeRecognitionCalculatorClarificationCompletion(needTerm.gap,
+  issued('Срок вклада: 1,5 года'),baseline,budget()).status,'invalid_reply');
+});

@@ -1,7 +1,8 @@
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
 import { isDeepStrictEqual } from 'node:util';
-import { calculatorText } from '../../../packages/analyzer/src/calculators.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
+import { recognitionNativeCalculator, recognitionNativeCalculatorForExecution, recognitionNativeCalculatorVariant }
+  from './analyzer-recognition-native-calculators.ts';
 import { sectionFacts } from '../../../packages/analyzer/src/report.ts';
 import type { ReportSection } from '../../../packages/analyzer/src/report.ts';
 import { factDisplay } from '../../../packages/analyzer/src/fact-display.ts';
@@ -26,6 +27,9 @@ import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyReco
 import { categoryLedgerCoverageNote, recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { bindRecognitionLedgerPresentation, defaultRecognitionLedgerPresentation, recognitionLedgerPresentationLive, recognitionLedgerPresentationProjection,
   verifyRecognitionLedgerPresentation } from './analyzer-recognition-ledger-presentation.ts';
+import { bindRecognitionGlossary,isLiveRecognitionGlossaryOffer,recognitionGlossaryDefinitionText,recognitionGlossaryExecutionKey,
+  recognitionGlossaryPorts,recognitionGlossaryProjection,recognitionGlossaryProjectionCandidate,verifyRecognitionGlossary } from './analyzer-recognition-glossary.ts';
+import type { RecognitionGlossaryProof } from './analyzer-recognition-glossary.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 import { dailyLedgerExecutionKey, recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
@@ -51,16 +55,17 @@ type PositiveComparison = Extract<ReturnType<typeof bindRecognitionLedgerCompari
 type PositiveCreditModes = Extract<ReturnType<typeof bindRecognitionLoanModes>, { status:'proven' }>;
 type LedgerPresentation = NonNullable<ReturnType<typeof verifyRecognitionLedgerPresentation> |
   ReturnType<typeof defaultRecognitionLedgerPresentation>>;
-type Meaning = RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type Meaning = RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
-  ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts>;
+  ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
 export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
   stage:'verified_metric_selection'; selection:RecognitionMetricSelection
 }> | Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
+  { stage: 'verified_model_glossary'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_presentation'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionSemantic; taskId: string; sourceProof: ObservedSourceProof } |
   { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']; sourceProof: ObservedSourceProof } |
@@ -146,11 +151,11 @@ export function matchesRecognitionHttpBasis(basis: Readonly<JsonObject>, certifi
 }
 
 // Only an independently eligible closed core may reach a model for style.
-function presentationBranch(proof?: LedgerPresentation): Branch {
+function interpretationBranch(action:'compute'|'explain', proof?: Pick<Meaning,'node'>): Branch {
   const verified=!!proof && proof.node.proof==='model_only';
   return { id:'request', facts:{ origin:verified?'model':'local', access:'allowed', proof:verified?'model_only':'unknown',
     sourceIntact:true, modelPermitted:!verified, budgetAvailable:!verified, proofPossible:true, schemaOK:true,
-    catalogComplete:true, representable:'true', action:'compute', unknownHard:false, uncoveredHard:false, effect:false,
+    catalogComplete:true, representable:'true', action, unknownHard:false, uncoveredHard:false, effect:false,
     ...(verified?{hardChecks:['pass','pass','pass','pass','pass','pass','pass','pass','pass'] as const}:{}) },
     nodes:verified?[proof.node]:[] };
 }
@@ -170,12 +175,8 @@ const integer = /^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u;
 const object = (value: JsonValue | undefined): value is JsonObject => value !== null && value !== undefined &&
   typeof value === 'object' && !Array.isArray(value);
 
-const nativeOwners = new Set(['loan', 'deposit', 'percentage', 'savings_goal', 'goal_term']);
 const formulaOwner = 'financial_expression';
-const nativeLabels: Readonly<Record<string, string>> = {
-  loan: 'Кредит', deposit: 'Вклад', percentage: 'Процент от суммы', savings_goal: 'План накопления на цель',
-  goal_term: 'Срок накопления при заданном платеже', [formulaOwner]: 'Пользовательская формула',
-};
+const formulaLabel = 'Пользовательская формула';
 type RootOutput = NonNullable<Staged['execution']>['outputs'][number];
 
 // Only present server-issued factual outputs, with the exact native calculator
@@ -187,6 +188,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
   if (!fact || fact.quality === 'unavailable') {
     return { label: 'Не рассчитано', answer: { registryVersion, mode: 'unavailable',
       text: descriptor===creditModeExecutionKey?'Не могу сравнить режимы: за этот период нет подтверждённых наблюдаемых кредитных платежей.':
+        fact?.reason==='ledger_daily_calendar_day_unverified' ? 'Не удалось подтвердить все календарные дни периода для расчёта среднего.' :
         handledLedger(descriptor) ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
         proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
           'Результата нет: формула делит на ноль.' :
@@ -197,6 +199,13 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
     const text=creditModeDisplay(output,proof);
     if(!singleton||descriptor!==creditModeExecutionKey||!text)throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
     return {label:'Сравнение режимов учёта кредита',answer:{registryVersion,mode,text}};
+  }
+  if (proof.mode==='glossary_definition') {
+    const definition = output && recognitionGlossaryDefinitionText(proof,{key:output.key,fact});
+    if(!singleton||descriptor!==recognitionGlossaryExecutionKey||!definition)
+      throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return {label:'Справочное объяснение',answer:{registryVersion,mode,text:proof.node.proof==='model_only'
+      ?'Понял это как вопрос о значении термина. '+definition:definition}};
   }
   if (proof.mode === 'category_groups') {
     const metadata = recognitionLedgerCategoryMetadata(output);
@@ -219,25 +228,23 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         '. В расчёте календарных дней: '+display.analysis.calendarDays+
         (fact.quality==='partial'?'. Полнота выписок не подтверждена.':'. Сверено по известным счетам.') } };
   }
+  const native = typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
+  const formula = fact.provenance.owner === formulaOwner;
+  const certifiedVariant = native ? native.key === descriptor && native.variant === proof.node.variant &&
+    native.variant === fact.provenance.variant : formula && proof.node.variant === 'registered' && descriptor !== ledgerKey;
   if (output.key === recognitionResultKey && fact.quality === 'exact' && fact.type === 'display_result' &&
-      fact.role === 'display' && !fact.referenceEligible && fact.provenance.locator === 'native_result' &&
-      typeof fact.provenance.owner === 'string' && Object.hasOwn(nativeLabels, fact.provenance.owner) &&
+      fact.role === 'display' && !fact.referenceEligible && fact.provenance.locator === 'native_result' && certifiedVariant &&
       fact.provenance.owner === proof.node.operation && object(fact.value) &&
-      fact.value.kind === fact.provenance.owner && object(fact.value.input) && fact.value.input.kind === fact.value.kind &&
-      proof.node.variant === 'registered' && descriptor !== ledgerKey) {
+      fact.value.kind === fact.provenance.owner && object(fact.value.input) && fact.value.input.kind === fact.value.kind) {
     // Verified at native invoke/verifyResult/verifyOutput. This is not a
     // provider-supplied object and is never rehydrated from an arbitrary JSON.
     const calculation = fact.value as unknown as CalculatorResult;
-    let text: string;
-    if (calculation.kind === formulaOwner) {
-      // The formula's native adapter already authenticated text from the same
-      // rational result. Do not recalculate it a second time to render.
-      const rendered = fact.provenance.renderedText;
-      if (typeof rendered !== 'string' || !rendered.trim()) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
-      text = rendered;
-    } else text = calculatorText(calculation) +
-      (calculation.kind === 'savings_goal' || calculation.kind === 'goal_term' ? ' ' + calculation.assumptions.join(' ') : '');
-    return { label: nativeLabels[fact.provenance.owner]!, answer: { registryVersion, mode, calculation, text } };
+    if (native) return { label: native.label, answer: { registryVersion, mode, calculation, text: native.render(calculation) } };
+    // Formula's separate adapter already authenticated text from the same
+    // exact rational result. Do not recalculate it a second time to render.
+    const text = fact.provenance.renderedText;
+    if (typeof text !== 'string' || !text.trim()) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return { label: formulaLabel, answer: { registryVersion, mode, calculation, text } };
   }
   const metric = fact.provenance.metric, period = fact.provenance.period;
   if (descriptor !== ledgerKey || output.key !== ledgerTotalKey || fact.type !== 'money' || fact.role !== 'money' ||
@@ -383,6 +390,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   // independently proved whole-source ledger query as before.
   let mockProof: PositiveLedgerProof | null = null;
   let presentation: ReturnType<typeof bindRecognitionLedgerPresentation> = null;
+  let glossary: ReturnType<typeof bindRecognitionGlossary> = null;
+  let glossaryPorts: ReturnType<typeof recognitionGlossaryPorts> | null = null;
   let ledgerHead: RecognitionLedgerHead | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
@@ -409,7 +418,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const calculator = recognitionCalculatorExecutionPorts();
   function port(d: RecognitionExecution) {
     if (handledLedger(d.key) && d.owner === 'ledger') return ledger;
-    if (d.adapter === 'calculator' && nativeOwners.has(d.owner)) return calculator;
+    if (recognitionNativeCalculatorForExecution(d)) return calculator;
     throw new TypeError('ANALYZER_RECOGNITION_ADAPTER_UNSUPPORTED');
   }
   const localTicket = Object.freeze({});
@@ -437,9 +446,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         };
         const continuation=await context.readRecognitionCalculatorContinuation();
         if (continuation&&isIssuedRecognitionCalculatorContinuation(continuation,issuedSource.frame)) proofs=[continuation];
-        const segments = continuation ? null : independentSegments(issuedSource, budget);
+        glossary=continuation?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
+        const segments = continuation || glossary ? null : independentSegments(issuedSource, budget);
         if (continuation) {
           if (!proofs.length) return refused();
+        } else if (glossary) {
+          if(glossary.route==='local') {
+            const definition=verifyRecognitionGlossary(glossary,issuedSource,null,budget);
+            if(!definition)return refused();
+            proofs=[definition];glossaryPorts=recognitionGlossaryPorts(definition);registeredGraphPorts=glossaryPorts;
+          }
         } else if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted)) {
           // A sequence is never independence. Only an authenticated same-turn
           // relation to one typed producer output can construct this graph.
@@ -521,22 +537,38 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
         }}],
       };
-      const natural = presentation?.envelope.detail==='interpret';
+      const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'?'compute':null;
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
         branches: first ? proofs.map(p => detectorBranch(branchId(p), p, 'local', !!mockProof)) : natural
-          ? [presentationBranch()] : [detectorBranch('request', null, 'local', false)] };
+          ? [interpretationBranch(natural)] : [detectorBranch('request', null, 'local', false)] };
     },
     resolve: refused,
     project: async needs => {
       const currentPresentation=!!presentation && !!source && presentation.envelope.detail==='interpret' &&
         recognitionLedgerPresentationLive(presentation,source);
-      const eligible = needs.length===1 && needs[0]?.id==='request' && (!!mockProof || currentPresentation);
-      return { candidates:['family:ledger'], complete:eligible, canValidate:eligible,
-        fullSource:!!source, context:currentPresentation?[recognitionLedgerPresentationProjection(presentation!)]:[],requiredFeatures:[] };
+      const currentGlossary=!!glossary&&!!source&&glossary.route==='interpret'&&isLiveRecognitionGlossaryOffer(glossary,source);
+      const eligible = needs.length===1 && needs[0]?.id==='request' && (!!mockProof || currentPresentation || currentGlossary);
+      return { candidates:[currentGlossary?recognitionGlossaryProjectionCandidate:'family:ledger'], complete:eligible, canValidate:eligible,
+        fullSource:!!source, context:currentGlossary?[recognitionGlossaryProjection(glossary!)]:
+          currentPresentation?[recognitionLedgerPresentationProjection(presentation!)]:[],requiredFeatures:[] };
     },
     countTokens: runtime.countTokens,
+    defaultUnsentOptionalPresentation: async (needs, _source, frame, budget) => {
+      if (needs.length!==1 || needs[0]?.id!=='request' || dispatched || mockProof || proofs.length || !source || !presentation ||
+          !isIssuedRecognitionExtractionSource(source) || source.frame.requestId!==frame.requestId ||
+          source.frame.sourceDigest!==frame.sourceDigest || source.frame.basisDigest!==frame.basisDigest) return null;
+      const styled=defaultRecognitionLedgerPresentation(presentation,source,budget);
+      if (!styled) return null;
+      proofs=[styled];
+      captureStage?.({stage:'verified_local_semantic',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
+        basisDigest:frame.basisDigest,semantic:styled.semantic,mode:styled.mode,sourceProof:observedSourceProof(styled),
+        sourceProofs:[observedSourceProof(styled)]});
+      return {sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest,partition:'exact_partition',
+        branches:[detectorBranch('request',styled,'local',false)]};
+    },
     dispatch: async (quote, ticket) => {
-      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && (!presentation || !source ||
+      const currentGlossary=!!glossary&&!!source&&glossary.route==='interpret'&&isLiveRecognitionGlossaryOffer(glossary,source);
+      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && !currentGlossary && (!presentation || !source ||
           presentation.envelope.detail!=='interpret' || !recognitionLedgerPresentationLive(presentation,source)))) return refused();
       dispatched=true;
       return context.dispatchPrimary(quote);
@@ -548,6 +580,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           projection.requestId!==source.frame.requestId || projection.sourceDigest!==source.frame.sourceDigest ||
           projection.basisDigest!==source.frame.basisDigest || decoded.rows.length!==1 || decoded.frame.issues?.length ||
           decoded.blocked.length || row?.status!=='leaf') return refused();
+      if(glossary&&!mockProof&&glossary.route==='interpret') {
+        if(!isDeepStrictEqual(projection.leafCandidates,[recognitionGlossaryProjectionCandidate]))return refused();
+        const definition=verifyRecognitionGlossary(glossary,source,row.task,budget);
+        if(!definition||proofs.length)return refused();
+        proofs=[definition];glossaryPorts=recognitionGlossaryPorts(definition);registeredGraphPorts=glossaryPorts;
+        captureStage?.({stage:'verified_model_glossary',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
+          basisDigest:frame.basisDigest,semantic:definition.semantic,sourceProof:observedSourceProof(definition),sourceProofs:[observedSourceProof(definition)]});
+        return {sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest,partition:'exact_partition',
+          fullCoverage:true,localPreserved:true,branches:[interpretationBranch('explain',definition)]};
+      }
       if (presentation && !mockProof && presentation.envelope.detail==='interpret') {
         const styled=verifyRecognitionLedgerPresentation(presentation,source,row.task,budget);
         if (!styled || proofs.length) return refused();
@@ -555,7 +597,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         captureStage?.({stage:'verified_model_presentation',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
           basisDigest:frame.basisDigest,semantic:styled.semantic,sourceProof:observedSourceProof(styled),sourceProofs:[observedSourceProof(styled)]});
         return {sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest,partition:'exact_partition',
-          fullCoverage:true,localPreserved:true,branches:[presentationBranch(styled)]};
+          fullCoverage:true,localPreserved:true,branches:[interpretationBranch('compute',styled)]};
       }
       if (!mockProof || !sourceProofCurrent() || !verifyRecognitionLedgerCandidate(mockProof,row.task,budget)) return refused();
       captureStage?.({ stage: 'verified_synthetic_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
@@ -580,10 +622,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         source.frame.basisDigest === frame.basisDigest && descriptor.key === recognitionExecutionKey(node) &&
         (handledLedger(descriptor.key) && descriptor.owner === 'ledger' ||
           !!comparison && descriptor.key === recognitionLedgerComparisonKey && descriptor.owner === 'compare_values' ||
+          !!glossaryPorts && descriptor.key===recognitionGlossaryExecutionKey && descriptor.owner==='explanation' ||
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
             descriptor.adapter === 'purchase_analysis' ||
+          !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&
-          (nativeOwners.has(descriptor.owner) || descriptor.owner === formulaOwner && !!registeredGraphPorts)) &&
+            descriptor.owner === formulaOwner && !!registeredGraphPorts) &&
         proofs.some(p => isDeepStrictEqual(p.node, node)) &&
         (!registeredGraphPorts || await registeredGraphPorts.verifyNode(node, descriptor, frame, budget)),
       verifyBinding: async (...args) => !!registeredGraphPorts && sourceProofCurrent() && await registeredGraphPorts.verifyBinding(...args),
@@ -615,7 +659,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         ticket === localTicket && envelope === plan && sourceProofCurrent() ?
           registeredGraphPorts.materialize(binding, receipt, descriptor, envelope, budget) : refused(),
       validateMaterialized: async (step, execution, sources, envelope, budget) => ticket === localTicket && envelope === plan &&
-        sourceProofCurrent() && step.operation === execution.key &&
+        sourceProofCurrent() && (glossaryPorts&&execution.key===recognitionGlossaryExecutionKey
+          ? step.action==='explain'&&step.subject===execution.key : step.operation===execution.key) &&
         proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key) &&
         (registeredGraphPorts ? await registeredGraphPorts.validateMaterialized(step, execution, sources, envelope, budget) :
           sources.length === 0 && isDeepStrictEqual(step, envelope.plan.steps.find(candidate => candidate.id === step.id))),

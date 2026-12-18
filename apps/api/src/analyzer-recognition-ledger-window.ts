@@ -1,0 +1,190 @@
+import {isDeepStrictEqual} from 'node:util';
+import type {PoolClient} from 'pg';
+import {dateFact} from '../../../packages/finance-core/src/model.ts';
+import {assessStatementCoverage,statementCoverage,maxStatementCoverageDays} from '../../../packages/finance-core/src/statement-coverage.ts';
+import type {DayRange,StatementCoverageAssessment} from '../../../packages/finance-core/src/statement-coverage.ts';
+import {isAssistantProvider} from './analyzer-assistant-provider.ts';
+import type {AssistantProvider} from './analyzer-assistant-provider.ts';
+import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
+import {operationsDataset} from './operations.ts';
+import {statementSourceRowsDigest,verifyStatementCalendarReceipt} from './analyzer-statement-calendar-proof.ts';
+import {recognitionDigest} from './analyzer-recognition-wire.ts';
+import type {JsonObject} from './analyzer-recognition-wire.ts';
+import type {NextRecognitionStaged} from './analyzer-next-store.ts';
+
+type Dataset=Awaited<ReturnType<typeof operationsDataset>>;
+type Reconciliation=Awaited<ReturnType<typeof readStatementCoverageWithLineage>>;
+type Gate=Parameters<typeof verifyStatementCalendarReceipt>[1];
+type Identity=Gate['statement'];
+type WindowBasis=Readonly<{ownerId:string;generation:string;timezone:string;asOf:string}>;
+type TestTrust=Readonly<{read(fileId:string):unknown;key:Gate['key'];profiles:Gate['profiles']}>;
+type Manifest=Readonly<DayRange & {digest:string;fileIds:readonly string[]}>;
+export type RecognitionLedgerWindows=readonly Manifest[];
+type SourceRow=Readonly<{ordinal:number;accountId:string;operationDate:unknown;postedDate:unknown;currency:string;amountMinor:string}>;
+type Snapshot=Readonly<{statement:Identity;liveRows:readonly SourceRow[];transactions:readonly string[]}>;
+const fixtures=new WeakMap<object,TestTrust>();
+const day=86_400_000;
+const hash=/^[a-f0-9]{64}$(?![\s\S])/u;
+
+function isTestProvider(provider:AssistantProvider|undefined):provider is AssistantProvider{
+ return !!provider&&isAssistantProvider(provider)&&provider.environment==='test'&&provider.policy.projectId.startsWith('test/');
+}
+/** No production issuer is configured. This trusted IN-PROCESS seam exists
+ * only for the authenticated isolated synthetic provider, not an HTTP/env
+ * switch and not a way to directly claim that a period was reconciled. The
+ * fixture independently signs normalized synthetic source material. */
+export function attachSyntheticRecognitionCalendar(provider:AssistantProvider,authority:TestTrust){
+ if(!isTestProvider(provider)||fixtures.has(provider.pool)||authority.key.byteLength!==32)
+  throw new TypeError('RECOGNITION_SYNTHETIC_CALENDAR_CONFIGURATION_DENIED');
+ const testTrust={read:authority.read,key:Uint8Array.from(authority.key),profiles:new Map(authority.profiles)};
+ fixtures.set(provider.pool,Object.freeze(testTrust));
+}
+export function recognitionCalendarTrust(provider?:AssistantProvider){
+ return isTestProvider(provider)?fixtures.get(provider.pool):undefined;
+}
+
+function readRange(x:unknown):DayRange|null {
+ if(!x||typeof x!=='object'||Array.isArray(x))return null;
+ const {start,end}=x as {start?:unknown;end?:unknown};
+ if(typeof start!=='string'||typeof end!=='string'||start.startsWith('0000-')||end<=start)return null;
+ try{
+  dateFact({precision:'day',date:start});dateFact({precision:'day',date:end});
+  const span=(Date.parse(end)-Date.parse(start))/day;
+  return span<=maxStatementCoverageDays?{from:start,through:new Date(Date.parse(end)-day).toISOString().slice(0,10)}:null;
+ }catch{return null;}
+}
+const order=(a:DayRange,b:DayRange)=>a.from.localeCompare(b.from)||a.through.localeCompare(b.through);
+export const recognitionLedgerWindowKey=(r:DayRange)=>r.from+'/'+r.through;
+/** Old financial replies can remain authenticated checkpoints but cannot
+ * supply outputs without today's exactness policy. Registered calculators
+ * have distinct output owners/keys; they do not depend on statements. */
+export function requiredRecognitionLedgerWindows(execution:NextRecognitionStaged['execution']):readonly DayRange[]|null{
+ const required=new Map<string,DayRange>();
+ for(const row of execution?.outputs??[])for(const {key,fact} of row.outputs){
+  if(fact.quality!=='exact')continue;
+  const p=fact.provenance;
+  let periods:readonly unknown[];
+  if(key==='comparison.delta'){
+   if(!Array.isArray(p?.periods)||p.periods.length!==2)return null;
+   periods=p.periods;
+  }else if(key==='report.total'||p?.owner==='ledger'||p?.source==='workspace_ledger')periods=[p?.period];
+  else continue;
+  for(const period of periods){
+   const range=readRange(period);
+   if(!range)return null;
+   required.set(recognitionLedgerWindowKey(range),range);
+  }
+ }
+ return [...required.values()].sort(order);
+}
+
+/** Private authoritative SQL projection, not a calendar grant. The matched
+ * schema is used only when there is an independently signed cert to verify.
+ * Payload, headers and identifiers supplied by the user are never selected. */
+export async function readRecognitionCalendarSnapshots(db:PoolClient,basis:Pick<WindowBasis,'ownerId'|'generation'>,fileIds:readonly string[]){
+ const result=new Map<string,Snapshot>();
+ if(!fileIds.length||fileIds.length>1000)return result;
+ const files=(await db.query<{
+  id:string;batch_id:string;statement_account_id:string|null;bank:string;file_hmac:string;rows_found:number;from:string;through:string;axis:string;
+  declared_rows:number|null;rows_reconciled:boolean;totals_status:string|null;opening:string|null;closing:string|null;debit:string|null;credit:string|null;
+  request_digest:string;versions:unknown;status:string;
+ }>(`SELECT f.id,f.batch_id,f.statement_account_id,f.bank,f.file_hmac,f.rows_found,
+    f.statement_from::text AS "from",f.statement_through::text AS through,f.statement_basis AS axis,
+    f.statement_declared_rows AS declared_rows,f.statement_rows_reconciled AS rows_reconciled,f.statement_totals_status AS totals_status,
+    f.statement_opening_minor::text AS opening,f.statement_closing_minor::text AS closing,
+    f.statement_debit_minor::text AS debit,f.statement_credit_minor::text AS credit,b.request_digest,b.versions,b.status
+   FROM finance.ingestion_file f JOIN finance.ingestion_batch b ON (b.user_id,b.id)=(f.user_id,f.batch_id)
+   WHERE f.user_id=$1 AND f.id=ANY($2::uuid[]) AND b.generation=$3 AND NOT f.blocked
+    AND f.cancelled_at IS NULL AND b.status IN ('completed','partial')`,[basis.ownerId,fileIds,basis.generation])).rows;
+ const members=(await db.query<{file_id:string;row_id:string;ordinal:number;status:string;source_id:string|null;
+  source_account:string|null;bound_account:string|null;versions:unknown;transaction_id:string|null;
+  operation_date:unknown;posted_date:unknown;amount_minor:string;currency:string;}>(`
+  SELECT r.file_id,r.id AS row_id,r.ordinal,r.status,o.id AS source_id,o.account_id AS source_account,
+   a.account_id AS bound_account,o.versions,o.transaction_id,o.operation_date,o.posted_date,o.amount_minor::text,o.currency
+  FROM finance.ingestion_row r
+  LEFT JOIN finance.source_observation o ON (o.user_id,o.id)=(r.user_id,r.observation_id)
+  LEFT JOIN finance.observation_account a ON (a.user_id,a.observation_id)=(o.user_id,o.id)
+  WHERE r.user_id=$1 AND r.file_id=ANY($2::uuid[]) ORDER BY r.file_id,r.ordinal LIMIT 10001`,[basis.ownerId,fileIds])).rows;
+ if(members.length>10000)return result;
+ const byFile=new Map<string,typeof members>();
+ for(const row of members){
+  const found=byFile.get(row.file_id);
+  if(found)found.push(row);else byFile.set(row.file_id,[row]);
+ }
+ for(const f of files){
+  const rows=byFile.get(f.id)??[];
+  const accountId=f.statement_account_id??rows[0]?.source_account;
+  if(f.axis!=='operation'||!accountId||!f.rows_reconciled||!f.file_hmac||!f.from||!f.through||
+   f.declared_rows!==f.rows_found||rows.length!==f.rows_found||rows.some(r=>r.status!=='imported'||!r.source_id||
+   !r.transaction_id||r.source_account!==accountId||r.bound_account!==accountId))continue;
+  const liveRows=rows.map(r=>({ordinal:r.ordinal,accountId,operationDate:r.operation_date,postedDate:r.posted_date,
+   currency:r.currency,amountMinor:r.amount_minor}));
+  const contents=statementSourceRowsDigest(liveRows,accountId);
+  if(!contents)continue;
+  result.set(f.id,{statement:{ownerId:basis.ownerId,generation:basis.generation,batchId:f.batch_id,fileId:f.id,accountId,
+   basis:'operation',from:f.from,through:f.through,declaredRows:f.rows_found,sourceStateDigest:recognitionDigest({
+    file:f,contents,members:rows.map(r=>({id:r.row_id,ordinal:r.ordinal,source:r.source_id,account:r.bound_account,
+     transaction:r.transaction_id,versions:r.versions}))})},liveRows,transactions:rows.map(r=>r.transaction_id!)});
+ }
+ return result;
+}
+
+export async function readExactRecognitionCalendarWindow(
+ db:PoolClient,basis:WindowBasis,range:DayRange,trust:TestTrust|undefined,dataset?:Dataset,declared?:Reconciliation,
+):Promise<Readonly<{assessment:StatementCoverageAssessment;manifest:Manifest}>|null>{
+ if(!trust)return null;
+ dataset??=await operationsDataset(db,basis.ownerId);
+ if(dataset.state.generation!==basis.generation)return null;
+ declared??=await readStatementCoverageWithLineage(db,basis.ownerId,dataset,range);
+ if(assessStatementCoverage(declared.coverage,range).status!=='reconciled')return null;
+ const certificates=new Map<string,unknown>();
+ for(const i of declared.intervals){
+  if(!i.reconciled||i.balanceConflict)continue;
+  const value=trust.read(i.fileId);
+  if(value!==undefined)certificates.set(i.fileId,value);
+ }
+ if(!certificates.size)return null;
+ const live=await readRecognitionCalendarSnapshots(db,basis,[...certificates.keys()]);
+ const effective=new Map(dataset.operations.map(op=>[op.id,op]));
+ const exact=declared.intervals.filter(i=>{
+  const current=live.get(i.fileId);
+  if(!current||i.accountId!==current.statement.accountId||i.from!==current.statement.from||i.through!==current.statement.through||
+   new Set(current.transactions).size!==current.liveRows.length)return false;
+  if(verifyStatementCalendarReceipt(certificates.get(i.fileId),{...current,key:trust.key,profiles:trust.profiles,
+   queryBasis:'operation',queryZone:basis.timezone,queryAsOf:basis.asOf}).status!=='matched')return false;
+  // A correct original source row does not certify a manually corrected or
+  // merged effective row. Classification/financial graph transformations
+  // still run in the ledger; source money/account/date must match first.
+  return current.liveRows.every((source,n)=>{
+   const op=effective.get(current.transactions[n]!);
+   return !!op&&op.accountId===source.accountId&&op.amountMinor===source.amountMinor&&
+    isDeepStrictEqual(op.date,dateFact(source.operationDate))&&
+    isDeepStrictEqual(op.postedDate??null,source.postedDate===null?null:dateFact(source.postedDate))&&
+    !!op.imports?.some(link=>link.fileId===i.fileId&&link.batchId===current.statement.batchId);
+  });
+ });
+ const assessment=assessStatementCoverage(statementCoverage(range,dataset.state.accounts.filter(a=>!a.mergedIntoId),exact),range);
+ if(assessment.status!=='reconciled')return null;
+ const fileIds=exact.map(i=>i.fileId).sort();
+ const digest=recognitionDigest({policy:'recognition-ledger-window/1',range,ownerId:basis.ownerId,generation:basis.generation,
+  zone:basis.timezone,certificates:fileIds.map(fileId=>({fileId,evidence:recognitionDigest(certificates.get(fileId) as JsonObject),
+   liveDigest:live.get(fileId)!.statement.sourceStateDigest}))});
+ return {assessment,manifest:Object.freeze({...range,digest,fileIds:Object.freeze(fileIds)})};
+}
+
+/** All required visible ledger windows, including both hidden comparison
+ * operands. The immutable journal pins their exact source evidence set. */
+export async function verifiesRecognitionLedgerWindows(db:PoolClient,basis:WindowBasis,
+ required:readonly DayRange[]|null,manifests:unknown,trust:TestTrust|undefined):Promise<boolean>{
+ if(!required)return false;
+ if(!required.length)return manifests===undefined;
+ if(!trust||!Array.isArray(manifests)||manifests.length!==required.length)return false;
+ const dataset=await operationsDataset(db,basis.ownerId);
+ for(const [index,range] of required.entries()){
+  const m=manifests[index] as Manifest|undefined;
+  if(!m||m.from!==range.from||m.through!==range.through||!hash.test(m.digest)||!Array.isArray(m.fileIds))return false;
+  const fresh=await readExactRecognitionCalendarWindow(db,basis,range,trust,dataset);
+  if(!fresh||!isDeepStrictEqual(fresh.manifest,m))return false;
+ }
+ return true;
+}

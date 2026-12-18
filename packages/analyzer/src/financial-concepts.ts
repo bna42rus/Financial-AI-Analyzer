@@ -52,14 +52,33 @@ export const financialConcepts:readonly Definition[]=[
  {forms:['досрочное погашение','досрочного погашения'],text:'Досрочное погашение — внесение средств сверх обязательного графика для уменьшения остатка долга. При уменьшении остатка будущие проценты обычно снижаются; точный эффект зависит от даты взноса, выбранного способа пересчёта и договора.'},
  {forms:['сложная доходность','сложная доходность инвестиций'],text:'Сложная доходность отражает результат последовательного изменения стоимости, когда каждое следующее изменение применяется к уже изменившейся базе. Отдельные доходности за разные периоды нельзя просто складывать для точного расчёта.'},
 ];
-const byForm=new Map(financialConcepts.flatMap(def=>def.forms.map(form=>[foldSource(form),def] as const)));
+export const financialGlossaryVersion='cashneuro-public-financial-glossary/1';
+const byForm=new Map<string,Definition|null>();
+for(const def of financialConcepts) for(const form of def.forms) {
+ const key=foldSource(form), prior=byForm.get(key);
+ byForm.set(key,prior!==undefined&&prior!==def?null:def);
+}
+/** Exact public glossary spelling only. No account aliases or fuzzy names. */
+export function findFinancialGlossaryTerm(term:string) {
+ const def=byForm.get(foldSource(term));
+ return def?{term:def.forms[0]!,definition:def.text}:null;
+}
+/** Grammar shared by local education and the new proof binder. The caller
+ * supplies folded text and can map these spans to its own original source. */
+export function parseFoldedFinancialConceptQuestion(normalized:string) {
+ const m=/^(?:(?:а|и) )?(?:(?:что (?:такое|значит|означает)|как работает|объясни(?: мне)?|расскажи(?: мне)? (?:о|про))\s+)(.+)$/du.exec(normalized);
+ if(!m)return null;
+ const raw=m[1]!, leading=/^простыми словами[:, ]+/u.exec(raw)?.[0].length??0;
+ const term=raw.slice(leading).replace(/[, ]+простыми словами$/u,'').trim();
+ const start=m.indices![1]![0]+leading;
+ return {term,start,end:start+term.length,intentEnd:m.indices![1]![0]};
+}
 export function financialConceptText(question:string):string|null{
  const normalized=foldSource(question).replace(/[?!.]+$/u,'').trim();
- const m=/^(?:(?:а|и) )?(?:(?:что (?:такое|значит|означает)|как работает|объясни(?: мне)?|расскажи(?: мне)? (?:о|про))\s+)(.+)$/u.exec(normalized);
- if(!m)return null;
- const subject=m[1]!.replace(/^простыми словами[:, ]+/u,'').replace(/[, ]+простыми словами$/u,'').trim();
- const exact=byForm.get(subject);if(exact)return exact.text;
+ const parsed=parseFoldedFinancialConceptQuestion(normalized);
+ if(!parsed)return null;
+ const exact=findFinancialGlossaryTerm(parsed.term);if(exact)return exact.definition;
  // Only one isolated word may use the established ambiguous-safe lexicon.
- const match=resolveLexeme('financial_term',subject,true);
- return match.status==='known'?(byForm.get(foldSource(match.canonical))?.text??null):null;
+ const match=resolveLexeme('financial_term',parsed.term,true);
+ return match.status==='known'?(findFinancialGlossaryTerm(match.canonical)?.definition??null):null;
 }

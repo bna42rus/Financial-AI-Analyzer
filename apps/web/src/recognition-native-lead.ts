@@ -1,0 +1,20 @@
+import {nativeLoanText,nativeScenarioMetricsText} from '../../../packages/analyzer/src/native-calculation-text';
+import type {Answer} from '../../../packages/analyzer/src/types';
+
+/** Remove only the duplicated generated summary of a known exact calculator.
+ * If the server included any other notice, preserve its full text. This is
+ * called only for current Recognition messages, never legacy or history. */
+export function recognitionNativeLead(a:Answer){
+ const v=a.calculation;
+ if(a.mode!=='deterministic'||!v||a.report||a.notice||a.sources||a.proposal||a.result||a.query||a.analysis||a.widget||a.presentation)return null;
+ if((v.kind==='savings_goal'||v.kind==='goal_term')&&'metrics'in v&&v.assumptions.length){
+  const assumptions=v.assumptions.join(' ');
+  if(a.text===nativeScenarioMetricsText(v)+' '+assumptions)
+   return {text:assumptions,showAssumptionsInDetails:false};
+ }
+ if(v.kind==='loan'&&!v.input.prepayments?.length&&!v.input.rateChanges?.length&&a.text===nativeLoanText(v)){
+  const method=v.input.payment==='annuity'?'Аннуитетный':'Дифференцированный';
+  return {text:`Расчётная модель кредита. ${method} платёж, срок ${v.months} мес. Это не официальный график банка.`,showAssumptionsInDetails:true};
+ }
+ return null;
+}
