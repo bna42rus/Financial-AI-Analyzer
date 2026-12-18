@@ -159,8 +159,12 @@ export async function dispatchTransaction<T>(pool:Pool,userId:string,stopAt:numb
   // subsequent successful ROLLBACK cannot prove COMMIT did not happen.
   // Discard the connection and reconcile the durable marker before retry.
   if(committing){destroy=true;throw new AssistantError('AI_COST_RECONCILIATION_REQUIRED');}
-  if(!destroy)try{await db.query('ROLLBACK');}catch{destroy=true;}
+  let rolledBack=false;
+  if(!destroy)try{rolledBack=(await db.query('ROLLBACK')).command==='ROLLBACK';}catch{destroy=true;}
   const code=(connectionError as {code?:string}|undefined)?.code??(error as {code?:string})?.code;
+  // A lock timeout can occur before the outer deadline. A confirmed rollback
+  // makes it safe to report transient contention without claiming a send.
+  if(code==='55P03'&&rolledBack&&!destroy)throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
   if(code==='25P04'||performance.now()>=stopAt-commitMarginMs)throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
   throw error;
  }finally{db.release(destroy);db.removeListener('error',onError);}

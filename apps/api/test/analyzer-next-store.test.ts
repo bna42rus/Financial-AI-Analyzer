@@ -929,3 +929,53 @@ test('a concurrent ownership refusal cannot expose a later successful model payl
  assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'settled');
  assert.equal(await count('finance.analyzer_message'),0);
 });
+
+test('early lock timeout inside dispatch admission rolls back and reports busy without sending',async()=>{
+ const b=await body(),lock=await pg.owner.connect();
+ try{
+  await lock.query('BEGIN');
+  await lock.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['assistant-monthly:'+provider.policy.projectId]);
+  const {dispatchTransaction}=await import('../src/analyzer-dispatch-admission.ts');
+  let databaseCode:unknown,directCode:unknown;
+  try{await dispatchTransaction(pg.finance,'first',performance.now()+2000,async db=>{
+   await db.query("UPDATE finance.assistant_profile SET timezone='Europe/Riga' WHERE user_id='first'");
+   await db.query("SET LOCAL lock_timeout='25ms'");
+   try{await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['assistant-monthly:'+provider.policy.projectId]);}
+   catch(error){databaseCode=(error as {code?:string})?.code;throw error;}
+  });}catch(error){directCode=(error as {code?:string})?.code;}
+  const reply=await run(b);
+  assert.deepEqual({databaseCode,directCode,status:reply.result.status,replyCode:reply.result.status==='failed'&&reply.result.code},
+   {databaseCode:'55P03',directCode:'ASSISTANT_DISPATCH_BUSY',status:'failed',replyCode:'ASSISTANT_DISPATCH_BUSY'});
+ }finally{await lock.query('ROLLBACK');lock.release();}
+ assert.equal((await pg.owner.query("SELECT timezone FROM finance.assistant_profile WHERE user_id='first'")).rows[0].timezone,'Europe/Moscow');
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+ assert.equal(await count('commerce.analyzer_request'),0);
+ assert.equal((await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.calls.length,0);
+ assert.equal(posts,0);
+});
+
+test('same SQLSTATE at COMMIT acknowledgment is not classified as confirmed rollback',async()=>{
+ const {dispatchTransaction}=await import('../src/analyzer-dispatch-admission.ts');
+ const pool=pg.finance,connect=pool.connect;
+ let committed=false;
+ pool.connect=(async ()=>{
+  const db=await (connect as ()=>Promise<PoolClient>).call(pool),query=db.query,release=db.release;
+  db.query=(async (...args:unknown[])=>{
+   const result=await Reflect.apply(query,db,args);
+   if(args[0]==='COMMIT'){
+    committed=true;
+    throw Object.assign(new Error('synthetic acknowledgment lost'),{code:'55P03'});
+   }
+   return result;
+  }) as PoolClient['query'];
+  db.release=((...args:unknown[])=>{db.query=query;db.release=release;return Reflect.apply(release,db,args);}) as PoolClient['release'];
+  return db;
+ }) as typeof pool.connect;
+ try{
+  await assert.rejects(dispatchTransaction(pool,'first',performance.now()+2000,async db=>{await db.query('SELECT 1');}),/AI_COST_RECONCILIATION_REQUIRED/);
+ }finally{pool.connect=connect;}
+ assert.equal(committed,true);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+ assert.equal(posts,0);
+ assert.equal((await pool.query('SELECT 1 AS n')).rows[0].n,1);
+});
