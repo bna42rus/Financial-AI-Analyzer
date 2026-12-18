@@ -79,7 +79,7 @@ export function grade10ANativePlan(input:Readonly<{
  const act=take('intent','intent',['action'],task.action),subject=take('subject','subject',['subject'],task.subject),
    op=take('operation','operation',['operation'],task.operation);
  if(!act||!subject||!op||!isSpan(subject,op)||subject.atom.role!=='typed_subject'||op.atom.role!=='registry_operation'||
-    [act,subject,op].some(o=>o.atom.unit!==null))return 'FAIL';
+    [act,subject,op].some(o=>o.atom.unit!==null||o.atom.normalization!==undefined))return 'FAIL';
  const frame={requestId:published.requestId,sourceDigest:published.sourceDigest,basisDigest:published.basisDigest};
  const budget=recognitionWorkBudget(1000,()=>0,65536);
  const issued=issueRecognitionExtractionSource(frame,original,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget);

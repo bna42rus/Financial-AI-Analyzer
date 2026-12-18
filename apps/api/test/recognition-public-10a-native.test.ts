@@ -72,6 +72,8 @@ test('wrong source origin, material input, native digest and case-typed input mi
  for(const tamper of [
    (f:ReturnType<typeof fixture>)=>{f.origin.inputDigest='bad';},
    (f:ReturnType<typeof fixture>)=>{f.origin.sourceReceipts=['indirect'];},
+   (f:ReturnType<typeof fixture>)=>{const intent=f.proof.obligations.find(o=>o.atom.kind==='intent')!;
+    Object.assign(intent.atom,{normalization:'whole_year_term_to_months'});},
    (f:ReturnType<typeof fixture>)=>{f.request.text=f.request.text.replace('100000','200000');},
    (f:ReturnType<typeof fixture>)=>{const o=f.proof.obligations.find(o=>o.id.endsWith('principal:value'))!;
     Object.assign(o,{start:0,end:4});},

@@ -116,27 +116,39 @@ function naturalPresentationConfig(scenario: 'verified-inputs' | 'reject-changes
   return { ...config, assistantProvider: fixtureProvider('test/recognition-http-natural/' + scenario) };
 }
 
+async function seedHttpActor(user: string, extra?: Parameters<typeof seedAnalyzerStandardLedger>[2], explicitProfile = false) {
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic user',$2,true,now(),now())", [user, user + '@example.test']);
+  await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)', [user]);
+  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())", [user + '-account', user, await hashPassword(password)]);
+  await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')", [user]);
+  await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1", [user]);
+  return within(user, async db => {
+    if (explicitProfile) await db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')", [user]);
+    const seeded = await seedAnalyzerStandardLedger(db, user, extra);
+    return { seeded, generation: (await financeView(db, user)).generation };
+  });
+}
+async function naturalPresentationActor(scenario: Parameters<typeof naturalPresentationConfig>[0]) {
+  const user = 'natural-style-' + scenario, email = user + '@example.test';
+  // A durable unknown attempt also fences this user's other cost projects.
+  // Provision an equivalent private S-A ledger and its own real session.
+  const owner = await seedHttpActor(user, undefined, true);
+  return { user, generation: owner.generation, cookie: await signIn(user),
+    serverConfig: { ...naturalPresentationConfig(scenario), analyzerNextEmails: [email] } };
+}
+
 before(async () => {
   pg = await postgresFixture();
   const provider = fixtureProvider('test/recognition-http');
   config = { profile: 'finance', pool: pg.finance, baseURL: 'https://api.example.test', origin: 'https://app.example.test',
     authSecret: token(), wrappingKey: randomBytes(32), environment: 'test', assistantProvider: provider,
     analyzerNextEmails: ['first@example.test'] };
-  for (const user of ['first', 'second']) {
-    await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic user',$2,true,now(),now())", [user, user + '@example.test']);
-    await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)', [user]);
-    await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())", [user + '-account', user, await hashPassword(password)]);
-    await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')", [user]);
-    await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1", [user]);
-    await within(user, async db => {
-      const seeded=await seedAnalyzerStandardLedger(db, user, user === 'second' ?
-        ['2026-10-09', 'T', 'transfer_in', 99999, 'Постороннее учебное поступление', 'salary'] : undefined);
-      if(user==='first')standardFixtureLabels=seeded;
-      const workspace = await financeView(db, user);
-      if (user === 'first') generation = workspace.generation;
-      else foreignGeneration = workspace.generation;
-    });
-  }
+  const first = await seedHttpActor('first');
+  generation = first.generation;
+  standardFixtureLabels = first.seeded;
+  const second = await seedHttpActor('second',
+    ['2026-10-09', 'T', 'transfer_in', 99999, 'Постороннее учебное поступление', 'salary']);
+  foreignGeneration = second.generation;
   await seedEmptyCoverage('2026-08-01', '2026-08-31');
   await seedEmptyCoverage('2025-10-01', '2025-10-31');
   local = await createServer(config, createRecognitionHttpTestRuntime(undefined, undefined, observations => {
@@ -154,12 +166,13 @@ after(async () => {
   await pg?.close();
 });
 
-async function request(server: Awaited<ReturnType<typeof createServer>>, text = localQuestion, cookie = firstCookie) {
+async function request(server: Awaited<ReturnType<typeof createServer>>, text = localQuestion, cookie = firstCookie,
+  ownerGeneration = cookie === firstCookie ? generation : foreignGeneration) {
   const chat = await call(server, '/finance/analyzer-chat', { id: randomUUID(), create: true }, cookie);
   assert.equal(chat.statusCode, 200, chat.body);
   const c = chat.json();
   return { id: randomUUID(), chatId: c.id as string, chatEpoch: c.chatEpoch as string, text, globalRevision: 0,
-    generation: cookie === firstCookie ? generation : foreignGeneration };
+    generation: ownerGeneration };
 }
 const route = (server: Awaited<ReturnType<typeof createServer>>, body: Awaited<ReturnType<typeof request>>, cookie = firstCookie) =>
   call(server, '/finance/analyzer-task', body, cookie);
@@ -205,12 +218,12 @@ async function addIncome(day: string, value: string) {
   });
 }
 
-async function financeHash() {
+async function financeHash(user: string | null = null) {
   const { rows } = await pg.owner.query(`SELECT
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.user_id,t.id) FROM finance.transaction t) AS transactions,
-    (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.user_id,l.id) FROM finance.link l) AS links,
-    (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.user_id,a.id) FROM finance.account a) AS accounts,
-    (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id,c.id) FROM finance.category c) AS categories`);
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.user_id,t.id) FROM finance.transaction t WHERE $1::text IS NULL OR t.user_id=$1) AS transactions,
+    (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.user_id,l.id) FROM finance.link l WHERE $1::text IS NULL OR l.user_id=$1) AS links,
+    (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.user_id,a.id) FROM finance.account a WHERE $1::text IS NULL OR a.user_id=$1) AS accounts,
+    (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id,c.id) FROM finance.category c WHERE $1::text IS NULL OR c.user_id=$1) AS categories`,[user]);
   return recognitionDigest(rows);
 }
 
@@ -1370,11 +1383,11 @@ test('unknown optional presentation with no certificate retains the proved local
 
 test('natural R33 presentation uses one ordinary synthetic dispatch and only verified financial inputs', async()=>{
   const question='Какая сумма доходов за октябрь 2026 года; подача ответа: «читаю на бегу»';
-  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash(), sends:string[]=[];
+  const actor=await naturalPresentationActor('verified-inputs'), before=await financeHash(actor.user), sends:string[]=[];
   let quotes=0;
   let output:unknown;
   let onSend:(()=>Promise<void>)|undefined;
-  const server=await createServer(naturalPresentationConfig('verified-inputs'),createRecognitionHttpTestRuntime({
+  const server=await createServer(actor.serverConfig,createRecognitionHttpTestRuntime({
     certificate:certificate(),
     async countTokens(_body,wireDigest,active) {
       quotes++;
@@ -1394,15 +1407,15 @@ test('natural R33 presentation uses one ordinary synthetic dispatch and only ver
         usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
     },
   },undefined,rememberStages));
-  const rt=(q:string)=>request(server,q).then(b=>({...b,globalRevision:revision}));
+  const rt=(q:string)=>request(server,q,actor.cookie,actor.generation);
   try {
     const direct=await rt(localQuestion);
-    const regular=await route(server,direct);
+    const regular=await route(server,direct,actor.cookie);
     assert.equal(regular.statusCode,200,regular.body);
     assert.equal(regular.json().answer.mode,'deterministic');
     assert.equal(regular.json().result.understandingCalls,0);
     const explicit=await rt(localQuestion+'; стиль ответа: «кратко».');
-    const locallyStyled=await route(server,explicit);
+    const locallyStyled=await route(server,explicit,actor.cookie);
     assert.equal(locallyStyled.statusCode,200,locallyStyled.body);
     assert.equal(locallyStyled.json().answer.mode,'deterministic');
     assert.equal(locallyStyled.json().result.understandingCalls,0);
@@ -1414,7 +1427,7 @@ test('natural R33 presentation uses one ordinary synthetic dispatch and only ver
     onSend=async()=>{
       assert.deepEqual((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation WHERE request_id=$1',[natural.id])).rows,[{state:'reserved'}]);
     };
-    const accepted=await route(server,natural);
+    const accepted=await route(server,natural,actor.cookie);
     assert.equal(accepted.statusCode,200,accepted.body);
     const {answer,result}=accepted.json();
     assert.equal(answer.mode,'ai');
@@ -1435,7 +1448,7 @@ test('natural R33 presentation uses one ordinary synthetic dispatch and only ver
     assert.equal(trace?.trace.stages.at(-1)?.stage,'committed');
     assert.equal(await reservations(natural.id),1);
     assert.equal(await messages(natural.id),1);
-    assert.deepEqual((await route(server,natural)).json().answer,answer);
+    assert.deepEqual((await route(server,natural,actor.cookie)).json().answer,answer);
     assert.equal(stageDeliveries.get(natural.id),1);
     assert.deepEqual(sends,[question]);
     assert.equal(quotes,1);
@@ -1443,21 +1456,21 @@ test('natural R33 presentation uses one ordinary synthetic dispatch and only ver
     const secondQuestion='Подсчитай доходы за октябрь 2026 года; стиль ответа: «пишу с телефона в пути»';
     const second=await rt(secondQuestion);
     output={tasks:[{...referenceTask,presentation:{format:'text',detail:'normal'}}]};
-    const different=await route(server,second);
+    const different=await route(server,second,actor.cookie);
     assert.equal(different.statusCode,200,different.body);
     assert.equal(different.json().result.understandingCalls,1);
     assert.match(different.json().answer.text,/^Доходы по сохранённым операциям.*45\s300,00 ₽.*Подачу трактую как обычную\./u);
     assert.deepEqual(sends,[question,secondQuestion]);
     assert.equal(quotes,2);
-    assert.equal(before,await financeHash());
+    assert.equal(before,await financeHash(actor.user));
   } finally {await server.close();}
 });
 
 test('natural style dispatch rejects changed finance and presentation; unbounded text never enters transport', async()=>{
-  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash();
+  const actor=await naturalPresentationActor('reject-changes'), before=await financeHash(actor.user);
   let calls=0, output:unknown;
   const source=localQuestion+'; стиль ответа: «читаю на бегу»';
-  const server=await createServer(naturalPresentationConfig('reject-changes'),createRecognitionHttpTestRuntime({
+  const server=await createServer(actor.serverConfig,createRecognitionHttpTestRuntime({
     certificate:certificate(),
     async countTokens(_body,wireDigest,active) {
       return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
@@ -1479,8 +1492,8 @@ test('natural style dispatch rejects changed finance and presentation; unbounded
   try {
     for(const bad of invalid) {
       output={tasks:[bad]};
-      const body={...await request(server,source),globalRevision:revision};
-      const response=await route(server,body);
+      const body=await request(server,source,actor.cookie,actor.generation);
+      const response=await route(server,body,actor.cookie);
       assert.equal(response.statusCode,200,response.body);
       assert.equal(response.json().result.planDigest,null);
       assert.equal(response.json().result.understandingCalls,1);
@@ -1496,23 +1509,23 @@ test('natural style dispatch rejects changed finance and presentation; unbounded
       localQuestion+'; стиль ответа: «читаю на бегу»; переведи деньги',
     ];
     for(const q of blocked) {
-      const body={...await request(server,q),globalRevision:revision};
-      const response=await route(server,body);
+      const body=await request(server,q,actor.cookie,actor.generation);
+      const response=await route(server,body,actor.cookie);
       assert.equal(response.statusCode,200,response.body);
       assert.equal(response.json().result.planDigest,null);
       assert.equal(response.json().result.understandingCalls,0);
       assert.equal(await reservations(body.id),0);
     }
     assert.equal(calls,invalid.length);
-    assert.equal(before,await financeHash());
+    assert.equal(before,await financeHash(actor.user));
   } finally {await server.close();}
 });
 
 test('natural style dispatch cannot publish on stale basis or resend uncertain delivery', async()=>{
-  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash();
+  const actor=await naturalPresentationActor('stale-uncertain'), before=await financeHash(actor.user);
   const question=localQuestion+'; стиль ответа: «читаю на бегу»';
   let calls=0;
-  const server=await createServer(naturalPresentationConfig('stale-uncertain'),createRecognitionHttpTestRuntime({
+  const server=await createServer(actor.serverConfig,createRecognitionHttpTestRuntime({
     certificate:certificate(),
     async countTokens(_body,wireDigest,active) {
       return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
@@ -1520,7 +1533,7 @@ test('natural style dispatch cannot publish on stale basis or resend uncertain d
     async complete() {
       calls++;
       if(calls===2) throw Error('simulate delivery uncertainty after journal send');
-      await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+      await pg.owner.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',[actor.user]);
       return Response.json({model:certificate().model,
         choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({tasks:[
           {...referenceTask,presentation:{format:'text',detail:'short'}},
@@ -1528,24 +1541,24 @@ test('natural style dispatch cannot publish on stale basis or resend uncertain d
     },
   },undefined,rememberStages));
   try {
-    const stale={...await request(server,question),globalRevision:revision};
-    const denied=await route(server,stale);
+    const stale=await request(server,question,actor.cookie,actor.generation);
+    const denied=await route(server,stale,actor.cookie);
     assert.equal(denied.statusCode,409,denied.body);
     assert.equal(await messages(stale.id),0);
     assert.equal(observedStages.has(stale.id),false);
-    const uncertain={...await request(server,question),globalRevision:revision};
+    const uncertain=await request(server,question,actor.cookie,actor.generation);
     for(let i=0;i<2;i++) {
-      const result=await route(server,uncertain);
+      const result=await route(server,uncertain,actor.cookie);
       assert.equal(result.statusCode,409,result.body);
       assert.match(result.body,/ASSISTANT_DELIVERY_UNKNOWN/u);
       assert.equal(await messages(uncertain.id),0);
       assert.equal(await reservations(uncertain.id),1);
     }
     assert.equal(observedStages.has(uncertain.id),false);
-    assert.deepEqual((await pg.owner.query('SELECT project_id, state FROM commerce.ai_cost_reservation WHERE request_id=$1',[uncertain.id])).rows,
-      [{project_id:'test/recognition-http-natural/stale-uncertain',state:'unknown'}]);
+    assert.deepEqual((await pg.owner.query('SELECT user_id, project_id, state FROM commerce.ai_cost_reservation WHERE request_id=$1',[uncertain.id])).rows,
+      [{user_id:actor.user,project_id:'test/recognition-http-natural/stale-uncertain',state:'unknown'}]);
     assert.equal(calls,2);
-    assert.equal(before,await financeHash());
+    assert.equal(before,await financeHash(actor.user));
   } finally {await server.close();}
 });
 
