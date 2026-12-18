@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
-import type {AnalyzerState,Answer,PendingTask} from '../../../packages/analyzer/src/types';
-import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
+import type {AnalyzerState,Answer,Message,PendingTask} from '../../../packages/analyzer/src/types';
+import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerTaskMessageDisplay,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
 import type {OverviewPoint} from '../../../packages/finance-core/src/overview';
 
 const task:PendingTask={id:'one',chatId:'chat',chatEpoch:'epoch',generation:'workspace',globalRevision:0,text:'Расходы за октябрь'};
@@ -26,6 +26,84 @@ describe('committed analyzer reply',()=>{
  });
 });
 
+
+describe('read-only recognition replay',()=>{
+ const workspace={generation:task.generation,revision:'10'};
+ const saved={...answer,text:'Расходы: 1 200,50 ₽.',revision:'9'};
+ const display={...saved,timezone:'Europe/Moscow',text:'Сохранённый расчёт от 30.11.2026, 09:00:00 GMT+3 (Europe/Moscow). Данные изменились; расчёт не выполнялся заново.\n'+saved.text};
+ const result={version:'cashneuro-recognition-checkpoint/1',status:'ok',planDigest:'a'.repeat(64),historical:true,replayed:true,
+  asOfRevision:saved.revision,understandingCalls:0};
+ const historical={...reply,answer:display,result};
+ const previous:Message={id:task.id,question:task.text,createdAt:'2026-11-30T06:00:07.000Z',answer:saved,actionId:null};
+ const sibling:Message={...previous,id:'older-id',question:'Моё другое сообщение',actionId:'confirmed',outcome:{status:'committed'}};
+ const originalChat={...state.chats[0]!,messages:[sibling,previous],modifiedAt:previous.createdAt};
+ const loadedState={...state,chats:[originalChat]};
+ it('shows only detached text at the same message ID, without changing quota, controls or timestamps',()=>{
+  const next=applyAnalyzerTaskReply(loadedState,task,historical,workspace);
+  const updated=next?.chats[0];
+  expect(updated?.messages[0]).toBe(sibling);
+  const message=updated!.messages[1]!;
+  expect(message).toEqual({...previous,answer:display});
+  expect(message.answer).not.toBe(display);
+  expect(Object.isFrozen(message.answer)).toBe(true);
+  expect(analyzerTaskMessageDisplay(message,workspace)).toBe('historical_replay');
+  expect(updated?.modifiedAt).toBe(originalChat.modifiedAt);
+  expect(next?.quota).toBe(state.quota);
+  expect(next?.pendingTasks?.map(p=>p.id)).toEqual(['another']);
+  expect(originalChat.messages[1]).toBe(previous);
+ });
+ it('can show an exact completed replay after a lost response but cannot retain it on fresh state or a different revision',()=>{
+  const message=applyAnalyzerTaskReply(state,task,historical,workspace)!.chats[0]!.messages[0]!;
+  expect(message.id).toBe(task.id);
+  expect(message.createdAt).toBe(display.computedAt);
+  expect(analyzerTaskMessageDisplay(message,workspace)).toBe('historical_replay');
+  expect(analyzerTaskMessageDisplay(message,{...workspace,revision:'11'})).toBe('waiting_for_state');
+  expect(analyzerTaskMessageDisplay(message,{...workspace,generation:'other'})).toBe('waiting_for_state');
+  expect(analyzerTaskMessageDisplay(previous,workspace)).toBe('normal');
+  expect(analyzerTaskMessageDisplay(structuredClone(message),workspace)).toBe('normal');
+  const sameTextNewTask={...task,id:'new'};
+  expect(applyAnalyzerTaskReply(state,sameTextNewTask,historical,workspace)).toBeNull();
+ });
+ it('does not infer a read-only replay from text, old finance result formats or a normal committed reply',()=>{
+  for(const envelope of [
+   {answer:display},
+   {answer:display,result:{historical:true,replayed:true,status:'completed',asOfRevision:'9'}},
+   {answer:display,result:{...result,historical:false,replayed:false}},
+  ]){
+   const applied=applyAnalyzerTaskReply(state,task,{...reply,...envelope},workspace);
+   expect(analyzerTaskMessageDisplay(applied!.chats[0]!.messages[0]!,workspace)).toBe('normal');
+   expect(applied?.quota).toBe(reply.quota);
+  }
+  expect(historicalAnalyzerAnswer(display,workspace)).toBe(false);
+ });
+ it('rejects explicit replay without exact status, versions, basis, date, zone and zero calls',()=>{
+  for(const changes of [{version:'cashneuro-recognition-checkpoint/2'},{replayed:false},{replayed:'true'},
+   {historical:true,replayed:undefined},{historical:'true'},{historical:undefined},{status:'partial'},{understandingCalls:1},
+   {asOfRevision:'8'},{planDigest:null},{planDigest:'a'.repeat(64)+'\n'}]){
+   expect(applyAnalyzerTaskReply(state,task,{...historical,result:{...result,...changes}},workspace)).toBeNull();
+  }
+  for(const changes of [{timezone:'bad/zone'},{timezone:undefined},{mode:'ai'},{computedAt:'2026-11-30T09:00:00+03:00'},
+   {revision:'10'},{generation:'other'},{registryVersion:'old'},{text:''},{proposal:{}},{query:{}},{sources:{}},{actionId:'x'}]){
+   expect(applyAnalyzerTaskReply(state,task,{...historical,answer:{...display,...changes} as Answer},workspace)).toBeNull();
+  }
+  for(const basis of [undefined,{...workspace,revision:'9'},{...workspace,revision:'8'},{...workspace,revision:'10\n'},
+   {...workspace,generation:'other'}]){
+   expect(applyAnalyzerTaskReply(state,task,historical,basis)).toBeNull();
+  }
+  expect(applyAnalyzerTaskReply(state,{...task,chatEpoch:'changed'},historical,workspace)).toBeNull();
+  expect(applyAnalyzerTaskReply(state,{...task,chatId:'other'},historical,workspace)).toBeNull();
+ });
+ it('never replaces an existing action, a different immutable message, or an actionable old response',()=>{
+  const query={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{}};
+  for(const existing of [{...previous,actionId:'confirmed'},{...previous,outcome:{status:'committed'}},
+   {...previous,question:'Не тот текст'},{...previous,answer:{...saved,query}},{...previous,answer:{...saved,revision:'8'}},
+   {...previous,answer:{...saved,computedAt:'2026-11-30T06:00:01.000Z'}}]){
+   const live={...loadedState,chats:[{...originalChat,messages:[existing]}]};
+   expect(applyAnalyzerTaskReply(live,task,historical,workspace)).toBeNull();
+   expect(live.chats[0]?.messages[0]).toBe(existing);
+  }
+ });
+});
 
 it('distinguishes frozen historical results from current or hypothetical answers',()=>{
  const workspace={generation:'workspace',revision:'2'},query={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{}};

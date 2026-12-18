@@ -120,3 +120,38 @@ test('approved empty statements are private lineage; erasure invalidates only th
     });
   } finally { await pg.close(); }
 });
+
+// No real user data: these are operator/runtime roles in a disposable cluster.
+test('0070 batches advance only affected own-chat epochs; admin message-only truncate invalidates all surviving chats', async () => {
+ const pg=await postgresFixture();
+ try{
+  const chat=[randomUUID(),randomUUID(),randomUUID()];
+  for(const id of ['one','two']){
+   await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic',$2,true,now(),now())",[id,id+'@example.test']);
+   await pg.owner.query('INSERT INTO finance.workspace(user_id) VALUES($1)',[id]);
+  }
+  for(const [i,id] of chat.entries()){
+   const owner=i===2?'two':'one';
+   await pg.owner.query('INSERT INTO finance.analyzer_chat(user_id,id) VALUES($1,$2)',[owner,id]);
+   await pg.owner.query("INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request) SELECT $1,gen_random_uuid(),$2,'synthetic','{}','{}' FROM generate_series(1,2)",[owner,id]);
+  }
+  const stamps=async()=>Promise.all(chat.map(async id=>(await pg.owner.query('SELECT erasure_revision::text AS n FROM finance.analyzer_chat WHERE id=$1',[id])).rows[0].n));
+  const db=await pg.finance.connect();
+  try{
+   await db.query('BEGIN');await db.query("SELECT set_config('app.user_id','one',true)");
+   assert.equal((await db.query('DELETE FROM finance.analyzer_message WHERE chat_id=ANY($1::uuid[])',[[chat[0],chat[2]]])).rowCount,2);
+   await db.query('COMMIT');
+   assert.deepEqual(await stamps(),['1','0','0']);
+  }finally{db.release();}
+  // Operator deletes across two owners with no app.user_id. Both distinct
+  // chats advance once, despite two messages each; unaffected chat stays put.
+  await pg.owner.query('DELETE FROM finance.analyzer_message WHERE chat_id=ANY($1::uuid[])',[[chat[1],chat[2]]]);
+  assert.deepEqual(await stamps(),['1','1','1']);
+  await pg.owner.query('DELETE FROM finance.analyzer_message WHERE false');
+  assert.deepEqual(await stamps(),['1','1','1']);
+  assert.equal((await pg.finance.query("SELECT has_table_privilege(current_user,'finance.analyzer_message','TRUNCATE') AS ok")).rows[0].ok,false);
+  // Rare privileged administrative erasure cannot leave a usable old stamp.
+  await pg.owner.query('TRUNCATE finance.analyzer_message CASCADE');
+  assert.deepEqual(await stamps(),['2','2','2']);
+ }finally{await pg.close();}
+});

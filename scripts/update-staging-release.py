@@ -581,6 +581,24 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         ("SELECT to_regclass('finance.obligation_settlement') IS NOT NULL", '0067_obligation_settlements.sql'),
         ("SELECT to_regprocedure('control.analyzer_diagnostic_summary_version()') IS NOT NULL", '0068_analyzer_diagnostic_summary.sql'),
         ("SELECT to_regclass('finance.analyzer_statement_dependency') IS NOT NULL", '0069_analyzer_statement_dependencies.sql'),
+        ("""SELECT EXISTS (
+             SELECT 1 FROM pg_attribute a WHERE a.attrelid='finance.analyzer_chat'::regclass
+              AND a.attname='erasure_revision' AND NOT a.attisdropped AND a.attnotnull AND a.atttypid='bigint'::regtype
+              AND NOT has_column_privilege('finance_api',a.attrelid,a.attnum,'UPDATE')
+              AND NOT has_column_privilege('finance_api',a.attrelid,a.attnum,'INSERT'))
+           AND EXISTS (
+             SELECT 1 FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner
+              WHERE p.oid=to_regprocedure('finance.advance_analyzer_chat_erasure_revision()') AND p.prosecdef
+               AND r.rolname='analyzer_erasure_writer' AND NOT (r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
+                OR r.rolinherit OR r.rolreplication OR r.rolbypassrls) AND NOT EXISTS (
+                 SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
+               AND NOT has_function_privilege('finance_api',p.oid,'EXECUTE'))
+           AND 3=(SELECT count(*) FROM pg_trigger WHERE tgenabled IN ('O','A') AND NOT tgisinternal AND (
+             (tgrelid='finance.analyzer_chat'::regclass AND tgname='fixed_erasure_revision' AND tgtype=23
+               AND tgfoid=to_regprocedure('finance.guard_analyzer_chat_erasure_revision()')) OR
+             (tgrelid='finance.analyzer_message'::regclass AND tgfoid=to_regprocedure('finance.advance_analyzer_chat_erasure_revision()')
+               AND ((tgname='after_erased_messages' AND tgtype=8 AND tgoldtable='removed_analyzer_messages')
+                OR (tgname='after_truncated_messages' AND tgtype=32)))))""", '0070_analyzer_chat_erasure.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')

@@ -1361,7 +1361,7 @@ test('a legacy signed unfiltered publication replays but its old basis cannot au
  // Emit the earlier canonical envelope shape; never re-sign its contents
  // after the fact. The prior version did not bind the full filter snapshot.
  await pg.owner.query(`CREATE FUNCTION finance.test_pre_scope_receipt() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
-   NEW.expected=NEW.expected-'recognitionScopeVersion';RETURN NEW;END$$;
+   NEW.expected=NEW.expected-'recognitionScopeVersion'-'erasureRevision';RETURN NEW;END$$;
    CREATE TRIGGER test_pre_scope BEFORE INSERT ON finance.analyzer_task_request
    FOR EACH ROW EXECUTE FUNCTION finance.test_pre_scope_receipt()`);
  let result:Awaited<ReturnType<typeof priorLedgerPublication>>;
@@ -1371,6 +1371,8 @@ test('a legacy signed unfiltered publication replays but its old basis cannot au
  const {executeRecognitionHttpRequest,createRecognitionHttpTestRuntime}=await import('../src/analyzer-recognition-engine.ts');
  const run=(b:typeof head)=>executeRecognitionHttpRequest(pg.finance,'first',b,provider,key,async()=>{},createRecognitionHttpTestRuntime());
  assert.equal((await run(head)).result.replayed,true);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ await assert.rejects(run(head),e=>(e as any).code==='AI_STATE_CHANGED');
  assert.equal((await run(followUp)).result.planDigest,null);
  assert.equal(await count('commerce.ai_cost_reservation'),0);
 });
@@ -1388,5 +1390,135 @@ test('an active global account filter never becomes all accounts in standalone o
   assert.equal(r.result.planDigest,null);assert.equal(r.result.understandingCalls,0);
   assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_dependency WHERE message_id=$1',[b.id])).rows[0].n,0);
  }
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+async function chatErasure(chat:string){
+ return (await pg.owner.query("SELECT erasure_revision::text AS rev FROM finance.analyzer_chat WHERE user_id='first' AND id=$1",[chat])).rows[0]?.rev;
+}
+async function replayHistoricalOnly(b:Awaited<ReturnType<typeof body>>){
+ return publishRecognition(b,async()=>assert.fail('stale historical display must not execute a financial step or model'));
+}
+test('signed stale same-ID active exact text replays with its original basis and without storage effects',async()=>{
+ const {head,files}=await priorLedgerPublication(true);
+ const sealed=await pg.owner.query('SELECT reply,expected FROM finance.analyzer_task_request WHERE id=$1',[head.id]);
+ const {reply:original,expected}=sealed.rows[0];assert.equal(expected.erasureRevision,'0');
+ const first=await snapshot(head);const initialErasure=await chatErasure(head.chatId);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ for(let i=0;i<2;i++){
+  const historical=await replayHistoricalOnly(head);
+  assert.equal(historical.result.replayed,true);assert.equal(historical.result.historical,true);
+  assert.equal(historical.result.asOfRevision,original.result.asOfRevision);assert.equal(historical.result.understandingCalls,0);
+  assert.equal(historical.answer.revision,original.answer.revision);assert.equal(historical.answer.computedAt,original.answer.computedAt);
+  assert.equal(historical.answer.timezone,'Europe/Moscow');assert.ok(historical.answer.text.includes(original.answer.text));
+  assert.match(historical.answer.text,/Сохранённый расчёт/);assert.match(historical.answer.text,/расчёт не выполнялся заново/);
+  assert.deepEqual(Object.keys(historical.answer).sort(),['text','registryVersion','generation','revision','computedAt','mode','timezone'].sort());
+  assert.deepEqual(await snapshot(head),first);
+  assert.equal(await chatErasure(head.chatId),initialErasure);
+ }
+ assert.deepEqual((await pg.owner.query('SELECT reply FROM finance.analyzer_task_request WHERE id=$1',[head.id])).rows[0].reply,original);
+ assert.equal(await count('finance.analyzer_message'),1);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+ // A backwards revision in a surviving generation is not a newer data set.
+ assert.ok(BigInt(expected.dataRevision)>0n);
+ await pg.owner.query("UPDATE finance.workspace SET revision=$1::bigint-1 WHERE user_id='first'",[expected.dataRevision]);
+ await assert.rejects(replayHistoricalOnly(head),e=>(e as any).code==='AI_STATE_CHANGED');
+ await pg.owner.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id='first' AND id=$1",[files[0]]);
+ assert.equal(await chatErasure(head.chatId),undefined);
+ await assert.rejects(replayHistoricalOnly(head),e=>(e as any).code==='AI_STATE_CHANGED');
+});
+test('historical display does not promote partial ledger amounts',async()=>{
+ const {head}=await priorLedgerPublication(false);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ await assert.rejects(replayHistoricalOnly(head),e=>(e as any).code==='AI_STATE_CHANGED');
+ const another={...head,id:randomUUID()};await publishRecognition(another);
+ await assert.rejects(replayHistoricalOnly(head),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+test('a stale but exact superseded ledger result is not returned as the active historical display',async()=>{
+ const {head}=await priorLedgerPublication(true);
+ const second={...head,id:randomUUID()};await publishRecognition(second);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ await assert.rejects(replayHistoricalOnly(head),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal((await snapshot(head)).head,second.id);
+ assert.equal(await count('finance.analyzer_message'),2);
+});
+test('message erasure advances only the affected surviving chat, rolls back atomically, and cannot be rewound',async()=>{
+ const {head}=await priorLedgerPublication(true);
+ const other=await body();await publishRecognition(other);
+ const oldId=randomUUID();
+ // Only the active head is used for replay. Simulate an earlier retained
+ // message; deleting it advances the barrier even though the head survives.
+ await pg.owner.query("INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request) VALUES('first',$1,$2,'x','{}','{}')",[oldId,head.chatId]);
+ await assert.rejects(within(async db=>{await db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[oldId]);throw Error('ROLLBACK_ERASURE');}),/ROLLBACK_ERASURE/);
+ assert.equal(await chatErasure(head.chatId),'0');assert.equal(await chatErasure(other.chatId),'0');
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ assert.equal((await replayHistoricalOnly(head)).result.historical,true);
+ await within(db=>db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[oldId]));
+ assert.equal(await chatErasure(head.chatId),'1');assert.equal(await chatErasure(other.chatId),'0');
+ const privilege=(await within(db=>db.query(`SELECT has_column_privilege(current_user,'finance.analyzer_chat','erasure_revision','UPDATE') AS counter,
+  has_column_privilege(current_user,'finance.analyzer_chat','erasure_revision','INSERT') AS ins,
+  has_table_privilege(current_user,'finance.analyzer_message','TRIGGER') AS attach,
+  has_function_privilege(current_user,'finance.advance_analyzer_chat_erasure_revision()','EXECUTE') AS call,
+  pg_has_role(current_user,'analyzer_erasure_writer','MEMBER') AS assume_role`))).rows[0];
+ assert.deepEqual(privilege,{counter:false,ins:false,attach:false,call:false,assume_role:false});
+ await assert.rejects(within(db=>db.query('SET LOCAL ROLE analyzer_erasure_writer')),e=>(e as any).code==='42501');
+ const capability=(await pg.owner.query(`SELECT rolcanlogin,rolbypassrls,rolsuper,
+  has_table_privilege('analyzer_erasure_writer','finance.analyzer_message','SELECT') AS read_message,
+  has_column_privilege('analyzer_erasure_writer','finance.analyzer_chat','title','SELECT') AS read_title,
+  has_column_privilege('analyzer_erasure_writer','finance.analyzer_chat','pinned','UPDATE') AS write_pin
+  FROM pg_roles WHERE rolname='analyzer_erasure_writer'`)).rows[0];
+ assert.deepEqual(capability,{rolcanlogin:false,rolbypassrls:false,rolsuper:false,read_message:false,read_title:false,write_pin:false});
+ assert.equal((await within(db=>analyzerChat(db,'first',{id:head.chatId,title:'После удаления',pinned:true}))).id,head.chatId);
+
+ await assert.rejects(within(db=>db.query("UPDATE finance.analyzer_chat SET erasure_revision=0 WHERE user_id='first' AND id=$1",[head.chatId])),e=>(e as any).code==='42501');
+ await assert.rejects(within(db=>db.query("UPDATE finance.analyzer_chat SET erasure_revision=2 WHERE user_id='first' AND id=$1",[head.chatId])),e=>(e as any).code==='42501');
+ assert.equal(await chatErasure(head.chatId),'1');
+ await assert.rejects(replayHistoricalOnly(head),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+test('current request retires when an earlier message in the same chat is erased before commit',async()=>{
+ const {head,followUp}=await priorLedgerPublication(true);
+ const oldId=randomUUID();
+ await pg.owner.query("INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request) VALUES('first',$1,$2,'x','{}','{}')",[oldId,head.chatId]);
+ await assert.rejects(publishRecognition(followUp,async context=>{
+  assert.ok(await context.readRecognitionLedgerHead());
+  await localRecognitionPublication(context,[],[],async()=>{
+   await within(db=>db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[oldId]));
+  });
+ }),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal(await chatErasure(head.chatId),'1');assert.equal((await snapshot(head)).head,head.id);
+ assert.equal(await count('finance.analyzer_message'),1);assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+test('expired publication claim fenced by erasure cannot block fresh work or be revived',async()=>{
+ const {head,followUp}=await priorLedgerPublication(true);
+ const oldId=randomUUID();
+ await pg.owner.query("INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request) VALUES('first',$1,$2,'x','{}','{}')",[oldId,head.chatId]);
+ await assert.rejects(publishRecognition(followUp,async()=>{throw Error('INTERRUPTED_UNPAID_PROBE');}),/INTERRUPTED_UNPAID_PROBE/);
+ assert.equal((await pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE id=$1',[followUp.id])).rows[0].state,'pending');
+ await assert.rejects(publishRecognition({...followUp,id:randomUUID()}),e=>(e as any).code==='AI_REQUEST_IN_PROGRESS');
+ await within(db=>db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[oldId]));
+ await assert.rejects(publishRecognition(followUp),e=>(e as any).code==='AI_STATE_CHANGED');
+ const fresh={...followUp,id:randomUUID()}; await publishRecognition(fresh);
+ assert.equal((await snapshot(head)).head,fresh.id);
+ assert.equal((await pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE id=$1',[followUp.id])).rows[0].state,'cancelled');
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+test('same-revision legacy publication is not replayed after any message erasure',async()=>{
+ const b=await body();
+ await pg.owner.query(`CREATE FUNCTION finance.test_pre_erasure_receipt() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
+   NEW.expected=NEW.expected-'recognitionScopeVersion'-'erasureRevision';RETURN NEW;END$$;
+   CREATE TRIGGER test_pre_erasure BEFORE INSERT ON finance.analyzer_task_request
+   FOR EACH ROW EXECUTE FUNCTION finance.test_pre_erasure_receipt()`);
+ try{await publishRecognition(b);}
+ finally{await pg.owner.query('DROP TRIGGER test_pre_erasure ON finance.analyzer_task_request; DROP FUNCTION finance.test_pre_erasure_receipt()');}
+ assert.equal((await replayHistoricalOnly(b)).result.replayed,true);
+ const oldId=randomUUID();
+ await pg.owner.query("INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request) VALUES('first',$1,$2,'x','{}','{}')",[oldId,b.chatId]);
+ await within(db=>db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[oldId]));
+ assert.equal(await chatErasure(b.chatId),'1');
+ await assert.rejects(replayHistoricalOnly(b),e=>(e as any).code==='AI_STATE_CHANGED');
  assert.equal(await count('commerce.ai_cost_reservation'),0);
 });

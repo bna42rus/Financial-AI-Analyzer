@@ -52,8 +52,13 @@ export type NextStoreContext={session:PrototypeSession;environment:Environment;c
  // Optional recognition port is lazy: legacy turns do not pay for a second scan.
  readCanonicalNames(budget:Parameters<BindNames>[2]):Promise<ReturnType<BindNames>>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
-type Expected={checkpointMac:string|null;checkpointHead?:string|null;recognitionScopeVersion?:1;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+type Expected={checkpointMac:string|null;checkpointHead?:string|null;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 const fail=(code:string):never=>{throw new HttpError(409,code);};
+// An old unstamped row can retain only its original unchanged-revision replay/claim
+// when no message erasure has occurred since migration. This does not issue it
+// an epoch, and is never sufficient for history or a continuation witness.
+const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
+const canResumeErasure=(recorded:unknown,current:unknown)=>recorded===undefined?current==='0':typeof recorded==='string'&&recorded===current;
 const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)fail('TASK_REVISION_INVALID');return value as number;};
 
 // A revision alone cannot authorize an unfiltered financial read. New
@@ -195,12 +200,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  };
  const current=async(db:PoolClient)=>{
   await authorize(db);const workspace=await prepareFinance(db,userId);
-  const chat=(await db.query('SELECT epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,body.chatId])).rows[0];
+  const chat=(await db.query(publication?
+   'SELECT epoch,erasure_revision::text AS "erasureRevision" FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2 FOR SHARE':
+   'SELECT epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,body.chatId])).rows[0];
   if(!chat||chat.epoch!==body.chatEpoch||workspace.generation!==body.generation)fail('AI_STATE_CHANGED');
+  if(publication&&!pgRevision(chat.erasureRevision))fail('AI_STATE_CHANGED');
   const profile=(await db.query('SELECT timezone FROM finance.assistant_profile WHERE user_id=$1',[userId])).rows[0];
   if(!profile?.timezone)fail('ASSISTANT_TIMEZONE_REQUIRED');
   const access=(await db.query('SELECT epoch FROM identity.security_state WHERE user_id=$1',[userId])).rows[0];
-  return {workspace,timezone:String(profile.timezone),accessRevision:String(access.epoch)};
+  return {workspace,timezone:String(profile.timezone),accessRevision:String(access.epoch),erasureRevision:chat.erasureRevision as string|undefined};
  };
  const isRecognitionCheckpoint=(value:unknown):value is RecognitionCheckpoint=>{
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==3)return false;
@@ -218,6 +226,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    policyVersion:recognition.wire.recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
    ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
+   ...(publication&&expected.erasureRevision!==undefined?{erasureRevision:expected.erasureRevision}:{}),
    dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
    timezone:expected.timezone,asOf:String(row.input.now),anchorAt:String(row.anchorExact),periodStart:String(row.periodExact),
    certificate:row.request.recognition.certificate,
@@ -279,6 +288,47 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedBasis,expected:row.expected,recordedAt:row.input.now,
    transactionDependencyDigest:recognition.wire.recognitionDigest(deps),callState:checked.calls[0]?.state} as const;
  };
+ // Shared, pure receipt interpretation. It authenticates no storage and
+ // issues no witness: callers must have re-read the authenticated publication
+ // and scoped dependencies in their own current transaction. Both showing
+ // old text and reusing a recipe require the same exact visible ledger root.
+ const ledgerRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>):RecognitionLedgerHead|null=>{
+  if(!recognition)return null;
+  const {staged,reply}=prior.stored;
+  const execution=staged.execution;
+  const status=execution?.status;
+  if((status!=='ok'&&status!=='partial')||reply.result.status!==status||!staged.planDigest||staged.outcomes.length!==1||
+   !execution||execution.outputs.length!==1||execution.nodeStates.length!==1)return null;
+  const [branch]=staged.outcomes,[root]=execution.outputs,[nodeState]=execution.nodeStates;
+  const node=branch?.nodes?.length===1?branch.nodes[0]:undefined;
+  const selected=root?.outputs.length===1?root.outputs[0]:undefined;
+  const fact=selected?.fact;
+  if(branch?.status!=='semantic_ready'||!node||node.action!=='compute'||node.subject!=='report'||node.operation!=='sum'||
+   node.proof!=='true'||node.visible!==true||node.internal||node.blocked||node.variant||
+   !isDeepStrictEqual(node.requestedOutputs,['report.total'])||root?.status!==status||root.id!==node.id||
+   !isDeepStrictEqual(nodeState,[node.id,status])||selected?.key!=='report.total'||!fact||
+   (fact.quality!=='exact'&&fact.quality!=='partial')||fact.quality!==(status==='ok'?'exact':'partial')||
+   fact.type!=='money'||fact.role!=='money'||fact.producer!==node.id||fact.output!=='report.total'||
+   fact.basisDigest!==prior.recordedBasisDigest||fact.referenceEligible!==(status==='ok'))return null;
+  const p=fact.provenance,metric=p.metric,period=p.period;
+  if((metric!=='income'&&metric!=='expenses')||!period||typeof period!=='object'||Array.isArray(period)||
+   typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||
+   p.source!=='workspace_ledger'||p.scope!=='known_workspace_accounts'||p.flow!=='period_total'||p.unit!=='RUB'||
+   p.owner!=='ledger'||p.basisDigest!==prior.recordedBasisDigest||p.planDigest!==staged.planDigest||
+   p.registryHash!==recognition.wire.recognitionWire.registryHash||p.stepId!==node.id||
+   p.dataRevision!==prior.expected.dataRevision||p.accessRevision!==prior.expected.accessRevision||
+   p.dependencyDigest!==prior.transactionDependencyDigest||
+   !isDeepStrictEqual(node.parameters,{'analysis.metric':metric})||
+   !isDeepStrictEqual(node.conditions,{rows:{field:'period',op:'eq',value:{start:period.start,end:period.end}}}))return null;
+  const coverage=p.coverage;
+  if(!coverage||typeof coverage!=='object'||Array.isArray(coverage)||coverage.from!==period.start||
+   (status==='ok'?coverage.status!=='reconciled':coverage.status!=='partial'&&coverage.status!=='unverified'))return null;
+  try{
+   dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
+   if(coverage.through!==new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10))return null;
+  }catch{return null;}
+  return Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end})});
+ };
  const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
   const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
    FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[userId,checkpoint.head])).rows[0];
@@ -309,16 +359,39 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     if(old.input.timezone!==now.timezone)fail('AI_CONTEXT_CHANGED');
     // Bind both completed replies and resumable claims to the original
     // access epoch before returning private data or taking a new lease.
-    if(old.expected?.accessRevision!==now.accessRevision)fail('AI_STATE_CHANGED');
+    if(old.expected?.accessRevision!==now.accessRevision||
+     publication&&!canResumeErasure(old.expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
     if(old.state==='completed'&&publication){
      const verified=await readPublication(db,old);
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
      if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await readPublicationHead(db,head))fail('AI_STATE_CHANGED');
-     // Historical financial results are not silently reused by this route.
-     // Until C06 supplies its authorized historical view, replay is current-only.
-     if(old.expected.dataRevision!==now.workspace.revision)fail('AI_STATE_CHANGED');
      await guardGlobal(db,old.expected,old.input.global);
+     if(old.expected.dataRevision!==now.workspace.revision){
+      // A stale-ID replay is display of an already committed answer, never a
+      // new calculation, typed Ref, financial version, focus move or cache hit.
+      // The old MAC, surviving source dependencies and exact scope were checked
+      // above. Never manufacture a historical proof for pre-snapshot receipts.
+      if(head.head!==old.id||old.expected.recognitionScopeVersion!==1||verified.callState||
+       !pgRevision(old.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(old.expected.dataRevision)>=BigInt(now.workspace.revision)||
+       !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||
+       verified.recordedBasis.erasureRevision!==now.erasureRevision||
+       verified.stored.staged.execution?.status!=='ok'||!ledgerRecipeFromPublication(verified))return fail('AI_STATE_CHANGED');
+      const {historicalRecognitionTextDisplay}=await import('./analyzer-recognition-historical-display.ts');
+      const readAt=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+      const signed=verified.recordedBasis;
+      const savedBasis={scope,scopeKey:signed.globalSnapshotDigest,accessRevision:signed.accessRevision,
+       erasureRevision:signed.erasureRevision,registryVersion:signed.registryVersion,registryHash:signed.registryHash,
+       policyVersion:signed.policyVersion,zone:signed.timezone,dataRevision:signed.dataRevision,
+       asOf:verified.recordedAt,now:verified.recordedAt};
+      // Current scope digest was freshly compared under guardGlobal. The
+      // current registry/policy was also used to verify the persisted HMAC.
+      const currentBasis={...savedBasis,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,
+       zone:now.timezone,dataRevision:now.workspace.revision,asOf:readAt.toISOString(),now:readAt.toISOString()};
+      const view=historicalRecognitionTextDisplay(verified.stored.reply,savedBasis,currentBasis);
+      if(!view)return fail('AI_STATE_CHANGED');
+      return {row:old,now,historicalView:view};
+     }
     }else if(old.state==='completed'){
      // Check the authoritative message and committed journal inside the
      // authorized transaction. Never resurrect a removed message from a
@@ -357,7 +430,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const at=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
    const calendar=profileCalendar(at,now.timezone),cycle=await analyzerCycle(db,userId);if(!cycle)fail('AI_BUDGET_PERIOD_REQUIRED');
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
-   const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
+   const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const,erasureRevision:now.erasureRevision}:{}),
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,timezone:now.timezone};
    // Only a new request in the same authorized chat may retire an expired
    // claim that cannot execute against these revisions. Retain all paid
@@ -370,9 +443,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      AND (expected->>'dataRevision' IS DISTINCT FROM $6::text OR expected->>'accessRevision' IS DISTINCT FROM $7::text
       OR expected->>'globalRevision' IS DISTINCT FROM $8::text OR expected->>'timezone' IS DISTINCT FROM $9::text
       OR expected->>'checkpointMac' IS DISTINCT FROM $10::text
-      OR anchor_at IS DISTINCT FROM $11::timestamptz OR period_start IS DISTINCT FROM $12::timestamptz)
+      OR anchor_at IS DISTINCT FROM $11::timestamptz OR period_start IS DISTINCT FROM $12::timestamptz
+      OR ($13::text IS NOT NULL AND ((expected ? 'erasureRevision' AND (expected->>'erasureRevision') IS DISTINCT FROM $13::text)
+       OR ((NOT (expected ? 'erasureRevision')) AND $13::text<>'0'))))
     RETURNING id`,[userId,body.chatId,body.chatEpoch,body.generation,nextStoreVersion,expected.dataRevision,expected.accessRevision,
-     String(expected.globalRevision),expected.timezone,expected.checkpointMac,cycle.anchorExact,cycle.startExact]);
+     String(expected.globalRevision),expected.timezone,expected.checkpointMac,cycle.anchorExact,cycle.startExact,expected.erasureRevision??null]);
    if(stale.rows.length)await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=ANY($2::uuid[]) AND state='received'",[userId,stale.rows.map(r=>r.id)]);
    if((await db.query("SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending'",[userId,body.chatId])).rowCount)fail('AI_REQUEST_IN_PROGRESS');
    const row=(await db.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,request,input,expected,anchor_at,period_start,execution_token,execution_until)
@@ -382,7 +457,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   if(claim.row.state==='completed'){
    if(publication){
     const reply=structuredClone(claim.row.reply) as NextRecognitionPublicationReply;
-    return {...reply,result:{...reply.result,replayed:true,understandingCalls:0}};
+    return {...reply,...(claim.historicalView?{answer:claim.historicalView}:{}),result:{...reply.result,
+     historical:!!claim.historicalView,replayed:true,understandingCalls:0}};
    }
    const reply=structuredClone(claim.row.reply) as NextReply;
    return {...reply,result:{...reply.result,replayed:true,understandingCalls:0,historical:reply.result.asOfRevision!==claim.now.workspace.revision}};
@@ -393,7 +469,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
    if(active.execution_token!==token||!active.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
-   if(now.workspace.revision!==expected.dataRevision||now.accessRevision!==expected.accessRevision||now.timezone!==expected.timezone)fail('AI_STATE_CHANGED');
+   if(now.workspace.revision!==expected.dataRevision||now.accessRevision!==expected.accessRevision||now.timezone!==expected.timezone||
+    publication&&!canResumeErasure(expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion))fail('AI_CONTEXT_CHANGED');
    await guardGlobal(db,expected,claim.row.input.global);
@@ -597,49 +674,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     if(!checkpoint||checkpoint.head!==expected.checkpointHead||checkpoint.mac!==expected.checkpointMac)return unavailable();
     const prior=await readPublicationHead(db,checkpoint);
     if(!prior||prior.callState&&prior.callState!=='received'||
-     !recognitionHasUnfilteredLedgerScope(prior.recordedBasis)||
+     !recognitionHasUnfilteredLedgerScope(prior.recordedBasis)||typeof basis.erasureRevision!=='string'||
+     basis.erasureRevision!==prior.recordedBasis.erasureRevision||
      prior.recordedBasis.globalSnapshotDigest!==basis.globalSnapshotDigest||
      prior.expected.accessRevision!==expected.accessRevision||
      prior.expected.timezone!==expected.timezone||!Number.isFinite(Date.parse(prior.recordedAt))||
      Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return unavailable();
-    // Never skip back to older context. Only one independently complete
-    // semantic recipe is eligible. A strictly coverage-limited amount may
-    // still identify that recipe, but neither its amount nor its coverage
-    // is carried forward, and a new dataset revision always recalculates.
-    const {staged,reply}=prior.stored;
-    const execution=staged.execution;
-    const status=execution?.status;
-    if((status!=='ok'&&status!=='partial')||reply.result.status!==status||!staged.planDigest||staged.outcomes.length!==1||
-     !execution||execution.outputs.length!==1||execution.nodeStates.length!==1)return unavailable();
-    const [branch]=staged.outcomes,[root]=execution.outputs,[nodeState]=execution.nodeStates;
-    const node=branch?.nodes?.length===1?branch.nodes[0]:undefined;
-    const selected=root?.outputs.length===1?root.outputs[0]:undefined;
-    const fact=selected?.fact;
-    if(branch?.status!=='semantic_ready'||!node||node.action!=='compute'||node.subject!=='report'||node.operation!=='sum'||
-     node.proof!=='true'||node.visible!==true||node.internal||node.blocked||node.variant||
-     !isDeepStrictEqual(node.requestedOutputs,['report.total'])||root?.status!==status||root.id!==node.id||
-     !isDeepStrictEqual(nodeState,[node.id,status])||selected?.key!=='report.total'||!fact||
-     (fact.quality!=='exact'&&fact.quality!=='partial')||fact.quality!==(status==='ok'?'exact':'partial')||
-     fact.type!=='money'||fact.role!=='money'||fact.producer!==node.id||fact.output!=='report.total'||
-     fact.basisDigest!==prior.recordedBasisDigest||fact.referenceEligible!==(status==='ok'))return unavailable();
-    const p=fact.provenance,metric=p.metric,period=p.period;
-    if((metric!=='income'&&metric!=='expenses')||!period||typeof period!=='object'||Array.isArray(period)||
-     typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||
-     p.source!=='workspace_ledger'||p.scope!=='known_workspace_accounts'||p.flow!=='period_total'||p.unit!=='RUB'||
-     p.owner!=='ledger'||p.basisDigest!==prior.recordedBasisDigest||p.planDigest!==staged.planDigest||
-     p.registryHash!==recognition.wire.recognitionWire.registryHash||p.stepId!==node.id||
-     p.dataRevision!==prior.expected.dataRevision||p.accessRevision!==prior.expected.accessRevision||
-     p.dependencyDigest!==prior.transactionDependencyDigest||
-     !isDeepStrictEqual(node.parameters,{'analysis.metric':metric})||
-     !isDeepStrictEqual(node.conditions,{rows:{field:'period',op:'eq',value:{start:period.start,end:period.end}}}))return unavailable();
-    const coverage=p.coverage;
-    if(!coverage||typeof coverage!=='object'||Array.isArray(coverage)||coverage.from!==period.start||
-     (status==='ok'?coverage.status!=='reconciled':coverage.status!=='partial'&&coverage.status!=='unverified'))return unavailable();
-    try{
-     dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
-     if(coverage.through!==new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10))return unavailable();
-    }catch{return unavailable();}
-    const candidate=Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end})});
+    // No earlier head or previous value is substituted. Even a partial
+    // approved recipe requires fresh financial computation on the new turn.
+    const candidate=ledgerRecipeFromPublication(prior);
+    if(!candidate)return unavailable();
     if(!isDeepStrictEqual(candidate,issuedLedgerHead)){
      retireLedgerHead();
      issuedLedgerHead=candidate;

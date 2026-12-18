@@ -11,7 +11,7 @@ import type { RecognitionHttpStageObservation } from '../src/analyzer-recognitio
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
 import { completionEndpoints } from '../src/benchmark-transport.ts';
 import { hashPassword, token } from '../src/crypto.ts';
-import { acceptObservation, editFinance, financeView, importEpoch, prepareFinance } from '../src/finance.ts';
+import { acceptObservation, commitFinance, editFinance, financeView, importEpoch, prepareFinance, previewFinance } from '../src/finance.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
@@ -640,8 +640,8 @@ const shareQuestion = 'Рассчитай процент от суммы: исх
 const ledgerMonth = 'Доходы за октябрь 2026 года';
 const parallel = '; отдельно: ';
 
-async function checkedLocal(text: string) {
-  const requestBody = await request(local, text);
+async function checkedLocal(text: string, globalRevision = 0) {
+  const requestBody = { ...await request(local, text), globalRevision };
   const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', requestBody);
   const result = await route(local, requestBody);
   assert.equal(result.statusCode, 200, result.body);
@@ -828,6 +828,78 @@ test('unverified zero and an exact zero stay distinct around a proved native roo
   assert.deepEqual(files, sources);
 });
 
+test('one explicit same-turn money result is materialized into a percentage once, with two visible native calculations', async () => {
+  const fixtures = [
+    [depositQuestion, 'итог вклада', 'deposit.ending', '11200', '112000'],
+    [depositQuestion, 'сумма собственных взносов', 'deposit.contributed', '10000', '100000'],
+    [depositQuestion, 'начисленные проценты', 'deposit.interest', '1200', '12000'],
+    [loanQuestion, 'общая сумма выплат', 'loan.total_paid', '12000', '120000'],
+    [loanQuestion, 'переплата процентами', 'loan.interest', '0', '0'],
+  ] as const;
+  for (const [producer, output, key, base, expected] of fixtures) {
+    const { requestBody, reply, artifacts } = await checkedLocal(producer + '; затем посчитай десять процентов из результата: ' + output);
+    assert.equal(reply.result.status, 'ok');
+    assert.equal(reply.answer.report.sections.length, 2);
+    const share = reply.answer.report.sections[1].calculation as CalculatorResult;
+    assert.equal(share.kind, 'percentage');
+    assert.ok(share.input.kind === 'percentage');
+    assert.equal(share.input.baseRubles, base);
+    assert.equal(share.metrics.find(m => m.metricId === 'share')?.value, expected);
+    assert.deepEqual(artifacts.evidence.semantic!.semantic.tasks[1]!.parameters, { 'scenario.base':{ ref:'t1', output:key }, 'scenario.percent':'10' });
+    assert.equal(artifacts.evidence.plan!.bindings.length, 1);
+    const e = artifacts.evidence.plan!.bindings[0]!;
+    assert.deepEqual([e.producer,e.consumer,e.output,...e.path], ['t1','t2', key,'inputs','scenario.base']);
+    assert.equal(artifacts.evidence.execution!.metrics.invocations, 2);
+    assert.equal(artifacts.evidence.execution!.metrics.materializations, 1);
+    for (const table of ['analyzer_dependency','analyzer_statement_dependency'])
+      assert.equal(await count('SELECT count(*) AS n FROM finance.' + table + ' WHERE user_id=$1 AND message_id=$2', ['first', requestBody.id]), 0);
+    const replay = await route(local, requestBody);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.equal(replay.json().result.replayed, true);
+    assert.deepEqual(replay.json().answer, reply.answer);
+    if (key === 'deposit.ending') {
+      const continuation = nextTurn(requestBody, 'Посчитай 10% из результата: итог вклада');
+      const unresolved = await route(local, continuation);
+      assert.equal(unresolved.statusCode, 200, unresolved.body);
+      assert.equal(unresolved.json().result.planDigest, null, 'no backward lookup inferred for this explicitly same-turn relation');
+    }
+  }
+  for (const q of [
+    // An explicit workspace qualifier outside a registered output extent
+    // prevents execution; it cannot be ignored as a mere product term.
+    depositQuestion + '; затем посчитай 10% из результата: начисленные проценты по категории Проценты',
+    depositQuestion + '; затем посчитай 10% от полученной суммы',
+    loanQuestion + '; затем посчитай 10% из результата: платеж по кредиту',
+    depositQuestion + '; затем переведи 10% из результата: итог вклада',
+    depositQuestion + '; затем посчитай 10% из результата: итог вклада или начисленные проценты',
+    depositQuestion + parallel + 'посчитай 10% из результата: итог вклада',
+    depositQuestion + '; затем посчитай 10% из результата: итог вклада при налоге 10%',
+  ]) {
+    const body = await request(local, q), rejected = await route(local, body);
+    assert.equal(rejected.statusCode, 200, rejected.body);
+    assert.equal(rejected.json().result.planDigest, null, q);
+    assert.equal(rejected.json().result.understandingCalls, 0);
+    assert.equal(await reservations(body.id), 0);
+  }
+});
+
+test('a current workspace category that equals the entire named output remains ambiguous even with explicit output syntax', async () => {
+  const name = 'начисленные проценты';
+  const original = depositQuestion + '; затем посчитай 10% из результата: ' + name;
+  await within('first', async db => {
+    const state = await financeView(db, 'first');
+    const actionId = randomUUID();
+    await previewFinance(db, 'first', { actionId, generation:state.generation, revision:state.revision,
+      intent:{ kind:'category', id:randomUUID(), create:true, patch:{name,role:'income',parentId:null,hidden:false} } });
+    await commitFinance(db, 'first', {actionId});
+  });
+  const body = await request(local, original), blocked = await route(local, body);
+  assert.equal(blocked.statusCode, 200, blocked.body);
+  assert.equal(blocked.json().result.planDigest, null);
+  assert.equal(blocked.json().result.understandingCalls, 0);
+  assert.equal(await reservations(body.id), 0);
+});
+
 test('changing global filters fences continuation of a previously valid initial-scope head', async () => {
   const original = await request(local, 'Доходы за август 2026 года');
   const first = await route(local, original);
@@ -846,4 +918,38 @@ test('changing global filters fences continuation of a previously valid initial-
   } else assert.equal(response.statusCode, 409, response.body);
   assert.equal(observedStages.has(edit.id), false);
   assert.equal(await reservations(edit.id), 0);
+});
+
+test('signed neutral global reset admits native and mixed turns; a later material or touched filter cannot replay them', async () => {
+  // Works alone or after the restrictive-context regression in the same fixture.
+  await request(local, shareQuestion);
+  const old = Number((await pg.owner.query("SELECT revision FROM finance.analyzer_globals WHERE user_id='first'")).rows[0]?.revision ?? 0);
+  const change = async (revision: number, filter: Record<string, string>) => {
+    const updated = await call(local, '/finance/analyzer-context', { generation, change: { id: randomUUID(),
+      revision, filter, touched: ['period'] } }, firstCookie);
+    assert.equal(updated.statusCode, 200, updated.body);
+    assert.equal(updated.json().revision, revision + 1);
+    return revision + 1;
+  };
+  const neutral = await change(old, {});
+  const native = await checkedLocal(shareQuestion, neutral);
+  assert.equal(native.reply.answer.calculation.kind, 'percentage');
+  const mixed = await checkedLocal(shareQuestion + parallel + ledgerMonth, neutral);
+  assert.equal(mixed.reply.result.status, 'partial');
+  assert.match(mixed.reply.answer.report.sections[1].answer.text, /45\s300,00 ₽/u);
+  const replay = await route(local, mixed.requestBody);
+  assert.equal(replay.statusCode, 200, replay.body);
+  assert.equal(replay.json().result.replayed, true);
+  // Same filter and a new signed touch is still a new request basis.
+  const retouched = await change(neutral, {});
+  assert.equal((await route(local, mixed.requestBody)).statusCode, 409);
+  const restricted = await change(retouched, { from:'2021-01-01', through:'2021-01-31' });
+  for (const text of [shareQuestion, shareQuestion + parallel + ledgerMonth]) {
+    const body = { ...await request(local, text), globalRevision: restricted };
+    const refusal = await route(local, body);
+    assert.equal(refusal.statusCode, 200, refusal.body);
+    assert.equal(refusal.json().result.planDigest, null);
+    assert.equal(refusal.json().answer.mode, 'unavailable');
+    assert.equal(await reservations(body.id), 0);
+  }
 });

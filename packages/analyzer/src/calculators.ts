@@ -77,6 +77,9 @@ function hundredths(text:string):bigint{
 const amount=(s:string,positive=false)=>{const n=hundredths(s);if(n>1_000_000_000_000_000n||positive&&n===0n)fail();return n;};
 const rate=(s:string)=>{const n=hundredths(s);if(n>100_000n)fail();return n;};
 const signedPercent=(s:string)=>{const n=(s.startsWith('-')?-1n:1n)*hundredths(s.replace(/^-/u,''));if(n< -10_000n||n>100_000n)fail();return n;};
+/** Same scalar domain checked by the registered native input parser. The
+ * caller may validate a percent before a separately proved base exists. */
+export {rate as calculatorRateBasisPoints};
 export function parseCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw);}
 export function parseRelatedCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw,{relatedDepositSchedule:true});}
 function parseCalculatorInputInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorInput{

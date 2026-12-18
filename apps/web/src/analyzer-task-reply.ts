@@ -1,19 +1,75 @@
-import type {AnalyzerState,Answer,PendingTask,Quota} from '../../../packages/analyzer/src/types';
+import type {AnalyzerState,Answer,Message,PendingTask,Quota} from '../../../packages/analyzer/src/types';
 import type {OverviewPoint} from '../../../packages/finance-core/src/overview';
 
-type TaskReply={id:string;answer:Answer;quota:Quota};
+export type TaskReply={id:string;answer:Answer;quota:Quota;result?:unknown};
+type LiveWorkspace=Readonly<{generation:string;revision:string}>;
+const recognitionCheckpoint='cashneuro-recognition-checkpoint/1';
+const revisionPattern=/^(?:0|[1-9][0-9]*)$(?![\s\S])/u;
+const revisionPrecedes=(old:string,live:string)=>old.length<live.length||old.length===live.length&&old<live;
+const planDigestPattern=/^[a-f0-9]{64}$/u;
+const textFields=new Set(['mode','registryVersion','generation','revision','computedAt','timezone','text']);
+const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype;
+// Only locally constructed messages from an authorized task reply carry this marker.
+// It is neither serialized nor put in chatCache; a new authoritative row replaces it.
+const historicalReplays=new WeakMap<Message,LiveWorkspace>();
 
-/** Render a committed response while the full chat state refreshes. */
-export function applyAnalyzerTaskReply<T extends AnalyzerState>(state:T,task:PendingTask,reply:TaskReply):T|null{
+export function claimsHistoricalRecognitionReplay(result:unknown):boolean{
+ // R11 legacy replies have no wire version. Leave their separate display behavior intact.
+ return record(result)&&(
+  result.version===recognitionCheckpoint&&result.historical!==false||
+  result.version!==undefined&&result.historical===true);
+}
+
+function historicalReplayAnswer(reply:TaskReply,basis:LiveWorkspace|undefined):Readonly<Answer>|null{
+ const {result,answer}=reply;
+ if(!basis||!record(result)||result.version!==recognitionCheckpoint||
+   result.historical!==true||result.replayed!==true||result.status!=='ok'||result.understandingCalls!==0||
+   typeof result.planDigest!=='string'||result.planDigest.length!==64||!planDigestPattern.test(result.planDigest)||
+   typeof result.asOfRevision!=='string'||!revisionPattern.test(result.asOfRevision)||!revisionPattern.test(basis.revision)||
+   !revisionPrecedes(result.asOfRevision,basis.revision)||result.asOfRevision!==answer.revision||answer.generation!==basis.generation||
+   !record(answer)||Reflect.ownKeys(answer).some(k=>typeof k!=='string'||!textFields.has(k))||
+   answer.mode!=='deterministic'||!answer.text.trim()||typeof answer.timezone!=='string'||!answer.timezone||
+   typeof answer.computedAt!=='string'||new Date(answer.computedAt).toISOString()!==answer.computedAt)return null;
+ try{new Intl.DateTimeFormat('ru-RU',{timeZone:answer.timezone});}
+ catch{return null;}
+ // Make a text-only detached copy; result/plan data never enter the transcript or controls.
+ return Object.freeze({text:answer.text,mode:answer.mode,computedAt:answer.computedAt,timezone:answer.timezone,
+  registryVersion:answer.registryVersion,generation:answer.generation,revision:answer.revision});
+}
+
+export function analyzerTaskMessageDisplay(message:Message,basis:LiveWorkspace):'normal'|'historical_replay'|'waiting_for_state'{
+ const replay=historicalReplays.get(message);
+ if(!replay)return 'normal';
+ return replay.generation===basis.generation&&replay.revision===basis.revision?'historical_replay':'waiting_for_state';
+}
+
+/** Render a committed response while the full chat state refreshes. Historical
+ * replay is the sole read-only exception: it does not advance quota/state and
+ * the label lasts only until the live workspace or transcript is refreshed. */
+export function applyAnalyzerTaskReply<T extends AnalyzerState>(state:T,task:PendingTask,reply:TaskReply,basis?:LiveWorkspace):T|null{
  const chat=state.chats.find(c=>c.id===task.chatId&&c.chatEpoch===task.chatEpoch);
  if(!chat||reply?.id!==task.id||!reply.quota||!reply.answer||typeof reply.answer.text!=='string')return null;
  const createdAt=reply.answer.computedAt;
  if(typeof createdAt!=='string'||!Number.isFinite(Date.parse(createdAt))||reply.answer.generation!==task.generation||reply.answer.registryVersion!==state.registryVersion)return null;
- const messages=chat.messages.some(m=>m.id===task.id)?chat.messages:
-  [...chat.messages,{id:task.id,question:task.text,answer:reply.answer,createdAt,actionId:null}];
- const updated={...chat,messages,modifiedAt:createdAt>chat.modifiedAt?createdAt:chat.modifiedAt};
- return {...state,chats:state.chats.map(c=>c===chat?updated:c),quota:reply.quota,
-  pendingTasks:state.pendingTasks?.filter(p=>p.id!==task.id)};
+ const index=chat.messages.findIndex(m=>m.id===task.id),existing=chat.messages[index];
+ const update=(messages:Message[],modifiedAt:string,quota:Quota)=>({...state,
+  chats:state.chats.map(c=>c===chat?{...chat,messages,modifiedAt}:c),quota,
+  pendingTasks:state.pendingTasks?.filter(p=>p.id!==task.id)});
+ if(claimsHistoricalRecognitionReplay(reply.result)){
+  const display=historicalReplayAnswer(reply,basis);
+  if(!display||!basis)return null;
+  if(existing&&(existing.actionId!==null||existing.outcome!=null||existing.question!==task.text||
+   existing.answer.mode!=='deterministic'||existing.answer.computedAt!==display.computedAt||
+   existing.answer.registryVersion!==display.registryVersion||existing.answer.generation!==display.generation||
+   existing.answer.revision!==display.revision||existing.answer.timezone!==undefined&&existing.answer.timezone!==display.timezone||
+   Reflect.ownKeys(existing.answer).some(k=>typeof k!=='string'||!textFields.has(k))))return null;
+  const message:Message=Object.freeze({id:task.id,question:task.text,answer:display,createdAt:existing?.createdAt??createdAt,actionId:null});
+  historicalReplays.set(message,{generation:basis.generation,revision:basis.revision});
+  const messages=existing?chat.messages.map((m,i)=>i===index?message:m):[...chat.messages,message];
+  return update(messages,chat.modifiedAt,state.quota);
+ }
+ const messages=existing?chat.messages:[...chat.messages,{id:task.id,question:task.text,answer:reply.answer,createdAt,actionId:null}];
+ return update(messages,createdAt>chat.modifiedAt?createdAt:chat.modifiedAt,reply.quota);
 }
 
 

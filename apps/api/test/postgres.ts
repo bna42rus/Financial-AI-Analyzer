@@ -9,7 +9,7 @@ export async function postgresFixture(options: { name?: 'finance_staging' } = {}
   const url = new URL(connectionString);
   if (!['127.0.0.1','localhost'].includes(url.hostname)) throw new Error('Security tests require a local disposable database');
   const operator = new Pool({ connectionString });
-  const existing = await operator.query("SELECT 1 FROM pg_roles WHERE rolname IN ('finance_api','control_api','mail_finance','mail_control')");
+  const existing = await operator.query("SELECT 1 FROM pg_roles WHERE rolname IN ('finance_api','control_api','mail_finance','mail_control','analyzer_erasure_writer')");
   if (existing.rowCount) { await operator.end(); throw new Error('Runtime roles already exist: use a fresh isolated test cluster'); }
   const name = options.name ?? 'finance_security_test_' + randomBytes(8).toString('hex');
   await operator.query(`CREATE DATABASE ${name}`); url.pathname = '/' + name;
@@ -64,7 +64,7 @@ export async function postgresFixture(options: { name?: 'finance_staging' } = {}
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0042_device_timezone.sql',import.meta.url),'utf8'));
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0043_analyzer_allowance_restoration.sql',import.meta.url),'utf8'));
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0044_counterparty_proposals.sql',import.meta.url),'utf8'));
-  for(const name of ['0045_admin_operations','0046_account_deletion','0047_admin_workspace','0048_customer_allowance','0049_manual_allowance_extension','0050_yookassa_webhook','0051_signup_trial','0052_allowance_lifecycle','0053_checkout_lifecycle','0054_payment_cards','0055_periods_cards_trials','0056_maintenance','0057_bank_event_repair','0058_classifier_dictionary','0059_category_continuity','0060_analyzer_diagnostics','0061_analyzer_dispatch_ownership','0062_analyzer_diagnostic_dispatch_state','0063_import_statement_period','0064_import_statement_period_v2','0065_import_statement_totals','0066_obligations','0067_obligation_settlements','0068_analyzer_diagnostic_summary','0069_analyzer_statement_dependencies'])await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for(const name of ['0045_admin_operations','0046_account_deletion','0047_admin_workspace','0048_customer_allowance','0049_manual_allowance_extension','0050_yookassa_webhook','0051_signup_trial','0052_allowance_lifecycle','0053_checkout_lifecycle','0054_payment_cards','0055_periods_cards_trials','0056_maintenance','0057_bank_event_repair','0058_classifier_dictionary','0059_category_continuity','0060_analyzer_diagnostics','0061_analyzer_dispatch_ownership','0062_analyzer_diagnostic_dispatch_state','0063_import_statement_period','0064_import_statement_period_v2','0065_import_statement_totals','0066_obligations','0067_obligation_settlements','0068_analyzer_diagnostic_summary','0069_analyzer_statement_dependencies','0070_analyzer_chat_erasure'])await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
   const financePassword = randomBytes(32).toString('hex'), controlPassword = randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE finance_api LOGIN PASSWORD '${financePassword}'`);
   await owner.query(`ALTER ROLE control_api LOGIN PASSWORD '${controlPassword}'`);
@@ -76,6 +76,6 @@ export async function postgresFixture(options: { name?: 'finance_staging' } = {}
   const mailFinance=new Pool({...connection,user:'mail_finance',password:mfPassword}),mailControl=new Pool({...connection,user:'mail_control',password:mcPassword});
   return { owner, finance, control,mailFinance,mailControl, async close() {
     await Promise.all([finance.end(), control.end(),mailFinance.end(),mailControl.end(), owner.end()]);
-    await operator.query(`DROP DATABASE ${name}`); await operator.query('DROP ROLE finance_api, control_api, mail_finance, mail_control'); await operator.end();
+    await operator.query(`DROP DATABASE ${name}`); await operator.query('DROP ROLE finance_api, control_api, mail_finance, mail_control, analyzer_erasure_writer'); await operator.end();
   } };
 }

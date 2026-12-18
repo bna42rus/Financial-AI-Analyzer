@@ -10,6 +10,7 @@ import type { AssistantProvider } from './analyzer-assistant-provider.ts';
 import { isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import { bindRecognitionCalculatorQuery } from './analyzer-recognition-calculator-binding.ts';
+import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
 import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 import type { RecognitionExecution } from './analyzer-recognition-plan.ts';
@@ -33,12 +34,13 @@ type Staged = Parameters<RecognitionCoordinatorPorts<object>['commit']>[1];
 type Branch = Awaited<ReturnType<RecognitionCoordinatorPorts<object>['bind']>>['branches'][number];
 type PositiveLedgerProof = Extract<ReturnType<typeof bindRecognitionLedgerQuery>, { status: 'proven' }>;
 type PositiveCalculatorProof = Extract<ReturnType<typeof bindRecognitionCalculatorQuery>, { status: 'proven' }>;
-type Meaning = PositiveLedgerProof | PositiveCalculatorProof;
+type PositiveReference = Extract<ReturnType<typeof bindRecognitionMoneyResultPercentage>, { status: 'proven' }>;
+type Meaning = PositiveLedgerProof | PositiveCalculatorProof | (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' });
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
 export type RecognitionHttpStageObservation = Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionSemantic; taskId: string; sourceProof: ObservedSourceProof } |
-  { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: PositiveLedgerProof['mode']; sourceProof: ObservedSourceProof } |
+  { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']; sourceProof: ObservedSourceProof } |
   ({ stage: 'compiled_plan'; sourceProof: ObservedSourceProof } & Pick<SealedRecognitionPlan, 'plan' | 'planDigest' | 'registryHash' |
     'nodes' | 'bindings' | 'visibleRoots' | 'blocked' | 'pruned'>)
 )>;
@@ -264,6 +266,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const { question: original, requestId } = context.environment;
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
+  let reference: PositiveReference | null = null;
+  let referencePorts: ReturnType<typeof recognitionMoneyResultPercentagePorts> | null = null;
   // The explicitly counterfactual parser fixture applies only to the same
   // independently proved whole-source ledger query as before.
   let mockProof: PositiveLedgerProof | null = null;
@@ -318,9 +322,20 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           return calc.status === 'proven' ? calc : null;
         };
         const segments = independentSegments(issuedSource, budget);
-        if (segments) {
+        if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted)) {
+          // A sequence is never independence. Only an authenticated same-turn
+          // relation to one typed producer output can construct this graph.
+          const g = bindRecognitionMoneyResultPercentage(issuedSource, frame.basis, budget);
+          if (!segments && g.status === 'proven') {
+            const consumer = g.nodes[1]!, expectedTask = g.semantic.tasks[1]!;
+            reference = g;
+            referencePorts = recognitionMoneyResultPercentagePorts(g);
+            proofs = [g.producer, { status:'proven', mode:'same_turn_reference', frame:g.frame,
+              node:consumer, expectedTask, semantic:g.semantic, obligations:g.obligations.filter(x => x.atom.branch === consumer.id) }];
+          }
+        } else if (segments) {
           const bound = segments.map(span => bindLeaf(span));
-          if (bound.every((p, i): p is Meaning => !!p && p.node.id === segments[i]!.id)) proofs = bound;
+          if (bound.every((p, i): p is NonNullable<typeof p> => !!p && p.node.id === segments[i]!.id)) proofs = bound;
         } else {
           const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
           if (read.status === 'proven') { proofs = [read]; if (certificate) mockProof = read; }
@@ -344,11 +359,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       // request, assign task IDs. Inherited edits stay single and unmodified.
       const first = proofs[0];
       if (first && !mockProof) {
-        const semantic = proofs.length === 1 ? first.semantic : decodeRecognitionSemantic(JSON.stringify({
+        const semantic = reference ? reference.semantic : proofs.length === 1 ? first.semantic : decodeRecognitionSemantic(JSON.stringify({
           tasks: proofs.map(p => ({ ...p.expectedTask, id: p.node.id })),
         }));
         captureStage?.({ stage: 'verified_local_semantic', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
-          basisDigest: frame.basisDigest, semantic, mode: first.mode, sourceProof: observedSourceProof(first),
+          basisDigest: frame.basisDigest, semantic, mode: reference ? 'same_turn_reference' : first.mode, sourceProof: observedSourceProof(first),
           sourceProofs: proofs.map(observedSourceProof) });
       }
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
@@ -385,23 +400,24 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const branch = outcomes.find(o => o.id === branchId(p));
         return branch?.status === 'semantic_ready' && isDeepStrictEqual(branch.nodes, [p.node]);
       })) return refused();
-      return { nodes: proofs.map(p => p.node), bindings: [] };
+      return { nodes: proofs.map(p => p.node), bindings: reference ? [reference.binding] : [] };
     },
     planProof: {
       current,
-      verifyNode: async (node, descriptor, frame) => !!source && sourceProofCurrent() &&
+      verifyNode: async (node, descriptor, frame, budget) => !!source && sourceProofCurrent() &&
         source.frame.requestId === frame.requestId && source.frame.sourceDigest === frame.sourceDigest &&
         source.frame.basisDigest === frame.basisDigest && descriptor.key === recognitionExecutionKey(node) &&
         (descriptor.key === ledgerKey && descriptor.owner === 'ledger' ||
           descriptor.adapter === 'calculator' && nativeOwners.has(descriptor.owner) && node.variant === 'registered') &&
-        proofs.some(p => isDeepStrictEqual(p.node, node)),
-      verifyBinding: async () => false,
+        proofs.some(p => isDeepStrictEqual(p.node, node)) &&
+        (!referencePorts || await referencePorts.verifyNode(node, descriptor, frame, budget)),
+      verifyBinding: async (...args) => !!referencePorts && sourceProofCurrent() && await referencePorts.verifyBinding(...args),
     },
     execution: ticket => ({
       current,
-      invoke: (step, desc, inputs, sealed, budget) => port(desc).invoke(step, desc, inputs, sealed, budget),
-      verifyResult: (result, step, desc, sealed, budget) => port(desc).verifyResult(result, step, desc, sealed, budget),
-      verifyOutput: (fact, output, result, desc, sealed, budget) => port(desc).verifyOutput(fact, output, result, desc, sealed, budget),
+      invoke: (step, desc, inputs, sealed, budget) => (referencePorts ?? port(desc)).invoke(step, desc, inputs, sealed, budget),
+      verifyResult: (result, step, desc, sealed, budget) => (referencePorts ?? port(desc)).verifyResult(result, step, desc, sealed, budget),
+      verifyOutput: (fact, output, result, desc, sealed, budget) => (referencePorts ?? port(desc)).verifyOutput(fact, output, result, desc, sealed, budget),
       verifyIndependentOutput: async () => false,
       claimExecution: async envelope => {
         if (ticket !== localTicket || plan || !await current() || !sourceProofCurrent()) return false;
@@ -417,12 +433,17 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
         return true;
       },
-      verifyResultBinding: async () => false,
-      materialize: refused,
-      validateMaterialized: async (step, execution, sources, envelope) => ticket === localTicket && envelope === plan &&
-        sources.length === 0 && sourceProofCurrent() && step.operation === execution.key &&
-        isDeepStrictEqual(step, envelope.plan.steps.find(candidate => candidate.id === step.id)) &&
-        proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key),
+      verifyResultBinding: async (binding, receipt, descriptor, envelope, budget) => !!referencePorts &&
+        ticket === localTicket && envelope === plan && sourceProofCurrent() &&
+        await referencePorts.verifyResultBinding(binding, receipt, descriptor, envelope, budget),
+      materialize: async (binding, receipt, descriptor, envelope, budget) => referencePorts &&
+        ticket === localTicket && envelope === plan && sourceProofCurrent() ?
+          referencePorts.materialize(binding, receipt, descriptor, envelope, budget) : refused(),
+      validateMaterialized: async (step, execution, sources, envelope, budget) => ticket === localTicket && envelope === plan &&
+        sourceProofCurrent() && step.operation === execution.key &&
+        proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key) &&
+        (referencePorts ? await referencePorts.validateMaterialized(step, execution, sources, envelope, budget) :
+          sources.length === 0 && isDeepStrictEqual(step, envelope.plan.steps.find(candidate => candidate.id === step.id))),
       classifyError: async () => 'global',
     }),
     commit: async (ticket, staged, stillCurrent) => {
