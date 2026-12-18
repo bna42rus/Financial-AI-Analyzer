@@ -26,7 +26,7 @@ import {awaitDispatchAdmission,dispatchLimits,dispatchTransaction,assertDispatch
 import {prepareFinance} from './finance.ts';
 import {analyzerTaskContext} from './analyzer-task-store.ts';
 import {analyzerCycle,analyzerQuota} from './analyzer.ts';
-import {yandexCatalog} from './yandex-runtime.ts';
+import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
 
@@ -38,7 +38,10 @@ export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;
  readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;retryFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'|WireNormalization>;normalization?:'bare_intent_v1';normalizations?:WireNormalization[];failureCode?:string;family?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean;contract?:string}[]};
 export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
+type BindNames = typeof import('./analyzer-recognition-entity-source.ts').bindRecognitionCatalogNames;
 export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
+ // Optional recognition port is lazy: legacy turns do not pay for a second scan.
+ readCanonicalNames(budget:Parameters<BindNames>[3]):Promise<ReturnType<BindNames>>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
 type Expected={checkpointMac:string|null;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 const fail=(code:string):never=>{throw new HttpError(409,code);};
@@ -49,6 +52,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),text:cleanAssistantQuestion(b.text)};
  if(!body.text)fail('EMPTY_QUERY');
+ const recognitionOriginalPreserved=b.text===body.text;
  const scope={ownerId:userId,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation};
  const request={version:nextStoreVersion,body,binding:provider.binding};
  const fingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex');
@@ -202,7 +206,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
        u.inputTokens>row.quoted_input_tokens||u.outputTokens>row.quoted_output_tokens))fail('AI_COST_RECONCILIATION_REQUIRED');
     }
    }
-   return {checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),receipt:recovered};
+   return {checkpoint:await savedContext(db),catalogSource:await yandexCatalogWithNameEvidence(db,userId),receipt:recovered};
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
@@ -273,8 +277,19 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   };
   await persist();
   const session=initial.checkpoint?restoreNextSessionForStore(scope,initial.checkpoint,key,body.generation):new PrototypeSession(scope);
-  const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalog,timezone:expected.timezone};
-  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:action=>within(async db=>{await guard(db);return action(db);})}));
+  const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,timezone:expected.timezone};
+  let nameEvidence:ReturnType<BindNames>|undefined;
+  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,
+   readCanonicalNames:async budget=>{
+    const {bindRecognitionCatalogNames}=await import('./analyzer-recognition-entity-source.ts');
+    return within(async db=>{await guard(db);budget.tick();
+     // A cleaned/redacted original is never evidence for UTF-16 offsets in the
+     // user's source. Do not retain or expose the unredacted input to fix this.
+     if(!recognitionOriginalPreserved)fail('ANALYZER_SOURCE_CHANGED');
+     return nameEvidence??=bindRecognitionCatalogNames(body.text,{scope,requestId:body.id,
+     dataRevision:expected.dataRevision,accessRevision:expected.accessRevision},initial.catalogSource,budget);});
+   },
+   within:action=>within(async db=>{await guard(db);return action(db);})}));
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');
   const completed=result.status==='completed'?result.outcome:null;

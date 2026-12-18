@@ -95,8 +95,14 @@ export function createYandexAnalyzer(pool: Pool, transport: YandexTransport, pol
   };
   services.add(service); return service;
 }
+type ExactNameSets = Record<keyof Catalog, Set<string>>;
+export type YandexCatalogNameEvidence = Readonly<{
+  catalog: Readonly<Catalog>;
+  exactNames: Readonly<Record<keyof Catalog, ReadonlySet<string>>>;
+}>;
+
 /** Metadata only, after the relevance gate. Never load transaction rows here. */
-export async function yandexCatalog(db: PoolClient, userId: string, includeAnalytics = false): Promise<Catalog> {
+async function loadYandexCatalog(db: PoolClient, userId: string, includeAnalytics: boolean, exactNames?: ExactNameSets): Promise<Catalog> {
   const accountColumns = 'id,display_name AS name' + (includeAnalytics ? ',analytics_enabled AS "analyticsEnabled"' : '');
   const accounts = (await db.query('SELECT '+accountColumns+' FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 101', [userId])).rows;
   const categories = (await db.query('SELECT id,name,parent_id AS "parentId",role FROM finance.category WHERE user_id=$1 AND hidden=false ORDER BY id LIMIT 251', [userId])).rows;
@@ -105,7 +111,24 @@ export async function yandexCatalog(db: PoolClient, userId: string, includeAnaly
   for (const key of Object.keys(catalogLimits) as (keyof Catalog)[]) {
     const rows = catalog[key];
     if (rows.length > catalogLimits[key]) throw new HttpError(409, 'AI_CATALOG_LIMIT');
-    for (const row of rows) row.name = safeText(row.name, 160);
+    for (const row of rows) {
+      const safe = safeText(row.name, 160);
+      if (exactNames && safe === row.name) exactNames[key].add(row.id);
+      row.name = safe;
+    }
   }
   return catalog;
+}
+
+export function yandexCatalog(db: PoolClient, userId: string, includeAnalytics = false): Promise<Catalog> {
+  return loadYandexCatalog(db, userId, includeAnalytics);
+}
+
+/** Same authorized rows, plus server-only exactness. Compare before the name
+ * is sanitized instead of retaining the unsanitized value. A changed label
+ * still competes in lookup, but cannot prove a canonical name by itself. */
+export async function yandexCatalogWithNameEvidence(db: PoolClient, userId: string): Promise<YandexCatalogNameEvidence> {
+  const exactNames: ExactNameSets = { accounts: new Set(), categories: new Set(), counterparties: new Set() };
+  const catalog = await loadYandexCatalog(db, userId, true, exactNames);
+  return { catalog, exactNames };
 }

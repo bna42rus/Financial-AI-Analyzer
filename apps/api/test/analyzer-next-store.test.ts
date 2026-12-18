@@ -548,3 +548,29 @@ test('a timed-out database admission cannot commit a paid slot, journal marker o
  assert.equal((await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.calls.length,0);
  assert.equal(posts,0);
 });
+
+test('recognition name port binds only the claimed user and input; stale data cannot replay the cached witness',async()=>{
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const budget=()=>recognitionWorkBudget(performance.now()+5000);
+ const ours=randomUUID(),theirs=randomUUID(),altered=randomUUID();
+ await pg.owner.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,'Учебный адресат','registered'),('second',$2,'Учебный адресат','registered'),('first',$3,' Учебное название ','registered')",[ours,theirs,altered]);
+ const b={...await body(),text:'контрагент «Учебный адресат», контрагент «Учебное название»'};
+ const end=new Error('end of synthetic observation');
+ await assert.rejects(run(b,async ctx=>{
+  // The consumer gets a mutable working copy but cannot choose the trusted
+  // request, catalog or revisions the source port uses.
+  assert.equal(ctx.environment.catalog.counterparties.find(row=>row.id===altered)?.name,'Учебное название');
+  ctx.environment.question='другая строка';
+  ctx.environment.catalog.counterparties=[{id:theirs,name:'Учебный адресат'}];
+  const r=await ctx.readCanonicalNames(budget());
+  assert.equal(r.scanComplete,true);
+  assert.deepEqual(r.mentions.map(m=>m.status==='bound_name'?m.entityId:m.status),[ours,'unresolved_name']);
+  assert.strictEqual(await ctx.readCanonicalNames(budget()),r);
+  await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+  await assert.rejects(ctx.readCanonicalNames(budget()),/AI_STATE_CHANGED/);
+  throw end;
+ }),e=>e===end);
+ assert.equal(posts,0);
+ const changed={...await body(),text:'  контрагент «Учебный адресат»'};
+ await assert.rejects(run(changed,async ctx=>{await ctx.readCanonicalNames(budget());throw end;}),/ANALYZER_SOURCE_CHANGED/);
+});
