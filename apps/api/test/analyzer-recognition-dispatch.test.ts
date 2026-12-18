@@ -155,3 +155,35 @@ test('unknown HTTP delivery retains one reservation and refuses a resend', async
   assert.equal(sends, 1);
   assert.equal(ledger.record.receipt.calls[0]?.state, 'unknown');
 });
+
+test('semantic transport never starts HTTP if the deadline expires during admission',async()=>{
+ const result=await prepare();
+ assert.equal(result.status,'ready');
+ const ledger=journal(),dispatch=ledger.record.recordDispatch!;
+ ledger.record.recordDispatch=async (...args)=>{
+  await dispatch(...args);
+  const deadline=args[3]!;
+  // Deterministically simulate a delayed admission callback without waiting
+  // for the original test certificate deadline, or changing the sealed quote.
+  const real=performance.now;
+  const override=Object.getOwnPropertyDescriptor(performance,'now');
+  Object.defineProperty(performance,'now',{configurable:true,value:()=>deadline+1});
+  restore=()=>{if(override)Object.defineProperty(performance,'now',override);else Reflect.deleteProperty(performance,'now');};
+  assert.notEqual(performance.now,real);
+ };
+ let restore=()=>{},sends=0;
+ const dispositions:unknown[]=[];
+ const settle=ledger.record.recordSettlement!;
+ ledger.record.recordSettlement=async(index,call,disposition)=>{
+  dispositions.push(disposition);await settle(index,call,disposition);
+ };
+ try{
+  for(let i=0;i<2;i++)await assert.rejects(callRecognitionPrimary(credentials,async()=>{sends++;throw Error('expired HTTP request');},certificate,result.quote,ledger.record,'allow'),
+   /ASSISTANT_TURN_DEADLINE/);
+  assert.equal(sends,0);
+  assert.equal(ledger.reserves,1);
+  assert.deepEqual(dispositions,['not_sent']);
+  assert.equal(ledger.record.receipt.calls.length,1);
+  assert.equal(ledger.record.receipt.calls[0]?.state,'failed');
+ }finally{restore();}
+});

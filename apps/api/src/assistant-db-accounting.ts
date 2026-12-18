@@ -41,10 +41,19 @@ export async function reserveAssistantCall(db:PoolClient,userId:string,id:string
  await reserveCost(db,{userId,requestId:id,step,anchorAt,periodStart},policy,bound,parallel);
  await provider.authorizeDispatch(db,policy,parallel);
 }
-export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage){
- const step=assistantCallStep(index),changed=await settleCost(db,userId,id,step,usage);
+export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage,disposition?:'not_sent'){
+ const step=assistantCallStep(index),changed=await settleCost(db,userId,id,step,usage,disposition==='not_sent');
  const reservation=(await db.query('SELECT state FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step=$3',[userId,id,step])).rows[0];
  if(!reservation)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
+ if(disposition==='not_sent'){
+  // A committed reservation pessimistically marks usage unknown; the local
+  // not-sent proof is the only permission to reverse that mark.
+  const transitioned=await db.query(`UPDATE commerce.analyzer_request SET state='failed',usage_state='not_sent',error_code='ASSISTANT_TURN_DEADLINE',updated_at=clock_timestamp()
+   WHERE user_id=$1 AND request_id=$2 AND step=$3 AND
+   ((state='sent' AND usage_state='unknown') OR (state='failed' AND usage_state='not_sent' AND error_code='ASSISTANT_TURN_DEADLINE'))`,[userId,id,step]);
+  if(reservation.state!=='released'||transitioned.rowCount!==1)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
+  return changed;
+ }
  // A late timeout cannot downgrade already reported usage or release a hold.
  if(!usage&&reservation.state!=='unknown')return changed;
  await db.query(`UPDATE commerce.analyzer_request SET state=CASE WHEN $4='received' AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND state='pending') THEN 'completed' ELSE $4 END,usage_state=$5,input_tokens=$6,output_tokens=$7,model_version=$8,updated_at=clock_timestamp()

@@ -69,6 +69,12 @@ export class BenchmarkFailure extends Error {
   networkCode?: string; elapsedMs?: number;
   constructor(code: string, usage?: Usage, fingerprint?: string) { super(code); this.code = code; this.usage = usage; this.fingerprint = fingerprint; }
 }
+// Proof is created only by the local branch preceding any fetch. Neither a
+// provider response nor an exception thrown by the fetcher is this object.
+const deadlineBeforeSemanticFetch=new WeakSet<Error>();
+export function isDeadlineBeforeSemanticFetch(error:unknown):boolean{
+ return error instanceof Error&&deadlineBeforeSemanticFetch.has(error);
+}
 const networkCodes = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'TIMEOUT', 'ABORT', 'OTHER'];
 const parameters = ['max_completion_tokens', 'max_tokens', 'response_format', 'json_schema', 'messages', 'model', 'temperature'];
 const responsePhases = ['BODY', 'USAGE', 'DETAILS', 'MODEL', 'CHOICES', 'FINISH', 'ROLE', 'REFUSAL', 'TOOL_CALLS', 'FUNCTION_CALL', 'CONTENT', 'JSON'];
@@ -173,6 +179,15 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
       observeBytes?.(requestBytes);
       if (requestBytes > maximumRequestBytes) throw new BenchmarkFailure('BENCH_CONTEXT_LIMIT');
       await reserve(); // durable reservation must precede every possible dispatch
+      // Only the semantic protocol uses this exact authorization/deadline
+      // pair. Reservation can commit just as the remaining budget expires.
+      // Emit local proof only here, after a known committed reservation and
+      // before fetch. An ambiguous database commit or network failure is not proof.
+      if (semantic && deadline !== undefined && performance.now() >= deadline) {
+        const error=new BenchmarkFailure('BENCH_TURN_DEADLINE');
+        deadlineBeforeSemanticFetch.add(error);
+        throw error;
+      }
       const started = performance.now();
       const elapsed = () => Math.min(86400000, Math.max(0, Math.round(performance.now() - started)));
       let response: Response;
@@ -213,6 +228,11 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         phase = 'USAGE'; const u = decoded?.usage; if (!u || typeof u !== 'object') throw new Error();
         const inputTokens = usageTokens(u.prompt_tokens), outputTokens = usageTokens(u.completion_tokens);
         if (usageTokens(u.total_tokens) !== inputTokens + outputTokens) throw new Error();
+        // A different model has no trusted tariff for this semantic quote.
+        // Retain the hold for reconciliation rather than settling at the
+        // pinned model's price. Verified same-model usage is still accounted
+        // for even when the response cannot be interpreted.
+        if (semantic && decoded.model !== model) { phase = 'MODEL'; throw new Error(); }
         // Never persist arbitrary provider text as a model identifier.
         usage = { inputTokens, outputTokens, modelVersion: decoded.model === model ? model : null };
         if (typeof decoded.system_fingerprint === 'string' && /^[A-Za-z0-9._-]{1,160}$/.test(decoded.system_fingerprint)) fingerprint = decoded.system_fingerprint;

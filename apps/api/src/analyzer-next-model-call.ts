@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import type {AssistantJournal,AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
-import {transportDiagnostic} from './benchmark-transport.ts';
+import {isDeadlineBeforeSemanticFetch,transportDiagnostic} from './benchmark-transport.ts';
 import {nextReceiptPhases,validNextReceiptRoute,strongDispatchIndex} from './analyzer-next-routing.ts';
 function usageFitsBound(usage:Usage,bound:AssistantModel['bound']){
  return usage.modelVersion===bound.modelVersion&&Number.isSafeInteger(usage.inputTokens)&&usage.inputTokens>=0&&usage.inputTokens<=bound.inputTokens&&
@@ -76,6 +76,10 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
   return {value:structuredClone(value),usage:structuredClone(usage),replayed:false};
  }catch(error){
   if(sent&&journal.receipt.calls[index]!.state==='sent'){
+   if(input.protocol==='cashneuro-semantic-http/2'&&isDeadlineBeforeSemanticFetch(error)&&journal.recordSettlement){
+    await journal.recordSettlement(index,{...journal.receipt.calls[index]!,state:'failed',code:'ASSISTANT_TURN_DEADLINE'},'not_sent');
+    throw new AssistantError('ASSISTANT_TURN_DEADLINE');
+   }
    usage??=(error as {usage?:Usage})?.usage;
    const changed=usage!==undefined&&!usageFitsBound(usage,model.bound);
    const transport=changed?undefined:transportDiagnostic(error);

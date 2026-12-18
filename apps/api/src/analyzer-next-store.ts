@@ -1,7 +1,7 @@
 import type {WireNormalization} from './analyzer-next-compact.ts';
 /** Fenced request ownership across short transactions. Network work never
  * holds a connection from the shared pool. */
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Pool,PoolClient} from 'pg';
 import {object,uuid} from '../../../packages/finance-core/src/model.ts';
@@ -29,6 +29,8 @@ import {analyzerCycle,analyzerQuota} from './analyzer.ts';
 import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
+import type {RecognitionCertificate,RecognitionDispatch} from './analyzer-recognition-dispatch.ts';
+import type {JsonObject} from './analyzer-recognition-wire.ts';
 
 export const nextStoreVersion='cashneuro-next-store/1';
 export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
@@ -47,14 +49,53 @@ type Expected={checkpointMac:string|null;globalRevision:number;dataRevision:stri
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)fail('TASK_REVISION_INVALID');return value as number;};
 
-export async function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,execute:(context:NextStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
+type RecognitionDispatchRuntime = Readonly<{
+ certificate:RecognitionCertificate|null;credentials:unknown;fetcher:typeof fetch;
+}>;
+export type NextRecognitionStoreContext=Omit<NextStoreContext,'journal'|'strong'>&Readonly<{
+ basis:Readonly<JsonObject>;
+ dispatchPrimary(quote:RecognitionDispatch):Promise<{value:string}>;
+}>;
+type NextExecute=(context:NextStoreContext,recognition?:Pick<NextRecognitionStoreContext,'basis'|'dispatchPrimary'>)=>Promise<NextExecution>;
+type NextAuthorize=(db:PoolClient)=>Promise<void>;
+
+export function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
+ authorize:NextAuthorize,execute:(context:NextStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
+ return runNextStore(pool,userId,value,provider,key,authorize,execute);
+}
+
+/** Adapter for the recognition coordinator's storage/dispatch ports. Does not
+ * select the public route or interpret historical checkpoints as new proof. */
+export function runNextRecognitionRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
+ authorize:NextAuthorize,transport:RecognitionDispatchRuntime,execute:(context:NextRecognitionStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
+ return runNextStore(pool,userId,value,provider,key,authorize,({session,environment,calendar,within,readCanonicalNames},recognition)=>{
+  if(!recognition)fail('AI_CHAT_PROTOCOL_CHANGED');
+  return execute({session,environment,calendar,within,readCanonicalNames,...recognition!});
+ },transport);
+}
+
+async function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
+ authorize:NextAuthorize,execute:NextExecute,transport?:RecognitionDispatchRuntime):Promise<NextReply>{
  if(!isAssistantProvider(provider)||provider.pool!==pool)throw new HttpError(503,'AI_UNAVAILABLE');
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
- const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),text:cleanAssistantQuestion(b.text)};
+ const rawText=b.text;
+ const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),text:cleanAssistantQuestion(rawText)};
  if(!body.text)fail('EMPTY_QUERY');
  const recognitionOriginalPreserved=b.text===body.text;
  const scope={ownerId:userId,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation};
- const request={version:nextStoreVersion,body,binding:provider.binding};
+ const recognition=transport?{
+  wire:await import('./analyzer-recognition-wire.ts'),dispatch:await import('./analyzer-recognition-dispatch.ts'),
+  http:await import('./assistant-transport.ts'),fetcher:transport.fetcher,credentials:transport.credentials,
+  certificate:structuredClone(transport.certificate),
+ }:null;
+ // Compare exact authenticated payloads on replay without retaining raw
+ // unredacted input. All runtime/model spans address the same safe text.
+ const submitted=recognition?createHmac('sha256',key).update('recognition-input/1\0'+
+  stableJSON({userId,...body,text:rawText})).digest('hex'):undefined;
+ const request={version:nextStoreVersion,body,binding:provider.binding,...(recognition?{
+  recognition:{protocol:recognition.dispatch.recognitionContract.transportVersion,submitted,
+   certificate:recognition.wire.recognitionDigest(recognition.certificate)},
+ }:{})};
  const fingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex');
  const token=randomUUID();
  const lockKey='assistant-run:'+userId+':'+body.id;
@@ -100,7 +141,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    const cancellation=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
    if(cancellation&&old?.state!=='completed')fail(cancellation.chat_id===body.chatId&&cancellation.chat_epoch===body.chatEpoch?'AI_REQUEST_CANCELLED':'AI_REQUEST_CHANGED');
    if(old){
-    if(old.request.version!==nextStoreVersion||stableJSON(old.request.body)!==stableJSON(body))fail('AI_REQUEST_CHANGED');
+    if(old.request.version!==nextStoreVersion||stableJSON(old.request.body)!==stableJSON(body)||
+     old.request.recognition?.protocol!==request.recognition?.protocol||
+     old.request.recognition?.submitted!==request.recognition?.submitted)fail('AI_REQUEST_CHANGED');
     // Only an already committed answer can cross a release or catalog
     // change. Pending claims retain the exact dispatch authorization.
     if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
@@ -132,6 +175,10 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     }
     return {row:old,now};
    }
+   // The existing question sanitizer may alter financial evidence (whitespace,
+   // NFKC, or redaction). Reject transformed input until a safe span-preserving
+   // bridge exists. Never send or store its raw text in the new protocol.
+   if(recognition&&rawText!==body.text)fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    const global=await analyzerTaskContext(db,userId,{generation:body.generation});
    if(global.revision!==body.globalRevision||(await db.query('SELECT invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0].invalidated)fail('AI_CONTEXT_CHANGED');
@@ -178,7 +225,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    if(((await savedContext(db))?.mac??null)!==expected.checkpointMac)fail('AI_STATE_CHANGED');
    const cycle=await analyzerCycle(db,userId);if(cycle?.anchorExact!==claim.row.anchorExact||cycle?.startExact!==claim.row.periodExact)fail('AI_QUOTA_PERIOD_CHANGED');
   };
-  const strong=provider.strongForNextRequest?.();
+  const strong=recognition?undefined:provider.strongForNextRequest?.();
   const initial=await within(async db=>{
    await guard(db);
    const run=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
@@ -197,6 +244,8 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    for(const [index,call] of recovered.calls.entries()){
     const row=rows[index];
     if(!row||row.step!==assistantCallStep(index)||row.fingerprint!==fingerprint||row.provider!=='cashneuro-analyzer-next/1'||!row.cost_state)fail('AI_COST_RECONCILIATION_REQUIRED');
+    if(recognition&&call.state==='failed'&&call.code==='ASSISTANT_TURN_DEADLINE'&&
+     (row.state!=='failed'||row.usage_state!=='not_sent'||row.cost_state!=='released'||call.usage))fail('AI_COST_RECONCILIATION_REQUIRED');
     if(call.usage){
      const u=call.usage;
      if(row.cost_state!=='settled'||row.usage_state!=='reported'||row.input_tokens!==u.inputTokens||row.output_tokens!==u.outputTokens||
@@ -210,7 +259,8 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
-   if(!validNextReceiptRoute(receipt)||receipt.route&&(weakRecoveryRoute(receipt)?provider.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
+   if(!validNextReceiptRoute(receipt)||recognition&&(receipt.route||receipt.calls.length>1)||
+    receipt.route&&(weakRecoveryRoute(receipt)?provider.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
   // Compare the exact existing slots under their row lock before an
@@ -229,13 +279,15 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     ON CONFLICT(user_id,request_id) DO UPDATE SET receipt=EXCLUDED.receipt`,[userId,body.id,nextStoreVersion,JSON.stringify(candidate)]);
   };
   const persist=()=>within(async db=>{await guard(db);await writeReceipt(db,receipt);});
+  let activeQuote:RecognitionDispatch|undefined;
   const reserve=async(db:PoolClient,index:number,bound:DispatchBound)=>{
    await guard(db);
    assertReceipt();
    const strongIndex=strongDispatchIndex(receipt);
    if(index!==receipt.calls.length||index>=nextReceiptPhases(receipt).length)fail('ASSISTANT_CALL_LIMIT');
    const policy=index===strongIndex?strong?.policy:provider.policy;
-   const expectedBound=index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
+   if(recognition&&(!activeQuote||index!==0||receipt.calls.length!==0))fail('ASSISTANT_CALL_LIMIT');
+   const expectedBound=recognition?activeQuote?.bound:index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
     inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:provider.model.bound;
    if(!policy||!isDeepStrictEqual(bound,expectedBound))return fail('ASSISTANT_MODEL_CHANGED');
    await reserveAssistantCall(db,userId,body.id,index,fingerprint,bound,claim.row,provider,'cashneuro-analyzer-next/1',policy,true);
@@ -252,14 +304,16 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     }),deadline,{owner:userId});
     receipt.calls.push(call);
    },
-   async recordSettlement(index,call){
+   async recordSettlement(index,call,disposition){
     const dispatched=receipt.calls[index];
-    if(!dispatched||dispatched.state!=='sent'||call.state==='sent'||call.phase!==dispatched.phase||call.fingerprint!==dispatched.fingerprint)fail('ASSISTANT_JOURNAL_INVALID');
+    if(!dispatched||dispatched.state!=='sent'||call.state==='sent'||call.phase!==dispatched.phase||call.fingerprint!==dispatched.fingerprint||
+     disposition!==undefined&&(!recognition||!activeQuote||index!==0||disposition!=='not_sent'||
+      call.state!=='failed'||call.code!=='ASSISTANT_TURN_DEADLINE'||call.usage!==undefined||'value' in call))fail('ASSISTANT_JOURNAL_INVALID');
     const result=await within(async db=>{
      // Payment may settle even after cancellation, deletion or a successor
      // claim. Only the current owner can publish this model response.
      const owner=(await own(db)).rows[0];
-     const violation=await settleAssistantCall(db,userId,body.id,index,call.usage);
+     const violation=await settleAssistantCall(db,userId,body.id,index,call.usage,disposition);
      let terminal=call;
      if(violation){
       const {transport:_transport,...known}=call;
@@ -278,18 +332,47 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   await persist();
   const session=initial.checkpoint?restoreNextSessionForStore(scope,initial.checkpoint,key,body.generation):new PrototypeSession(scope);
   const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,timezone:expected.timezone};
+  const contextWithin:NextStoreContext['within']=action=>within(async db=>{await guard(db);return action(db);});
   let nameEvidence:ReturnType<BindNames>|undefined;
-  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,
-   readCanonicalNames:async budget=>{
+  const readCanonicalNames:NextStoreContext['readCanonicalNames']=async budget=>{
     const {bindRecognitionCatalogNames}=await import('./analyzer-recognition-entity-source.ts');
-    return within(async db=>{await guard(db);budget.tick();
+    return contextWithin(async()=>{budget.tick();
      // A cleaned/redacted original is never evidence for UTF-16 offsets in the
      // user's source. Do not retain or expose the unredacted input to fix this.
      if(!recognitionOriginalPreserved)fail('ANALYZER_SOURCE_CHANGED');
      return nameEvidence??=bindRecognitionCatalogNames(body.text,{scope,requestId:body.id,
      dataRevision:expected.dataRevision,accessRevision:expected.accessRevision},initial.catalogSource,budget);});
-   },
-   within:action=>within(async db=>{await guard(db);return action(db);})}));
+   };
+  const primary=recognition?(()=>{
+   const {wire,dispatch,certificate,http,credentials,fetcher}=recognition;
+   const basis=wire.freezeRecognitionValue<JsonObject>({
+    ...scope,registryVersion:dispatch.recognitionContract.registryVersion,registryHash:wire.recognitionWire.registryHash,
+    semanticHash:wire.recognitionWire.semanticHash,planHash:wire.recognitionWire.planHash,promptHash:wire.recognitionWire.promptHash,
+    policyVersion:wire.recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
+    dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
+    timezone:expected.timezone,asOf:String(claim.row.input.now),anchorAt:String(claim.row.anchorExact),
+    periodStart:String(claim.row.periodExact),certificate:wire.recognitionDigest(certificate),
+   });
+   const basisDigest=wire.recognitionDigest(basis),sourceDigest=createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
+   return {basis,async dispatchPrimary(quote:RecognitionDispatch){
+    if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
+    if(!certificate||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
+     !isDeepStrictEqual(quote.certificate.price,provider.policy.price)||quote.bound.modelVersion!==provider.model.bound.modelVersion||
+     quote.bound.inputTokens>provider.model.bound.inputTokens||quote.bound.outputTokens>provider.model.bound.outputTokens)fail('ASSISTANT_MODEL_CHANGED');
+    // Keep the existing journal and atomic reservation. No quote is trusted
+    // merely because its fields are equal: enforce the issued exact bytes.
+    dispatch.recognitionDispatchBody(quote,certificate!);
+    await contextWithin(async()=>{});
+    if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
+    activeQuote=quote;
+    try{
+     const result=await http.callRecognitionPrimary(credentials,fetcher,certificate!,quote,journal,'allow');
+     if(typeof result.value!=='string')return fail('ASSISTANT_RESPONSE_INVALID');
+     return {value:result.value};
+    }finally{activeQuote=undefined;}
+   }};
+  })():undefined;
+  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:contextWithin,readCanonicalNames},primary));
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');
   const completed=result.status==='completed'?result.outcome:null;
