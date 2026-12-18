@@ -59,7 +59,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const reader=recognitionPublicationReader(scope,key);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
-   if(verified){
+   if(verified?.currentPeriodComparisonPolicy){
     const row=recognitionRows.get(head.conversation.head)!;
     if(row.current){
      await reader.guardGlobal(db,verified.expected,verified.inputGlobal);

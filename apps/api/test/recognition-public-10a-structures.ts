@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
+import { grade10ANativePlan,isNative10ASurface,native10ALeaf } from './recognition-public-10a-native.ts';
+import type { Native10AExpected } from './recognition-public-10a-native.ts';
 import { recognitionExecutionDescriptors, recognitionExecutionKey, recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonValue } from '../src/analyzer-recognition-wire.ts';
@@ -92,8 +94,8 @@ function directLedgerSteps(tasks:readonly RecordLike[],nodes:readonly RecordLike
 /** Missing evidence stays NOT_RUN. Schema-valid wire text is not proof of
  * intent_roles, source_completeness, execution correctness or side effects. */
 export function grade10AStructures(input:Readonly<{
-  semantic?:unknown;plan?:unknown;stageJournal?:unknown;execution?:unknown;visibleResponse?:unknown;
-}>, validators:Validators):Verdict {
+  semantic?:unknown;plan?:unknown;stageJournal?:unknown;execution?:unknown;visibleResponse?:unknown;request?:unknown;
+}>, validators:Validators,expectedProfile?:Native10AExpected):Verdict {
   const {semantic:s,plan:p,stageJournal:journal,execution,visibleResponse}=input;
   if(s===undefined||p===undefined||execution===undefined||journal===undefined||visibleResponse===undefined)return absent;
   if(!obj(s)||!obj(p)||!obj(journal)||!obj(execution)||!obj(visibleResponse)||!obj(visibleResponse.body)||
@@ -116,7 +118,9 @@ export function grade10AStructures(input:Readonly<{
     if(!validators.semantic(s.semantic)||!obj(s.semantic)||!Array.isArray(s.semantic.tasks)||
        !flat(s.semantic.tasks)||!same(s.semantic.tasks,proofRows.map(r=>r.expectedTask)))
       return {semantic_schema:'FAIL',plan_types_graph:'NOT_RUN'};
-    if(Object.keys(s.semantic).length!==1||s.semantic.tasks.some((t,i)=>signature(t)!==signature(nodes[i]!)))
+    const native=nodes.length===1&&s.semantic.tasks.length===1?native10ALeaf(nodes[0]!):undefined;
+    if(Object.keys(s.semantic).length!==1||
+       (native?!isNative10ASurface(native,s.semantic.tasks[0]!):s.semantic.tasks.some((t,i)=>signature(t)!==signature(nodes[i]!))))
       return absent;
     const semantic_schema:Grade='PASS';
     if(!Array.isArray(p.bindings)||!Array.isArray(p.blocked)||!Array.isArray(p.pruned))
@@ -124,6 +128,12 @@ export function grade10AStructures(input:Readonly<{
     if(p.bindings.length||p.blocked.length||p.pruned.length||
        journal.outcomes.some(o=>o.status!=='semantic_ready'&&o.status!=='interpreted_needs_compilation'))
       return {semantic_schema,plan_types_graph:'NOT_RUN'};
+    if(native){
+      if(!validators.plan(p.plan))return {semantic_schema,plan_types_graph:'FAIL'};
+      if(execution.status!=='ok'||result.status!=='ok'||result.historical!==false)return {semantic_schema,plan_types_graph:'NOT_RUN'};
+      return {semantic_schema,plan_types_graph:grade10ANativePlan({entry:native,task:s.semantic.tasks[0]!,node:nodes[0]!,
+        proof:proofRows[0]!,request:input.request,published:pub,plan:p,execution,answer:reply.answer,expected:expectedProfile})};
+    }
     const expected=directLedgerSteps(s.semantic.tasks,nodes);
     if(expected===null)return {semantic_schema,plan_types_graph:'NOT_RUN'};
     if(!expected||!validators.plan(p.plan)||!same(p.plan,expected)||

@@ -1,5 +1,6 @@
 /** Coverage-aware history and counterfactual accounting. Never mutate the
  * financial graph, classify a payment permanently, or extrapolate a balance. */
+import {compareCreditModeFacts,renderCreditModeAmounts} from './analyzer-credit-mode-facts.ts';
 import {operationDay} from '../../../packages/finance-core/src/model.ts';
 import {createOperationSelector,operationPartMatches,temporalInformationKnown} from '../../../packages/finance-core/src/operations.ts';
 import type {OperationRow,OperationsFilter} from '../../../packages/finance-core/src/operations.ts';
@@ -189,14 +190,8 @@ export function advancedLedgerAnalytics(request:Extract<PurchaseAnalyticsRequest
   const modes=dataset.evidence?.loanModes;
   if(!modes)return say('Изолированные проекции двух режимов недоступны; не подменяю их приблизительным вычитанием тела кредита.');
   if(global.kind&&global.kind!=='loan_payment'||global.kinds&&(!global.kinds.includes('loan_payment')||global.kinds.length!==1))return say('Текущий тип операций несовместим со сравнением платежей по кредитам.');
-  const restrict={...global,kind:'loan_payment' as const};
-  const calculate=(rows:OperationRow[],m:Metric)=>{
-   const f={...restrict,...actual,metric:m},selected=createOperationSelector(rows,dataset.catalog)(f).filter(row=>temporalInformationKnown(row,f));
-   for(const row of selected)ids.add(row.id);
-   return sum(selected.flatMap(row=>row.parts.filter(part=>operationPartMatches(part,row,f)&&(part.included||f.includeExcluded)).map(part=>metricAmount(m,part,row))));
-  };
-  const cash=calculate(modes.cashflow,'expenses'),economic=calculate(modes.economic,'expenses'),unresolved=calculate(modes.economic,'unresolved'),principal=calculate(modes.cashflow,'loan_principal'),payments=calculate(modes.cashflow,'loan_payments');
-  return say(prefix+'Кредитные платежи в выбранной области: '+money(payments)+'. Расходы в денежном режиме: '+money(cash)+'. Расходы в экономическом режиме: '+money(economic)+'. Разница расходов: '+money(cash-economic)+'. Размеченное тело кредита: '+money(principal)+'. Неопределённые части в экономическом режиме: '+money(unresolved)+'. Для сравнения гипотетически заменены режимы всех счетов на один режим за раз; ручные назначения, категории и остальные условия сохранены. Неизвестный состав платежа не восстановлен. Настройки и операции не изменены.',ids);
+  const facts=compareCreditModeFacts(modes,dataset.catalog,{...global,...actual});
+  return say(prefix+renderCreditModeAmounts(facts)+' Для сравнения гипотетически заменены режимы всех счетов на один режим за раз; ручные назначения, категории и остальные условия сохранены. Неизвестный состав платежа не восстановлен. Настройки и операции не изменены.',facts.dependencies);
  }
  return say('Аналитический режим не поддержан.');
 }

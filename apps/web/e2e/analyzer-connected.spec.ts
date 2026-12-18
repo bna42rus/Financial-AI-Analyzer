@@ -5,6 +5,7 @@ import {createServer} from 'vite';
 import type {ViteDevServer} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {syntheticDetail,syntheticPreview} from '../test/synthetic-finance';
+import {recognitionCategoryMessage} from '../test/recognition-category-message';
 import {aggregate} from '../../../packages/finance-core/src/graph';
 import {calculateOverview,defaultOverview,parseOverviewView} from '../../../packages/finance-core/src/overview';
 import {queryOperations,parseOperationsQuery} from '../../../packages/finance-core/src/operations';
@@ -214,4 +215,28 @@ test('historical results retain their saved values and show current-data warning
  await expect(log(page)).toContainText('Сохранённый расчёт: финансовые данные изменились');
  await expect(log(page)).toContainText('Проверьте, какими из этих сервисов вы пользуетесь.');
  await expect(log(page)).toContainText('300 ₽');
+});
+
+test('verified category groups are responsive read-only rows with one signed coverage explanation',async({page})=>{
+ const h=await setup(page),m=recognitionCategoryMessage(h.state,registryVersion);
+ m.answer.text+=' Возврат отнесён к выбранному периоду.';
+ h.chats.unshift({id:crypto.randomUUID(),chatEpoch:crypto.randomUUID(),title:'Категории расходов',pinned:false,
+  createdAt:m.createdAt,modifiedAt:m.createdAt,messages:[m]});
+ await page.getByRole('button',{name:'Обновить данные',exact:true}).click();
+ await page.getByRole('link',{name:'Операции',exact:true}).click();
+ await page.getByRole('link',{name:'Анализатор',exact:true}).click();
+ const article=log(page).getByRole('article').filter({hasText:m.question});
+ const table=article.getByRole('table',{name:'Расходы по категориям'});
+ await expect(table).toBeVisible();
+ await expect(table.getByRole('columnheader')).toHaveCount(2);
+ await expect(table.getByRole('row')).toHaveCount(6);
+ await expect(table.getByRole('row',{name:/Возвраты/})).toContainText(/−500,00\s₽/u);
+ await expect(table.getByRole('row',{name:/Итог по известным операциям/})).toContainText(/5\s100,00\s₽/u);
+ await expect(article).toContainText('01.10.2026 — 31.10.2026 включительно');
+ await expect(article.getByText('Полнота выписок в часовом поясе профиля не подтверждена.',{exact:false})).toHaveCount(1);
+ await expect(article.getByText('Возврат отнесён к выбранному периоду.',{exact:true})).toBeVisible();
+ await expect(article.getByText(/Продукты:\s4\s000/)).toHaveCount(0);
+ await expect(article.locator('a,button,[data-operation-id]')).toHaveCount(0);
+ expect(h.calls.filter(c=>['/finance/analyzer-query','/finance/analyzer-task','/finance/analyzer-answer-rows','/finance/analyzer-propose','/finance/commit'].includes(c.path))).toHaveLength(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
 });

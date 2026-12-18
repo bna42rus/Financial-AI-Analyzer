@@ -1,10 +1,11 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {object,uuid} from '../../../packages/finance-core/src/model.ts';
+import type {Graph} from '../../../packages/finance-core/src/model.ts';
 import {parseOperationsQuery,parseOperationsView,queryOperations,standardOperationsViewId,standardOperationsViewName,defaultOperationsView} from '../../../packages/finance-core/src/operations.ts';
 import type {OperationsView,OperationRow} from '../../../packages/finance-core/src/operations.ts';
 import {safeText} from '../../../packages/privacy/src/text.ts';
-import {financeView} from './finance.ts';
+import {financeView,withFinanceViewGraph} from './finance.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
 export type ViewIntent={kind:'reorder_operations_views';id:string;viewIds:string[]}|{kind:'save_operations_view';id:string;name:string;definition:OperationsView;isDefault:boolean;create:boolean;preserveStandard?:boolean}|{kind:'delete_operations_view';id:string;replacementId?:string};
@@ -14,7 +15,17 @@ export function parseViewIntent(value:unknown):ViewIntent{const r=object(value,[
  object(value,['kind','id','name','definition','isDefault','create','preserveStandard']);
  if(r.preserveStandard!==undefined&&(r.preserveStandard!==true||r.create!==true||id===standardOperationsViewId))throw new TypeError('INVALID_STANDARD_VIEW');if(r.kind!=='save_operations_view'||typeof r.isDefault!=='boolean'||typeof r.create!=='boolean'||!r.create&&r.id===undefined)throw new TypeError('INVALID_VIEW');const name=safeText(r.name,160).trim();if(!name)throw new TypeError('EMPTY_NAME');return {kind:r.kind,id,name,definition:parseOperationsView(r.definition),isDefault:r.isDefault,create:r.create,...(r.preserveStandard===true?{preserveStandard:true}:{})};}
 const revision=(v:unknown)=>{if(typeof v!=='string'||!/^(0|[1-9]\d*)$/.test(v))throw new TypeError('INVALID_REVISION');return v;};
-export async function operationsDataset(db:PoolClient,userId:string){const state=await financeView(db,userId),imports=(await db.query<{transaction_id:string;batch_id:string;file_id:string}>(`SELECT DISTINCT finance.canonical_operation(o.user_id,o.transaction_id) AS transaction_id,f.batch_id,r.file_id FROM finance.ingestion_row r JOIN finance.ingestion_file f ON (f.user_id,f.id)=(r.user_id,r.file_id) JOIN finance.source_observation o ON (o.user_id,o.id)=(r.user_id,r.observation_id) WHERE r.user_id=$1 AND r.status='imported' AND f.cancelled_at IS NULL`,[userId])).rows,byOperation=new Map<string,{batchId:string;fileId:string}[]>();
+export async function operationsDataset(db:PoolClient,userId:string){
+ return attachOperationsMetadata(db,userId,await financeView(db,userId));
+}
+/** Internal owner-scoped counterfactuals use the identical live appendix but
+ * derive alternate projections from the same raw graph, not a second load. */
+export async function withOperationsDatasetGraph<T>(db:PoolClient,userId:string,
+ use:(dataset:Awaited<ReturnType<typeof attachOperationsMetadata>>,graph:Graph)=>T|Promise<T>):Promise<T>{
+ return withFinanceViewGraph(db,userId,async (view,graph)=>use(await attachOperationsMetadata(db,userId,view),graph));
+}
+async function attachOperationsMetadata(db:PoolClient,userId:string,state:Awaited<ReturnType<typeof financeView>>){
+ const imports=(await db.query<{transaction_id:string;batch_id:string;file_id:string}>(`SELECT DISTINCT finance.canonical_operation(o.user_id,o.transaction_id) AS transaction_id,f.batch_id,r.file_id FROM finance.ingestion_row r JOIN finance.ingestion_file f ON (f.user_id,f.id)=(r.user_id,r.file_id) JOIN finance.source_observation o ON (o.user_id,o.id)=(r.user_id,r.observation_id) WHERE r.user_id=$1 AND r.status='imported' AND f.cancelled_at IS NULL`,[userId])).rows,byOperation=new Map<string,{batchId:string;fileId:string}[]>();
  for(const i of imports){const own=byOperation.get(i.transaction_id)??[];own.push({batchId:i.batch_id,fileId:i.file_id});byOperation.set(i.transaction_id,own);}
  const types=Object.fromEntries((await db.query('SELECT id,type FROM finance.component WHERE user_id=$1',[userId])).rows.map(r=>[r.id,r.type]));
  const links=(await db.query<{id:string;kind:string;source_id:string;target_id:string}>('SELECT id,kind,source_id,target_id FROM finance.link WHERE user_id=$1',[userId])).rows;

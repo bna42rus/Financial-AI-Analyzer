@@ -228,6 +228,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      publication&&!canResumeErasure(old.expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
     if(old.state==='completed'&&publication){
      const verified=await reader!.readPublication(db,old);
+     if(!verified.currentPeriodComparisonPolicy)return fail('AI_STATE_CHANGED');
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
      if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await reader!.readPublicationHead(db,head))fail('AI_STATE_CHANGED');

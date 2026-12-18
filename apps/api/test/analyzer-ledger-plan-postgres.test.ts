@@ -43,29 +43,31 @@ before(async () => {
     projectId: 'test/recognition-ledger', projectPeriodStart: '2020-01-01T00:00:00Z',
     projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45',
   });
-  for (const user of ['first', 'second']) {
-    await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic',$2,true,now(),now())", [user, user + '@example.test']);
-    await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)', [user]);
-    await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')", [user]);
-    await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1", [user]);
-    await within(user, async db => {
-      await db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')", [user]);
-      await seedAnalyzerStandardLedger(db, user, user === 'second' ?
-        ['2026-10-09', 'T', 'purchase', -99999, 'Операция другого синтетического владельца', 'food'] : undefined);
-    });
-  }
+  await seedLedgerOwner('first');
+  await seedLedgerOwner('second', ['2026-10-09', 'T', 'purchase', -99999, 'Операция другого синтетического владельца', 'food']);
 });
 after(async () => { await pg?.close(); });
 
-async function claim(text: string, action: (context: NextRecognitionStoreContext) => Promise<void>) {
-  const request = await within('first', async db => {
-    const chat = await analyzerChat(db, 'first', { id: randomUUID(), create: true });
-    const workspace = await financeView(db, 'first');
+async function seedLedgerOwner(user: string, extra?: Parameters<typeof seedAnalyzerStandardLedger>[2]) {
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic',$2,true,now(),now())", [user, user + '@example.test']);
+  await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)', [user]);
+  await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')", [user]);
+  await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1", [user]);
+  await within(user, async db => {
+    await db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')", [user]);
+    await seedAnalyzerStandardLedger(db, user, extra);
+  });
+}
+
+async function claim(text: string, action: (context: NextRecognitionStoreContext) => Promise<void>, user = 'first') {
+  const request = await within(user, async db => {
+    const chat = await analyzerChat(db, user, { id: randomUUID(), create: true });
+    const workspace = await financeView(db, user);
     return { id: randomUUID(), chatId: chat.id, chatEpoch: chat.chatEpoch!, generation: workspace.generation,
       globalRevision: 0, text };
   });
   const done = Error('End of synthetic execution; do not persist a fixture answer');
-  await assert.rejects(runNextRecognitionRequest(pg.finance, 'first', request, provider, key, async () => {},
+  await assert.rejects(runNextRecognitionRequest(pg.finance, user, request, provider, key, async () => {},
     { certificate: null, credentials: undefined, fetcher: noModel },
     async context => { await action(context); throw done; }), error => error === done);
 }
@@ -308,6 +310,10 @@ test('a selected amount retains live import-file lineage even without statement-
 
 test('real issued category ledger plan verifies all shared monetary buckets, release caveat and private dependency lineage',async()=>{
  const {recognitionLedgerCategoryMetadata}=await import('../src/analyzer-recognition-ledger-category.ts');
+ // The calendar and import-lineage probes above intentionally mutate the
+ // shared test ledger. Start this exact bucket oracle on an untouched owner.
+ const user='category-ledger';
+ await seedLedgerOwner(user);
  for(const [text, expected] of [['Расходы по категориям за октябрь 2026 года',['400000','100000','60000','50000']],
    ['Покажи доходы за октябрь 2026 по категориям',['4500000','30000']],
    ['Расходы по категориям за 2018-01-01',null]] as const){
@@ -348,6 +354,63 @@ test('real issued category ledger plan verifies all shared monetary buckets, rel
     assert.equal(recognitionLedgerCategoryMetadata(output),null);
     assert.equal(await adapter.readVerifiedDependencies(envelope),null);
    }
-  });
+  },user);
  }
+});
+
+test('proved counterfactual credit modes recalculate both real source projections without touching settings or inventing proof of zero',async()=>{
+ const {bindRecognitionLoanModes,recognitionCreditModePorts,creditModeDisplay}=await import('../src/analyzer-recognition-loan-modes.ts');
+ const {seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const ids=await within('first',db=>seedAnalyzerCreditLedger(db,'first'));
+ const settings=async()=> (await pg.owner.query(`SELECT loan_mode,revision::text AS rev,
+  (SELECT jsonb_agg(jsonb_build_array(a.id,a.loan_mode,a.revision) ORDER BY a.id) FROM finance.account a WHERE a.user_id=w.user_id) AS accounts,
+  (SELECT jsonb_agg(jsonb_build_array(t.id,t.semantics,t.revision) ORDER BY t.id) FROM finance.transaction t WHERE t.user_id=w.user_id) AS operations
+  FROM finance.workspace w WHERE w.user_id='first'`)).rows[0];
+ async function run(month:'октябрь'|'сентябрь', amounts:Record<string,string>|null, dependencies:readonly string[]=[]){
+  const before=await settings();
+  await claim('Сравни денежный и экономический режимы учёта кредита за '+month+' 2026 года',async context=>{
+    const source=await context.readRecognitionExtraction(budget());assert.equal(source.status,'issued');
+    const said=bindRecognitionLoanModes(source.source,context.basis,budget());assert.equal(said.status,'proven',JSON.stringify(said));
+    let fullGraphLoads=0;
+    const counted:typeof context.within=action=>context.within(async db=>{
+     const query=db.query;
+     db.query=((...args:unknown[])=>{
+      const first=args[0],sql=typeof first==='string'?first:(first as {text?:string}|undefined)?.text??'';
+      if (/^select .* from "finance"\."source_observation" where .* order by /iu.test(sql)) fullGraphLoads++;
+      return Reflect.apply(query,db,args);
+     }) as typeof query;
+     try{return await action(db);}
+     finally{db.query=query;}
+    });
+    const adapter=recognitionCreditModePorts(said,{basis:context.basis,within:counted}),current=()=>context.within(async()=>true);
+    const {envelope}=await compileRecognitionPlan({requestId:context.environment.requestId,sourceDigest:said.frame.sourceDigest,
+     basis:context.basis,nodes:[said.node],bindings:[]},{current,verifyNode:adapter.verifyNode,verifyBinding:adapter.verifyBinding},budget());
+    assert.ok(envelope);
+    const result=await executeRecognitionPlan(envelope,{...adapter,current,claimExecution:current,classifyError:async()=> 'global'},budget());
+    assert.deepEqual(result.metrics,{invocations:1,materializations:0});
+    assert.equal(fullGraphLoads,1,'both accounting scenarios must share the same graph read from the locked owner snapshot');
+    const output=result.outputs[0]!.outputs[0]!;
+    if(amounts){
+     assert.equal(result.status,'partial');assert.equal(output.fact.quality,'partial');assert.equal(output.fact.referenceEligible,false);
+     assert.deepEqual(output.fact.value,{from:'2026-10-01',through:'2026-10-31',...amounts,paymentCount:dependencies.length});
+     assert.match(creditModeDisplay(output,said)!,/Настройки и операции не изменены.*Полнота выписок не подтверждена/u);
+     assert.deepEqual(await adapter.readVerifiedLineage(envelope),{transactions:[...dependencies].sort(),statements:[]});
+    }else{
+     assert.equal(result.status,'unavailable');
+     assert.deepEqual(output.fact,{quality:'unavailable',reason:'loan_mode_unverified_zero_payments'});
+     assert.equal(await adapter.readVerifiedLineage(envelope),null);
+    }
+  });
+  assert.deepEqual(await settings(),before);
+ }
+ await run('октябрь',{payments:'4000000',cashflow:'4000000',economic:'1000000',difference:'3000000',principal:'3000000',unresolved:'0'},[...ids.values()]);
+ await run('сентябрь',null);
+ const incomplete=await within('first',async db=>{
+  const w=await financeView(db,'first'),account=w.accounts.find(a=>a.type==='loan')!, day={precision:'day' as const,date:'2026-10-18'};
+  const {transactionId}=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId:account.id,operationDate:day,
+   postedDate:null,amountMinor:'-100000',currency:'RUB',merchantText:'Тестовый неразмеченный кредитный платёж',description:'Synthetic',
+   bankCategory:'',bankRefHmac:null,versions:{parser:'synthetic-credit-1',normalizer:'1',sanitizer:'1'}},'loan_payment');
+  return transactionId;
+ });
+ await run('октябрь',{payments:'4100000',cashflow:'4100000',economic:'1000000',difference:'3100000',principal:'3000000',unresolved:'100000'},[...ids.values(),incomplete]);
 });

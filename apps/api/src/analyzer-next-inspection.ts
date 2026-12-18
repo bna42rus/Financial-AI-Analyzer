@@ -1,7 +1,7 @@
 import {readOwnedLegacyAnalyzerMessage} from './analyzer-message-protocol.ts';
 import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
-import {reconcile} from '../../../packages/finance-core/src/graph.ts';
+import {projectCreditModes} from './analyzer-credit-mode-facts.ts';
 import {effective,operationDay} from '../../../packages/finance-core/src/model.ts';
 import {applyRules,ruleMatches,validateRule} from '../../../packages/finance-core/src/rules.ts';
 import type {Rule} from '../../../packages/finance-core/src/rules.ts';
@@ -17,7 +17,7 @@ import {loadFinance,prepareFinance,previewFinance} from './finance.ts';
 import {currentAssistantAnswer,currentAssistantSelection} from './assistant-changes.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {historicalRuleCandidates} from './finance-rules.ts';
-import {operationsDataset} from './operations.ts';
+import {operationsDataset,withOperationsDatasetGraph} from './operations.ts';
 import {purchaseAnalytics} from './analyzer-next-purchase-analysis.ts';
 import {readStatementCoverage} from './import-statement-coverage.ts';
 import {maxStatementCoverageDays} from '../../../packages/finance-core/src/statement-coverage.ts';
@@ -40,21 +40,15 @@ function operationSample(ids:string[],{graph,categoryOperations}:Awaited<ReturnT
 
 export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspection:ChangeInspection,sourceAnswerId:string|null,calendar:{now:Date;timezone:string;currentDate:string},global:OperationsFilter={}){
  if(inspection.kind==='purchase_analysis'){
-  const dataset=await operationsDataset(db,userId);
   const scope='scopeFilter'in inspection?inspection.scopeFilter:global;
   const evidence:LedgerAdditionalEvidence={asOf:calendar.currentDate};
+  const dataset=inspection.analysis==='loan_modes'
+   ?await withOperationsDatasetGraph(db,userId,(owned,graph)=>{
+      evidence.loanModes=projectCreditModes(graph,owned.operations);
+      return owned;
+    })
+   :await operationsDataset(db,userId);
   if(inspection.analysis==='native_currency')evidence.native=await readNativePurchaseEvidence(db,userId);
-  if(inspection.analysis==='loan_modes'){
-   const {graph}=await loadFinance(db,userId);
-   const projection=(mode:'cashflow'|'economic')=>{
-    const hypothetical={...graph,loanMode:mode,accounts:graph.accounts.map(a=>({...a,loanMode:mode}))};
-    const projected=reconcile(hypothetical),byId=new Map(projected.operations.map(p=>[p.id,p]));
-    const active=new Set(projected.links.filter(l=>l.active).map(l=>l.id)),activeLinks=graph.links.filter(l=>active.has(l.id)),kinds=new Map(activeLinks.map(l=>[l.id,l.kind])),linked=new Set(activeLinks.flatMap(l=>[l.sourceId,l.targetId]));
-    const types=new Map(graph.components.map(c=>[c.id,c.type]));
-    return dataset.operations.map(row=>{const p=byId.get(row.id)!;return {...row,...p,componentTypes:Object.fromEntries(p.parts.flatMap(part=>part.componentId?[[part.componentId,types.get(part.componentId)!]]:[])),allocationKinds:Object.fromEntries(p.parts.flatMap(part=>part.basis).filter(id=>kinds.has(id)).map(id=>[id,kinds.get(id)!])),linked:linked.has(row.id)};});
-   };
-   evidence.loanModes={cashflow:projection('cashflow'),economic:projection('economic')};
-  }
   if(['statement_gaps','income_stability','income_floor','quarter_coverage','abnormal_categories','result_reliability'].includes(inspection.analysis)&&'period'in inspection){
    const periods=[inspection.period,...(inspection.comparison?[inspection.comparison]:[])];
    let from=periods.map(p=>p.from).sort()[0]!;const through=periods.map(p=>p.through).sort().at(-1)!;

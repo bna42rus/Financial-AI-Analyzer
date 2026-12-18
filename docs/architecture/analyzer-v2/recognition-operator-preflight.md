@@ -1,0 +1,24 @@
+# Recognition: offline deployment boundary
+
+Run from the clean release checkout, with the exact intended commit and original approved final archive:
+
+```sh
+node scripts/check-recognition-release-preflight.mjs --sha <full-Git-SHA> --package /path/to/approved-final.zip
+```
+
+This private operator preflight reads local files/Git only. It does not configure a service, write to Git or a database, contact a provider, read credentials, or open any evaluation corpus. The ZIP is only hashed. It compares the worktree and commit, approved archive, active contracts and audited API bootstrap. The JSON reports exact blocker codes without disclosing the supplied path or archive contents. A missing/mismatched archive, dirty checkout or mismatched contract can never be treated as evidence. Current exit code is **2/BLOCKED even when all identity pins match**; proving identity is not deployment approval.
+
+The audited HTTP bootstrap accepts Recognition only through an isolated in-process `test` capability. A connected frontend, the legacy R11 selector `analyzerNext=all-staging`, a health 200, a green synthetic coverage report, and a generic `prepare-release-candidate.mjs` artifact do not enable it. The generic release script keeps its existing behavior and explicitly reports that Recognition is not attested by that release. Do not select the legacy installer's classification activation as a preflight: without saved evidence that can actually dispatch paid requests.
+
+## What must change before a real release
+
+- A real runtime must be explicitly configured and independently audited; a user parameter, header, legacy selector or copied fixture cannot grant it. Test and real routes must share contracts and verified domain adapters, not separate result logic.
+- Statement completeness must be an explicit, authenticated source condition for **every** exact ledger sum, day mean, comparison and reusable monetary result, not only grouped output. Imported declared dates and matching observed operation rows say nothing about an empty window's true time boundary. Reuse the [statement calendar gate](recognition-statement-calendar-gate.md) under the authorized ledger read and again before publication. Bind source/profile calendar, original time axis, statement identity, reconciliation state, and authoritative rules/version. If the operation day is itself ambiguous, return unavailable; otherwise verified observed nonzero totals may remain explicitly partial without issuing exact zero, delta or Ref. Prefer sanctioned source contracts over inferring timezone from a bank name or operation column.
+- Synthetic exact-window fixtures may exercise the same logic with explicitly issued, test-only source evidence. Their test provenance must never be accepted in a real import. Do not alter the official public expected values to paper over missing authority, or make a fake certificate a production configuration.
+- Require the frozen public 10A results, independent 10B, approved one-model quality/cost/latency evidence, live database/model/cancellation bounds, and owner permission before deployment. Rehearse restore on a fresh isolated PostgreSQL cluster: a single database dump cannot recreate the `analyzer_erasure_writer` cluster role. Verify the non-login role, ACL, trigger ownership, rollback and old-receipt fencing, not merely that the column exists.
+
+Offline guard tests:
+
+```sh
+node --test scripts/check-recognition-release-preflight.test.mjs
+```

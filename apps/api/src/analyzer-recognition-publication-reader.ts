@@ -14,6 +14,7 @@ import {matchesRecognitionPublication} from './analyzer-recognition-publication.
 import type {RecognitionPublicationReceipt} from './analyzer-recognition-publication.ts';
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
 import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
+import {hasCurrentRecognitionPeriodComparisonPolicy} from './analyzer-recognition-period-comparison-policy.ts';
 import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
@@ -102,7 +103,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
    resultDigest:recognitionDigest(stored),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
   return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedBasis,expected:row.expected,recordedAt:row.input.now,inputGlobal:row.input.global,
-   transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state} as const;
+   transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
+   currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
  };
  // Shared, pure receipt interpretation. It authenticates no storage and
  // issues no witness: callers must have re-read the authenticated publication

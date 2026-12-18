@@ -1186,6 +1186,207 @@ test('a configured parser transport preserves proved local routing and cannot tu
   } finally { await server.close(); }
 });
 
+test('unknown optional presentation with no certificate retains the proved local financial answer', async()=>{
+  const question=localQuestion+'; стиль ответа: «читаю на бегу»';
+  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash(), sends=mockCalls;
+  const body={...await request(local,question),globalRevision:revision};
+  const response=await route(local,body);
+  assert.equal(response.statusCode,200,response.body);
+  const {answer,result}=response.json();
+  assert.equal(answer.mode,'deterministic');
+  assert.match(answer.text,/^Доходы по сохранённым операциям.*45\s300,00 ₽.*пожелание к стилю не интерпретировано\./u);
+  assert.equal(answer.analysis?.value,'4530000');
+  assert.equal(await reservations(body.id),0);
+  assert.equal(result.understandingCalls,0);
+  assert.equal(mockCalls,sends);
+  const observations=observedStages.get(body.id);
+  const semantic=observations?.find(x=>x.stage==='verified_local_semantic');
+  assert.equal(semantic?.sourceProof.node.proof,'true');
+  assert.equal(semantic?.sourceProof.expectedTask.presentation,undefined);
+  assert.equal(observations?.find(x=>x.stage==='coordinator_trace')?.trace.stages.some(s=>s.stage.startsWith('dispatch_')),false);
+  assert.deepEqual((await route(local,body)).json().answer,answer);
+  assert.equal(before,await financeHash());
+});
+
+test('natural R33 presentation uses one ordinary synthetic dispatch and only verified financial inputs', async()=>{
+  const question='Какая сумма доходов за октябрь 2026 года; подача ответа: «читаю на бегу»';
+  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash(), sends:string[]=[];
+  let quotes=0;
+  let output:unknown;
+  let onSend:(()=>Promise<void>)|undefined;
+  const server=await createServer(config,createRecognitionHttpTestRuntime({
+    certificate:certificate(),
+    async countTokens(_body,wireDigest,active) {
+      quotes++;
+      return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
+    },
+    async complete(body) {
+      const wrapped=JSON.parse(body), request=JSON.parse(wrapped.messages[1].content);
+      assert.equal(wrapped.n,1);
+      sends.push(request.original);
+      assert.deepEqual(request.context,[{kind:'verified_read_only_core',task:referenceTask,
+        permittedPresentation:{format:'text',detail:['short','normal'],scope:'optional_quoted_presentation_only'}}]);
+      assert.equal(Object.keys(request.context[0]).length,3);
+      assert.equal(Object.hasOwn(request,'history'),false);
+      await onSend?.();
+      return Response.json({model:certificate().model,
+        choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(output)}}],
+        usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
+    },
+  },undefined,rememberStages));
+  const rt=(q:string)=>request(server,q).then(b=>({...b,globalRevision:revision}));
+  try {
+    const direct=await rt(localQuestion);
+    const regular=await route(server,direct);
+    assert.equal(regular.statusCode,200,regular.body);
+    assert.equal(regular.json().answer.mode,'deterministic');
+    assert.equal(regular.json().result.understandingCalls,0);
+    const explicit=await rt(localQuestion+'; стиль ответа: «кратко».');
+    const locallyStyled=await route(server,explicit);
+    assert.equal(locallyStyled.statusCode,200,locallyStyled.body);
+    assert.equal(locallyStyled.json().answer.mode,'deterministic');
+    assert.equal(locallyStyled.json().result.understandingCalls,0);
+    assert.match(locallyStyled.json().answer.text,/^Доходы \(2026-10-01 — 2026-10-31 включительно\): 45\s300,00 ₽/u);
+    assert.equal(quotes,0);
+    assert.deepEqual(sends,[]);
+    const natural=await rt(question);
+    output={tasks:[{id:'t1',...referenceTask,presentation:{format:'text',detail:'short'}}]};
+    onSend=async()=>{
+      assert.deepEqual((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation WHERE request_id=$1',[natural.id])).rows,[{state:'reserved'}]);
+    };
+    const accepted=await route(server,natural);
+    assert.equal(accepted.statusCode,200,accepted.body);
+    const {answer,result}=accepted.json();
+    assert.equal(answer.mode,'ai');
+    assert.deepEqual(answer.analysis,regular.json().answer.analysis);
+    assert.deepEqual(answer.query,regular.json().answer.query);
+    assert.match(answer.text,/^Доходы \(2026-10-01 — 2026-10-31 включительно\): 45\s300,00 ₽.*Подачу трактую как краткую\./u);
+    assert.equal(result.understandingCalls,1);
+    assert.match(result.planDigest,/^[a-f0-9]{64}$/u);
+    const journal=observedStages.get(natural.id);
+    assert.ok(journal && isDeliveredRecognitionHttpStages(journal));
+    assert.deepEqual(journal.map(x=>x.stage),['verified_model_presentation','compiled_plan','coordinator_trace']);
+    assert.equal(journal[0]?.stage,'verified_model_presentation');
+    if(journal[0]?.stage==='verified_model_presentation') assert.equal(journal[0].sourceProof.node.proof,'model_only');
+    assert.equal(journal.at(-1)?.stage,'coordinator_trace');
+    const trace=journal.find(x=>x.stage==='coordinator_trace');
+    assert.equal(trace?.trace.stages.filter(s=>s.stage==='dispatch_port_entered').length,1);
+    assert.equal(trace?.trace.stages.filter(s=>s.stage==='dispatch_port_returned').length,1);
+    assert.equal(trace?.trace.stages.at(-1)?.stage,'committed');
+    assert.equal(await reservations(natural.id),1);
+    assert.equal(await messages(natural.id),1);
+    assert.deepEqual((await route(server,natural)).json().answer,answer);
+    assert.equal(stageDeliveries.get(natural.id),1);
+    assert.deepEqual(sends,[question]);
+    assert.equal(quotes,1);
+    onSend=undefined;
+    const secondQuestion='Подсчитай доходы за октябрь 2026 года; стиль ответа: «пишу с телефона в пути»';
+    const second=await rt(secondQuestion);
+    output={tasks:[{...referenceTask,presentation:{format:'text',detail:'normal'}}]};
+    const different=await route(server,second);
+    assert.equal(different.statusCode,200,different.body);
+    assert.equal(different.json().result.understandingCalls,1);
+    assert.match(different.json().answer.text,/^Доходы по сохранённым операциям.*45\s300,00 ₽.*Подачу трактую как обычную\./u);
+    assert.deepEqual(sends,[question,secondQuestion]);
+    assert.equal(quotes,2);
+    assert.equal(before,await financeHash());
+  } finally {await server.close();}
+});
+
+test('natural style dispatch rejects changed finance and presentation; unbounded text never enters transport', async()=>{
+  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash();
+  let calls=0, output:unknown;
+  const source=localQuestion+'; стиль ответа: «читаю на бегу»';
+  const server=await createServer(config,createRecognitionHttpTestRuntime({
+    certificate:certificate(),
+    async countTokens(_body,wireDigest,active) {
+      return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
+    },
+    async complete() {
+      calls++;
+      return Response.json({model:certificate().model,
+        choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(output)}}],
+        usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
+    },
+  },undefined,rememberStages));
+  const styled={...referenceTask,presentation:{format:'text',detail:'short'}};
+  const invalid=[
+    {...styled,parameters:{'analysis.metric':'expenses'}},
+    {...styled,conditions:{rows:{field:'period',op:'eq',value:{start:'2026-09-01',end:'2026-11-01'}}}},
+    {...styled,presentation:{format:'operations',detail:'short'}},
+    {...styled,emit:false},
+  ];
+  try {
+    for(const bad of invalid) {
+      output={tasks:[bad]};
+      const body={...await request(server,source),globalRevision:revision};
+      const response=await route(server,body);
+      assert.equal(response.statusCode,200,response.body);
+      assert.equal(response.json().result.planDigest,null);
+      assert.equal(response.json().result.understandingCalls,1);
+      assert.equal(response.json().answer.mode,'unavailable');
+      assert.equal(await reservations(body.id),1);
+      assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[body.id]),0);
+      assert.equal(observedStages.has(body.id),false);
+    }
+    const blocked=[
+      localQuestion+'; стиль ответа: «без кафе»',
+      localQuestion+'; стиль ответа: «читаю на бегу», без кафе',
+      'Куда растворились мои деньги за октябрь 2026 года?',
+      localQuestion+'; стиль ответа: «читаю на бегу»; переведи деньги',
+    ];
+    for(const q of blocked) {
+      const body={...await request(server,q),globalRevision:revision};
+      const response=await route(server,body);
+      assert.equal(response.statusCode,200,response.body);
+      assert.equal(response.json().result.planDigest,null);
+      assert.equal(response.json().result.understandingCalls,0);
+      assert.equal(await reservations(body.id),0);
+    }
+    assert.equal(calls,invalid.length);
+    assert.equal(before,await financeHash());
+  } finally {await server.close();}
+});
+
+test('natural style dispatch cannot publish on stale basis or resend uncertain delivery', async()=>{
+  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash();
+  const question=localQuestion+'; стиль ответа: «читаю на бегу»';
+  let calls=0;
+  const server=await createServer(config,createRecognitionHttpTestRuntime({
+    certificate:certificate(),
+    async countTokens(_body,wireDigest,active) {
+      return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
+    },
+    async complete() {
+      calls++;
+      if(calls===2) throw Error('simulate delivery uncertainty after journal send');
+      await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+      return Response.json({model:certificate().model,
+        choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({tasks:[
+          {...referenceTask,presentation:{format:'text',detail:'short'}},
+        ]})}}],usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
+    },
+  },undefined,rememberStages));
+  try {
+    const stale={...await request(server,question),globalRevision:revision};
+    const denied=await route(server,stale);
+    assert.equal(denied.statusCode,409,denied.body);
+    assert.equal(await messages(stale.id),0);
+    assert.equal(observedStages.has(stale.id),false);
+    const uncertain={...await request(server,question),globalRevision:revision};
+    for(let i=0;i<2;i++) {
+      const result=await route(server,uncertain);
+      assert.equal(result.statusCode,409,result.body);
+      assert.match(result.body,/ASSISTANT_DELIVERY_UNKNOWN/u);
+      assert.equal(await messages(uncertain.id),0);
+      assert.equal(await reservations(uncertain.id),1);
+    }
+    assert.equal(observedStages.has(uncertain.id),false);
+    assert.equal(calls,2);
+    assert.equal(before,await financeHash());
+  } finally {await server.close();}
+});
+
 test('exact authenticated ledger comparison computes two fresh totals and signed delta with both statement scopes', async()=>{
   const text='Сравни доходы за октябрь 2023 года и ноябрь 2023 года';
   const left=await comparisonFixture('10','12500');
@@ -1206,10 +1407,10 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   assert.equal(res.statusCode,200,res.body);
   const {answer,result}=res.json();
   assert.equal(result.status,'ok');assert.equal(result.understandingCalls,0);
-  // Independent fixture arithmetic: 12,500 and 20,000 minor RUB.
+  // Independently computed from fixture: 20,000 minus 12,500 minor RUB.
   assert.match(answer.text,/1\. С 2023-10-01 до 2023-11-01 \(не включая\): 125,00 ₽/u);
   assert.match(answer.text,/2\. С 2023-11-01 до 2023-12-01 \(не включая\): 200,00 ₽/u);
-  assert.match(answer.text,/Разница \(первый период минус второй\): −75,00 ₽/u);
+  assert.match(answer.text,/Разница \(второй период минус первый\): 75,00 ₽/u);
   assert.equal(answer.query,undefined);assert.equal(answer.proposal,undefined);
   const stages=observedStages.get(fresh.id);
   const semantic=stages?.find(x=>x.stage==='verified_local_semantic');
@@ -1220,7 +1421,10 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   const support=await observed(res,stages);
   assert.equal(support.financialBeforeHash,support.financialAfterHash);
   assert.ok(support.evidence.stageJournal.localRouteTrace);
-  assert.equal(support.evidence.execution?.outputs[0]?.outputs[0]?.fact.quality,'exact');
+  const delta=support.evidence.execution?.outputs[0]?.outputs[0]?.fact;
+  assert.ok(delta?.quality==='exact');assert.equal(delta.value,'7500');
+  assert.equal(delta?.provenance.deltaOrder,'second_minus_first');
+  assert.deepEqual(delta?.provenance.orderedMinor,['12500','20000']);
   const files=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE message_id=$1 ORDER BY file_id',[fresh.id])).rows.map(r=>r.file_id);
   assert.deepEqual(files,[...left.files,...right.files].sort());
   const transactions=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1 ORDER BY transaction_id',[fresh.id])).rows.map(r=>r.transaction_id);
@@ -1230,6 +1434,28 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   assert.notEqual(foreign.statusCode,200);assert.doesNotMatch(foreign.body,/125,00 ₽|200,00 ₽/u);
   const replay=await route(local,fresh);
   assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.equal(replay.json().answer.text,answer.text);
+  const currentView=await call(local,'/finance/analyzer-state',{chatId:fresh.chatId},firstCookie);
+  assert.equal(currentView.statusCode,200,currentView.body);
+  const activeReply=currentView.json().chats.find((c:{id:string})=>c.id===fresh.chatId).messages.find((m:{id:string})=>m.id===fresh.id);
+  assert.equal(activeReply.recognitionDisplay.kind,'current_verified');
+  assert.equal(activeReply.answer.text,answer.text);
+  // The result is not sorted by date: an explicitly reversed prompt must
+  // preserve the user's first/second operands and reverse the actual delta.
+  const reverse=nextTurn(fresh,'Сравни доходы за ноябрь 2023 года и октябрь 2023 года');
+  const observeReverse=await beginLocalRecognitionHttpObservation(pg.owner,'first',reverse);
+  const reversed=await route(local,reverse);
+  assert.equal(reversed.statusCode,200,reversed.body);
+  assert.equal(reversed.json().result.status,'ok');assert.equal(reversed.json().result.understandingCalls,0);
+  assert.match(reversed.json().answer.text,/1\. С 2023-11-01 до 2023-12-01 \(не включая\): 200,00 ₽/u);
+  assert.match(reversed.json().answer.text,/2\. С 2023-10-01 до 2023-11-01 \(не включая\): 125,00 ₽/u);
+  assert.match(reversed.json().answer.text,/Разница \(второй период минус первый\): −75,00 ₽/u);
+  const reverseSupport=await observeReverse(reversed,observedStages.get(reverse.id));
+  const reversedDelta=reverseSupport.evidence.execution?.outputs[0]?.outputs[0]?.fact;
+  assert.equal(reverseSupport.financialBeforeHash,reverseSupport.financialAfterHash);
+  assert.ok(reversedDelta?.quality==='exact');assert.equal(reversedDelta.value,'-7500');assert.equal(reversedDelta.provenance.deltaOrder,'second_minus_first');
+  assert.deepEqual(reversedDelta?.provenance.orderedMinor,['20000','12500']);
+  assert.deepEqual((await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE message_id=$1 ORDER BY file_id',[reverse.id])).rows.map(r=>r.file_id),files);
+  assert.equal(await reservations(reverse.id),0);
   await within('first',async db=>{
     const state=await financeView(db,'first');
     await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,
@@ -1237,7 +1463,7 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   });
   const changed=nextTurn(fresh,text), recalc=await route(local,changed);
   assert.equal(recalc.statusCode,200,recalc.body);
-  assert.match(recalc.json().answer.text,/первый период минус второй\): 125,00 ₽/u);
+  assert.match(recalc.json().answer.text,/второй период минус первый\): −125,00 ₽/u);
   assert.equal((await route(local,fresh)).statusCode,409,'old comparison cannot impersonate current work or historical scalar');
   await within('first',db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id='first' AND id=$1",[right.files[0]]));
   assert.equal(await messages(changed.id),0);
@@ -1431,6 +1657,48 @@ test('category scope is not silently removed, inferred or sent to the counterfac
   assert.equal(await reservations(body.id),0);
  }
  assert.equal(mockCalls,initialCalls);
+});
+
+test('authenticated credit accounting scenarios use the same observed book and leave global and per-account modes unchanged',async()=>{
+ const {seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const user='credit-modes', email=user+'@example.test';
+ await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic credit modes',$2,true,now(),now())",[user,email]);
+ await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[user]);
+ await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[user+'-account',user,await hashPassword(password)]);
+ await pg.owner.query(`INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{"source":"override","limit":10000}')`,[user]);
+ await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[user]);
+ const {state,ids}=await within(user,async db=>{
+  await db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')",[user]);
+  const ids=await seedAnalyzerCreditLedger(db,user);return {ids,state:await financeView(db,user)};
+ });
+ const server=await createServer({...config,analyzerNextEmails:[email]},createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ try{
+  const actor=await signIn(user), text='Покажи разные результаты в двух режимах учёта кредита за октябрь 2026';
+  const original=await request(server,text,actor);
+  const body={...original,generation:state.generation}, first=await route(server,body,actor);
+  assert.equal(first.statusCode,200,first.body);
+  const {answer,result}=first.json(); assert.equal(result.status,'partial');assert.equal(result.understandingCalls,0);
+  assert.match(answer.text,/Кредитные платежи в выбранной области: 40\s000,00 ₽/u);
+  assert.match(answer.text,/денежном режиме: 40\s000,00 ₽/u);
+  assert.match(answer.text,/экономическом режиме: 10\s000,00 ₽/u);
+  assert.match(answer.text,/Разница расходов: 30\s000,00 ₽/u);
+  assert.match(answer.text,/Период по датам сохранённых операций: 2026-10-01 — 2026-10-31\./u);
+  assert.match(answer.text,/Полнота выписок не подтверждена/u);
+  for(const field of ['query','analysis','result','widget','proposal','provider'])assert.equal(answer[field],undefined);
+  const deps=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[user,body.id])).rows.map(r=>r.transaction_id);
+  assert.deepEqual(deps,[...ids.values()].sort());assert.equal(await reservations(body.id),0);
+  const sealed=observedStages.get(body.id)?.find(stage=>stage.stage==='compiled_plan');
+  assert.deepEqual(sealed?.plan.outputs,[{ref:'credit-bases',output:'result.display'}]);
+  assert.deepEqual(sealed?.bindings,[]);
+  const replay=await route(server,body,actor);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,answer);
+  const live=await within(user,db=>financeView(db,user));
+  assert.equal(live.loanMode,state.loanMode);assert.equal(live.revision,state.revision);
+  assert.deepEqual(live.accounts,state.accounts);assert.deepEqual(live.operations,state.operations);
+  const invalid=nextTurn(body,'Сравни денежный и экономический режимы учёта кредита за октябрь 2026 и измени общую настройку');
+  const denied=await route(server,invalid,actor);assert.equal(denied.statusCode,200,denied.body);
+  assert.equal(denied.json().result.planDigest,null);assert.equal(denied.json().answer.proposal,undefined);
+ }finally{await server.close();}
 });
 
 test('owned analyzer-state verifies only the active stale recognition receipt and never displays an unchecked old amount',async()=>{

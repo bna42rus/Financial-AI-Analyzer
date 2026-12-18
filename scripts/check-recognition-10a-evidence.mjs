@@ -178,7 +178,7 @@ function loadCapture(options,turns,target,schemaRoot) {
    if(status!=='NOT_RUN')b.selection={status,evidenceRef:row.evidence.selectionCoverage.sha256};
   }
   b.assertionGrades={};
-  const structural=grade10AStructures(articulations,validators);
+  const structural=grade10AStructures(articulations,validators,o.kind==='migration'?o.legacy.expected:undefined);
   for(const [id,status] of Object.entries(structural)){
    if(status==='NOT_RUN')continue;
    const artifact=id==='semantic_schema'?'semantic':'plan';

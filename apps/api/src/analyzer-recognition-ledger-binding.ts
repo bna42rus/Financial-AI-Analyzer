@@ -10,6 +10,8 @@ import { recognitionExecutionDescriptors, recognitionResultKey } from './analyze
 import { dailyLedgerParameter, dailyLedgerSignature, recognitionDailyMeanCores } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionCivilRangeCandidates } from './analyzer-recognition-civil-range.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
+import { isIssuedRecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
+import type { RecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
@@ -177,13 +179,15 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
 function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups',
-  segment?: RecognitionLedgerSegment): ParsedTurn {
+  segment?: RecognitionLedgerSegment, detachedQuote?: Span): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [] };
   const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
   // This leaf does not certify quoting/group scope. In particular a pair of
   // delimiters outside the selected span can give the whole span another meaning.
-  if (evidence.syntax.length || evidence.incomplete.length) return empty;
+  if (evidence.incomplete.length || evidence.syntax.length && (!detachedQuote || evidence.syntax.length !== 1 ||
+      evidence.syntax[0]!.kind !== 'quote' || evidence.syntax[0]!.start !== detachedQuote.start ||
+      evidence.syntax[0]!.end !== detachedQuote.end || detachedQuote.start < limit)) return empty;
   const outside = (s: Span) => s.end <= begin || s.start >= limit;
   const crosses = (s: Span) => s.start < begin || s.end > limit;
   if (segment) for (const n of evidence.wordNumbers) {
@@ -482,7 +486,7 @@ function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: 
  * future are out of this date-only leaf (the adapter has no asOf clipping).
  * This function can neither read financial data, authorize a lease, nor execute. */
 export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, basis: JsonObject, budget: RecognitionWorkBudget,
-  segment?: RecognitionLedgerSegment, periodPolicy?: 'explicit_or_bound_relative') {
+  segment?: RecognitionLedgerSegment, periodPolicy?: 'explicit_or_bound_relative', presentationEnvelope?: RecognitionPresentationEnvelope) {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
   const text = source.evidence.text;
   // The coordinator owns proof of the complete partition and branch independence;
@@ -494,6 +498,10 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
       !safeLexicalCut(text, segment.start) || !safeLexicalCut(text, segment.end))) {
     return unresolved('invalid_ledger_segment');
   }
+  if (presentationEnvelope && (!segment || periodPolicy !== undefined ||
+      !isIssuedRecognitionPresentationEnvelope(presentationEnvelope, source) ||
+      segment.start !== presentationEnvelope.core.start || segment.end !== presentationEnvelope.core.end))
+    return unresolved('invalid_ledger_presentation_extent');
   if (continuation.test(segment ? text.slice(segment.start, segment.end) : text)) return unresolved('unproved_ledger_source');
   try {
     const today = currentDay(basis);
@@ -501,7 +509,7 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
       budget.tick();return x.kind==='enum'&&categoryGroupingKey.has(x.key)&&(!segment||x.start>=segment.start&&x.end<=segment.end);
     });
     if(grouped&&periodPolicy==='explicit_or_bound_relative')return unresolved('grouped_operand_not_supported');
-    const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment).standalone
+    const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote).standalone
       .filter(row => (periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator) &&
         (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));

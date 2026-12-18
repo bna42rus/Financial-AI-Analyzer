@@ -117,7 +117,17 @@ export async function loadFinance(db:PoolClient,userId:string){
  return {graph,state,sourceMap,categoryOperations:t.map(r=>({id:r.id,role:r.semantics.role.value,categoryId:r.semantics.category.value,subcategoryId:r.semantics.subcategory.value,merchant:cleanBankText(r.semantics.merchant.value,160),retired:!!r.mergedIntoId})),categoryComponents:p.map(c=>({id:c.id,transactionId:c.transactionId,role:c.role.value,categoryId:c.category.value,subcategoryId:c.subcategory.value,retired:!c.active||!!transactionById.get(c.transactionId)?.mergedIntoId})),aliases:(await db.query('SELECT id,account_id AS "accountId",alias_type AS type FROM finance.account_alias WHERE user_id=$1 ORDER BY id',[userId])).rows as {id:string;accountId:string;type:string}[],parties:(await orm.select().from(tables.counterparties).where(eq(tables.counterparties.userId,userId)).orderBy(tables.counterparties.id)).map(({userId,revision,...r})=>({...r,revision:revision.toString()})),rules:(await db.query('SELECT id,name,enabled,priority,conditions,assignments,revision,dependency_status AS "dependencyStatus" FROM finance.rule WHERE user_id=$1 ORDER BY id',[userId])).rows as (Rule&{revision:string;dependencyStatus:string})[]};
 }
 export async function financeView(db:PoolClient,userId:string,filter:Filter={},compact=false){
- const {graph,state,parties,rules,sourceMap,aliases,categoryOperations,categoryComponents}=await loadFinance(db,userId),projection=reconcile(graph);
+ return buildFinanceView(db,userId,await loadFinance(db,userId),filter,compact);
+}
+/** Internal-only read in the caller's authorized workspace transaction. Keep
+ * the raw graph out of the public FinanceView shape, and never take it as input. */
+export async function withFinanceViewGraph<T>(db:PoolClient,userId:string,
+ use:(view:Awaited<ReturnType<typeof buildFinanceView>>,graph:Graph)=>T|Promise<T>):Promise<T>{
+ const loaded=await loadFinance(db,userId);
+ return use(await buildFinanceView(db,userId,loaded),loaded.graph);
+}
+async function buildFinanceView(db:PoolClient,userId:string,loaded:Awaited<ReturnType<typeof loadFinance>>,filter:Filter={},compact=false){
+ const {graph,state,parties,rules,sourceMap,aliases,categoryOperations,categoryComponents}=loaded,projection=reconcile(graph);
  const operationsById=new Map(graph.operations.map(o=>[o.id,o]));
  const counterpartySources=(await db.query('SELECT b.observation_id AS "observationId",finance.canonical_operation(o.user_id,o.transaction_id) AS "transactionId",b.counterparty_id AS "counterpartyId",b.alias_id AS "aliasId" FROM finance.observation_counterparty b JOIN finance.source_observation o ON (o.user_id,o.id)=(b.user_id,b.observation_id) WHERE b.user_id=$1 ORDER BY b.observation_id',[userId])).rows;
  const counterpartyAliases=(await db.query('SELECT id,counterparty_id AS "counterpartyId",alias_type AS type FROM finance.counterparty_alias WHERE user_id=$1 ORDER BY id',[userId])).rows;

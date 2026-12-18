@@ -282,3 +282,46 @@ test('category projection refuses truncated, reordered, ambiguously named or fin
   const copy=structuredClone(raw);mutate(copy);assert.equal(check(copy),null);
  }
 });
+
+test('credit accounting comparison binds a declared pair, one period and no implicit setting edit',async()=>{
+ const {bindRecognitionLoanModes}=await import('../src/analyzer-recognition-loan-modes.ts');
+ for(const q of [
+   'Сравни денежный и экономический режимы учёта кредита за октябрь 2026 года',
+   'Сопоставь кредитные платежи в экономическом и кассовом режимах с 2026-10-01 по 2026-10-31',
+   'Покажи разные результаты в двух режимах учёта кредита за октябрь 2026',
+   'Сравни расходы по кредиту при двух режимах учёта за октябрь 2026',
+ ]){
+  const src=sample(q), r=bindRecognitionLoanModes(src,baseline,b());
+  assert.equal(r.status,'proven',JSON.stringify({q,r}));
+  assert.deepEqual(r.period,{start:'2026-10-01',end:'2026-11-01'});
+  assert.equal(r.node.operation,'loan_modes');assert.deepEqual(r.node.requestedOutputs,['result.display']);
+  const date=r.obligations.find(o=>o.id==='period');assert.ok(date);
+  assert.deepEqual(r.expectedTask.parameters,{'analysis.periods':[q.slice(date.start,date.end)],'analysis.target':'compare'});
+  assert.equal(bindRecognitionLoanModes(structuredClone(src),baseline,b()).status,'unresolved');
+ }
+ for(const q of [
+   'Установи экономический режим учёта кредита за октябрь 2026',
+   'Покажи экономический режим учёта кредита за октябрь 2026',
+   'Покажи два режима учёта кредита за октябрь 2026',
+   'Сравни кассовый и денежный режимы учёта кредита за октябрь 2026',
+   'Сравни кассовый или экономический режимы учёта кредита за октябрь 2026',
+   'Сравни кредитные платежи в денежном и экономическом режимах за октябрь',
+   'Сравни кредитные платежи в денежном и экономическом режимах за октябрь 2026 только по Сберу',
+   'Сравни кредитные платежи в денежном и экономическом режимах за декабрь 2026',
+   'Сравни расходы по кредиту при двух режимах учёта за октябрь 2026 и измени настройку',
+   'Не сравни расходы по кредиту при двух режимах учёта за октябрь 2026',
+ ]){
+  assert.equal(bindRecognitionLoanModes(sample(q),baseline,b()).status,'unresolved',q);
+ }
+});
+
+test('credit accounting routes share stable caption and signed currency formatting without claiming coverage',async()=>{
+ const {renderCreditModeAmounts}=await import('../src/analyzer-credit-mode-facts.ts');
+ const amounts={payments:'12345',cashflow:'80',economic:'210',difference:'-130',principal:'0',unresolved:'480'};
+ const rendered=renderCreditModeAmounts(amounts);
+ assert.match(rendered,/^Кредитные платежи в выбранной области: 123,45 ₽\./u);
+ assert.match(rendered,/Разница расходов: −1,30 ₽\./u);
+ assert.match(rendered,/Неопределённые части в экономическом режиме: 4,80 ₽\.$/u);
+ assert.doesNotMatch(rendered,/полнота|подтверждено|выписк/iu);
+ assert.equal(rendered,renderCreditModeAmounts({payments:12345n,cashflow:80n,economic:210n,difference:-130n,principal:0n,unresolved:480n}));
+});

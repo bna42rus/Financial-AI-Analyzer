@@ -11,6 +11,8 @@ import type { recognitionLedgerExecutionPorts } from './analyzer-recognition-led
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import type { compileRecognitionPlan, RecognitionBinding, RecognitionExecution, SealedRecognitionPlan, VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
+import { isRecognitionPeriodMinor, recognitionPeriodDelta as periodDelta, recognitionPeriodDeltaOrder as deltaOrder,
+  verifiedRecognitionPeriodDeltaOperands } from './analyzer-recognition-period-comparison-policy.ts';
 import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 
 type Coverage=Parameters<typeof compareRecognitionCoverage>[0];
@@ -36,7 +38,7 @@ const compareDescriptor=recognitionExecutionDescriptors().find(row=>row.owner===
 const hard={schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',
   presentation:'pass',effects:'pass'} as const;
 const ws=/[ \t\u00a0\u202f]/u;
-const integer=/^(?:0|-?[1-9][0-9]{0,80})$(?![\s\S])/u;
+
 const compareVerbs=new Set(['сравни','сопоставь','сравнить','сопоставить']);
 const trim=(t:string,a:number,b:number)=>{
   while(a<b&&ws.test(t[a]!))a++;while(a<b&&ws.test(t[b-1]!))b--;
@@ -157,7 +159,7 @@ export function recognitionLedgerComparisonPorts(witness:ComparisonProof,ledger:
     const i=ids.indexOf(stepId as typeof ids[number]), p=fact.provenance, period=witness.periods[i];
     const step=plan.plan.steps.find(s=>s.id===stepId), cov=p.coverage;
     return (i===0||i===1)&&!!step&&!!period&&fact.quality==='exact'&&fact.referenceEligible&&fact.type==='money'&&fact.role==='money'&&
-      typeof fact.value==='string'&&integer.test(fact.value)&&p.unit==='RUB'&&p.encoding==='minor_integer_string'&&p.owner==='ledger'&&
+      isRecognitionPeriodMinor(fact.value)&&p.unit==='RUB'&&p.encoding==='minor_integer_string'&&p.owner==='ledger'&&
       p.source==='workspace_ledger'&&p.scope===scope&&p.flow==='period_total'&&p.metric===witness.metric&&
       p.stepId===stepId&&p.planDigest===plan.planDigest&&p.basisDigest===plan.basisDigest&&p.registryHash===plan.registryHash&&
       p.inputDigest===recognitionDigest(step)&&p.dataRevision===plan.basis.dataRevision&&p.accessRevision===plan.basis.accessRevision&&
@@ -204,12 +206,12 @@ export function recognitionLedgerComparisonPorts(witness:ComparisonProof,ledger:
       if(!accepts(step,d,links,plan))return declined();
       if(isLedger(d))return ledger.invoke(step,d,links,plan,budget);
       const operands=(step.inputs as JsonObject)[values] as string[];
-      if(operands.length!==2||operands.some(x=>!integer.test(x)))return declined();
-      const value=String(BigInt(operands[0]!)-BigInt(operands[1]!));
+      if(operands.length!==2||operands.some(x=>!isRecognitionPeriodMinor(x)))return declined();
+      const value=periodDelta(operands[0]!,operands[1]!);
       const receipt:StepResult=freezeRecognitionValue({stepId:ids[2],executionKey:d.key,basisDigest:plan.basisDigest,status:'ok',
         outputs:{[recognitionLedgerComparisonOutput]:{quality:'exact',type:'money',role:'money',referenceEligible:false,value,
           provenance:{owner:compareOwner,source:'fresh_ledger_comparison',scope,unit:'RUB',encoding:'minor_integer_string',
-            metric:witness.metric,periods:[...witness.periods],orderedMinor:operands,dataRevision:plan.basis.dataRevision!,
+            metric:witness.metric,periods:[...witness.periods],orderedMinor:operands,deltaOrder,dataRevision:plan.basis.dataRevision!,
             accessRevision:plan.basis.accessRevision!,stepId:ids[2],planDigest:plan.planDigest,basisDigest:plan.basisDigest,
             registryHash:plan.registryHash,inputDigest:recognitionDigest(step),
             receipts:witness.bindings.map(edge=>recognitionDigest(links.find(x=>isDeepStrictEqual(x.binding,edge))!.receipt))}}}});
@@ -240,15 +242,13 @@ export function recognitionLedgerComparisonPorts(witness:ComparisonProof,ledger:
 }
 
 export function recognitionLedgerComparisonText(proof:ComparisonProof,fact:Fact):string|null{
-  const {provenance:p}=fact, minor=p.orderedMinor, issued=known.get(proof);
-  if(!issued||!isIssuedRecognitionExtractionSource(issued.source)||fact.quality!=='exact'||fact.type!=='money'||fact.role!=='money'||fact.referenceEligible||
-     p.owner!==compareOwner||p.source!=='fresh_ledger_comparison'||p.unit!=='RUB'||p.metric!==proof.metric||
-     !isDeepStrictEqual(p.periods,proof.periods)||!Array.isArray(minor)||minor.length!==2||
-     !minor.every(x=>typeof x==='string'&&integer.test(x))||typeof fact.value!=='string'||
-     String(BigInt(minor[0] as string)-BigInt(minor[1] as string))!==fact.value)return null;
+  const {provenance:p}=fact, minor=verifiedRecognitionPeriodDeltaOperands(fact), issued=known.get(proof);
+  if(!issued||!isIssuedRecognitionExtractionSource(issued.source)||fact.type!=='money'||fact.role!=='money'||
+     fact.referenceEligible||p.unit!=='RUB'||p.metric!==proof.metric||!isDeepStrictEqual(p.periods,proof.periods)||
+     !minor||typeof fact.value!=='string')return null;
   const [a,b]=proof.periods, label=proof.metric==='income'?'Доходы':'Расходы';
   return label+' по сверенным выпискам известных счетов:\n'+
-    '1. С '+a.start+' до '+a.end+' (не включая): '+factDisplay(minor[0] as string,'money')+'.\n'+
-    '2. С '+b.start+' до '+b.end+' (не включая): '+factDisplay(minor[1] as string,'money')+'.\n'+
-    'Разница (первый период минус второй): '+factDisplay(fact.value,'money')+'.';
+    '1. С '+a.start+' до '+a.end+' (не включая): '+factDisplay(minor[0],'money')+'.\n'+
+    '2. С '+b.start+' до '+b.end+' (не включая): '+factDisplay(minor[1],'money')+'.\n'+
+    'Разница (второй период минус первый): '+factDisplay(fact.value,'money')+'.';
 }
