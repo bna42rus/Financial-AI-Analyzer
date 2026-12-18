@@ -11,7 +11,7 @@ export function recognitionNativeLead(a:Answer):{text:string;showAssumptionsInDe
   const view=nativeGoalBudgetRecognitionPresentation(v);
   if(view&&a.text===view.text)return {text:view.lead,showAssumptionsInDetails:true,verifiedGoalBudget:true};
  }
- if((v.kind==='savings_goal'||v.kind==='goal_term')&&'metrics'in v&&v.assumptions.length){
+ if((v.kind==='savings_goal'||v.kind==='goal_term'||v.kind==='cash_schedule')&&'metrics'in v&&v.assumptions.length){
   const assumptions=v.assumptions.join(' ');
   if(a.text===nativeScenarioMetricsText(v)+' '+assumptions)
    return {text:assumptions,showAssumptionsInDetails:false};

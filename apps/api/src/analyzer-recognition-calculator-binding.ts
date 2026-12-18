@@ -5,7 +5,9 @@ import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
+import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
+import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
@@ -261,6 +263,53 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
   }
   return slots;
 }
+/** Exact manual scenario only. The original source, not a calendar/ledger
+ * read, owns each dated event. Nested claims preserve their source order
+ * until the existing native evaluator does the explicit daily aggregation. */
+function bindExplicitCashSchedule(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):Proven|null {
+  const shape=proveExplicitCashScheduleSource(source,budget);
+  if(!shape)return null;
+  const owner='cash_schedule', meta=owners.get(owner)!;
+  const id='calculator', opening='calendar.initial', from='calendar.asOf', through='calendar.through', events='calendar.events';
+  const date='calendar.events.date', kind='calendar.events.kind', amount='calendar.events.amount';
+  const parameters={
+    [opening]:shape.starting.value.value, [from]:shape.from.value.value, [through]:shape.through.value.value,
+    [events]:shape.events.rows.map(row=>({[date]:row.date.value,[kind]:row.kind.value,[amount]:row.amount.value})),
+  };
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...meta.surface,parameters}]}));
+  const obligations:Obligation[]=[];
+  const add=(name:string, kind:Atom['kind'], path:Atom['path'], value:JsonValue, role:string, unit:string|null, span:Span)=>{
+    obligations.push({id:id+':'+name,atom:{branch:id,owner,kind,path,normalized:value,role,unit,polarity:'positive',scope:'hypothetical'},
+      start:span.start,end:span.end});
+  };
+  add('intent','intent',['action'],meta.surface.action,shape.verb?'arithmetic_calculation':'complete_hypothetical_cash_schedule',null,shape.intent);
+  add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,shape.operation);
+  add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,shape.operation);
+  for(const [key,field,unit] of [[opening,shape.starting,'RUB'],[from,shape.from,'local_date'],[through,shape.through,'local_date']] as const){
+    const path=['parameters',key];
+    add(key+':role','parameter',path,field.value.value,key,unit,field.label);
+    add(key+':value','parameter',path,field.value.value,key,unit,field.value);
+  }
+  add(opening+':unit','parameter',['parameters',opening],parameters[opening],opening,'RUB',shape.starting.value.unit);
+  add(events+':role','parameter',['parameters',events],parameters[events],events,null,shape.events.label);
+  for(const [i,row] of shape.events.rows.entries()){
+    for(const [key,span,unit] of [[date,row.date,'local_date'],[kind,row.kind,null],[amount,row.amount,'RUB']] as const)
+      add(key+':'+i,'parameter',['parameters',events,i,key],span.value,key,unit,span);
+    add(amount+':'+i+':unit','parameter',['parameters',events,i,amount],row.amount.value,amount,'RUB',row.amount.unit);
+  }
+  const node:VerifiedRecognitionNode={id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters,
+    requestedOutputs:[recognitionResultKey]};
+  return admitCalculatorSource(source,semantic,node,obligations,budget);
+}
+
+function admitCalculatorSource(source:RecognitionExtractionSource,semantic:RecognitionSemantic,node:VerifiedRecognitionNode,
+  obligations:readonly Obligation[],budget:RecognitionWorkBudget):Proven|null {
+  const p:Proven=freezeRecognitionValue({status:'proven',mode:'standalone',frame:source.frame,expectedTask:semantic.tasks[0]!,semantic,node,obligations});
+  issued.set(p,source);
+  if(!verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget)){issued.delete(p);return null;}
+  return p;
+}
+
 /** A conservative closed grammar for the basic native calculators. Set-valued
  * field declarations prove roles independently of order. An unlabelled scalar
  * is accepted only in the two different grammatical roles of "x % of y RUB".
@@ -274,6 +323,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
   try {
     const {evidence:e}=source,t=e.text;
+    if(!segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
+      const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
+    }
     const extent=segment??{start:0,end:t.length,id:'calculator'};
     if(!Number.isSafeInteger(extent.start)||!Number.isSafeInteger(extent.end)||extent.start<0||extent.end>t.length||
       extent.start>=extent.end||!validId(extent.id))return unresolved('invalid_calculator_extent');
@@ -493,10 +545,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(owner===goalTerm&&parameters['savings.target']==='0')return unresolved('nonpositive_goal_term_target');
     parseCalculatorInput({kind:owner,...native});
     const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters};
-    const p:Proven=freezeRecognitionValue({status:'proven',mode:'standalone',frame:source.frame,expectedTask:semantic.tasks[0]!,semantic,node,obligations});
-    issued.set(p,source);
-    if(!verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget)){issued.delete(p);return unresolved('calculator_coverage_unknown');}
-    return p;
+    return admitCalculatorSource(source,semantic,node,obligations,budget)??unresolved('calculator_coverage_unknown');
   }catch(error){
     if(error instanceof RecognitionWorkLimit)return unresolved('work_limit');
     if(error instanceof TypeError && ['CALCULATOR_INPUT_INVALID','ANALYZER_CALCULATOR_CODEC_INVALID','ANALYZER_SEMANTIC_SCHEMA_INVALID'].includes(error.message))return unresolved('invalid_calculator_input');
@@ -762,11 +811,22 @@ function proposeLiteralCompletion(gap:RecognitionPendingCalculatorClarification,
 
 function verifyCalculatorSourceClaims(actual:JsonObject,obligations:readonly Obligation[],source:RecognitionExtractionSource,
   budget:RecognitionWorkBudget) {
-  const claims=obligations.map(o=>{
-    const path=o.atom.path;
-    const value=path.length===1?actual[String(path[0])]: (actual.parameters as JsonObject)[String(path[1])];
-    return {occurrence:o.id,atom:{...o.atom,normalized:value!},sourceObligations:[o.id]};
-  });
+  const claims:Coverage['claims'][number][]=[];
+  for(const o of obligations){
+    let value:JsonValue|undefined=actual;
+    for(const key of o.atom.path){
+      budget.tick();
+      if(typeof key==='number'){
+        if(!Array.isArray(value)||!Number.isSafeInteger(key)||key<0||!Object.hasOwn(value,key))return false;
+        value=value[key];
+      }else{
+        if(value===null||value===undefined||typeof value!=='object'||Array.isArray(value)||!Object.hasOwn(value,key))return false;
+        value=value[key];
+      }
+    }
+    if(value===undefined)return false;
+    claims.push({occurrence:o.id,atom:{...o.atom,normalized:value},sourceObligations:[o.id]});
+  }
   return compareRecognitionCoverage({original:source.evidence.text,obligations,claims,origins:[],issues:[],hard,
     // These input claims exhaust what the utterance *actually specified*.
     // The caller handles the independently derived required-slot absence as

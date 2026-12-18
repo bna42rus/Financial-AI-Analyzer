@@ -99,6 +99,10 @@ export function recognitionCalculatorExecutionPorts(): Ports {
       catch(error) {
         if(execution.owner==='goal_term'&&error instanceof TypeError&&error.message==='CALCULATOR_GOAL_NOT_REACHED')
           return unavailable('calculator_goal_not_reached');
+        if(execution.owner==='cash_schedule'&&error instanceof TypeError){
+          if(error.message==='CALCULATOR_EVENT_OUTSIDE_PERIOD')return unavailable('calculator_cash_event_outside_period');
+          if(error.message==='CALCULATOR_INPUT_INVALID')return unavailable('calculator_cash_period_invalid');
+        }
         throw error;
       }
       if (native.kind !== execution.owner || native.input.kind !== execution.owner) throw new TypeError('ANALYZER_CALCULATOR_OWNER_MISMATCH');

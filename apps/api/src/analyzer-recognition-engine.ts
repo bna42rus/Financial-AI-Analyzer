@@ -199,7 +199,11 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
           'Результата нет: формула делит на ноль.' :
         proof.node.operation === 'goal_term' && fact?.reason === 'calculator_goal_not_reached' ?
-          'При этих условиях цель не достигается за расчётный горизонт.' : 'Для этого расчёта не подтверждён результат.' } };
+          'При этих условиях цель не достигается за расчётный горизонт.' :
+        proof.node.operation === 'cash_schedule' && fact?.reason === 'calculator_cash_event_outside_period' ?
+          'Кассовый план не рассчитан: одно или несколько событий выходят за пределы указанного периода.' :
+        proof.node.operation === 'cash_schedule' && fact?.reason === 'calculator_cash_period_invalid' ?
+          'Кассовый план не рассчитан: проверьте начальную и конечную даты периода.' : 'Для этого расчёта не подтверждён результат.' } };
   }
   if (proof.mode==='loan_modes') {
     const text=creditModeDisplay(output,proof);

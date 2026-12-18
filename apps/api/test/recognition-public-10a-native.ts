@@ -8,6 +8,7 @@ import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-
 import type { ScenarioResult } from '../../../packages/analyzer/src/scenario-calculators.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { evaluateChecks } from '../../../scripts/analyzer-acceptance-fixture.ts';
+import { public10aCashScheduleSource } from './recognition-public-10a-cash-schedule.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey, recognitionFamilyForOwner, recognitionResultKey }
  from '../src/analyzer-recognition-catalogue.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
@@ -19,14 +20,14 @@ import type { JsonValue } from '../src/analyzer-recognition-wire.ts';
 type Obj=Record<string,unknown>;
 type Span=Readonly<{start:number;end:number}>;
 type Check=Parameters<typeof evaluateChecks>[1][number];
-export type Native10AExpected=Readonly<{status:string;checks:readonly Check[]}>;
+export type Native10AExpected=Readonly<{status:string;checks:readonly Check[];text?:string}>;
 const obj=(x:unknown):x is Obj=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype;
 const fields=(x:Obj,ks:readonly string[])=>Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k));
 const hash=(x:unknown)=>recognitionDigest(x as JsonValue);
 const signature=(x:Obj)=>[x.action,x.subject,x.operation];
 const scenarioVersion:ScenarioResult['version']='cashneuro-scenario/1';
 const savingsGoal='savings_goal', goalTerm='goal_term';
-const owners=new Set(['deposit','loan','percentage',savingsGoal,goalTerm]), ajv=new Ajv2020({strictTypes:false,ownProperties:true});
+const owners=new Set(['deposit','loan','percentage',savingsGoal,goalTerm,'cash_schedule']), ajv=new Ajv2020({strictTypes:false,ownProperties:true});
 const entries=recognitionCalculatorDescriptors().flatMap(([owner,leaf])=>{
  if(!owners.has(owner))return [];
  const variant=leaf.variants.find(v=>v.variant==='registered');
@@ -71,10 +72,13 @@ function completeGoalExtents(t:string,head:Span,fields:readonly Readonly<{role:S
 
 /** Return NOT_RUN for an unsupported profile, FAIL only for a contradiction
  * in a supported, complete and authenticated source/plan/native receipt. */
-export function grade10ANativePlan(input:Readonly<{
+type NativePlanInput=Readonly<{
  entry:Entry;task:Obj;node:Obj;proof:Obj;request:unknown;published:Obj;plan:Obj;execution:Obj;answer:unknown;expected?:Native10AExpected;
-}>,verifiedResult?:(owner:string,params:Obj,actual:Obj,expected:Native10AExpected)=>void):'PASS'|'FAIL'|'NOT_RUN'{
- const {entry,task,node,proof,request,published,plan,execution,answer,expected}=input;
+}>;
+type VerifiedResult=(owner:string,params:Obj,actual:Obj,expected:Native10AExpected)=>void;
+export function grade10ANativePlan(input:NativePlanInput,verifiedResult?:VerifiedResult):'PASS'|'FAIL'|'NOT_RUN'{
+ const {entry,task,node,proof,request,published,execution,expected}=input;
+ const cash=entry.owner==='cash_schedule';
  if(!expected||expected.status!=='completed')return 'NOT_RUN';
  const oldKind=expected.checks.find(c=>c.path==='answer.calculation.kind'&&c.op==='eq');
  const oldLoan=entry.owner==='loan'&&!oldKind&&
@@ -83,11 +87,23 @@ export function grade10ANativePlan(input:Readonly<{
     expected.checks.some(c=>c.path===path&&c.op==='eq'&&typeof c.value==='string'&&/^[1-9][0-9]*$/u.test(c.value)));
  if(oldKind?.value!==entry.owner&&!oldLoan)return 'NOT_RUN';
  if(node.variant!=='registered'||node.visible!==true||node.proof!=='true'||typeof node.id!=='string'||!obj(node.parameters)||
-    !fields(node,['id','action','subject','operation','visible','variant','proof','parameters'])||
+    !fields(node,['id','action','subject','operation','visible','variant','proof','parameters',...(cash?['requestedOutputs']:[])])||
+    cash&&!same(node.requestedOutputs,[recognitionResultKey])||
     !fields(task,['action','subject','operation','parameters'])||!isNative10ASurface(entry,task)||!same(task.parameters,node.parameters)||
     !obj(request)||typeof request.text!=='string'||request.httpRequestId!==published.requestId||hash(request.text)!==published.sourceDigest||
     typeof published.requestId!=='string'||typeof published.sourceDigest!=='string'||typeof published.basisDigest!=='string')return 'FAIL';
- const original=request.text, obligations=parts(proof,original), params=node.parameters,id=node.id;
+ const original=request.text, params=node.parameters,id=node.id;
+ if(cash){
+  if(typeof expected.text!=='string')return 'NOT_RUN';
+  const independent=public10aCashScheduleSource(expected.text,id);
+  if(!independent)return 'NOT_RUN'; // An original follow-up is not an explicit new scenario.
+  if(expected.text!==original||!same(params,independent.params)||!entry.validate(independent.native)||
+     !same(execution.metrics,{invocations:1,materializations:0})||
+     !same(proof.obligations,independent.obligations))
+   return 'FAIL';
+  return nativeReceipt(input,id,params,independent.native,scenarioVersion,expected,verifiedResult);
+ }
+ const obligations=parts(proof,original);
  if(!obligations||obligations.size!==3+2*Object.keys(params).length)return 'FAIL';
  const take=(suffix:string,kind:string,path:readonly string[],normalizedValue:unknown)=>{
   const o=obligations.get(id+':'+suffix);
@@ -188,14 +204,20 @@ export function grade10ANativePlan(input:Readonly<{
   }
   if(goal&&!completeGoalExtents(original,subject,declared)||duration&&params['savings.target']==='0'||
     !entry.validate(native))return 'FAIL';
-  const parsed=parseCalculatorInput(native),step={id,action:'compute',operation:entry.executionKey,inputs:params};
+  return nativeReceipt(input,id,params,parseCalculatorInput(native),
+    entry.owner==='percentage'||goal?scenarioVersion:calculatorVersion,expected,verifiedResult);
+ }catch{return 'FAIL';}finally{retireRecognitionExtractionSource(source);}
+}
+
+function nativeReceipt({entry,published,plan,execution,answer}:NativePlanInput,id:string,params:Obj,parsed:unknown,
+ version:string,expected:Native10AExpected,verifiedResult?:VerifiedResult):'PASS'|'FAIL'|'NOT_RUN'{
+ const step={id,action:'compute',operation:entry.executionKey,inputs:params};
   if(!same(plan.plan,{steps:[step],outputs:[{ref:id,output:recognitionResultKey}]})||!same(plan.visibleRoots,[id])||
      !same(execution.nodeStates,[[id,'ok']])||!Array.isArray(execution.outputs)||execution.outputs.length!==1)return 'FAIL';
   const root=execution.outputs[0];
   if(!obj(root)||root.id!==id||root.status!=='ok'||!Array.isArray(root.outputs)||root.outputs.length!==1||!obj(root.outputs[0])||
      root.outputs[0].key!==recognitionResultKey||!obj(root.outputs[0].fact))return 'FAIL';
   const f=root.outputs[0].fact,p=f.provenance,actual=f.value;
-  const version=entry.owner==='percentage'||goal?scenarioVersion:calculatorVersion;
   if(f.quality==='unavailable')return 'NOT_RUN';
   if(f.quality!=='exact'||f.type!=='display_result'||f.role!=='display'||f.referenceEligible!==false||
      f.producer!==id||f.output!==recognitionResultKey||f.basisDigest!==published.basisDigest||
@@ -205,10 +227,14 @@ export function grade10ANativePlan(input:Readonly<{
      !obj(actual)||actual.kind!==entry.owner||actual.version!==version||!same(actual.input,parsed)||
      !obj(answer)||answer.mode!=='deterministic'||!same(answer.calculation,actual)||
      ['proposal','widget','result','query','report'].some(k=>Object.hasOwn(answer,k)))return 'FAIL';
+  if(entry.owner==='cash_schedule'&&(
+    Object.keys(answer).some(k=>!['mode','text','calculation','registryVersion','generation','revision','computedAt','timezone'].includes(k))||
+    !fields(f,['quality','type','role','referenceEligible','value','provenance','producer','output','basisDigest'])||
+    !fields(p,['basisDigest','planDigest','registryHash','stepId','owner','variant','inputDigest','calculatorVersion','sourceReceipts','locator'])))
+   return 'FAIL';
   const frozenArgs=expected.checks.filter(c=>c.path==='answer.calculation.kind'||c.path==='answer.calculation.input'||
     c.path.startsWith('answer.calculation.input.'));
   if(evaluateChecks({answer},frozenArgs,{orderedPointValues:true}).length)return 'FAIL';
   verifiedResult?.(entry.owner,params,actual,expected);
   return 'PASS';
- }catch{return 'FAIL';}finally{retireRecognitionExtractionSource(source);}
 }

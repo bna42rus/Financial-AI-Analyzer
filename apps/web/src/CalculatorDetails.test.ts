@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { calculateFinancial } from '../../../packages/analyzer/src/calculators';
+import { calculateFinancial, calculatorText } from '../../../packages/analyzer/src/calculators';
 import { nativeGoalBudgetRecognitionPresentation } from '../../../packages/analyzer/src/native-calculation-text';
 import { CalculatorDetails } from './CalculatorDetails';
 import { recognitionNativeLead } from './recognition-native-lead';
@@ -45,5 +45,34 @@ describe('goal budget display',()=>{
   const html=renderToStaticMarkup(createElement(CalculatorDetails,{value,showChart:false}));
   expect(html).toContain('Месячный доход, ₽');
   expect(html).not.toMatch(/Чистый доход за месяц|Новый взнос на цель не входит|Дефицит бюджета после взноса/);
+ });
+});
+
+
+describe('hypothetical daily cash schedule display',()=>{
+ it('keeps the scenario and intraday limitation visible without repeating the signed amounts',()=>{
+  const value=calculateFinancial({kind:'cash_schedule',initialRubles:'5000',asOf:'2026-12-10',through:'2026-12-20',events:[
+   {date:'2026-12-12',kind:'income',amountRubles:'3000'},
+   {date:'2026-12-10',kind:'expense',amountRubles:'6000'},
+   {date:'2026-12-10',kind:'income',amountRubles:'100'},
+  ]});
+  const snapshot=structuredClone(value);
+  const text=calculatorText(value)+' '+value.assumptions.join(' ');
+  const reply={mode:'deterministic' as const,text,calculation:value,registryVersion:'test'};
+  const lead=recognitionNativeLead(reply)!;
+  expect(lead.text).toContain('Первый дефицит на конец дня');
+  expect(lead.text).toContain('Внутридневной порядок');
+  expect(lead.text).toContain('Учтены только указанные события.');
+  expect(lead.text).not.toContain('₽');
+  const html=renderToStaticMarkup(createElement(CalculatorDetails,{value,showAssumptions:lead.showAssumptionsInDetails}));
+  expect(html).toContain('Остаток на начало плана, ₽');
+  expect(html).toContain('Движения по датам');
+  expect(html).toMatch(/<th>Дата<\/th><th>Движение за день<\/th>/u);
+  expect(html.indexOf('<td>2026-12-10</td>')).toBeLessThan(html.indexOf('<td>2026-12-12</td>'));
+  expect(html).toContain('<td>−900 ₽</td>');
+  expect(html).toContain('<td>2 100 ₽</td>');
+  expect(html).not.toMatch(/<svg|initialRubles|Учтены только указанные события/u);
+  expect(recognitionNativeLead({...reply,text:text+' Дополнительное ограничение.'})).toBeNull();
+  expect(value).toEqual(snapshot);
  });
 });

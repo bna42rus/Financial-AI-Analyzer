@@ -12,6 +12,7 @@ import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultD
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {savingsGoalLexical} from '../savings-goal-lexical.ts';
+import {cashScheduleLexical} from './cash-schedule-lexical.ts';
 import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
@@ -217,7 +218,7 @@ function cashEvents(value:string){
   const fields=/^(\d{4}-\d{2}-\d{2}) (доход|расход) (.+)$/u.exec(part);
   if(!fields)return null;
   const date=day(fields[1]!),amountRubles=money(fields[3]!);
-  return date&&amountRubles!==null?{date,kind:fields[2]==='доход'?'income':'expense',amountRubles}:null;
+  return date&&amountRubles!==null?{date,kind:cashScheduleLexical.eventKinds[fields[2] as keyof typeof cashScheduleLexical.eventKinds],amountRubles}:null;
  },64);
 }
 const boundedCount=(value:string,max:number)=>{const m=/^(\d{1,4})(?: (?:недел\p{L}*|раз|достав\p{L}*))?$/u.exec(value);const n=m?Number(m[1]):NaN;return Number.isSafeInteger(n)&&n>=0&&n<=max?n:null;};
@@ -278,8 +279,9 @@ const calculators:readonly Calculator[]=[
   ['monthlyBudgetRubles','бюджет на месяц',money],['debts','долги',debts],
  ]},
  {kind:'cashflow_calendar',names:['календарь денежных потоков','план денежных потоков','календарь обязательств'],fields:[initial,['asOf','начиная с',day],['through','по дату',day],['reserveRubles','резерв',money],['planCoverage','полнота плана',v=>v==='все события указаны'?'declared_complete':v==='частичный'?'partial':null],['entries','события',calendarEntries]]},
- {kind:'cash_schedule',names:['кассовый план','платежный календарь','обязательные платежи по известным датам'],fields:[
-  initial,['asOf','начиная с',day],['through','по дату',day],['events','события',cashEvents],
+ {kind:'cash_schedule',names:cashScheduleLexical.titles,fields:[
+  ['initialRubles',cashScheduleLexical.fields.initialRubles,money],['asOf',cashScheduleLexical.fields.asOf,day],
+  ['through',cashScheduleLexical.fields.through,day],['events',cashScheduleLexical.fields.events,cashEvents],
  ]},
  {kind:'affordability',names:['доступность покупки','покупка'],fields:[
   ['priceRubles','цена',money],available,['monthlyIncomeRubles','ежемесячные доходы',money],expense,

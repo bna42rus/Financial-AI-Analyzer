@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -15,6 +16,7 @@ import { recognitionDigest,recognitionWire } from '../src/analyzer-recognition-w
 import type { JsonValue } from '../src/analyzer-recognition-wire.ts';
 import type { Native10AExpected } from './recognition-public-10a-native.ts';
 import { public10aBrowserConfirmableOracle,readPublic10aBrowserSchemas,verifiedPublic10aBrowserCalculation,verifiedPublic10aBrowserReload } from './recognition-public-10a-browser-native-proof.ts';
+import { public10aCashScheduleSource } from './recognition-public-10a-cash-schedule.ts';
 import { grade10ATerminal } from './recognition-public-10a-terminal.ts';
 import { grade10AStructures,public10aStructureValidators } from './recognition-public-10a-structures.ts';
 
@@ -47,7 +49,7 @@ function fixture(owner:string,text:string){
  const observed=invokeRecognitionCalculator(key,'registered',inputs,budget());
  const origin={owner,stepId:id,variant:'registered',locator:'native_result',planDigest:plan.planDigest,inputDigest:hash(step),
   registryHash,basisDigest:frame.basisDigest,calculatorVersion:observed.version,sourceReceipts:[] as string[]};
- const execution={status:'ok',nodeStates:[[id,'ok']],outputs:[{id,status:'ok',outputs:[{key:recognitionResultKey,fact:{
+ const execution={status:'ok',metrics:{invocations:1,materializations:0},nodeStates:[[id,'ok']],outputs:[{id,status:'ok',outputs:[{key:recognitionResultKey,fact:{
   quality:'exact',type:'display_result',role:'display',value:observed,referenceEligible:false,producer:id,output:recognitionResultKey,
   basisDigest:frame.basisDigest,provenance:origin,
  }}]}]};
@@ -345,4 +347,103 @@ test('browser reload accepts only the exact current authenticated singleton with
   {...message,actionId:'unauthorized'},
  ])assert.equal(verifiedPublic10aBrowserReload({chats:[{...state.chats[0],messages:[wrong]}]},request,answer,'0'),false);
  assert.equal(verifiedPublic10aBrowserReload({chats:[{...state.chats[0],messages:[message,message]}]},request,answer,'0'),false);
+});
+
+function frozenCashSchedules(){
+ const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),
+  '716013dffac2ad177760fcf2ae29319a4dbc2b47800bbbe7b4c772107bae6db9');
+ const frozen=parseAcceptanceFixture(raw.toString('utf8'));
+ assert.equal(frozen.dataSet,'empty_workspace');
+ const cases=frozen.scenarios.filter(s=>s.id.startsWith('cash-plan-and-shortage-'));
+ assert.equal(cases.length,4);
+ return cases;
+}
+
+test('independent source and cash schedule grade agrees with each of four unmodified public first turns only',()=>{
+ for(const scenario of frozenCashSchedules()){
+  const [first,...following]=scenario.turns;
+  assert.ok(first);assert.equal(first.route,'server');assert.equal(first.checks.length,8);
+  const f=fixture('cash_schedule',first.text);
+  assert.deepEqual(grade10AStructures(f,validators,first),{...pass,execution_facts:'PASS'},scenario.id);
+  assert.equal(grade10ATerminal(first,f,true).status,'PASS');
+  for(const later of following){
+   assert.equal(public10aCashScheduleSource(later.text,'calculator'),null);
+   assert.deepEqual(grade10AStructures(f,validators,later),{semantic_schema:'PASS',plan_types_graph:'NOT_RUN'});
+  }
+ }
+});
+
+test('cash source verifier refuses impossible dates, ambiguous money and unowned conditions independently',()=>{
+ const original=frozenCashSchedules()[0]!.turns[0]!.text;
+ for(const changed of [
+  original.replace('2026-12-10','0000-12-10'),
+  original.replace('2026-12-20','2026-02-29'),
+  original.replace('2026-12-17 расход','2026-12-21 расход'),
+  original.replace('5000 рублей','5² рублей'),
+  original.replace('6000 рублей','6000'),
+  original+'; зарезервируй средства',
+  original+'; начальная сумма 5000 рублей',
+ ])assert.equal(public10aCashScheduleSource(changed,'calculator'),null,changed);
+ const source='Кассовый план: начальная сумма 1\u202f000,30 рублей; начиная с 2028-02-29; по дату 2028-02-29; события 2028-02-29 расход 1,25 рублей';
+ const independent=public10aCashScheduleSource(source,'calculator');
+ assert.ok(independent);
+ assert.equal(independent.native.initialRubles,'1000.3');
+ const amount=independent.obligations.find(o=>o.id==='calculator:calendar.events.amount:0');
+ assert.equal(source.slice(Number(amount?.start),Number(amount?.end)),'1,25 рублей');
+});
+
+test('re-signed cash receipts cannot add financial effects, references, or alter source ownership',()=>{
+ const first=frozenCashSchedules()[1]!.turns[0]!;
+ for(const alter of [
+  (f:ReturnType<typeof fixture>)=>{
+   const firstDay=f.proof.obligations.find(o=>o.id.endsWith('calendar.events.date:0'))!;
+   const secondDay=f.proof.obligations.find(o=>o.id.endsWith('calendar.events.date:1'))!;
+   // These days are textually equal but belong to different raw rows.
+   Object.assign(firstDay,{start:secondDay.start,end:secondDay.end});
+  },
+  (f:ReturnType<typeof fixture>)=>{
+   const cash=f.proof.obligations.find(o=>o.id.endsWith('calendar.events.amount:0'))!;
+   // Duplicated inline span metadata is not evidence independent of actual O.
+   const unit=f.proof.obligations.find(o=>o.id.endsWith('calendar.events.amount:0:unit'))!;
+   Object.assign(cash,{unit:{start:unit.start,end:unit.end}});
+  },
+  (f:ReturnType<typeof fixture>)=>{
+   const cash=f.proof.obligations.find(o=>o.id.endsWith('calendar.events.amount:0'))!;
+   Object.assign(cash,{value:cash.atom.normalized});
+  },
+  (f:ReturnType<typeof fixture>)=>{f.origin.sourceReceipts=['indirect'];},
+  (f:ReturnType<typeof fixture>)=>{f.execution.outputs[0]!.outputs[0]!.fact.referenceEligible=true;},
+  (f:ReturnType<typeof fixture>)=>{f.execution.metrics.materializations=1;},
+  (f:ReturnType<typeof fixture>)=>{Object.assign(f.visibleResponse.body.answer,{analysis:{pretendedScope:true}});},
+  (f:ReturnType<typeof fixture>)=>{Object.assign(f.visibleResponse.body.answer,{proposal:{pretendedAction:true}});},
+ ]){
+  const f=fixture('cash_schedule',first.text);alter(f);f.rebind();
+  assert.deepEqual(grade10AStructures(f,validators,first),{semantic_schema:'PASS',plan_types_graph:'FAIL'});
+ }
+ const f=fixture('cash_schedule',first.text);
+ f.stageJournal.observedReservations=1;
+ assert.deepEqual(grade10AStructures(f,validators,first),pass,'No economical zero-model grade from claimed local route alone');
+});
+
+test('re-signed cash facts and a matching but wrong old oracle cannot invent a balance, omit a zero day, or alter units',()=>{
+ const first=frozenCashSchedules().find(s=>s.id.endsWith('boundary'))!.turns[0]!;
+ for(const edit of [
+  (r:Record<string,unknown>)=>{const days=r.days as Record<string,unknown>[];days[0]!.amountMinor='-99999';},
+  (r:Record<string,unknown>)=>{(r.days as unknown[]).pop();},
+  (r:Record<string,unknown>)=>{(r.metrics as Record<string,unknown>[])[0]!.unit='count';},
+  (r:Record<string,unknown>)=>{(r.metrics as Record<string,unknown>[])[1]!.value='100';},
+  (r:Record<string,unknown>)=>{(r.metrics as Record<string,unknown>[])[2]!.value='100';},
+  (r:Record<string,unknown>)=>{(r.metrics as Record<string,unknown>[])[3]!.value='100001';},
+ ]){
+  const f=fixture('cash_schedule',first.text);
+  setBoth(f,edit);
+  f.rebind();
+  const actual=f.visibleResponse.body.answer.calculation as unknown as {days:JsonValue;metrics:{value:string}[]};
+  const weakened={...first,checks:first.checks.map(c=>c.id==='daily-rows'?{...c,value:actual.days}:
+   c.id.startsWith('cash-metric-')?{...c,value:actual.metrics[Number(c.id.at(-1))]!.value}:c)};
+  assert.deepEqual(grade10AStructures(f,validators,weakened),{...pass,execution_facts:'FAIL'});
+ }
+ const noOracle={...first,checks:first.checks.filter(c=>c.id!=='daily-rows')};
+ assert.deepEqual(grade10AStructures(fixture('cash_schedule',first.text),validators,noOracle),pass);
 });

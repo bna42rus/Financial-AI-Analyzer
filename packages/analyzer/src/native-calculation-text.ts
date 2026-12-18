@@ -14,6 +14,7 @@ export function nativeScenarioMetricLabel(kind:ScenarioResult['kind'],metric:Sce
 }
 
 export function nativeScenarioInputLabel(kind:ScenarioResult['kind'],field:string,verifiedGoalBudget=false){
+ if(kind==='cash_schedule'&&field==='initialRubles')return 'Остаток на начало плана, ₽';
  if(kind!=='goal_budget_gap')return undefined;
  if(field==='monthlyIncomeRubles'&&verifiedGoalBudget)return 'Чистый доход за месяц, ₽';
  if(field==='monthlyOtherCommitmentsRubles')return verifiedGoalBudget?

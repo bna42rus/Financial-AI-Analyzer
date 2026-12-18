@@ -1,3 +1,4 @@
+import { evaluateChecks, parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
 import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
 import { strict as assert } from 'node:assert';
@@ -695,10 +696,12 @@ const shareQuestion = 'Рассчитай процент от суммы: исх
 const ledgerMonth = 'Доходы за октябрь 2026 года';
 const parallel = '; отдельно: ';
 
-async function checkedLocal(text: string, globalRevision = 0) {
-  const requestBody = { ...await request(local, text), globalRevision };
-  const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', requestBody);
-  const result = await route(local, requestBody);
+async function checkedLocal(text: string, globalRevision = 0,
+  actor:Readonly<{user:string; cookie:string; generation:string; server:Awaited<ReturnType<typeof createServer>>}> =
+    {user:'first',cookie:firstCookie,generation,server:local}) {
+  const requestBody = { ...await request(actor.server, text, actor.cookie, actor.generation), globalRevision };
+  const observe = await beginLocalRecognitionHttpObservation(pg.owner, actor.user, requestBody);
+  const result = await route(actor.server, requestBody,actor.cookie);
   assert.equal(result.statusCode, 200, result.body);
   const reply = result.json();
   assert.ok(reply.result.planDigest, text + ': ' + reply.answer.text);
@@ -811,6 +814,48 @@ test('authenticated fixed savings goal publishes a single exact hypothetical dis
   for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
     assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',['first',requestBody.id]),0);
   assert.deepEqual([legacyCalls,mockCalls],before);
+});
+
+test('authenticated explicit cash schedule matches the pinned public initial turns without cash, model or Reference effects',async t=>{
+  const user='cash-schedule-manual', owner=await seedHttpActor(user,undefined,true,true), cookie=await signIn(user);
+  const server=await createServer({...config,analyzerNextEmails:[user+'@example.test']},
+    createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  t.after(()=>server.close());
+  const actor={user,cookie,generation:owner.generation,server};
+  const sends=[legacyCalls,mockCalls];
+  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url),'utf8'));
+  const cases=fixture.scenarios.filter(row=>row.id.startsWith('cash-plan-and-shortage-'));
+  assert.equal(cases.length,4);
+  for(const entry of cases){
+    const first=entry.turns[0]!, {requestBody,reply,artifacts}=await checkedLocal(first.text,0,actor);
+    assert.equal(reply.result.status,'ok');assert.equal(reply.answer.mode,'deterministic');
+    assert.deepEqual(evaluateChecks(reply,first.checks),[],entry.id);
+    for(const field of ['query','analysis','proposal','widget','result','report'])assert.equal(reply.answer[field],undefined,field);
+    assert.match(reply.answer.text,/Внутридневной порядок поступлений и списаний не задан. Учтены только указанные события./u);
+    assert.deepEqual(artifacts.evidence.plan!.bindings,[]);
+    assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:1,materializations:0});
+    const outputs=artifacts.evidence.execution!.outputs[0]!.outputs, fact=outputs[0]?.fact;
+    assert.equal(outputs.length,1);assert.equal(outputs[0]?.key,recognitionResultKey);
+    assert.ok(fact?.quality==='exact'&&fact.type==='display_result'&&!fact.referenceEligible);
+    assert.deepEqual(fact.provenance.sourceReceipts,[]);
+    assert.deepEqual(fact.value,reply.answer.calculation);
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,requestBody.id]),0);
+    if(entry.id.endsWith('-baseline')){
+      const replay=await route(server,requestBody,cookie);
+      assert.equal(replay.statusCode,200,replay.body);
+      assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+      assert.equal(stageDeliveries.get(requestBody.id),1);
+      const raw=await call(server,'/finance/analyzer-answer-rows',{answerId:requestBody.id,offset:0},cookie);
+      assert.equal(raw.statusCode,404,raw.body);
+    }
+  }
+  const invalid=cases[0]!.turns[0]!.text.replace('2026-12-17 расход','2026-12-21 расход');
+  const {reply}=await checkedLocal(invalid,0,actor);
+  assert.equal(reply.result.status,'unavailable');
+  assert.equal(reply.answer.calculation,undefined);
+  assert.match(reply.answer.text,/выходят за пределы указанного периода/u);
+  assert.deepEqual([legacyCalls,mockCalls],sends);
 });
 
 test('server evidence covers each truly independent native/ledger root in source order; partial is not exact', async () => {

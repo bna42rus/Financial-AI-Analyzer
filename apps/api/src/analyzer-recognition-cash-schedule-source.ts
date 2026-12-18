@@ -1,0 +1,125 @@
+import { parseMoneyLiteral } from '../../../packages/analyzer/src/money-literals.ts';
+import { cashScheduleLexical } from '../../../packages/analyzer/src/next/cash-schedule-lexical.ts';
+import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { foldRecognitionText } from './analyzer-recognition-extraction.ts';
+import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+
+type Span = Readonly<{ start:number; end:number }>;
+type Value<V extends string = string> = Readonly<Span & { value:V }>;
+type Assigned<V extends string = string> = Readonly<{ label:Span; value:Value<V> }>;
+type Money = Readonly<Value & { unit:Span }>;
+type Field = keyof typeof cashScheduleLexical.fields;
+type Event = Readonly<{ date:Value; kind:Value<'income'|'expense'>; amount:Money }>;
+const initialTask = /^(?:(посчитай|рассчитай) )?([^:]+): */du;
+const eventRow = /^(\d{4}-\d{2}-\d{2}) ([^ ]+) (.+)$/du;
+const maxText = 1000, maxEvents = 64;
+const rubles = /^(?:руб(?:ль|ля|лей)?\.?|р\.?|₽)$/u;
+
+/** Only the existing complete hypothetical notation, never an actual payment
+ * list, calendar registry or date inferred from the request clock. Every raw
+ * field owns its original UTF-16 span, including repeated same-day events. */
+export function proveExplicitCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget) {
+  if(!isIssuedRecognitionExtractionSource(source))return null;
+  const {text,syntax,lexical}=source.evidence;
+  const colon=text.indexOf(':');
+  if(text.length>maxText||syntax.length||colon<1||colon>70)return null;
+  budget.tick(colon+1);
+  const heading=initialTask.exec(foldRecognitionText(text.slice(0,colon+1)).value);
+  if(!heading||!cashScheduleLexical.titles.some(title=>title===heading[2]!.trimEnd()))return null;
+  budget.tick(text.length+lexical.length);
+  const {value,spans}=foldRecognitionText(text);
+  const head=initialTask.exec(value);
+  if(!head||!cashScheduleLexical.titles.some(title=>title===head[2]!.trimEnd())||
+     lexical.some(x=>x.kind==='entity'))return null;
+  const sourceSpan=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
+  const trim=(a:number,b:number):Span=>{
+    while(a<b&&value[a]===' ')a++;
+    while(a<b&&value[b-1]===' ')b--;
+    return {start:a,end:b};
+  };
+  const date=(a:number,b:number):Value|null=>{
+    const token=value.slice(a,b);
+    if(token.startsWith('0000-')||!/^\d{4}-\d{2}-\d{2}$/u.test(token))return null;
+    const span=sourceSpan(a,b);
+    if(text.slice(span.start,span.end)!==token)return null;
+    try{dateFact({precision:'day',date:token});}catch{return null;}
+    return {...span,value:token};
+  };
+  const money=(a:number,b:number):Money|null=>{
+    const span=sourceSpan(a,b);
+    budget.tick(lexical.length);
+    const literal=text.slice(span.start,span.end);
+    // Preserve original numeric glyphs even when the proof is used outside
+    // HTTP. Ordinary and protected grouping spaces express the same value.
+    const original=literal.replace(/[\u00a0\u202f]/gu,' ');
+    if(original.normalize('NFKC')!==original)return null;
+    // The existing amount parser verifies the entire raw literal. Additionally
+    // require a physical RUB token, so native default units never add currency.
+    const units=lexical.filter(x=>x.kind==='unit'&&x.key==='RUB'&&!x.quoted&&x.start>=span.start&&x.end<=span.end&&
+      rubles.test(text.slice(x.start,x.end).toLocaleLowerCase('ru')));
+    const unit=units.find(x=>!units.some(y=>y.start===x.start&&y.end>x.end));
+    if(!unit||units.some(x=>x.start!==unit.start))return null;
+    try{
+      const normalized=parseMoneyLiteral(literal), minor=BigInt(normalized);
+      return minor>=0n&&minor<=1_000_000_000_000_000n?{...span,value:normalized,unit:{start:unit.start,end:unit.end}}:null;
+    }catch{return null;}
+  };
+  const headStart=head.indices![2]![0], headEnd=trim(headStart,head.indices![2]![1]).end;
+  const operation=sourceSpan(headStart,headEnd);
+  const verb=head.indices![1];
+  const intent=verb?sourceSpan(...verb):operation;
+  let end=value.length;
+  // Do not crop a final stop if it belongs to a ruble abbreviation.
+  if(/[!?]/u.test(value[end-1]!)||(value[end-1]==='.'&&!lexical.some(x=>x.kind==='unit'&&x.end===spans[end-1]!.end)))
+    end=trim(0,end-1).end;
+  const tail=value.slice(head[0].length,end);
+  if(!tail)return null;
+  const fields=new Map<Field, {label:Span; rhs:Span}>();
+  let cursor=head[0].length;
+  function assignment(left:number,right:number) {
+    const field=trim(left,right), raw=value.slice(field.start,field.end);
+    const key=(Object.keys(cashScheduleLexical.fields) as Field[]).find(k=>{
+      const label=cashScheduleLexical.fields[k];
+      return raw.startsWith(label)&&/[ :=]/u.test(raw[label.length]??'');
+    });
+    if(!key||fields.has(key))return false;
+    const stop=field.start+cashScheduleLexical.fields[key].length, gap=/^ *(?:[:=] *)?/u.exec(value.slice(stop,field.end))![0];
+    const rhs={start:stop+gap.length,end:field.end};
+    if(rhs.start>=rhs.end)return false;
+    fields.set(key,{label:sourceSpan(field.start,stop),rhs});
+    return true;
+  }
+  for(const separator of tail.matchAll(/;|, +/gu)){
+    const index=head[0].length+separator.index;
+    if(!assignment(cursor,index))return null;
+    cursor=index+separator[0].length;
+  }
+  if(!assignment(cursor,end)||fields.size!==4)return null;
+  const starting=fields.get('initialRubles')!, from=fields.get('asOf')!, through=fields.get('through')!, schedule=fields.get('events')!;
+  const opening=money(starting.rhs.start,starting.rhs.end), first=date(from.rhs.start,from.rhs.end), last=date(through.rhs.start,through.rhs.end);
+  if(!opening||!first||!last)return null;
+  const rows:Event[]=[];
+  cursor=schedule.rhs.start;
+  function addEvent(left:number,right:number) {
+    if(rows.length>=maxEvents)return false;
+    const row=trim(left,right), m=eventRow.exec(value.slice(row.start,row.end));
+    if(!m||!Object.hasOwn(cashScheduleLexical.eventKinds,m[2]!))return false;
+    const range=(i:number)=>m.indices![i]!.map(n=>n+row.start) as [number,number];
+    const day=date(...range(1)), amount=money(...range(3));
+    if(!day||!amount)return false;
+    const kind=cashScheduleLexical.eventKinds[m[2] as keyof typeof cashScheduleLexical.eventKinds];
+    rows.push({date:day,kind:{...sourceSpan(...range(2)),value:kind},amount});
+    return true;
+  }
+  for(const separator of value.slice(cursor,schedule.rhs.end).matchAll(/\//gu)){
+    const index=schedule.rhs.start+separator.index;
+    if(!addEvent(cursor,index))return null;
+    cursor=index+1;
+  }
+  if(!addEvent(cursor,schedule.rhs.end))return null;
+  return { operation,intent, verb:!!verb, starting:{label:starting.label,value:opening},
+    from:{label:from.label,value:first} satisfies Assigned, through:{label:through.label,value:last} satisfies Assigned,
+    events:{label:schedule.label,rows} };
+}

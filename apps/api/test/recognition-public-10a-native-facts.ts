@@ -3,6 +3,7 @@
  * terminal fact only after authentic capture and exact native Plan validation.
  * This module never runs a calculator or accepts a route as proof. */
 import { evaluateChecks } from '../../../scripts/analyzer-acceptance-fixture.ts';
+import { grade10ACashScheduleFacts } from './recognition-public-10a-cash-schedule.ts';
 import type { Native10AExpected } from './recognition-public-10a-native.ts';
 
 type Obj=Record<string,unknown>;
@@ -183,6 +184,7 @@ function provenZeroGoalTerm(params:Obj,actual:Obj,expected:Native10AExpected):Gr
  * expectations (or variants outside these independent predicates) stay unrun. */
 export function grade10ANativeExecutionFact(owner:string,params:Obj,actual:Obj,expected:Native10AExpected):Grade {
  if(expected.status!=='completed')return 'NOT_RUN';
+ if(owner==='cash_schedule')return grade10ACashScheduleFacts(params,actual,expected);
  if(owner==='savings_goal')return provenFixedZeroGoal(params,actual,expected);
  if(owner==='goal_term')return provenZeroGoalTerm(params,actual,expected);
  if(owner!=='loan'&&owner!=='deposit')return 'NOT_RUN';
