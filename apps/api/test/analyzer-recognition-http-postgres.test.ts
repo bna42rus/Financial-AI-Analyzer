@@ -1,3 +1,4 @@
+import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
 import { strict as assert } from 'node:assert';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -1336,4 +1337,34 @@ test('owned analyzer-state verifies only the active stale recognition receipt an
   assert.equal(old.statusCode,409,old.body);assert.equal(old.json().code,'AI_CHAT_PROTOCOL_CHANGED');
  }finally{await noRuntimeReset.close();}
 
+});
+
+test('calendar daily mean preserves the read-only verified partial result, denominator and unchanged request controls', async () => {
+  for (const [question,value,sum,days,from,through] of [
+    ['Сколько трачу за день, включая дни без операций, за октябрь 2026','19677','610000',31,'2026-10-01','2026-10-31'],
+    ['Посчитай средние траты за день с учетом дней без операций за ноябрь 2026','24667','740000',30,'2026-11-01','2026-11-30'],
+    ['Рассчитай средние расходы на календарный день по всем календарным дням с 1 по 10 октября 2026','46000','460000',10,'2026-10-01','2026-10-10'],
+    ['Сколько трачу за день, включая дни без операций, с 10 по 10 ноября 2026','-40000','-40000',1,'2026-11-10','2026-11-10'],
+  ] as const) {
+    const { requestBody, reply, artifacts } = await checkedLocal(question);
+    assert.equal(reply.result.status,'partial',question);
+    assert.equal(reply.result.understandingCalls,0);
+    assert.equal(await reservations(requestBody.id),0);
+    assert.equal(artifacts.financialAfterHash,artifacts.financialBeforeHash);
+    const {query,analysis}=reply.answer;
+    assert.equal(query.metric,'expenses');
+    assert.equal(query.grouping,'none');
+    assert.equal(query.filter.from,from);
+    assert.equal(query.filter.through,through);
+    assert.equal(analysis.analysisMode,'calendar_daily_mean');
+    assert.equal(analysis.calendarDays,days);
+    assert.equal(analysis.value,value);
+    assert.equal(analysis.sum,sum);
+    assert.match(analysis.notes[0],/Полнота выписок не подтверждена/u);
+    for(const legacy of ['widget','result','proposal'])assert.ok(!Object.hasOwn(reply.answer,legacy));
+    assert.deepEqual(artifacts.evidence.plan!.plan.outputs.map(o=>o.output),[recognitionResultKey]);
+    const fact=artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+    assert.equal(fact.quality,'partial');
+    assert.equal(fact.referenceEligible,false);
+  }
 });

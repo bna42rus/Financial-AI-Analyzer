@@ -7,6 +7,7 @@ import { recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { NextRecognitionStoreContext } from './analyzer-next-store.ts';
 import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
+import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQuery, verifiedDailyMeanDisplay } from './analyzer-recognition-ledger-daily.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
@@ -110,8 +111,8 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
     async invoke(step, execution, sources, plan, budget) {
       const sealedStep = plan.plan.steps.find(candidate => candidate.id === step.id);
       if (!sealedStep || recognitionStepDescriptor(plan, sealedStep) !== execution || !isDeepStrictEqual(step, sealedStep) ||
-          execution.key !== sumKey ||
-          step.operation !== sumKey || step.action !== 'compute' || plan.basisDigest !== basisDigest ||
+          (execution.key !== sumKey && execution.key !== dailyLedgerExecutionKey) || execution.owner !== 'ledger' ||
+          step.operation !== execution.key || step.action !== 'compute' || plan.basisDigest !== basisDigest ||
           !object(step.inputs)) throw new TypeError('ANALYZER_LEDGER_EXECUTION_MISMATCH');
       const extracted = await readRecognitionExtraction(budget);
       if (extracted.status !== 'issued' || !isIssuedRecognitionExtractionSource(extracted.source) ||
@@ -129,8 +130,9 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
       };
       const unavailable = (reason: string) => emit('unavailable',
         Object.fromEntries([...selected].map(key => [key, { quality: 'unavailable', reason }])));
-      const entry = queryFor(step.inputs, inherited);
-      if (!entry || sources.length || [...selected].some(key => key !== totalKey && key !== recognitionResultKey)) {
+      const daily = execution.key === dailyLedgerExecutionKey;
+      const entry = daily ? dailyRecognitionQuery(step.inputs, input => queryFor(input,inherited)) : queryFor(step.inputs,inherited);
+      if (!entry || sources.length || !selected.size || [...selected].some(key => key !== recognitionResultKey && (daily || key !== totalKey))) {
         return unavailable('ledger_scope_not_supported');
       }
       const { query, period, range } = entry;
@@ -166,10 +168,12 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
         const { answer, dependencyIds } = await calculateAnalyzerQuery(db, ownerId, query, now,
           { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone }, dataset);
         const value = answer.result?.totals[query.metric], analysis = answer.analysis;
+        const dailyDisplay = daily ? verifiedDailyMeanDisplay(answer,range) : null;
         if (answer.generation !== generation || answer.revision !== dataRevision ||
             typeof value !== 'string' || !integer.test(value) || readCapability.factUnit(query.metric) !== 'minor_rub' ||
-            !analysis || analysis.statistic !== 'sum' || analysis.unit !== 'money' || analysis.value !== value ||
-            analysis.sum !== value || !isDeepStrictEqual(answer.query, query)) {
+            !analysis || !isDeepStrictEqual(answer.query, query) ||
+            (daily ? !dailyDisplay : analysis.statistic !== 'sum' || analysis.unit !== 'money' || analysis.value !== value ||
+              analysis.sum !== value)) {
           throw new TypeError('ANALYZER_LEDGER_OUTPUT_INVALID');
         }
         budget.tick(dependencyIds.length + 1);
@@ -191,18 +195,21 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
         const statementFileIds = Object.freeze([...sourceFiles].sort());
         budget.tick(statementFileIds.length + 1);
         const exact = coverage.status === 'reconciled';
-        if (!exact && value === '0') return unavailable('ledger_unverified_zero');
+        if (!exact && (value === '0' || dailyDisplay?.analysis.value === '0')) return unavailable('ledger_unverified_zero');
         const quality = exact ? 'exact' : 'partial';
         const provenance = { basisDigest, planDigest: plan.planDigest, registryHash: plan.registryHash, stepId,
           owner: execution.owner, inputDigest, queryDigest: recognitionDigest(query), dataRevision, accessRevision,
-          source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: 'period_total', unit: 'RUB',
+          source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: daily ? 'daily_rate' : 'period_total', unit: 'RUB',
           encoding: 'minor_integer_string', metric: query.metric, period, coverage,
-          totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count },
+          ...(daily ? {locator:dailyLedgerDisplayLocator} :
+            {totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count }}),
           dependencyDigest: recognitionDigest([...dependencyIds].sort()) };
         return emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
           { quality, value, type: 'money', role: 'money', referenceEligible: exact, provenance } :
-          { quality, value: { metric: query.metric, totalMinor: value, period, coverage,
-            scope: 'known_workspace_accounts' }, type: 'display_result', role: 'display', referenceEligible: false, provenance }])),
+          { quality, value: dailyDisplay ? {query:dailyDisplay.query,analysis:{...dailyDisplay.analysis,
+              notes:exact?[]:['Полнота выписок не подтверждена.']}} as unknown as JsonObject :
+            { metric: query.metric, totalMinor: value, period, coverage, scope: 'known_workspace_accounts' },
+            type: 'display_result', role: 'display', referenceEligible: false, provenance }])),
           Object.freeze([...dependencyIds]), statementFileIds);
       });
     },

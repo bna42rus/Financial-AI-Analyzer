@@ -31,3 +31,15 @@ test('publication allows only exact native total compatibility metadata, never o
   assert.equal(verifiesRecognitionDisplayMetadata(a,{...execution,status:'ok'}),false);
   assert.equal(verifiesRecognitionDisplayMetadata(a,{...execution,outputs:[{...f,outputs:[{...f.outputs[0]!,key:'comparison.delta'}]}]}),false);
 });
+
+
+test('a report may contain plain read-only sections, never nested legacy metadata or controls', () => {
+  const section: Answer = { registryVersion:'test', mode:'deterministic', text:'Результат раздела' };
+  const make = (child:Answer):Answer=>({...section,report:{version:'cashneuro-report/1',sections:[{
+    index:1,label:'Раздел',answer:child}],facts:[],narrative:[]}});
+  assert.equal(verifiesRecognitionDisplayMetadata(make(section),null),true);
+  for(const key of ['query','analysis','widget','result','proposal','report'] as const) {
+    assert.equal(verifiesRecognitionDisplayMetadata(make({...section,[key]:{}}),null),false,key);
+  }
+  assert.equal(verifiesRecognitionDisplayMetadata({...section,report:{...make(section).report!,sections:[]}},null),false);
+});

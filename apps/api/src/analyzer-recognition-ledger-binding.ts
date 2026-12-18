@@ -6,7 +6,9 @@ import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import { isIssuedRecognitionLedgerHead, recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { RecognitionLedgerHead } from './analyzer-next-store.ts';
-import { recognitionExecutionDescriptors } from './analyzer-recognition-catalogue.ts';
+import { recognitionExecutionDescriptors, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { dailyLedgerParameter, dailyLedgerSignature, recognitionDailyMeanCores } from './analyzer-recognition-ledger-daily.ts';
+import { recognitionCivilRangeCandidates } from './analyzer-recognition-civil-range.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
@@ -21,7 +23,7 @@ type Metric = 'income' | 'expenses';
 type Period = Readonly<{ start: string; end: string }>;
 type MetricHit = Span & { key: Metric };
 type PeriodRead = Period | Readonly<{ month: number }>;
-type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span }>;
+type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
 type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead }>;
 type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods: ParsedPeriod[] }>;
@@ -299,6 +301,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
         append(start, tail.end, interval(left.day, inclusive ? inclusiveEnd : right.day));
       }
     }
+    for (const n of recognitionCivilRangeCandidates(evidence,budget,start,limit)) append(n.start,n.end,n.period);
     return out;
   }
 
@@ -367,6 +370,13 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       }
     }
   }
+  for (const d of recognitionDailyMeanCores(evidence,budget,begin,limit)) {
+    for (const p of candidates(d.core.end)) {
+      budget.tick();
+      if (out.length >= 64) throw new RecognitionWorkLimit();
+      out.push({ metric:d.metric, core:d.core, dailyDenominator:d.denominator, period:p.period, periodSpan:p.span });
+    }
+  }
   return { ...empty, standalone: out };
 }
 const yearKey = new Set(['year']);
@@ -384,6 +394,7 @@ const intent = (value: Atom['normalized']) => atom('intent', ['action'], value, 
 const subject = (value: Atom['normalized']) => atom('subject', ['subject'], value, 'aggregate_subject');
 const operation = (value: Atom['normalized']) => atom('operation', ['operation'], value, 'money_aggregation');
 const metric = (value: Atom['normalized']) => atom('parameter', ['parameters', 'analysis.metric'], value, 'ledger_metric');
+const daily = (value: Atom['normalized']) => atom('parameter', ['parameters', dailyLedgerParameter], value, 'calendar_days_denominator');
 const period = (value: Atom['normalized']) => atom('condition', ['conditions', 'rows'], value, 'operation_date_interval');
 const defaultScope = atom('parameter', ['scope'], scope, 'initial_global_ledger_scope');
 const editMode = atom('intent', ['context', 'mode'], 'edit', 'continue_with_recomputation');
@@ -395,7 +406,9 @@ function makeObligations(p: Omit<Parsed, 'period'> & { period: Period }): Obliga
   const o = (id: string, fact: Atom, { start, end }: Span): Obligation => ({ id, atom: fact, start, end });
   return [
     o('intent', intent(signature.action), p.core), o('subject', subject(signature.subject), p.metric),
-    o('operation', operation(signature.operation), p.core), o('metric', metric(p.metric.key), p.metric),
+    o('operation', operation(p.dailyDenominator ? dailyLedgerSignature.operation : signature.operation), p.core),
+    o('metric', metric(p.metric.key), p.metric),
+    ...(p.dailyDenominator ? [o('daily-denominator', daily(true), p.dailyDenominator)] : []),
     o('period', period({ field: 'period', op: 'eq', value: p.period }), p.periodSpan),
   ];
 }
@@ -436,9 +449,10 @@ function reason(error: unknown): string {
 function ledgerConditions(p: Period): JsonObject {
   return { rows: { field: 'period', op: 'eq', value: p } };
 }
-function ledgerNode(m: Metric, p: Period): VerifiedRecognitionNode {
-  return { id: nodeId, ...signature, visible: true, proof: 'true', parameters: { 'analysis.metric': m },
-    conditions: ledgerConditions(p), requestedOutputs: [total] };
+function ledgerNode(m: Metric, p: Period, dailyMean = false): VerifiedRecognitionNode {
+  return { id: nodeId, ...(dailyMean ? dailyLedgerSignature : signature), visible: true, proof: 'true',
+    parameters: { 'analysis.metric': m, ...(dailyMean ? {[dailyLedgerParameter]:true} : {}) },
+    conditions: ledgerConditions(p), requestedOutputs: [dailyMean ? recognitionResultKey : total] };
 }
 function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: JsonObject, node: VerifiedRecognitionNode,
   obligations: readonly Obligation[], budget: RecognitionWorkBudget, head?: RecognitionLedgerHead, inheritedYear?: number) {
@@ -474,15 +488,15 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   try {
     const today = currentDay(basis);
     const matches = parse(source.evidence, today, budget, 'standalone', segment).standalone
-      .filter(row => periodPolicy !== 'explicit_or_bound_relative' || !('month' in row.period)).map(row =>
+      .filter(row => periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator && !('month' in row.period)).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
-    const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period }), p]));
+    const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period, dailyMean: !!p.dailyDenominator }), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
     const p = unique.values().next().value!;
     const rejected = rejectPeriod(p.period, today, basis.timezone, budget);
     if (rejected) return unresolved(rejected);
-    const node = { ...ledgerNode(p.metric.key, p.period), id: segment?.id ?? nodeId };
-    const task = { ...signature, ...(segment ? { id: segment.id } : {}),
+    const node = { ...ledgerNode(p.metric.key, p.period, !!p.dailyDenominator), id: segment?.id ?? nodeId };
+    const task = { ...(p.dailyDenominator ? dailyLedgerSignature : signature), ...(segment ? { id: segment.id } : {}),
       parameters: node.parameters!, conditions: ledgerConditions(p.period) };
     const obligations = makeObligations(p).map(o => segment
       ? { ...o, id: segment.id + ':' + o.id, atom: { ...o.atom, branch: segment.id } } : o);
@@ -600,6 +614,10 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
       { occurrence: 'operation', atom: operation(actual.operation!), sourceObligations: ['operation'] },
       { occurrence: 'metric', atom: metric((actual.parameters as JsonObject)['analysis.metric']!), sourceObligations: ['metric'] },
       { occurrence: 'period', atom: period((actual.conditions as JsonObject).rows!), sourceObligations: ['period'] },
+      ...(actual.operation === dailyLedgerSignature.operation ? [{
+        occurrence:'daily-denominator', atom:daily((actual.parameters as JsonObject)[dailyLedgerParameter]!),
+        sourceObligations:['daily-denominator'],
+      }] : []),
     );
     claims.push({ occurrence: 'scope', atom: defaultScope });
     const key = (name: string) => proof.node.id + ':' + name;

@@ -22,6 +22,7 @@ import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extr
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
+import { dailyLedgerExecutionKey, recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import { bindRecognitionLedgerComparison, recognitionLedgerComparisonKey, recognitionLedgerComparisonOutput,
   recognitionLedgerComparisonPorts, recognitionLedgerComparisonText } from './analyzer-recognition-ledger-comparison.ts';
@@ -141,6 +142,7 @@ function detectorBranch(id: string, proof: Meaning | null, origin: 'local' | 'mo
 }
 const ledgerTotalKey = 'report.total';
 const ledgerKey = recognitionExecutionKey({ action: 'compute', subject: 'report', operation: 'sum' });
+const handledLedger = (key: string) => key === ledgerKey || key === dailyLedgerExecutionKey;
 const integer = /^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u;
 const object = (value: JsonValue | undefined): value is JsonObject => value !== null && value !== undefined &&
   typeof value === 'object' && !Array.isArray(value);
@@ -160,9 +162,18 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
   const fact = output?.fact;
   if (!fact || fact.quality === 'unavailable') {
     return { label: 'Не рассчитано', answer: { registryVersion, mode: 'unavailable',
-      text: descriptor === ledgerKey ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
+      text: handledLedger(descriptor) ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
         proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
           'Результата нет: формула делит на ноль.' : 'Для этого расчёта не подтверждён результат.' } };
+  }
+  if (descriptor === dailyLedgerExecutionKey) {
+    const display = recognitionLedgerDailyMetadata(output);
+    if (!display || display.analysis.value === null || display.analysis.calendarDays === undefined)
+      throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return { label:'Средний расход за день', answer:{ registryVersion, mode, ...(singleton?display:{}),
+      text:'Средний расход по сохранённым операциям за календарный день: '+factDisplay(display.analysis.value,'money')+
+        '. В расчёте календарных дней: '+display.analysis.calendarDays+
+        (fact.quality==='partial'?'. Полнота выписок не подтверждена.':'. Сверено по известным счетам.') } };
   }
   if (output.key === recognitionResultKey && fact.quality === 'exact' && fact.type === 'display_result' &&
       fact.role === 'display' && !fact.referenceEligible && fact.provenance.locator === 'native_result' &&
@@ -328,7 +339,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const ledger = recognitionLedgerExecutionPorts(context);
   const calculator = recognitionCalculatorExecutionPorts();
   function port(d: RecognitionExecution) {
-    if (d.key === ledgerKey && d.owner === 'ledger') return ledger;
+    if (handledLedger(d.key) && d.owner === 'ledger') return ledger;
     if (d.adapter === 'calculator' && nativeOwners.has(d.owner)) return calculator;
     throw new TypeError('ANALYZER_RECOGNITION_ADAPTER_UNSUPPORTED');
   }
@@ -380,7 +391,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               obligations:compared.obligations.filter(x => x.atom.branch === node.id) }));
           } else {
             const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
-            if (read.status === 'proven') { proofs = [read]; if (certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
+            if (read.status === 'proven') { proofs = [read]; if (read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
             else {
               const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget);
               if (calc.status === 'proven') proofs = [calc];
@@ -456,7 +467,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       verifyNode: async (node, descriptor, frame, budget) => !!source && sourceProofCurrent() &&
         source.frame.requestId === frame.requestId && source.frame.sourceDigest === frame.sourceDigest &&
         source.frame.basisDigest === frame.basisDigest && descriptor.key === recognitionExecutionKey(node) &&
-        (descriptor.key === ledgerKey && descriptor.owner === 'ledger' ||
+        (handledLedger(descriptor.key) && descriptor.owner === 'ledger' ||
           !!comparison && descriptor.key === recognitionLedgerComparisonKey && descriptor.owner === 'compare_values' ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&
           (nativeOwners.has(descriptor.owner) || descriptor.owner === formulaOwner && !!registeredGraphPorts)) &&
@@ -503,7 +514,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       for (const row of staged.execution?.outputs ?? []) {
         const p = proofs.find(p => p.node.id === row.id);
         if (!p || !plan) return false;
-        if (recognitionExecutionKey(p.node) === ledgerKey && row.outputs.some(x => x.fact.quality !== 'unavailable')) ledgerRows.push(row);
+        if (handledLedger(recognitionExecutionKey(p.node)) && row.outputs.some(x => x.fact.quality !== 'unavailable')) ledgerRows.push(row);
       }
       const lineage = plan && ledgerRows.length ? await ledger.readVerifiedRootLineages(plan, ledgerRows.map(row => row.id)) : null;
       for (const row of ledgerRows) {
