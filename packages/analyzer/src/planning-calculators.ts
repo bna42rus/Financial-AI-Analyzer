@@ -1,4 +1,6 @@
 import {monthlyAccount} from './monthly-account-core.ts';
+import {roundNonnegativeRatio as round} from './calculator-math-core.ts';
+import {monthlyInvestment} from './investment-core.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import {investmentCashflowSchema,validateInvestmentCashflow,calculateInvestmentCashflow} from './investment-cashflow.ts';
 import type {InvestmentCashflow} from './investment-cashflow.ts';
@@ -14,7 +16,6 @@ export type InvestmentTrajectory={months:number;monthlyAdditionRubles:string;ann
 export type PlanningInput={kind:'investment_change';initialRubles:string;changePercent:string;feesRubles:string;trajectory?:InvestmentTrajectory}|{kind:'tax_by_rules';incomeRubles:string;exemptionRubles:string;rounding:'kopeck'|'ruble';bands:{upToRubles:string|null;ratePercent:string}[]}|{kind:'insurance_case';premiumRubles:string;insuredLimitRubles:string;deductibleRubles:string;deductibleKind:'conditional'|'unconditional';lossRubles:string}|{kind:'savings_schedule';initialRubles:string;annualRatePercent:string;months:number;targetRubles?:string;additions:{month:number;amountRubles:string}[]};
 const trajectorySchema=closed({kind:en(['investment_change']),initialRubles:money,changePercent:{...money,pattern:'^-?(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'},feesRubles:money,trajectory:closed({months:month,monthlyAdditionRubles:money,annualFeePercent:money,cashflow:investmentCashflowSchema},['months','monthlyAdditionRubles','annualFeePercent'])});
 export type PlanningResult={version:'cashneuro-scenario/1';kind:PlanningInput['kind'];input:PlanningInput;title:string;metrics:{metricId?:string;label:string;value:string;unit:'money'|'count'|'percent'}[];rows:{month:number;amountMinor:string;closingMinor:string}[];assumptions:string[]};
-const round=(a:bigint,b:bigint)=>(a+b/2n)/b;
 function fail(code='CALCULATOR_INPUT_INVALID'):never{throw new TypeError(code);}
 export function parseInvestmentTrajectory(raw:unknown,parseMoney:(v:string)=>string):Extract<PlanningInput,{kind:'investment_change'}>{
  try{assertClosedSchema(raw,trajectorySchema);}catch{fail();}
@@ -30,18 +31,9 @@ export function calculateInvestmentTrajectory(raw:unknown,parseMoney:(v:string)=
  if(t.cashflow)return calculateInvestmentCashflow(input,parseMoney);
  const amount=(s:string)=>BigInt(parseMoney(s)),initial=amount(input.initialRubles),addition=amount(t.monthlyAdditionRubles),exitFee=amount(input.feesRubles);
  const bps=amount(input.changePercent.replace(/^-/u,''))*(input.changePercent.startsWith('-')?-1n:1n),feeBps=amount(t.annualFeePercent);
- let balance=initial,contributed=initial,returns=0n,managementFees=0n,maxShortfall=0n;
- const rows:PlanningResult['rows']=[];
- for(let month=1;month<=t.months;month++){
-  const gain=(bps<0n?-1n:1n)*round(balance*(bps<0n?-bps:bps),120000n);
-  balance+=gain;returns+=gain;
-  const fee=round(balance*feeBps,120000n);balance-=fee;managementFees+=fee;
-  balance+=addition;contributed+=addition;
-  if(balance<contributed&&contributed-balance>maxShortfall)maxShortfall=contributed-balance;
-  rows.push({month,amountMinor:addition.toString(),closingMinor:balance.toString()});
- }
- const net=balance-exitFee;
- if(net<contributed&&contributed-net>maxShortfall)maxShortfall=contributed-net;
+ const result=monthlyInvestment({initial,months:t.months,addition,rate:bps,feeRate:feeBps,exitFee});
+ const {contributed,priceResult:returns,managementFees,maxShortfall,net}=result;
+ const rows=result.rows.map(row=>({month:row.month,amountMinor:String(row.amount),closingMinor:String(row.closing)}));
  const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'percent'='money')=>({...(metricId?{metricId}:{}),label,value:value.toString(),unit});
  return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Инвестиционный сценарий с ежемесячными взносами',rows,metrics:[
  metric("contributed",'Всего внесено',contributed),metric(null,'Условная годовая номинальная доходность',bps,'percent'),

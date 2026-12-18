@@ -1,3 +1,5 @@
+import {monthlyBasisPointDenominator, roundNonnegativeRatio} from './calculator-math-core.ts';
+
 /** Common kernel for the proven nonnegative equal-month account rule:
  * rate at beginning, interest rounded half-up per month, additions at end.
  * Not interchangeable with market-price, daily contracts or debt policies.
@@ -9,7 +11,7 @@ export type MonthlyAccountInput={
  includeRows?:boolean; stopAt?:bigint; guard?:(n:bigint)=>bigint;
 };
 export type MonthRow={month:number;rateBps:bigint;opening:bigint;interest:bigint;addition:bigint;closing:bigint};
-export const monthlyInterest=(balance:bigint,bps:bigint)=>(balance*bps+60000n)/120000n;
+export const monthlyInterest=(balance:bigint,bps:bigint)=>roundNonnegativeRatio(balance*bps,monthlyBasisPointDenominator);
 const closing=(balance:bigint,earned:bigint,addition:bigint,capitalization:boolean)=>balance+addition+(capitalization?earned:0n);
 export function monthlyAccount(p:MonthlyAccountInput){
  let balance=p.initial,contributed=balance,interest=0n,bps=p.rateBps,months=0;

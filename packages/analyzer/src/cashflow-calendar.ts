@@ -2,6 +2,9 @@
 import {assertClosedSchema} from './closed-schema.ts';
 import {dateFact} from '../../finance-core/src/model.ts';
 import type {ScenarioResult} from './scenario-calculators.ts';
+import {datedCashflow,emptyCashflowDay} from './cashflow-core.ts';
+import type {CashflowDay} from './cashflow-core.ts';
+import {roundNonnegativeRatio} from './calculator-math-core.ts';
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const en=(values:readonly string[])=>({type:'string',enum:values});
 const amount={type:'string',minLength:1,maxLength:40,pattern:'^(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'};
@@ -40,7 +43,6 @@ const fail=():never=>{throw new TypeError('CALCULATOR_INPUT_INVALID');};
 const dayMs=86400000;
 function index(s:string){dateFact({precision:'day',date:s});const n=Date.parse(s+'T00:00:00Z')/dayMs;if(!Number.isSafeInteger(n))return fail();return n;}
 const iso=(n:number)=>new Date(n*dayMs).toISOString().slice(0,10);
-const min=(a:bigint,b:bigint)=>a<b?a:b;
 const max=(a:bigint,b:bigint)=>a>b?a:b;
 const folded=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
 export function recurringDay(first:string,offset:number,rule:'anchor'|'end_of_month'){
@@ -50,17 +52,15 @@ export function recurringDay(first:string,offset:number,rule:'anchor'|'end_of_mo
  if(d.getUTCFullYear()>9999)return null;
  return d.toISOString().slice(0,10);
 }
-type ExpandedDay={confirmed:bigint;conditional:bigint;mandatory:bigint;discretionary:bigint;savings:bigint};
-const empty=():ExpandedDay=>({confirmed:0n,conditional:0n,mandatory:0n,discretionary:0n,savings:0n});
 type Occurrence={label:string;kind:CalendarEntry['kind'];certainty:CalendarEntry['certainty'];date:string;amount:bigint};
 const occurrenceKey=(e:Occurrence)=>JSON.stringify([folded(e.label),e.kind==='income'?'income':'outflow',e.date]);
 function validLabel(label:string){return !!folded(label)&&!/[^ \p{L}\p{N}\p{P}\p{S}]/u.test(label);}
 function aggregate(events:readonly Occurrence[]){
- const days=new Map<string,ExpandedDay>(),seen=new Set<string>();
+ const days=new Map<string,CashflowDay>(),seen=new Set<string>();
  if(events.length>4000)return fail();
  for(const e of events){
   const key=occurrenceKey(e);if(seen.has(key))return fail();seen.add(key);
-  const v=days.get(e.date)??empty();
+  const v=days.get(e.date)??emptyCashflowDay();
   if(e.kind==='income')v[e.certainty==='confirmed'?'confirmed':'conditional']+=e.amount;
   else v[e.kind]+=e.amount;
   days.set(e.date,v);
@@ -91,7 +91,7 @@ function amend(original:Occurrence[],input:CashflowCalendarInput,money:(v:string
   const remaining=m.remainingPercent===undefined?undefined:BigInt(money(m.remainingPercent));
   if(remaining!==undefined&&remaining>10000n)return fail();
   for(const {e,i} of selected){
-   const nextAmount=amount??(remaining===undefined?e.amount:(e.amount*remaining+5000n)/10000n);
+   const nextAmount=amount??(remaining===undefined?e.amount:roundNonnegativeRatio(e.amount*remaining,10000n));
    updates.set(i,nextAmount===0n?null:{...e,date:m.date??e.date,amount:nextAmount,certainty:m.certainty??e.certainty});
   }
  }
@@ -129,36 +129,30 @@ function expand(input:CashflowCalendarInput,money:(v:string)=>string){
  const baseline=aggregate(original),changes=amend(original,input,money);
  return {initial,reserve,days:input.amendments?aggregate(changes.events):baseline,baseline,expanded:changes.events.length,changes};
 }
-export function parseCashflowCalendar(raw:unknown,money:(v:string)=>string):CashflowCalendarInput{
+function decodeCashflowCalendar(raw:unknown):CashflowCalendarInput{
  try{assertClosedSchema(raw,cashflowCalendarSchema);}catch{return fail();}
  const input=structuredClone(raw) as CashflowCalendarInput;
  // A model cannot pass a draft-only mapping directly into the executor.
  if(input.scheduleAnchors!==undefined||input.manualEntries!==undefined||input.registrySelection!==undefined)return fail();
+ return input;
+}
+export function parseCashflowCalendar(raw:unknown,money:(v:string)=>string):CashflowCalendarInput{
+ const input=decodeCashflowCalendar(raw);
  expand(input,money);
  return input;
 }
-export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:string)=>string):ScenarioResult{
+export function calculateCashflowCalendar(raw:unknown,money:(v:string)=>string):ScenarioResult{
+ const input=decodeCashflowCalendar(raw);
  const {initial,reserve,days,expanded,baseline,changes}=expand(input,money);
- let balance=initial,conservative=initial,lowest=initial,stressLowest=initial,endOfDayLowest=initial;
- let firstShortageDate:string|null=null,firstReserveBreachDate:string|null=initial<reserve?input.asOf:null,
-  conservativeFirstShortageDate:string|null=null,conservativeFirstReserveBreachDate:string|null=initial<reserve?input.asOf:null;
- let confirmed=0n,conditional=0n,mandatory=0n,discretionary=0n,savings=0n;
- const rows:CashflowCalendarRow[]=[],result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Календарь денежных потоков и защищённого резерва',metrics:[],rows:[],days:[],assumptions:[]};
- const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'count'='money')=>result.metrics.push({...(metricId?{metricId}:{}),label,value:String(value),unit});
  const dates=[...new Set([input.asOf,...days.keys(),input.through])].sort();
- for(const date of dates){
-  const v=days.get(date)??empty(),out=v.mandatory+v.discretionary+v.savings;
-  const intraday=balance-out,stressIntraday=conservative-out;
-  balance=intraday+v.confirmed+v.conditional;conservative=stressIntraday+v.confirmed;
-  lowest=min(lowest,intraday);stressLowest=min(stressLowest,stressIntraday);endOfDayLowest=min(endOfDayLowest,balance);
-  if(intraday<0n&&firstShortageDate===null)firstShortageDate=date;
-  if(stressIntraday<0n&&conservativeFirstShortageDate===null)conservativeFirstShortageDate=date;
-  if(intraday<reserve&&firstReserveBreachDate===null)firstReserveBreachDate=date;
-  if(stressIntraday<reserve&&conservativeFirstReserveBreachDate===null)conservativeFirstReserveBreachDate=date;
-  confirmed+=v.confirmed;conditional+=v.conditional;mandatory+=v.mandatory;discretionary+=v.discretionary;savings+=v.savings;
-  result.days!.push({date,amountMinor:String(v.confirmed+v.conditional-out),closingMinor:String(balance)});
-  rows.push({date,confirmedIncomeMinor:String(v.confirmed),conditionalIncomeMinor:String(v.conditional),mandatoryMinor:String(v.mandatory),discretionaryMinor:String(v.discretionary),savingsMinor:String(v.savings),closingMinor:String(balance),conservativeClosingMinor:String(conservative),minimumIntradayMinor:String(intraday),conservativeMinimumIntradayMinor:String(stressIntraday)});
- }
+ const flow=datedCashflow(initial,reserve,input.asOf,dates.map(date=>[date,days.get(date)??emptyCashflowDay()]),true);
+ const {balance,conservative,lowest,stressLowest,endOfDayLowest,firstShortageDate,firstReserveBreachDate,
+  conservativeFirstShortageDate,conservativeFirstReserveBreachDate}=flow;
+ const {confirmed,conditional,mandatory,discretionary,savings}=flow.totals;
+ const rows:CashflowCalendarRow[]=flow.rows.map(row=>({date:row.date,confirmedIncomeMinor:String(row.confirmed),conditionalIncomeMinor:String(row.conditional),mandatoryMinor:String(row.mandatory),discretionaryMinor:String(row.discretionary),savingsMinor:String(row.savings),closingMinor:String(row.closing),conservativeClosingMinor:String(row.conservativeClosing),minimumIntradayMinor:String(row.intraday),conservativeMinimumIntradayMinor:String(row.stressIntraday)}));
+ const result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Календарь денежных потоков и защищённого резерва',metrics:[],rows:[],
+  days:flow.rows.map(row=>({date:row.date,amountMinor:String(row.netChange),closingMinor:String(row.closing)})),assumptions:[]};
+ const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'count'='money')=>result.metrics.push({...(metricId?{metricId}:{}),label,value:String(value),unit});
  // Different labels alone do not prove distinct obligations. Never silently
  // merge user events; withhold free funds when identity remains ambiguous.
  const sameMoney=new Map<string,number>();
@@ -191,12 +185,8 @@ export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:s
   free===null?(input.planCoverage==='partial'?'Полнота плана не заявлена. Свободные средства не рассчитаны; неизвестные платежи не подменены нулём.':'Свободные средства не рассчитаны из-за возможного повторного учёта событий.'):'Условное изъятие рассчитывается только в начале заданного плана при его заявленной полноте. Это не подтверждённая сумма на банковском счёте и не рекомендация совершить платёж. Неучтённые обязательства меняют результат.'
  ];
  if(input.amendments){
-  let originalBalance=initial,originalStress=initial,originalMinimum=initial;
-  for(const date of [...baseline.keys()].sort()){
-   const v=baseline.get(date)!,out=v.mandatory+v.discretionary+v.savings;
-   originalMinimum=min(originalMinimum,originalStress-out);
-   originalBalance+=v.confirmed+v.conditional-out;originalStress+=v.confirmed-out;
-  }
+  const original=datedCashflow(initial,reserve,input.asOf,[...baseline.keys()].sort().map(date=>[date,baseline.get(date)!]),false);
+  const {balance:originalBalance,conservative:originalStress,stressLowest:originalMinimum}=original;
   const required=max(0n,initial+reserve-stressLowest),before=max(0n,initial+reserve-originalMinimum);
   result.calendar.amendments={affectedEvents:changes.affectedEvents,addedEvents:changes.addedEvents,cancelledEvents:changes.cancelledEvents,baselineClosingMinor:String(originalBalance),baselineStressClosingMinor:String(originalStress),baselineRequiredOpeningMinor:String(before),requiredOpeningMinor:String(required),closingDeltaMinor:String(balance-originalBalance),stressClosingDeltaMinor:String(conservative-originalStress),requiredOpeningDeltaMinor:String(required-before)};
   metric(null,'Исходный итог без изменений (все доходы)',originalBalance);
