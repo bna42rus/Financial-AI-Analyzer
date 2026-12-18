@@ -10,7 +10,7 @@
     "benchmark:audit-review": "node --import tsx src/benchmark-audit-review-main.ts",
     "kms:init": "node --import tsx src/kms-init.ts",
     "services:migrate": "node --import tsx src/service-migrate.ts",
-    "test:integration": "pnpm run test:integration:base && node --import tsx --test --test-concurrency=1 test/overview.test.ts && node --import tsx --test --test-concurrency=1 test/analyzer.test.ts",
+    "test:integration": "pnpm run test:integration:base && node --import tsx --test --test-concurrency=1 test/overview.test.ts && node --import tsx --test --test-concurrency=1 test/analyzer.test.ts test/analyzer-ledger-plan-postgres.test.ts",
     "operator": "node --import tsx src/operator.ts",
     "owner:begin": "node --import tsx src/owner-main.ts begin",
     "owner:complete": "node --import tsx src/owner-main.ts complete",
