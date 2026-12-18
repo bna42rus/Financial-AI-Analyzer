@@ -25,3 +25,16 @@ export async function statementTotalsStorageAvailable(db:PoolClient):Promise<boo
  const r=await db.query<{supported:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('finance.ingestion_file') AND conname='ingestion_statement_totals') AS supported");
  return r.rows[0]?.supported===true;
 }
+
+/** Read all flags from one fresh catalog snapshot. They choose the available
+ * columns only; no capability flag is evidence of period coverage. */
+export async function statementCoverageCapabilities(db:PoolClient){
+ const {rows:[row]}=await db.query<{period:boolean;assigned_account:boolean;totals:boolean}>(`
+  SELECT COALESCE(bool_or(conname='ingestion_statement_period'),false) AS period,
+         COALESCE(bool_or(conname='ingestion_statement_period_v2'),false) AS assigned_account,
+         COALESCE(bool_or(conname='ingestion_statement_totals'),false) AS totals
+  FROM pg_catalog.pg_constraint
+  WHERE conrelid=to_regclass('finance.ingestion_file')
+    AND conname IN ('ingestion_statement_period','ingestion_statement_period_v2','ingestion_statement_totals')`);
+ return {period:row?.period===true,extended:row?.assigned_account===true,totals:row?.totals===true};
+}

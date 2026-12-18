@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHmac,randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import type { PoolClient } from 'pg';
+import { assessStatementCoverage } from '../../../packages/finance-core/src/statement-coverage.ts';
+import { readStatementCoverageWithLineage } from '../src/import-statement-coverage.ts';
 import { canonicalFinancial } from '../../../packages/analyzer/src/next/financial-equality.ts';
 import { verifyStatementCalendarReceipt } from '../src/analyzer-statement-calendar-proof.ts';
 
@@ -74,4 +77,45 @@ test('integrity fence rejects fake cert, wrong key and altered equality fields e
     {...good,declaration:{...good.declaration,rawHeader:'not a safe authority field'}}]){
     assert.equal(verifyStatementCalendarReceipt(raw,gate).status,'unknown');
   }
+});
+
+test('one fresh schema probe selects columns, but neither an old empty file nor removed live rows gives coverage',async()=>{
+ const range={from:statement.from,through:statement.through};
+ const dataset={state:{accounts:[{id:statement.accountId,name:'Учебный счёт'}]},operations:[]} as unknown as Parameters<typeof readStatementCoverageWithLineage>[2];
+ const legacyFile={...range,id:statement.fileId,rows_found:0,rows_reconciled:true,row_count:0,imported_count:0,
+  account_count:0,account_id:null,source_account_count:0,source_account_id:null,statement_account_id:null,
+  totals_status:null,opening_minor:null,closing_minor:null,credit_minor:null,debit_minor:null};
+ let schema={period:false,assigned_account:true,totals:true};
+ let files:ReadonlyArray<Omit<typeof legacyFile,'statement_account_id'>&{statement_account_id:string|null}>=[];
+ const sent:string[]=[];
+ const db={async query(text:string,values?:unknown[]){
+  sent.push(text);
+  if(text.includes('pg_catalog.pg_constraint')){
+   assert.match(text,/conrelid=to_regclass\('finance\.ingestion_file'\)/u);
+   assert.match(text,/conname IN \('ingestion_statement_period','ingestion_statement_period_v2','ingestion_statement_totals'\)/u);
+   return {rows:[schema]};
+  }
+  assert.deepEqual(values,[statement.ownerId,range.from,range.through,'operation']);
+  assert.match(text,/f\.cancelled_at IS NULL/u);
+  if(!schema.assigned_account)assert.match(text,/NULL::uuid AS statement_account_id/u);
+  if(!schema.totals)assert.match(text,/NULL::text AS totals_status/u);
+  return {rows:files};
+ }} as unknown as PoolClient;
+ const read=async(status:'reconciled'|'unverified',fileIds:readonly string[],calls:number)=>{
+  sent.length=0;
+  const actual=await readStatementCoverageWithLineage(db,statement.ownerId,dataset,range);
+  assert.equal(assessStatementCoverage(actual.coverage,range).status,status);
+  assert.deepEqual(actual.fileIds,fileIds);
+  assert.equal(sent.length,calls);
+  assert.equal(sent.filter(sql=>sql.includes('pg_catalog.pg_constraint')).length,1);
+ };
+ await read('unverified',[],1); // No base constraint, even if other flags exist.
+ schema={period:true,assigned_account:false,totals:false};
+ files=[legacyFile];
+ await read('unverified',[],2); // An older schema cannot attest an empty file's account.
+ schema={period:true,assigned_account:true,totals:true};
+ files=[{...legacyFile,statement_account_id:statement.accountId}];
+ await read('reconciled',[statement.fileId],2); // Only actually loaded known account evidence.
+ files=[];
+ await read('unverified',[],2); // Never reuse the previous financial coverage or its lineage.
 });

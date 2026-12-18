@@ -614,6 +614,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      if(!Number.isFinite(deadline)||performance.now()>=deadline)return false;
      if(!coordinator!.isIssuedRecognitionStaged(rawStaged,{requestId:body.id,sourceDigest,basisDigest}))
       return fail('ANALYZER_PUBLICATION_EVIDENCE_INVALID');
+     // An unresolved dispatched call takes precedence over answer validation.
+     // A malformed or generic clarification must not mask this durable state;
+     // the guarded final transaction also rechecks it before writing anything.
+     const delivery=receipt.calls[0];
+     if(delivery?.state==='sent'||delivery?.state==='unknown')return fail('ASSISTANT_DELIVERY_UNKNOWN');
      const staged=JSON.parse(JSON.stringify(rawStaged)) as NextRecognitionStaged;
      const answerInput=JSON.parse(JSON.stringify(rawAnswer)) as Answer;
      const dependencies=[...new Set(rawDependencies.map(uuid))].sort();
