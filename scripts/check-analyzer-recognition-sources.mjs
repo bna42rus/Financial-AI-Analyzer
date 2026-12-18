@@ -7,25 +7,29 @@ import { isDeepStrictEqual } from 'node:util';
 import { canonicalFinancial } from '../packages/analyzer/src/next/financial-equality.ts';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
-const contracts = resolve(repo, 'packages/analyzer/contracts/recognition');
+const contracts = 'packages/analyzer/contracts/recognition';
 const acceptance = process.argv[2] && resolve(process.argv[2]);
 if (!acceptance || process.argv.length > 4) {
   throw new Error('Usage: node scripts/check-analyzer-recognition-sources.mjs <extracted-acceptance> [target-ref]');
 }
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
-const manifest = json(resolve(contracts, 'implementation-manifest.json'));
-const legacy = json(resolve(acceptance, 'legacy-source-receipts.json'));
-const architecture = manifest.sourceBaseline;
 const git = (...args) => execFileSync('git', ['-C', repo, ...args], { maxBuffer: 8 * 1024 * 1024 });
 const target = git('rev-parse', '--verify', '--end-of-options', (process.argv[3] ?? 'HEAD') + '^{commit}').toString().trim();
+const targetContract = name => git('show', `${target}:${contracts}/${name}`);
+const manifest = JSON.parse(targetContract('implementation-manifest.json'));
+const legacy = json(resolve(acceptance, 'legacy-source-receipts.json'));
+const architecture = manifest.sourceBaseline;
 
 function assertEqual(observed, expected, description) {
   if (observed !== expected) throw new Error(`Source verification failed for ${description}`);
 }
 
 for (const name of Object.values(manifest.active).filter(name => name !== manifest.active.spec)) {
-  const hash = createHash('sha256').update(readFileSync(resolve(contracts, name))).digest('hex');
+  const hash = createHash('sha256').update(targetContract(name)).digest('hex');
   assertEqual(hash, manifest.sha256[name], name);
+}
+if (!targetContract('dictionary.json').equals(readFileSync(resolve(acceptance, 'stage9/sources/dictionary.json')))) {
+  throw new Error('Source verification failed for dictionary.json');
 }
 
 function verifyBlobs(ref, records) {
@@ -40,10 +44,10 @@ const executionReceipts = json(resolve(acceptance, 'stage9/execution-source-rece
 const routingReceipts = json(resolve(acceptance, 'stage9/routing-source-receipts.json'));
 const calculatorReceipts = json(resolve(acceptance, 'stage9/calculator-source-receipts.json'));
 verifyBlobs(architecture, [...executionReceipts, ...routingReceipts, ...calculatorReceipts]);
-const registry = json(resolve(contracts, manifest.active.registry));
+const registry = JSON.parse(targetContract(manifest.active.registry));
 const { allSourceReceipts, sourceReceipts } = registry;
 const oldRegistry = json(resolve(acceptance, 'stage9/registry.json'));
-const compatibility = json(resolve(contracts, 'registry-compatibility.json'));
+const compatibility = JSON.parse(targetContract('registry-compatibility.json'));
 for (const field of ['owners', 'catalogue', 'canonicalFamilies', 'specializedModes', 'structuredOutputs',
   'semanticBindingAdapters', 'executionPolicy', 'nonCalculatorParameters', 'nonCalculatorFacts',
   'adapterPolicies', 'nonCalculatorBindings', 'readCatalogue', 'extensionKeys']) {

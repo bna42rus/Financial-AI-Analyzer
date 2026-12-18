@@ -211,16 +211,16 @@ export function acceptanceValueAt(root:unknown,path:string){
   v=(v as Record<string,unknown>)[part];
  }return v;
 }
-function pointValuesMatch(actual:unknown,value:unknown){
+function pointValuesMatch(actual:unknown,value:unknown,ordered=false){
  const {metric,values}=value as {metric:string;values:string[]};
  if(!Array.isArray(actual))return false;
  const amounts=actual.map(row=>acceptanceValueAt(row,'values.'+metric));
- return amounts.every(n=>typeof n==='string')&&isDeepStrictEqual([...amounts].sort(),[...values].sort());
+ return amounts.every(n=>typeof n==='string')&&(ordered?isDeepStrictEqual(amounts,values):isDeepStrictEqual([...amounts].sort(),[...values].sort()));
 }
-export function evaluateChecks(response:unknown,checks:readonly Check[]){
+export function evaluateChecks(response:unknown,checks:readonly Check[],options:{orderedPointValues?:boolean}={}){
  return checks.flatMap(c=>{
   const actual=acceptanceValueAt(response,c.path);
-  const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:c.op==='contains'?typeof actual==='string'&&actual.includes(c.value as string):c.op==='point_values'?pointValuesMatch(actual,c.value):isDeepStrictEqual(actual,c.value);
+  const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:c.op==='contains'?typeof actual==='string'&&actual.includes(c.value as string):c.op==='point_values'?pointValuesMatch(actual,c.value,options.orderedPointValues):isDeepStrictEqual(actual,c.value);
   // Only test IDs/path/operation are exported automatically; expected and
   // actual contents remain in protected synthetic fixture/manual inspection.
   return ok?[]:[{check:c.id,path:c.path,op:c.op}];

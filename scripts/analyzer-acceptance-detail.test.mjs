@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseAcceptanceFixture,evaluateFixtureTurn,routeObservationSummary} from './analyzer-acceptance-fixture.ts';
+import {recognitionLegacyAssertions} from './analyzer-recognition-regression.ts';
 import {acceptanceClockDay,calendarExpected} from './analyzer-calendar-oracle.ts';
 const check={id:'groups',path:'answer.result.points',op:'point_values',value:{metric:'expenses',values:['100','200','200']}};
 const data={version:'cashneuro-acceptance-fixture/1',id:'proof',corpus:'public_dev',dataSet:'standard_ledger',scenarios:[{id:'one',links:['S27'],variant:'baseline',turns:[{text:'Расходы',status:'completed',route:'server',checks:[check],rowSelections:[{path:'answer.result.points',labels:[1,2,3]}]}]}]};
@@ -14,6 +15,12 @@ test('exact displayed group multiset and row identity catch same-total wrong dat
  assert.equal(evaluateFixtureTurn(turn(),response([{operationId:'a',values:{expenses:'300'}},rows[1],{operationId:'c',values:{expenses:'0'}}]),receipt,undefined,undefined,labels).checks[0].check,'groups');
  assert.equal(evaluateFixtureTurn(turn(),response([rows[0],rows[1],rows[1]]),receipt,undefined,undefined,labels).checks[0].check,'exact-displayed-rows');
  assert.equal(evaluateFixtureTurn(turn(),response(rows),receipt).checks[0].check,'exact-displayed-rows');
+});
+test('recognition regression retains the legacy assertion identity and checks the exact point sequence',()=>{
+ const fixture=parseAcceptanceFixture(JSON.stringify(data)),scenario=fixture.scenarios[0];
+ const migrated={caseId:'proof/one',fixture,scenario,turn:1,expected:scenario.turns[0],probeRequired:false};
+ assert.deepEqual(recognitionLegacyAssertions(migrated,response(rows)),[{id:'old:groups',status:'PASS'}]);
+ assert.deepEqual(recognitionLegacyAssertions(migrated,response([...rows].reverse())),[{id:'old:groups',status:'FAIL'}]);
 });
 test('closed fixture rejects arbitrary projection path, invalid labels and malformed point values',()=>{
  for(const patch of [{checks:[{...check,path:'answer.text'}]},{checks:[{...check,value:{metric:'__proto__',values:['1']}}]},{checks:[{...check,value:{metric:'expenses',values:[1]}}]},{rowSelections:[{path:'answer.result.points',labels:[1,1]}]}]){
