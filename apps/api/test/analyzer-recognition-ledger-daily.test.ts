@@ -68,8 +68,9 @@ test('trusted display preserves the known mean, distinct period sum, denominator
  const query=dailyRecognitionQuery(canonicalRequest,()=>({range,period,query:originalQuery}))!.query;
  const answer={ query, result:{totals:{expenses:'610000'}},
   analysis:{analysisMode:'calendar_daily_mean',statistic:'mean',unit:'money',value:'19677',sum:'610000',calendarDays:31,
+   mean:'122000',median:null,minimum:'1000',maximum:'450000',
    notes:['Полнота выписок не подтверждена']}} as Answer;
- assert.deepEqual(verifiedDailyMeanDisplay(answer,range),{query,analysis:answer.analysis});
+ assert.deepEqual(verifiedDailyMeanDisplay(answer,range),{query,analysis:{...answer.analysis,mean:null,median:null,minimum:null,maximum:null}});
  assert.equal(verifiedDailyMeanDisplay({...answer,analysis:{...answer.analysis!,sum:'19677'}},range),null);
  assert.equal(verifiedDailyMeanDisplay({...answer,analysis:{...answer.analysis!,calendarDays:0}},range),null);
  assert.equal(verifiedDailyMeanDisplay({...answer,query:{...query,grouping:'time'}},range),null);
@@ -126,7 +127,7 @@ test('C10 daily display rejects wrong provenance, detached analysis, inflated de
  const {recognitionDigest}=await import('../src/analyzer-recognition-wire.ts');
  const query=dailyRecognitionQuery(canonicalRequest,()=>({range,period,query:originalQuery}))!.query;
  const analysis={version:'cashneuro-analysis/1',analysisMode:'calendar_daily_mean',statistic:'mean',unit:'money',
-   value:'19677',sum:'610000',count:5,mean:'122000',median:null,minimum:'1000',maximum:'450000',calendarDays:31,
+   value:'19677',sum:'610000',count:5,mean:null,median:null,minimum:null,maximum:null,calendarDays:31,
    notes:['Полнота выписок не подтверждена.']} as const;
  const value = structuredClone({query,analysis});
  const provenance={locator:dailyLedgerDisplayLocator,owner:'ledger',scope:'known_workspace_accounts',
@@ -146,6 +147,19 @@ test('C10 daily display rejects wrong provenance, detached analysis, inflated de
  for(const p of [{...provenance,owner:'loan'},{...provenance,locator:'native_result'},{...provenance,queryDigest:'changed'}]){
   assert.equal(recognitionLedgerDailyMetadata({...output,fact:{...output.fact,provenance:p}} as unknown as Output),null);
  }
- const malformed={...output,fact:{...output.fact,value:{...value,analysis:{...analysis,calendarDays:30}}}} as unknown as Output;
- assert.equal(recognitionLedgerDailyMetadata(malformed),null);
+ for(const changed of [{calendarDays:30},{value:'19678'},{value:'-19677'},{sum:'615000'},
+    {mean:'122000'},{minimum:'1'},{maximum:'610000'}]){
+  const malformed={...output,fact:{...output.fact,value:{...value,analysis:{...analysis,...changed}}}} as unknown as Output;
+  assert.equal(recognitionLedgerDailyMetadata(malformed),null);
+ }
+ // Verify positive and negative half-kopeck ties on actual closed 2-day projection.
+ const twoPeriod={...period,end:'2026-10-03'};
+ const twoQuery={...query,filter:{from:period.start,through:'2026-10-02'}};
+ for(const sign of ['', '-']){
+  const valid={...output,fact:{...output.fact,
+    provenance:{...provenance,period:twoPeriod,queryDigest:recognitionDigest(twoQuery)},
+    value:{...value,query:twoQuery,analysis:{...analysis,calendarDays:2,sum:sign+'3',value:sign+'2'}}}} as unknown as Output;
+  assert.ok(recognitionLedgerDailyMetadata(valid));
+ }
+
 });

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { roundSignedRatio } from '../../../packages/analyzer/src/calculator-math-core.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import type { AnalysisResult } from '../../../packages/analyzer/src/analysis.ts';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
@@ -158,7 +159,9 @@ export function verifiedDailyMeanDisplay(answer: Answer, extent: Extent) {
       answer.result?.totals.expenses!==analysis.sum ||
       typeof analysis.calendarDays!=='number' || !Number.isSafeInteger(analysis.calendarDays) || analysis.calendarDays<=0 ||
       !Array.isArray(analysis.notes) || analysis.notes.some(note=>typeof note!=='string')) return null;
-  return {query,analysis};
+  // Shared analyzer produces these per-operation statistics as implementation
+  // detail. They are not per-day aggregates and do not belong in this result.
+  return {query,analysis:{...analysis,mean:null,median:null,minimum:null,maximum:null}};
 }
 
 export const dailyLedgerDisplayLocator = 'ledger_calendar_daily_mean';
@@ -166,8 +169,7 @@ export const dailyLedgerDisplayLocator = 'ledger_calendar_daily_mean';
 type DailyOutput = Awaited<ReturnType<typeof executeRecognitionPlan>>['outputs'][number]['outputs'][number];
 type Metadata = Required<Pick<Answer, 'query' | 'analysis'>>;
 const object = (v: JsonValue|undefined): v is JsonObject => !!v && typeof v === 'object' && !Array.isArray(v);
-const money = (v: JsonValue|undefined): v is string => typeof v === 'string' && integer.test(v);
-const maybeMoney = (v: JsonValue|undefined): v is string|null => v === null || money(v);
+const money = (v: JsonValue|undefined): v is string => typeof v === 'string' && v.length <= 64 && integer.test(v);
 /** Rehydrate only the exact stage-owned daily display receipt. C10 also
  * compares this projection to the actual answer before any commit. */
 export function recognitionLedgerDailyMetadata(output: DailyOutput): Metadata | null {
@@ -183,7 +185,7 @@ export function recognitionLedgerDailyMetadata(output: DailyOutput): Metadata | 
   const {version,analysisMode,statistic,unit: analysisUnit,value,sum,count,mean,median,minimum,maximum,notes,calendarDays}=a;
   if(Object.keys(a).length!==13 || version!=='cashneuro-analysis/1'|| analysisMode!=='calendar_daily_mean'||
      statistic!=='mean'||analysisUnit!=='money'||!money(value)||!money(sum)||typeof count!=='number'||
-     !Number.isSafeInteger(count)||count<0||!maybeMoney(mean)||median!==null||!maybeMoney(minimum)||!maybeMoney(maximum)||
+     !Number.isSafeInteger(count)||count<0||mean!==null||median!==null||minimum!==null||maximum!==null||
      !Array.isArray(notes)||notes.some(n=>typeof n!=='string')||
      !isDeepStrictEqual(notes,fact.quality==='partial'?['Полнота выписок не подтверждена.']:[]) ||
      typeof calendarDays!=='number'||!Number.isSafeInteger(calendarDays)||calendarDays<1 ||
@@ -192,7 +194,8 @@ export function recognitionLedgerDailyMetadata(output: DailyOutput): Metadata | 
     dateFact({precision:'day',date:period.start});
     dateFact({precision:'day',date:period.end});
     const dayMs=86_400_000, from=Date.parse(period.start), end=Date.parse(period.end);
-    if((end-from)/dayMs!==calendarDays)return null;
+    if((end-from)/dayMs!==calendarDays||
+        roundSignedRatio(BigInt(sum),BigInt(calendarDays)).toString()!==value)return null;
     const through=new Date(end-dayMs).toISOString().slice(0,10);
     const query=readCapability.parse({name:'query_finances',metric,grouping:'none',comparison:'none',
       filter:{from:period.start,through},options:{analysisMode,statistic}});

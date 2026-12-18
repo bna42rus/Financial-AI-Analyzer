@@ -1,3 +1,4 @@
+import {gradeStandardSelection} from '../apps/api/test/recognition-public-10a-contributors.ts';
 /** Public stage-10A only. Join exact frozen obligations to privately captured
  * request-scoped persisted HTTP evidence. Neither executes a request nor reads
  * a closed corpus. Process output is aggregate only. */
@@ -156,7 +157,7 @@ function loadCapture(options,turns,target) {
   const row=read(entry), o=byId.get(row.turnId);
   need(o&&!accepted.has(o.turnId));
   const articulations={};
-  for(const key of ['request','visibleResponse','stageJournal','routing']){
+  for(const key of ['request','visibleResponse','stageJournal','routing','execution','selectionCoverage']){
    const ref=row.evidence[key];
    if(ref)articulations[key]=read(ref);
   }
@@ -164,6 +165,13 @@ function loadCapture(options,turns,target) {
   const caseKey=o.kind+'/'+o.caseId,prev=histories.get(caseKey);
   need(!prev&&o.turn===1||prev&&o.turn===prev.turn+1&&JSON.stringify(prev.chat)===JSON.stringify(b.chat),'PUBLIC_10A_DIALOGUE_MISMATCH');
   histories.set(caseKey,{turn:o.turn,chat:b.chat});
+  if(o.kind==='migration'&&o.dataset==='standard_ledger'&&o.legacy.expected.selection!==undefined&&
+    articulations.selectionCoverage&&articulations.execution){
+   const evidence=articulations.selectionCoverage, journal=articulations.stageJournal;
+   const status=gradeStandardSelection(o.legacy.expected.selection,evidence,articulations.execution,
+    journal.publication,b.response,articulations.request,manifest.datasetSeals[o.dataset],journal.outcomes);
+   if(status!=='NOT_RUN')b.selection={status,evidenceRef:row.evidence.selectionCoverage.sha256};
+  }
   b.responseRef=row.evidence.visibleResponse.sha256;
   b.traceRef=row.evidence.routing?.sha256??row.evidence.stageJournal.sha256;
   accepted.set(o.turnId,b);
@@ -190,8 +198,9 @@ export function summarize10A(turns,accepted,grade){
   const expected=[...o.original,...o.criteria];
   const old=new Map(b&&o.legacy?recognitionLegacyAssertions(o.legacy,b.response).map(a=>[a.id,a.status]):[]);
   const assertions=[...expected,...gates].map(id=>({
-   id,status:old.get(id)??(id==='route_receipt'&&b?.trace?'PASS':'NOT_RUN'),
-   evidenceRef:old.has(id)?b.responseRef:(id==='route_receipt'&&b?.trace?b.traceRef:'NOT_RUN'),
+   id,status:old.get(id)??(id==='route_receipt'&&b?.trace?'PASS':id==='selection'&&b?.selection?b.selection.status:'NOT_RUN'),
+   evidenceRef:old.has(id)?b.responseRef:(id==='route_receipt'&&b?.trace?b.traceRef:
+    id==='selection'&&b?.selection?b.selection.evidenceRef:'NOT_RUN'),
   }));
   if(o.probeRequired){probe.expected++;probe.NOT_RUN++;}
   const item={o,report,assertions,verdict:'NOT_RUN'};

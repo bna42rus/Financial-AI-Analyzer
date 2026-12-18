@@ -1,3 +1,4 @@
+import { roundSignedRatio as rounded } from './calculator-math-core.ts';
 import {groupFilterSchema,parseGroupFilter,selectedGroupTotalLabel} from './group-filter.ts';
 import {factDisplay} from './fact-display.ts';
 import type {GroupFilter} from './group-filter.ts';
@@ -41,7 +42,6 @@ export type GroupChange={label:string;difference:string;filter:Query['filter']};
 type RecurringEstimate={monthlyMinor:string;yearlyMinor:string};
 type RecurringPayment={merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate;nextDate?:string;increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string];category?:'utilities'|'subscriptions'};
 export type AnalysisResult={analysisMode?:AnalysisMode;categoryShare?:{topMinor:string;totalMinor:string;percentageBps:string|null;count:number};calendarDays?:number;previousCalendarDays?:number;version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;percentageChange?:string|null;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number};recurringFlows?:RecurringFlowEvidence};
-const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
 const calendarMonthIndex=(date:string)=>Number(date.slice(0,4))*12+Number(date.slice(5,7));
 const dayMillis=86400000;
@@ -67,7 +67,13 @@ export const countMetric=(m:Metric)=>m==='attention'||m==='operation_count';
 /** Review candidates, not a declaration that all purchases are optional. */
 const reviewableExpenseCategories=new Set(['еда вне дома','кафе и рестораны','рестораны и кафе','развлечения и хобби','развлечения']);
 export function reviewableExpenseCategory(label:string){return reviewableExpenseCategories.has(label.normalize('NFKC').trim().toLocaleLowerCase('ru-RU'));}
-export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog)):AnalysisResult{
+/** Private observer of the same selected terminal-part scan, not a row
+ * selection capability. Callers must bind its output to the real result. */
+export type ObserveMetricContributors=(value:Readonly<{
+ metric:'income'|'expenses'; from:string;through:string; statistic:'sum'|'mean'; sum:string;
+ operationIds:readonly string[];
+}>)=>void;
+export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
  const selected=select(filter);
  const values:bigint[]=[],qualifying:OperationRow[]=[];
@@ -202,6 +208,17 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
   answer.notes.push('Повторные платежи — кандидаты для проверки, а не подтверждённые активные подписки. Одно списание не доказывает регулярность; повторные покупки также могут не быть подпиской.');
   if(answer.recurring.some(p=>p.sameAmountCloseDates))answer.notes.push('Близкие списания — одинаковые суммы одному получателю с разницей не более двух дней. Проверьте их перед выводом о дубле.');
  }
+ // Same actual rows used above, never connected invalidation dependencies.
+ // Only the whole bounded period total/daily mean has selection semantics.
+ if(observeContributors&&qualifying.length<=1000&&query.grouping==='none'&&query.comparison==='none'&&
+  (metric==='income'||metric==='expenses')&&filter.from&&filter.through&&
+  Object.keys(filter).length===2&&filter.from===query.filter.from&&filter.through===query.filter.through&&
+  (Object.keys(options).length===0&&statistic==='sum'||
+   Object.keys(options).length===2&&statistic==='mean'&&options.analysisMode==='calendar_daily_mean')){
+  const ids=qualifying.map(op=>op.id).sort();
+  if(new Set(ids).size===ids.length)observeContributors(Object.freeze({metric,from:filter.from,through:filter.through,
+   statistic,sum:stats.sum,operationIds:Object.freeze(ids)}));
+ }
  return answer;
 }
 
@@ -259,8 +276,8 @@ export function operationExtremum(query:Query){
 }
 
 /** Group-level statistics use the exact drill-down filter, including comparison-only buckets. */
-export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog)){
- const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select),stat=query.options?.statistic;
+export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors){
+ const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select,observeContributors),stat=query.options?.statistic;
  if(operationExtremum(query)&&result.tablePoints){
   const extrema=analysis.value===null?[]:result.tablePoints.filter(point=>point.values[query.metric]===analysis.value);
   const previewSize=50;

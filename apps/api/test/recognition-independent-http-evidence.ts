@@ -1,3 +1,4 @@
+import { metricContributorDigest } from '../src/analyzer-recognition-metric-selection.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { localRecognitionRouteTrace } from './recognition-local-route-evidence.ts';
 import { recordDeliveredCoverage } from '../../../scripts/analyzer-recognition-release-accounting.ts';
@@ -57,10 +58,11 @@ function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane
  const plan=stages.find(s=>s.stage==='compiled_plan');
  const semantic=stages.find(s=>s.stage==='verified_synthetic_semantic'||s.stage==='verified_local_semantic');
  const coordinator=stages.find(s=>s.stage==='coordinator_trace');
+ const selectionStage=stages.find(s=>s.stage==='verified_metric_selection');
  const coordinatorTrace=coordinator?.trace;
  if(coordinator&&(stages.at(-1)!==coordinator||coordinatorTrace?.stages.at(-1)?.stage!=='committed'))return invalid();
  const semanticStage=lane==='local'?'verified_local_semantic':'verified_synthetic_semantic';
- if (stages.length!==Number(!!plan)+Number(!!semantic)+Number(!!coordinator)||semantic&&semantic.stage!==semanticStage||
+ if (stages.length!==Number(!!plan)+Number(!!semantic)+Number(!!coordinator)+Number(!!selectionStage)||semantic&&semantic.stage!==semanticStage||
      semantic&&plan&&stages.indexOf(plan)<=stages.indexOf(semantic)) return invalid();
  // The original single-root certificate has one source proof. New compound
  // envelopes carry the ordered set; the first alias cannot substitute for others.
@@ -73,7 +75,19 @@ function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane
      !isDeepStrictEqual(plan.nodes,staged.outcomes.flatMap(o=>o.nodes??[]))||
      !isDeepStrictEqual(plan.nodes,proofs(plan).map(p=>p.node)))) return invalid();
  if (plan&&semantic&&!isDeepStrictEqual(proofs(plan),proofs(semantic))) return invalid();
- return {coordinatorTrace, ...(plan?{plan}:{}),...(semantic?{semantic}:{})};
+ const selection=selectionStage?.selection;
+ if(selectionStage){
+  const roots=staged.execution?.outputs, root=roots?.length===1?roots[0]:undefined;
+  const output=root?.outputs.length===1?root.outputs[0]:undefined, fact=output?.fact;
+  const b=selectionStage.selection.binding;
+  if(lane!=='local'||!plan||!coordinator||stages.indexOf(plan)>=stages.indexOf(selectionStage)||
+   stages.indexOf(selectionStage)>=stages.indexOf(coordinator)||!root||!output||!fact||fact.quality==='unavailable'||
+   b.requestId!==publication.requestId||b.basisDigest!==publication.basisDigest||b.planDigest!==publication.planDigest||
+   b.stepId!==root.id||b.queryDigest!==fact.provenance.queryDigest||b.metric!==fact.provenance.metric||
+   fact.provenance.metricContributorsDigest!==selectionStage.selection.digest||
+   metricContributorDigest(b,selectionStage.selection.operationIds)!==selectionStage.selection.digest)return invalid();
+ }
+ return {coordinatorTrace, ...(plan?{plan}:{}),...(semantic?{semantic}:{}),...(selection?{selectionCoverage:selection}:{})};
 }
 
 /**

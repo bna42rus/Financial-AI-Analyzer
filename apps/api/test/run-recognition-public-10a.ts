@@ -112,9 +112,14 @@ async function run(args:string[]){
         const actualSeal=await inspect();
         if(actualSeal?.sealSha256!==workspace.sealSha256||completed.financialBeforeHash!==completed.financialAfterHash)
           throw Error('PUBLIC_10A_DATASET_OR_EFFECTS_CHANGED');
+        // The labels' seal preimage and actual synthetic contributor IDs
+        // stay in this restricted private capture, never in the app or report.
+        const selection=completed.evidence.selectionCoverage;
+        const {selectionCoverage:_privateSelection,...artifacts}=completed.evidence;
         capture.record({turnId:'migration/'+entry.caseId+'/'+row.turn,scenarioId:entry.caseId,fixtureId:row.fixture.id,
-          ...completed,evidence:{...completed.evidence,request:{...completed.evidence.request,dataset:actualSeal.dataSet,
-          datasetSeal:actualSeal.sealSha256,fixtureSha256:row.fixture.sha256}}});
+          ...completed,evidence:{...artifacts,request:{...artifacts.request,dataset:actualSeal.dataSet,
+          datasetSeal:actualSeal.sealSha256,fixtureSha256:row.fixture.sha256},
+          ...(selection&&row.expected.selection!==undefined?{selectionCoverage:{selection,seal}}:{})}});
         observedTurns++;
         const route=completed.evidence.stageJournal.localRouteTrace;
         if(!route){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}

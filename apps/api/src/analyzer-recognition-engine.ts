@@ -1,3 +1,4 @@
+import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { calculatorText } from '../../../packages/analyzer/src/calculators.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
@@ -48,7 +49,9 @@ type RegisteredGraphPorts = ReturnType<typeof recognitionMoneyResultPercentagePo
   ReturnType<typeof recognitionLedgerComparisonPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
-export type RecognitionHttpStageObservation = Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
+export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
+  stage:'verified_metric_selection'; selection:RecognitionMetricSelection
+}> | Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionSemantic; taskId: string; sourceProof: ObservedSourceProof } |
   { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']; sourceProof: ObservedSourceProof } |
   ({ stage: 'compiled_plan'; sourceProof: ObservedSourceProof } & Pick<SealedRecognitionPlan, 'plan' | 'planDigest' | 'registryHash' |
@@ -336,7 +339,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         frame.basisDigest === issued.source.frame.basisDigest) source = issued.source;
     return { sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest, evidence: { authority: source ? 'issued' : 'unavailable' } };
   };
-  const ledger = recognitionLedgerExecutionPorts(context);
+  const ledger = recognitionLedgerExecutionPorts(context, !!captureStage);
   const calculator = recognitionCalculatorExecutionPorts();
   function port(d: RecognitionExecution) {
     if (handledLedger(d.key) && d.owner === 'ledger') return ledger;
@@ -545,7 +548,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
       } else answer=answerFrom(staged,usedMock,proofs);
       await runtime.beforePublication?.();
-      return context.commit(staged, answer, [...transactions].sort(), deadline, [...files].sort());
+      const committed=await context.commit(staged, answer, [...transactions].sort(), deadline, [...files].sort());
+      const rows=staged.execution?.outputs;
+      if(committed&&captureStage&&plan&&!usedMock&&rows?.length===1&&rows[0]!.outputs.length===1) {
+        const row=rows[0]!, fact=row.outputs[0]!.fact, selection=lineage?.get(row.id)?.selection;
+        if(selection&&fact.quality!=='unavailable'&&fact.provenance.metricContributorsDigest===selection.digest) {
+          captureStage({stage:'verified_metric_selection',requestId:plan.requestId,sourceDigest:plan.sourceDigest,
+            basisDigest:plan.basisDigest,selection});
+        }
+      }
+      return committed;
     },
     // The durable lease is always released by the outer store's finally block.
     release: async () => {},

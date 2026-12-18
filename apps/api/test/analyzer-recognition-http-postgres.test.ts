@@ -25,6 +25,7 @@ let local: Awaited<ReturnType<typeof createServer>>;
 let mock: Awaited<ReturnType<typeof createServer>>;
 let firstCookie: string, foreignCookie: string, generation: string, foreignGeneration: string;
 let legacyCalls = 0, mockCalls = 0;
+let standardFixtureLabels:ReadonlyMap<number,string> = new Map();
 const password = 'Synthetic recognition HTTP password 128!';
 const localQuestion = 'Доходы за октябрь 2026 года';
 const referenceTask = { action: 'compute', subject: 'report', operation: 'sum', parameters: { 'analysis.metric': 'income' },
@@ -117,8 +118,9 @@ before(async () => {
     await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')", [user]);
     await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1", [user]);
     await within(user, async db => {
-      await seedAnalyzerStandardLedger(db, user, user === 'second' ?
+      const seeded=await seedAnalyzerStandardLedger(db, user, user === 'second' ?
         ['2026-10-09', 'T', 'transfer_in', 99999, 'Постороннее учебное поступление', 'salary'] : undefined);
+      if(user==='first')standardFixtureLabels=seeded;
       const workspace = await financeView(db, user);
       if (user === 'first') generation = workspace.generation;
       else foreignGeneration = workspace.generation;
@@ -1108,6 +1110,17 @@ test('verified October ledger sum exposes read-only compatibility metadata witho
   assert.equal(output.fact.value,reply.answer.analysis.value);
   assert.equal(output.fact.provenance.unit,'RUB');
   assert.equal(output.fact.provenance.scope,'known_workspace_accounts');
+  const selection=artifacts.evidence.selectionCoverage;
+  assert.ok(selection,'the actual effective terminal-part selection must be captured');
+  assert.deepEqual(selection.operationIds,[1,2,3,4,8].map(n=>standardFixtureLabels.get(n)!).sort());
+  assert.equal(selection.binding.sum,'610000');
+  assert.equal(selection.digest,output.fact.provenance.metricContributorsDigest);
+  const links=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1',[requestBody.id])).rows;
+  assert.ok(links.length>selection.operationIds.length,'invalidation scope is not metric selection');
+  assert.ok(selection.operationIds.every(id=>links.some(link=>link.transaction_id===id)),
+    'every actual contributor must invalidate the published result; connected dependencies may be wider');
+  assert.ok(selection.operationIds.every(id=>!JSON.stringify(reply.answer).includes(id)));
+  assert.ok(selection.operationIds.every(id=>!JSON.stringify(artifacts.evidence.execution).includes(id)));
   assert.equal((await pg.owner.query('SELECT context FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
     ['first',requestBody.id])).rows[0].context,null);
   const replay=await route(local,requestBody);
@@ -1257,6 +1270,63 @@ test('Recognition-owned message IDs cannot authorize legacy details, proposals, 
  }
 });
 
+test('calendar daily mean preserves the read-only verified partial result, denominator and unchanged request controls', async () => {
+  for (const [question,value,sum,days,from,through] of [
+    ['Сколько трачу за день, включая дни без операций, за октябрь 2026','19677','610000',31,'2026-10-01','2026-10-31'],
+    ['Посчитай средние траты за день с учетом дней без операций за ноябрь 2026','24667','740000',30,'2026-11-01','2026-11-30'],
+    ['Рассчитай средние расходы на календарный день по всем календарным дням с 1 по 10 октября 2026','46000','460000',10,'2026-10-01','2026-10-10'],
+    ['Сколько трачу за день, включая дни без операций, с 10 по 10 ноября 2026','-40000','-40000',1,'2026-11-10','2026-11-10'],
+  ] as const) {
+    const { requestBody, reply, artifacts } = await checkedLocal(question,await ensureUnfilteredRecognitionScope());
+    assert.equal(reply.result.status,'partial',question);
+    assert.equal(reply.result.understandingCalls,0);
+    assert.equal(await reservations(requestBody.id),0);
+    assert.equal(artifacts.financialAfterHash,artifacts.financialBeforeHash);
+    const {query,analysis}=reply.answer;
+    assert.equal(query.metric,'expenses');
+    assert.equal(query.grouping,'none');
+    assert.equal(query.filter.from,from);
+    assert.equal(query.filter.through,through);
+    assert.equal(analysis.analysisMode,'calendar_daily_mean');
+    assert.equal(analysis.calendarDays,days);
+    assert.equal(analysis.value,value);
+    assert.equal(analysis.sum,sum);
+    assert.match(analysis.notes[0],/Полнота выписок не подтверждена/u);
+    for(const legacy of ['widget','result','proposal'])assert.ok(!Object.hasOwn(reply.answer,legacy));
+    assert.deepEqual(artifacts.evidence.plan!.plan.outputs.map(o=>o.output),[recognitionResultKey]);
+    const fact=artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+    assert.equal(fact.quality,'partial');
+    assert.equal(fact.referenceEligible,false);
+  }
+});
+
+test('calendar mean refuses unknown zero and cannot be reused as a scalar sum or detachable C06 head', async () => {
+  const sources=await seedEmptyCoverage('2020-04-01','2020-04-30');
+  const revision=await ensureUnfilteredRecognitionScope();
+  const exact=await checkedLocal('Средние расходы за календарный день за апрель 2020',revision);
+  assert.equal(exact.reply.result.status,'ok');
+  assert.equal(exact.reply.answer.analysis.value,'0');
+  assert.equal(exact.reply.answer.analysis.calendarDays,30);
+  assert.deepEqual(exact.reply.answer.analysis.notes,[]);
+  const fact=exact.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+  assert.equal(fact.quality,'exact');
+  assert.equal(fact.referenceEligible,false);
+  const links=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+    ['first',exact.requestBody.id])).rows.map(r=>r.file_id);
+  assert.deepEqual(links,sources);
+  const edit={...nextTurn(exact.requestBody,'А за ноябрь 2026 года?')};
+  const retry=await route(local,edit);
+  assert.equal(retry.statusCode,200,retry.body);
+  assert.equal(retry.json().result.planDigest,null);
+  assert.equal(retry.json().answer.mode,'unavailable');
+  assert.equal(await reservations(edit.id),0);
+  const incomplete=await checkedLocal('Средние расходы за календарный день за февраль 2021',revision);
+  assert.equal(incomplete.reply.result.status,'unavailable');
+  assert.equal(incomplete.reply.answer.analysis,undefined);
+  assert.equal(incomplete.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact.quality,'unavailable');
+  assert.equal(await reservations(incomplete.requestBody.id),0);
+});
+
 test('owned analyzer-state verifies only the active stale recognition receipt and never displays an unchecked old amount',async()=>{
  const initialGlobal=Number((await pg.owner.query("SELECT revision FROM finance.analyzer_globals WHERE user_id='first'")).rows[0]?.revision??0);
  const reset=await call(local,'/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:initialGlobal,filter:{},touched:['period']}},firstCookie);
@@ -1337,34 +1407,4 @@ test('owned analyzer-state verifies only the active stale recognition receipt an
   assert.equal(old.statusCode,409,old.body);assert.equal(old.json().code,'AI_CHAT_PROTOCOL_CHANGED');
  }finally{await noRuntimeReset.close();}
 
-});
-
-test('calendar daily mean preserves the read-only verified partial result, denominator and unchanged request controls', async () => {
-  for (const [question,value,sum,days,from,through] of [
-    ['Сколько трачу за день, включая дни без операций, за октябрь 2026','19677','610000',31,'2026-10-01','2026-10-31'],
-    ['Посчитай средние траты за день с учетом дней без операций за ноябрь 2026','24667','740000',30,'2026-11-01','2026-11-30'],
-    ['Рассчитай средние расходы на календарный день по всем календарным дням с 1 по 10 октября 2026','46000','460000',10,'2026-10-01','2026-10-10'],
-    ['Сколько трачу за день, включая дни без операций, с 10 по 10 ноября 2026','-40000','-40000',1,'2026-11-10','2026-11-10'],
-  ] as const) {
-    const { requestBody, reply, artifacts } = await checkedLocal(question);
-    assert.equal(reply.result.status,'partial',question);
-    assert.equal(reply.result.understandingCalls,0);
-    assert.equal(await reservations(requestBody.id),0);
-    assert.equal(artifacts.financialAfterHash,artifacts.financialBeforeHash);
-    const {query,analysis}=reply.answer;
-    assert.equal(query.metric,'expenses');
-    assert.equal(query.grouping,'none');
-    assert.equal(query.filter.from,from);
-    assert.equal(query.filter.through,through);
-    assert.equal(analysis.analysisMode,'calendar_daily_mean');
-    assert.equal(analysis.calendarDays,days);
-    assert.equal(analysis.value,value);
-    assert.equal(analysis.sum,sum);
-    assert.match(analysis.notes[0],/Полнота выписок не подтверждена/u);
-    for(const legacy of ['widget','result','proposal'])assert.ok(!Object.hasOwn(reply.answer,legacy));
-    assert.deepEqual(artifacts.evidence.plan!.plan.outputs.map(o=>o.output),[recognitionResultKey]);
-    const fact=artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
-    assert.equal(fact.quality,'partial');
-    assert.equal(fact.referenceEligible,false);
-  }
 });

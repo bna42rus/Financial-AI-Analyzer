@@ -1,3 +1,6 @@
+import type { ObserveMetricContributors } from '../../../packages/analyzer/src/analysis.ts';
+import { metricContributorDigest } from './analyzer-recognition-metric-selection.ts';
+import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { readCapability } from '../../../packages/analyzer/src/registry.ts';
 import { dateFact, operationDay } from '../../../packages/finance-core/src/model.ts';
@@ -16,11 +19,11 @@ import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 import { readStatementCoverageWithLineage } from './import-statement-coverage.ts';
 import { operationsDataset } from './operations.ts';
 
+type RootLineage = Readonly<{ transactions:readonly string[]; statements:readonly string[]; selection?:RecognitionMetricSelection }>;
 type Receipt = Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutput' | 'verifyIndependentOutput'> & {
   // For the server-side finalizer after successful staging only; never goes on the wire.
-  readVerifiedRootLineages(plan: SealedRecognitionPlan, ids: readonly string[]): Promise<ReadonlyMap<string, Readonly<{
-    transactions: readonly string[]; statements: readonly string[] }>> | null>;
+  readVerifiedRootLineages(plan: SealedRecognitionPlan, ids: readonly string[]): Promise<ReadonlyMap<string, RootLineage> | null>;
   readVerifiedDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
   readVerifiedStatementDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
 };
@@ -58,7 +61,7 @@ function queryFor(input: JsonObject, inherited: boolean) {
 /** A local ledger leaf for a claimed recognition turn. Access, cancellation,
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
-export function recognitionLedgerExecutionPorts(context: Context): Ports {
+export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false): Ports {
   const { within, basis, readRecognitionExtraction } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -79,9 +82,9 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
   };
   // Only a proved unfiltered basis can use the all-known-accounts recipe.
   const inherited = !recognitionHasUnfilteredLedgerScope(basis);
-  const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt; dependencyIds: readonly string[]; statementFileIds: readonly string[] }>>();
+  const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt; dependencyIds: readonly string[]; statementFileIds: readonly string[]; selection?: RecognitionMetricSelection }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
-  const verified = new WeakMap<SealedRecognitionPlan, Map<string, { transactions: readonly string[]; statements: readonly string[] }>>();
+  const verified = new WeakMap<SealedRecognitionPlan, Map<string, RootLineage>>();
   return {
     async readVerifiedRootLineages(plan, ids) {
       // No new ledger read and only one current access/lease check for every
@@ -89,11 +92,11 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
       if (!ids.length || new Set(ids).size !== ids.length) return null;
       return within(async () => {
         const byStep = verified.get(plan);
-        const selected = new Map<string, Readonly<{ transactions: readonly string[]; statements: readonly string[] }>>();
+        const selected = new Map<string, RootLineage>();
         for (const id of ids) {
           const row = byStep?.get(id);
           if (!row) return null; // never silently skip a missing receipt
-          selected.set(id, Object.freeze({ transactions: row.transactions, statements: row.statements }));
+          selected.set(id, row);
         }
         return selected;
       });
@@ -122,10 +125,11 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
       const selected = new Set([...plan.plan.outputs.filter(row => row.ref === stepId).map(row => row.output),
         ...plan.bindings.filter(row => row.producer === stepId).map(row => row.output)]);
       const inputDigest = recognitionDigest(step);
-      const emit = (status: Receipt['status'], outputs: Receipt['outputs'], dependencyIds: readonly string[] = [], statementFileIds: readonly string[] = []) => {
+      const emit = (status: Receipt['status'], outputs: Receipt['outputs'], dependencyIds: readonly string[] = [],
+        statementFileIds: readonly string[] = [], selection?:RecognitionMetricSelection) => {
         const receipt = freezeRecognitionValue({ stepId, executionKey: execution.key, basisDigest, status, outputs });
         if (!issued.has(plan)) issued.set(plan, new Map());
-        issued.get(plan)!.set(stepId, { inputDigest, receipt, dependencyIds, statementFileIds });
+        issued.get(plan)!.set(stepId, { inputDigest, receipt, dependencyIds, statementFileIds, selection });
         return receipt;
       };
       const unavailable = (reason: string) => emit('unavailable',
@@ -165,8 +169,13 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
             return unavailable('ledger_calendar_basis_not_supported');
           }
         }
+        const observed: {value?:Parameters<ObserveMetricContributors>[0]; repeated?:true} = {};
         const { answer, dependencyIds } = await calculateAnalyzerQuery(db, ownerId, query, now,
-          { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone }, dataset);
+          { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone,
+            ...(observeMetricSelection ? { observeMetricContributors(value) {
+              if (observed.value) observed.repeated = true;
+              else observed.value = value;
+            } } : {}) }, dataset);
         const value = answer.result?.totals[query.metric], analysis = answer.analysis;
         const dailyDisplay = daily ? verifiedDailyMeanDisplay(answer,range) : null;
         if (answer.generation !== generation || answer.revision !== dataRevision ||
@@ -197,8 +206,26 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
         const exact = coverage.status === 'reconciled';
         if (!exact && (value === '0' || dailyDisplay?.analysis.value === '0')) return unavailable('ledger_unverified_zero');
         const quality = exact ? 'exact' : 'partial';
+        const queryDigest = recognitionDigest(query);
+        let selection:RecognitionMetricSelection|undefined;
+        const seen = observed.value;
+        // A contributing operation not included in invalidation lineage could
+        // survive deletion. Unlike a missing optional observation, this is a
+        // contradictory adapter result: do not publish the witnessed turn.
+        if (seen && !seen.operationIds.every(id=>dependencies.has(id))) {
+          throw new TypeError('ANALYZER_LEDGER_CONTRIBUTOR_DEPENDENCY_MISMATCH');
+        }
+        if (seen && !observed.repeated && seen.metric === query.metric && seen.statistic === analysis.statistic &&
+            seen.from === range.from && seen.through === range.through && seen.sum === analysis.sum &&
+            seen.operationIds.length === analysis.count) {
+          const {operationIds,...money}=seen;
+          const binding={...money,requestId:plan.requestId,basisDigest,planDigest:plan.planDigest,stepId,queryDigest};
+          const digest=metricContributorDigest(binding,operationIds);
+          if(digest)selection=freezeRecognitionValue({binding,operationIds,digest});
+        }
         const provenance = { basisDigest, planDigest: plan.planDigest, registryHash: plan.registryHash, stepId,
-          owner: execution.owner, inputDigest, queryDigest: recognitionDigest(query), dataRevision, accessRevision,
+          owner: execution.owner, inputDigest, queryDigest, dataRevision, accessRevision,
+          ...(selection?{metricContributorsDigest:selection.digest}:{}),
           source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: daily ? 'daily_rate' : 'period_total', unit: 'RUB',
           encoding: 'minor_integer_string', metric: query.metric, period, coverage,
           ...(daily ? {locator:dailyLedgerDisplayLocator} :
@@ -210,7 +237,7 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
               notes:exact?[]:['Полнота выписок не подтверждена.']}} as unknown as JsonObject :
             { metric: query.metric, totalMinor: value, period, coverage, scope: 'known_workspace_accounts' },
             type: 'display_result', role: 'display', referenceEligible: false, provenance }])),
-          Object.freeze([...dependencyIds]), statementFileIds);
+          Object.freeze([...dependencyIds]), statementFileIds, selection);
       });
     },
     async verifyResult(result, step, execution, plan) {
@@ -229,7 +256,7 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
         const record = issued.get(plan)?.get(result.stepId);
         if (!record) return false;
         if (!verified.has(plan)) verified.set(plan, new Map());
-        verified.get(plan)!.set(result.stepId, { transactions: record.dependencyIds, statements: record.statementFileIds });
+        verified.get(plan)!.set(result.stepId, Object.freeze({ transactions: record.dependencyIds, statements: record.statementFileIds, selection:record.selection }));
       }
       return valid;
     },
