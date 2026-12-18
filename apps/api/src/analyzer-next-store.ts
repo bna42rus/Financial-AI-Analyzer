@@ -32,7 +32,8 @@ import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
 import type {RecognitionCertificate,RecognitionDispatch} from './analyzer-recognition-dispatch.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
-import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import type {RecognitionCalculatorClarification,RecognitionCalculatorClarificationCompletion} from './analyzer-recognition-calculator-binding.ts';
 import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
 import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
@@ -90,7 +91,15 @@ export function isIssuedRecognitionLedgerHead(witness:unknown,frame:RecognitionS
  const issued=issuedLedgerHeads.get(witness);
  return !!issued&&issued.requestId===frame.requestId&&issued.sourceDigest===frame.sourceDigest&&issued.basisDigest===frame.basisDigest;
 }
+const issuedCalculatorContinuations=new WeakMap<object,RecognitionSourceFrame>();
+export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:RecognitionSourceFrame):
+ value is RecognitionCalculatorClarificationCompletion {
+ if(!value||typeof value!=='object')return false;
+ const issued=issuedCalculatorContinuations.get(value);
+ return !!issued&&issued.requestId===frame.requestId&&issued.sourceDigest===frame.sourceDigest&&issued.basisDigest===frame.basisDigest;
+}
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
+ readRecognitionCalculatorContinuation():Promise<RecognitionCalculatorClarificationCompletion|null>;
  readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[]):Promise<boolean>;
 }>;
@@ -146,6 +155,28 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
  const displayPolicy=publicationExecute?await import('./analyzer-recognition-display-policy.ts'):undefined;
  const hashSource=()=>createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
+ type AdmissionSource=Readonly<{frame:RecognitionSourceFrame;issued:IssuedSource;
+  catalogSource:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>;completion?:RecognitionCalculatorClarificationCompletion}>;
+ let admissionSource:AdmissionSource|undefined;
+ let issuedCalculatorContinuation:RecognitionCalculatorClarificationCompletion|undefined;
+ const bindAdmittedCalculatorReply=async(db:PoolClient,gap:RecognitionCalculatorClarification,expected:Expected,
+  input:{now:string;global?:unknown},anchorExact:string,periodExact:string):Promise<AdmissionSource>=>{
+  // Only for the active authenticated question and only for an apparent
+  // explicit slot assignment. The normal route retains lazy extraction.
+  const sourceModule=await import('./analyzer-recognition-entity-source.ts');
+  const calculator=await import('./analyzer-recognition-calculator-binding.ts');
+  const basis=reader!.recognitionBasis({request,expected,input,anchorExact,periodExact},true);
+  const frame=Object.freeze({requestId:body.id,sourceDigest:hashSource(),basisDigest:recognition!.wire.recognitionDigest(basis)});
+  const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+  const catalogSource=await yandexCatalogWithNameEvidence(db,userId);
+  const issued=Object.freeze(sourceModule.issueRecognitionCatalogSource(frame,body.text,catalogSource,budget));
+  if(issued.status!=='issued')return {frame,issued,catalogSource};
+  const extraction=await import('./analyzer-recognition-extraction-source.ts');
+  revokeIssuedHandle=()=>extraction.retireRecognitionExtractionSource(issued.source);
+  const proposed=calculator.proposeRecognitionCalculatorClarificationCompletion(gap,issued.source,basis,budget);
+  if(proposed.status==='invalid_reply')return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+  return {frame,issued,catalogSource,...(proposed.status==='completion_proposed'?{completion:proposed.completion}:{})};
+ };
  const submitted=recognition?createHmac('sha256',key).update('recognition-input/1\0'+
   stableJSON({userId,...body,text:rawText})).digest('hex'):undefined;
  const request={version:nextStoreVersion,body,binding:provider.binding,...(recognition?{
@@ -160,7 +191,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  let sourceRetired=false,revokeIssuedHandle:(()=>void)|undefined;
  let issuedLedgerHead:RecognitionLedgerHead|undefined,ledgerHeadWasIssued=false;
  const retireLedgerHead=()=>{if(issuedLedgerHead)issuedLedgerHeads.delete(issuedLedgerHead);issuedLedgerHead=undefined;};
- const retireSource=()=>{sourceRetired=true;revokeIssuedHandle?.();retireLedgerHead();};
+ const retireSource=()=>{
+  sourceRetired=true;revokeIssuedHandle?.();retireLedgerHead();
+  if(issuedCalculatorContinuation){issuedCalculatorContinuations.delete(issuedCalculatorContinuation);issuedCalculatorContinuation=undefined;}
+ };
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
   const db=await pool.connect();
   let destroy=false;
@@ -273,14 +307,28 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(global.revision!==body.globalRevision||(await db.query('SELECT invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0].invalidated)fail('AI_CONTEXT_CHANGED');
    const checkpoint=await savedContext(db),count=Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,body.chatId])).rows[0].n);
    if(count>=100)fail('MESSAGE_LIMIT');if(!checkpoint&&count)fail('AI_CHAT_PROTOCOL_CHANGED');
-   if(checkpoint&&publication){
-    if(!await reader!.readPublicationHead(db,checkpoint))fail('AI_STATE_CHANGED');
-   }else if(checkpoint)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
+   const previous=checkpoint&&publication?await reader!.readPublicationHead(db,checkpoint):null;
+   if(checkpoint&&publication&&!previous)fail('AI_STATE_CHANGED');
+   if(checkpoint&&!publication)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
    const at=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
    const calendar=profileCalendar(at,now.timezone),cycle=await analyzerCycle(db,userId);if(!cycle)fail('AI_BUDGET_PERIOD_REQUIRED');
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
    const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const,erasureRevision:now.erasureRevision}:{}),
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,timezone:now.timezone};
+   if(previous&&previous.expected.erasureRevision===expected.erasureRevision&&
+     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
+     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
+     recognitionHasUnfilteredLedgerScope(previous.recordedBasis)){
+    const gap=reader!.calculatorGapFromPublication(previous);
+    if(gap){
+     // The existing per-chat advisory lock and workspace lock are held.
+     // Persist the exact current question target in this immutable lease,
+     // and parse/rebind the new literal in the same admission transaction.
+     expected.clarificationTargetDigest=gap.digest;
+     if(body.text.includes(':'))
+      admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,expected,input,cycle.anchorExact,cycle.startExact);
+    }
+   }
    // Only a new request in the same authorized chat may retire an expired
    // claim that cannot execute against these revisions. Retain all paid
    // receipts and unknown holds. A still-valid pending request is resumable
@@ -321,7 +369,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(now.workspace.revision!==expected.dataRevision||now.accessRevision!==expected.accessRevision||now.timezone!==expected.timezone||
     publication&&!canResumeErasure(expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
-    active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion))fail('AI_CONTEXT_CHANGED');
+    (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
+      active.expected.clarificationTargetDigest!==expected.clarificationTargetDigest)))fail('AI_CONTEXT_CHANGED');
    await guardGlobal(db,expected,claim.row.input.global);
    const checkpoint=await savedContext(db);
    if((checkpoint?.mac??null)!==expected.checkpointMac||
@@ -362,7 +411,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        u.inputTokens>row.quoted_input_tokens||u.outputTokens>row.quoted_output_tokens))fail('AI_COST_RECONCILIATION_REQUIRED');
     }
    }
-   return {checkpoint:await savedContext(db),catalogSource:await yandexCatalogWithNameEvidence(db,userId),receipt:recovered};
+   const checkpoint=await savedContext(db);
+   if(expected.clarificationTargetDigest&&body.text.includes(':')&&!admissionSource){
+    // Expired-owner recovery checks the same immutable target before
+    // issuing another turn-scoped capability; completed IDs never enter.
+    const previous=checkpoint?await reader!.readPublicationHead(db,checkpoint):null;
+    const target=previous&&reader!.calculatorGapFromPublication(previous);
+    if(!target||target.digest!==expected.clarificationTargetDigest)return fail('AI_STATE_CHANGED');
+    admissionSource=await bindAdmittedCalculatorReply(db,target.pending,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact);
+   }
+   return {checkpoint,catalogSource:admissionSource?.catalogSource??await yandexCatalogWithNameEvidence(db,userId),receipt:recovered};
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
@@ -441,10 +499,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   await persist();
   const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalogSource.catalog,timezone:expected.timezone};
   const contextWithin:NextStoreContext['within']=action=>within(async db=>{await guard(db);return action(db);});
-  let nameEvidence:ReturnType<BindNames>|undefined,issuedSource:IssuedSource|undefined,sourceFrame:RecognitionSourceFrame|undefined;
+  let nameEvidence:ReturnType<BindNames>|undefined,issuedSource=admissionSource?.issued,sourceFrame=admissionSource?.frame;
   const sourceDigest=recognition?hashSource():undefined;
   const basis=reader?.recognitionBasis(claim.row,!!publication);
   const basisDigest=basis&&recognition?.wire.recognitionDigest(basis);
+  if(admissionSource){
+   if(!basis||!basisDigest||admissionSource.frame.basisDigest!==basisDigest||admissionSource.frame.sourceDigest!==sourceDigest)
+    return fail('AI_STATE_CHANGED');
+   issuedCalculatorContinuation=admissionSource.completion;
+   if(issuedCalculatorContinuation)issuedCalculatorContinuations.set(issuedCalculatorContinuation,admissionSource.frame);
+  }
   const withExtraction=async<T>(budget:Parameters<BindNames>[2],
    use:(module:NameSourceModule,frame:RecognitionSourceFrame,issued:IssuedSource)=>T):Promise<T>=>{
    const module=await import('./analyzer-recognition-entity-source.ts');
@@ -543,6 +607,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    }).catch(error=>{retireLedgerHead();throw error;});
    await publicationExecute({...primary,calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},
     environment:structuredClone(environment),within:contextWithin,readCanonicalNames,readRecognitionLedgerHead,
+    readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[]){
      if(attempted)return fail('AI_STATE_CHANGED');
      attempted=true;
@@ -560,7 +625,28 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       staged.execution===null&&staged.outcomes.some(o=>o.status==='semantic_ready'||o.status==='interpreted_needs_compilation')||
       answerInput.registryVersion!==registryVersion||typeof answerInput.text!=='string'||!answerInput.text.trim()||answerInput.text.length>100000||
       !displayPolicy!.verifiesRecognitionDisplayMetadata(answerInput,staged.execution))return fail('NEXT_RESULT_INVALID');
-     const answer={...answerInput,generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
+     const pending=staged.outcomes.find(outcome=>outcome.pendingClarification)?.pendingClarification;
+     if(pending||answerInput.mode==='clarification'){
+      const calculator=await import('./analyzer-recognition-calculator-binding.ts');
+      if(!pending||staged.outcomes.length!==1||staged.outcomes[0]?.status!=='clarify'||staged.outcomes[0].nodes?.length||
+       staged.planDigest!==null||staged.execution!==null||dependencies.length||statementFiles.length||receipt.calls.length||
+       answerInput.mode!=='clarification'||answerInput.notice?.kind!=='clarification'||
+       answerInput.notice.code!==(pending.path[0]==='deposit.annualRate'?'ANALYZER_DEPOSIT_RATE_REQUIRED':'ANALYZER_DEPOSIT_TERM_REQUIRED')||
+       answerInput.calculation!==undefined||answerInput.sources!==undefined||answerInput.report!==undefined||
+       !isDeepStrictEqual(pending.frame,{requestId:body.id,sourceDigest,basisDigest})||
+       !calculator.matchesRecognitionCalculatorClarificationShape(pending,recognitionWorkBudget(deadline,()=>performance.now())))
+        return fail('NEXT_RESULT_INVALID');
+     }
+     if(issuedCalculatorContinuation&&(!sourceFrame||!isIssuedRecognitionCalculatorContinuation(issuedCalculatorContinuation,sourceFrame)||
+        !expected.clarificationTargetDigest||staged.outcomes.length!==1||staged.outcomes[0]?.status!=='semantic_ready'||
+        !isDeepStrictEqual(staged.outcomes[0].nodes,[issuedCalculatorContinuation.node])||
+        !staged.planDigest||staged.execution?.status!=='ok'||dependencies.length||statementFiles.length||receipt.calls.length))
+      return fail('NEXT_RESULT_INVALID');
+     const preservePending=!!expected.clarificationTargetDigest&&!pending&&!staged.planDigest&&!issuedCalculatorContinuation;
+     const answer={...answerInput,...(preservePending?{
+      text:'Ответ не удалось связать с предыдущим уточнением. Укажите значение с той же подписью и единицей, что в вопросе.',
+      notice:{kind:'error' as const,code:'ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE'},
+     }:{}),generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
      reply=await dispatchTransaction(pool,userId,deadline,async db=>{
       await guard(db);
       // A lifecycle pointer by itself does not prove that the linked public
@@ -571,6 +657,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
         const head=await savedContext(db);
         if(!head||!await reader!.readPublicationHead(db,head))return fail('AI_STATE_CHANGED');
        }catch(error){retireSource();throw error;}
+      }
+      let consumed:RecognitionCheckpoint|undefined;
+      if(issuedCalculatorContinuation||preservePending){
+       const head=await savedContext(db);
+       const prior=head?await reader!.readPublicationHead(db,head):null;
+       const target=prior&&reader!.calculatorGapFromPublication(prior);
+       if(!head||!target||target.digest!==expected.clarificationTargetDigest||head.head!==expected.checkpointHead||head.mac!==expected.checkpointMac)
+        return fail('AI_STATE_CHANGED');
+       if(issuedCalculatorContinuation)consumed=target.checkpoint;
       }
       if(performance.now()>=deadline)return fail('ASSISTANT_TURN_DEADLINE');
       if(!await sameStoredSlots(db))return fail('AI_STATE_CHANGED');
@@ -605,9 +700,21 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:complete},fingerprint);
       const saved=await db.query('UPDATE finance.assistant_run SET receipt=$3 WHERE user_id=$1 AND request_id=$2',[userId,body.id,JSON.stringify(complete)]);
       if(saved.rowCount!==1)return fail('AI_STATE_CHANGED');
-      await db.query(`INSERT INTO finance.assistant_conversation(user_id,chat_id,chat_epoch,generation,conversation) VALUES($1,$2,$3,$4,$5)
-       ON CONFLICT(user_id,chat_id) DO UPDATE SET conversation=EXCLUDED.conversation,generation=EXCLUDED.generation`,
-       [userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint)]);
+      // Consume only the exact active question. The immutable parent stays
+      // replayable as history but is never a capability again. Rollback
+      // includes the new answer, receipt and promotion together.
+      if(consumed){
+       const promoted=await db.query(`UPDATE finance.assistant_conversation SET conversation=$5
+        WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND conversation=$6`,
+        [userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint),JSON.stringify(consumed)]);
+       if(promoted.rowCount!==1)return fail('AI_STATE_CHANGED');
+      }else if(!preservePending){
+       await db.query(`INSERT INTO finance.assistant_conversation(user_id,chat_id,chat_epoch,generation,conversation) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(user_id,chat_id) DO UPDATE SET conversation=EXCLUDED.conversation,generation=EXCLUDED.generation`,
+        [userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint)]);
+      }
+      // A settled unanswered/ambiguous reply has no financial head to
+      // promote: retain the active pending receipt instead of losing it.
       const finished=await db.query(`UPDATE finance.analyzer_task_request SET state='completed',reply=$3,execution_token=NULL,execution_until=NULL
        WHERE user_id=$1 AND id=$2 AND state='pending' AND execution_token=$4 AND execution_until>clock_timestamp()`,
        [userId,body.id,JSON.stringify(next),token]);

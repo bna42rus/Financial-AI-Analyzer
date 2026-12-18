@@ -1,0 +1,120 @@
+/** Single offline operator entry point. Uses only public 10A exact archive
+ * bytes, a local disposable PostgreSQL fixture, and the unchanged oracle.
+ * No deployments, live providers or access to closed acceptance data. */
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const approved='e5f68ef0ed1c51155596038478a75ebdefc388e131c2d54a121174f74caa964d';
+const ref=/^[a-z0-9][a-z0-9-]{0,59}\/[a-z0-9][a-z0-9-]{0,59}$(?![\s\S])/u;
+const datasets=new Set(['standard_ledger','credit_ledger','goal_history','empty_workspace']);
+const dig=/^[a-f0-9]{64}$/u;
+const reason=/^(?:(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+|CHECKOUT_CHANGED|CLEAN_CHECKOUT_REQUIRED)$/u;
+const error=(message)=>{throw Error(message);};
+const extract=String.raw`
+import hashlib, io, json, os, re, stat, sys, zipfile
+filename, target, approved=sys.argv[1:]
+def sha(value): return hashlib.sha256(value).hexdigest()
+info=os.stat(filename)
+if not stat.S_ISREG(info.st_mode) or info.st_size<=0 or info.st_size>64*1024*1024: raise ValueError()
+with open(filename,'rb') as f: content=f.read(64*1024*1024+1)
+if sha(content)!=approved: raise ValueError()
+def exact_read(z,name,maxsize):
+    xs=[i for i in z.infolist() if i.filename==name]
+    if len(xs)!=1 or xs[0].file_size<=0 or xs[0].file_size>maxsize or stat.S_ISLNK(xs[0].external_attr>>16):
+        raise ValueError()
+    return z.read(xs[0])
+def put(name,value):
+    path=os.path.join(target,*name.split('/'))
+    os.makedirs(os.path.dirname(path),mode=0o700,exist_ok=True)
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,'wb') as f: f.write(value)
+def pinned(z,name,maximum,expected):
+    value=exact_read(z,name,maximum)
+    if sha(value)!=expected: raise ValueError()
+    return value
+with zipfile.ZipFile(io.BytesIO(content)) as outer, zipfile.ZipFile(io.BytesIO(exact_read(outer,'CashNeuro_acceptance_10A_complete_package.zip',32*1024*1024))) as public:
+    index=pinned(public,'migration-index.json',4000000,'970485b86214b3143ec292667de35138b2f34d8a8571ef9697941de4ca86a061')
+    cases=json.loads(index)['cases']
+    if len(cases)!=1479: raise ValueError()
+    rows={}
+    for c in cases:
+        fixture, digest=c['fixture'],c['fixtureSha256']
+        if not re.fullmatch(r'docs/architecture/analyzer-v2/fixtures/[a-z0-9-]{1,120}\.json',fixture) or not re.fullmatch(r'[a-f0-9]{64}',digest): raise ValueError()
+        if fixture in rows and rows[fixture]!=digest: raise ValueError()
+        rows[fixture]=digest
+    if len(rows)!=70: raise ValueError()
+    result={'migration-index.json':index}
+    for path, digest in rows.items():
+        name='legacy/'+path
+        value=pinned(public,name,2000000,digest)
+        if json.loads(value).get('corpus')!='public_dev': raise ValueError()
+        result[name]=value
+    for name, maximum, digest in [
+        ('public-candidate-corpus.json',500000,'94ccd2cc79370b88289fce0a1e77af30daced1206df527b5a443adce7f268319'),
+        ('reference/acceptance_contract.py',16000,'401f4a6a12a3d7506d75a54aebd182eaef2df29229939874e522d98aa28d97ae'),
+        ('architecture/semantic.schema.json',65536,'1a061e00c5ff5334468d113b7e6dd35d6ba52251df09dbf4f3e6362ce2da8df0'),
+        ('architecture/plan.schema.json',65536,'2ac4430b29a3a53baa36753c219a613490328c772cef731c4cf30f78a24801ee')]:
+        result[name]=pinned(public,name,maximum,digest)
+    for name,value in result.items(): put(name,value)
+`;
+export function parseRecognitionOfflineArguments(args){
+ if(args.length<3||args[0]!=='--package'||!isAbsolute(args[1]??''))return error('PUBLIC_10A_OPERATOR_USAGE');
+ const [,,...rest]=args;
+ const dataset=rest[0]?.startsWith('--dataset=')?rest.shift().slice('--dataset='.length):'standard_ledger';
+ if(!datasets.has(dataset)||rest.length<1||rest.length>64||rest.some(x=>!ref.test(x))||new Set(rest).size!==rest.length)
+  return error('PUBLIC_10A_OPERATOR_USAGE');
+ return {filename:args[1],dataset,cases:rest};
+}
+export function localRecognitionPostgres(value){
+ try{const u=new URL(value);return ['postgres:','postgresql:'].includes(u.protocol)&&['127.0.0.1','localhost'].includes(u.hostname)&&u.pathname==='/postgres'&&Number(u.port)>0&&!u.search&&!u.hash;}
+ catch{return false;}
+}
+const run=(bin,args,options)=>spawnSync(bin,args,{...options,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:600000,maxBuffer:4_000_000});
+const privateChild=(base,value,name)=>typeof value==='string'&&basename(value)===name&&relative(base,value)===name&&realpathSync(value)===value;
+const json=(value,expected)=>{try{const p=JSON.parse(value);return p?.version===expected?p:null;}catch{return null;}};
+const failure=(child,stage)=>{
+ const known=json((child.stderr??'').trim().split('\n').at(-1),'cashneuro-public-10a-runtime/1')?.reason;
+ return error(typeof known==='string'&&reason.test(known)?known:stage);
+};
+
+function runApproved({filename,dataset,cases}){
+ if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
+ const api=join(root,'apps','api'),base=realpathSync(mkdtempSync(join(tmpdir(),'cashneuro-public-10a-')));
+ try{
+  if(!relative(root,base).startsWith('..'+sep))error('PUBLIC_10A_OPERATOR_PRIVATE_ROOT');
+  const fixtures=join(base,'public'),output=join(base,'result');
+  mkdirSync(fixtures,{mode:0o700});mkdirSync(output,{mode:0o700});
+  const unpack=run('python3',['-I','-S','-B','-c',extract,filename,fixtures,approved],{cwd:api});
+  if(unpack.status!==0)error('PUBLIC_10A_APPROVED_ARCHIVE_REQUIRED');
+  const rendered=run(process.execPath,['--import','tsx','test/run-recognition-public-10a.ts',
+   fixtures,output,'--dataset='+dataset,...cases],{cwd:api});
+  if(rendered.status!==0)failure(rendered,'PUBLIC_10A_OFFLINE_RUNTIME_FAILED');
+  const observed=json(rendered.stdout,'cashneuro-public-10a-runtime/1');
+  if(!observed||observed.paidCalls!==0||observed.admission!=='BLOCKED')error('PUBLIC_10A_INVALID_RUNTIME_REPORT');
+  const {evidence,...report}=observed;
+  if(!evidence){
+   if(observed.observedTurns!==0)error('PUBLIC_10A_EVIDENCE_REQUIRED');
+   return {version:'cashneuro-public-10a-operator/1',admission:'BLOCKED',paidCalls:0,runtime:report,joined:null};
+  }
+  if(!dig.test(evidence.manifestSha256)||!dig.test(evidence.indexSha256)||
+     !privateChild(output,evidence.capturePath,'capture')||!privateChild(output,evidence.manifestPath,'manifest.json'))
+   error('PUBLIC_10A_INVALID_CAPTURE_BOUNDARY');
+  const graded=run(process.execPath,['--import','tsx','../../scripts/check-recognition-10a-evidence.mjs','--capture',
+   fixtures,evidence.capturePath,evidence.indexSha256,evidence.manifestPath,evidence.manifestSha256],{cwd:api});
+  const checked=json(graded.stdout,'cashneuro-public-10a-joined-evidence/1');
+  if(graded.status!==2||!checked||checked.admission!=='BLOCKED'||checked.sha!==report.target?.sha||checked.tree!==report.target?.tree)
+   error('PUBLIC_10A_ORIGINAL_GRADER_UNAVAILABLE');
+  return {version:'cashneuro-public-10a-operator/1',admission:'BLOCKED',paidCalls:0,runtime:report,joined:checked};
+ }finally{rmSync(base,{recursive:true,force:true});}
+}
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ try{console.log(JSON.stringify(runApproved(parseRecognitionOfflineArguments(process.argv.slice(2))),null,2));}
+ catch(e){console.error(JSON.stringify({version:'cashneuro-public-10a-operator/1',admission:'BLOCKED',
+   paidCalls:0,reason:reason.test(e?.message)?e.message:'PUBLIC_10A_OPERATOR_FAILED'}));}
+ process.exitCode=2;
+}

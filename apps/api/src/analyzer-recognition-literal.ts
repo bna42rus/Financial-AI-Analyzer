@@ -4,6 +4,8 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
+import { registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
+import type { RecognitionLiteralNormalizationScope } from './analyzer-recognition-literal-normalization.ts';
 import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
 
 type Span = Readonly<{ start: number; end: number }>;
@@ -15,6 +17,10 @@ type Destination = Readonly<{
   // historical edits require separate ownership and occurrence evidence.
   path: readonly (string | number)[];
   mode: 'hypothesis' | 'actual' | 'command';
+  // Only a binder with independent ownership of the complete fixed-product
+  // source role may request the named lossless policies. Proposal still
+  // grants no execution authority.
+  normalizationScope?: RecognitionLiteralNormalizationScope;
 }>;
 const horizontal = /[ \t\u00a0\u202f]/u;
 const span = (start: number, end: number): Span => ({ start, end });
@@ -85,15 +91,30 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget);
     if (!registered || registered.slot.role !== key || units.size !== 1) return unresolved('slot_or_unit');
     const { slot } = registered, sourceUnit = [...units][0]!;
+    const normalization = destination.normalizationScope && sourceUnit !== slot.unit ?
+      registeredRecognitionLiteralNormalization({executionKey:destination.executionKey,variant:destination.variant,
+        role:key,slot,sourceUnit,decimal:n.value,consumedScale:n.consumedScale,scope:destination.normalizationScope}) : null;
+    if(normalization?.normalization==='explicit_zero_fixed_loan_rate_invariant'){
+      // An explicit cadence belongs to the entire literal, even if a caller
+      // offered the shorter bare-percent prefix while testing role boundaries.
+      let after=unit.end;
+      while(after<text.length&&horizontal.test(text[after]!)){budget.tick();after++;}
+      for(const token of evidence.lexical){
+        budget.tick();
+        if(!token.quoted&&token.kind==='unit'&&['percent_per_year','percent_per_month'].includes(token.key)&&
+           (token.start===unit.start&&token.end>unit.end||token.start===after))return unresolved('explicit_rate_unit_outside_span');
+      }
+    }
     if (slot.type === 'money') {
       if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' :
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
-    } else if (sourceUnit !== slot.unit) return unresolved('unit_mismatch');
-    const normalized = slot.type === 'money' ? calculatorRublesMinor(n.value) : n.value;
+    } else if (sourceUnit !== slot.unit && !normalization) return unresolved('unit_mismatch');
+    const normalized = slot.type === 'money' ? calculatorRublesMinor(n.value) : normalization?.canonical ?? n.value;
     const decoded = registered.decode(normalized);
     return freezeRecognitionValue({ status: 'scalar_proposal' as const, frame: { requestId: frame.requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest },
       executionKey: destination.executionKey, variant: destination.variant, path: [key], role: key,
       normalizedValue: normalized, legacyValue: decoded, sourceUnit, slotUnit: slot.unit, cadence: slot.cadence ?? null,
+      ...(normalization ? {normalization:normalization.normalization} : {}),
       consumedScale: n.consumedScale, spans: { value: span(n.start, n.end), unit } });
   } catch (error) {
     if (error instanceof RecognitionWorkLimit) return unresolved('work_limit');

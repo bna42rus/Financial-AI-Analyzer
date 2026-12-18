@@ -25,6 +25,5 @@ export function verifiedRecognitionPeriodDeltaOperands(fact:PeriodDeltaFact):rea
  * but not re-displaying their obsolete amount as a same-ID/current result. */
 export function hasCurrentRecognitionPeriodComparisonPolicy(execution:VisibleExecution|null):boolean{
  return execution===null||execution.outputs.every(row=>row.outputs.every(({key,fact})=>
-  key!=='comparison.delta'||fact.quality!=='exact'||!!fact.provenance&&
-  (fact.provenance.source!=='fresh_ledger_comparison'||verifiedRecognitionPeriodDeltaOperands(fact)!==null)));
+  key!=='comparison.delta'||fact.quality!=='exact'||verifiedRecognitionPeriodDeltaOperands(fact)!==null));
 }

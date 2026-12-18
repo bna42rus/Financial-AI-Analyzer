@@ -46,6 +46,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
    semanticHash:recognitionWire.semanticHash,planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash,
    policyVersion:recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
+   ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
    ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
    ...(publication&&expected.erasureRevision!==undefined?{erasureRevision:expected.erasureRevision}:{}),
    dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,globalRevision:expected.globalRevision,
@@ -97,12 +98,14 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
   const statementFiles=await readRecognitionStatementDependencies(db,userId,row.id);
   const recordedBasis=recognitionBasis(row,true);
   const recordedBasisDigest=recognitionDigest(recordedBasis);
+  const recordedSourceDigest=createHash('sha256').update(JSON.stringify(row.request.body.text)).digest('hex');
   if(!matchesRecognitionPublication(authenticated.publication,{requestId:row.id,requestFingerprint,
-   sourceDigest:createHash('sha256').update(JSON.stringify(row.request.body.text)).digest('hex'),scope,
+   sourceDigest:recordedSourceDigest,scope,
    basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
    resultDigest:recognitionDigest(stored),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
-  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedBasis,expected:row.expected,recordedAt:row.input.now,inputGlobal:row.input.global,
+  return {checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,recordedBasis,expected:row.expected,
+   recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies:deps.length!==0||statementFiles.length!==0,
    transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
  };
@@ -146,6 +149,20 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
   }catch{return null;}
   return Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end})});
  };
+ /** Interpret exactly one already authenticated planless question. Returned
+  * data are only a target to be re-reserved in the current authorization
+  * transaction, never a capability that the caller can execute alone. */
+ const calculatorGapFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>)=>{
+  const {staged,reply}=prior.stored;
+  const branch=staged.outcomes.length===1?staged.outcomes[0]:undefined;
+  const pending=branch?.pendingClarification;
+  if(!pending||prior.callState||prior.hasDependencies||branch?.status!=='clarify'||branch.nodes?.length||
+   staged.execution!==null||staged.planDigest!==null||reply.result.status!=='planless'||reply.result.understandingCalls!==0||
+   reply.answer.mode!=='clarification'||reply.answer.notice?.kind!=='clarification'||
+   !isDeepStrictEqual(pending.frame,{requestId:prior.checkpoint.head,sourceDigest:prior.recordedSourceDigest,basisDigest:prior.recordedBasisDigest}))
+   return null;
+  return {pending,digest:recognitionDigest(pending),checkpoint:prior.checkpoint};
+ };
  const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
   const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
    FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[userId,checkpoint.head])).rows[0];
@@ -178,5 +195,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
   if(!view)return fail('AI_STATE_CHANGED');
   return view;
  };
- return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,ledgerRecipeFromPublication,historicalDisplay};
+ return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,calculatorGapFromPublication,ledgerRecipeFromPublication,historicalDisplay};
 }

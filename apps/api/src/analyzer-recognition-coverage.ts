@@ -1,6 +1,7 @@
 import { canonicalFinancial } from '../../../packages/analyzer/src/next/financial-equality.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { JsonValue } from './analyzer-recognition-wire.ts';
+import type { RecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
 
 const checks = ['schema', 'registry', 'access', 'roles', 'calendar', 'logic', 'dependencies', 'presentation', 'effects'] as const;
 type Check = typeof checks[number];
@@ -13,6 +14,7 @@ type Atom = Readonly<{
   normalized: JsonValue;
   role: string;
   unit: string | null;
+  normalization?: RecognitionLiteralNormalization;
   polarity: 'positive' | 'negative';
   scope: string;
 }>;

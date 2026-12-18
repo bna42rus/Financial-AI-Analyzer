@@ -119,9 +119,55 @@ test('fully specified nominal product forms bind the same registry roles without
     'Вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией',
     'Вклад 100000 рублей под 12% годовых на 2 месяца с ежегодной капитализацией',
     'Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и комиссией',
-    'Кредит 120000 рублей под 0% на 1 год, аннуитетный платёж.',
+    'Кредит 120000 рублей под 0,01% на 1 год, аннуитетный платёж.',
     'Кредит 120000 рублей под 0% годовых на 12 месяцев, аннуитетный платёж со страховкой.',
     'Открой вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.',
     '10% от 100000 рублей','Вклад 100000 рублей','Вклад 100000 рублей в моём банке',
   ])assert.equal(val(text).status,'unresolved',text);
+});
+
+test('fixed native loan proves exact stated zero and exact whole-year duration while retaining both literal source units',()=>{
+ for(const [text,model] of [
+  ['Кредит 120000 рублей под 0% на 1 год, аннуитетный платёж.', 'annuity'],
+  ['Кредит 120000 рублей под 0% на 1 год, дифференцированный платёж.', 'differentiated'],
+  ['Рассчитай займ 120000 ₽ под 0,00 процента на один год, дифференцированные.', 'differentiated'],
+ ] as const){
+  const got=val(text);
+  assert.equal(got.status,'proven',text);
+  assert.deepEqual(got.node.parameters,{'loan.principal':'12000000','loan.annualRate':'0','loan.months':'12','loan.payment':model});
+  for(const [key,unit,normalization] of [
+   ['loan.annualRate','percent','explicit_zero_fixed_loan_rate_invariant'],
+   ['loan.months','year','whole_year_term_to_months'],
+  ] as const){
+   const obligations:ReadonlyArray<{atom:{unit:string|null;normalization?:string;role:string}}> =
+    got.obligations.filter(row=>row.atom.path[1]===key);
+   assert.equal(obligations.length,2);
+   assert.ok(obligations.every(row=>row.atom.unit===unit&&row.atom.normalization===normalization&&row.atom.role===key));
+  }
+  assert.equal(verifyRecognitionCalculatorCandidate(got,got.expectedTask,b()),true);
+ }
+ const explicit=val('Кредит 120000 рублей под 0% годовых на 1 год, аннуитетный платёж.');
+ assert.equal(explicit.status,'proven');
+ assert.ok(explicit.obligations.filter(row=>row.atom.path[1]==='loan.annualRate')
+   .every(row=>row.atom.unit==='percent_per_year'&&row.atom.normalization===undefined));
+ const named=val('Кредит 120000 рублей под 12% годовых на 50 лет, аннуитет.');
+ assert.equal(named.status,'proven');assert.equal(named.node.parameters!['loan.months'],'600');
+ const typed=val('Вклад 120000 рублей под 12% годовых на 2 года без капитализации.');
+ assert.equal(typed.status,'proven');assert.equal(typed.node.parameters!['deposit.months'],'24');
+});
+
+test('bare nonzero, wrong product or role, approximate/missing rate, and non-month-equivalent durations stay unresolved',()=>{
+ for(const text of [
+  'Кредит 120000 рублей под 0,01% на 1 год, аннуитетный платёж.',
+  'Кредит 120000 рублей под 0 п.п. на 1 год, аннуитетный платёж.',
+  'Кредит 120000 рублей под почти 0% на 1 год, аннуитетный платёж.',
+  'Кредит 120000 рублей под 0–1% на 1 год, аннуитетный платёж.',
+  'Кредит 120000 рублей без указанной ставки на 1 год, аннуитетный платёж.',
+  'Кредит 120000 рублей под 0% на 12 месяцев, только первый месяц.',
+  'Кредит 120000 рублей под 0% на 51 год, аннуитетный платёж.',
+  'Кредит 120000 рублей под 0% на 1,5 года, аннуитетный платёж.',
+  'Кредит 120000 рублей под 0% на 365 дней, аннуитетный платёж.',
+  'Вклад 120000 рублей под 0% на 1 год без капитализации.',
+  'Оформи кредит 120000 рублей под 0% на 1 год, аннуитетный платёж.',
+ ])assert.equal(val(text).status,'unresolved',text);
 });

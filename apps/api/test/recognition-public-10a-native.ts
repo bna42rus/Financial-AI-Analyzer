@@ -57,8 +57,13 @@ export function grade10ANativePlan(input:Readonly<{
  entry:Entry;task:Obj;node:Obj;proof:Obj;request:unknown;published:Obj;plan:Obj;execution:Obj;answer:unknown;expected?:Native10AExpected;
 }>):'PASS'|'FAIL'|'NOT_RUN'{
  const {entry,task,node,proof,request,published,plan,execution,answer,expected}=input;
- if(!expected||expected.status!=='completed'||!expected.checks.some(c=>c.path==='answer.calculation.kind'&&c.op==='eq'&&c.value===entry.owner))
-  return 'NOT_RUN';
+ if(!expected||expected.status!=='completed')return 'NOT_RUN';
+ const oldKind=expected.checks.find(c=>c.path==='answer.calculation.kind'&&c.op==='eq');
+ const oldLoan=entry.owner==='loan'&&!oldKind&&
+  expected.checks.some(c=>c.path==='answer.calculation.input.payment'&&c.op==='eq'&&(c.value==='annuity'||c.value==='differentiated'))&&
+  ['answer.calculation.principalMinor','answer.calculation.regularPaymentMinor'].every(path=>
+    expected.checks.some(c=>c.path===path&&c.op==='eq'&&typeof c.value==='string'&&/^[1-9][0-9]*$/u.test(c.value)));
+ if(oldKind?.value!==entry.owner&&!oldLoan)return 'NOT_RUN';
  if(node.variant!=='registered'||node.visible!==true||node.proof!=='true'||typeof node.id!=='string'||!obj(node.parameters)||
     !fields(node,['id','action','subject','operation','visible','variant','proof','parameters'])||
     !fields(task,['action','subject','operation','parameters'])||!isNative10ASurface(entry,task)||!same(task.parameters,node.parameters)||
@@ -99,12 +104,15 @@ export function grade10ANativePlan(input:Readonly<{
       [...ranges.values()].some(s=>s.start<v.end&&v.start<s.end))return 'FAIL';
    ranges.set(slot.key,v);
    if(['money','integer','percentage'].includes(schema.type??'')){
+    const normalizedPrefix=original.slice(r.start,v.start).trim().toLocaleLowerCase('ru-RU');
+    const normalizationScope=r.end===v.end&&r.start<v.start&&normalizedPrefix==='под'?
+      'complete_nominal_fixed_product':'registered_calendar_term';
     const candidate=proposeRecognitionScalarAt(source,{frame,executionKey:entry.executionKey,variant:'registered',
-      path:[slot.key],mode:'hypothesis'},budget,v);
-    if(candidate.status!=='scalar_proposal'||!same(candidate.normalizedValue,value)||candidate.sourceUnit!==v.atom.unit)return 'FAIL';
+      path:[slot.key],mode:'hypothesis',normalizationScope},budget,v);
+    if(candidate.status!=='scalar_proposal'||!same(candidate.normalizedValue,value)||candidate.sourceUnit!==v.atom.unit||
+       candidate.normalization!==v.atom.normalization||candidate.normalization!==r.atom.normalization)return 'FAIL';
     // Explicit labels, the hypothetical product's typed preposition/magnitude,
     // or the percentage grammar's exact source unit can name the same slot.
-    const normalizedPrefix=original.slice(r.start,v.start).trim().toLocaleLowerCase('ru-RU');
     const typeOwned=entry.owner!=='percentage'&&(isSpan(r,v)&&schema.type==='money'||
       r.end===v.end&&r.start<v.start&&((schema.type==='percentage'&&normalizedPrefix==='под')||
         (schema.type!=='percentage'&&normalizedPrefix==='на')));
@@ -121,7 +129,7 @@ export function grade10ANativePlan(input:Readonly<{
        x.start>v.start&&x.end===v.end&&/^с[ \t\u00a0\u202f]+ежемесячной[ \t\u00a0\u202f]+$/iu.test(original.slice(v.start,x.start))))
       variants.push('monthly');
     const named=variants.filter(x=>schema.type==='boolean'?slot.key==='deposit.capitalization'&&['monthly','none'].includes(x):schema.values?.includes(x));
-    if(new Set(named).size!==1||r.atom.unit!==null||
+    if(new Set(named).size!==1||r.atom.unit!==null||r.atom.normalization!==undefined||v.atom.normalization!==undefined||
        (schema.type==='boolean'?value!==(named[0]==='monthly'):value!==named[0])||
        slot.key==='loan.payment'&&named[0]==='annuity'&&!/^ан+уит/iu.test(original.slice(v.start,v.end))||
        !isSpan(r,v)&&!hit(r,'parameter',slot.key))return 'FAIL';

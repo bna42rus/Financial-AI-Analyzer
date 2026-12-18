@@ -102,13 +102,23 @@ const mockRuntime = (card: RecognitionCertificate, callback = complete) => creat
   },
 }, undefined, rememberStages);
 
-before(async () => {
-  pg = await postgresFixture();
-  const provider = createTestAssistantProvider(pg.finance, async () => {
+function fixtureProvider(projectId: string) {
+  return createTestAssistantProvider(pg.finance, async () => {
     legacyCalls++;
     throw new Error('Legacy and real provider routes are prohibited in this test');
-  }, { projectId: 'test/recognition-http', projectPeriodStart: '2020-01-01T00:00:00Z',
+  }, { projectId, projectPeriodStart: '2020-01-01T00:00:00Z',
     projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' });
+}
+
+function naturalPresentationConfig(scenario: 'verified-inputs' | 'reject-changes' | 'stale-uncertain'): Config {
+  // Durable unknown dispatch deliberately quarantines an entire project. Keep
+  // that receipt in place and use an independent synthetic project per probe.
+  return { ...config, assistantProvider: fixtureProvider('test/recognition-http-natural/' + scenario) };
+}
+
+before(async () => {
+  pg = await postgresFixture();
+  const provider = fixtureProvider('test/recognition-http');
   config = { profile: 'finance', pool: pg.finance, baseURL: 'https://api.example.test', origin: 'https://app.example.test',
     authSecret: token(), wrappingKey: randomBytes(32), environment: 'test', assistantProvider: provider,
     analyzerNextEmails: ['first@example.test'] };
@@ -1149,6 +1159,156 @@ test('verified October ledger sum exposes read-only compatibility metadata witho
   assert.deepEqual(replay.json().answer,reply.answer);
 });
 
+test('durable C06 asks one registered product question, restores a typed reply and consumes the active receipt exactly once', async()=>{
+  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash(), sends=mockCalls, legacy=legacyCalls;
+  const question='Рассчитай вклад 10000 ₽ на 12 месяцев без капитализации';
+  const ask={...await request(local,question),globalRevision:revision};
+  const first=await route(local,ask);
+  assert.equal(first.statusCode,200,first.body);
+  const reply=first.json();
+  assert.equal(reply.answer.mode,'clarification');
+  assert.equal(reply.answer.notice?.code,'ANALYZER_DEPOSIT_RATE_REQUIRED');
+  assert.match(reply.answer.text,/нужна годовая ставка/u);
+  assert.equal(reply.answer.calculation,undefined);
+  assert.equal(reply.answer.query,undefined);
+  assert.equal(reply.answer.proposal,undefined);
+  assert.equal(reply.result.status,'planless');
+  assert.equal(reply.result.planDigest,null);
+  assert.equal(reply.result.understandingCalls,0);
+  assert.equal(await reservations(ask.id),0);
+  assert.equal(await messages(ask.id),1);
+  const prior=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',['first',ask.id])).rows[0].receipt;
+  assert.equal(prior.result.staged.outcomes[0]?.status,'clarify');
+  assert.deepEqual(prior.result.staged.outcomes[0]?.pendingClarification.path,['deposit.annualRate']);
+  assert.equal(prior.result.staged.outcomes[0]?.pendingClarification.draft.parameters['deposit.annualRate'],undefined);
+  assert.equal(prior.result.staged.outcomes[0]?.pendingClarification.node,undefined);
+  for(const incompatible of ['12% годовых','Ставочка вклада: 12% годовых']){
+    const noLabel=nextTurn(ask,incompatible);
+    const refused=await route(local,noLabel);
+    assert.equal(refused.statusCode,200,refused.body);
+    assert.equal(refused.json().result.planDigest,null);
+    assert.equal(refused.json().answer.notice?.code,'ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+    const active=(await pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',
+      ['first',ask.chatId])).rows[0].conversation;
+    assert.equal(active.head,ask.id);
+    assert.equal(await reservations(noLabel.id),0);
+  }
+  const transcript=async()=>{
+    const res=await call(local,'/finance/analyzer-state',{chatId:ask.chatId},firstCookie);
+    assert.equal(res.statusCode,200,res.body);
+    return res.json().chats.find((row:{id:string})=>row.id===ask.chatId).messages;
+  };
+  const stillActive=(await transcript()).find((message:{id:string})=>message.id===ask.id);
+  assert.equal(stillActive.recognitionDisplay.kind,'current_verified');
+  assert.equal(stillActive.answer.mode,'clarification');
+  const wrongUnit=nextTurn(ask,'Ставка вклада: 12 месяцев');
+  const refused=await route(local,wrongUnit);
+  assert.equal(refused.statusCode,409,refused.body);
+  assert.match(refused.body,/ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE/u);
+  assert.equal(await messages(wrongUnit.id),0);
+  assert.equal(await reservations(wrongUnit.id),0);
+  const inFlight=nextTurn(ask,'Ставка вклада: 12% годовых');
+  assert.equal((await route(local,inFlight,foreignCookie)).statusCode,403);
+  const yes=await route(local,inFlight);
+  assert.equal(yes.statusCode,200,yes.body);
+  const {answer,result}=yes.json();
+  assert.equal(answer.mode,'deterministic');
+  assert.equal(answer.calculation?.kind,'deposit');
+  assert.equal(answer.calculation?.endingMinor,'1120000');
+  assert.equal(answer.calculation?.input.annualRatePercent,'12');
+  assert.equal(answer.calculation?.input.months,12);
+  assert.equal(answer.calculation?.input.capitalization,false);
+  assert.equal(result.understandingCalls,0);
+  assert.match(result.planDigest,/^[a-f0-9]{64}$/u);
+  const lease=(await pg.owner.query('SELECT expected FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',['first',inFlight.id])).rows[0].expected;
+  const head=(await pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',['first',ask.chatId])).rows[0].conversation;
+  assert.equal(lease.checkpointHead,ask.id);
+  assert.equal(lease.clarificationTargetDigest,recognitionDigest(prior.result.staged.outcomes[0].pendingClarification));
+  assert.equal(head.head,inFlight.id);
+  const reloaded=await transcript();
+  assert.equal(reloaded.find((row:{id:string})=>row.id===ask.id).recognitionDisplay.kind,'historical_unavailable');
+  assert.equal(reloaded.find((row:{id:string})=>row.id===inFlight.id).recognitionDisplay.kind,'current_verified');
+  assert.deepEqual((await route(local,inFlight)).json().answer,answer);
+  assert.equal(await reservations(inFlight.id),0);
+  assert.equal(await messages(inFlight.id),1);
+  assert.equal((await route(local,ask)).json().result.replayed,true,'old question replay cannot restore active authority');
+  const repeat=nextTurn(inFlight,'Ставка вклада: 13% годовых');
+  const declined=await route(local,repeat);
+  assert.equal(declined.statusCode,200,declined.body);
+  assert.equal(declined.json().result.planDigest,null);
+  assert.equal(declined.json().answer.calculation,undefined);
+  assert.equal(await reservations(repeat.id),0);
+  assert.equal(sends,mockCalls);assert.equal(legacy,legacyCalls);assert.equal(before,await financeHash());
+});
+
+test('durable C06 concurrent replies cannot use one question twice',async()=>{
+  const revision=await ensureUnfilteredRecognitionScope();
+  const ask={...await request(local,'Посчитай вклад 10000 ₽ под 9% годовых без капитализации'),globalRevision:revision};
+  const first=await route(local,ask);
+  assert.equal(first.statusCode,200,first.body);
+  assert.equal(first.json().answer.notice?.code,'ANALYZER_DEPOSIT_TERM_REQUIRED');
+  const left=nextTurn(ask,'Срок вклада: 12 месяцев'), right=nextTurn(ask,'Срок вклада: 24 месяца');
+  const responses=await Promise.all([route(local,left),route(local,right)]);
+  const completed=responses.flatMap((r,i)=>r.statusCode===200&&r.json().result.planDigest?[i]:[]);
+  assert.equal(completed.length,1,JSON.stringify(responses.map(r=>r.body)));
+  const selected=completed[0]!, result=responses[selected]!.json();
+  assert.equal(result.answer.calculation?.input.months,selected===0?12:24);
+  assert.equal(result.answer.calculation?.endingMinor,selected===0?'1090000':'1180000');
+  assert.equal(result.result.understandingCalls,0);
+  assert.equal(await reservations(left.id),0);
+  assert.equal(await reservations(right.id),0);
+});
+
+test('durable C06 interrupted publication retains the prior target and same-ID recovery commits once',async()=>{
+  const revision=await ensureUnfilteredRecognitionScope();
+  const ask={...await request(local,'Рассчитай вклад 10000 ₽ на 12 месяцев без капитализации'),globalRevision:revision};
+  assert.equal((await route(local,ask)).json().answer.mode,'clarification');
+  const child=nextTurn(ask,'Ставка вклада: 12% годовых');
+  let visits=0;
+  const late=await createServer(config,createRecognitionHttpTestRuntime(undefined,async()=>{
+    if(++visits===1)throw Error('interrupted synthetic publication');
+  },rememberStages));
+  try{
+    const first=await route(late,child);
+    assert.equal(first.statusCode,409,first.body);
+    assert.equal(await messages(child.id),0);
+    const head=(await pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',
+      ['first',ask.chatId])).rows[0].conversation;
+    assert.equal(head.head,ask.id);
+    assert.equal(observedStages.has(child.id),false);
+    const recovered=await route(late,child);
+    assert.equal(recovered.statusCode,200,recovered.body);
+    assert.equal(recovered.json().answer.calculation?.endingMinor,'1120000');
+    assert.equal(recovered.json().result.replayed,false);
+    assert.equal((await route(late,child)).json().result.replayed,true);
+    assert.equal(visits,2);
+    assert.equal(await messages(child.id),1);
+    assert.equal(await reservations(child.id),0);
+    assert.equal(stageDeliveries.get(child.id),1);
+  }finally{await late.close();}
+});
+
+test('durable C06 erasure fences the reserved target before guarded final publication',async()=>{
+  const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash();
+  const ask={...await request(local,'Рассчитай вклад 10000 ₽ на 12 месяцев без капитализации'),globalRevision:revision};
+  assert.equal((await route(local,ask)).json().answer.mode,'clarification');
+  let gate=0;
+  const late=await createServer(config,createRecognitionHttpTestRuntime(undefined,async()=>{
+    gate++;
+    await pg.owner.query('DELETE FROM finance.analyzer_message WHERE id=$1',[ask.id]);
+  },rememberStages));
+  try{
+    const child=nextTurn(ask,'Ставка вклада: 12 процентов годовых');
+    const denied=await route(late,child);
+    assert.equal(denied.statusCode,409,denied.body);
+    assert.equal(gate,1);
+    assert.equal(await reservations(child.id),0);
+    assert.equal(await messages(child.id),0);
+    assert.equal(observedStages.has(child.id),false);
+    assert.equal(before,await financeHash());
+  }finally{await late.close();}
+});
+
 test('a configured parser transport preserves proved local routing and cannot turn an unsupported natural utterance into a transport probe', async () => {
   const revision = await ensureUnfilteredRecognitionScope();
   let called = 0, counted = 0;
@@ -1214,7 +1374,7 @@ test('natural R33 presentation uses one ordinary synthetic dispatch and only ver
   let quotes=0;
   let output:unknown;
   let onSend:(()=>Promise<void>)|undefined;
-  const server=await createServer(config,createRecognitionHttpTestRuntime({
+  const server=await createServer(naturalPresentationConfig('verified-inputs'),createRecognitionHttpTestRuntime({
     certificate:certificate(),
     async countTokens(_body,wireDigest,active) {
       quotes++;
@@ -1297,7 +1457,7 @@ test('natural style dispatch rejects changed finance and presentation; unbounded
   const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash();
   let calls=0, output:unknown;
   const source=localQuestion+'; стиль ответа: «читаю на бегу»';
-  const server=await createServer(config,createRecognitionHttpTestRuntime({
+  const server=await createServer(naturalPresentationConfig('reject-changes'),createRecognitionHttpTestRuntime({
     certificate:certificate(),
     async countTokens(_body,wireDigest,active) {
       return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
@@ -1352,7 +1512,7 @@ test('natural style dispatch cannot publish on stale basis or resend uncertain d
   const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash();
   const question=localQuestion+'; стиль ответа: «читаю на бегу»';
   let calls=0;
-  const server=await createServer(config,createRecognitionHttpTestRuntime({
+  const server=await createServer(naturalPresentationConfig('stale-uncertain'),createRecognitionHttpTestRuntime({
     certificate:certificate(),
     async countTokens(_body,wireDigest,active) {
       return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
@@ -1382,6 +1542,8 @@ test('natural style dispatch cannot publish on stale basis or resend uncertain d
       assert.equal(await reservations(uncertain.id),1);
     }
     assert.equal(observedStages.has(uncertain.id),false);
+    assert.deepEqual((await pg.owner.query('SELECT project_id, state FROM commerce.ai_cost_reservation WHERE request_id=$1',[uncertain.id])).rows,
+      [{project_id:'test/recognition-http-natural/stale-uncertain',state:'unknown'}]);
     assert.equal(calls,2);
     assert.equal(before,await financeHash());
   } finally {await server.close();}

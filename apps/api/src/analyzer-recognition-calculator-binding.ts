@@ -1,13 +1,14 @@
 import { isDeepStrictEqual } from 'node:util';
 import { recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
-import { parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
+import { calculatorRateBasisPoints, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey, recognitionFamilyForOwner, recognitionLeafSignature } from './analyzer-recognition-catalogue.ts';
+import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
-import { proposeRecognitionScalarAt } from './analyzer-recognition-literal.ts';
+import { proposeRecognitionLiteral, proposeRecognitionScalarAt } from './analyzer-recognition-literal.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
@@ -21,6 +22,29 @@ type Segment = Span & Readonly<{id: string}>;
 type Proven = Readonly<{status:'proven'; mode:'standalone'; frame:RecognitionSourceFrame; expectedTask:JsonObject;
   semantic:RecognitionSemantic; node:VerifiedRecognitionNode; obligations:readonly Obligation[]}>;
 const issued = new WeakMap<Proven,RecognitionExtractionSource>();
+export type RecognitionCalculatorClarification = Readonly<{
+  version:'cashneuro-recognition-scalar-gap/1';
+  frame:RecognitionSourceFrame;
+  owner:'deposit';
+  executionKey:string;
+  variant:'registered';
+  path:readonly ['deposit.annualRate' | 'deposit.months'];
+  unit:'percent_per_year' | 'month';
+  descriptorDigest:string;
+  draft:JsonObject;
+  obligations:readonly Obligation[];
+}>;
+const gaps = new WeakMap<RecognitionCalculatorClarification,RecognitionExtractionSource>();
+const firstGapKeys = new Set(['deposit.annualRate','deposit.months']);
+const firstGapDraftFields = new Set(['deposit.principal','deposit.capitalization',...firstGapKeys]);
+
+/** This only establishes an in-process source-backed question target. It is
+ * not a historical witness, calculable node, allowance to insert defaults,
+ * context head or authorization to bind an answer in a different turn. */
+export function isIssuedRecognitionCalculatorClarification(gap:RecognitionCalculatorClarification, source:RecognitionExtractionSource) {
+  return gaps.get(gap)===source && isIssuedRecognitionExtractionSource(source);
+}
+
 const active = new Set(['deposit','loan','percentage']);
 const owners = new Map(recognitionCalculatorDescriptors().filter(([owner]) => active.has(owner)).map(([owner,leaf]) => {
   const shape = leaf.variants.find(x=>x.variant==='registered')!.input;
@@ -63,7 +87,7 @@ function pieces(t:string, s:Span,budget:RecognitionWorkBudget) {
 const validId = (id:string)=>typeof id==='string' && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\s\S])/u.test(id) &&
   !/^h[0-9]+$|^_ctx/u.test(id) && !['__proto__','constructor','prototype'].includes(id);
 
-type Slot = Readonly<{key:string; normalized:JsonValue; native:JsonValue; sourceUnit:string|null; roleSpan:Span; valueSpan:Span}>;
+type Slot = Readonly<{key:string; normalized:JsonValue; native:JsonValue; sourceUnit:string|null; normalization?:Atom['normalization']; roleSpan:Span; valueSpan:Span}>;
 type Lex=RecognitionExtractionSource['evidence']['lexical'][number];
 type Owner=NonNullable<ReturnType<typeof owners.get>>;
 function enumSlot(meta:Owner, key:string, hit:Lex, t:string) {
@@ -107,9 +131,9 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
       const choices:Slot[]=[];
       for(const key of keys)for(const stop of endpoints){
         const r={start:at,end:stop};
-        const proposal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[key],mode:'hypothesis'},budget,r);
+        const proposal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[key],mode:'hypothesis',normalizationScope:'complete_nominal_fixed_product'},budget,r);
         if(proposal.status!=='scalar_proposal')continue;
-        choices.push({key,normalized:proposal.normalizedValue,native:proposal.legacyValue,sourceUnit:proposal.sourceUnit,
+        choices.push({key,normalized:proposal.normalizedValue,native:proposal.legacyValue,sourceUnit:proposal.sourceUnit,normalization:proposal.normalization,
           roleSpan:{start,end:stop},valueSpan:r});
       }
       if(choices.length!==1)return null;
@@ -157,7 +181,8 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
  * The optional extent identifies a clause, NOT evidence that it is independent.
  * A caller may publish more than one such clause only after proving how the entire
  * original source is partitioned. This does not read accounts or perform actions. */
-export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment) {
+function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment,
+  allowClarification=false) {
   if(!isIssuedRecognitionExtractionSource(source) || source.frame.basisDigest!==recognitionDigest(basis) ||
      basis.registryVersion!==recognitionWire.registry.version || basis.registryHash!==recognitionWire.registryHash ||
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
@@ -233,32 +258,57 @@ export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSourc
             options.push({key:m.key,normalized:value,native:value,sourceUnit:null,roleSpan:m,valueSpan:rhs});
           }
         }else{
-          const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[m.key],mode:'hypothesis'},budget,rhs);
-          if(val.status==='scalar_proposal') options.push({key:m.key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,roleSpan:m,valueSpan:rhs});
+          const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[m.key],mode:'hypothesis',normalizationScope:'registered_calendar_term'},budget,rhs);
+          if(val.status==='scalar_proposal') options.push({key:m.key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,normalization:val.normalization,roleSpan:m,valueSpan:rhs});
         }
       }
       if(options.length!==1||bound.some(x=>x.key===options[0]!.key))return unresolved('unproved_calculator_assignment');
       bound.push(options[0]!);
     }
-    if([...meta.roles].some(([key,role])=>role.required&&!bound.some(x=>x.key===key)))return unresolved('missing_calculator_role');
+    const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
+    const gapKey=missing[0]?.[0];
+    if(missing.length&&(!allowClarification||segment||!first||owner!=='deposit'||missing.length!==1||
+        !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key))))
+      return unresolved('missing_calculator_role');
     const parameters=Object.fromEntries(bound.map(x=>[x.key,x.normalized]));
     const native=Object.fromEntries(bound.map(x=>[meta.roles.get(x.key)!.members[0]!.name,x.native]));
-    // Reuse the native validation, not its computation. No duplicated amount
-    // limits, domain default insertion, schedule materialization or calculator execution.
-    parseCalculatorInput({kind:owner,...native});
     const task={...meta.surface,...(segment?{id:extent.id}:{}),parameters},semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
-    const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:'registered',proof:'true',parameters};
     const obligations:Obligation[]=[];
-    const add=(id:string,kind:Atom['kind'],path:string[],value:JsonValue,role:string,unit:string|null,s:Span)=>{
-      obligations.push({id:extent.id+':'+id,atom:{branch:extent.id,owner,kind,path,normalized:value,role,unit,polarity:'positive',scope:'hypothetical'},start:s.start,end:s.end});
+    const add=(id:string,kind:Atom['kind'],path:string[],value:JsonValue,role:string,unit:string|null,s:Span,normalization?:Atom['normalization'])=>{
+      obligations.push({id:extent.id+':'+id,atom:{branch:extent.id,owner,kind,path,normalized:value,role,unit,...(normalization?{normalization}:{}),polarity:'positive',scope:'hypothetical'},start:s.start,end:s.end});
     };
     add('intent','intent',['action'],meta.surface.action,first?'arithmetic_calculation':'complete_hypothetical_product',null,first??head);
     add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,head);
     add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,head);
     for(const x of bound){
-      const path=['parameters',x.key];add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan);
-      add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan);
+      const path=['parameters',x.key];add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan,x.normalization);
+      add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan,x.normalization);
     }
+    if(missing.length) {
+      // The registry codec already validated each observed slot. The native
+      // parser's positive-principal/rate limits sit above the generic scalar
+      // codec; check the same actual fields without fabricating a full input.
+      if(typeof parameters['deposit.principal']!=='string'||parameters['deposit.principal']==='0')
+        return unresolved('invalid_calculator_input');
+      if(typeof native.annualRatePercent==='string')calculatorRateBasisPoints(native.annualRatePercent);
+      const role=missing[0]![1], schema=role.members[0]?.schema;
+      const key=gapKey==='deposit.annualRate'?'deposit.annualRate':'deposit.months';
+      const unit=key==='deposit.annualRate'?'percent_per_year':'month';
+      if(role.indexed||role.members.length!==1||!schema||schema.role!==key||schema.unit!==unit||
+          schema.type!==(unit==='month'?'integer':'percentage'))return unresolved('unregistered_clarification_slot');
+      const draft=semantic.tasks[0]!;
+      if(!verifyCalculatorSourceClaims(draft,obligations,source,budget))return unresolved('calculator_coverage_unknown');
+      const gap:RecognitionCalculatorClarification=freezeRecognitionValue({
+        version:'cashneuro-recognition-scalar-gap/1', frame:source.frame,owner:'deposit',
+        executionKey:meta.key,variant:'registered',path:[key],unit,descriptorDigest:recognitionDigest(schema),draft,obligations,
+      });
+      gaps.set(gap,source);
+      return {status:'clarification_pending' as const,gap};
+    }
+    // Keep the existing registered full-input path and native domain bounds.
+    // The branch above cannot produce an execution node or call this parser.
+    parseCalculatorInput({kind:owner,...native});
+    const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:'registered',proof:'true',parameters};
     const p:Proven=freezeRecognitionValue({status:'proven',mode:'standalone',frame:source.frame,expectedTask:semantic.tasks[0]!,semantic,node,obligations});
     issued.set(p,source);
     if(!verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget)){issued.delete(p);return unresolved('calculator_coverage_unknown');}
@@ -269,18 +319,168 @@ export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSourc
     throw error;
   }
 }
+/** Existing complete-user-query API remains unchanged for all callers.
+ * The HTTP C06 coordinator will choose the broader result only for a whole
+ * source, never for a segment or relationship. */
+export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment) {
+  const bound=bindCalculatorSource(source,basis,budget,segment);
+  return bound.status==='clarification_pending'?unresolved('missing_calculator_role'):bound;
+}
+export function bindRecognitionCalculatorOrClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget) {
+  return bindCalculatorSource(source,basis,budget,undefined,true);
+}
+
+const jsonRecord = (value:unknown):value is JsonObject => value!==null&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype;
+const exactKeys = (value:object,keys:readonly string[]) =>
+  Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const hash = (value:unknown):value is string => typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value);
+
+/** Validate shape/compatibility of an already authenticated signed draft.
+ * A matching shape, a replayed question or an arbitrary copy is no authority.
+ * The C10 reader additionally compares the signed request/basis/source frame. */
+export function matchesRecognitionCalculatorClarificationShape(raw:unknown,budget:RecognitionWorkBudget):
+  raw is RecognitionCalculatorClarification {
+  const deposit=owners.get('deposit');
+  if(!deposit||!jsonRecord(raw)||!exactKeys(raw,['version','frame','owner','executionKey','variant','path','unit',
+    'descriptorDigest','draft','obligations']))return false;
+  const {frame,path,unit,draft,obligations}=raw;
+  const key=Array.isArray(path)&&path.length===1?path[0]:undefined;
+  if(raw.version!=='cashneuro-recognition-scalar-gap/1'||raw.owner!=='deposit'||raw.executionKey!==deposit.key||
+      raw.variant!=='registered'||!jsonRecord(frame)||!exactKeys(frame,['requestId','basisDigest','sourceDigest'])||
+      typeof frame.requestId!=='string'||!frame.requestId||!hash(frame.basisDigest)||!hash(frame.sourceDigest)||
+      key!=='deposit.annualRate'&&key!=='deposit.months'||unit!==(key==='deposit.annualRate'?'percent_per_year':'month')||
+      !jsonRecord(draft)||!exactKeys(draft,['action','subject','operation','parameters'])||!jsonRecord(draft.parameters)||
+      !isDeepStrictEqual({action:draft.action,subject:draft.subject,operation:draft.operation},deposit.surface)||
+      !Array.isArray(obligations)||obligations.length!==9)return false;
+  const required=[...deposit.roles].filter(([,role])=>role.required).map(([field])=>field);
+  const ownFields=required.filter(field=>field!==key), descriptor=recognitionCalculatorSlot(deposit.key,'registered',[key],budget);
+  if(!exactKeys(draft.parameters,ownFields)||!descriptor||descriptor.slot.unit!==unit||
+      descriptor.slot.role!==key||recognitionDigest(descriptor.slot)!==raw.descriptorDigest)return false;
+  try {
+    for(const field of ownFields) {
+      const current=draft.parameters[field]!;
+      if(field==='deposit.capitalization') {if(typeof current!=='boolean')return false;continue;}
+      const scalar=recognitionCalculatorSlot(deposit.key,'registered',[field],budget);
+      if(!scalar)return false;
+      const decoded=scalar.decode(current);
+      if(field==='deposit.annualRate')calculatorRateBasisPoints(decoded as string);
+      if(field==='deposit.principal'&&current==='0')return false;
+    }
+    const ids=new Set<string>(), sourceUnits=new Map<string,unknown>();
+    for(const obligation of obligations) {
+      budget.tick();
+      if(!jsonRecord(obligation)||!exactKeys(obligation,['id','atom','start','end'])||
+          typeof obligation.id!=='string'||ids.has(obligation.id)||!Number.isSafeInteger(obligation.start)||
+          !Number.isSafeInteger(obligation.end)||Number(obligation.start)<0||Number(obligation.end)<=Number(obligation.start)||
+          Number(obligation.end)>16384||!jsonRecord(obligation.atom))return false;
+      const atom=obligation.atom;
+      const hasNormalization=Object.hasOwn(atom,'normalization');
+      const atomKeys=['branch','owner','kind','path','normalized','role','unit','polarity','scope'];
+      if(!exactKeys(atom,hasNormalization?[...atomKeys,'normalization']:atomKeys)||
+        atom.branch!=='calculator'||atom.owner!=='deposit'||atom.polarity!=='positive'||atom.scope!=='hypothetical'||
+        !Array.isArray(atom.path)||typeof atom.role!=='string')return false;
+      if(atom.path.length===1) {
+        const name=atom.path[0];
+        if(name!=='action'&&name!=='subject'&&name!=='operation'||atom.kind!==(name==='action'?'intent':name)||
+            hasNormalization||atom.unit!==null||atom.normalized!==draft[name]||obligation.id!=='calculator:'+atom.kind)return false;
+      } else {
+        const name=atom.path[1];
+        if(atom.path.length!==2||atom.path[0]!=='parameters'||typeof name!=='string'||!ownFields.includes(name)||
+            atom.kind!=='parameter'||atom.role!==name||atom.normalized!==draft.parameters[name]||
+            !['calculator:'+name+':role','calculator:'+name+':value'].includes(obligation.id))return false;
+        if(hasNormalization){
+          // This carried term was independently interpreted on the signed
+          // source before admission. Preserve that literal unit in C06.
+          if(name!=='deposit.months'||atom.unit!=='year'||atom.normalization!=='whole_year_term_to_months'||
+              typeof atom.normalized!=='string'||!/^[1-9][0-9]{0,2}$/u.test(atom.normalized)||
+              Number(atom.normalized)%12!==0)return false;
+        }else if(atom.unit!==(name==='deposit.capitalization'?null:deposit.roles.get(name)!.members[0]!.schema.unit))return false;
+        if(sourceUnits.has(name)&&sourceUnits.get(name)!==atom.unit)return false;
+        sourceUnits.set(name,atom.unit);
+      }
+      ids.add(obligation.id);
+    }
+    return true;
+  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return false;throw error;}
+}
+
+export type RecognitionCalculatorClarificationCompletion = Readonly<{
+  frame:RecognitionSourceFrame;
+  expectedTask:JsonObject;
+  semantic:RecognitionSemantic;
+  node:VerifiedRecognitionNode;
+  obligations:readonly Obligation[];
+  mode:'calculator_clarification';
+}>;
+
+/** Check the complete explicit answer against the one missing registered
+ * address. Authorization to use a signed draft is an independent store
+ * capability: never put this proof in a plan without that capability. */
+export function proposeRecognitionCalculatorClarificationCompletion(gap:RecognitionCalculatorClarification,
+  source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget) {
+  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
+      !recognitionHasUnfilteredLedgerScope(basis)||!matchesRecognitionCalculatorClarificationShape(gap,budget))
+    return {status:'not_reply' as const};
+  const text=source.evidence.text, colon=text.indexOf(':');
+  if(colon<1)return {status:'not_reply' as const};
+  const label=trim(text,0,colon);
+  const declared=source.evidence.lexical.filter(x=>{
+    budget.tick();
+    return !x.quoted&&x.kind==='parameter'&&x.start===label.start&&x.end===label.end&&firstGapDraftFields.has(x.key);
+  });
+  if(!declared.length)return {status:'not_reply' as const};
+  const key=gap.path[0];
+  const literal=proposeRecognitionLiteral(source,{frame:source.frame,executionKey:gap.executionKey,variant:gap.variant,
+    path:[key],mode:'hypothesis'},budget);
+  if(literal.status!=='literal_proposal')return {status:'invalid_reply' as const};
+  const meta=owners.get(gap.owner)!;
+  const parameters={...gap.draft.parameters as JsonObject,[key]:literal.normalizedValue};
+  const native:JsonObject={};
+  try{
+    for(const [field,value] of Object.entries(parameters)){
+      const role=meta.roles.get(field);
+      if(!role||role.members.length!==1)return {status:'invalid_reply' as const};
+      const name=role.members[0]!.name;
+      native[name]=field==='deposit.capitalization'?value:recognitionCalculatorSlot(meta.key,'registered',[field],budget)!.decode(value);
+    }
+    parseCalculatorInput({kind:gap.owner,...native});
+    const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...gap.draft,parameters}]}));
+    const localAtom:Atom={branch:'calculator',owner:gap.owner,path:['parameters',key],kind:'parameter',
+      role:key,unit:literal.sourceUnit,polarity:'positive',scope:'hypothetical',normalized:literal.normalizedValue};
+    const obligations:Obligation[]=[{id:'calculator:'+key+':role',atom:localAtom,...literal.spans.label},
+      {id:'calculator:'+key+':value',atom:localAtom,...literal.spans.value}];
+    const planNode:VerifiedRecognitionNode={id:'calculator',...meta.leaf,visible:true,variant:'registered',proof:'true',parameters};
+    const coverage=compareRecognitionCoverage({original:text,obligations,
+      claims:[...gap.obligations.map(o=>({occurrence:o.id,atom:o.atom})),
+        ...obligations.map(o=>({occurrence:o.id,atom:o.atom,sourceObligations:[o.id]}))],
+      origins:gap.obligations.map(o=>({kind:'authorized_context',occurrence:o.id,atom:o.atom})),issues:[],hard,
+      grammarComplete:true,model:false,readOnlyInterpretation:true,materialAlternative:false},budget);
+    if(coverage.proof!=='true')return {status:'invalid_reply' as const};
+    const completion:RecognitionCalculatorClarificationCompletion=freezeRecognitionValue({
+      frame:source.frame,expectedTask:semantic.tasks[0]!,semantic,node:planNode,obligations,mode:'calculator_clarification',
+    });
+    return {status:'completion_proposed' as const,completion};
+  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return {status:'invalid_reply' as const};throw error;}
+}
+
+function verifyCalculatorSourceClaims(actual:JsonObject,obligations:readonly Obligation[],source:RecognitionExtractionSource,
+  budget:RecognitionWorkBudget) {
+  const claims=obligations.map(o=>{
+    const path=o.atom.path;
+    const value=path.length===1?actual[String(path[0])]: (actual.parameters as JsonObject)[String(path[1])];
+    return {occurrence:o.id,atom:{...o.atom,normalized:value!},sourceObligations:[o.id]};
+  });
+  return compareRecognitionCoverage({original:source.evidence.text,obligations,claims,origins:[],issues:[],hard,
+    // These input claims exhaust what the utterance *actually specified*.
+    // The caller handles the independently derived required-slot absence as
+    // a blocked branch; this does not assert an executable complete recipe.
+    grammarComplete:true,model:false,readOnlyInterpretation:true,materialAlternative:false},budget).proof==='true';
+}
 export function verifyRecognitionCalculatorCandidate(p:Proven, candidate:JsonObject,budget:RecognitionWorkBudget):boolean {
   const source=issued.get(p);if(!source||!isIssuedRecognitionExtractionSource(source))return false;
   try{
     const wire=JSON.stringify({tasks:[candidate]});budget.tick(wire.length);
     const actual=decodeRecognitionSemantic(wire).tasks[0]!;
-    if(!isDeepStrictEqual(actual,p.expectedTask))return false;
-    const claims=p.obligations.map(o=>{
-      const path=o.atom.path;
-      const value=path.length===1?actual[String(path[0])]: (actual.parameters as JsonObject)[String(path[1])];
-      return {occurrence:o.id,atom:{...o.atom,normalized:value!},sourceObligations:[o.id]};
-    });
-    return compareRecognitionCoverage({original:source.evidence.text,obligations:p.obligations,claims,origins:[],issues:[],hard,
-      grammarComplete:true,model:false,readOnlyInterpretation:true,materialAlternative:false},budget).proof==='true';
+    return isDeepStrictEqual(actual,p.expectedTask)&&verifyCalculatorSourceClaims(actual,p.obligations,source,budget);
   }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return false;throw error;}
 }

@@ -8,9 +8,10 @@ import { factDisplay } from '../../../packages/analyzer/src/fact-display.ts';
 import { registryVersion } from '../../../packages/analyzer/src/registry.ts';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { AssistantProvider } from './analyzer-assistant-provider.ts';
-import { isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
+import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
-import { bindRecognitionCalculatorQuery } from './analyzer-recognition-calculator-binding.ts';
+import type { RecognitionCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
+import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, isIssuedRecognitionCalculatorClarification } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
 import { bindRecognitionFormula, recognitionFormulaPorts } from './analyzer-recognition-formula.ts';
 import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
@@ -50,7 +51,8 @@ type PositiveComparison = Extract<ReturnType<typeof bindRecognitionLedgerCompari
 type PositiveCreditModes = Extract<ReturnType<typeof bindRecognitionLoanModes>, { status:'proven' }>;
 type LedgerPresentation = NonNullable<ReturnType<typeof verifyRecognitionLedgerPresentation> |
   ReturnType<typeof defaultRecognitionLedgerPresentation>>;
-type Meaning = PositiveLedgerProof | LedgerPresentation | PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes |
+type Meaning = RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+  PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts>;
@@ -261,6 +263,14 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
 }
 
 function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
+  const pending = staged.outcomes.length===1 && staged.outcomes[0]?.status==='clarify' ? staged.outcomes[0].pendingClarification : undefined;
+  if(pending&&!staged.execution&&staged.planDigest===null) {
+    const rate=pending.path[0]==='deposit.annualRate';
+    return {registryVersion,mode:'clarification',notice:{kind:'clarification',code:rate?'ANALYZER_DEPOSIT_RATE_REQUIRED':'ANALYZER_DEPOSIT_TERM_REQUIRED'},
+      text:rate?'Для расчёта вклада нужна годовая ставка. Напишите, например: «Ставка вклада: 12% годовых».':
+        'Для расчёта вклада нужен срок. Напишите, например: «Срок вклада: 12 месяцев».'};
+  }
+
   if (!staged.execution?.outputs.length) return { registryVersion, mode: 'unavailable',
     text: 'Не удалось однозначно определить расчёт и все его условия.' };
   const mode = usedMock ? 'ai' : 'deterministic';
@@ -360,6 +370,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const { question: original, requestId } = context.environment;
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
+  let clarification: RecognitionCalculatorClarification | null = null;
   let reference: PositiveReference | null = null;
   let comparison: PositiveComparison | null = null;
   let creditPorts: ReturnType<typeof recognitionCreditModePorts> | null = null;
@@ -373,6 +384,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
       (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
+      (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
   const branchId = (proof: Meaning) => proofs.length === 1 ? 'request' : proof.node.id;
   let plan: SealedRecognitionPlan | undefined;
@@ -419,8 +431,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget, span);
           return calc.status === 'proven' ? calc : null;
         };
-        const segments = independentSegments(issuedSource, budget);
-        if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted)) {
+        const continuation=await context.readRecognitionCalculatorContinuation();
+        if (continuation&&isIssuedRecognitionCalculatorContinuation(continuation,issuedSource.frame)) proofs=[continuation];
+        const segments = continuation ? null : independentSegments(issuedSource, budget);
+        if (continuation) {
+          if (!proofs.length) return refused();
+        } else if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted)) {
           // A sequence is never independence. Only an authenticated same-turn
           // relation to one typed producer output can construct this graph.
           const g = bindRecognitionMoneyResultPercentage(issuedSource, frame.basis, budget);
@@ -446,8 +462,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
             if (read.status === 'proven') { proofs = [read]; if (read.mode==='standalone' && read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
             else {
-              const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget);
+              const calc = bindRecognitionCalculatorOrClarification(issuedSource, frame.basis, budget);
               if (calc.status === 'proven') proofs = [calc];
+              else if(calc.status==='clarification_pending'&&isIssuedRecognitionCalculatorClarification(calc.gap,issuedSource))
+                clarification=calc.gap;
               else {
                 const formula = bindRecognitionFormula(issuedSource, frame.basis, budget);
                 if (formula.status === 'proven') {
@@ -493,6 +511,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           basisDigest: frame.basisDigest, semantic, mode: reference ? 'same_turn_reference' : first.mode, sourceProof: observedSourceProof(first),
           sourceProofs: proofs.map(observedSourceProof) });
       }
+      if (clarification&&source&&isIssuedRecognitionCalculatorClarification(clarification,source)) return {
+        ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],pendingClarification:clarification,facts:{
+          origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
+          noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
+        }}],
+      };
       const natural = presentation?.envelope.detail==='interpret';
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
         branches: first ? proofs.map(p => detectorBranch(branchId(p), p, 'local', !!mockProof)) : natural

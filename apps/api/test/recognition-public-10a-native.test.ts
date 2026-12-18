@@ -83,3 +83,16 @@ test('wrong source origin, material input, native digest and case-typed input mi
   assert.deepEqual(grade10AStructures(f,validators,f.expected),{semantic_schema:'PASS',plan_types_graph:'FAIL'});
  }
 });
+
+test('the frozen loan-only old profile attests the exact zero loan without a redundant kind check',()=>{
+ const f=fixture('loan','Кредит 120000 рублей под 0% на 1 год, аннуитетный платёж.');
+ const expected:Native10AExpected={status:'completed',checks:[
+  {id:'pay',path:'answer.calculation.input.payment',op:'eq',value:'annuity'},
+  {id:'principal',path:'answer.calculation.principalMinor',op:'eq',value:'12000000'},
+  {id:'regular',path:'answer.calculation.regularPaymentMinor',op:'eq',value:'1000000'},
+ ]};
+ assert.deepEqual(grade10AStructures(f,validators,expected),pass);
+ const rate=f.proof.obligations.find(o=>o.id.endsWith('loan.annualRate:value'))!;
+ Object.assign(rate.atom,{normalization:undefined});
+ assert.deepEqual(grade10AStructures(f,validators,expected),{semantic_schema:'PASS',plan_types_graph:'FAIL'});
+});
