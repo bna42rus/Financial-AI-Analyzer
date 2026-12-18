@@ -155,3 +155,43 @@ test('0070 batches advance only affected own-chat epochs; admin message-only tru
   assert.deepEqual(await stamps(),['2','2','2']);
  }finally{await pg.close();}
 });
+
+test('actual legacy empty-statement reconciliation does not establish a profile-calendar source receipt',async()=>{
+ const pg=await postgresFixture();
+ try{
+  const owner='synthetic-zone',account=randomUUID(),batch=randomUUID(),file=randomUUID(),day='2026-04-09';
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic',$2,true,now(),now())",[owner,owner+'@example.test']);
+  await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[owner]);
+  const db=await pg.finance.connect();
+  try{
+   await db.query('BEGIN');
+   const {generation}=await prepareFinance(db,owner);
+   await db.query("INSERT INTO finance.account(user_id,id,bank_id,system_name,display_name,account_type) VALUES($1,$2,'sber','Synthetic statement','Synthetic statement','bank_account')",[owner,account]);
+   await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('b',64),'{}','completed')",[owner,batch,generation,randomUUID()]);
+   await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+     statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+     VALUES($1,$2,$3,1,'sber',repeat('c',64),0,false,$4,$4,'operation',0,true,$5)`,[owner,file,batch,day,account]);
+   const liveColumns=(await db.query("SELECT attname FROM pg_attribute WHERE attrelid='finance.ingestion_file'::regclass AND attnum>0 AND NOT attisdropped")).rows.map(r=>r.attname);
+   assert.ok(liveColumns.includes('statement_basis'));
+   assert.ok(!liveColumns.some(n=>/^statement_(?:calendar|timezone|zone)/u.test(n)));
+   const range={from:day,through:day},dataset=await operationsDataset(db,owner);
+   assert.equal(dataset.operations.length,0);
+   const legacy=await readStatementCoverageWithLineage(db,owner,dataset,range);
+   // This is correct for declared dates and reconciled saved rows; it does
+   // not prove that the declared window used the same calendar as the profile.
+   assert.equal(assessStatementCoverage(legacy.coverage,range).status,'reconciled');
+   assert.deepEqual(legacy.fileIds,[file]);
+   const {verifyStatementCalendarReceipt}=await import('../src/analyzer-statement-calendar-proof.ts');
+   assert.deepEqual(verifyStatementCalendarReceipt(null,{statement:{ownerId:owner,generation,fileId:file,accountId:account,
+     ...range,basis:'operation',sourceStateDigest:'4'.repeat(64)},queryBasis:'operation',queryZone:'Europe/Paris',
+     profiles:new Map(),key:new Uint8Array(32)}),{status:'unknown',reason:'missing_calendar_receipt'});
+   // A hypothetical operation in the unseen final hour is still on April 9
+   // in Paris, but already April 10 in Moscow. An empty Moscow April 9
+   // statement therefore supplies no evidence for that Paris instant.
+   const format=(timeZone:string)=>new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date('2026-04-09T21:30:00.000Z'));
+   assert.equal(format('Europe/Paris'),day);
+   assert.equal(format('Europe/Moscow'),'2026-04-10');
+   await db.query('ROLLBACK');
+  }finally{db.release();}
+ }finally{await pg.close();}
+});

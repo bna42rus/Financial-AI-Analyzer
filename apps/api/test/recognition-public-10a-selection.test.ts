@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
-import { selectPublic10ALedgerCases } from './recognition-public-10a-selection.ts';
+import { public10aCaseAddress, public10aMaxCases, public10aMaxSelectedTurns, public10aSignInAddress, selectPublic10ALedgerCases } from './recognition-public-10a-selection.ts';
 
 const sample=(id:string,dataSet='standard_ledger',route='server',execution?:string)=>{
  const fixture=parseAcceptanceFixture(JSON.stringify({version:'cashneuro-acceptance-fixture/1',id,
@@ -20,4 +20,15 @@ test('public runner refuses unknown, duplicate, private or detached/misordered d
  for(const ids of [[],['base/one','base/one'],['../case'],['unseeded/one']])assert.throws(()=>selectPublic10ALedgerCases([row],ids),/PUBLIC_10A_/u);
  assert.throws(()=>selectPublic10ALedgerCases([{...row,turn:2}],['base/one']),/SEQUENCE/u);
  assert.throws(()=>selectPublic10ALedgerCases([{...row,fixture:{...row.fixture,corpus:'independent_holdout'}}],['base/one']),/PUBLIC_ONLY/u);
+});
+
+test('the fixture reserves one IP per fresh official chat and respects realistic API admission limits',()=>{
+ const addresses=Array.from({length:public10aMaxCases},(_,i)=>public10aCaseAddress(i));
+ assert.equal(new Set([public10aSignInAddress,...addresses]).size,public10aMaxCases+1);
+ assert.ok(addresses.every(ip=>/^192\.0\.2\.\d+$/u.test(ip)));
+ assert.ok(public10aMaxCases<100);
+ for(const ordinal of [-1,0.5,NaN,public10aMaxCases])assert.throws(()=>public10aCaseAddress(ordinal),/CASE_ADDRESS/u);
+ // Validate the aggregate bound before accepting any of the turn bodies.
+ const rows=Array(public10aMaxSelectedTurns+1).fill(sample('bounded'));
+ assert.throws(()=>selectPublic10ALedgerCases(rows,['bounded/one']),/TURN_BUDGET/u);
 });

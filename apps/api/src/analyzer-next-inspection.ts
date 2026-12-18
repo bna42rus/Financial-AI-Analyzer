@@ -1,3 +1,4 @@
+import {readOwnedLegacyAnalyzerMessage} from './analyzer-message-protocol.ts';
 import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
 import {reconcile} from '../../../packages/finance-core/src/graph.ts';
@@ -12,7 +13,6 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {fullCalendarMonths} from '../../../packages/finance-core/src/monthly-flow-evidence.ts';
 import {isExactPeriodLiteral,periodExpression} from '../../../packages/analyzer/src/next/period.ts';
 import {periodLiteral} from '../../../packages/analyzer/src/task-literals.ts';
-import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import {loadFinance,prepareFinance,previewFinance} from './finance.ts';
 import {currentAssistantAnswer,currentAssistantSelection} from './assistant-changes.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
@@ -90,7 +90,7 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
  }
  if(inspection.kind==='proposal_impact'){
   if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
-  const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0],answer=row?.answer as Answer|undefined;
+  const row=await readOwnedLegacyAnalyzerMessage(db,userId,sourceAnswerId),answer=row?.kind==='legacy'?row.answer:undefined;
   if(!answer?.proposal||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
   await db.query('SAVEPOINT analyzer_explain_impact');
   let ids:string[];
@@ -133,8 +133,8 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
  if(inspection.kind==='rule_candidates'){
   const named:(Rule&{dependencyStatus:string})[]=rules.filter(rule=>foldSource(rule.name)===foldSource(inspection.name));
   if(sourceAnswerId){
-   const row=(await db.query<{answer:Answer}>('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0];
-   const answer=row?.answer,intent=answer?.proposal?.intent;
+   const row=await readOwnedLegacyAnalyzerMessage(db,userId,sourceAnswerId);
+   const answer=row?.kind==='legacy'?row.answer:undefined,intent=answer?.proposal?.intent;
    if(answer&&intent?.kind==='rule'&&intent.create&&typeof intent.id==='string'){
     const patch=validateRule(intent.patch);
     if(foldSource(patch.name)===foldSource(inspection.name)&&!named.some(rule=>rule.id===intent.id)){

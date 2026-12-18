@@ -1,3 +1,4 @@
+import {readOwnedLegacyAnalyzerMessage} from './analyzer-message-protocol.ts';
 import {reviewRuleConditions,ruleMatches,validateRule} from '../../../packages/finance-core/src/rules.ts';
 import {effective,operationDay} from '../../../packages/finance-core/src/model.ts';
 import {reconcile} from '../../../packages/finance-core/src/graph.ts';
@@ -25,7 +26,7 @@ import {budgetLimitProposal} from './analyzer-next-budget-decisions.ts';
 
 export async function currentAssistantAnswer(db:PoolClient,userId:string,sourceAnswerId:string|null,state:{generation:string;revision:string}){
  if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
- const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0],answer=row?.answer as Answer|undefined;
+ const row=await readOwnedLegacyAnalyzerMessage(db,userId,sourceAnswerId),answer=row?.kind==='legacy'?row.answer:undefined;
  if(!answer?.query||answer.query.options?.groupFilter||answer.query.filter.rowSelection||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
  return answer as Answer&{query:Query};
 }

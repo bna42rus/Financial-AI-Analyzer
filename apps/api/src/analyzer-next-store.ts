@@ -144,6 +144,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const reader=recognition?(await import('./analyzer-recognition-publication-reader.ts')).recognitionPublicationReader(scope,key):undefined;
  const statements=publicationExecute?await import('./analyzer-recognition-statement-dependencies.ts'):undefined;
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
+ const displayPolicy=publicationExecute?await import('./analyzer-recognition-display-policy.ts'):undefined;
  const hashSource=()=>createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
  const submitted=recognition?createHmac('sha256',key).update('recognition-input/1\0'+
   stableJSON({userId,...body,text:rawText})).digest('hex'):undefined;
@@ -557,7 +558,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       staged.execution!==null&&!staged.execution.outputs.length||
       staged.execution===null&&staged.outcomes.some(o=>o.status==='semantic_ready'||o.status==='interpreted_needs_compilation')||
       answerInput.registryVersion!==registryVersion||typeof answerInput.text!=='string'||!answerInput.text.trim()||answerInput.text.length>100000||
-      answerInput.proposal!==undefined)return fail('NEXT_RESULT_INVALID');
+      !displayPolicy!.verifiesRecognitionDisplayMetadata(answerInput,staged.execution))return fail('NEXT_RESULT_INVALID');
      const answer={...answerInput,generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
      reply=await dispatchTransaction(pool,userId,deadline,async db=>{
       await guard(db);
@@ -577,8 +578,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       // turn this technical failure into a successful planless clarification.
       if(slot?.state==='sent'||slot?.state==='unknown')return fail('ASSISTANT_DELIVERY_UNKNOWN');
       await reader!.checkDependencies(db,dependencies);
-      await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,$6,$7)',
-       [userId,body.id,body.chatId,body.text,JSON.stringify(answer),answer.query?JSON.stringify(answer.query):null,JSON.stringify(body)]);
+      // Query-shaped compatibility metadata in a Recognition Answer is
+      // display-only; it never becomes a persisted legacy context handle.
+      await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,NULL,$6)',
+       [userId,body.id,body.chatId,body.text,JSON.stringify(answer),JSON.stringify(body)]);
       if(dependencies.length)await db.query('INSERT INTO finance.analyzer_dependency(user_id,message_id,transaction_id) SELECT $1,$2,unnest($3::uuid[])',[userId,body.id,dependencies]);
       if(statementFiles.length)await statements!.persistRecognitionStatementDependencies(db,userId,body.id,statementFiles);
       const storedStatementFiles=await statements!.readRecognitionStatementDependencies(db,userId,body.id);

@@ -1,7 +1,7 @@
+import {readOwnedLegacyAnalyzerMessage} from './analyzer-message-protocol.ts';
 /** Read a saved, server-produced scenario, not a reconstruction from model
  * prose. Preserve its exact category and scope; compare only complete months. */
 import type {PoolClient} from 'pg';
-import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewEvidence,SavingsReviewResult,SavingsPlanSource,SavingsReviewPrior} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {nextComparableSavingsMonth,savingsPlanSnapshot,validateSavingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
@@ -16,8 +16,8 @@ const say=(text:string,dependencyIds:string[]=[],clarification=false,evidence?:S
 export async function inspectSavingsFollowup(db:PoolClient,userId:string,env:Environment,request:SavingsFollowup,prior:SavingsReviewPrior|null){
  if(!prior||prior.node.query.options?.purpose!=='savings')
   return say('Нужен сохранённый план экономии из текущего чата. Если планов несколько, укажите номер плана (в порядке расчёта) и при необходимости категорию. Иначе сначала рассчитайте экономию; условия старой выборки не расширяю.',[],true);
- const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3',[userId,env.scope.chatId,prior.requestId])).rows[0];
- const outer=row?.answer as Answer|undefined;
+ const row=await readOwnedLegacyAnalyzerMessage(db,userId,prior.requestId,env.scope.chatId);
+ const outer=row?.kind==='legacy'?row.answer:undefined;
  const section=prior.kind==='graph_savings_plan'?outer?.report?.sections[prior.displayIndex-1]:undefined;
  const answer=prior.kind==='graph_savings_plan'&&section?.index===prior.displayIndex?section.answer:prior.kind==='read'?outer:undefined;
  if(!outer||outer.generation!==env.scope.generation||outer.revision!==prior.dataRevision||!answer?.query||canonicalQuery(answer.query)!==canonicalQuery(prior.node.query)||!answer.result||canonicalFinancial(answer.result)!==canonicalFinancial(prior.result))

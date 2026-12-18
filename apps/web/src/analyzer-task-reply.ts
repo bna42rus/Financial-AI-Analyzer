@@ -35,6 +35,16 @@ function historicalTextAnswer(answer:Answer,basis:LiveWorkspace):boolean{
  }catch{return false;}
 }
 
+function hasDetachableRecognitionSummary(message:Message):boolean{
+ const p=(message as Message&{recognitionDisplay?:unknown}).recognitionDisplay;
+ const {query,analysis}=message.answer;
+ return record(p)&&p.version===transcriptVersion&&p.kind==='current_verified'&&
+  p.generation===message.answer.generation&&p.observedRevision===message.answer.revision&&
+  query?.name==='query_finances'&&query.grouping==='none'&&query.comparison==='none'&&
+  (query.metric==='income'||query.metric==='expenses')&&analysis?.version==='cashneuro-analysis/1'&&
+  analysis.statistic==='sum'&&analysis.unit==='money';
+}
+
 function historicalReplayAnswer(reply:TaskReply,basis:LiveWorkspace|undefined):Readonly<Answer>|null{
  const {result,answer}=reply;
  if(!basis||!record(result)||result.version!==recognitionCheckpoint||
@@ -87,7 +97,8 @@ export function applyAnalyzerTaskReply<T extends AnalyzerState>(state:T,task:Pen
    existing.answer.mode!=='deterministic'||existing.answer.computedAt!==display.computedAt||
    existing.answer.registryVersion!==display.registryVersion||existing.answer.generation!==display.generation||
    existing.answer.revision!==display.revision||existing.answer.timezone!==undefined&&existing.answer.timezone!==display.timezone||
-   Reflect.ownKeys(existing.answer).some(k=>typeof k!=='string'||!textFields.has(k))))return null;
+   Reflect.ownKeys(existing.answer).some(k=>typeof k!=='string'||!textFields.has(k)&&
+    !((k==='query'||k==='analysis')&&hasDetachableRecognitionSummary(existing)))))return null;
   const message:Message=Object.freeze({id:task.id,question:task.text,answer:display,createdAt:existing?.createdAt??createdAt,actionId:null});
   historicalReplays.set(message,{generation:basis.generation,revision:basis.revision});
   const messages=existing?chat.messages.map((m,i)=>i===index?message:m):[...chat.messages,message];

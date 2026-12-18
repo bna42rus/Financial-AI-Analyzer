@@ -20,6 +20,7 @@ import {actionConfirmation} from '../../../packages/analyzer/src/actions.ts';
 import {prepareFinance,previewFinance,parseIntent} from './finance.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
+import {readOwnedLegacyAnalyzerMessage} from './analyzer-message-protocol.ts';
 import type {YandexAnalyzer} from './yandex-runtime.ts';
 import {yandexCatalog} from './yandex-runtime.ts';
 import {gatePrompt,gateSchema,parseGate,planPrompt,planSchema,parseModelPlan,modelInput,yandexContractVersion} from '../../../packages/analyzer/src/yandex-contract.ts';
@@ -64,14 +65,16 @@ export async function analyzerChat(db:PoolClient,userId:string,value:unknown){
 export async function analyzerQuery(db:PoolClient,userId:string,value:unknown,adapter?:AnalyzerAdapter,yandex?:YandexAnalyzer,actorEmail?:string){
  const r=object(value,['id','chatId','text','filter','contextId']),id=uuid(r.id),chatId=uuid(r.chatId),text=safeText(r.text,2000),filter=parseOperationsFilter(r.filter??{}),contextId=r.contextId===undefined?null:uuid(r.contextId);
  if(!text)throw new TypeError('EMPTY_QUERY');const request={chatId,text,filter,contextId};
- const previous=(await db.query('SELECT request,answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,id])).rows[0];
- if(previous){if(stableJSON(previous.request)!==stableJSON(request))throw new HttpError(409,'ACTION_REUSED');return {id,answer:previous.answer,quota:await analyzerQuota(db,userId,!!yandex)};}
+ const prior=contextId?await readOwnedLegacyAnalyzerMessage(db,userId,contextId,chatId):null;
+ if(prior?.kind==='recognition')throw new HttpError(409,'CONTEXT_UNAVAILABLE');
+ const previous=await readOwnedLegacyAnalyzerMessage(db,userId,id);
+ if(previous){if(previous.kind!=='legacy'||stableJSON(previous.request)!==stableJSON(request))throw new HttpError(409,'ACTION_REUSED');return {id,answer:previous.answer,quota:await analyzerQuota(db,userId,!!yandex)};}
  if(yandex&&(await db.query('SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,id])).rowCount)throw new HttpError(409,'ACTION_REUSED');
  if(!(await db.query('SELECT id FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,chatId])).rowCount)throw new HttpError(404,'NOT_FOUND');
  if(Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,chatId])).rows[0].n)>=100)throw new HttpError(409,'MESSAGE_LIMIT');
  const now=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
  let context:Query|undefined,previousGlobal:OperationsFilter|undefined;
- if(contextId){const c=(await db.query('SELECT context,request FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3',[userId,chatId,contextId])).rows[0];if(!c?.context)throw new HttpError(409,'CONTEXT_UNAVAILABLE');const tool=parseTool(c.context);if(tool.name!=='query_finances')throw new TypeError('INVALID_CONTEXT');context=tool;if(c.request?.filter)previousGlobal=parseOperationsFilter(c.request.filter);}
+ if(contextId){const c=prior;if(c?.kind!=='legacy'||!c.context)throw new HttpError(409,'CONTEXT_UNAVAILABLE');const tool=parseTool(c.context);if(tool.name!=='query_finances')throw new TypeError('INVALID_CONTEXT');context=tool;const previousFilter=(c.request as {filter?:unknown}|null)?.filter;if(previousFilter)previousGlobal=parseOperationsFilter(previousFilter);}
  const timezone=await financialTimezone(db,userId)??'Etc/UTC',intent=interpret(text,filter,context,now,previousGlobal,timezone);let query=intent.query;
  if(query?.filter.operationIds){const resolved=(await db.query('SELECT finance.canonical_operation($1,id) AS id FROM unnest($2::uuid[]) AS id',[userId,query.filter.operationIds])).rows.map(r=>r.id);query={...query,filter:{...query.filter,operationIds:[...new Set<string>(resolved)]}};}
  let answer:Answer={text:intent.relevance==='unrelated'?'Я помогаю разбираться в финансах. Спросите о своих расходах, доходах или операциях.':intent.relevance==='ambiguous'?'Уточните показатель и период: например, «Расходы по категориям за сентябрь 2026».':'Для такого вопроса нужна подключённая AI-модель. Сейчас доступны точные расчёты расходов, доходов, категорий, крупных операций и сравнение с предыдущим периодом.',mode:intent.relevance==='unrelated'?'redirect':intent.relevance==='ambiguous'?'clarification':'unavailable',registryVersion};
@@ -127,12 +130,12 @@ export async function analyzerPropose(db:PoolClient,userId:string,value:unknown)
  const r=object(value,['actionId','tool','replacesActionId']),actionId=uuid(r.actionId),tool=parseTool(r.tool),replacesActionId=r.replacesActionId===undefined?undefined:uuid(r.replacesActionId);if(tool.name==='query_finances')throw new TypeError('INVALID_ACTION');
  // Lock and authorization also protect direct internal invocation, not only HTTP routing.
  const state=await prepareFinance(db,userId);
- const message=(await db.query('SELECT answer,action_id FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,tool.answerId])).rows[0];if(!message?.answer.query&&!message?.answer.proposal)throw new HttpError(404,'NOT_FOUND');
- if(message.action_id&&message.action_id!==actionId){
-  if(replacesActionId!==message.action_id)throw new HttpError(409,'ACTION_REUSED');
+ const message=await readOwnedLegacyAnalyzerMessage(db,userId,tool.answerId);if(message?.kind!=='legacy'||!message.answer.query&&!message.answer.proposal)throw new HttpError(404,'NOT_FOUND');
+ if(message.actionId&&message.actionId!==actionId){
+  if(replacesActionId!==message.actionId)throw new HttpError(409,'ACTION_REUSED');
   const previous=(await db.query('SELECT status,intent FROM finance.action WHERE user_id=$1 AND id=$2',[userId,replacesActionId])).rows[0];
   if(previous?.status!=='previewed'||previous.intent.analyzer?.tool?.answerId!==tool.answerId)throw new HttpError(409,'ACTION_REUSED');
- }else if(replacesActionId&&message.action_id!==actionId)throw new HttpError(409,'ACTION_REUSED');
+ }else if(replacesActionId&&message.actionId!==actionId)throw new HttpError(409,'ACTION_REUSED');
  const existing=(await db.query('SELECT *,expires_at>clock_timestamp() AS fresh FROM finance.action WHERE user_id=$1 AND id=$2',[userId,actionId])).rows[0];
  if(existing){
   if(stableJSON(existing.intent.analyzer?.tool)!==stableJSON(tool))throw new HttpError(409,'ACTION_REUSED');
@@ -140,7 +143,7 @@ export async function analyzerPropose(db:PoolClient,userId:string,value:unknown)
   if(existing.generation!==state.generation||existing.expected_revision!==state.revision||!existing.fresh)throw new HttpError(409,'FINANCE_CHANGED');
   return {status:'previewed',actionId,intent:existing.intent.canonical,impact:existing.preview,generation:state.generation,requiresConfirmation:existing.intent.analyzer.confirmation};
  }
- const answer=message.answer as Answer,query=answer.query,proposal=answer.proposal;
+ const answer=message.answer,query=answer.query,proposal=answer.proposal;
  if((query?.options?.groupFilter||query?.filter.rowSelection)&&!proposal)throw new HttpError(409,'ANALYZER_SCOPE_CHANGED');
  if(proposal&&(proposal.version!=='cashneuro-change-proposal/1'||tool.name!=='finance_action'||stableJSON(tool.intent)!==stableJSON(proposal.intent)))throw new HttpError(409,'ANALYZER_PROPOSAL_CHANGED');
  if(state.generation!==answer.generation||state.revision!==answer.revision)throw new HttpError(409,'FINANCE_CHANGED');
@@ -200,7 +203,8 @@ export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Q
 export async function analyzerAnswerRows(db:PoolClient,userId:string,input:unknown){
  const r=object(input,['answerId','offset','section']),id=uuid(r.answerId);if(r.section!==undefined&&(!Number.isInteger(r.section)||Number(r.section)<1||Number(r.section)>maxCompositionSections))throw new HttpError(400,'INVALID_INPUT');
  if(!Number.isSafeInteger(r.offset)||Number(r.offset)<0)throw new HttpError(400,'INVALID_INPUT');
- const parent=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,id])).rows[0]?.answer as Answer|undefined;
+ const row=await readOwnedLegacyAnalyzerMessage(db,userId,id);
+ const parent=row?.kind==='legacy'?row.answer:undefined;
  const a=r.section===undefined?parent:parent?.report?.sections.find(s=>s.index===r.section)?.answer;
  if(!a?.query||!a.widget||!a.result||a.query.grouping==='none')throw new HttpError(404,'NOT_FOUND');
  const {state,operations}=await operationsDataset(db,userId);

@@ -165,9 +165,11 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
         }
         const { answer, dependencyIds } = await calculateAnalyzerQuery(db, ownerId, query, now,
           { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone }, dataset);
-        const value = answer.result?.totals[query.metric];
+        const value = answer.result?.totals[query.metric], analysis = answer.analysis;
         if (answer.generation !== generation || answer.revision !== dataRevision ||
-            typeof value !== 'string' || !integer.test(value) || readCapability.factUnit(query.metric) !== 'minor_rub') {
+            typeof value !== 'string' || !integer.test(value) || readCapability.factUnit(query.metric) !== 'minor_rub' ||
+            !analysis || analysis.statistic !== 'sum' || analysis.unit !== 'money' || analysis.value !== value ||
+            analysis.sum !== value || !isDeepStrictEqual(answer.query, query)) {
           throw new TypeError('ANALYZER_LEDGER_OUTPUT_INVALID');
         }
         budget.tick(dependencyIds.length + 1);
@@ -195,6 +197,7 @@ export function recognitionLedgerExecutionPorts(context: Context): Ports {
           owner: execution.owner, inputDigest, queryDigest: recognitionDigest(query), dataRevision, accessRevision,
           source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: 'period_total', unit: 'RUB',
           encoding: 'minor_integer_string', metric: query.metric, period, coverage,
+          totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count },
           dependencyDigest: recognitionDigest([...dependencyIds].sort()) };
         return emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
           { quality, value, type: 'money', role: 'money', referenceEligible: exact, provenance } :

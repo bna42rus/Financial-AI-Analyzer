@@ -1,4 +1,4 @@
-import {validateNextConfiguration,nextRequestRoute,nextAccountEnabled} from './analyzer-next-config.ts';
+import {validateNextConfiguration,nextRequestRoute,nextAccountEnabled,guardLegacyAnalyzerTaskResume} from './analyzer-next-config.ts';
 import {maintenanceStatus,changeMaintenance} from './maintenance.ts';
 import {maintenanceBlocks} from '../../../packages/access/src/maintenance.ts';
 import {analyzerAccess} from './analyzer-access.ts';
@@ -354,6 +354,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         if(config.assistantProvider&&(path.startsWith('/finance/analyzer')||path==='/finance/assistant-profile')&&!(await analyzerAccess(db,s.user.id,s.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
         if(tasks&&path==='/finance/analyzer-task'){
           if(recognitionEngine&&!nextAccountEnabled(s.user.email,nextEmails,false))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+          if(!recognitionEngine&&!assistant)await guardLegacyAnalyzerTaskResume(db,s.user.id,request.body);
           const nextSelected=!!recognitionEngine||!!assistant&&await nextRequestRoute(db,s.user.id,request.body,!!nextEngine&&nextAccountEnabled(s.user.email,nextEmails,config.analyzerNextAll===true));
           const acceptanceRun=request.headers['x-cashneuro-acceptance-run'];
           let selectedProvider=config.assistantProvider;

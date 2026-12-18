@@ -52,6 +52,18 @@ describe('read-only recognition replay',()=>{
   expect(next?.pendingTasks?.map(p=>p.id)).toEqual(['another']);
   expect(originalChat.messages[1]).toBe(previous);
  });
+ it('replaces only verified prior summary metadata with detached historical text, not a legacy query',()=>{
+  const structured:Answer={...saved,query:{name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',
+   filter:{from:'2026-10-01',through:'2026-10-31'}},analysis:{version:'cashneuro-analysis/1',statistic:'sum',unit:'money',
+   value:'120050',sum:'120050',count:1,mean:'120050',median:null,minimum:'120050',maximum:'120050',notes:[]}};
+  const currentVerified={...previous,answer:structured,recognitionDisplay:{version:'cashneuro-recognition-transcript/1',
+   kind:'current_verified',generation:workspace.generation,observedRevision:saved.revision}};
+  const withMessage=(m:Message)=>({...loadedState,chats:[{...originalChat,messages:[m]}]});
+  const result=applyAnalyzerTaskReply(withMessage(currentVerified),task,historical,workspace);
+  expect(result?.chats[0]?.messages[0]?.answer).toEqual(display);
+  expect(applyAnalyzerTaskReply(withMessage({...previous,answer:structured}),task,historical,workspace)).toBeNull();
+  expect(applyAnalyzerTaskReply(withMessage({...currentVerified,answer:{...structured,widget:{} as never}}),task,historical,workspace)).toBeNull();
+ });
  it('can show an exact completed replay after a lost response but cannot retain it on fresh state or a different revision',()=>{
   const message=applyAnalyzerTaskReply(state,task,historical,workspace)!.chats[0]!.messages[0]!;
   expect(message.id).toBe(task.id);

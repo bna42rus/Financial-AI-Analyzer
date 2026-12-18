@@ -1,3 +1,5 @@
+import { matchesRecognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
+import type { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
 import { checkRecognitionHistoryBasis } from './analyzer-recognition-history-basis.ts';
 import type { NextRecognitionPublicationReply } from './analyzer-next-store.ts';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
@@ -14,15 +16,18 @@ const record = (value: unknown): value is Record<string, unknown> =>
  * read. Both basis values must come from verified storage, NEVER an input DTO.
  * Missing erasure authority stays unavailable, even when both omit it.
  *
- * This deliberately handles the unstructured local text presentation only:
- * reporting an old scalar as a new query/Ref, stripping part of a richer
- * result or re-emitting a saved proposal as actionable would all be wrong. */
-export function historicalRecognitionTextDisplay(saved: Stored, savedBasis: unknown, currentBasis: unknown): Readonly<Answer> | null {
+ * This deliberately replays only unstructured text. The one detachable
+ * metadata shape is matched against the exact authenticated singleton ledger
+ * output; no other rich result becomes actionable or a historical Ref. */
+export function historicalRecognitionTextDisplay(saved: Stored, savedBasis: unknown, currentBasis: unknown,
+  verifiedExecution?: Awaited<ReturnType<typeof executeRecognitionPlan>> | null): Readonly<Answer> | null {
   const basis = checkRecognitionHistoryBasis(savedBasis, currentBasis, 'view');
   if (basis.status !== 'compatible_basis_only' || !basis.dataRevisionChanged ||
       !record(savedBasis) || !record(savedBasis.scope) || !record(saved) ||
       !record(saved.answer) || !record(saved.result)) return null;
   const { answer, result } = saved;
+  const mayDetach = (Object.hasOwn(answer,'query') || Object.hasOwn(answer,'analysis')) &&
+    matchesRecognitionLedgerTotalMetadata(answer, verifiedExecution);
   const { asOf, dataRevision, zone } = basis.presentationBasis;
   if (result.status !== 'ok' || result.historical !== false || result.replayed !== false || result.understandingCalls !== 0 ||
       !result.planDigest || !hex.test(result.planDigest) || result.asOfRevision !== dataRevision ||
@@ -30,7 +35,7 @@ export function historicalRecognitionTextDisplay(saved: Stored, savedBasis: unkn
       typeof answer.registryVersion !== 'string' || !answer.registryVersion ||
       answer.generation !== savedBasis.scope.generation || answer.revision !== dataRevision || answer.computedAt !== asOf ||
       answer.timezone !== undefined && answer.timezone !== zone ||
-      Reflect.ownKeys(answer).some(k => typeof k !== 'string' || !textFields.has(k))) return null;
+      Reflect.ownKeys(answer).some(k => typeof k !== 'string' || (!textFields.has(k) && !(mayDetach && (k === 'query' || k === 'analysis'))))) return null;
 
   // Format the actual signed instant in the recorded zone, including its
   // UTC offset (local wall times can occur twice). Never parse money, dates

@@ -22,7 +22,7 @@ import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
 import { beginLocalRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
-import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates } from './recognition-public-10a-selection.ts';
+import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSignInAddress } from './recognition-public-10a-selection.ts';
 
 const repo=realpathSync(fileURLToPath(new URL('../../../',import.meta.url)));
 const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -76,9 +76,10 @@ async function run(args:string[]){
       const id=rows[0]?.requestId;if(id)stages.set(id,rows);
     }));
     const server=app;
-    const call=(url:string,payload:Record<string,unknown>,cookie?:string)=>server.fastify.inject({method:'POST',url,payload,
-      headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
-    const login=await call('/auth/sign-in/email',{email,password});
+    const call=(url:string,payload:Record<string,unknown>,remoteAddress:string,cookie?:string)=>
+      server.fastify.inject({method:'POST',url,payload,remoteAddress,
+        headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
+    const login=await call('/auth/sign-in/email',{email,password},public10aSignInAddress);
     if(login.statusCode!==200||!login.cookies.length)throw Error('PUBLIC_10A_AUTH_FAILED');
     const cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
     const manifest={version:'cashneuro-public-10a-capture-manifest/1',target:identity,primaryModel:'',syntheticOnly:true,
@@ -88,9 +89,13 @@ async function run(args:string[]){
     writeFileSync(manifestPath,manifestBytes,{flag:'wx',mode:0o600});mkdirSync(capturePath,{mode:0o700});
     const capture=createIndependentObservationCapture({outputDirectory:capturePath,targetSha:identity.sha,frozenManifestSha256:manifestSha256});
     let observedTurns=0,localRouteTurns=0;
-    for(const entry of cases){
+    // Fresh chats isolate cases without editing or deleting message history.
+    // Keep every captured chat until after capture.finish and final read checks;
+    // postgresFixture then tears down only its disposable database.
+    for(const [ordinal,entry] of cases.entries()){
       if(entry.blocked){notes.push({caseId:entry.caseId,outcome:'BLOCKED',reason:entry.blocked});continue;}
-      const chat=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},cookie);
+      const address=public10aCaseAddress(ordinal);
+      const chat=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},address,cookie);
       if(chat.statusCode!==200)throw Error('PUBLIC_10A_CHAT_UNAVAILABLE');
       const c=chat.json() as {id:string;chatEpoch:string};
       let priorBlocked=false;
@@ -100,7 +105,7 @@ async function run(args:string[]){
         // routing fields. No legacy check, oracle or expected value is sent.
         const payload={id:randomUUID(),chatId:c.id,chatEpoch:c.chatEpoch,generation:workspace.generation,globalRevision:0,text:row.expected.text};
         const finish=await beginLocalRecognitionHttpObservation(pg.owner,actor,payload);
-        const response=await call('/finance/analyzer-task',payload,cookie);
+        const response=await call('/finance/analyzer-task',payload,address,cookie);
         if(attempts)throw Error('PUBLIC_10A_PROVIDER_DISALLOWED');
         if(response.statusCode!==200){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'HTTP_UNAVAILABLE',httpStatus:response.statusCode});priorBlocked=true;continue;}
         const completed=await finish(response,stages.get(payload.id));stages.delete(payload.id);

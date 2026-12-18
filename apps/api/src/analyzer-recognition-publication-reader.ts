@@ -90,7 +90,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
    stored.reply?.id!==row.id||stored.reply?.result.version!==recognitionCheckpointVersion||stored.reply.result.replayed||
    stored.reply.result.asOfRevision!==row.expected.dataRevision||stored.reply.result.planDigest!==stored.staged.planDigest||
    !isDeepStrictEqual(stored.reply,row.reply)||!isDeepStrictEqual(stored.reply.answer,message.answer)||
-   !isDeepStrictEqual(stored.reply.answer.query??null,message.context))return fail('AI_STATE_CHANGED');
+   message.context!==null)return fail('AI_STATE_CHANGED');
   const deps=(await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[userId,row.id])).rows.map(d=>d.transaction_id);
   await checkDependencies(db,deps);
   const statementFiles=await readRecognitionStatementDependencies(db,userId,row.id);
@@ -172,7 +172,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array){
   // current registry/policy was also used to verify the persisted HMAC.
   const currentBasis={...savedBasis,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,
    zone:now.timezone,dataRevision:now.workspace.revision,asOf:readAt.toISOString(),now:readAt.toISOString()};
-  const view=historicalRecognitionTextDisplay(verified.stored.reply,savedBasis,currentBasis);
+  const view=historicalRecognitionTextDisplay(verified.stored.reply,savedBasis,currentBasis,verified.stored.staged.execution);
   if(!view)return fail('AI_STATE_CHANGED');
   return view;
  };

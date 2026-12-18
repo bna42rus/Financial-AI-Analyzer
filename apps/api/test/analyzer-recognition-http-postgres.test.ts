@@ -6,7 +6,7 @@ import type { PoolClient } from 'pg';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
 import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatch.ts';
-import { createRecognitionHttpTestRuntime, isDeliveredRecognitionHttpStages, matchesRecognitionHttpBasis } from '../src/analyzer-recognition-engine.ts';
+import { createRecognitionHttpCounterfactualParserProbe, createRecognitionHttpTestRuntime, isDeliveredRecognitionHttpStages, matchesRecognitionHttpBasis } from '../src/analyzer-recognition-engine.ts';
 import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
 import { completionEndpoints } from '../src/benchmark-transport.ts';
@@ -92,7 +92,7 @@ async function complete(body: string) {
     choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(syntheticSemantic) } }],
     usage: { prompt_tokens: 1200, completion_tokens: 30, total_tokens: 1230 } });
 }
-const mockRuntime = (card: RecognitionCertificate, callback = complete) => createRecognitionHttpTestRuntime({
+const mockRuntime = (card: RecognitionCertificate, callback = complete) => createRecognitionHttpCounterfactualParserProbe({
   certificate: card, complete: callback,
   async countTokens(_body, wireDigest, active) {
     return { wireDigest, model: active.model, counterId: active.counterId, templateHash: active.templateHash, inputBound: 3000, method: 'exact' };
@@ -228,7 +228,11 @@ test('authenticated HTTP -> proved Semantic -> sealed Plan -> real PG read -> du
   assert.equal(reply.answer.mode, 'deterministic');
   assert.match(reply.answer.text, /45\s300,00 ₽/u);
   assert.match(reply.answer.text, /Полнота выписок не подтверждена/u);
-  assert.ok(!reply.answer.query && !reply.answer.result && !reply.answer.proposal);
+  assert.equal(reply.answer.query?.metric, 'income');
+  assert.equal(reply.answer.query?.grouping, 'none');
+  assert.deepEqual(reply.answer.query?.filter, { from:'2026-10-01', through:'2026-10-31' });
+  assert.equal(reply.answer.analysis?.value, '4530000');
+  assert.ok(!reply.answer.result && !reply.answer.proposal);
   assert.equal(reply.result.understandingCalls, 0);
   assert.match(reply.result.planDigest, /^[a-f0-9]{64}$/u);
   assert.equal(await reservations(body.id), 0);
@@ -1085,6 +1089,69 @@ async function comparisonFixture(month:'10'|'11',minor:string) {
   return {files,operation};
 }
 
+test('verified October ledger sum exposes read-only compatibility metadata without enabling the legacy saved context', async () => {
+  const revision = await ensureUnfilteredRecognitionScope();
+  const {requestBody,reply,artifacts}=await checkedLocal('Расходы за октябрь 2026',revision);
+  assert.equal(reply.result.status,'partial');
+  assert.equal(reply.answer.query.metric,'expenses');
+  assert.equal(reply.answer.query.grouping,'none');
+  assert.equal(reply.answer.query.comparison,'none');
+  assert.equal(reply.answer.query.filter.from,'2026-10-01');
+  assert.equal(reply.answer.query.filter.through,'2026-10-31');
+  assert.equal(reply.answer.analysis.value,'610000');
+  assert.equal(reply.answer.analysis.unit,'money');
+  assert.match(reply.answer.text,/Полнота выписок не подтверждена/u);
+  for(const name of ['result','widget','proposal'])assert.equal(reply.answer[name],undefined);
+  const output=artifacts.evidence.execution!.outputs[0]!.outputs[0]!;
+  assert.equal(output.fact.quality,'partial');
+  assert.equal(output.fact.value,reply.answer.analysis.value);
+  assert.equal(output.fact.provenance.unit,'RUB');
+  assert.equal(output.fact.provenance.scope,'known_workspace_accounts');
+  assert.equal((await pg.owner.query('SELECT context FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+    ['first',requestBody.id])).rows[0].context,null);
+  const replay=await route(local,requestBody);
+  assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);
+  assert.deepEqual(replay.json().answer,reply.answer);
+});
+
+test('a configured parser transport preserves proved local routing and cannot turn an unsupported natural utterance into a transport probe', async () => {
+  const revision = await ensureUnfilteredRecognitionScope();
+  let called = 0, counted = 0;
+  const transportOnly = createRecognitionHttpTestRuntime({
+    certificate: certificate(),
+    async complete() { called++; throw new Error('test transport should not be reached'); },
+    async countTokens() { counted++; throw new Error('no provider quote is expected'); },
+  }, undefined, rememberStages);
+  const server = await createServer(config, transportOnly);
+  try {
+    const body = {...await request(server, localQuestion), globalRevision: revision};
+    const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', body);
+    const response = await route(server, body);
+    assert.equal(response.statusCode, 200, response.body);
+    const verified = response.json();
+    assert.equal(verified.answer.mode, 'deterministic');
+    assert.match(verified.answer.text, /45\s300,00 ₽/u);
+    assert.equal(verified.result.understandingCalls, 0);
+    const artifacts = await observe(response, observedStages.get(body.id));
+    assert.deepEqual(artifacts.evidence.plan!.bindings, []);
+    assert.deepEqual(artifacts.evidence.execution!.metrics, {invocations:1,materializations:0});
+    assert.equal(await reservations(body.id), 0);
+    assert.equal(artifacts.evidence.stageJournal.coordinatorTrace?.stages.some(x => x.stage.startsWith('dispatch_')), false);
+
+    // In R33's idiom the current executable total-only lane cannot prove sum
+    // versus breakdown or complete ledger scope from the original question.
+    const open = {...await request(server, 'Куда растворились мои деньги за октябрь 2026 года?'), globalRevision:revision};
+    const denied = await route(server, open);
+    assert.equal(denied.statusCode, 200, denied.body);
+    assert.equal(denied.json().answer.mode, 'unavailable');
+    assert.equal(denied.json().result.planDigest, null);
+    assert.equal(await reservations(open.id), 0);
+    assert.equal(called, 0);
+    assert.equal(counted, 0);
+  } finally { await server.close(); }
+});
+
 test('exact authenticated ledger comparison computes two fresh totals and signed delta with both statement scopes', async()=>{
   const text='Сравни доходы за октябрь 2023 года и ноябрь 2023 года';
   const left=await comparisonFixture('10','12500');
@@ -1099,7 +1166,9 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   assert.equal(await reservations(body.id),0);
   assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE message_id=$1',[body.id]),0);
   const right=await comparisonFixture('11','20000');
-  const fresh=nextTurn(body,text), res=await route(local,fresh);
+  const fresh=nextTurn(body,text);
+  const observed=await beginLocalRecognitionHttpObservation(pg.owner,'first',fresh);
+  const res=await route(local,fresh);
   assert.equal(res.statusCode,200,res.body);
   const {answer,result}=res.json();
   assert.equal(result.status,'ok');assert.equal(result.understandingCalls,0);
@@ -1114,6 +1183,10 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   assert.equal(semantic?.mode,'ledger_comparison');
   assert.deepEqual(compiled?.visibleRoots,['cmp']);assert.equal(compiled?.bindings.length,2);
   assert.deepEqual(compiled?.plan.outputs,[{ref:'cmp',output:'comparison.delta'}]);
+  const support=await observed(res,stages);
+  assert.equal(support.financialBeforeHash,support.financialAfterHash);
+  assert.ok(support.evidence.stageJournal.localRouteTrace);
+  assert.equal(support.evidence.execution?.outputs[0]?.outputs[0]?.fact.quality,'exact');
   const files=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE message_id=$1 ORDER BY file_id',[fresh.id])).rows.map(r=>r.file_id);
   assert.deepEqual(files,[...left.files,...right.files].sort());
   const transactions=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1 ORDER BY transaction_id',[fresh.id])).rows.map(r=>r.transaction_id);
@@ -1135,6 +1208,52 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   await within('first',db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id='first' AND id=$1",[right.files[0]]));
   assert.equal(await messages(changed.id),0);
   assert.equal((await route(local,changed)).statusCode,409);
+});
+
+test('Recognition-owned message IDs cannot authorize legacy details, proposals, context or resume; unrelated legacy still works',async()=>{
+ const initialGlobal=Number((await pg.owner.query("SELECT revision FROM finance.analyzer_globals WHERE user_id='first'")).rows[0]?.revision??0);
+ const reset=await call(local,'/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:initialGlobal,filter:{},touched:['period']}},firstCookie);
+ assert.equal(reset.statusCode,200,reset.body);
+ const known={...await request(local,'Доходы за август 2026 года'),globalRevision:reset.json().revision as number};
+ const issued=await route(local,known);assert.equal(issued.statusCode,200,issued.body);assert.equal(issued.json().result.status,'ok');
+ const legacy={id:randomUUID(),chatId:known.chatId,text:'Расходы по категориям за октябрь 2026',filter:{}};
+ const ordinary=await call(local,'/finance/analyzer-query',legacy,firstCookie);assert.equal(ordinary.statusCode,200,ordinary.body);
+ const ordinaryAnswer=ordinary.json().answer;
+ assert.equal(ordinaryAnswer.query.grouping,'category');
+ const pages=await call(local,'/finance/analyzer-answer-rows',{answerId:legacy.id,offset:0},firstCookie);assert.equal(pages.statusCode,200,pages.body);assert.ok(pages.json().total>0);
+ const sameLegacy=await call(local,'/finance/analyzer-query',legacy,firstCookie);assert.equal(sameLegacy.statusCode,200,sameLegacy.body);
+ assert.deepEqual(sameLegacy.json().answer,ordinaryAnswer);
+
+ // Defensive integrity fixture: the private DB row has a well-formed legacy
+ // shape while its independent, server-originated Recognition identity remains
+ // unchanged. Routes must refuse it without interpreting or exposing it.
+ const original=(await pg.owner.query('SELECT answer,context FROM finance.analyzer_message WHERE id=$1',[known.id])).rows[0];
+ const sentinel='SYNTHETIC_OWNED_LEGACY_SHAPE';
+ await pg.owner.query('UPDATE finance.analyzer_message SET answer=$2,context=$3 WHERE id=$1',
+  [known.id,JSON.stringify({...ordinaryAnswer,text:sentinel}),JSON.stringify(ordinaryAnswer.query)]);
+ const actionId=randomUUID(),contextId=randomUUID(),beforeCalls=legacyCalls+mockCalls;
+ const noRuntime=await createServer(config);
+ try{
+  for(const cookie of [firstCookie,foreignCookie]){
+   const rows=await call(noRuntime,'/finance/analyzer-answer-rows',{answerId:known.id,offset:0},cookie);
+   assert.equal(rows.statusCode,404,rows.body);assert.equal(rows.json().code,'NOT_FOUND');assert.doesNotMatch(rows.body,new RegExp(sentinel));
+   const action=await call(noRuntime,'/finance/analyzer-propose',{actionId,tool:{name:'set_inclusion',answerId:known.id,value:'exclude'}},cookie);
+   assert.equal(action.statusCode,404,action.body);assert.equal(action.json().code,'NOT_FOUND');assert.doesNotMatch(action.body,new RegExp(sentinel));
+  }
+  const context=await call(noRuntime,'/finance/analyzer-query',{...legacy,id:contextId,contextId:known.id},firstCookie);
+  assert.equal(context.statusCode,409,context.body);assert.equal(context.json().code,'CONTEXT_UNAVAILABLE');
+  const sameId=await call(noRuntime,'/finance/analyzer-query',{...legacy,id:known.id},firstCookie);
+  assert.equal(sameId.statusCode,409,sameId.body);assert.equal(sameId.json().code,'ACTION_REUSED');
+  const resume=await route(noRuntime,known);
+  assert.equal(resume.statusCode,409,resume.body);assert.equal(resume.json().code,'AI_CHAT_PROTOCOL_CHANGED');
+  const stored=(await pg.owner.query('SELECT action_id FROM finance.analyzer_message WHERE id=$1',[known.id])).rows[0];
+  assert.equal(stored.action_id,null);assert.equal(await count('SELECT count(*) AS n FROM finance.action WHERE id=$1',[actionId]),0);
+  assert.equal(await messages(contextId),0);assert.equal(await reservations(known.id),0);assert.equal(legacyCalls+mockCalls,beforeCalls);
+ }finally{
+  await noRuntime.close();
+  await pg.owner.query('UPDATE finance.analyzer_message SET answer=$2,context=$3 WHERE id=$1',
+   [known.id,JSON.stringify(original.answer),original.context===null?null:JSON.stringify(original.context)]);
+ }
 });
 
 test('owned analyzer-state verifies only the active stale recognition receipt and never displays an unchecked old amount',async()=>{
@@ -1206,4 +1325,15 @@ test('owned analyzer-state verifies only the active stale recognition receipt an
  const [withoutJournal]=messagesOf(resetView.json());
  assert.equal(withoutJournal.recognitionDisplay.kind,'historical_unavailable');
  assert.equal(withoutJournal.recognitionDisplay.generation,nextGeneration);assert.doesNotMatch(withoutJournal.answer.text,/₽/u);
+ const {readOwnedLegacyAnalyzerMessage}=await import('../src/analyzer-message-protocol.ts');
+ assert.deepEqual(await within('first',db=>readOwnedLegacyAnalyzerMessage(db,'first',active.id)),{kind:'recognition'});
+ assert.equal(await within('second',db=>readOwnedLegacyAnalyzerMessage(db,'first',active.id)),null);
+ const noRuntimeReset=await createServer(config);
+ try{
+  const fallback=await call(noRuntimeReset,'/finance/analyzer-answer-rows',{answerId:active.id,offset:0},firstCookie);
+  assert.equal(fallback.statusCode,404,fallback.body);
+  const old=await route(noRuntimeReset,active);
+  assert.equal(old.statusCode,409,old.body);assert.equal(old.json().code,'AI_CHAT_PROTOCOL_CHANGED');
+ }finally{await noRuntimeReset.close();}
+
 });

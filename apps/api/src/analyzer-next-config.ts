@@ -4,6 +4,7 @@ import {object,uuid} from '../../../packages/finance-core/src/model.ts';
 import {nextCheckpointVersion} from './analyzer-next-checkpoint.ts';
 import {nextStoreVersion} from './analyzer-next-store.ts';
 import {HttpError} from './types.ts';
+import {legacyAnalyzerTaskConflictsWithRecognition} from './analyzer-message-protocol.ts';
 
 /** Server selection for Staging; normal access and per-user quota checks remain. */
 export function nextTestEmails(raw:unknown):readonly string[]|undefined{
@@ -22,9 +23,14 @@ export function validateNextConfiguration(emails:unknown,profile:string,environm
 export function nextAccountEnabled(email:string,emails:readonly string[]|undefined,all:boolean){return all||!!emails?.includes(email.toLowerCase());}
 /** Preserve the protocol of existing work/history even after enabling the new
  * slice. A disabled signed chat cannot be sent through the legacy parser. */
-export async function nextRequestRoute(db:PoolClient,userId:string,value:unknown,enabled:boolean){
+export async function guardLegacyAnalyzerTaskResume(db:PoolClient,userId:string,value:unknown){
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const id=uuid(b.id),chatId=uuid(b.chatId);
+ if(await legacyAnalyzerTaskConflictsWithRecognition(db,userId,id,chatId))throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
+ return {id,chatId};
+}
+export async function nextRequestRoute(db:PoolClient,userId:string,value:unknown,enabled:boolean){
+ const {id,chatId}=await guardLegacyAnalyzerTaskResume(db,userId,value);
  const row=(await db.query('SELECT request FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[userId,id])).rows[0];
  const checkpoint=(await db.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[userId,chatId])).rows[0];
  const isNext=row?row.request?.version===nextStoreVersion:checkpoint?checkpoint.conversation?.version===nextCheckpointVersion:

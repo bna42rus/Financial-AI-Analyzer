@@ -2,10 +2,11 @@ import type {PoolClient} from 'pg';
 import type {AnalyzerState,Answer,Message} from '../../../packages/analyzer/src/types.ts';
 import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import {HttpError} from './types.ts';
+import {analyzerMessageProtocolJoins,isRecognitionMessageSql} from './analyzer-message-protocol.ts';
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
-type Marker={id:string;recognized:boolean;taskMessage:boolean;current:boolean};
+type Marker={id:string;recognized:boolean;current:boolean};
 type RecognitionDisplay=Readonly<{
  version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
 }>;
@@ -28,7 +29,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   LEFT JOIN finance.assistant_profile p ON p.user_id=c.user_id
   LEFT JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id)=(c.user_id,c.id)
   WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 AND (a.conversation->>'version'=$4 OR EXISTS (
-   SELECT 1 FROM finance.analyzer_message m JOIN finance.analyzer_task_request r ON (r.user_id,r.id,r.chat_id)=(m.user_id,m.id,m.chat_id)
+   SELECT 1 FROM finance.analyzer_message m JOIN finance.analyzer_task_request r ON (r.user_id,r.id)=(m.user_id,m.id)
    WHERE (m.user_id,m.chat_id)=(c.user_id,c.id) AND r.request->'recognition'->>'publication'=$4
   )) FOR SHARE OF c`,
  [userId,selected.id,selected.chatEpoch,recognitionCheckpointVersion])).rows[0];
@@ -37,20 +38,18 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  // reset can erase the request journal even when an unrelated message survives;
  // the owned chat's recognition protocol plus exact task-shaped stored record
  // then identifies only a row to redact, never a proof authorizing display.
- const markers=(await db.query<Marker>(`SELECT m.id,COALESCE(r.request->'recognition'->>'publication'=$4,false) AS recognized,
-  COALESCE(r.id IS NULL AND m.request->>'id'=m.id::text AND m.request->>'chatId'=m.chat_id::text AND m.request->>'chatEpoch'=$3,false) AS "taskMessage",
-  COALESCE(r.state='completed' AND r.chat_epoch::text=$3 AND r.generation::text=$5 AND
-   r.expected->>'dataRevision'=$6 AND m.answer->>'generation'=$5 AND m.answer->>'revision'=$6 AND
-   r.expected->>'accessRevision'=$7 AND COALESCE(r.expected->>'erasureRevision','0')=$8 AND r.expected->>'timezone'=$9 AND
-   NOT g.invalidated AND g.generation::text=$5 AND g.revision::text=r.expected->>'globalRevision' AND g.snapshot=r.input->'global',false) AS current
-  FROM finance.analyzer_message m
-  LEFT JOIN finance.analyzer_task_request r ON (r.user_id,r.id,r.chat_id)=(m.user_id,m.id,m.chat_id)
+ const markers=(await db.query<Marker>(`SELECT m.id,${isRecognitionMessageSql} AS recognized,
+  COALESCE(mr.state='completed' AND mr.chat_id=m.chat_id AND mr.chat_epoch::text=$3 AND mr.generation::text=$4 AND
+   mr.expected->>'dataRevision'=$5 AND m.answer->>'generation'=$4 AND m.answer->>'revision'=$5 AND
+   mr.expected->>'accessRevision'=$6 AND COALESCE(mr.expected->>'erasureRevision','0')=$7 AND mr.expected->>'timezone'=$8 AND
+   NOT g.invalidated AND g.generation::text=$4 AND g.revision::text=mr.expected->>'globalRevision' AND g.snapshot=mr.input->'global',false) AS current
+  FROM finance.analyzer_message m ${analyzerMessageProtocolJoins}
   LEFT JOIN finance.analyzer_globals g ON g.user_id=m.user_id
   WHERE m.user_id=$1 AND m.chat_id=$2`,
- [userId,selected.id,selected.chatEpoch,recognitionCheckpointVersion,workspace.generation,workspace.revision,
+ [userId,selected.id,selected.chatEpoch,workspace.generation,workspace.revision,
   head.accessRevision,head.erasureRevision,head.timezone])).rows;
  const isRecognitionChat=head.conversation?.version===recognitionCheckpointVersion&&head.headChatEpoch===selected.chatEpoch;
- const recognitionRows=new Map(markers.filter(m=>m.recognized||isRecognitionChat&&m.taskMessage).map(m=>[m.id,m]));
+ const recognitionRows=new Map(markers.filter(m=>m.recognized).map(m=>[m.id,m]));
  if(!recognitionRows.size)return state;
  let view:Readonly<Answer>|null=null,viewId:string|null=null,historical=false;
  if(verifyHead&&isRecognitionChat&&head.headGeneration===workspace.generation&&isRecognitionCheckpoint(head.conversation)&&

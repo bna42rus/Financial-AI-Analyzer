@@ -21,6 +21,7 @@ import type { RecognitionCertificate } from './analyzer-recognition-dispatch.ts'
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
+import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import { bindRecognitionLedgerComparison, recognitionLedgerComparisonKey, recognitionLedgerComparisonOutput,
   recognitionLedgerComparisonPorts, recognitionLedgerComparisonText } from './analyzer-recognition-ledger-comparison.ts';
@@ -68,6 +69,7 @@ type Runtime = Readonly<{
   beforePublication?: () => Promise<void>;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
+const counterfactualParserProbes = new WeakSet<Runtime>();
 const stageObservers = new WeakMap<Runtime, StageObserver>();
 const deliveredStageBundles = new WeakSet<readonly RecognitionHttpStageObservation[]>();
 
@@ -81,7 +83,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
 
 /** No environment variable or HTTP header enables recognition. Only an
  * in-process test fixture can attach this capability to the authenticated API.
- * The optional mock is counterfactual coverage of parsing/transport only. */
+ * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
 ): Runtime {
@@ -98,6 +100,15 @@ export function createRecognitionHttpTestRuntime(
   return runtime;
 }
 export type RecognitionHttpTestRuntime = ReturnType<typeof createRecognitionHttpTestRuntime>;
+
+/** Counterfactual parser/transport probe, not the natural R40 route. */
+export function createRecognitionHttpCounterfactualParserProbe(
+  mock: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
+): Runtime {
+  const runtime = createRecognitionHttpTestRuntime(mock, beforePublication, observeStages);
+  counterfactualParserProbes.add(runtime);
+  return runtime;
+}
 
 export function validateRecognitionHttpTestRuntime(runtime: Runtime, provider: AssistantProvider) {
   const { certificate } = runtime;
@@ -143,7 +154,7 @@ type RootOutput = NonNullable<Staged['execution']>['outputs'][number];
 
 // Only present server-issued factual outputs, with the exact native calculator
 // formatter. The engine is not an alternate evaluator or a free-text renderer.
-function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning): { answer: Answer; label: string } {
+function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, singleton: boolean): { answer: Answer; label: string } {
   const descriptor = recognitionExecutionKey(proof.node);
   const output = root.outputs.length === 1 ? root.outputs[0] : null;
   const fact = output?.fact;
@@ -180,7 +191,9 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning): { a
     throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
   }
   const label = metric === 'income' ? 'Доходы' : 'Расходы';
-  return { label, answer: { registryVersion, mode,
+  const display = singleton ? recognitionLedgerTotalMetadata(output) : null;
+  if (singleton && !display) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+  return { label, answer: { registryVersion, mode, ...(display ?? {}),
     text: label + ' по сохранённым операциям за период с ' + period.start + ' до ' + period.end + ' (не включая): ' +
       factDisplay(fact.value, 'money') + (fact.quality === 'partial' ? '. Полнота выписок не подтверждена.' :
         '. Сверено по известным счетам в рабочем пространстве.') } };
@@ -194,7 +207,7 @@ function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[
   const parts = proofs.map(proof => {
     const row = staged.execution!.outputs.find(row => row.id === proof.node.id);
     if (!row) throw new TypeError('ANALYZER_RECOGNITION_MISSING_ROOT');
-    return rootAnswer(row, mode, proof);
+    return rootAnswer(row, mode, proof, proofs.length === 1);
   });
   if (!parts.length || parts.length !== staged.execution.outputs.length) throw new TypeError('ANALYZER_RECOGNITION_MISSING_ROOT');
   if (parts.length === 1) return parts[0]!.answer;
@@ -367,7 +380,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               obligations:compared.obligations.filter(x => x.atom.branch === node.id) }));
           } else {
             const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
-            if (read.status === 'proven') { proofs = [read]; if (certificate) mockProof = read; }
+            if (read.status === 'proven') { proofs = [read]; if (certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
             else {
               const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget);
               if (calc.status === 'proven') proofs = [calc];

@@ -12,9 +12,20 @@ export const public10aCandidates='94ccd2cc79370b88289fce0a1e77af30daced1206df527
 type Turn=ReturnType<typeof loadRecognitionRegression>[number];
 type Admission=Readonly<{caseId:string;turns:readonly Turn[];blocked:string|null}>;
 const validCase=/^[a-z0-9][a-z0-9-]{0,59}\/[a-z0-9][a-z0-9-]{0,59}$/u;
+// The API has a 100-chat limit and a 60-turn/minute per-route IP limit.
+// One disposable actor keeps a bounded set of fresh case chats (25 turns
+// max per fixture scenario); every case gets an isolated synthetic address.
+export const public10aMaxCases=64,public10aMaxSelectedTurns=240;
+export const public10aSignInAddress='192.0.2.1';
+export function public10aCaseAddress(ordinal:number){
+  if(!Number.isSafeInteger(ordinal)||ordinal<0||ordinal>=public10aMaxCases)throw Error('PUBLIC_10A_CASE_ADDRESS_INVALID');
+  // RFC 5737 TEST-NET-1. Only used in-process by Fastify inject; these
+  // are not egress targets, proxies, or user-supplied forwarding headers.
+  return '192.0.2.'+(ordinal+2);
+}
 
 export function selectPublic10ALedgerCases(loaded:readonly Turn[],ids:readonly string[]):Admission[]{
-  if(!ids.length||ids.length>12||ids.some(id=>!validCase.test(id))||new Set(ids).size!==ids.length)
+  if(!ids.length||ids.length>public10aMaxCases||ids.some(id=>!validCase.test(id))||new Set(ids).size!==ids.length)
     throw Error('PUBLIC_10A_CASE_SELECTION_INVALID');
   const selected=new Set(ids),ordered=new Map<string,Turn[]>();
   for(const row of loaded)if(selected.has(row.caseId)){
@@ -22,6 +33,8 @@ export function selectPublic10ALedgerCases(loaded:readonly Turn[],ids:readonly s
     ordered.get(row.caseId)!.push(row);
   }
   if(ordered.size!==selected.size)throw Error('PUBLIC_10A_CASE_UNKNOWN');
+  if([...ordered.values()].reduce((total,rows)=>total+rows.length,0)>public10aMaxSelectedTurns)
+    throw Error('PUBLIC_10A_TURN_BUDGET_EXCEEDED');
   return [...ordered].map(([caseId,turns])=>{
     if(turns.length!==turns[0]!.scenario.turns.length||turns.some((t,i)=>t.turn!==i+1||t.fixture!==turns[0]!.fixture||
       t.scenario!==turns[0]!.scenario||t.expected!==t.scenario.turns[i]))
