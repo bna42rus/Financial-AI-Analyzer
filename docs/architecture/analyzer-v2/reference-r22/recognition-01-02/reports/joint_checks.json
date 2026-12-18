@@ -1,0 +1,1140 @@
+{
+  "status": "design_reference_checks_only",
+  "dictionarySHA256": "02e4c652bdd1972bbe3365dfa8cc57fc340cdaad8e503d2713f1140652279ab3",
+  "passed": 135,
+  "total": 135,
+  "gate_combinations": 1152,
+  "checks": [
+    {
+      "name": "literal:− 20",
+      "actual": [
+        "-20"
+      ],
+      "expected": [
+        "-20"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:- 20",
+      "actual": [
+        "-20"
+      ],
+      "expected": [
+        "-20"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:+ 2",
+      "actual": [
+        "2"
+      ],
+      "expected": [
+        "2"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:0",
+      "actual": [
+        "0"
+      ],
+      "expected": [
+        "0"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:1 234 567,89",
+      "actual": [
+        "1234567.89"
+      ],
+      "expected": [
+        "1234567.89"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:1e6",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:12/03/26",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:10/11",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1.234,56",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:12 34",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:500 00",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1 234 56",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:10-20",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:2026-10-01",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:31.02.2026",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:12:30",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1’000",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1_000",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1​000",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1e6.5",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:±20",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:−−20",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1 000,5",
+      "actual": [
+        "1000.5"
+      ],
+      "expected": [
+        "1000.5"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:20 рублей и 20 дней",
+      "actual": [
+        "20",
+        "20"
+      ],
+      "expected": [
+        "20",
+        "20"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:2²",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:１２３",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:11111111111111111111111111111111111111111111111111111111111111111",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "literal:1.02",
+      "actual": [
+        "1.02"
+      ],
+      "expected": [
+        "1.02"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:12%",
+      "actual": [
+        "12"
+      ],
+      "expected": [
+        "12"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:200к",
+      "actual": [
+        "200"
+      ],
+      "expected": [
+        "200"
+      ],
+      "passed": true
+    },
+    {
+      "name": "literal:10 - 20",
+      "actual": [
+        "10",
+        "20"
+      ],
+      "expected": [
+        "10",
+        "20"
+      ],
+      "passed": true
+    },
+    {
+      "name": "roundtrip:− 20",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:12/03/26",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:1.234,56",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:10-20",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:2026-10-01",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:«123»",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:😀 1 000",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:1e6",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:2²",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "roundtrip:10 - 20",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "short_date_alternative",
+      "actual": [
+        "date_without_year"
+      ],
+      "expected": [
+        "date_without_year"
+      ],
+      "passed": true
+    },
+    {
+      "name": "signed_whitespace_preserved",
+      "actual": "− 20",
+      "expected": "− 20",
+      "passed": true
+    },
+    {
+      "name": "binary_operator_preserved",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "quoted_not_free_scalar",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "signed_not_unconditional_scalar",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "adjacent_not_free_scalar",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "invalid_date_reason",
+      "actual": "invalid_date",
+      "expected": "invalid_date",
+      "passed": true
+    },
+    {
+      "name": "range_kept_atomic",
+      "actual": [
+        "range",
+        "expression"
+      ],
+      "expected": [
+        "range",
+        "expression"
+      ],
+      "passed": true
+    },
+    {
+      "name": "slash_kept_atomic",
+      "actual": "slash_compound",
+      "expected": "slash_compound",
+      "passed": true
+    },
+    {
+      "name": "separate_values_not_fabricated",
+      "actual": [
+        "separate_values",
+        "other_numeric_format"
+      ],
+      "expected": [
+        "separate_values",
+        "other_numeric_format"
+      ],
+      "passed": true
+    },
+    {
+      "name": "gate:proof:unknown",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "gate:proof:model_only",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "gate:proof:false",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "gate:auth:false",
+      "actual": "reject_access",
+      "expected": "reject_access",
+      "passed": true
+    },
+    {
+      "name": "gate:auth:unknown",
+      "actual": "resolve_access",
+      "expected": "resolve_access",
+      "passed": true
+    },
+    {
+      "name": "gate:catalog:partial",
+      "actual": "check_catalog",
+      "expected": "check_catalog",
+      "passed": true
+    },
+    {
+      "name": "gate:representability:false",
+      "actual": "unsupported_structure",
+      "expected": "unsupported_structure",
+      "passed": true
+    },
+    {
+      "name": "gate:representability:unknown",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "gate:missing_data:True",
+      "actual": "ready_needs_data",
+      "expected": "ready_needs_data",
+      "passed": true
+    },
+    {
+      "name": "gate:required_user:True",
+      "actual": "clarify",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "name": "gate:technical:True",
+      "actual": "technical_block",
+      "expected": "technical_block",
+      "passed": true
+    },
+    {
+      "name": "gate:conflict:True",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "proven_local_ambiguity_clarify",
+      "actual": "clarify",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "name": "proven_model_ambiguity_clarify",
+      "actual": "clarify",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "name": "missing_source_not_yet_proven",
+      "actual": "check_catalog",
+      "expected": "check_catalog",
+      "passed": true
+    },
+    {
+      "name": "contradiction_cannot_be_clarified_as_if_understood",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "model_only_not_verified",
+      "actual": "interpreted_needs_compilation",
+      "expected": "interpreted_needs_compilation",
+      "passed": true
+    },
+    {
+      "name": "model_unknown_not_ready",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "model_conflict_not_ready",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "no_model_budget_no_guess",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "projection_gap_before_unsupported",
+      "actual": "check_catalog",
+      "expected": "check_catalog",
+      "passed": true
+    },
+    {
+      "name": "unknown_meaning_not_unsupported",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "model_only_not_confirmed_unsupported",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "model_unknown_not_unsupported",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "conflict_not_unsupported",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "transport_not_user_error",
+      "actual": "technical_block",
+      "expected": "technical_block",
+      "passed": true
+    },
+    {
+      "name": "gate_exhaustive_safety_1152",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "coverage_exact",
+      "actual": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_omitted_negation",
+      "actual": {
+        "omitted": 1,
+        "invented": 0,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 1,
+        "invented": 0,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_swapped_rates",
+      "actual": {
+        "omitted": 2,
+        "invented": 2,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 2,
+        "invented": 2,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_invented_scope",
+      "actual": {
+        "omitted": 1,
+        "invented": 1,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 1,
+        "invented": 1,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_duplicate",
+      "actual": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": true
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": true
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_wrong_unit",
+      "actual": {
+        "omitted": 1,
+        "invented": 1,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 1,
+        "invented": 1,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_wrong_polarity",
+      "actual": {
+        "omitted": 1,
+        "invented": 1,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 1,
+        "invented": 1,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_default_provenance",
+      "actual": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_default_invented",
+      "actual": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_default_claim_without_verified_policy",
+      "actual": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_context_verified",
+      "actual": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 0,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_context_wrong_revision",
+      "actual": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "coverage_context_wrong_owner",
+      "actual": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "expected": {
+        "omitted": 0,
+        "invented": 1,
+        "duplicates": false
+      },
+      "passed": true
+    },
+    {
+      "name": "word_number:два с половиной",
+      "actual": [
+        "2.5"
+      ],
+      "expected": [
+        "2.5"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:полтора",
+      "actual": [
+        "1.5"
+      ],
+      "expected": [
+        "1.5"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:полторы",
+      "actual": [
+        "1.5"
+      ],
+      "expected": [
+        "1.5"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:полутора",
+      "actual": [
+        "1.5"
+      ],
+      "expected": [
+        "1.5"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:полмиллиона",
+      "actual": [
+        "500000"
+      ],
+      "expected": [
+        "500000"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:полтысячи",
+      "actual": [
+        "500"
+      ],
+      "expected": [
+        "500"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:полмиллиарда",
+      "actual": [
+        "500000000"
+      ],
+      "expected": [
+        "500000000"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:две тысячи пятьсот",
+      "actual": [
+        "2500"
+      ],
+      "expected": [
+        "2500"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:две с половиной тысячи",
+      "actual": [
+        "2500"
+      ],
+      "expected": [
+        "2500"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:пять целых две десятых",
+      "actual": [
+        "5.2"
+      ],
+      "expected": [
+        "5.2"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:двадцать пять тысяч",
+      "actual": [
+        "25000"
+      ],
+      "expected": [
+        "25000"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:две тысячи два миллиона",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:минус пятьдесят",
+      "actual": [
+        "-50"
+      ],
+      "expected": [
+        "-50"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:2 тысячи 500",
+      "actual": [
+        "2500"
+      ],
+      "expected": [
+        "2500"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:два с четвертью",
+      "actual": [
+        "2.25"
+      ],
+      "expected": [
+        "2.25"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:пятьдесят двадцать",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:сто двадцать три",
+      "actual": [
+        "123"
+      ],
+      "expected": [
+        "123"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:сто одна тысяча пятьсот",
+      "actual": [
+        "101500"
+      ],
+      "expected": [
+        "101500"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:два и три",
+      "actual": [
+        "2",
+        "3"
+      ],
+      "expected": [
+        "2",
+        "3"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:около миллиона",
+      "actual": [
+        "1000000"
+      ],
+      "expected": [
+        "1000000"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:два с половиной процента",
+      "actual": [
+        "2.5"
+      ],
+      "expected": [
+        "2.5"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:один миллион двести тысяч тридцать",
+      "actual": [
+        "1200030"
+      ],
+      "expected": [
+        "1200030"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:сто ноль",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:ноль",
+      "actual": [
+        "0"
+      ],
+      "expected": [
+        "0"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:1e6 тысяч",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:12 34 тысячи",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:1.234,56 тысяч",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:2² тысячи",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:− 2 тысячи 500",
+      "actual": [
+        "-2500"
+      ],
+      "expected": [
+        "-2500"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:500 000 тысяч",
+      "actual": [
+        "500000000"
+      ],
+      "expected": [
+        "500000000"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:плюс -2 тысячи",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:две с половиной тысячи пятьсот",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:aдва",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "word_number:дваa",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "word_number:пять сотых",
+      "actual": [
+        "0.05"
+      ],
+      "expected": [
+        "0.05"
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:десять тысяч тысяч",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:один один один один один один один один один один один один один один один один один один один один один один один один один один один один один один один один один",
+      "actual": [
+        null
+      ],
+      "expected": [
+        null
+      ],
+      "passed": true
+    },
+    {
+      "name": "word_number:scale_consumed",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "word_number:ambiguous_short_date",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "word_number:ambiguous_sign",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "word_number:quoted",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "word_number:utf16_span",
+      "actual": [
+        3,
+        13
+      ],
+      "expected": [
+        3,
+        13
+      ],
+      "passed": true
+    },
+    {
+      "name": "rerun:audit_recognition_policy.py",
+      "actual": 63,
+      "expected": 63,
+      "passed": true
+    },
+    {
+      "name": "rerun:audit_extraction.py",
+      "actual": 76,
+      "expected": 76,
+      "passed": true
+    }
+  ],
+  "limitations": [
+    "Evidence objects and authorization verdicts are synthetic. No runtime NLP, actual model, DB, or complete parser.",
+    "The old scripts remain historical baselines; the new literal guard supersedes scalar handling in the design.",
+    "No paid calls."
+  ]
+}

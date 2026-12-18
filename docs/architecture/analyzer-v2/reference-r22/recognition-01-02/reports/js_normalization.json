@@ -1,0 +1,9 @@
+{
+  "status": "design_normalization_reference",
+  "node": "v22.16.0",
+  "icu": "77.1",
+  "forms": 2775,
+  "links": 2961,
+  "collisions": 161,
+  "fixtureChecks": 6
+}

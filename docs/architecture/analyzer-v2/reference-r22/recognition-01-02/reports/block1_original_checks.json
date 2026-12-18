@@ -1,0 +1,414 @@
+{
+  "status": "design_policy_fixture_check_only",
+  "checksPassed": 63,
+  "checksTotal": 63,
+  "checks": [
+    {
+      "name": "complete_local",
+      "actual": "semantic_ready",
+      "expected": "semantic_ready",
+      "passed": true
+    },
+    {
+      "name": "complete_model",
+      "actual": "semantic_ready",
+      "expected": "semantic_ready",
+      "passed": true
+    },
+    {
+      "name": "unknown_language_not_unsupported",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "local_dropped_condition",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "model_dropped_negation",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "wrong_role_despite_number_match",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "model_wrong_role",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "invented_rate",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "unauthorized_dynamic_entity",
+      "actual": "reject_access",
+      "expected": "reject_access",
+      "passed": true
+    },
+    {
+      "name": "unauthorized_model_entity",
+      "actual": "reject_access",
+      "expected": "reject_access",
+      "passed": true
+    },
+    {
+      "name": "missing_required_source_confirmed",
+      "actual": "clarify",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "name": "missing_but_meaning_unresolved",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "ambiguity_may_be_resolved_by_model",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "model_resolved_meaning_no_question",
+      "actual": "semantic_ready",
+      "expected": "semantic_ready",
+      "passed": true
+    },
+    {
+      "name": "model_ambiguity_requires_user",
+      "actual": "clarify",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "name": "ambiguous_model_no_user_evidence",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "projection_gap",
+      "actual": "check_catalog",
+      "expected": "check_catalog",
+      "passed": true
+    },
+    {
+      "name": "projection_gap_recovered",
+      "actual": "semantic_ready",
+      "expected": "semantic_ready",
+      "passed": true
+    },
+    {
+      "name": "false_unsupported_from_projection",
+      "actual": "check_catalog",
+      "expected": "check_catalog",
+      "passed": true
+    },
+    {
+      "name": "verified_unrepresentable",
+      "actual": "unsupported_structure",
+      "expected": "unsupported_structure",
+      "passed": true
+    },
+    {
+      "name": "unimplemented_executor_still_meaningful",
+      "actual": "semantic_ready",
+      "expected": "semantic_ready",
+      "passed": true
+    },
+    {
+      "name": "unimplemented_executor_model",
+      "actual": "semantic_ready",
+      "expected": "semantic_ready",
+      "passed": true
+    },
+    {
+      "name": "invalid_local_schema",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "invalid_model_schema",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "local_lost_dependency",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "model_lost_dependency",
+      "actual": "unresolved",
+      "expected": "unresolved",
+      "passed": true
+    },
+    {
+      "name": "transport_failure_not_missing_user",
+      "actual": "technical_block",
+      "expected": "technical_block",
+      "passed": true
+    },
+    {
+      "name": "transport_failure_not_unsupported",
+      "actual": "technical_block",
+      "expected": "technical_block",
+      "passed": true
+    },
+    {
+      "name": "unresolved_scope_not_clarification",
+      "actual": "model_needed",
+      "expected": "model_needed",
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_local_structure",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_local_grounding",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_local_covered",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_local_ownership",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_local_authorized",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_local_dependencies",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_local_meaning_resolved",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_model_structure",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_model_grounding",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_model_covered",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_model_ownership",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_model_authorized",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_model_dependencies",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "nonacceptance_model_meaning_resolved",
+      "actual": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "independent_part_retained",
+      "actual": [
+        0
+      ],
+      "expected": [
+        0
+      ],
+      "passed": true
+    },
+    {
+      "name": "dependent_part_blocked",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "transitive_dependency_blocked",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "ordered_dependency_ready",
+      "actual": [
+        0,
+        1,
+        2
+      ],
+      "expected": [
+        0,
+        1,
+        2
+      ],
+      "passed": true
+    },
+    {
+      "name": "shared_condition_blocks",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "unknown_independence_blocks",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "cycle_blocks",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "unavailable_ref_blocks",
+      "actual": [],
+      "expected": [],
+      "passed": true
+    },
+    {
+      "name": "dictionary_version",
+      "actual": "cashneuro-semantic-lexicon-draft/4",
+      "expected": "cashneuro-semantic-lexicon-draft/4",
+      "passed": true
+    },
+    {
+      "name": "dictionary_unique_targets",
+      "actual": 998,
+      "expected": 998,
+      "passed": true
+    },
+    {
+      "name": "dictionary_actions",
+      "actual": [
+        "compute",
+        "explain",
+        "propose_change",
+        "read",
+        "solve"
+      ],
+      "expected": [
+        "compute",
+        "explain",
+        "propose_change",
+        "read",
+        "solve"
+      ],
+      "passed": true
+    },
+    {
+      "name": "dictionary_kind_count",
+      "actual": 13,
+      "expected": 13,
+      "passed": true
+    },
+    {
+      "name": "dictionary_entries",
+      "actual": 998,
+      "expected": 998,
+      "passed": true
+    },
+    {
+      "name": "dictionary_form_links",
+      "actual": 2961,
+      "expected": 2961,
+      "passed": true
+    },
+    {
+      "name": "dictionary_unique_forms",
+      "actual": 2775,
+      "expected": 2775,
+      "passed": true
+    },
+    {
+      "name": "dictionary_ambiguous_forms",
+      "actual": 161,
+      "expected": 161,
+      "passed": true
+    },
+    {
+      "name": "dictionary_previous_checks",
+      "actual": 92,
+      "expected": 92,
+      "passed": true
+    },
+    {
+      "name": "dictionary_source_baseline",
+      "actual": "6379eb3df99b07702b2a54b5b4d9831c64974ebc",
+      "expected": "6379eb3df99b07702b2a54b5b4d9831c64974ebc",
+      "passed": true
+    },
+    {
+      "name": "legacy_projection_exists",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "role_projection_exists",
+      "actual": true,
+      "expected": true,
+      "passed": true
+    }
+  ],
+  "limitations": [
+    "Input features are pre-established fixtures; no text interpretation or model validation is implemented.",
+    "No claim of runtime compatibility, actual semantic coverage, latency or cost.",
+    "No paid model calls."
+  ]
+}

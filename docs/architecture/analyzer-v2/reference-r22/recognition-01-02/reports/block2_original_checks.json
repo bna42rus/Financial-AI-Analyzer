@@ -1,0 +1,576 @@
+{
+  "status": "design_prototype_only",
+  "dictionary_sha256": "02e4c652bdd1972bbe3365dfa8cc57fc340cdaad8e503d2713f1140652279ab3",
+  "checks_passed": 76,
+  "checks_total": 76,
+  "exhaustive_form_count": 2775,
+  "exhaustive_form_links": 2961,
+  "checks": [
+    {
+      "name": "dictionary_version",
+      "passed": true,
+      "detail": "cashneuro-semantic-lexicon-draft/4"
+    },
+    {
+      "name": "entry_count",
+      "passed": true
+    },
+    {
+      "name": "unique_forms",
+      "passed": true
+    },
+    {
+      "name": "form_links",
+      "passed": true
+    },
+    {
+      "name": "collisions",
+      "passed": true
+    },
+    {
+      "name": "normalization_matches_independent_whole_string_on_dictionary",
+      "passed": true
+    },
+    {
+      "name": "all_2775_forms_full_span_candidates",
+      "passed": true,
+      "detail": {
+        "forms": 2775,
+        "links": 2961,
+        "failures": []
+      }
+    },
+    {
+      "name": "all_161_collision_groups_preserved",
+      "passed": true,
+      "detail": 161
+    },
+    {
+      "name": "lex:ё case whitespace",
+      "passed": true
+    },
+    {
+      "name": "lex:credit",
+      "passed": true
+    },
+    {
+      "name": "lex:not substring",
+      "passed": true
+    },
+    {
+      "name": "lex:negative",
+      "passed": true
+    },
+    {
+      "name": "lex:negation kept",
+      "passed": true
+    },
+    {
+      "name": "lex:not interior",
+      "passed": true
+    },
+    {
+      "name": "lex:grouping",
+      "passed": true
+    },
+    {
+      "name": "lex:granularity",
+      "passed": true
+    },
+    {
+      "name": "lex:scale joined",
+      "passed": true
+    },
+    {
+      "name": "lex:scale not interior",
+      "passed": true
+    },
+    {
+      "name": "lex:decimal unit",
+      "passed": true
+    },
+    {
+      "name": "lex:pp",
+      "passed": true
+    },
+    {
+      "name": "lex:year",
+      "passed": true
+    },
+    {
+      "name": "lex:monthly",
+      "passed": true
+    },
+    {
+      "name": "lex:view",
+      "passed": true
+    },
+    {
+      "name": "lex:refund",
+      "passed": true
+    },
+    {
+      "name": "lex:read",
+      "passed": true
+    },
+    {
+      "name": "lex:compute alternative",
+      "passed": true
+    },
+    {
+      "name": "lex:quoted not",
+      "passed": true
+    },
+    {
+      "name": "lex:currency",
+      "passed": true
+    },
+    {
+      "name": "utf16_roundtrip_every_candidate",
+      "passed": true
+    },
+    {
+      "name": "emoji_before_span",
+      "passed": true
+    },
+    {
+      "name": "quoted_marker_not_command",
+      "passed": true
+    },
+    {
+      "name": "unclosed_quote_flag",
+      "passed": true
+    },
+    {
+      "name": "unpaired_close_flag",
+      "passed": true
+    },
+    {
+      "name": "grapheme_no_partial_normalization_match",
+      "passed": true
+    },
+    {
+      "name": "whitespace_span_roundtrip",
+      "passed": true
+    },
+    {
+      "name": "short_scale_requires_context",
+      "passed": true
+    },
+    {
+      "name": "dynamic_competing_roles_same_span",
+      "passed": true
+    },
+    {
+      "name": "dynamic_foreign_and_denied_excluded",
+      "passed": true
+    },
+    {
+      "name": "dynamic_repeated_occurrences_preserved",
+      "passed": true
+    },
+    {
+      "name": "dynamic_alias_dedup",
+      "passed": true
+    },
+    {
+      "name": "dynamic_quoted_name",
+      "passed": true
+    },
+    {
+      "name": "dynamic_no_scope_no_entities",
+      "passed": true
+    },
+    {
+      "name": "dynamic_name_not_substring",
+      "passed": true
+    },
+    {
+      "name": "literal:space group",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "500 000",
+            "500000"
+          ]
+        ],
+        "expected": [
+          [
+            "500 000",
+            "500000"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:nbsp",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "500 000",
+            "500000"
+          ]
+        ],
+        "expected": [
+          [
+            "500 000",
+            "500000"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:narrow nbsp",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "1 234 567,89",
+            "1234567.89"
+          ]
+        ],
+        "expected": [
+          [
+            "1 234 567,89",
+            "1234567.89"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:decimal comma",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "3,5",
+            "3.5"
+          ]
+        ],
+        "expected": [
+          [
+            "3,5",
+            "3.5"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:decimal dot",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "12.50",
+            "12.50"
+          ]
+        ],
+        "expected": [
+          [
+            "12.50",
+            "12.50"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:minus unicode",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "−20",
+            "-20"
+          ]
+        ],
+        "expected": [
+          [
+            "−20",
+            "-20"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:plus",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "+2",
+            "2"
+          ]
+        ],
+        "expected": [
+          [
+            "+2",
+            "2"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:zero",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "expected": [
+          [
+            "0",
+            "0"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:two equal occurrences",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "20",
+            "20"
+          ],
+          [
+            "20",
+            "20"
+          ]
+        ],
+        "expected": [
+          [
+            "20",
+            "20"
+          ],
+          [
+            "20",
+            "20"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:range",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "10",
+            "10"
+          ],
+          [
+            "20",
+            "20"
+          ]
+        ],
+        "expected": [
+          [
+            "10",
+            "10"
+          ],
+          [
+            "20",
+            "20"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:en dash",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "10",
+            "10"
+          ],
+          [
+            "20",
+            "20"
+          ]
+        ],
+        "expected": [
+          [
+            "10",
+            "10"
+          ],
+          [
+            "20",
+            "20"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:unit adjacent",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "200",
+            "200"
+          ]
+        ],
+        "expected": [
+          [
+            "200",
+            "200"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:not date numbers",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "12",
+            "12"
+          ]
+        ],
+        "expected": [
+          [
+            "12",
+            "12"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:iso date",
+      "passed": true,
+      "detail": {
+        "actual": [],
+        "expected": []
+      }
+    },
+    {
+      "name": "literal:invalid date",
+      "passed": true,
+      "detail": {
+        "actual": [],
+        "expected": []
+      }
+    },
+    {
+      "name": "literal:separate numbers",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "12",
+            "12"
+          ],
+          [
+            "34",
+            "34"
+          ]
+        ],
+        "expected": [
+          [
+            "12",
+            "12"
+          ],
+          [
+            "34",
+            "34"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:quoted numbers",
+      "passed": true,
+      "detail": {
+        "actual": [
+          [
+            "123",
+            "123"
+          ]
+        ],
+        "expected": [
+          [
+            "123",
+            "123"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "literal:date_arithmetic_alternatives_retained",
+      "passed": true
+    },
+    {
+      "name": "literal:invalid_date_not_an_amount",
+      "passed": true
+    },
+    {
+      "name": "lex:october_inflected",
+      "passed": true
+    },
+    {
+      "name": "lex:yesterday_relative",
+      "passed": true
+    },
+    {
+      "name": "lex:date_not_resolved_by_dictionary",
+      "passed": true
+    },
+    {
+      "name": "literal:calendar_date",
+      "passed": true
+    },
+    {
+      "name": "literal:leap_valid",
+      "passed": true
+    },
+    {
+      "name": "literal:leap_invalid",
+      "passed": true
+    },
+    {
+      "name": "literal:range_separator",
+      "passed": true
+    },
+    {
+      "name": "literal:quoted",
+      "passed": true
+    },
+    {
+      "name": "literal:scientific_unresolved",
+      "passed": true
+    },
+    {
+      "name": "literal:multi_separator_unresolved",
+      "passed": true
+    },
+    {
+      "name": "literal:unicode_not_silently_folded",
+      "passed": true
+    },
+    {
+      "name": "literal:no_inferred_role_or_unit",
+      "passed": true
+    },
+    {
+      "name": "literal:embedded_word_marked",
+      "passed": true
+    },
+    {
+      "name": "literal:identical_numbers_distinct_spans",
+      "passed": true
+    }
+  ],
+  "limitations": [
+    "No full NLP, role binding, relative date resolution, fuzzy matching, dynamic DB, authorization service, real server implementation or provider calls.",
+    "Regex literal subset is deliberately incomplete; unresolved/adjacent candidates are not grounds for local execution.",
+    "Fixture entities are synthetic; authorization filtering here is only a design invariant demonstration."
+  ]
+}

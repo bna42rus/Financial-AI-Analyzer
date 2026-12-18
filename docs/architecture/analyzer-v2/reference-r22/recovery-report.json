@@ -1,0 +1,37 @@
+{
+  "status": "SOURCE_RECOVERED",
+  "sourceArchive": "CashNeuro_recognition_01_02_spec_v2.zip",
+  "sourceArchiveSha256": "cbe37fbff27a9b8738c19d5bdb87fc1bb4effdc17127cafae2a2540568b9da47",
+  "wordNumbersSha256": "960cb24ba5ce31de6cea665d2c0e2d8ade46514bbfa714c5d6d37ccf5cde709f",
+  "restoredReferences": {
+    "word_numbers.py": "960cb24ba5ce31de6cea665d2c0e2d8ade46514bbfa714c5d6d37ccf5cde709f",
+    "literal_guard.py": "35f66857641eca3fde21908086281b5f532618aae5d95c6f9563ca4bde0f1bd6",
+    "audit_extraction.py": "b0006737f1939f62373bac2aa8e59060c35447671ddd4396599a4a587efe8f2b",
+    "audit_joint.py": "0a67d274959e534077512c19457cb0cd4aedc82474787f73e1eed6f019e22f43",
+    "audit_normalization.mjs": "e03ef9bd7fdc4c2f97590d589693f90f2790e0f5035b7200f9afa7446887daba",
+    "audit_recognition_policy.py": "b705e1b82f0124b29b5f6ca1cf162b05c82707778327be0c97b2f3eb4823a87f"
+  },
+  "specificationBytesIdentical": true,
+  "r22ScaleFormsIdenticalToActiveDictionary": true,
+  "grammarControls": 129,
+  "cardForms": 97,
+  "halfForms": 6,
+  "denomForms": 9,
+  "scaleForms": 15,
+  "normalizationRecheck": {
+    "status": "design_normalization_reference",
+    "node": "v24.24.0",
+    "icu": "78.3",
+    "forms": 2775,
+    "links": 2961,
+    "collisions": 161,
+    "fixtureChecks": 6
+  },
+  "originalHistoricalJointChecks": {
+    "passed": 135,
+    "total": 135
+  },
+  "fullPythonRerun": "NOT_RUN: installed Python lacks regex; pure grammar controls executed without scanner",
+  "applicationRuns": 0,
+  "paidCalls": 0
+}
