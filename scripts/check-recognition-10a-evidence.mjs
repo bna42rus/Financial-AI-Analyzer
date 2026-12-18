@@ -181,7 +181,7 @@ function loadCapture(options,turns,target,schemaRoot) {
   const structural=grade10AStructures(articulations,validators,o.kind==='migration'?o.legacy.expected:undefined);
   for(const [id,status] of Object.entries(structural)){
    if(status==='NOT_RUN')continue;
-   const artifact=id==='semantic_schema'?'semantic':'plan';
+   const artifact=id==='semantic_schema'?'semantic':id==='execution_facts'?'execution':'plan';
    b.assertionGrades[id]={status,evidenceRef:row.evidence[artifact].sha256};
   }
   // A read-only expectation is frozen in the public fixture before any run.
@@ -219,7 +219,7 @@ export function summarize10A(turns,accepted,grade){
  const migration={cases:0,turns:0,observedTurns:0,legacyChecks:zero(),additionalAssertions:zero(),turnStatuses:zero(),caseStatuses:zero()};
  const direct={cases:0,turns:0,observedTurns:0,assertions:zero(),turnStatuses:zero(),caseStatuses:zero()};
  const structuralGates={semantic_schema:zero(),plan_types_graph:zero()};
- const sideEffectsGate=zero(),legacyTerminalGrade=zero(),presentationGate=zero(),terminalReasons={};
+ const executionFactsGate=zero(),sideEffectsGate=zero(),legacyTerminalGrade=zero(),presentationGate=zero(),terminalReasons={};
  const probe={expected:0,NOT_RUN:0};
  const pending=[],summaries=[];
  const byCase=new Map(),seen=new Set();
@@ -255,6 +255,7 @@ export function summarize10A(turns,accepted,grade){
   for(const a of assertions){
    const counts=o.kind==='direct'?direct.assertions:o.original.includes(a.id)?migration.legacyChecks:migration.additionalAssertions;
    counts[a.status]++;if(Object.hasOwn(structuralGates,a.id))structuralGates[a.id][a.status]++;
+   if(a.id==='execution_facts')executionFactsGate[a.status]++;
    if(a.id==='side_effects')sideEffectsGate[a.status]++;
    if(a.id==='presentation')presentationGate[a.status]++;
    if(a.id==='legacyStatus'){
@@ -268,7 +269,8 @@ export function summarize10A(turns,accepted,grade){
   if(!past||rank.indexOf(result)<rank.indexOf(past.result))byCase.set(key,{report,result});
  }
  for(const {report,result} of byCase.values()){report.cases++;report.caseStatuses[result]++;}
- return {migration,direct,structuralGates,sideEffectsGate,legacyTerminalGrade,terminalReasons,presentationGate,primaryParserProbes:probe,admission:'BLOCKED'};
+ return {migration,direct,structuralGates,executionFactsGate,sideEffectsGate,legacyTerminalGrade,terminalReasons,presentationGate,
+  primaryParserProbes:probe,admission:'BLOCKED'};
 }
 
 export function inspectPublic10AEvidence(directory,options){

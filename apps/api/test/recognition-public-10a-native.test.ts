@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { loadRecognitionRegression } from '../../../scripts/analyzer-recognition-regression.ts';
 import { bindRecognitionCalculatorQuery } from '../src/analyzer-recognition-calculator-binding.ts';
 import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
 import { recognitionExecutionKey,recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
@@ -97,4 +98,104 @@ test('the frozen loan-only old profile attests the exact zero loan without a red
  const rate=f.proof.obligations.find(o=>o.id.endsWith('loan.annualRate:value'))!;
  Object.assign(rate.atom,{normalization:undefined});
  assert.deepEqual(grade10AStructures(f,validators,expected),{semantic_schema:'PASS',plan_types_graph:'FAIL'});
+});
+
+const amountCheck=(name:string,value:string)=>({id:name,path:'answer.calculation.'+name,op:'eq' as const,value});
+function depositFacts(capitalization:boolean):Native10AExpected {
+ return {status:'completed',checks:[amountCheck('kind','deposit'),amountCheck('input.principalRubles','100000'),
+  {id:'months',path:'answer.calculation.input.months',op:'eq',value:2},
+  {id:'capitalization',path:'answer.calculation.input.capitalization',op:'eq',value:capitalization},
+  amountCheck('endingMinor',capitalization?'10201000':'10200000'),amountCheck('interestMinor',capitalization?'201000':'200000')]};
+}
+function zeroLoanFacts(mode:'annuity'|'differentiated'):Native10AExpected {
+ return {status:'completed',checks:[amountCheck('input.payment',mode),amountCheck('principalMinor','12000000'),
+  amountCheck('interestMinor','0'),amountCheck('regularPaymentMinor','1000000'),amountCheck('totalPaidMinor','12000000'),
+  {id:'length',path:'answer.calculation.rows',op:'length',value:12},amountCheck('rows.11.closingMinor','0')]};
+}
+const fourNative:[string,string,Native10AExpected][]=[
+ ['deposit','Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.',depositFacts(true)],
+ ['deposit','Вклад 100000 рублей под 12% годовых на 2 месяца без капитализации.',depositFacts(false)],
+ ['loan','Кредит 120000 рублей под 0% на 1 год, аннуитетный платёж.',zeroLoanFacts('annuity')],
+ ['loan','Кредит 120000 рублей под 0% на 1 год, дифференцированный платёж.',zeroLoanFacts('differentiated')],
+];
+const setBoth=(f:ReturnType<typeof fixture>,edit:(calc:Record<string,unknown>&{rows:Record<string,unknown>[]})=>void)=>{
+ const a=f.visibleResponse.body.answer.calculation;
+ assert.ok('rows' in a&&Array.isArray(a.rows));
+ edit(a as Record<string,unknown>&{rows:Record<string,unknown>[]});
+ const t=f.execution.outputs[0]!.outputs[0]!.fact.value;
+ Object.assign(t,structuredClone(f.visibleResponse.body.answer.calculation));
+};
+
+test('native execution facts separately attest exact frozen money and a complete coherent schedule',()=>{
+ for(const [owner,text,expected] of fourNative){
+  const f=fixture(owner,text);
+  assert.deepEqual(grade10AStructures(f,validators,expected),{...pass,execution_facts:'PASS'},text);
+  assert.deepEqual(grade10AStructures(f,validators,f.expected),pass,'an owner or valid Plan is not a financial oracle');
+ }
+});
+test('unchanged money totals and fully re-signed results cannot mask an inconsistent published schedule',()=>{
+ const [owner,text,expected]=fourNative[1]!;
+ const f=fixture(owner,text);
+ // The two old deposit amount checks still pass: shift a kopeck between
+ // simple-interest rows, preserving all totals, balances and representation.
+ setBoth(f,a=>{a.rows[0]!.interestMinor='100001';a.rows[1]!.interestMinor='99999';});
+ f.rebind();
+ assert.deepEqual(grade10AStructures(f,validators,expected),{...pass,execution_facts:'FAIL'});
+ const [loan,loanText,loanOracle]=fourNative[2]!;
+ const g=fixture(loan,loanText);
+ // Preserve regular amount, interest, total, row count and ending balance,
+ // but displace a kopeck between two later zero-rate equal payments.
+ setBoth(g,a=>{
+  a.rows[1]!.principalMinor=a.rows[1]!.paymentMinor='1000001';a.rows[1]!.closingMinor='9999999';
+  a.rows[2]!.principalMinor=a.rows[2]!.paymentMinor='999999';a.rows[2]!.openingMinor='9999999';
+ });
+ g.rebind();
+ assert.deepEqual(grade10AStructures(g,validators,loanOracle),{...pass,execution_facts:'FAIL'});
+});
+test('signed unsupported top-level money or malformed assumptions cannot pass the narrow typed execution gate',()=>{
+ const [owner,text,expected]=fourNative[0]!;
+ for(const edit of [(r:Record<string,unknown>)=>{r.extraRevenueMinor='1000';},
+                     (r:Record<string,unknown>)=>{r.assumptions=[];}]){
+  const f=fixture(owner,text);setBoth(f,edit);f.rebind();
+  assert.deepEqual(grade10AStructures(f,validators,expected),{...pass,execution_facts:'FAIL'});
+ }
+});
+
+test('bad frozen money, absent frozen output paths, and synthetic unmatched route never award execution facts',()=>{
+ const [owner,text,expected]=fourNative[0]!;
+ const wrongMoney={...expected,checks:expected.checks.map(c=>c.id==='endingMinor'?amountCheck('endingMinor','10201001'):c)};
+ assert.deepEqual(grade10AStructures(fixture(owner,text),validators,wrongMoney),{...pass,execution_facts:'FAIL'});
+ for(const missing of [
+  {...expected,checks:expected.checks.filter(c=>c.id!=='interestMinor')},
+  {...expected,checks:expected.checks.map(c=>c.id==='endingMinor'?{...c,value:10201000}:c)},
+  {...expected,checks:[...expected.checks,amountCheck('unknownMinor','7')]},
+  {...expected,checks:[...expected.checks,{id:'report',path:'answer.report.totalMinor',op:'eq' as const,value:'10201000'}]},
+  {...expected,checks:[...expected.checks,amountCheck('endingMinor','10201000')]},
+ ])assert.deepEqual(grade10AStructures(fixture(owner,text),validators,missing),pass);
+ const f=fixture(owner,text);
+ f.stageJournal.observedReservations=1;
+ assert.deepEqual(grade10AStructures(f,validators,expected),pass);
+ f.stageJournal.observedReservations=0;
+ setBoth(f,a=>{a.endingMinor='1020100';}); // published digest not refreshed
+ assert.deepEqual(grade10AStructures(f,validators,expected),{semantic_schema:'FAIL',plan_types_graph:'FAIL'});
+});
+test('a proved positive-rate loan or contextual/native result cannot borrow the zero-loan execution grade',()=>{
+ const [owner,text,expected]=fourNative[2]!;
+ const f=fixture(owner,text.replace('0%','10% годовых'));
+ assert.deepEqual(grade10AStructures(f,validators,expected),pass);
+ const g=fixture(owner,text);
+ g.semantic.mode='calculator_clarification';
+ assert.deepEqual(grade10AStructures(g,validators,expected),{semantic_schema:'NOT_RUN',plan_types_graph:'NOT_RUN'});
+});
+
+const publicPackage=process.env.CASHNEURO_PUBLIC_10A_PACKAGE;
+if(publicPackage)test('all four exact public 10A fixtures support the native execution grade without modifying the oracle',()=>{
+ const turns=loadRecognitionRegression(publicPackage,readFileSync(publicPackage+'/migration-index.json','utf8'));
+ const ids=['deposit-base','deposit-no-capitalization','annuity-zero','differentiated-zero'];
+ for(const [index,id] of ids.entries()){
+  const turn=turns.find(t=>t.caseId==='empty-calculators-and-routes/'+id&&t.turn===1);
+  assert.ok(turn,id);
+  const f=fixture(index<2?'deposit':'loan',turn.expected.text);
+  assert.deepEqual(grade10AStructures(f,validators,turn.expected),{...pass,execution_facts:'PASS'},id);
+ }
 });

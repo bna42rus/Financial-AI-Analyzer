@@ -9,6 +9,7 @@ import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import { grade10ANativePlan,isNative10ASurface,native10ALeaf } from './recognition-public-10a-native.ts';
 import type { Native10AExpected } from './recognition-public-10a-native.ts';
+import { grade10ANativeExecutionFact } from './recognition-public-10a-native-facts.ts';
 import { recognitionExecutionDescriptors, recognitionExecutionKey, recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonValue } from '../src/analyzer-recognition-wire.ts';
@@ -18,7 +19,7 @@ export const public10aSchemaPins=Object.freeze({
   plan: '2ac4430b29a3a53baa36753c219a613490328c772cef731c4cf30f78a24801ee',
 });
 type Grade='PASS'|'FAIL'|'NOT_RUN';
-type Verdict=Readonly<{semantic_schema:Grade;plan_types_graph:Grade}>;
+type Verdict=Readonly<{semantic_schema:Grade;plan_types_graph:Grade;execution_facts?:Exclude<Grade,'NOT_RUN'>}>;
 type RecordLike=Record<string,unknown>;
 const obj=(x:unknown):x is RecordLike=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype;
 const has=(x:RecordLike,k:string)=>Object.hasOwn(x,k);
@@ -131,8 +132,15 @@ export function grade10AStructures(input:Readonly<{
     if(native){
       if(!validators.plan(p.plan))return {semantic_schema,plan_types_graph:'FAIL'};
       if(execution.status!=='ok'||result.status!=='ok'||result.historical!==false)return {semantic_schema,plan_types_graph:'NOT_RUN'};
-      return {semantic_schema,plan_types_graph:grade10ANativePlan({entry:native,task:s.semantic.tasks[0]!,node:nodes[0]!,
-        proof:proofRows[0]!,request:input.request,published:pub,plan:p,execution,answer:reply.answer,expected:expectedProfile})};
+      let facts: {execution_facts?:Exclude<Grade,'NOT_RUN'>}={};
+      const gradeFacts=s.mode==='standalone'&&journal.observedCallReceipts===0&&journal.observedReservations===0&&result.understandingCalls===0;
+      const plan_types_graph=grade10ANativePlan({entry:native,task:s.semantic.tasks[0]!,node:nodes[0]!,
+        proof:proofRows[0]!,request:input.request,published:pub,plan:p,execution,answer:reply.answer,expected:expectedProfile},
+        gradeFacts?(owner,params,actual,expected)=>{
+          const status=grade10ANativeExecutionFact(owner,params,actual,expected);
+          if(status!=='NOT_RUN')facts={execution_facts:status};
+        }:undefined);
+      return {semantic_schema,plan_types_graph,...facts};
     }
     const expected=directLedgerSteps(s.semantic.tasks,nodes);
     if(expected===null)return {semantic_schema,plan_types_graph:'NOT_RUN'};

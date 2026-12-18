@@ -55,7 +55,7 @@ const isSpan=(a:Span,b:Span)=>a.start===b.start&&a.end===b.end;
  * in a supported, complete and authenticated source/plan/native receipt. */
 export function grade10ANativePlan(input:Readonly<{
  entry:Entry;task:Obj;node:Obj;proof:Obj;request:unknown;published:Obj;plan:Obj;execution:Obj;answer:unknown;expected?:Native10AExpected;
-}>):'PASS'|'FAIL'|'NOT_RUN'{
+}>,verifiedResult?:(owner:string,params:Obj,actual:Obj,expected:Native10AExpected)=>void):'PASS'|'FAIL'|'NOT_RUN'{
  const {entry,task,node,proof,request,published,plan,execution,answer,expected}=input;
  if(!expected||expected.status!=='completed')return 'NOT_RUN';
  const oldKind=expected.checks.find(c=>c.path==='answer.calculation.kind'&&c.op==='eq');
@@ -161,6 +161,8 @@ export function grade10ANativePlan(input:Readonly<{
      ['proposal','widget','result','query','report'].some(k=>Object.hasOwn(answer,k)))return 'FAIL';
   const frozenArgs=expected.checks.filter(c=>c.path==='answer.calculation.kind'||c.path==='answer.calculation.input'||
     c.path.startsWith('answer.calculation.input.'));
-  return evaluateChecks({answer},frozenArgs,{orderedPointValues:true}).length?'FAIL':'PASS';
+  if(evaluateChecks({answer},frozenArgs,{orderedPointValues:true}).length)return 'FAIL';
+  verifiedResult?.(entry.owner,params,actual,expected);
+  return 'PASS';
  }catch{return 'FAIL';}finally{retireRecognitionExtractionSource(source);}
 }

@@ -32,7 +32,7 @@ test('missing observations are NOT_RUN for each case, turn and assertion kind',(
  const r=summarize10A([obligation,direct],new Map(),items=>{assert.deepEqual(items,[]);return [];});
  assert.equal(r.migration.caseStatuses.NOT_RUN,1);assert.equal(r.migration.legacyChecks.NOT_RUN,1);
  assert.equal(r.migration.additionalAssertions.NOT_RUN,10);
- assert.equal(r.direct.assertions.NOT_RUN,12);assert.equal(r.direct.caseStatuses.NOT_RUN,1);
+ assert.equal(r.direct.assertions.NOT_RUN,12);assert.equal(r.direct.caseStatuses.NOT_RUN,1);assert.equal(r.executionFactsGate.NOT_RUN,2);
  assert.deepEqual(r.primaryParserProbes,{expected:1,NOT_RUN:1});assert.equal(r.admission,'BLOCKED');
 });
 test('duplicate expected turn or assertion IDs and unexpected observation IDs never enter accounting',()=>{
@@ -49,6 +49,16 @@ test('a persisted receipt with correct visible check and genuine route still doe
  });
  assert.equal(r.migration.legacyChecks.PASS,1);assert.equal(r.migration.additionalAssertions.PASS,1);
  assert.equal(r.migration.caseStatuses.NOT_RUN,1);
+});
+test('a pinned execution-facts grade has separate counts and does not complete an unproved case',()=>{
+ const {row,artifacts}=captured(), b=bind10AObservation(obligation,row,artifacts,sha);
+ const r=summarize10A([obligation],new Map([[obligation.turnId,{...b,responseRef:sha,traceRef:sha,
+  assertionGrades:{execution_facts:{status:'PASS',evidenceRef:sha}}}]]),items=>{
+  assert.deepEqual(items[0].assertions.find(x=>x.id==='execution_facts'),{id:'execution_facts',status:'PASS',evidenceRef:sha});
+  assert.equal(items[0].assertions.find(x=>x.id==='intent_roles').status,'NOT_RUN');
+  return ['NOT_RUN'];
+ });
+ assert.equal(r.executionFactsGate.PASS,1);assert.equal(r.migration.caseStatuses.NOT_RUN,1);
 });
 test('exact observed legacy assertion failure stays FAIL without any routing artifact',()=>{
  const r=summarize10A([obligation],new Map([[obligation.turnId,{response:{answer:{value:2}},responseRef:sha}]]),()=>[]);
@@ -84,4 +94,5 @@ if(packageDir)test('exact public 10A inventory and unchanged Python validator re
  const r=JSON.parse(execFileSync(process.execPath,['--import','tsx',tool.pathname,'--inventory',packageDir],{encoding:'utf8'}));
  assert.equal(r.migration.cases,1479);assert.equal(r.migration.turns,2220);assert.equal(r.migration.legacyChecks.NOT_RUN,18974);
  assert.equal(r.direct.cases,180);assert.equal(r.direct.turns,360);assert.equal(r.primaryParserProbes.NOT_RUN,61);
+ assert.equal(r.executionFactsGate.NOT_RUN,2580);
 });
