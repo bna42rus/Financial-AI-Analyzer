@@ -10,6 +10,8 @@ import { bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } 
 import { recognitionCalculatorExecutionPorts } from '../src/analyzer-recognition-calculator-execution.ts';
 import { recognitionExecutionKey, recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import { executeRecognitionPlan } from '../src/analyzer-recognition-execute.ts';
+import { issueRecognitionCatalogSource } from '../src/analyzer-recognition-entity-source.ts';
+import type { YandexCatalogNameEvidence } from '../src/yandex-runtime.ts';
 import { proposeRecognitionScalarAt } from '../src/analyzer-recognition-literal.ts';
 import { issueRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { compileRecognitionPlan } from '../src/analyzer-recognition-plan.ts';
@@ -28,8 +30,8 @@ function proof(text:string,data:JsonObject=basis,entities:{name:string;id:string
  assert.equal(result.status,'issued',text);
  return bindRecognitionCalculatorQuery(result.source,data,budget());
 }
-async function graph(text:string,override:(n:VerifiedRecognitionNode)=>VerifiedRecognitionNode=n=>n){
- const p=proof(text);assert.equal(p.status,'proven',JSON.stringify({text,p}));
+async function graph(text:string,override:(n:VerifiedRecognitionNode)=>VerifiedRecognitionNode=n=>n,admit=proof){
+ const p=admit(text);assert.equal(p.status,'proven',JSON.stringify({text,p}));
  const node=override(p.node);
  const verifyNode=async(n:VerifiedRecognitionNode)=>isDeepStrictEqual(n,node)&&verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget());
  const reject=async()=>false, current=async()=>true;
@@ -252,4 +254,142 @@ test('fixed-horizon savings receives exact month-convertible durations, not a ca
  assert.equal(proof(zero.replace('один год','0,1 года')).status,'unresolved');
  assert.equal(proof(zero.replace('один год','полмесяца')).status,'unresolved');
  assert.equal(proof(term.replace('целевая сумма: 18000 рублей','целевая сумма: 18000 рублей; срок накопления: 1,5 года')).status,'unresolved');
+});
+
+const budgetGap='Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; доход на руки: 100000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 25000 рублей в месяц';
+test('explicit net recurring income and disjoint costs certify a budget scenario without access to user money',async()=>{
+ const {p,result}=await graph(budgetGap);
+ assert.equal(p.expectedTask.operation,'goal_contribution');
+ assert.equal(recognitionExecutionKey(p.node),'exec:compute:savings:goal_budget_gap');
+ assert.deepEqual(p.node.parameters,{
+  'savings.target':'12000000','savings.initialCapital':'0','savings.annualRate':'0','savings.months':'12',
+  'budget.monthlyIncome':'10000000','budget.monthlyExpenses':'7000000','budget.monthlyOtherCommitments':'2500000',
+ });
+ assert.equal(result.status,'ok');assert.deepEqual(result.metrics,{invocations:1,materializations:0});
+ assert.equal(result.outputs[0]?.outputs[0]?.key,recognitionResultKey);
+ const f=result.outputs[0]?.outputs[0]?.fact;assert.ok(f?.quality==='exact');
+ assert.equal(f.type,'display_result');assert.equal(f.referenceEligible,false);assert.deepEqual(f.provenance.sourceReceipts,[]);
+ const value=f.value as unknown as {kind:string;assumptions:string[];metrics:{metricId:string;value:string}[];rows:unknown[]};
+ assert.equal(value.kind,'goal_budget_gap');
+ assert.deepEqual(Object.fromEntries(value.metrics.map(m=>[m.metricId,m.value])),{
+  target:'12000000',monthly_addition:'1000000',ending:'12000000',cashflow:'500000',shortfall:'500000',after_goal:'-500000',
+ });
+ assert.equal(value.rows.length,12);
+ assert.ok(value.assumptions.some(x=>x.includes('не является текущим банковским остатком')));
+ const declared=p.obligations.find(o=>o.id.endsWith('budget.monthlyOtherCommitments:role'))!;
+ assert.equal(budgetGap.slice(declared.start,declared.end),'прочие обязательства в месяц отдельно от этих расходов');
+ assert.ok(p.obligations.filter(o=>o.atom.role.startsWith('budget.')).every(o=>o.atom.unit==='money_per_month'));
+ const forged=await graph(budgetGap,n=>({...n,requestedOutputs:['goal_budget_gap.cashflow']}));
+ assert.deepEqual(forged.result.outputs[0]?.outputs[0]?.fact,{quality:'unavailable',reason:'calculator_output_not_certified'});
+});
+
+test('missing cadence, missing cash, unproved net, and ambiguous cost overlap never become assumptions',async()=>{
+ for(const bad of [
+  budgetGap.replace('Рассчитай ',''),
+  budgetGap.replace('Рассчитай ','Измени '),
+  budgetGap.replace('доход на руки','зарплата'),
+  budgetGap.replace('доход на руки','зарплата до налогов'),
+  budgetGap.replace('100000 рублей в месяц','100000 рублей в год'),
+  budgetGap.replace('100000 рублей в месяц','100000 рублей'),
+  budgetGap.replace('70000 рублей в месяц','траты по моим счетам'),
+  budgetGap.replace('70000 рублей в месяц','70000 рублей'),
+  budgetGap.replace('25000 рублей в месяц','25000 рублей в неделю'),
+  budgetGap.replace(' отдельно от этих расходов',''),
+  budgetGap.replace('отдельно от этих расходов','уже включены в эти расходы'),
+  budgetGap.replace('отдельно от этих расходов','отдельно от доходов'),
+  budgetGap.replace('отдельно от этих расходов','отдельно от чужих расходов'),
+  budgetGap.split('; прочие обязательства')[0]!,
+  budgetGap.replace('0% годовых','0%'),
+  budgetGap.replace('0% годовых','12% в месяц'),
+  budgetGap.replace('12 месяцев','примерно 12 месяцев'),
+  budgetGap+'; дополнительно переведи 1000 рублей',
+ ]) assert.equal(proof(bad).status,'unresolved',bad);
+ assert.equal(proof(budgetGap,basis,[{name:'накопления',id:'account-data',role:'account'}]).status,'unresolved');
+ const zeroExplicit=budgetGap.replace(' отдельно от этих расходов','').replace('25000 рублей в месяц','0 рублей в месяц');
+ const {p,result}=await graph(zeroExplicit);
+ assert.equal(p.node.parameters?.['budget.monthlyOtherCommitments'],'0');
+ assert.equal(result.status,'ok');
+ // The goal is already funded; a negative independent monthly budget stays
+ // negative, without any imaginary new contribution or liquidation.
+ const funded=await graph(zeroExplicit.replace('накопления: 0 рублей','накопления: 120000 рублей')
+  .replace('70000 рублей в месяц','105000 рублей в месяц'));
+ const f=funded.result.outputs[0]?.outputs[0]?.fact;assert.ok(f?.quality==='exact');
+ const metrics=(f.value as unknown as {metrics:{metricId:string;value:string}[]}).metrics;
+ assert.equal(metrics.find(m=>m.metricId==='monthly_addition')?.value,'0');
+ assert.equal(metrics.find(m=>m.metricId==='shortfall')?.value,'500000');
+});
+
+test('the eight unchanged public legacy budget turns are not claimed as proofs of annual rate or complete budget roles',async()=>{
+ for(const [name,sha] of [
+  ['empty-budget-scenario-adapters','ff86d2c2dc0c9a10772cde0052f6334a159447cedeed37e109199185f6cfb5b5'],
+  ['empty-budget-natural-scenarios','91cf8bb021507d3e5e98d75904c7028a858982e3a21be87ed7cdffd2acfb9353'],
+ ] as const){
+  const raw=await readFile(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+name+'.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),sha);
+  const old=parseAcceptanceFixture(raw.toString('utf8')).scenarios.filter(s=>s.id.startsWith('goal-budget-')||s.id.startsWith('natural-goal-budget-'));
+  assert.equal(old.length,4);
+  for(const scenario of old)assert.equal(proof(scenario.turns[0]!.text).status,'unresolved',scenario.id);
+ }
+});
+
+const salaryScenario='Вычисли цель и бюджет: цель накопления: 1000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 10 месяцев; зарплата нетто: 6000 рублей в месяц; траты в месяц: 4000 рублей в месяц; прочие обязательства в месяц отдельно от указанных трат: 1000 рублей в месяц';
+const salaryCategory={id:'synthetic-salary-category',name:'Зарплата',parentId:null,role:'income'};
+const salaryCatalog={accounts:[],counterparties:[],categories:[salaryCategory]};
+function catalogBudget(text:string,catalog:YandexCatalogNameEvidence['catalog']=salaryCatalog,canonical=true){
+ const frame={requestId:'salaried-catalog-contrast',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)};
+ const source=issueRecognitionCatalogSource(frame,text,{catalog,exactNames:{
+  accounts:new Set(catalog.accounts.map(row=>row.id)),counterparties:new Set(catalog.counterparties.map(row=>row.id)),
+  categories:new Set(canonical?catalog.categories.map(row=>row.id):[]),
+ }},budget());
+ assert.equal(source.status,'issued');
+ return bindRecognitionCalculatorQuery(source.source,basis,budget());
+}
+
+test('a real salary category submatch is not an entity operand of the independently forced net-income field',async()=>{
+ for(const role of ['income','expense']){
+  const {p,result}=await graph(salaryScenario,n=>n,text=>catalogBudget(text,{...salaryCatalog,categories:[{...salaryCategory,role}]}));
+  assert.equal(p.node.operation,'goal_budget_gap');
+  assert.equal(p.node.parameters?.['budget.monthlyIncome'],'600000');
+  assert.equal(result.status,'ok');assert.deepEqual(result.metrics,{invocations:1,materializations:0});
+  assert.equal(JSON.stringify({offer:p,actual:result}).includes(salaryCategory.id),false);
+  const proof=p.obligations.find(o=>o.id.endsWith('budget.monthlyIncome:role'))!;
+  assert.equal(salaryScenario.slice(proof.start,proof.end),'зарплата нетто');
+  const f=result.outputs[0]?.outputs[0]?.fact; assert.ok(f?.quality==='exact');
+  assert.deepEqual(f.provenance.sourceReceipts,[]);assert.equal(f.referenceEligible,false);
+  const metrics=(f.value as unknown as {metrics:{metricId:string;value:string}[]}).metrics;
+  assert.equal(metrics.find(m=>m.metricId==='monthly_addition')?.value,'10000');
+  assert.equal(metrics.find(m=>m.metricId==='shortfall')?.value,'0');
+ }
+ assert.equal(catalogBudget(budgetGap).status,'proven','original noncolliding budget scenario');
+ assert.equal(proof(salaryScenario,basis,[{...salaryCategory,role:'category'}]).status,'unresolved','raw extraction is not an authorized category catalog');
+});
+
+test('the category exception is scoped to one strict noun overlap, never an entity, alternate meaning, or fallback',()=>{
+ for(const catalog of [
+  {...salaryCatalog,categories:[{...salaryCategory,name:'Зарплата нетто'}]},
+  {...salaryCatalog,categories:[{...salaryCategory,name:'Нетто'}]},
+  {...salaryCatalog,categories:[{...salaryCategory,name:'Траты'}]},
+  {...salaryCatalog,categories:[{...salaryCategory,name:'6000 рублей'}]},
+  {...salaryCatalog,categories:[{...salaryCategory,name:'Зарплата нетто: 6000 рублей'}]},
+  {...salaryCatalog,categories:[{...salaryCategory,role:'transfer'}]},
+  {...salaryCatalog,categories:[{...salaryCategory,parentId:'synthetic-parent'}]},
+  {...salaryCatalog,categories:[salaryCategory,{...salaryCategory,id:'second',name:'зарплата'}]},
+  {...salaryCatalog,categories:[salaryCategory,{...salaryCategory,id:'second',name:'Траты'}]},
+  {accounts:[{id:'salary-account',name:'Зарплата'}],categories:[],counterparties:[]},
+  {accounts:[],categories:[],counterparties:[{id:'salary-counterparty',name:'Зарплата'}]},
+ ])assert.equal(catalogBudget(salaryScenario,catalog).status,'unresolved',JSON.stringify(catalog));
+ assert.equal(catalogBudget(salaryScenario,salaryCatalog,false).status,'unresolved','sanitized/noncanonical name still competes');
+ for(const text of [
+  salaryScenario.replace('зарплата нетто:','зарплата:'),
+  salaryScenario.replace('зарплата нетто:','зарплата нетто '),
+  salaryScenario.replace('зарплата нетто:','зарплата не нетто:'),
+  salaryScenario.replace('зарплата нетто:','«зарплата» нетто:'),
+  salaryScenario.replace('6000 рублей в месяц','6000 рублей'),
+  salaryScenario.replace('6000 рублей в месяц','6000 рублей в год'),
+  salaryScenario.replace('6000 рублей в месяц','6000–7000 рублей в месяц'),
+  salaryScenario+'; посмотри зарплату',
+  salaryScenario+'; переведи 1000 рублей',
+  'Покажи зарплату',
+  'Рассчитай 12% от зарплаты',
+ ])assert.equal(catalogBudget(text).status,'unresolved',text);
 });

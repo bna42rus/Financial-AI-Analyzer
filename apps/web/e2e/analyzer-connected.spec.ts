@@ -2,7 +2,7 @@ import {calculateFinancial,calculatorText} from '../../../packages/analyzer/src/
 import type {CalculatorInput,CalculatorResult} from '../../../packages/analyzer/src/calculators';
 import {createHash} from 'node:crypto';
 import {test,expect} from '@playwright/test';
-import type {Locator,Page} from '@playwright/test';
+import type {Page} from '@playwright/test';
 import {createServer} from 'vite';
 import type {ViteDevServer} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -15,17 +15,37 @@ import type {FinanceState} from '../src/finance-client';
 import {interpret,registryVersion} from '../../../packages/analyzer/src/registry';
 import type {Chat,Message,PendingTask,Quota} from '../../../packages/analyzer/src/types';
 import type {TaskReply} from '../src/analyzer-task-reply';
+import {applyAnalyzerTaskReply} from '../src/analyzer-task-reply';
+import {publicNativeReplayDigest,readPublicNativeReplay} from '../../../scripts/recognition-public-10a-native-replay';
+import type {NativeReplayRow} from '../../../scripts/recognition-public-10a-native-replay';
+import {verifyNativeRendered,forbiddenActionNames} from './native-calculation-dom';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview';
 let server:ViteDevServer,base:string;
 test.beforeAll(async()=>{server=await createServer({root:fileURLToPath(new URL('..',import.meta.url)),cacheDir:fileURLToPath(new URL('../node_modules/.vite-overview-'+process.pid,import.meta.url)),server:{host:'127.0.0.1',port:0},define:{'import.meta.env.VITE_API_ORIGIN':JSON.stringify('http://127.0.0.1:3000')}});await server.listen();base=server.resolvedUrls!.local[0]!;});
 test.afterAll(async()=>{await server?.close();});
 type SyntheticNativeReply = (body:PendingTask,state:FinanceState,quota:Quota)=>TaskReply;
-async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{limit:number;remaining:number;extra:number;resetAt:string},nativeReply?:SyntheticNativeReply){await page.clock.setFixedTime(new Date('2026-09-10T12:00:00Z'));const consoleKeys:string[]=[];page.on('console',m=>{if(m.text().includes('same key'))consoleKeys.push(m.text());});const detail=syntheticDetail(),category=crypto.randomUUID(),other=crypto.randomUUID(),op={...detail.projection,classification:detail.semantics,comment:''};op.date={precision:'day',date:'2026-09-03'};op.amountMinor='-10000';op.parts=op.parts.map(p=>({...p,amountMinor:'-10000',categoryId:category,role:'expense' as const,included:true}));op.classification.category.value=category;op.classification.merchant.value='Synthetic shop';op.reviewReasons=[];const second=structuredClone(op);second.id=crypto.randomUUID();second.amountMinor='-20000';second.parts[0]!.amountMinor='-20000';second.parts[0]!.categoryId=other;second.classification.category.value=other;second.classification.merchant.value='Synthetic shop plus';second.date={precision:'day',date:'2026-09-05'};
+async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{limit:number;remaining:number;extra:number;resetAt:string},nativeReply?:SyntheticNativeReply,replay?:NativeReplayRow){await page.clock.setFixedTime(new Date('2026-09-10T12:00:00Z'));const consoleKeys:string[]=[];page.on('console',m=>{if(m.text().includes('same key'))consoleKeys.push(m.text());});const detail=syntheticDetail(),category=crypto.randomUUID(),other=crypto.randomUUID(),op={...detail.projection,classification:detail.semantics,comment:''};op.date={precision:'day',date:'2026-09-03'};op.amountMinor='-10000';op.parts=op.parts.map(p=>({...p,amountMinor:'-10000',categoryId:category,role:'expense' as const,included:true}));op.classification.category.value=category;op.classification.merchant.value='Synthetic shop';op.reviewReasons=[];const second=structuredClone(op);second.id=crypto.randomUUID();second.amountMinor='-20000';second.parts[0]!.amountMinor='-20000';second.parts[0]!.categoryId=other;second.classification.category.value=other;second.classification.merchant.value='Synthetic shop plus';second.date={precision:'day',date:'2026-09-05'};
  const state:FinanceState={generation:detail.generation,revision:'1',accounts:[{id:detail.source.accountId,name:'Synthetic account',bankId:'tbank',type:'bank_account',analyticsEnabled:true,defaultVisible:true,loanMode:null}],mergedAccounts:[],categories:[{id:category,name:'Synthetic food',parentId:null,role:'expense',hidden:false},{id:other,name:'Synthetic other',parentId:null,role:'expense',hidden:false}],counterparties:[],rules:[],operations:[op,second],summary:aggregate([op,second])},views:any[]=[],calls:{path:string;body:Record<string,any>}[]=[],pending=new Map<string,Record<string,any>>();let blocked=false;const chats:Chat[]=[];let failNext=false,failActionNext=false;
  const quota:Quota={available:false,limit:null,used:0,remaining:null,periodStart:null,resetAt:null,warning:null};
+ if(replay){
+  if(nativeReply)throw Error('PUBLIC_10A_NATIVE_REPLAY_MIXED_LANES');
+  const {request:task,reply}=replay, timestamp=reply.answer.computedAt!;
+  Object.assign(state,{generation:task.generation,revision:reply.result.asOfRevision,accounts:[],operations:[],categories:[],summary:aggregate([])});
+  const chat={id:task.chatId,chatEpoch:task.chatEpoch,title:'Архив проверки представления',pinned:false,
+   createdAt:timestamp,modifiedAt:timestamp,messages:[]};
+  // Use the real client C10 checks to make the transcript. Do not copy or
+  // invent a recognized display tag or rewrite any captured response value.
+  const book=applyAnalyzerTaskReply({chats:[chat],quota:reply.quota,registryVersion,providerAvailable:false},task,reply,state);
+  if(!book||book.chats.length!==1||book.chats[0]?.messages.length!==1)throw Error('PUBLIC_10A_NATIVE_REPLAY_CLIENT_REJECTED');
+  chats.push(book.chats[0]);
+ }
  let globalRevision=0, globalFilter:unknown={};
  await page.route('http://127.0.0.1:3000/**',async route=>{const req=route.request(),path=new URL(req.url()).pathname,body=req.postDataJSON()??{},headers={'Access-Control-Allow-Origin':req.headers().origin??new URL(base).origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});calls.push({path,body});let result:unknown={},status=200;
- if(path==='/session')result={name:'Synthetic user',scope:blocked?'restricted':'active',capabilities:['finance'],indefinite:true,timezone:'Europe/Moscow'};
+ if(replay&&['/finance/analyzer-query','/finance/analyzer-task','/finance/analyzer-context','/finance/analyzer-chat',
+  '/finance/analyzer-propose','/finance/preview','/finance/commit','/finance/analyzer-answer-rows'].includes(path)){
+  status=403;result={code:'PUBLIC_10A_NATIVE_REPLAY_READ_ONLY'};
+ }
+ else if(path==='/session')result={name:'Synthetic user',scope:blocked?'restricted':'active',capabilities:['finance'],indefinite:true,timezone:'Europe/Moscow'};
  else if(path==='/access/tariffs')result={tariffs:[]};else if(path.startsWith('/access/')){status=404;result={code:'NOT_FOUND'};}
  else if(blocked&&path.startsWith('/finance/')){status=403;result={code:'FINANCE_ACCESS_REQUIRED'};}
  else if(path==='/finance/summary'||path==='/finance/state')result={...state,summary:aggregate(state.operations,body)};
@@ -66,7 +86,7 @@ async function setup(page:Page,beforeOpen?:()=>Promise<void>,customerBudget?:{li
  else if(path==='/finance/commit'){const intent=pending.get(body.actionId)!;if(intent.kind==='save_overview_view'){const saved={id:intent.id,name:intent.name,isDefault:intent.isDefault,definition:parseOverviewView(intent.definition),dependencyStatus:'ready' as const,revision:'1',position:views.length,modifiedAt:'2026-10-11T00:00:00Z'};if(intent.isDefault)views.forEach(v=>v.isDefault=false);const index=views.findIndex(v=>v.id===intent.id);if(index<0)views.push(saved);else views[index]=saved;}if(intent.kind==='delete_overview_view')views.splice(views.findIndex(v=>v.id===intent.id),1);state.revision=String(Number(state.revision)+1);result={status:'committed',actionId:body.actionId,generation:state.generation,revision:state.revision};}
  if(failActionNext&&path==='/finance/analyzer-propose'){failActionNext=false;return route.abort();}
  await route.fulfill({status,headers,json:result});
- });if(beforeOpen)await beforeOpen();await page.goto(base+'#workspace');await expect(page.getByRole('navigation',{name:'Разделы сайта',exact:true})).toBeVisible();await expect(page.getByRole('region',{name:'Основные показатели'})).toBeVisible();await page.getByRole('link',{name:'Анализатор',exact:true}).click();await expect(page.getByRole('region',{name:'Финансовый диалог'})).toBeVisible();return {consoleKeys,state,chats,views,calls,category,other,fail:()=>{failNext=true;},failAction:()=>{failActionNext=true;},block:()=>{blocked=true;}};}
+ });if(beforeOpen)await beforeOpen();await page.goto(base+'#workspace');await expect(page.getByRole('navigation',{name:'Разделы сайта',exact:true})).toBeVisible();if(!replay)await expect(page.getByRole('region',{name:'Основные показатели'})).toBeVisible();await page.getByRole('link',{name:'Анализатор',exact:true}).click();await expect(page.getByRole('region',{name:'Финансовый диалог'})).toBeVisible();return {consoleKeys,state,chats,views,calls,category,other,fail:()=>{failNext=true;},failAction:()=>{failActionNext=true;},block:()=>{blocked=true;}};}
 
 const log=(page:Page)=>page.getByRole('log',{name:'Сообщения диалога'});
 async function send(page:Page,text:string){const input=page.getByLabel('Ваш финансовый вопрос',{exact:true});await input.fill(text);await expect(input).toHaveValue(text);await page.getByRole('button',{name:'Отправить вопрос',exact:true}).click();}
@@ -289,11 +309,6 @@ const hypotheticalProfiles = [
   input:{kind:'loan',principalRubles:'120000',annualRatePercent:'0',months:12,payment:'differentiated'},
   facts:['12000000','1000000','0','12000000'],rows:12},
 ] as const satisfies readonly {name:string;question:string;input:CalculatorInput;facts:readonly string[];rows:number}[];
-const moneyInDom=(v:string)=>{
- if(!/^(?:0|[1-9][0-9]*)$/u.test(v))throw Error('UNEXPECTED_T8_MONEY');
- const n=BigInt(v),cent=n%100n;
- return (n/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+(cent?','+cent.toString().padStart(2,'0'):'')+' ₽';
-};
 const checkNativeReply=(calculation:CalculatorResult,question:string,stale=false):SyntheticNativeReply=>(task,state,quota)=>{
  expect(task.text).toBe(question);
  const revision=stale?'0':state.revision;
@@ -308,17 +323,18 @@ const checkNativeReply=(calculation:CalculatorResult,question:string,stale=false
 };
 const containOnlyLocalNetwork=async(page:Page)=>page.route('**/*',route=>{
  const url=new URL(route.request().url());
- return url.protocol==='http:'&&url.hostname==='127.0.0.1'?route.fallback():route.abort();
+ return url.origin===new URL(base).origin||url.origin==='http://127.0.0.1:3000'?route.fallback():route.abort();
 });
-const moneySummary=(a:Locator)=>a.locator('[aria-label="Итоги расчёта кредита"]');
-function metricPair(a:Locator,label:string){return a.locator(':scope > div').filter({has:a.page().locator('dt').getByText(label,{exact:true})});}
-const forbiddenActionNames=/Открыть в [Оо]перациях|Открыть исходную выборку|Исключить операции|Применить|Изменить|Сохранить на обзор|Предложение изменения|Проверить последствия/u;
-
 for(const spec of hypotheticalProfiles)test('synthetic T8 web: '+spec.name,async({page},info)=>{
  const native=calculateFinancial(spec.input),jsErrors:string[]=[];
  page.on('pageerror',error=>jsErrors.push(error.name));
  expect(native.kind).toBe(spec.input.kind);
- expect('rows'in native&&native.rows.length).toBe(spec.rows);
+ if(!('rows'in native))throw Error('MISSING_NATIVE_ROWS');
+ expect(native.rows.length).toBe(spec.rows);
+ const typedFacts='metrics'in native?native.metrics.map(m=>m.value):native.kind==='deposit'?
+  [native.contributedMinor,native.interestMinor,native.endingMinor]:
+  [native.principalMinor,native.regularPaymentMinor,native.interestMinor,native.totalPaidMinor];
+ expect(typedFacts).toEqual(spec.facts);
  await containOnlyLocalNetwork(page);
  const h=await setup(page,undefined,undefined,checkNativeReply(native,spec.question));
  const at=()=>log(page).getByRole('article').filter({has:page.getByText(spec.question,{exact:true})});
@@ -327,74 +343,7 @@ for(const spec of hypotheticalProfiles)test('synthetic T8 web: '+spec.name,async
  const response=await api,wire=await response.json() as TaskReply;
  expect(response.status()).toBe(200);expect(wire.answer.calculation).toEqual(native);
  expect(wire.id).toBe(response.request().postDataJSON().id);
- const article=at();await expect(article).toHaveCount(1);await expect(article).toBeVisible();
- await expect(article).not.toContainText((wire.result as {planDigest:string}).planDigest);
- await expect(article.getByRole('alert')).toHaveCount(0);
- const summary=article.locator('summary');await expect(summary).toHaveCount(1);await expect(summary).toBeVisible();
- if(native.kind==='savings_goal'||native.kind==='goal_term') {
-  expect('metrics'in native&&native.metrics.map(m=>m.value)).toEqual(spec.facts);
-  if(!('metrics'in native))throw Error('MISSING_NATIVE_GOAL_METRICS');
-  const region=article.getByRole('region',{name:native.title,exact:true});await expect(region).toBeVisible();
-  for(const metric of native.metrics){
-   const row=metricPair(region.locator('dl').first(),metric.label);await expect(row).toHaveCount(1);
-   await expect(row.locator('dd')).toHaveText(metric.unit==='money'?moneyInDom(metric.value):metric.value);
-  }
-  await expect(article).not.toContainText('Цель —');await expect(article).not.toContainText('Итог накоплений —');
-  for(const assumption of native.assumptions)await expect(article.getByText(assumption,{exact:false})).toHaveCount(1);
- }else if(native.kind==='deposit'){
-  expect([native.contributedMinor,native.interestMinor,native.endingMinor]).toEqual(spec.facts);
-  await expect(article).toContainText('По введённым условиям');await expect(article).toContainText('без налогов и комиссий');
-  const summaryText=article.locator('p').filter({hasText:'По введённым условиям'});await expect(summaryText).toHaveCount(1);
-  for(const amount of spec.facts)await expect(summaryText).toContainText(moneyInDom(amount).replace(' ₽',',00 ₽'));
- }else if(native.kind==='loan'){
-  expect([native.principalMinor,native.regularPaymentMinor,native.interestMinor,native.totalPaidMinor]).toEqual(spec.facts);
-  const totals=moneySummary(article);await expect(totals).toBeVisible();
-  const values=[['Первый платёж',native.regularPaymentMinor],['Последний платёж',native.rows.at(-1)!.paymentMinor],
-   ['Всего процентов',native.interestMinor],['Всего выплат',native.totalPaidMinor]] as const;
-  for(const [label,amount]of values)await expect(metricPair(totals,label).locator('dd')).toHaveText(moneyInDom(amount));
-  await expect(article).toContainText('Дифференцированный платёж');await expect(article).not.toContainText('первый платёж 10');
-  await expect(article).toContainText('не официальный график банка');
- }else throw Error('UNSUPPORTED_NATIVE_T8_PROFILE');
- if(spec.rows>=2){
-  const chart=article.getByRole('img',{name:/Точные суммы по месяцам доступны в таблице/u});await expect(chart).toBeVisible();
-  const first=native.rows[0]!,last=native.rows.at(-1)!;
-  const value=(r:typeof first|typeof last)=>'paymentMinor'in r?(BigInt(r.paymentMinor)+BigInt(r.extraMinor)).toString():r.closingMinor;
-  const clean=(s:string)=>s.replace(/\s/gu,' ');
-  const label=clean((await chart.getAttribute('aria-label'))??'');
-  expect(label).toContain(`${moneyInDom(value(first))} в первый месяц, ${moneyInDom(value(last))} в последний`);
- }else await expect(article.getByRole('img')).toHaveCount(0);
- if(info.project.name==='desktop'){await summary.focus();await expect(summary).toBeFocused();await summary.press('Enter');}
- else await summary.click();
- const details=article.locator('details[open]');await expect(details).toHaveCount(1);
- if(native.kind==='loan'){
-  await expect(details).toContainText('Сумма кредита: '+moneyInDom(native.principalMinor));
-  await expect(details).toContainText('Исходная ставка: '+native.input.annualRatePercent+'%');
- }else if(native.kind==='deposit'){
-  await expect(details).toContainText('Начальная сумма: '+native.input.principalRubles+' ₽');
-  await expect(details).toContainText('С капитализацией');
- }else if(native.kind==='goal_term'||native.kind==='savings_goal'){
-  if(native.input.kind!=='goal_term'&&native.input.kind!=='savings_goal')throw Error('MISMATCHED_NATIVE_GOAL_INPUT');
-  const terms=details.locator('dl').first();
-  await expect(metricPair(terms,'Начальный капитал, ₽').locator('dd')).toHaveText(native.input.initialRubles);
-  await expect(metricPair(terms,'Годовая ставка, %').locator('dd')).toHaveText(native.input.annualRatePercent);
- }
- if(!spec.rows){await expect(article.getByRole('table')).toHaveCount(0);}
- else {
-  const name=native.kind==='loan'?'Расчётный график кредита':native.kind==='deposit'?'Расчётный график накоплений':'Расчётный график сценария';
-  const schedule=article.getByRole('region',{name,exact:true});await expect(schedule).toBeVisible();
-  await expect(schedule).toHaveAttribute('tabindex','0');
-  await expect(schedule.getByRole('columnheader').first()).toHaveText('Месяц');
-  const displayRow= (r:(typeof native.rows)[number])=>[
-   String(r.month),...('paymentMinor'in r?[r.paymentMinor,r.principalMinor,r.interestMinor]:
-     'additionMinor'in r?[r.openingMinor,r.interestMinor,r.additionMinor]:[r.amountMinor]).map(moneyInDom),moneyInDom(r.closingMinor),
-  ];
-  const more=article.getByRole('button',{name:/Показать ещё/u});
-  if(spec.rows>12){await expect(schedule.getByRole('row')).toHaveCount(13);await expect(more).toBeVisible();await more.click();}
-  await expect(more).toHaveCount(0);await expect(schedule.getByRole('row')).toHaveCount(spec.rows+1);
-  for(const [i,r]of native.rows.entries())await expect(schedule.getByRole('row').nth(i+1).getByRole('cell')).toHaveText(displayRow(r));
- }
- await expect(article.getByRole('button',{name:forbiddenActionNames})).toHaveCount(0);
- await expect(article.getByRole('link')).toHaveCount(0);
+ await verifyNativeRendered(at(),native,(wire.result as {planDigest:string}).planDigest,info.project.name);
  expect(h.calls.filter(c=>c.path==='/finance/analyzer-task')).toHaveLength(1);
  expect(h.calls.filter(c=>['/finance/analyzer-query','/finance/analyzer-answer-rows','/finance/analyzer-propose',
   '/finance/preview','/finance/commit'].includes(c.path))).toHaveLength(0);
@@ -413,3 +362,30 @@ test('synthetic T8 web: stale calculator reply cannot render a current result or
  expect(h.chats.flatMap(c=>c.messages)).toHaveLength(0);
  expect(h.calls.filter(c=>c.path==='/finance/analyzer-task')).toHaveLength(1);
 });
+
+
+const replayPath=process.env.CASHNEURO_PUBLIC_10A_REPLAY_FILE;
+const replayPin=process.env.CASHNEURO_PUBLIC_10A_REPLAY_SHA;
+if((replayPath!==undefined||replayPin!==undefined)&&(!replayPath||!replayPin))throw Error('PUBLIC_10A_NATIVE_REPLAY_BOTH_PIN_AND_FILE_REQUIRED');
+if(replayPath&&replayPin){
+ const packet=readPublicNativeReplay(replayPath,replayPin);
+ for(const row of packet.turns)test('protected native browser replay: '+row.caseId,async({page},info)=>{
+  const native=row.reply.answer.calculation,errors:string[]=[];
+  if(!native||!('rows'in native))throw Error('PUBLIC_10A_NATIVE_REPLAY_MISSING_RESULT');
+  page.on('pageerror',error=>errors.push(error.name));
+  await containOnlyLocalNetwork(page);
+  const h=await setup(page,undefined,undefined,undefined,row);
+  const article=log(page).getByRole('article').filter({has:page.getByText(row.request.text,{exact:true})});
+  await verifyNativeRendered(article,native,row.reply.result.planDigest,info.project.name);
+  const stored=h.chats[0]!.messages[0]!;
+  if(stored.id!==row.reply.id||publicNativeReplayDigest(stored.answer)!==publicNativeReplayDigest(row.reply.answer))
+   throw Error('PUBLIC_10A_NATIVE_REPLAY_RENDERED_DIFFERENT_ANSWER');
+  const visible=await article.textContent()??'';
+  if([row.request.id,row.request.chatId,row.request.chatEpoch,row.request.generation,row.basisDigest,row.publicationResultDigest,row.replyDigest]
+    .some(digest=>visible.includes(digest)))throw Error('PUBLIC_10A_NATIVE_REPLAY_PRIVATE_MARKER_VISIBLE');
+  expect(h.calls.filter(c=>['/finance/analyzer-query','/finance/analyzer-task','/finance/analyzer-propose',
+    '/finance/preview','/finance/commit','/finance/analyzer-answer-rows'].includes(c.path))).toHaveLength(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
+  expect(errors).toEqual([]);
+ });
+}

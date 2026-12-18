@@ -7,7 +7,8 @@ import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
 
 type Role = 'account' | 'category' | 'subcategory' | 'counterparty';
 type Span = Readonly<{ start: number; end: number }>;
-type Entity = { id: string; name: string; role: Role; exactName: boolean; parentId?: string };
+type Entity = { id: string; name: string; role: Role; exactName: boolean; parentId?: string;
+  financeRole?: 'income' | 'expense' };
 
 type Mention = Readonly<{ role: Role; anchor: Span; name: Span; quote: Span }> & (
   | Readonly<{ status: 'bound_name'; entityId: string; parentId?: string }>
@@ -33,18 +34,19 @@ export function issueRecognitionCatalogSource(frame: RecognitionSourceFrame, ori
   try {
     const entities: Entity[] = [];
     const rows: EntityTable = new Map();
-    function add(role: Role, id: string, name: string, exactName: boolean, parentId?: string) {
+    function add(role: Role, id: string, name: string, exactName: boolean, parentId?: string, categoryRole?: string) {
       budget.tick(1 + name.length);
       let names = rows.get(role);
       if (!names) { names = new Map(); rows.set(role, names); }
       if (!id || !name || names.has(id)) return false;
-      const entity = { role, id, name, exactName, ...(parentId ? { parentId } : {}) };
+      const financeRole = categoryRole === 'income' || categoryRole === 'expense' ? categoryRole : undefined;
+      const entity: Entity = { role, id, name, exactName, ...(parentId ? { parentId } : {}), ...(financeRole ? { financeRole } : {}) };
       entities.push(entity); names.set(id, entity); return true;
     }
     for (const row of catalog.accounts) if (!add('account', row.id, row.name, exactNames.accounts.has(row.id))) return unresolvedSource('catalog_invalid');
     for (const row of catalog.counterparties) if (!add('counterparty', row.id, row.name, exactNames.counterparties.has(row.id))) return unresolvedSource('catalog_invalid');
     for (const row of catalog.categories) if (!add(row.parentId === null ? 'category' : 'subcategory',
-      row.id, row.name, exactNames.categories.has(row.id), row.parentId ?? undefined)) return unresolvedSource('catalog_invalid');
+      row.id, row.name, exactNames.categories.has(row.id), row.parentId ?? undefined, row.role)) return unresolvedSource('catalog_invalid');
 
     const issued = issueRecognitionExtractionSource(frame, original, { basisDigest: frame.basisDigest, entities, complete: true }, budget);
     if (issued.status === 'issued') authorizedNames.set(issued.source, rows);
@@ -53,6 +55,19 @@ export function issueRecognitionCatalogSource(frame: RecognitionSourceFrame, ori
     if (error instanceof RecognitionWorkLimit) return unresolvedSource('work_limit');
     throw error;
   }
+}
+
+/** Only a property of the catalog occurrence, not an authorization or a
+ * binding. The scope-specific binder must independently discharge the
+ * occurrence using grammar and may not transfer its ID into a Plan. */
+export function isRecognitionCatalogFlowCategory(source: RecognitionExtractionSource,
+  occurrence: RecognitionExtractionSource['evidence']['lexical'][number], budget: RecognitionWorkBudget) {
+  if (!isIssuedRecognitionExtractionSource(source) || occurrence.kind !== 'entity' ||
+      occurrence.key !== 'category' || occurrence.quoted || !occurrence.entityRef) return false;
+  const row = authorizedNames.get(source)?.get('category')?.get(occurrence.entityRef);
+  if (!row?.exactName || !row.financeRole || row.parentId) return false;
+  budget.tick(source.evidence.lexical.length);
+  return source.evidence.lexical.includes(occurrence);
 }
 
 /** Source-side witness for a registered role followed by an exact quoted

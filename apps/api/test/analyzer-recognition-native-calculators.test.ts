@@ -21,6 +21,8 @@ const examples = [
     'Ежемесячный взнос на цель: цель 1000 рублей; начальная сумма 200 рублей; ставка 0%; срок 8 месяцев'],
   ['goal_term', 'goal_term', 'Срок накопления при заданном платеже', true,
     'Срок накопления: цель 1000 рублей; начальная сумма 200 рублей; ставка 0%; ежемесячное пополнение 100 рублей'],
+  ['goal_budget_gap', 'goal_contribution', 'Достижимость цели по бюджету', true,
+    'Вычисли цель и бюджет: цель накопления: 1000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 10 месяцев; зарплата нетто: 6000 рублей в месяц; траты в месяц: 4000 рублей в месяц; прочие обязательства в месяц отдельно от указанных трат: 1000 рублей в месяц'],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -36,7 +38,7 @@ function issued(text: string) {
   return bound;
 }
 
-test('the frozen five native registrations agree through source proof, sealed Plan, execution and unchanged renderer', async () => {
+test('the exact frozen native registrations agree through source proof, sealed Plan, execution and unchanged renderer', async () => {
   assert.ok(Object.isFrozen(recognitionNativeCalculators));
   assert.deepEqual(recognitionNativeCalculators.map(d => d.owner), examples.map(d => d[0]));
   for (const [owner, operation, label, displayOnly, text] of examples) {
@@ -73,7 +75,18 @@ test('the frozen five native registrations agree through source proof, sealed Pl
     assert.equal(f.provenance.variant, 'registered');
     assert.equal(f.referenceEligible, false);
     const nativeResult = f.value as unknown as CalculatorResult;
-    assert.equal(cap.render(nativeResult), calculatorText(nativeResult) + (displayOnly ? ' ' + nativeResult.assumptions.join(' ') : ''));
+    const registeredText = calculatorText(nativeResult) + (displayOnly ? ' ' + nativeResult.assumptions.join(' ') : '');
+    if (owner === 'goal_budget_gap') {
+      const signedShape = structuredClone(nativeResult);
+      const text = cap.render(nativeResult);
+      assert.match(registeredText, /Недостаёт в месяц для цели/u, 'legacy calculator text remains frozen');
+      assert.match(text, /Дефицит бюджета после взноса — 0,00 ₽/u);
+      assert.match(text, /доходность не гарантирована/u);
+      assert.match(text, /капитализируются ежемесячно до взноса в конце месяца/u);
+      assert.match(text, /Новый взнос на цель не входит в исходные расходы/u);
+      assert.doesNotMatch(text, /Недостаёт в месяц для цели/u);
+      assert.deepEqual(nativeResult, signedShape, 'rendering must not change the calculation wire');
+    } else assert.equal(cap.render(nativeResult), registeredText);
     assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: 'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }

@@ -1,12 +1,16 @@
-import {nativeLoanText,nativeScenarioMetricsText} from '../../../packages/analyzer/src/native-calculation-text';
+import {nativeGoalBudgetRecognitionPresentation,nativeLoanText,nativeScenarioMetricsText} from '../../../packages/analyzer/src/native-calculation-text';
 import type {Answer} from '../../../packages/analyzer/src/types';
 
 /** Remove only the duplicated generated summary of a known exact calculator.
  * If the server included any other notice, preserve its full text. This is
  * called only for current Recognition messages, never legacy or history. */
-export function recognitionNativeLead(a:Answer){
+export function recognitionNativeLead(a:Answer):{text:string;showAssumptionsInDetails:boolean;verifiedGoalBudget?:true}|null{
  const v=a.calculation;
  if(a.mode!=='deterministic'||!v||a.report||a.notice||a.sources||a.proposal||a.result||a.query||a.analysis||a.widget||a.presentation)return null;
+ if(v.kind==='goal_budget_gap'&&'metrics'in v){
+  const view=nativeGoalBudgetRecognitionPresentation(v);
+  if(view&&a.text===view.text)return {text:view.lead,showAssumptionsInDetails:true,verifiedGoalBudget:true};
+ }
  if((v.kind==='savings_goal'||v.kind==='goal_term')&&'metrics'in v&&v.assumptions.length){
   const assumptions=v.assumptions.join(' ');
   if(a.text===nativeScenarioMetricsText(v)+' '+assumptions)

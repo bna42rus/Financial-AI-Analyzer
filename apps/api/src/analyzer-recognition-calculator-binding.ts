@@ -7,6 +7,7 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import { recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
+import { isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { proposeRecognitionLiteral, proposeRecognitionScalarAt } from './analyzer-recognition-literal.ts';
@@ -47,8 +48,9 @@ export function isIssuedRecognitionCalculatorClarification(gap:RecognitionCalcul
   return gaps.get(gap)===source && isIssuedRecognitionExtractionSource(source);
 }
 
-const savingsGoal='savings_goal', goalTerm='goal_term';
-const goals=new Set<string>([savingsGoal,goalTerm]);
+const savingsGoal='savings_goal', goalTerm='goal_term', goalBudget='goal_budget_gap';
+const goals=new Set<string>([savingsGoal,goalTerm,goalBudget]);
+const budgetIncome='budget.monthlyIncome', budgetCommitments='budget.monthlyOtherCommitments';
 const owners = new Map(recognitionNativeCalculators.map(c=>[c.owner as string,{leaf:c.leaf,surface:c.surface,key:c.key,
   variant:c.variant,roles:new Map(recognitionSlotLayout(c.input).map(g=>[g.key,g]))}] as const));
 const unresolved = (reason:string) => ({status:'unresolved' as const,reason});
@@ -111,8 +113,39 @@ function pieces(t:string, s:Span,budget:RecognitionWorkBudget) {
 const validId = (id:string)=>typeof id==='string' && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$(?![\s\S])/u.test(id) &&
   !/^h[0-9]+$|^_ctx/u.test(id) && !['__proto__','constructor','prototype'].includes(id);
 
-type Slot = Readonly<{key:string; normalized:JsonValue; native:JsonValue; sourceUnit:string|null; normalization?:Atom['normalization']; roleSpan:Span; valueSpan:Span}>;
+type Slot = Readonly<{key:string; normalized:JsonValue; native:JsonValue; sourceUnit:string|null;
+  normalization?:Atom['normalization']; roleSpan:Span; valueSpan:Span; dischargesCategoryShadow?:true}>;
 type Lex=RecognitionExtractionSource['evidence']['lexical'][number];
+
+type FieldRole=Span&{key:string;separateCommitments?:true;netWitness?:Span};
+/** Goal budgets use spendable cash after tax. Neither a salary label nor
+ * monthly cadence proves net income. Extra costs have their own source-bound
+ * disjointness claim; a generic "other bills" label does not prove it. */
+function explicitBudgetRole(t:string,lex:readonly Lex[],role:Lex,label:Span|undefined,budget:RecognitionWorkBudget):FieldRole|null{
+  const end=label?.end??role.end;
+  if(role.end>end)return null;
+  if(role.key===budgetIncome){
+    const net=lex.find(x=>{
+      budget.tick();
+      return x.kind==='enum'&&x.key==='budget.incomeBasis.net'&&x.start>=role.start&&x.end===end&&
+        (role.end===end||x.start>role.end&&/^\s+$/u.test(t.slice(role.end,x.start)));
+    });
+    return net?{start:role.start,end,key:role.key,netWitness:{start:net.start,end:net.end}}:null;
+  }
+  if(role.end===end)return {start:role.start,end,key:role.key};
+  if(role.key!==budgetCommitments)return null;
+  const marker=lex.find(x=>{
+    budget.tick();
+    return x.kind==='marker'&&x.key==='parallel'&&x.start>role.end&&x.end<end&&
+      fold(t.slice(x.start,x.end))==='отдельно'&&/^\s+$/u.test(t.slice(role.end,x.start));
+  });
+  const disjoint=marker&&lex.some(x=>{
+    budget.tick();
+    return x.kind==='metric'&&x.key==='expenses'&&x.start>marker.end&&x.end===end&&
+      /^\s+от\s+(?:(?:этих|указанных|заданных)\s+)?$/u.test(fold(t.slice(marker.end,x.start)));
+  });
+  return disjoint?{start:role.start,end,key:role.key,separateCommitments:true}:null;
+}
 type Owner=NonNullable<ReturnType<typeof owners.get>>;
 function enumSlot(meta:Owner, key:string, hit:Lex, t:string) {
   const shape=meta.roles.get(key)?.members[0]?.schema;
@@ -216,7 +249,14 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(!Number.isSafeInteger(extent.start)||!Number.isSafeInteger(extent.end)||extent.start<0||extent.end>t.length||
       extent.start>=extent.end||!validId(extent.id))return unresolved('invalid_calculator_extent');
     let body=trim(t,extent.start,extent.end); budget.tick(body.end-body.start);
-    if(e.syntax.some(x=>overlap(body,x)) || e.lexical.some(x=>x.kind==='entity'&&overlap(body,x)))return unresolved('ambiguous_source');
+    if(e.syntax.some(x=>overlap(body,x)))return unresolved('ambiguous_source');
+    let categoryShadow:Lex|undefined;
+    for(const entity of e.lexical){
+      budget.tick();
+      if(entity.kind!=='entity'||!overlap(body,entity))continue;
+      if(categoryShadow||segment||!isRecognitionCatalogFlowCategory(source,entity,budget))return unresolved('ambiguous_source');
+      categoryShadow=entity;
+    }
     // Keep unit abbreviations that own a full stop. Only one closing punctuation is grammar.
     if(/[?!]/u.test(t[body.end-1]!) || (t[body.end-1]==='.' && !e.lexical.some(x=>x.kind==='unit'&&x.end===body.end)))
       body=trim(t,body.start,body.end-1);
@@ -261,6 +301,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       let at=h.end;while(at<after.end&&/[ \t\u00a0\u202f]/u.test(t[at]!))at++;
       const rest=trim(t,at+1,after.end);fields=pieces(t,rest,budget);
       if(!fields.length)return unresolved('incomplete_calculator_fields');
+      if(owner===goalBudget&&(!first||segment))return unresolved('unproved_complete_budget_scenario');
+      if(categoryShadow&&owner!==goalBudget)return unresolved('ambiguous_source');
+    }else if(categoryShadow){
+      return unresolved('ambiguous_source');
     }else if(!named.size&&heads.length===1&&heads[0]!.kind==='subject'&&['loan','deposit'].includes(heads[0]!.key)){
       const h=heads[0]!;owner=h.key;head=h;
       const natural=nominalTerms(source,owner,owners.get(owner)!,lex,h,after.end,budget);
@@ -286,8 +330,15 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       budget.tick(lex.length+1);
       const explicit=t.slice(f.start,f.end).indexOf(':');
       const label=explicit<0?undefined:trim(t,f.start,f.start+explicit);
-      const matches:(Span&{key:string})[]=lex.filter(x=>x.kind==='parameter'&&x.start===f.start&&x.end<f.end&&
-        (label?x.end===label.end:ws.test(t[x.end]!))&&meta.roles.has(x.key));
+      const matches=lex.flatMap<FieldRole>(x=>{
+        if(x.kind!=='parameter'||x.start!==f.start||x.end>=f.end||!meta.roles.has(x.key))return [];
+        if(owner===goalBudget&&(x.key===budgetIncome||x.key===budgetCommitments)){
+          if(!label&&!ws.test(t[x.end]!))return [];
+          const proved=explicitBudgetRole(t,lex,x,label,budget);
+          return proved?[proved]:[];
+        }
+        return (label?x.end===label.end:ws.test(t[x.end]!))?[x]:[];
+      });
       if(goals.has(owner)){
         // Native named compatibility labels have authority only inside this
         // independently fixed goal. Map through its active registry layout.
@@ -321,12 +372,25 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[m.key],
             mode:'hypothesis',normalizationScope:goals.has(owner)?'complete_nominal_fixed_product':'registered_calendar_term',
             ...(owner===goalTerm&&m.key==='savings.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs);
-          if(val.status==='scalar_proposal') options.push({key:m.key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,normalization:val.normalization,roleSpan:m,valueSpan:rhs});
+          if(val.status==='scalar_proposal'&&!(owner===goalBudget&&m.key===budgetCommitments&&
+            val.normalizedValue!=='0'&&!m.separateCommitments)){
+            // This local recipe accepts no ledger operands. A strict category
+            // submatch is non-authorizing only when the explicit colon-delimited
+            // income heading has its own *unshadowed* net suffix and the RHS is
+            // entirely bound as an actual stated monthly money literal.
+            const dischargesCategoryShadow=categoryShadow&&owner===goalBudget&&m.key===budgetIncome&&
+              label&&label.start===m.start&&label.end===m.end&&m.netWitness&&val.sourceUnit==='money_per_month'&&
+              categoryShadow.start>=m.start&&categoryShadow.end<m.netWitness.start&&m.netWitness.end===m.end&&
+              /^\s+$/u.test(t.slice(categoryShadow.end,m.netWitness.start));
+            options.push({key:m.key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,
+              normalization:val.normalization,roleSpan:m,valueSpan:rhs,...(dischargesCategoryShadow?{dischargesCategoryShadow:true}:{})});
+          }
         }
       }
       if(options.length!==1||bound.some(x=>x.key===options[0]!.key))return unresolved('unproved_calculator_assignment');
       bound.push(options[0]!);
     }
+    if(categoryShadow&&!bound.some(x=>x.dischargesCategoryShadow))return unresolved('ambiguous_source');
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
     const gapKey=missing[0]?.[0];
     // C06 v1 admits a previously proved whole-year carry, not the new

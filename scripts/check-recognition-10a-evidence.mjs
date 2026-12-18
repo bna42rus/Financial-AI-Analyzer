@@ -14,6 +14,7 @@ import {readAcceptanceBytes} from './analyzer-acceptance-input.ts';
 import {loadRecognitionRegression,recognitionLegacyAssertions} from './analyzer-recognition-regression.ts';
 import {verifyIndependentObservationCapture} from './analyzer-independent-observation.mjs';
 import {recognitionDigest,recognitionWire} from '../apps/api/src/analyzer-recognition-wire.ts';
+import {nativeBrowserReplayRow,writePublicNativeReplay} from './recognition-public-10a-native-replay.ts';
 import {recognitionPublicationVersion} from '../apps/api/src/analyzer-recognition-publication.ts';
 import {canonicalFinancial} from '../packages/analyzer/src/next/financial-equality.ts';
 
@@ -156,7 +157,9 @@ function loadCapture(options,turns,target,schemaRoot) {
  const expectedTurns=turns.map(({turnId,scenarioId,fixtureId})=>({turnId,scenarioId,fixtureId}));
  verifyIndependentObservationCapture({outputDirectory,targetSha:target.sha,frozenManifestSha256:manifestSha,indexSha256:indexSha,expectedTurns});
  const index=JSON.parse(pinned(join(outputDirectory,'capture-index.json'),indexSha,1_000_000,{privateFile:true,exactPath:true}).text);
- const byId=new Map(turns.map(t=>[t.turnId,t])), accepted=new Map(), histories=new Map();
+ const byId=new Map(turns.map(t=>[t.turnId,t])), accepted=new Map(), histories=new Map(),nativeReplay=[];
+ const caseTurnCount=new Map();
+ if(options.replayDirectory)for(const t of turns)if(t.kind==='migration')caseTurnCount.set(t.caseId,(caseTurnCount.get(t.caseId)??0)+1);
  for(const entry of index.rows){
   const read=r=>JSON.parse(pinned(join(outputDirectory,r.path),r.sha256,4_000_000,{privateFile:true,exactPath:true}).text);
   const row=read(entry), o=byId.get(row.turnId);
@@ -204,11 +207,24 @@ function loadCapture(options,turns,target,schemaRoot) {
    if(presentation!=='NOT_RUN')b.assertionGrades.presentation={
     status:presentation,evidenceRef:row.evidence.visibleResponse.sha256};
   }
+  if(options.replayDirectory){
+   // The optional bridge must either capture the exact requested supported
+   // cohort or refuse the packet; do not silently drop unsupported turns.
+   need(o.kind==='migration'&&o.dataset==='empty_workspace'&&o.turn===1&&caseTurnCount.get(o.caseId)===1&&
+    articulations.semantic?.mode==='standalone'&&b.trace?.path==='local'&&b.trace.dispatches===0&&
+    ['semantic_schema','plan_types_graph','execution_facts','side_effects','legacyStatus'].every(k=>b.assertionGrades[k]?.status==='PASS')&&
+    recognitionLegacyAssertions(o.legacy,b.response).every(a=>a.status==='PASS'),'PUBLIC_10A_NATIVE_REPLAY_UNATTESTED');
+   const eligible=nativeBrowserReplayRow({caseId:o.caseId,fixtureSha256:o.fixtureSha,request:articulations.request,
+    reply:b.response,journal:articulations.stageJournal,execution:articulations.execution,
+    visibleResponseSha256:row.evidence.visibleResponse.sha256,stageJournalSha256:row.evidence.stageJournal.sha256});
+   need(eligible,'PUBLIC_10A_NATIVE_REPLAY_UNATTESTED');
+   nativeReplay.push(eligible);
+  }
   b.responseRef=row.evidence.visibleResponse.sha256;
   b.traceRef=row.evidence.routing?.sha256??row.evidence.stageJournal.sha256;
   accepted.set(o.turnId,b);
  }
- return {accepted,primaryModel:manifest.primaryModel};
+ return {accepted,primaryModel:manifest.primaryModel,nativeReplay,replaySeal:manifest.datasetSeals.empty_workspace};
 }
 
 const zero=()=>Object.fromEntries(states.map(s=>[s,0]));
@@ -277,18 +293,21 @@ export function inspectPublic10AEvidence(directory,options){
  const clean=()=>need(!git('status','--porcelain','--untracked-files=normal'),'PUBLIC_10A_CLEAN_CHECKOUT_REQUIRED');
  clean();const target=checkout(),{turns,validator,schemaRoot}=source(directory);
  need(revision.test(target.sha)&&revision.test(target.tree));
- const {accepted,primaryModel}=options?loadCapture(options,turns,target,schemaRoot):{accepted:new Map(),primaryModel:null};
+ const {accepted,primaryModel,nativeReplay,replaySeal}=options?loadCapture(options,turns,target,schemaRoot):{accepted:new Map(),primaryModel:null};
  const details=summarize10A(turns,accepted,items=>officialVerdicts(validator,items,primaryModel));
  clean();need(JSON.stringify(checkout())===JSON.stringify(target),'PUBLIC_10A_CHANGED_CHECKOUT');
+ const browserReplay=options?.replayDirectory?writePublicNativeReplay(options.replayDirectory,identities(target),{
+  indexSha256:options.indexSha,manifestSha256:options.manifestSha,dataset:'empty_workspace',datasetSeal:replaySeal,
+ },nativeReplay):undefined;
  return {version,...identities(target),sources:{migration:migrationPin,candidates:candidatesPin,referenceValidator:validatorPin,stage9Schemas:public10aSchemaPins},
-  measurement:'OFFLINE_ONLY',...details};
+  measurement:'OFFLINE_ONLY',...details,...(browserReplay?{browserReplay}:{})};
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
-  const [mode,directory,outputDirectory,indexSha,manifestPath,manifestSha]=process.argv.slice(2);
-  need(mode==='--inventory'&&process.argv.length===4||mode==='--capture'&&process.argv.length===8,'PUBLIC_10A_ARGUMENTS');
+  const [mode,directory,outputDirectory,indexSha,manifestPath,manifestSha,replayDirectory]=process.argv.slice(2);
+  need(mode==='--inventory'&&process.argv.length===4||mode==='--capture'&&(process.argv.length===8||process.argv.length===9&&isAbsolute(replayDirectory)),'PUBLIC_10A_ARGUMENTS');
   console.log(JSON.stringify(inspectPublic10AEvidence(directory,
-   mode==='--capture'?{outputDirectory,indexSha,manifestPath,manifestSha}:undefined),null,2));
+   mode==='--capture'?{outputDirectory,indexSha,manifestPath,manifestSha,replayDirectory}:undefined),null,2));
   if(mode==='--capture')process.exitCode=2; // Public measurement alone is not release authorization.
  }catch(error){
   const safe=typeof error?.message==='string'&&/^PUBLIC_10A_[A-Z_]+$/u.test(error.message);

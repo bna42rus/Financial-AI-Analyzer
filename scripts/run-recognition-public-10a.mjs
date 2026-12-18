@@ -10,6 +10,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const approved='e5f68ef0ed1c51155596038478a75ebdefc388e131c2d54a121174f74caa964d';
 const ref=/^[a-z0-9][a-z0-9-]{0,59}\/[a-z0-9][a-z0-9-]{0,59}$(?![\s\S])/u;
+// Public pinned migration IDs already individually proven in the native source,
+// graph, execution and read-only review lane. Never route by these names.
+const publicNativeBrowserIds=new Set([
+ 'annuity-zero','differentiated-zero','deposit-base','deposit-no-capitalization',
+ 'goal-monthly','saving-goal-baseline','saving-goal-conversational','saving-goal-structural','saving-goal-boundary',
+ 'goal-term-baseline','goal-term-conversational','goal-term-structural','goal-term-boundary',
+].map(id=>'empty-calculators-and-routes/'+id));
+export const publicNativeBrowserOriginal=(id)=>typeof id==='string'&&publicNativeBrowserIds.has(id);
 const datasets=new Set(['standard_ledger','credit_ledger','goal_history','empty_workspace']);
 const dig=/^[a-f0-9]{64}$/u;
 const reason=/^(?:(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+|CHECKOUT_CHANGED|CLEAN_CHECKOUT_REQUIRED)$/u;
@@ -65,9 +73,14 @@ export function parseRecognitionOfflineArguments(args){
  if(args.length<3||args[0]!=='--package'||!isAbsolute(args[1]??''))return error('PUBLIC_10A_OPERATOR_USAGE');
  const [,,...rest]=args;
  const dataset=rest[0]?.startsWith('--dataset=')?rest.shift().slice('--dataset='.length):'standard_ledger';
+ const browserThrough=rest[0]==='--browser-through';if(browserThrough)rest.shift();
+ const replayDirectory=rest[0]?.startsWith('--browser-replay=')?rest.shift().slice('--browser-replay='.length):undefined;
+ if(replayDirectory!==undefined&&(!isAbsolute(replayDirectory)||dataset!=='empty_workspace'))return error('PUBLIC_10A_OPERATOR_USAGE');
+ if(browserThrough&&(replayDirectory!==undefined||dataset!=='empty_workspace'||rest.length!==1||!publicNativeBrowserOriginal(rest[0])))
+  return error('PUBLIC_10A_OPERATOR_USAGE');
  if(!datasets.has(dataset)||rest.length<1||rest.length>64||rest.some(x=>!ref.test(x))||new Set(rest).size!==rest.length)
   return error('PUBLIC_10A_OPERATOR_USAGE');
- return {filename:args[1],dataset,cases:rest};
+ return {filename:args[1],dataset,cases:rest,...(replayDirectory?{replayDirectory}:{}),...(browserThrough?{browserThrough}:{})};
 }
 export function localRecognitionPostgres(value){
  try{const u=new URL(value);return ['postgres:','postgresql:'].includes(u.protocol)&&['127.0.0.1','localhost'].includes(u.hostname)&&u.pathname==='/postgres'&&Number(u.port)>0&&!u.search&&!u.hash;}
@@ -81,7 +94,7 @@ const failure=(child,stage)=>{
  return error(typeof known==='string'&&reason.test(known)?known:stage);
 };
 
-function runApproved({filename,dataset,cases}){
+function runApproved({filename,dataset,cases,replayDirectory,browserThrough}){
  if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
  const api=join(root,'apps','api'),base=realpathSync(mkdtempSync(join(tmpdir(),'cashneuro-public-10a-')));
  try{
@@ -90,12 +103,26 @@ function runApproved({filename,dataset,cases}){
   mkdirSync(fixtures,{mode:0o700});mkdirSync(output,{mode:0o700});
   const unpack=run('python3',['-I','-S','-B','-c',extract,filename,fixtures,approved],{cwd:api});
   if(unpack.status!==0)error('PUBLIC_10A_APPROVED_ARCHIVE_REQUIRED');
+  if(browserThrough){
+   const browser=run(process.execPath,['--import','tsx','test/run-recognition-public-10a-browser.ts',fixtures,output,cases[0]],{cwd:api});
+   if(browser.status!==0)failure(browser,'PUBLIC_10A_BROWSER_THROUGH_FAILED');
+   const report=json(browser.stdout,'cashneuro-public-10a-browser-through/1');
+   if(!report||report.caseId!==cases[0]||report.turn!==1||report.admission!=='BLOCKED'||
+     report.presentation!=='NOT_RUN'||report.paidCalls!==0||report.browser?.requestSigned!==true||
+     report.control?.sanitizedDownload!==true||report.verifiedNativeProfile!==true||
+     report.control?.financeOnlyDenied!==true||report.browser?.sameSignedAnswerAfterReload!==true||report.browser?.clockMatchesSignedAnswer!==true)error('PUBLIC_10A_BROWSER_THROUGH_UNATTESTED');
+   return report;
+  }
   const rendered=run(process.execPath,['--import','tsx','test/run-recognition-public-10a.ts',
    fixtures,output,'--dataset='+dataset,...cases],{cwd:api});
   if(rendered.status!==0)failure(rendered,'PUBLIC_10A_OFFLINE_RUNTIME_FAILED');
   const observed=json(rendered.stdout,'cashneuro-public-10a-runtime/1');
   if(!observed||observed.paidCalls!==0||observed.admission!=='BLOCKED')error('PUBLIC_10A_INVALID_RUNTIME_REPORT');
   const {evidence,...report}=observed;
+  if(replayDirectory&&(observed.observedTurns!==cases.length||observed.outcomes?.length!==cases.length||
+    observed.outcomes.some(o=>o.turn!==1||o.outcome!=='CAPTURED_NOT_GRADED')||
+    [...new Set(observed.outcomes.map(o=>o.caseId))].sort().join()!==[...cases].sort().join()))
+   error('PUBLIC_10A_NATIVE_REPLAY_UNATTESTED');
   if(!evidence){
    if(observed.observedTurns!==0)error('PUBLIC_10A_EVIDENCE_REQUIRED');
    return {version:'cashneuro-public-10a-operator/1',admission:'BLOCKED',paidCalls:0,runtime:report,joined:null};
@@ -104,10 +131,12 @@ function runApproved({filename,dataset,cases}){
      !privateChild(output,evidence.capturePath,'capture')||!privateChild(output,evidence.manifestPath,'manifest.json'))
    error('PUBLIC_10A_INVALID_CAPTURE_BOUNDARY');
   const graded=run(process.execPath,['--import','tsx','../../scripts/check-recognition-10a-evidence.mjs','--capture',
-   fixtures,evidence.capturePath,evidence.indexSha256,evidence.manifestPath,evidence.manifestSha256],{cwd:api});
+   fixtures,evidence.capturePath,evidence.indexSha256,evidence.manifestPath,evidence.manifestSha256,...(replayDirectory?[replayDirectory]:[])],{cwd:api});
   const checked=json(graded.stdout,'cashneuro-public-10a-joined-evidence/1');
   if(graded.status!==2||!checked||checked.admission!=='BLOCKED'||checked.sha!==report.target?.sha||checked.tree!==report.target?.tree)
    error('PUBLIC_10A_ORIGINAL_GRADER_UNAVAILABLE');
+  if(replayDirectory&&(checked.browserReplay?.turns!==cases.length||!dig.test(checked.browserReplay.fileSha256)||
+     checked.browserReplay.presentation!=='NOT_RUN'))error('PUBLIC_10A_NATIVE_REPLAY_UNATTESTED');
   return {version:'cashneuro-public-10a-operator/1',admission:'BLOCKED',paidCalls:0,runtime:report,joined:checked};
  }finally{rmSync(base,{recursive:true,force:true});}
 }

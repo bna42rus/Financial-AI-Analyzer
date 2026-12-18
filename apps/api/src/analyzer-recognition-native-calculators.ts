@@ -1,11 +1,17 @@
 import { calculatorText } from '../../../packages/analyzer/src/calculators.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
+import { nativeGoalBudgetRecognitionPresentation } from '../../../packages/analyzer/src/native-calculation-text.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey, recognitionFamilyForOwner, recognitionLeafSignature }
   from './analyzer-recognition-catalogue.ts';
 import type { RecognitionExecution } from './analyzer-recognition-plan.ts';
 
 const variant = 'registered';
 const withAssumptions = (result: CalculatorResult) => calculatorText(result) + ' ' + result.assumptions.join(' ');
+function withBudgetAssumptions(result: CalculatorResult) {
+  const view = 'metrics' in result && nativeGoalBudgetRecognitionPresentation(result);
+  if (!view) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+  return view.text;
+}
 
 /** Local admission is explicit, not inherited by all owners sharing a
  * registry family. Keep the independent formula adapter and legacy native
@@ -19,6 +25,8 @@ const definitions = [
     displayOnly: true, renderer: withAssumptions },
   { owner: 'goal_term', subject: 'savings', operation: 'goal_term', label: 'Срок накопления при заданном платеже',
     displayOnly: true, renderer: withAssumptions },
+  { owner: 'goal_budget_gap', subject: 'savings', operation: 'goal_contribution', label: 'Достижимость цели по бюджету',
+    displayOnly: true, renderer: withBudgetAssumptions },
 ] as const;
 
 export const recognitionNativeCalculators = (() => {

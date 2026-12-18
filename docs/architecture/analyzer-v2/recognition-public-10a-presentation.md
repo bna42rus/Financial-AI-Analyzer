@@ -20,3 +20,75 @@
 ### Отдельная браузерная регрессия до настоящего T8
 
 `apps/web/e2e/analyzer-connected.spec.ts --grep 'synthetic T8 web'` проверяет в Chromium на двух размерах окна рабочий пользовательский интерфейс, а не только HTML компонента. Подменён лишь локальный HTTP-сервис: он передаёт типизированные результаты родных калькуляторов с синтетическим конвертом, не настоящий подписанный ответ API/БД. Проверки связывают отрисованную реплику с ID отправленного браузером запроса и значениями тестового конверта. Они сравнивают итоговые показатели, валюты, все строки после раскрытия и догрузки, доступность клавиатурой, допустимый график и его доступные крайние значения, отсутствие финансовых кнопок/переходов, отказ от устаревшего ответа. Это не административный экспорт и не основание повысить `presentation` ни у одной исходной реплики 10A.
+
+### Привязка браузерного воспроизведения к действительной записи PostgreSQL
+
+Оператор `run-recognition-public-10a.mjs` может сохранить защищённый файл для отдельного браузерного прогона. Это не свойство обычных синтетических браузерных тестов и не открытие сайта. Пример для локального одноразового PostgreSQL и уже созданного каталога оператора `0700` **вне репозитория**:
+
+```sh
+pnpm --filter @finance/api exec node --import tsx ../../scripts/run-recognition-public-10a.mjs \
+  --package /absolute/public-approval-package.zip --dataset=empty_workspace \
+  --browser-replay=/absolute/private-run empty-calculators-and-routes/deposit-base
+```
+
+Сохраняются только успешные однорепличные публичные примеры четырёх родных калькуляторов с действительной авторизованной квитанцией, нулём отправок, полностью сопоставленными старым ответом, Plan, финансовыми фактами и отсутствием эффектов. Если выпала хотя бы одна запрошенная реплика, файл не создаётся. Оригинальный `TaskReply` не меняется. Защищённый конверт связывает SHA/tree, версии схем, хеши зафиксированного манифеста/индекса, печать пустого набора, ID и область синтетической реплики с каноническими хешами ответа и подписанного результата. На стороне оператора публикуются только число записей, хеш файла и `presentation: NOT_RUN`. В файл не копируются актор, cookies, MAC, исходный Plan, SQL, выписки, внутренние записи провайдера и данные реальных пользователей; сам файл с локальными синтетическими ID и ответами не передаётся наружу.
+
+В том же чистом checkout передать `CASHNEURO_PUBLIC_10A_REPLAY_FILE=/absolute/private-run/native-browser-replay.json` и `CASHNEURO_PUBLIC_10A_REPLAY_SHA=<fileSha256>` в `pnpm --filter @finance/web exec playwright test e2e/analyzer-connected.spec.ts --grep 'protected native browser replay' --workers=1`, с `--output` в отдельную приватную папку (ошибочные трассы браузера не публиковать). Нельзя подставлять `--browser-replay` для других наборов и изменять ответ, чтобы он понравился интерфейсу. Перед запуском сверяются SHA/tree, хеш файла и четыре закреплённых отпечатка локальных контрактов. Для режима воспроизведения трассировка Playwright выключена, браузер ограничен адресами локального Vite и тестового HTTP-адаптера. Браузер показывает перепроверенный клиентским C10-обработчиком результат и не повторяет HTTP-вычисление; учебный хост полностью замкнут на loopback и запрещает действия над финансами. Данные в этом режиме восходят к реальной авторизации и завершённой операции в отдельном PG-прогоне. Сессия браузера, воспроизводящая ответ, остаётся локальной синтетической сессией, а не новым доказательством реальной браузерной авторизации. Браузер не перепроверяет серверный MAC и не получает ключ: происхождение устанавливает защищённый авторизованный capture и независимо закреплённый хеш оператора.
+
+Проверка отображения сохранённого ответа не доказывает отправку запроса из настоящего авторизованного интерфейса UI → API в той же сессии, реальные права control API, фактическое состояние admin DOM и приватность файла, скачанного из админки. Эти отдельные этапы по-прежнему нужны до `presentation: PASS`; gate и первоначальные ожидания не меняются.
+
+### True browser-origin path: one exact native case per isolated run
+
+The following opt-in proof is independent of the protected read-only replay.
+Run from the clean pinned checkout, with a new isolated PostgreSQL 18 cluster
+and the already installed Chromium. The PostgreSQL URL must end in
+`/postgres`, use an explicit local port and specify the disposable test cluster.
+Do not use a normal development or staging database.
+
+```bash
+node scripts/run-recognition-public-10a.mjs \
+  --package /absolute/CashNeuro_Codex_final_package.zip \
+  --dataset=empty_workspace --browser-through \
+  empty-calculators-and-routes/annuity-zero
+```
+
+Run separate invocations (fresh disposable database each time) for
+`empty-calculators-and-routes/deposit-base` and
+`empty-calculators-and-routes/goal-term-boundary` to exercise a positive
+schedule with capitalized interest and the already-funded goal's exact empty
+schedule. The id allowlist is limited to 13 exact public standalone native
+profiles with a frozen read-only and completed oracle. It is not a dispatch
+table: the server's signed native result and independently verified source,
+schemas, registered Plan and typed facts select what the browser must show.
+No original records are changed, and absent or unsupported proofs stop the run.
+
+The operator still returns 2 (`admission: BLOCKED`). A partial success is not a
+successful release: require a `cashneuro-public-10a-browser-through/1` report
+with one actual signed browser-origin turn, matching stored request and
+answer clock, passing original assertions and independent structure/native
+facts/terminal votes, an exact authenticated reload of the same single
+current answer without a new task, unchanged protected finance/commerce
+across both send and reload, zero provider calls, and
+`control.sanitizedDownload: true`. The process relies on real browser sessions;
+it does not preload cookies or assign privileged session records and it
+does not synthesize the task or control response. The actual desktop
+browser sends the original composer POST to the loopback API. The control
+browser logs in separately, proves password-only access denied, verifies a
+synthetic authenticator code in the real UI, then renders and downloads
+the exact same single-row sanitized diagnostics projection from the protected
+journal. A real finance-only browser session attempting the control endpoint
+is also denied; the original finance session cookie is present in that request
+and there is no control cookie. There is no case ID or user/request ID in that download; a fresh
+database, empty diagnostic baseline, one exact durable row, and actual
+database hour bucket are the evidence link. The local test provider has no
+release label in admin; the report records the exact checkout instead.
+Token/timing breakdown is not
+invented. No browser trace, screenshot, archive, bytes of the synthetic
+credentials or `download` are published or retained.
+
+This checks supported single-turn native hypotheses with actual web
+composition and real zero-cost control disclosure, not the complete presentation gate. Full T8 still needs
+the applicable default and explicitly requested formats; ledger coverage and
+correct drill/actions; blocked, partial, recovery, and real model diagnostics
+(including latency and costs); and the full frozen public suite. There is no
+change to the original evaluator or standards.

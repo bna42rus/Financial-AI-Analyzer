@@ -2257,6 +2257,48 @@ test('C10 rejects a torn synthetic source-calendar manifest even when the file I
  }finally{await app.close();}
 });
 
+test('authenticated hypothetical goal budget keeps monthly flows distinct from account data or actions', async()=>{
+  const revision=await ensureUnfilteredRecognitionScope();
+  const before=await financeHash(), sends=[legacyCalls,mockCalls];
+  const cases=[
+    ['Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; доход на руки: 100000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 25000 рублей в месяц',
+      {monthly_addition:'1000000',cashflow:'500000',shortfall:'500000',after_goal:'-500000',ending:'12000000'},12],
+    ['Вычисли цель и бюджет: цель накопления: 1000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 10 месяцев; зарплата нетто: 6000 рублей в месяц; траты в месяц: 4000 рублей в месяц; прочие обязательства в месяц отдельно от указанных трат: 1000 рублей в месяц',
+      {monthly_addition:'10000',cashflow:'100000',shortfall:'0',after_goal:'90000',ending:'100000'},10],
+    ['Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 120000 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; доход на руки: 90000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 25000 рублей в месяц',
+      {monthly_addition:'0',cashflow:'-500000',shortfall:'500000',after_goal:'-500000',ending:'12000000'},12],
+  ] as const;
+  for(const [text,expected,height] of cases){
+    const {requestBody,reply,artifacts}=await checkedLocal(text,revision);
+    assert.equal(reply.result.status,'ok');
+    const rendered=reply.answer.calculation;
+    assert.equal(rendered.kind,'goal_budget_gap');
+    assert.equal(rendered.rows.length,height);
+    assert.match(reply.answer.text,/доходность не гарантирована/u);
+    assert.match(reply.answer.text,/Дефицит бюджета после взноса/u);
+    assert.match(reply.answer.text,/капитализируются ежемесячно до взноса в конце месяца/u);
+    if(expected.monthly_addition==='0'){
+      assert.match(reply.answer.text,/цель уже покрыта начальными накоплениями/u);
+      assert.doesNotMatch(reply.answer.text,/Недостаёт в месяц для цели/u);
+    }else assert.doesNotMatch(reply.answer.text,/цель уже покрыта/u);
+    const metrics=Object.fromEntries(rendered.metrics.map((m:{metricId:string;value:string})=>[m.metricId,m.value]));
+    for(const [key,value] of Object.entries(expected))assert.equal(metrics[key],value,key);
+    const fact=artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+    assert.ok(fact?.quality==='exact');
+    assert.equal(fact.referenceEligible,false);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[requestBody.id]),0);
+    assert.equal(reply.answer.proposal,undefined);
+  }
+  const ambiguous={...await request(local,cases[0][0].replace('отдельно от этих расходов','')),globalRevision:revision};
+  const refused=await route(local,ambiguous);
+  assert.equal(refused.statusCode,200,refused.body);
+  assert.equal(refused.json().result.planDigest,null);
+  assert.equal(refused.json().answer.calculation,undefined);
+  assert.equal(await reservations(ambiguous.id),0);
+  assert.deepEqual([legacyCalls,mockCalls],sends);
+  assert.equal(await financeHash(),before);
+});
+
 test('safe control diagnostics recognize an exact durable local calculation without exposing private evidence', async () => {
   const query = 'SELECT control.analyzer_diagnostics(1,false) AS projection';
   const project = async (client: Pick<PoolClient,'query'> = pg.control) => (await client.query(query)).rows[0].projection;

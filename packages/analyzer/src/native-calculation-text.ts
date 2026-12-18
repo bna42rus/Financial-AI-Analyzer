@@ -1,11 +1,50 @@
 import type { BasicCalculatorResult } from './calculators.ts';
 import type { ScenarioResult } from './scenario-calculators.ts';
+import { parseMoneyLiteral } from './money-literals.ts';
 
 // A wire-compatible text summary. Importing these helpers in the web view
 // must not load a financial kernel or execute a calculation again.
 export function nativeRublesText(s:string){const n=BigInt(s),a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
-export function nativeScenarioMetricsText(r:Pick<ScenarioResult,'title'|'metrics'>){
- return r.title+': '+r.metrics.map(m=>m.label+' — '+(m.unit==='money'?nativeRublesText(m.value):m.unit==='percent'?((BigInt(m.value)<0n?'-':'')+(BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))/100n+'.'+((BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))%100n).toString().padStart(2,'0')+'%'):m.value)).join('; ')+'.';
+type ScenarioMetric=ScenarioResult['metrics'][number];
+export function nativeScenarioMetricLabel(kind:ScenarioResult['kind'],metric:ScenarioMetric){
+ // The published metric is still shortfall=max(0, proposed payment - free
+ // cash). It can be positive with an already funded goal and no payment.
+ return kind==='goal_budget_gap'&&metric.metricId==='shortfall'&&metric.unit==='money'?
+  'Дефицит бюджета после взноса':metric.label;
+}
+
+export function nativeScenarioInputLabel(kind:ScenarioResult['kind'],field:string,verifiedGoalBudget=false){
+ if(kind!=='goal_budget_gap')return undefined;
+ if(field==='monthlyIncomeRubles'&&verifiedGoalBudget)return 'Чистый доход за месяц, ₽';
+ if(field==='monthlyOtherCommitmentsRubles')return verifiedGoalBudget?
+  'Дополнительные обязательства вне указанных расходов за месяц, ₽':'Дополнительные обязательства за месяц, ₽';
+}
+
+const goalBudgetCapitalization='Проценты капитализируются ежемесячно до взноса в конце месяца.';
+const verifiedGoalBudgetSourceConvention='Чистый доход, расходы и отдельные обязательства одинаковы каждый месяц. Новый взнос на цель не входит в исходные расходы.';
+export function nativeScenarioAssumptionLines(r:Pick<ScenarioResult,'kind'|'assumptions'>,verifiedGoalBudget=false){
+ return r.kind==='goal_budget_gap'?[...new Set([...r.assumptions,goalBudgetCapitalization,
+  ...(verifiedGoalBudget?[verifiedGoalBudgetSourceConvention]:[])])]:r.assumptions;
+}
+
+export function nativeScenarioMetricsText(r:Pick<ScenarioResult,'title'|'metrics'>,
+ label:(metric:ScenarioMetric)=>string=metric=>metric.label){
+ return r.title+': '+r.metrics.map(m=>label(m)+' — '+(m.unit==='money'?nativeRublesText(m.value):m.unit==='percent'?((BigInt(m.value)<0n?'-':'')+(BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))/100n+'.'+((BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))%100n).toString().padStart(2,'0')+'%'):m.value)).join('; ')+'.';
+}
+
+export function nativeGoalBudgetRecognitionPresentation(r:ScenarioResult){
+ if(r.kind!=='goal_budget_gap'||r.input.kind!==r.kind)return null;
+ let funded=false;
+ try {
+  funded=BigInt(parseMoneyLiteral(r.input.initialRubles))>=BigInt(parseMoneyLiteral(r.input.targetRubles));
+ } catch { /* Do not infer funded status from a payment or an invalid input. */ }
+ const lead=(funded?'По введённым условиям цель уже покрыта начальными накоплениями. ':'')+
+  'График условный, доходность не гарантирована.';
+ // On screen the standard metrics grid and Details already display these
+ // facts. Full text remains independent for API/transcript consumers.
+ const text=nativeScenarioMetricsText(r,metric=>nativeScenarioMetricLabel(r.kind,metric))+
+  ' '+lead+' '+nativeScenarioAssumptionLines(r,true).join(' ');
+ return {text,lead};
 }
 export function nativeLoanText(r:Extract<BasicCalculatorResult,{kind:'loan'}>){
  return `Расчётная модель кредита: первый платёж ${nativeRublesText(r.regularPaymentMinor)}, срок ${r.months} мес., проценты ${nativeRublesText(r.interestMinor)}, всего ${nativeRublesText(r.totalPaidMinor)}. `+(r.input.prepayments?.length?`Экономия процентов по сравнению с тем же кредитом без досрочного погашения: ${nativeRublesText(r.interestSavedMinor)}. `:'')+'Это не официальный график банка.';

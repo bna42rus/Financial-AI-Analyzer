@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { publicNativeBrowserOriginal } from '../../../scripts/run-recognition-public-10a.mjs';
 import { loadRecognitionRegression } from '../../../scripts/analyzer-recognition-regression.ts';
 import { parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
 import { bindRecognitionCalculatorQuery } from '../src/analyzer-recognition-calculator-binding.ts';
@@ -13,6 +14,7 @@ import { recognitionCheckpointVersion } from '../src/analyzer-recognition-read-c
 import { recognitionDigest,recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonValue } from '../src/analyzer-recognition-wire.ts';
 import type { Native10AExpected } from './recognition-public-10a-native.ts';
+import { public10aBrowserConfirmableOracle,readPublic10aBrowserSchemas,verifiedPublic10aBrowserCalculation,verifiedPublic10aBrowserReload } from './recognition-public-10a-browser-native-proof.ts';
 import { grade10ATerminal } from './recognition-public-10a-terminal.ts';
 import { grade10AStructures,public10aStructureValidators } from './recognition-public-10a-structures.ts';
 
@@ -284,4 +286,63 @@ test('a later or missing term is not certified by a synchronized fictional sched
  assert.deepEqual(grade10AStructures(cadence,validators,t),{semantic_schema:'PASS',plan_types_graph:'FAIL'});
  const noTime={...t,checks:t.checks.filter(c=>c.id!=='fact-3')};
  assert.deepEqual(grade10AStructures(fixture('goal_term',t.text),validators,noTime),pass);
+});
+
+test('browser-through verifies actual typed native families, rejects weaker or changed witnesses and funds no model',()=>{
+ const original=frozenGoalTerms().find(s=>s.id==='goal-term-boundary')!.turns[0]!;
+ const absentProposal={id:'no-proposal',path:'answer.proposal',op:'absent' as const};
+ const options=[
+  ...fourNative.map(([kind,text,expected])=>({kind,text,expected:{...expected,checks:[...expected.checks,absentProposal]}})),
+  {kind:'goal_term',text:original.text,expected:original},
+ ];
+ for(const {kind,text,expected} of options){
+  const synthetic=fixture(kind,text);
+  const proof=verifiedPublic10aBrowserCalculation(synthetic,validators,expected);
+  assert.equal(proof?.kind,kind);
+  if(kind==='goal_term')assert.equal(proof?.rows.length,0);
+  assert.equal(verifiedPublic10aBrowserCalculation(synthetic,validators,{...expected,status:'partial'}),null);
+  assert.equal(verifiedPublic10aBrowserCalculation(synthetic,validators,{...expected,
+   checks:[...expected.checks,{id:'arbitrary-format',path:'answer.presentation.format',op:'eq',value:'table'}]}),null);
+  assert.equal(verifiedPublic10aBrowserCalculation({...synthetic,execution:undefined},validators,expected),null);
+  synthetic.stageJournal.observedReservations=1;
+  assert.equal(verifiedPublic10aBrowserCalculation(synthetic,validators,expected),null);
+ }
+ const [owner,text,schedule]=fourNative[1]!;
+ const wrong=fixture(owner,text);
+ setBoth(wrong,a=>{a.rows[0]!.interestMinor='100001';a.rows[1]!.interestMinor='99999';});wrong.rebind();
+ assert.equal(verifiedPublic10aBrowserCalculation(wrong,validators,{...schedule,checks:[...schedule.checks,absentProposal]}),null);
+});
+
+if(publicPackage)test('browser-through frozen allowlist has 13 original public one-turn read-only native profiles',()=>{
+ const turns=loadRecognitionRegression(publicPackage,readFileSync(publicPackage+'/migration-index.json','utf8'));
+ const actual=turns.filter(t=>publicNativeBrowserOriginal(t.caseId));
+ assert.equal(actual.length,13);
+ assert.equal(new Set(actual.map(t=>t.caseId)).size,13);
+ const validator=readPublic10aBrowserSchemas(publicPackage);
+ for(const turn of actual){
+  assert.equal(turn.turn,1);assert.equal(turn.scenario.turns.length,1);assert.equal(turn.fixture.corpus,'public_dev');
+  assert.equal(turn.fixture.dataSet,'empty_workspace');assert.equal(turn.expected.route,'server');
+  assert.equal(turn.fixture.execution,undefined);assert.ok(public10aBrowserConfirmableOracle(turn.expected));
+  const owner=String(turn.expected.checks.find(c=>c.path==='answer.calculation.kind')?.value??'loan');
+  const actualProfile=verifiedPublic10aBrowserCalculation(fixture(owner,turn.expected.text),validator,turn.expected);
+  assert.equal(actualProfile?.kind,owner,turn.caseId);
+ }
+});
+
+test('browser reload accepts only the exact current authenticated singleton without private publication fields',()=>{
+ const request={id:'synthetic-message',chatId:'synthetic-chat',chatEpoch:'synthetic-epoch',generation:'synthetic-generation',text:'synthetic'};
+ const answer={generation:request.generation,revision:'0',text:'original signed answer',calculation:{kind:'goal_term',rows:[]}};
+ const message={id:request.id,question:request.text,createdAt:'2026-01-03T11:00:00Z',actionId:null,answer,
+  recognitionDisplay:{version:'cashneuro-recognition-transcript/1',kind:'current_verified',generation:request.generation,observedRevision:'0'}};
+ const state={chats:[{id:request.chatId,chatEpoch:request.chatEpoch,messages:[message]}]};
+ assert.equal(verifiedPublic10aBrowserReload(state,request,answer,'0'),true);
+ assert.equal(verifiedPublic10aBrowserReload(state,{...request,chatEpoch:'different'},answer,'0'),false);
+ for(const wrong of [
+  {...message,recognitionDisplay:{...message.recognitionDisplay,kind:'historical_read_only'}},
+  {...message,recognitionDisplay:{...message.recognitionDisplay,observedRevision:'1'}},
+  {...message,answer:{...answer,text:'replacement'}},
+  {...message,request:{privateDigest:'must not appear'}},
+  {...message,actionId:'unauthorized'},
+ ])assert.equal(verifiedPublic10aBrowserReload({chats:[{...state.chats[0],messages:[wrong]}]},request,answer,'0'),false);
+ assert.equal(verifiedPublic10aBrowserReload({chats:[{...state.chats[0],messages:[message,message]}]},request,answer,'0'),false);
 });
