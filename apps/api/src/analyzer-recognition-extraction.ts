@@ -5,6 +5,8 @@ import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recogn
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { canonicalFinancial } from '../../../packages/analyzer/src/next/financial-equality.ts';
 import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
+import { recognitionWordNumberScales, scanRecognitionWordNumbers } from './analyzer-recognition-word-numbers.ts';
+import type { WordNumberEvidence } from './analyzer-recognition-word-numbers.ts';
 
 type Span = Readonly<{ start: number; end: number }>;
 type Target = Readonly<{ kind: string; key: string; qualifier?: string; entityRef?: string }>;
@@ -12,13 +14,21 @@ type Entry = Readonly<{ target: Target; forms: readonly string[]; formQualifiers
 type Entity = Readonly<{ name: string; role: string; id: string }>;
 type Lexical = Readonly<Target & Span & { quoted: boolean }>;
 type Alternative = Readonly<{ kind: 'decimal' | 'date' | 'date_without_year' | 'time' | 'range' | 'expression' | 'ratio' | 'fraction'; value?: string }>;
-type NumberEvidence = Readonly<Span & { raw: string; quoted: boolean; alternatives: readonly Alternative[] }>;
+type NumberEvidence = Readonly<Span & {
+  raw: string;
+  quoted: boolean;
+  alternatives: readonly Alternative[];
+  /** A child remains available for alternative readings of the full
+   * envelope, not as an independent scalar. */
+  wordNumberSpan?: Span;
+}>;
 type SyntaxEvidence = Readonly<Span & { kind: 'quote' | 'unmatched_quote' | 'group_open' | 'group_close' }>;
 type Extraction = Readonly<{
   text: string;
   syntax: readonly SyntaxEvidence[];
   lexical: readonly Lexical[];
   numbers: readonly NumberEvidence[];
+  wordNumbers: readonly WordNumberEvidence[];
   incomplete: readonly string[];
 }>;
 type LexicalIndex = { children: Map<string, LexicalIndex>; values: Map<string, Target> };
@@ -60,6 +70,7 @@ if (createHash('sha256').update(dictionaryFile).digest('hex') !== '4cc167704f2f3
   throw new Error('ANALYZER_LEXICON_HASH_MISMATCH');
 }
 const dictionary = JSON.parse(dictionaryFile.toString('utf8')) as { entries: Entry[] };
+const wordNumberScales = recognitionWordNumberScales(dictionary.entries);
 const lexicalIndex = root();
 for (const entry of dictionary.entries) {
   for (const form of entry.forms) {
@@ -127,18 +138,13 @@ function alternatives(raw: string): Alternative[] {
   const sign = /^[-−]/u.test(raw) ? '-' : '';
   const result: Alternative[] = [{ kind: 'decimal', value: sign + whole + (fraction ? '.' + fraction : '') }];
   if (/^[+−-]/u.test(raw)) result.push({ kind: 'expression' });
-  const partial = /^(\d{1,2})\.(\d{1,2})$/u.exec(raw);
-  if (partial) {
-    try {
-      dateFact({ precision: 'day', date: '2000-' + partial[2]!.padStart(2, '0') + '-' + partial[1]!.padStart(2, '0') });
-      result.push({ kind: 'date_without_year' });
-    } catch { /* The same fragment remains a decimal candidate. */ }
-  }
+  // D.M is an ambiguous shape, not a calendar fact. Even malformed
+  // day/month values must not silently prove a decimal or be materialized as dates.
+  if (/^\d{1,2}\.\d{1,2}$/u.test(raw.slice(magnitude[1]!.length))) result.push({ kind: 'date_without_year' });
   return result;
 }
 
-/** R14–R21 and R23–R28 yield evidence, never financial intent. R22's
- * closed word-number inventory is a separate required input to the binder. */
+/** R14–R28 yield source evidence, never authority or financial intent. */
 export function extractRecognitionEvidence(
   text: string,
   entityScope: Readonly<{ basisDigest: string; complete: boolean; entities: readonly Entity[] }>,
@@ -146,9 +152,10 @@ export function extractRecognitionEvidence(
   budget: RecognitionWorkBudget,
 ): Extraction {
   const incomplete: string[] = [];
-  if (!text.trim() || text.length > 16384) return freezeRecognitionValue({ text, syntax: [], lexical: [], numbers: [], incomplete: ['text_limit'] });
+  if (!text.trim() || text.length > 16384) return freezeRecognitionValue({ text, syntax: [], lexical: [], numbers: [], wordNumbers: [], incomplete: ['text_limit'] });
   const lexical: Lexical[] = [], numbers: NumberEvidence[] = [];
   let syntax: SyntaxEvidence[] = [];
+  let wordNumbers: WordNumberEvidence[] = [];
   try {
     syntax = readSyntax(text, budget);
     const quotes = syntax.filter(range => range.kind === 'quote' || range.kind === 'unmatched_quote');
@@ -234,14 +241,29 @@ export function extractRecognitionEvidence(
       let before = start - 1;
       while (before >= 0 && horizontalSpace.test(text[before]!)) { budget.tick(); before--; }
       const candidates = alternatives(raw);
-      const operator = /^[+−-]/u.test(raw) && /[0-9)]/u.test(text[before] ?? '');
+      const operator = /^[+−-]/u.test(raw) && /[0-9)\]]/u.test(text[before] ?? '');
       numbers.push({ ...span, raw, quoted: quoted(span), alternatives: operator ? candidates.filter(candidate => candidate.kind !== 'decimal') : candidates });
+    }
+    wordNumbers = scanRecognitionWordNumbers(text, numbers, wordNumberScales, quoted, budget);
+    // Preserve each child candidate and its alternatives, but record its
+    // envelope explicitly. Word-number spans are disjoint and ordered.
+    let wordAt = 0;
+    for (let i = 0; i < numbers.length && wordAt < wordNumbers.length; i++) {
+      const digit = numbers[i]!;
+      while (wordAt < wordNumbers.length && wordNumbers[wordAt]!.end <= digit.start) wordAt++;
+      const word = wordNumbers[wordAt];
+      if (word && word.start <= digit.start && word.end >= digit.end) {
+        numbers[i] = { ...digit, wordNumberSpan: { start: word.start, end: word.end } };
+      }
     }
   } catch (error) {
     if (!(error instanceof RecognitionWorkLimit)) throw error;
+    // If maximal envelopes were not proven, no bare child can be reused.
+    numbers.length = 0;
+    wordNumbers = [];
     incomplete.push('work_limit');
   }
   lexical.sort((a, b) => a.start - b.start || a.end - b.end || order(a.kind, b.kind) || order(a.key, b.key) ||
     order(a.entityRef ?? '', b.entityRef ?? '') || order(a.qualifier ?? '', b.qualifier ?? ''));
-  return freezeRecognitionValue({ text, syntax, lexical, numbers, incomplete });
+  return freezeRecognitionValue({ text, syntax, lexical, numbers, wordNumbers, incomplete });
 }
