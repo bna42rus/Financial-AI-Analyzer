@@ -1,7 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
-import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
+import { recognitionCalculatorExecutionPorts } from '../src/analyzer-recognition-calculator-execution.ts';
 import { executeRecognitionPlan } from '../src/analyzer-recognition-execute.ts';
 import type { RecognitionPlanPorts } from '../src/analyzer-recognition-execute.ts';
 import { compileRecognitionPlan } from '../src/analyzer-recognition-plan.ts';
@@ -29,30 +28,19 @@ const proof = {
 };
 function runtime() {
   const invoked: string[] = [];
+  const native = recognitionCalculatorExecutionPorts();
   const ports: RecognitionPlanPorts = {
+    ...native,
     claimExecution: async () => true,
     current: async () => true,
     verifyResultBinding: async (binding, fact) => binding.output === fact.output && fact.type === 'money',
     materialize: async (_binding, receipt) => ({ value: receipt.value, basisDigest: receipt.basisDigest, receiptDigest: recognitionDigest(receipt) }),
     validateMaterialized: async (step, execution, _sources, plan) =>
       step.operation === execution.key && plan.basis.scopeKey === 'synthetic-only',
-    async invoke(step, execution, _sources, plan, budget) {
-      const node = plan.nodes.find(node => node.id === step.id)!;
-      invoked.push(String(step.id));
-      const result = invokeRecognitionCalculator(execution.key, node.variant!, step.inputs as JsonObject, budget);
-      const outputs: Awaited<ReturnType<RecognitionPlanPorts['invoke']>>['outputs'] = {
-        [recognitionResultKey]: { quality: 'exact', type: 'display_result', role: 'display',
-          value: JSON.parse(JSON.stringify(result)), referenceEligible: false, provenance: { source: 'actual calculator' } },
-        ...(result.kind === 'loan' ? {
-          'loan.principal': { quality: 'exact', type: 'money', role: 'money', value: result.principalMinor,
-            referenceEligible: true, provenance: { source: 'actual calculator' } },
-        } as const : {}),
-      };
-      return { stepId: String(step.id), executionKey: execution.key, basisDigest: plan.basisDigest, status: 'ok', outputs };
+    async invoke(...args) {
+      invoked.push(String(args[0].id));
+      return native.invoke(...args);
     },
-    verifyResult: async result => result.outputs[recognitionResultKey]?.quality === 'exact',
-    verifyOutput: async (fact, descriptor) => fact.type === descriptor.type,
-    verifyIndependentOutput: async () => false,
     classifyError: async () => 'global',
   };
   return { ports, invoked };
@@ -115,4 +103,90 @@ test('compilation is insulated from mutation before authorization; errors discar
   const outcome = await executeRecognitionPlan(result.envelope, { ...ports, current: async () => allowed,
     invoke: async (...args) => { allowed = false; return ports.invoke(...args); } }, graphBudget());
   assert.deepEqual(outcome, { status: 'stale', outputs: [], nodeStates: [], metrics: { invocations: 1, materializations: 0 } });
+});
+
+test('real registered calculator projects only explicitly selected facts in native units and with local evidence', async () => {
+  const ratio = { ...base, id: 'pct', subject: 'financial_concept', operation: 'percentage',
+    parameters: { 'scenario.base': '12345', 'scenario.percent': '10' }, requestedOutputs: ['percentage.share'] };
+  const compiled = await compileRecognitionPlan({ ...frame, nodes: [{ ...loan, visible: true,
+    requestedOutputs: ['loan.principal', 'loan.payment', 'loan.months'] },
+    { ...deposit, requestedOutputs: ['deposit.contributed', 'deposit.interest', 'deposit.ending'] }, ratio], bindings: [] }, proof, graphBudget());
+  assert.ok(compiled.envelope);
+  const out = await executeRecognitionPlan(compiled.envelope, runtime().ports, graphBudget());
+  assert.equal(out.status, 'ok');
+  assert.equal(out.metrics.invocations, 3);
+  const facts = out.outputs.flatMap(root => root.outputs.map(({ key, fact }) => {
+    assert.equal(fact.quality, 'exact');
+    if (fact.quality !== 'exact') throw new Error('wanted exact');
+    assert.equal(fact.provenance.basisDigest, compiled.envelope!.basisDigest);
+    assert.equal(fact.provenance.planDigest, compiled.envelope!.planDigest);
+    assert.ok(fact.provenance.calculatorVersion);
+    assert.equal(fact.provenance.variant, 'registered');
+    return [key, fact.value, fact.type, fact.role, fact.provenance.unit, fact.provenance.locator];
+  }));
+  assert.deepEqual(facts, [
+    ['loan.principal', '10000000', 'money', 'money', 'RUB', 'principalMinor'],
+    ['loan.payment', '833333', 'money', 'monthly_payment', 'RUB', 'regularPaymentMinor'],
+    ['loan.months', '12', 'count', 'duration', 'month', 'months'],
+    ['deposit.contributed', '1000000', 'money', 'money', 'RUB', 'contributedMinor'],
+    ['deposit.interest', '0', 'money', 'money', 'RUB', 'interestMinor'],
+    ['deposit.ending', '1000000', 'money', 'money', 'RUB', 'endingMinor'],
+    ['percentage.share', '1235', 'money', 'money', 'RUB', 'metric:share'],
+  ]);
+});
+
+test('missing output authority cannot turn a raw timeline into a reference; an independent deposit still executes', async () => {
+  const compiled = await compileRecognitionPlan({ ...frame, nodes: [{ ...loan, visible: true,
+    requestedOutputs: ['loan.payment_schedule', 'loan.principal'] }, deposit], bindings: [] }, proof, graphBudget());
+  assert.ok(compiled.envelope);
+  const out = await executeRecognitionPlan(compiled.envelope, runtime().ports, graphBudget());
+  assert.equal(out.status, 'partial');
+  assert.deepEqual(out.outputs[0]!.outputs.map(o => o.fact), Array(2).fill({ quality: 'unavailable', reason: 'calculator_output_not_certified' }));
+  assert.equal(out.outputs[1]!.outputs[0]!.fact.quality, 'exact');
+});
+
+test('a detached or shallow-rebuilt graph has no execution lease; the issued original is unaffected', async () => {
+  const compiled = await compileRecognitionPlan({ ...frame, nodes: [deposit], bindings: [] }, proof, graphBudget());
+  assert.ok(compiled.envelope);
+  const { envelope } = compiled, { ports, invoked } = runtime();
+  for (const copy of [{ ...envelope }, structuredClone(envelope)]) {
+    await assert.rejects(executeRecognitionPlan(copy, ports, graphBudget()), /ANALYZER_GRAPH_UNSEALED_PLAN/);
+  }
+  assert.deepEqual(invoked, []);
+  assert.equal((await executeRecognitionPlan(envelope, ports, graphBudget())).status, 'ok');
+});
+
+test('same calculator owner is not authority for another executable variant', async () => {
+  const compiled = await compileRecognitionPlan({ ...frame, nodes: [{ ...deposit, variant: 'related_deposit_rate_changes' }],
+    bindings: [] }, proof, graphBudget());
+  assert.ok(compiled.envelope);
+  const out = await executeRecognitionPlan(compiled.envelope, runtime().ports, graphBudget());
+  assert.equal(out.status, 'unavailable');
+  assert.deepEqual(out.outputs[0]!.outputs[0]!.fact, { quality: 'unavailable', reason: 'calculator_variant_not_supported' });
+});
+
+test('a different native amount is not a valid exact receipt even when its type and execution key match', async () => {
+  const compiled = await compileRecognitionPlan({ ...frame, nodes: [{ ...deposit, requestedOutputs: ['deposit.ending'] }],
+    bindings: [] }, proof, graphBudget());
+  assert.ok(compiled.envelope);
+  const { ports } = runtime();
+  const out = await executeRecognitionPlan(compiled.envelope, { ...ports, async invoke(...args) {
+    const receipt = await ports.invoke(...args);
+    const fact = receipt.outputs['deposit.ending']!;
+    assert.equal(fact.quality, 'exact');
+    return { ...receipt, outputs: { 'deposit.ending': { ...fact, value: '1000001' } } };
+  } }, graphBudget());
+  assert.equal(out.status, 'technical_block');
+  assert.deepEqual(out.outputs, []);
+});
+
+test('an unapplied requested prepayment does not gain an exact receipt', async () => {
+  const payments = ['1', '2'].map(month => ({ 'loan.prepayments.month': month, 'loan.prepayments.amount': '10000000',
+    'loan.prepayments.strategy': 'reduce_term' }));
+  const compiled = await compileRecognitionPlan({ ...frame, nodes: [{ ...loan, visible: true,
+    parameters: { ...loan.parameters, 'loan.prepayments': payments }, requestedOutputs: ['loan.interest_saved'] }], bindings: [] }, proof, graphBudget());
+  assert.ok(compiled.envelope);
+  const out = await executeRecognitionPlan(compiled.envelope, runtime().ports, graphBudget());
+  assert.equal(out.status, 'unavailable');
+  assert.deepEqual(out.outputs[0]!.outputs[0]!.fact, { quality: 'unavailable', reason: 'calculator_unapplied_prepayment' });
 });

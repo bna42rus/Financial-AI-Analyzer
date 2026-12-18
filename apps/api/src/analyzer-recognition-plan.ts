@@ -51,6 +51,9 @@ const registered = recognitionExecutionDescriptors().map(entry => {
 const executions: ReadonlyMap<string, RecognitionExecution> = new Map(registered);
 if (executions.size !== registered.length) throw new Error('ANALYZER_REGISTRY_DUPLICATE_EXECUTION');
 const issue = Symbol('RecognitionPlan');
+// Only the C04 compiler can issue an executable plan. Saved history carries
+// evidence, not this request-local capability; it must be revalidated and reissued.
+const issuedPlans = new WeakSet<SealedRecognitionPlan>();
 export type SealedRecognitionPlan = Readonly<Frame & {
   [issue]: true;
   plan: RecognitionPlan;
@@ -220,11 +223,13 @@ export async function compileRecognitionPlan(
     visibleRoots: nodes.filter(node => node.visible).map(node => node.id), blocked, pruned,
   };
   Object.defineProperty(envelope, issue, { enumerable: false });
-  return { envelope: freezeRecognitionValue(envelope), blocked, pruned };
+  freezeRecognitionValue(envelope);
+  issuedPlans.add(envelope);
+  return { envelope, blocked, pruned };
 }
 
 export function recognitionStepDescriptor(plan: SealedRecognitionPlan, step: JsonObject): RecognitionExecution {
-  need(plan[issue] === true && typeof step.action === 'string' && plan.plan.steps.includes(step), 'ANALYZER_GRAPH_UNSEALED_PLAN');
+  need(issuedPlans.has(plan) && typeof step.action === 'string' && plan.plan.steps.includes(step), 'ANALYZER_GRAPH_UNSEALED_PLAN');
   const entry = executions.get(String(step[fieldFor(step.action)]));
   need(entry, 'ANALYZER_GRAPH_UNREGISTERED_SIGNATURE');
   return entry;

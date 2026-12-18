@@ -1,0 +1,133 @@
+import { isDeepStrictEqual } from 'node:util';
+import { financialMetric } from '../../../packages/analyzer/src/financial-metrics.ts';
+import { invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
+import { recognitionCalculatorDescriptors, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
+import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
+import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
+import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
+import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
+import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
+
+type Native = ReturnType<typeof invokeRecognitionCalculator>;
+type Receipt = Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
+type Fact = Receipt['outputs'][string];
+type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutput' | 'verifyIndependentOutput'>;
+type Mapping = {
+  wireKey: string; binding: null | { unit: string; role: string };
+  directSource?: { locator: string; unit: string };
+  metric?: { unit: string } | null;
+};
+const owners = new Map(recognitionCalculatorDescriptors());
+const supported = new Set(['loan', 'deposit', 'percentage']);
+const integer = /^-?(?:0|[1-9][0-9]*)$(?![\s\S])/u;
+const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined && x !== null && typeof x === 'object' && !Array.isArray(x);
+
+// No generalized 'success = all values are exact' rule for other recipes:
+// conditional schedules, solver outcomes and e.g. unreachable goals need their own receipts.
+function scalar(owner: string, result: Native, name: string, mapping: Mapping) {
+  const binding = mapping.binding;
+  if (!binding || (binding.unit !== 'money' && binding.unit !== 'count')) return;
+  if (owner === 'percentage' && name === 'share' && mapping.metric?.unit === 'money') {
+    const value = financialMetric(result, name, 'money');
+    if (value !== null) return { value, locator: 'metric:' + name, unit: 'RUB', encoding: 'minor_integer_string' };
+    return;
+  }
+  const direct = mapping.directSource;
+  if (!direct || direct.unit !== binding.unit || !Object.hasOwn(result, direct.locator)) return;
+  const raw: unknown = Reflect.get(result, direct.locator);
+  if (binding.unit === 'money' && typeof raw === 'string' && integer.test(raw) && raw !== '-0') {
+    return { value: raw, locator: direct.locator, unit: 'RUB', encoding: 'minor_integer_string' };
+  }
+  if (owner === 'loan' && direct.locator === 'months' && binding.role === 'duration' && binding.unit === 'count' &&
+      typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) {
+    return { value: String(raw), locator: direct.locator, unit: 'month', encoding: 'integer_string' };
+  }
+}
+
+// Native objects, not free-form provider JSON; reject non-JSON values instead of
+// silently converting nonfinite numbers to null or dropping undefined properties.
+function wireValue(value: unknown, budget: RecognitionWorkBudget): JsonValue {
+  budget.tick();
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
+  if (Array.isArray(value)) return value.map(child => wireValue(child, budget));
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, wireValue(v, budget)]));
+  }
+  throw new TypeError('ANALYZER_CALCULATOR_NON_WIRE_OUTPUT');
+}
+
+/** Request-local native adapter. Caller still supplies current/claim, C04
+ * materialized-input checks, and proof for each specific downstream binding. */
+export function recognitionCalculatorExecutionPorts(): Ports {
+  const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt }>>();
+  const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
+  return {
+    async invoke(step, execution, sources, plan, budget) {
+      const sealedStep = plan.plan.steps.find(candidate => candidate.id === step.id);
+      if (!sealedStep || recognitionStepDescriptor(plan, sealedStep) !== execution || step.operation !== execution.key ||
+          step.action !== 'compute' || execution.adapter !== 'calculator' || !object(step.inputs)) {
+        throw new TypeError('ANALYZER_CALCULATOR_EXECUTION_MISMATCH');
+      }
+      const stepId = String(step.id);
+      const node = plan.nodes.find(candidate => candidate.id === stepId);
+      const selected = new Set([...plan.plan.outputs.filter(row => row.ref === stepId).map(row => row.output),
+        ...plan.bindings.filter(row => row.producer === stepId).map(row => row.output)]);
+      const inputDigest = recognitionDigest(step);
+      const outputs: Record<string, Fact> = {};
+      function emit(status: Receipt['status']) {
+        const receipt = freezeRecognitionValue({ stepId, executionKey: execution.key, basisDigest: plan.basisDigest, status, outputs });
+        if (!issued.has(plan)) issued.set(plan, new Map());
+        issued.get(plan)!.set(stepId, { inputDigest, receipt });
+        return receipt;
+      }
+      const unavailable = (reason: string) => {
+        for (const key of selected) outputs[key] = { quality: 'unavailable', reason };
+        return emit('unavailable');
+      };
+      if (!supported.has(execution.owner) || node?.variant !== 'registered') return unavailable('calculator_variant_not_supported');
+      const native = invokeRecognitionCalculator(execution.key, node.variant, step.inputs, budget);
+      if (native.kind !== execution.owner || native.input.kind !== execution.owner) throw new TypeError('ANALYZER_CALCULATOR_OWNER_MISMATCH');
+      if (native.kind === 'loan' && native.unappliedPrepayments.length) return unavailable('calculator_unapplied_prepayment');
+      const leaf = owners.get(execution.owner)!;
+      const provenance = { basisDigest: plan.basisDigest, planDigest: plan.planDigest, registryHash: plan.registryHash,
+        stepId, owner: execution.owner, variant: node.variant, inputDigest, calculatorVersion: native.version,
+        sourceReceipts: sources.map(source => recognitionDigest(source.receipt)) };
+      for (const key of selected) {
+        budget.tick();
+        if (key === recognitionResultKey) {
+          outputs[key] = { quality: 'exact', type: 'display_result', role: 'display', referenceEligible: false,
+            value: wireValue(native, budget), provenance: { ...provenance, locator: 'native_result' } };
+          continue;
+        }
+        const pair = Object.entries(leaf.outputs).find(([, output]) => output.wireKey === key);
+        const descriptor = execution.outputs.find(output => output.key === key);
+        const mapped = pair && scalar(execution.owner, native, pair[0], pair[1]);
+        if (!mapped || descriptor?.reference !== true || !descriptor.role || !descriptor.type ||
+            descriptor.type !== pair?.[1].binding?.unit || descriptor.role !== pair[1].binding?.role) {
+          // No other result in this step is certified independently of a missing selection.
+          return unavailable('calculator_output_not_certified');
+        }
+        const { value, ...origin } = mapped;
+        outputs[key] = { quality: 'exact', value, type: descriptor.type, role: descriptor.role,
+          // A percentage of a sourced amount may inherit its cadence. Do not assign a downstream scalar until proved.
+          referenceEligible: execution.owner !== 'percentage' || sources.length === 0, provenance: { ...provenance, ...origin } };
+      }
+      return emit('ok');
+    },
+    async verifyResult(result, step, execution, plan) {
+      const record = issued.get(plan)?.get(String(step.id));
+      if (!record || record.inputDigest !== recognitionDigest(step) || result.executionKey !== execution.key ||
+          !isDeepStrictEqual(record.receipt, result)) return false;
+      checked.set(result, plan);
+      return true;
+    },
+    async verifyOutput(fact, descriptor, result, execution, plan) {
+      return checked.get(result) === plan && result.outputs[descriptor.key] === fact && fact.quality === 'exact' &&
+        fact.type === descriptor.type && (descriptor.key === recognitionResultKey ? fact.role === 'display' && !fact.referenceEligible :
+          descriptor.role === fact.role) && fact.provenance.owner === execution.owner && fact.provenance.basisDigest === plan.basisDigest;
+    },
+    verifyIndependentOutput: async () => false,
+  };
+}

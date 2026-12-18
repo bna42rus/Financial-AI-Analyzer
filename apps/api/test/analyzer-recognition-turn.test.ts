@@ -1,7 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
-import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
+import { recognitionCalculatorExecutionPorts } from '../src/analyzer-recognition-calculator-execution.ts';
 import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
 import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatch.ts';
 import { decideRecognition } from '../src/analyzer-recognition-routing.ts';
@@ -28,6 +27,7 @@ const input = () => ({ requestId: 'test/turn', original: 'Вклад 125000 ру
 
 function harness(mode: 'local' | 'model') {
   const seen = { extract: 0, bind: 0, project: 0, verify: 0, dispatch: 0, compile: 0, calculate: 0, released: 0 };
+  const native = recognitionCalculatorExecutionPorts();
   let allowed = true, failDelivery = false;
   type Staged = Parameters<RecognitionCoordinatorPorts<string>['commit']>[1];
   let committed: Staged | null = null;
@@ -74,15 +74,11 @@ function harness(mode: 'local' | 'model') {
       claimExecution: async () => true, current: async () => allowed,
       verifyResultBinding: async () => false, async materialize() { assert.fail('unexpected dependency'); },
       validateMaterialized: async () => true,
-      async invoke(step, descriptor, _sources, plan, budget) {
+      ...native,
+      async invoke(...args) {
         seen.calculate++;
-        const result = invokeRecognitionCalculator(descriptor.key, 'registered', step.inputs as JsonObject, budget);
-        assert.ok(result.kind === 'deposit');
-        return { basisDigest: plan.basisDigest, stepId: String(step.id), executionKey: descriptor.key, status: 'ok',
-          outputs: { [recognitionResultKey]: { quality: 'exact', type: 'display_result', role: 'display',
-            referenceEligible: false, value: result.endingMinor, provenance: { source: 'actual calculator' } } } };
+        return native.invoke(...args);
       },
-      verifyResult: async () => true, verifyOutput: async () => true, verifyIndependentOutput: async () => false,
       classifyError: async () => 'global',
     }),
     async commit(_ticket, result, current) {
@@ -100,6 +96,10 @@ test('one coordinator executes independently proved local work without a provide
   const executed = await coordinateRecognitionTurn(turn, h.ports);
   assert.equal(executed.status, 'committed');
   assert.equal(executed.result.execution?.status, 'ok');
+  const fact = executed.result.execution?.outputs[0]?.outputs[0]?.fact;
+  assert.ok(fact?.quality === 'exact' && fact.type === 'display_result' && !fact.referenceEligible);
+  assert.equal((fact.value as JsonObject).endingMinor, '12500000');
+  assert.equal(fact.provenance.locator, 'native_result');
   assert.equal((await coordinateRecognitionTurn(turn, h.ports)).status, 'replay');
   assert.deepEqual(h.seen, { extract: 1, bind: 1, project: 0, verify: 0, dispatch: 0, compile: 1, calculate: 1, released: 0 });
   h.loseAccess();
