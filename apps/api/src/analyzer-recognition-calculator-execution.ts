@@ -19,7 +19,7 @@ type Mapping = {
   metric?: { unit: string } | null;
 };
 const owners = new Map(recognitionCalculatorDescriptors());
-const supported = new Set(['loan', 'deposit', 'percentage']);
+const supported = new Set(['loan', 'deposit', 'percentage', 'savings_goal']);
 const integer = /^-?(?:0|[1-9][0-9]*)$(?![\s\S])/u;
 const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined && x !== null && typeof x === 'object' && !Array.isArray(x);
 
@@ -87,6 +87,11 @@ export function recognitionCalculatorExecutionPorts(): Ports {
         return emit('unavailable');
       };
       if (!supported.has(execution.owner) || node?.variant !== 'registered') return unavailable('calculator_variant_not_supported');
+      // A modeled regular contribution is a proposed future cash flow of
+      // this scenario, not actual money nor a reusable period total. Admit
+      // only the native display of this bounded standalone recipe.
+      if (execution.owner === 'savings_goal' &&
+          (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey))) return unavailable('calculator_output_not_certified');
       const native = invokeRecognitionCalculator(execution.key, node.variant, step.inputs, budget);
       if (native.kind !== execution.owner || native.input.kind !== execution.owner) throw new TypeError('ANALYZER_CALCULATOR_OWNER_MISMATCH');
       if (native.kind === 'loan' && native.unappliedPrepayments.length) return unavailable('calculator_unapplied_prepayment');

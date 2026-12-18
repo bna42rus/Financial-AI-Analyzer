@@ -182,9 +182,9 @@ test('actual legacy empty-statement reconciliation does not establish a profile-
    assert.equal(assessStatementCoverage(legacy.coverage,range).status,'reconciled');
    assert.deepEqual(legacy.fileIds,[file]);
    const {verifyStatementCalendarReceipt}=await import('../src/analyzer-statement-calendar-proof.ts');
-   assert.deepEqual(verifyStatementCalendarReceipt(null,{statement:{ownerId:owner,generation,fileId:file,accountId:account,
-     ...range,basis:'operation',sourceStateDigest:'4'.repeat(64)},queryBasis:'operation',queryZone:'Europe/Paris',
-     profiles:new Map(),key:new Uint8Array(32)}),{status:'unknown',reason:'missing_calendar_receipt'});
+   assert.deepEqual(verifyStatementCalendarReceipt(null,{statement:{ownerId:owner,generation,batchId:batch,fileId:file,accountId:account,
+     ...range,basis:'operation',declaredRows:0,sourceStateDigest:'4'.repeat(64)},liveRows:[],queryBasis:'operation',queryZone:'Europe/Paris',
+     queryAsOf:'2026-04-11T00:00:00.000Z',profiles:new Map(),key:new Uint8Array(32)}),{status:'unknown',reason:'missing_calendar_receipt'});
    // A hypothetical operation in the unseen final hour is still on April 9
    // in Paris, but already April 10 in Moscow. An empty Moscow April 9
    // statement therefore supplies no evidence for that Paris instant.

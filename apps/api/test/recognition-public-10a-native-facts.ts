@@ -1,7 +1,8 @@
-/** Offline-only test adjudicator for two complete native financial fact
+/** Offline-only test adjudicator for complete native financial fact
  * profiles in pinned public 10A fixtures. The caller passes the actual signed
  * terminal fact only after authentic capture and exact native Plan validation.
  * This module never runs a calculator or accepts a route as proof. */
+import { evaluateChecks } from '../../../scripts/analyzer-acceptance-fixture.ts';
 import type { Native10AExpected } from './recognition-public-10a-native.ts';
 
 type Obj=Record<string,unknown>;
@@ -87,11 +88,72 @@ function provenZeroLoan(result:Obj,initial:bigint,term:number){
  return balance===0n;
 }
 
+const savingsInput=['targetRubles','initialRubles','annualRatePercent','months'] as const;
+const savingsMetrics=[['target','money'],['monthly_addition','money'],['months','count'],['ending','money']] as const;
+const metricValuePath=(i:number)=>field+'metrics.'+i+'.value';
+const rubles=(x:unknown)=>typeof x==='string'&&/^(?:0|[1-9][0-9]{0,20})(?:\.[0-9]{1,2})?$(?![\s\S])/u.test(x);
+
+/** A pinned oracle must independently assert both recurring amount and final
+ * balance, plus the horizon. Two legacy formats express this contract: a
+ * compact row-count assertion and the fully typed input/metric bundle. */
+function hasSavingsOracle(expected:Native10AExpected){
+ const map=new Map(expected.checks.map(c=>[c.path,c]));
+ if(map.size!==expected.checks.length||map.get(field+'kind')?.value!=='savings_goal'||
+    map.get(field+'kind')?.op!=='eq'||map.get('answer.proposal')?.op!=='absent')return false;
+ for(const i of [1,3]){
+  const c=map.get(metricValuePath(i));
+  if(!c||c.op!=='eq'||minor(c.value)===null)return false;
+ }
+ if(map.size===5){
+  const count=map.get(field+'rows');
+  return count?.op==='length'&&months(count.value);
+ }
+ if(map.size!==10||!eqInput(expected,'targetRubles',rubles)||!eqInput(expected,'initialRubles',rubles)||
+    !eqInput(expected,'annualRatePercent',x=>exactAnnualBps(x)===0n)||!eqInput(expected,'months',months))return false;
+ const target=map.get(metricValuePath(0)),term=map.get(metricValuePath(2));
+ return target?.op==='eq'&&minor(target.value)!==null&&term?.op==='eq'&&
+  typeof term.value==='string'&&/^[1-9][0-9]{0,2}$/u.test(term.value)&&months(Number(term.value));
+}
+
+function provenFixedZeroGoal(params:Obj,actual:Obj,expected:Native10AExpected):Grade {
+ const input=actual.input;
+ if(!fields(params,['savings.target','savings.initialCapital','savings.annualRate','savings.months'])||
+    !fields(input,['kind',...savingsInput])||params['savings.annualRate']!=='0'||exactAnnualBps(input.annualRatePercent)!==0n||
+    !hasSavingsOracle(expected))return 'NOT_RUN';
+ const term=input.months,target=minor(params['savings.target']),initial=minor(params['savings.initialCapital']);
+ if(!months(term)||target===null||initial===null)return 'FAIL';
+ if(!fields(actual,[...commonShape,'metrics','title'])||!hasAssumptions(actual.assumptions)||
+    typeof actual.title!=='string'||!actual.title.trim()||!Array.isArray(actual.metrics)||
+    actual.metrics.length!==savingsMetrics.length||!Array.isArray(actual.rows)||actual.rows.length!==term)return 'FAIL';
+ for(const [i,[id,unit]] of savingsMetrics.entries()){
+  const m=actual.metrics[i];
+  if(!fields(m,['metricId','label','value','unit'])||m.metricId!==id||m.unit!==unit||
+     typeof m.label!=='string'||!m.label.trim()||m.label.length>2000||minor(m.value)===null)return 'FAIL';
+ }
+ const recurring=minor(actual.metrics[1]!.value);
+ if(recurring===null||minor(actual.metrics[0]!.value)!==target||minor(actual.metrics[2]!.value)!==BigInt(term))return 'FAIL';
+ let balance=initial;
+ for(const [i,row] of actual.rows.entries()){
+  if(!fields(row,['month','amountMinor','closingMinor'])||row.month!==i+1||minor(row.amountMinor)!==recurring)
+    return 'FAIL';
+  balance+=recurring;
+  if(minor(row.closingMinor)!==balance)return 'FAIL';
+ }
+ // Exact integer certificate: the published recurrence reaches the target,
+ // but one kopeck less in every payment would miss it. This independently
+ // verifies minimality without invoking the runtime solver or a model.
+ if(minor(actual.metrics[3]!.value)!==balance||balance<target||
+    recurring>0n&&balance-BigInt(term)>=target)return 'FAIL';
+ return evaluateChecks({answer:{calculation:actual}},expected.checks,{orderedPointValues:true}).length?'FAIL':'PASS';
+}
+
 /** Never read substitute public fields, rendered text, currencies or optional
  * defaults. Fixed schedule families with missing or incomplete frozen economic
  * expectations (or variants outside these independent predicates) stay unrun. */
 export function grade10ANativeExecutionFact(owner:string,params:Obj,actual:Obj,expected:Native10AExpected):Grade {
- if(expected.status!=='completed'||(owner!=='loan'&&owner!=='deposit'))return 'NOT_RUN';
+ if(expected.status!=='completed')return 'NOT_RUN';
+ if(owner==='savings_goal')return provenFixedZeroGoal(params,actual,expected);
+ if(owner!=='loan'&&owner!=='deposit')return 'NOT_RUN';
  const actualInput=actual.input;
  const option=owner==='deposit'?'capitalization':'payment';
  if(!fields(params,[owner+'.principal',owner+'.annualRate',owner+'.months',owner+'.'+option])||

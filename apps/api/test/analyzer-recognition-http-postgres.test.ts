@@ -739,6 +739,37 @@ test('standalone native loan, deposit and percentage settle without fictitious l
   }
 });
 
+test('authenticated fixed savings goal publishes a single exact hypothetical display without finance, provider or Reference effects', async () => {
+  const revision = await ensureUnfilteredRecognitionScope();
+  const text = 'Сколько откладывать к цели: ставка: 12% годовых; горизонт накопления: 1 месяц; имеющиеся накопления: 10000 рублей; цель накопления: 15000 рублей?';
+  const before = [legacyCalls, mockCalls];
+  const {requestBody,reply,artifacts}=await checkedLocal(text,revision);
+  assert.equal(reply.result.status,'ok');
+  assert.equal(reply.answer.mode,'deterministic');
+  assert.match(reply.answer.text,/4\s900,00 ₽/u);
+  assert.match(reply.answer.text,/не гарантированная доходность/u);
+  for(const field of ['proposal','widget','result','query','report'])assert.equal(reply.answer[field],undefined,field);
+  const c=reply.answer.calculation;
+  assert.equal(c.kind,'savings_goal');
+  assert.deepEqual(c.input,{kind:'savings_goal',targetRubles:'15000',initialRubles:'10000',annualRatePercent:'12',months:1});
+  assert.deepEqual(c.rows,[{month:1,amountMinor:'490000',closingMinor:'1500000'}]);
+  assert.equal(artifacts.evidence.semantic!.semantic.tasks[0]!.operation,'goal_contribution');
+  assert.deepEqual(artifacts.evidence.plan!.bindings,[]);
+  assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:1,materializations:0});
+  const outputs=artifacts.evidence.execution!.outputs[0]!.outputs;
+  assert.equal(outputs.length,1);const output=outputs[0]!;
+  assert.equal(output.key,recognitionResultKey);
+  const fact=output.fact;assert.ok(fact.quality==='exact');
+  assert.equal(fact.referenceEligible,false);assert.equal(fact.type,'display_result');
+  assert.equal(fact.provenance.owner,'savings_goal');
+  assert.equal(fact.provenance.calculatorVersion,'cashneuro-scenario/1');
+  assert.deepEqual(fact.provenance.sourceReceipts,[]);
+  assert.deepEqual(fact.value,c);
+  for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
+    assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',['first',requestBody.id]),0);
+  assert.deepEqual([legacyCalls,mockCalls],before);
+});
+
 test('server evidence covers each truly independent native/ledger root in source order; partial is not exact', async () => {
   for (const swap of [false, true]) {
     const { requestBody, reply, artifacts } = await checkedLocal((swap ? [ledgerMonth, shareQuestion] : [shareQuestion, ledgerMonth]).join(swap ? '; независимо друг от друга: ' : parallel));

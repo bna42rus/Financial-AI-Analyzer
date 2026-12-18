@@ -64,15 +64,18 @@ Even a verified declared interval does not attest all personal finances.
    absence. Persist only bounded normalized authority, source calendar,
    profile hash, pinned TZDB and a domain-separated MAC; no filenames,
    unredacted header, bank account identifiers or statement bytes.
-2. Issue the MAC **after** verification in the trusted pathway. Seal
+2. Issue the MAC **after** the trusted pathway verifies both the issuer's
+   window **and the same source rows**. The dormant v2 verifier checks
    canonical financial serialization with domain
-   `cashneuro-statement-declared-calendar/1\0`; bind the exact
-   owner, generation, file, account, inclusive dates, operation/posted axis,
-   file state digest, verified issuer profile hash, source calendar and TZDB.
-   Derive a separate 32-byte key for this domain. Do not sign the raw
-   v1/v2 envelope or arbitrary submitted fields. Pin the source profile,
-   policy, and TZDB to the release. A change fences old receipts, rather
-   than silently reinterpreting their zone.
+   `cashneuro-statement-declared-calendar/2\0`. It binds exact owner,
+   generation, batch, file, account, inclusive dates, operation axis,
+   signed UTC boundaries and closure timestamp, normalized row membership
+   and count, separate live import state digest, reviewed profile/key and
+   pinned source calendar/TZDB. It compares the independently reconstructed
+   current rows, including signed minor amounts and both date fields, not a
+   browser-provided digest. Derive a separate 32-byte key for this domain.
+   Do not sign a raw import envelope or promote the earlier
+   calendar-only v1 receipt. Pin the profile, policy, and TZDB to the release.
 3. Compute the live state digest under the same authorization/lock from
    the existing durable file identity, relevant source and reconciliation
    metadata and lineage. Clear/invalidate affected receipts on semantic
@@ -82,10 +85,11 @@ Even a verified declared interval does not attest all personal finances.
    independent gates: existing row/balance reconciliation and verified
    declared calendar compatibility with the true request profile and date
    basis. The dormant proof accepts only the same named calendar under the
-   same TZDB (canonical IANA alias equality); it does not calculate midnight,
-   assert membership of timestamped operations, confer access, or clip the
-   requested window. Reuse the guarded operation-date checks and prove
-   full continuous coverage over the selected accounts. Unknown/mismatch
+   same TZDB (canonical IANA alias equality) and operation-date axis. Both
+   signed boundaries must round-trip to the corresponding local midnights;
+   the window must have closed no later than request as-of. This verifies
+   one statement only. It does not confer access, clip the requested window,
+   or prove continuous coverage across all selected accounts. Unknown/mismatch
    must not provide exact zero, delta or a Ref; distinguish verified
    observation from completeness. If the operation-date assignment
    itself is ambiguous, don't show even a partial period total.

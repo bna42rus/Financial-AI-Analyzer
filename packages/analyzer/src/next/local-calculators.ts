@@ -11,6 +11,7 @@ import {depositContractLabels,isDepositContractKind} from '../deposit-contract-c
 import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
+import {savingsGoalLexical} from '../savings-goal-lexical.ts';
 import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
@@ -116,8 +117,8 @@ function calendarEntries(value:string):CalendarEntry[]|null{
 }
 const annual:Field=['annualRatePercent','ставка',localLoanRate];
 const term:Field=['months','срок',months];
-const initial:Field=['initialRubles','начальная сумма',money];
-const target:Field=['targetRubles','цель',money];
+const initial:Field=['initialRubles',savingsGoalLexical.fields.initialRubles,money];
+const target:Field=['targetRubles',savingsGoalLexical.fields.targetRubles,money];
 const addition:Field=['monthlyAdditionRubles','ежемесячное пополнение',money];
 const payment:Field=['monthlyPaymentRubles','ежемесячный платеж',money];
 const principal:Field=['principalRubles','сумма',money];
@@ -255,7 +256,7 @@ const calculators:readonly Calculator[]=[
  {kind:'real_return',names:['реальная доходность'],fields:[['netReturnPercent','чистая доходность',signedRate],['inflationPercent','инфляция',signedRate]]},
  {kind:'loan_capacity',names:['доступная сумма кредита'],fields:[payment,annual,term]},
  {kind:'loan_term',names:['срок погашения кредита','кредитка с фиксированным минимальным платежом'],fields:[principal,annual,payment]},
- {kind:'savings_goal',names:['ежемесячный взнос на цель','накопить к сроку'],fields:[target,initial,annual,term]},
+ {kind:'savings_goal',names:savingsGoalLexical.titles,fields:[target,initial,annual,term]},
  {kind:'goal_term',names:['срок накопления'],fields:[target,initial,annual,addition]},
  {kind:'refinance',names:['рефинансирование'],fields:[
   ['principalRubles','остаток',money],['currentRatePercent','текущая ставка',localLoanRate],['currentMonths','оставшийся срок',months],

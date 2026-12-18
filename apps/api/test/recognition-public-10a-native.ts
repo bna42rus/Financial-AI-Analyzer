@@ -4,6 +4,7 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import { isDeepStrictEqual as same } from 'node:util';
 import { calculatorVersion, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
+import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import type { ScenarioResult } from '../../../packages/analyzer/src/scenario-calculators.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { evaluateChecks } from '../../../scripts/analyzer-acceptance-fixture.ts';
@@ -24,7 +25,8 @@ const fields=(x:Obj,ks:readonly string[])=>Object.keys(x).length===ks.length&&ks
 const hash=(x:unknown)=>recognitionDigest(x as JsonValue);
 const signature=(x:Obj)=>[x.action,x.subject,x.operation];
 const scenarioVersion:ScenarioResult['version']='cashneuro-scenario/1';
-const owners=new Set(['deposit','loan','percentage']), ajv=new Ajv2020({strictTypes:false,ownProperties:true});
+const savingsGoal='savings_goal';
+const owners=new Set(['deposit','loan','percentage',savingsGoal]), ajv=new Ajv2020({strictTypes:false,ownProperties:true});
 const entries=recognitionCalculatorDescriptors().flatMap(([owner,leaf])=>{
  if(!owners.has(owner))return [];
  const variant=leaf.variants.find(v=>v.variant==='registered');
@@ -50,6 +52,22 @@ function parts(proof:Obj,original:string){
  return seen;
 }
 const isSpan=(a:Span,b:Span)=>a.start===b.start&&a.end===b.end;
+const label=(s:string)=>s.toLocaleLowerCase('ru').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
+const explicitCalculation=/^(?:(?:рас|по|под)счита(?:й(?:те)?|ть)|вычисли(?:те)?|вычислить)$/u;
+const onceSeparated=/^[ \t\r\n\u00a0\u202f]*[:;,\n][ \t\r\n\u00a0\u202f]*$/u;
+const roleSeparated=/^(?:[ \t\u00a0\u202f]+|[ \t\u00a0\u202f]*:[ \t\u00a0\u202f]*)$/u;
+
+/** Independent completeness check. It audits the supplied span partition
+ * rather than deriving or consulting the runtime binder's selected role order. */
+function completeGoalExtents(t:string,head:Span,fields:readonly Readonly<{role:Span;value:Span}>[]){
+ let at=head.end;
+ for(const {role,value} of [...fields].sort((a,b)=>a.role.start-b.role.start)){
+  if(at>=role.start||!onceSeparated.test(t.slice(at,role.start))||role.end>value.start||
+     !roleSeparated.test(t.slice(role.end,value.start)))return false;
+  at=value.end;
+ }
+ return /^[.?!]?\s*$/u.test(t.slice(at));
+}
 
 /** Return NOT_RUN for an unsupported profile, FAIL only for a contradiction
  * in a supported, complete and authenticated source/plan/native receipt. */
@@ -89,11 +107,26 @@ export function grade10ANativePlan(input:Readonly<{
   function hit(s:Span,kind:string,key:string){
    return lex.some(x=>!x.quoted&&x.kind===kind&&x.key===key&&isSpan(s,x));
   }
-  if(source.evidence.syntax.length||
-     (act.atom.role==='arithmetic_calculation'?!hit(act,'action','compute'):
+  if(source.evidence.syntax.length)return 'FAIL';
+  const goal=entry.owner===savingsGoal;
+  if(goal){
+   const named=savingsGoalLexical.titles.some(title=>title===label(original.slice(subject.start,subject.end)));
+   const dictionaryHead=hit(subject,'operation',savingsGoal)||
+     typeof task.operation==='string'&&hit(subject,'metric',task.operation);
+   if(!named&&!dictionaryHead)return 'FAIL';
+   const verb=label(original.slice(act.start,act.end));
+   const atStart=original.slice(0,act.start).trim()==='';
+   if(act.atom.role==='complete_hypothetical_goal'){
+    if(!atStart||!named||!isSpan(act,subject))return 'FAIL';
+   }else if(act.atom.role!=='arithmetic_calculation'||!atStart||!hit(act,'action','compute')||
+     !(verb==='сколько'&&act.start===subject.start&&act.end<subject.end&&dictionaryHead||
+       explicitCalculation.test(verb)&&act.end<subject.start&&/^\s+$/u.test(original.slice(act.end,subject.start))))
+    return 'FAIL';
+  }else if((act.atom.role==='arithmetic_calculation'?!hit(act,'action','compute'):
       act.atom.role!=='complete_hypothetical_product'||!isSpan(act,subject))||
      (entry.owner!=='percentage'&&!hit(subject,'subject',entry.owner)))return 'FAIL';
   const native:Obj={kind:entry.owner}, ranges=new Map<string,Span>();
+  const declared:{role:Span;value:Span}[]=[];
   if(Object.keys(params).some(k=>!entry.layout.some(g=>g.key===k)))return 'FAIL';
   for(const slot of entry.layout){
    if(!Object.hasOwn(params,slot.key)){if(slot.required)return 'FAIL';continue;}
@@ -103,9 +136,15 @@ export function grade10ANativePlan(input:Readonly<{
    if(!r||!v||r.atom.role!==slot.key||v.atom.role!==slot.key||r.atom.unit!==v.atom.unit||
       [...ranges.values()].some(s=>s.start<v.end&&v.start<s.end))return 'FAIL';
    ranges.set(slot.key,v);
+   if(goal){
+    const imported=savingsGoalLexical.fields[member.name as keyof typeof savingsGoalLexical.fields];
+    if(!hit(r,'parameter',slot.key)&&!(typeof imported==='string'&&imported===label(original.slice(r.start,r.end))))
+      return 'FAIL';
+    declared.push({role:r,value:v});
+   }
    if(['money','integer','percentage'].includes(schema.type??'')){
     const normalizedPrefix=original.slice(r.start,v.start).trim().toLocaleLowerCase('ru-RU');
-    const normalizationScope=r.end===v.end&&r.start<v.start&&normalizedPrefix==='под'?
+    const normalizationScope=goal||r.end===v.end&&r.start<v.start&&normalizedPrefix==='под'?
       'complete_nominal_fixed_product':'registered_calendar_term';
     const candidate=proposeRecognitionScalarAt(source,{frame,executionKey:entry.executionKey,variant:'registered',
       path:[slot.key],mode:'hypothesis',normalizationScope},budget,v);
@@ -116,7 +155,7 @@ export function grade10ANativePlan(input:Readonly<{
     const typeOwned=entry.owner!=='percentage'&&(isSpan(r,v)&&schema.type==='money'||
       r.end===v.end&&r.start<v.start&&((schema.type==='percentage'&&normalizedPrefix==='под')||
         (schema.type!=='percentage'&&normalizedPrefix==='на')));
-    if(!hit(r,'parameter',slot.key)&&!typeOwned&&!(entry.owner==='percentage'&&isSpan(r,candidate.spans.unit)))return 'FAIL';
+    if(!goal&&!hit(r,'parameter',slot.key)&&!typeOwned&&!(entry.owner==='percentage'&&isSpan(r,candidate.spans.unit)))return 'FAIL';
     native[member.name]=candidate.legacyValue;
    }else if(schema.type==='enum'||schema.type==='boolean'){
     const variants=lex.filter(x=>!x.quoted&&x.kind==='enum'&&x.start===v.start&&x.end<=v.end&&x.key.startsWith(slot.key+'.')&&
@@ -141,7 +180,7 @@ export function grade10ANativePlan(input:Readonly<{
    if(!share||!base||share.start!==subject.start||base.end!==subject.end||share.end>=base.start||
       original.slice(share.end,base.start).trim().toLocaleLowerCase('ru-RU')!=='от')return 'FAIL';
   }
-  if(!entry.validate(native))return 'FAIL';
+  if(goal&&!completeGoalExtents(original,subject,declared)||!entry.validate(native))return 'FAIL';
   const parsed=parseCalculatorInput(native),step={id,action:'compute',operation:entry.executionKey,inputs:params};
   if(!same(plan.plan,{steps:[step],outputs:[{ref:id,output:recognitionResultKey}]})||!same(plan.visibleRoots,[id])||
      !same(execution.nodeStates,[[id,'ok']])||!Array.isArray(execution.outputs)||execution.outputs.length!==1)return 'FAIL';
@@ -149,7 +188,7 @@ export function grade10ANativePlan(input:Readonly<{
   if(!obj(root)||root.id!==id||root.status!=='ok'||!Array.isArray(root.outputs)||root.outputs.length!==1||!obj(root.outputs[0])||
      root.outputs[0].key!==recognitionResultKey||!obj(root.outputs[0].fact))return 'FAIL';
   const f=root.outputs[0].fact,p=f.provenance,actual=f.value;
-  const version=entry.owner==='percentage'?scenarioVersion:calculatorVersion;
+  const version=entry.owner==='percentage'||goal?scenarioVersion:calculatorVersion;
   if(f.quality==='unavailable')return 'NOT_RUN';
   if(f.quality!=='exact'||f.type!=='display_result'||f.role!=='display'||f.referenceEligible!==false||
      f.producer!==id||f.output!==recognitionResultKey||f.basisDigest!==published.basisDigest||

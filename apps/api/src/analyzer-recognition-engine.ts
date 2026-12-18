@@ -170,10 +170,11 @@ const integer = /^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u;
 const object = (value: JsonValue | undefined): value is JsonObject => value !== null && value !== undefined &&
   typeof value === 'object' && !Array.isArray(value);
 
-const nativeOwners = new Set(['loan', 'deposit', 'percentage']);
+const nativeOwners = new Set(['loan', 'deposit', 'percentage', 'savings_goal']);
 const formulaOwner = 'financial_expression';
 const nativeLabels: Readonly<Record<string, string>> = {
-  loan: 'Кредит', deposit: 'Вклад', percentage: 'Процент от суммы', [formulaOwner]: 'Пользовательская формула',
+  loan: 'Кредит', deposit: 'Вклад', percentage: 'Процент от суммы', savings_goal: 'План накопления на цель',
+  [formulaOwner]: 'Пользовательская формула',
 };
 type RootOutput = NonNullable<Staged['execution']>['outputs'][number];
 
@@ -232,7 +233,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       const rendered = fact.provenance.renderedText;
       if (typeof rendered !== 'string' || !rendered.trim()) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
       text = rendered;
-    } else text = calculatorText(calculation);
+    } else text = calculatorText(calculation) +
+      (calculation.kind === 'savings_goal' ? ' ' + calculation.assumptions.join(' ') : '');
     return { label: nativeLabels[fact.provenance.owner]!, answer: { registryVersion, mode, calculation, text } };
   }
   const metric = fact.provenance.metric, period = fact.provenance.period;

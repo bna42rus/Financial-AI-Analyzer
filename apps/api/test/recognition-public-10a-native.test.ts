@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { loadRecognitionRegression } from '../../../scripts/analyzer-recognition-regression.ts';
+import { parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
 import { bindRecognitionCalculatorQuery } from '../src/analyzer-recognition-calculator-binding.ts';
 import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
 import { recognitionExecutionKey,recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
@@ -198,4 +199,56 @@ if(publicPackage)test('all four exact public 10A fixtures support the native exe
   const f=fixture(index<2?'deposit':'loan',turn.expected.text);
   assert.deepEqual(grade10AStructures(f,validators,turn.expected),{...pass,execution_facts:'PASS'},id);
  }
+});
+
+const frozenGoals=()=>parseAcceptanceFixture(readFileSync(new URL(
+ '../../../docs/architecture/analyzer-v2/fixtures/empty-calculators-and-routes.json',import.meta.url),'utf8'
+)).scenarios.filter(s=>s.id==='goal-monthly'||s.id.startsWith('saving-goal-'));
+
+test('five untouched public 10A fixed goals independently certify complete extents, typed Plan and zero-rate schedule',()=>{
+ const original=frozenGoals();
+ assert.equal(original.length,5);
+ for(const scenario of original){
+  assert.equal(scenario.turns.length,1);
+  const t=scenario.turns[0]!,f=fixture('savings_goal',t.text);
+  assert.deepEqual(grade10AStructures(f,validators,t),{...pass,execution_facts:'PASS'},scenario.id);
+  assert.deepEqual(grade10AStructures(f,validators,f.expected),pass,'a proved Plan with only a kind oracle is not enough');
+ }
+});
+
+test('same-deadline forged goals, typed unit claims, incomplete or untyped oracle cannot pass the independent gate',()=>{
+ const t=frozenGoals().find(s=>s.id==='goal-monthly')!.turns[0]!;
+ for(const alter of [
+  (f:ReturnType<typeof fixture>)=>{
+   const arm=f.proof.obligations.find(o=>o.id.endsWith('savings.annualRate:value'))!;
+   Object.assign(arm.atom,{unit:'percent_per_year',normalization:undefined});
+  },
+  (f:ReturnType<typeof fixture>)=>{
+   const arm=f.proof.obligations.find(o=>o.id.endsWith('savings.initialCapital:role'))!;
+   Object.assign(arm,{end:arm.end-1});
+  },
+ ]){const f=fixture('savings_goal',t.text);alter(f);
+  assert.deepEqual(grade10AStructures(f,validators,t),{semantic_schema:'PASS',plan_types_graph:'FAIL'});
+ }
+ for(const change of [
+  // The unchanged legacy monthly and ending numbers still match: an extra
+  // kopeck is moved between two periods in *both* re-signed results.
+  (r:Record<string,unknown>&{rows:Record<string,unknown>[]})=>{
+   r.rows[0]!.amountMinor='1000001';r.rows[0]!.closingMinor='3000001';r.rows[1]!.amountMinor='999999';
+  },
+  (r:Record<string,unknown>)=>{(r.metrics as Record<string,unknown>[])[1]!.metricId='actual_transfer';},
+  (r:Record<string,unknown>)=>{(r.metrics as Record<string,unknown>[])[1]!.unit='count';},
+  (r:Record<string,unknown>)=>{r.hiddenNetAmountMinor='10000';},
+ ]){const f=fixture('savings_goal',t.text);setBoth(f,change);f.rebind();
+  assert.deepEqual(grade10AStructures(f,validators,t),{...pass,execution_facts:'FAIL'});
+ }
+ const smaller={...t,checks:t.checks.filter(c=>c.id!=='total')};
+ assert.deepEqual(grade10AStructures(fixture('savings_goal',t.text),validators,smaller),pass);
+ const wrong={...t,checks:t.checks.map(c=>c.id==='total'?{...c,value:'12000001'}:c)};
+ assert.deepEqual(grade10AStructures(fixture('savings_goal',t.text),validators,wrong),{...pass,execution_facts:'FAIL'});
+ const annual=fixture('savings_goal',
+  'Сколько откладывать к цели: ставка: 12% годовых; горизонт накопления: 1 месяц; имеющиеся накопления: 10000 рублей; цель накопления: 15000 рублей?');
+ assert.deepEqual(grade10AStructures(annual,validators,{...t,checks:t.checks.map(c=>c.id==='monthly'?{...c,value:'490000'}:
+  c.id==='total'?{...c,value:'1500000'}:c.id==='schedule'?{...c,value:1}:c)}),pass,
+  'a positive-rate goal cannot borrow the zero-rate execution grade');
 });

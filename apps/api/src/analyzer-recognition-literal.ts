@@ -94,7 +94,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     const normalization = destination.normalizationScope && sourceUnit !== slot.unit ?
       registeredRecognitionLiteralNormalization({executionKey:destination.executionKey,variant:destination.variant,
         role:key,slot,sourceUnit,decimal:n.value,consumedScale:n.consumedScale,scope:destination.normalizationScope}) : null;
-    if(normalization?.normalization==='explicit_zero_fixed_loan_rate_invariant'){
+    if(normalization?.normalization==='explicit_zero_fixed_loan_rate_invariant'||
+       normalization?.normalization==='explicit_zero_fixed_savings_goal_rate_invariant'){
       // An explicit cadence belongs to the entire literal, even if a caller
       // offered the shorter bare-percent prefix while testing role boundaries.
       let after=unit.end;

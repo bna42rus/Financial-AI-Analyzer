@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import { calculatorRateBasisPoints, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
+import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey, recognitionFamilyForOwner, recognitionLeafSignature } from './analyzer-recognition-catalogue.ts';
@@ -45,7 +46,8 @@ export function isIssuedRecognitionCalculatorClarification(gap:RecognitionCalcul
   return gaps.get(gap)===source && isIssuedRecognitionExtractionSource(source);
 }
 
-const active = new Set(['deposit','loan','percentage']);
+const savingsGoal='savings_goal';
+const active = new Set(['deposit','loan','percentage',savingsGoal]);
 const owners = new Map(recognitionCalculatorDescriptors().filter(([owner]) => active.has(owner)).map(([owner,leaf]) => {
   const shape = leaf.variants.find(x=>x.variant==='registered')!.input;
   return [owner,{leaf:recognitionLeafSignature(owner),surface:recognitionFamilyForOwner(owner)?.signature ?? recognitionLeafSignature(owner),
@@ -60,6 +62,28 @@ const trim = (t:string, a:number,b:number) => {
 };
 const overlap = (a:Span,b:Span)=>a.start<b.end && a.end>b.start;
 const fold = (s:string)=>s.toLocaleLowerCase('ru').replaceAll('ё','е');
+const labelFold=(s:string)=>fold(s).replace(/\s+/gu,' ').trim();
+const savingsGoalTitles=new Set<string>(savingsGoalLexical.titles);
+// In inherited named notation the label before its first parameter is the
+// complete native operation title, not a match of a random sentence prefix.
+function namedSavingsTitle(t:string,b:Span){
+  const at=t.slice(b.start,b.end).search(/[:;,\n]/u);
+  if(at<1)return;
+  const header=trim(t,b.start,b.start+at);
+  if(savingsGoalTitles.has(labelFold(t.slice(header.start,header.end))))return header;
+}
+function ownedAliasEnd(t:string,start:number,end:number,alias:string){
+  let at=start;
+  for(const [index,word] of alias.split(' ').entries()){
+    if(index){
+      const next=trim(t,at,end).start;if(next===at)return;
+      at=next;
+    }
+    if(at+word.length>=end||fold(t.slice(at,at+word.length))!==word)return;
+    at+=word.length;
+  }
+  if(ws.test(t[at]!))return at;
+}
 const hard = {schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',
   presentation:'pass',effects:'pass'} as const;
 // v4 'compute' also includes "compare", "analyze" and "show"; those verbs
@@ -200,18 +224,32 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const first=lex.find(x=>x.start===body.start&&x.kind==='action'&&x.key==='compute'&&arithmetic.has(fold(t.slice(x.start,x.end))));
     const after=first?trim(t,first.end,body.end):body;
     if(first&&after.start===first.end)return unresolved('unseparated_calculator_intent');
+    const goalMetric=owners.get(savingsGoal)?.surface.operation;
+    const goalHead=(x:Lex)=>x.kind==='operation'&&x.key===savingsGoal||
+      x.kind==='metric'&&x.key===goalMetric;
+    const headOwner=(x:Lex)=>goalHead(x)?savingsGoal:x.key;
+    // The pinned interrogative can introduce the named goal contribution
+    // operation itself. It is not a general implicit compute verb.
+    const goalQuestion=first||segment?undefined:lex.find(x=>x.start===body.start&&x.kind==='action'&&
+      x.key==='compute'&&fold(t.slice(x.start,x.end))==='сколько');
+    const declaredGoalTitle=namedSavingsTitle(t,after);
     const heads=lex.filter(x=>x.start===after.start&&((x.kind==='subject'&&nominal.get(fold(t.slice(x.start,x.end)))===x.key)||
-      (first&&x.kind==='operation'&&generalOperations.has(fold(t.slice(x.start,x.end))))));
-    // A standalone fully specified named product is conventional calculator
-    // input. It never gives implicit intent to effects, free percentages or
-    // parts of a larger request. Every parameter is still independently bound.
-    if(!first&&(segment||heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))
+      (first&&x.kind==='operation'&&generalOperations.has(fold(t.slice(x.start,x.end))))||
+      ((first||goalQuestion)&&goalHead(x))));
+    // Ordinary complete loan/deposit clauses and an explicit goal question
+    // have an independently named arithmetic owner. No implicit calculation
+    // is admitted inside a mixed/partial turn or for a free percentage.
+    if(!first&&(segment||(!declaredGoalTitle&&(heads.length!==1||
+      !(['loan','deposit'].includes(heads[0]!.key)||goalQuestion&&goalHead(heads[0]!))))))
       return unresolved('unproved_calculator_intent');
-    const named=heads.filter(x=>owners.has(x.key)&& /^\s*[:;\n,]/u.test(t.slice(x.end,after.end)));
+    const named=heads.filter(x=>owners.has(headOwner(x))&& /^\s*[:;\n,]/u.test(t.slice(x.end,after.end)))
+      .map(x=>({owner:headOwner(x),head:{start:x.start,end:x.end}}));
+    if(declaredGoalTitle&&!named.some(x=>x.owner===savingsGoal&&x.head.end===declaredGoalTitle.end))
+      named.push({owner:savingsGoal,head:declaredGoalTitle});
     let owner:string,head:Span,fields:Span[]=[];
     const bound:Slot[]=[];
     if(named.length===1){
-      const h=named[0]!; owner=h.key; head=h;
+      const title=named[0]!; owner=title.owner; head=title.head;const h=head;
       let at=h.end;while(at<after.end&&/[ \t\u00a0\u202f]/u.test(t[at]!))at++;
       const rest=trim(t,at+1,after.end);fields=pieces(t,rest,budget);
       if(!fields.length)return unresolved('incomplete_calculator_fields');
@@ -221,6 +259,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       if(!natural)return unresolved('unproved_product_terms');bound.push(...natural);
     }else{
       if(named.length)return unresolved('ambiguous_calculator_owner');
+      if(heads.some(goalHead))return unresolved('unproved_goal_terms');
       const of=[...t.slice(after.start,after.end).matchAll(/(?:^|\s)(от)(?=\s)/giu)];
       if(of.length!==1)return unresolved('unproved_calculator_owner');
       const at=after.start+of[0]!.index!+of[0]![0].length-2;
@@ -239,8 +278,21 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       budget.tick(lex.length+1);
       const explicit=t.slice(f.start,f.end).indexOf(':');
       const label=explicit<0?undefined:trim(t,f.start,f.start+explicit);
-      const matches=lex.filter(x=>x.kind==='parameter'&&x.start===f.start&&x.end<f.end&&
+      const matches:(Span&{key:string})[]=lex.filter(x=>x.kind==='parameter'&&x.start===f.start&&x.end<f.end&&
         (label?x.end===label.end:ws.test(t[x.end]!))&&meta.roles.has(x.key));
+      if(owner===savingsGoal){
+        // Native named compatibility labels have authority only inside this
+        // independently fixed goal. Map through its active registry layout.
+        for(const [key,role] of meta.roles){
+          const nativeName=role.members[0]?.name;
+          if(role.indexed||role.members.length!==1||!nativeName||!Object.hasOwn(savingsGoalLexical.fields,nativeName))continue;
+          const alias=savingsGoalLexical.fields[nativeName as keyof typeof savingsGoalLexical.fields];
+          const end=label?(labelFold(t.slice(label.start,label.end))===alias?label.end:undefined):
+            ownedAliasEnd(t,f.start,f.end,alias);
+          if(end!==undefined&&end<f.end&&!matches.some(x=>x.key===key&&x.start===f.start&&x.end===end))
+            matches.push({start:f.start,end,key});
+        }
+      }
       // A label can also name different domains. Only one slot of the
       // independently fixed owner may fit, and even that slot must consume
       // the entire right-hand side. Prefer nothing merely by dictionary rank.
@@ -258,7 +310,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             options.push({key:m.key,normalized:value,native:value,sourceUnit:null,roleSpan:m,valueSpan:rhs});
           }
         }else{
-          const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[m.key],mode:'hypothesis',normalizationScope:'registered_calendar_term'},budget,rhs);
+          const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:[m.key],mode:'hypothesis',normalizationScope:owner===savingsGoal?'complete_nominal_fixed_product':'registered_calendar_term'},budget,rhs);
           if(val.status==='scalar_proposal') options.push({key:m.key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,normalization:val.normalization,roleSpan:m,valueSpan:rhs});
         }
       }
@@ -277,7 +329,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const add=(id:string,kind:Atom['kind'],path:string[],value:JsonValue,role:string,unit:string|null,s:Span,normalization?:Atom['normalization'])=>{
       obligations.push({id:extent.id+':'+id,atom:{branch:extent.id,owner,kind,path,normalized:value,role,unit,...(normalization?{normalization}:{}),polarity:'positive',scope:'hypothetical'},start:s.start,end:s.end});
     };
-    add('intent','intent',['action'],meta.surface.action,first?'arithmetic_calculation':'complete_hypothetical_product',null,first??head);
+    add('intent','intent',['action'],meta.surface.action,first||goalQuestion?'arithmetic_calculation':owner===savingsGoal?'complete_hypothetical_goal':'complete_hypothetical_product',null,first??goalQuestion??head);
     add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,head);
     add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,head);
     for(const x of bound){
