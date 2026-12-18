@@ -129,6 +129,47 @@ test('unknown delivery and absent certification cannot start execution or anothe
   assert.equal(absent.seen.dispatch, 0);
 });
 
+test('a mutable candidate cannot replace a verified amount during a later authorization check', async () => {
+  const h = harness('model');
+  const pendingNodes = [{ ...node, parameters: { ...node.parameters } }];
+  let mutate = false;
+  const ports: RecognitionCoordinatorPorts<string> = { ...h.ports,
+    async authorize() {
+      if (mutate) pendingNodes[0]!.parameters['deposit.principal'] = '1';
+      return true;
+    },
+    async verifyCandidate(...args) {
+      const checked = await h.ports.verifyCandidate(...args);
+      mutate = true;
+      return { ...checked, branches: checked.branches.map(branch => ({ ...branch, nodes: pendingNodes })) };
+    },
+  };
+  const result = await coordinateRecognitionTurn(input(), ports);
+  assert.equal(result.status, 'committed');
+  assert.equal(result.result.outcomes[0]?.nodes?.[0]?.parameters?.['deposit.principal'], '12500000');
+  assert.equal(pendingNodes[0]!.parameters['deposit.principal'], '1');
+});
+
+test('an authorized historical view cannot be promoted into a command by its resolution port', async () => {
+  const h = harness('local');
+  const result = await coordinateRecognitionTurn(input(), { ...h.ports,
+    async bind(source) { return { ...source, partition: 'exact_partition', branches: [{ id: 'view', facts, nodes: [], mode: 'view' }] }; },
+    async resolveViewsAndCommands() { return [{ id: 'view', status: 'command_ready' }]; },
+  });
+  assert.deepEqual(result, { status: 'blocked', detail: 'view_receipt' });
+  assert.equal(h.seen.released, 1);
+});
+
+test('a fully blocked compiled graph cannot commit a ready branch', async () => {
+  const h = harness('local');
+  const result = await coordinateRecognitionTurn(input(), { ...h.ports,
+    async graph() { return { nodes: [{ ...node, blocked: true }], bindings: [] }; },
+  });
+  assert.equal(result.status, 'committed');
+  assert.equal(result.result.outcomes[0]?.status, 'unresolved');
+  assert.equal(h.seen.calculate, 0);
+});
+
 test('model-only interpretation requires all hard checks and never admits an effect', () => {
   const safe = { ...facts, origin: 'model' as const, proof: 'model_only' as const,
     hardChecks: Array<'pass'>(9).fill('pass') };

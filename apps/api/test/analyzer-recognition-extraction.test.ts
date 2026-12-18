@@ -34,13 +34,15 @@ test('quoted candidates retain their source location, and stale entity scope rev
 });
 
 test('invalid compound numbers cannot yield smaller usable amounts', () => {
-  for (const raw of ['12 34', '1 234 56', '1.234,56', '1e6.5', '1_000', '1’000', '1\u200b000', '２３', '²', '2²']) {
+  for (const raw of ['12 34', '1 234 56', '1.234,56', '1e6.5', '1e−6', '10 - ±20', '10+-20', '12\t345',
+    '1_000', '1’000', '1\u200b000', '２３', '²', '2²']) {
     const result = extract('Сумма ' + raw);
     assert.deepEqual(result.numbers.map(item => [item.raw, item.alternatives]), [[raw, []]], raw);
   }
   assert.deepEqual(extract('Сумма 12\u202f345,60').numbers[0]?.alternatives, [{ kind: 'decimal', value: '12345.60' }]);
   assert.deepEqual(extract('Сумма 10 – 20').numbers[0]?.alternatives.map(row => row.kind), ['range', 'expression']);
   assert.deepEqual(extract('Сумма − 20').numbers[0]?.alternatives, [{ kind: 'decimal', value: '-20' }, { kind: 'expression' }]);
+  assert.deepEqual(extract('-'.repeat(2048) + ' текст 42').numbers.map(row => row.raw), ['42']);
 });
 
 test('date candidates preserve other interpretations and invalid calendar days stay unresolved', () => {

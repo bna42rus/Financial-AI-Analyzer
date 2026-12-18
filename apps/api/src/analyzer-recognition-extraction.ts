@@ -91,8 +91,17 @@ const startsWord = (text: string) => /[\p{L}\p{N}\p{M}_]/u.test(text);
 const codeAt = (text: string, at: number) => String.fromCodePoint(text.codePointAt(at) ?? 32);
 const codeBefore = (text: string, at: number) => Array.from(text.slice(Math.max(at - 2, 0), at)).at(-1) ?? '';
 const order = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-const numeric = /(?:[+−\-±][ \u00a0\u202f]*)*\p{N}+(?:(?:[ \u00a0\u202f]*[+−\-–—×÷*/][ \u00a0\u202f]*|[.,/:_'’\p{Cf}]+|[eE][+\-]?|[ \u00a0\u202f]+)\p{N}+)*/gu;
-const decimal = /^([+−-]?[ \u00a0\u202f]*)([0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,]([0-9]+))?$(?![\s\S])/u;
+const horizontal = String.raw`[\t \u00a0\u202f]`;
+const signChain = String.raw`(?:[+−\-±]${horizontal}*)*`;
+// Scan the whole envelope before classifying it. Repeated operators and
+// exponent signs belong to the damaged fragment, rather than its children.
+const operators = String.raw`${horizontal}*(?:[+−\-±–—×÷*/]${horizontal}*)+`;
+const separators = String.raw`(?:${operators}|[.,/:_'’\p{Cf}]+|[eE]${signChain}|${horizontal}+)`;
+const numeric = new RegExp(String.raw`${signChain}\p{N}+(?:${separators}\p{N}+)*`, 'yu');
+const sign = /[+−\-±]/u;
+const horizontalSpace = /[\t \u00a0\u202f]/u;
+const numericHead = /\p{N}/u;
+const decimal = /^([+−-]?[\t \u00a0\u202f]*)([0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,]([0-9]+))?$(?![\s\S])/u;
 function alternatives(raw: string): Alternative[] {
   if (raw.replace(/[^0-9]/g, '').length > 64) return [];
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(raw);
@@ -110,8 +119,8 @@ function alternatives(raw: string): Alternative[] {
   }
   const time = /^(\d{1,2}):(\d{2})$/u.exec(raw);
   if (time) return [{ kind: 'ratio' }, ...(Number(time[1]) < 24 && Number(time[2]) < 60 ? [{ kind: 'time' as const, value: raw }] : [])];
-  if (/^\d+[ \u00a0\u202f]*[−–—-][ \u00a0\u202f]*\d+$/u.test(raw)) return [{ kind: 'range' }, { kind: 'expression' }];
-  if (/^\d+[ \u00a0\u202f]*[+×÷*/][ \u00a0\u202f]*\d+$/u.test(raw)) return [{ kind: 'expression' }];
+  if (/^\d+[\t \u00a0\u202f]*[−–—-][\t \u00a0\u202f]*\d+$/u.test(raw)) return [{ kind: 'range' }, { kind: 'expression' }];
+  if (/^\d+[\t \u00a0\u202f]*[+×÷*/][\t \u00a0\u202f]*\d+$/u.test(raw)) return [{ kind: 'expression' }];
   const magnitude = decimal.exec(raw);
   if (!magnitude) return [];
   const [whole, fraction] = [magnitude[2]!.replace(/[ \u00a0\u202f]/g, ''), magnitude[3]];
@@ -201,12 +210,29 @@ export function extractRecognitionEvidence(
         }
       }
     }
-    for (const match of text.matchAll(numeric)) {
-      budget.tick(match[0].length);
-      const raw = match[0].trim();
-      const start = match.index! + match[0].indexOf(raw), span = { start, end: start + raw.length };
+    for (let at = 0; at < text.length;) {
+      const start = at, head = codeAt(text, at);
+      budget.tick();
+      if (sign.test(head)) {
+        // Skip a sign run with no following number in one pass. A global
+        // regex would retry every suffix of the run in a damaged input.
+        do {
+          at++;
+          while (horizontalSpace.test(text[at] ?? '')) { budget.tick(); at++; }
+          budget.tick();
+        } while (sign.test(text[at] ?? ''));
+      }
+      if (!numericHead.test(codeAt(text, at))) {
+        if (at === start) at += head.length;
+        continue;
+      }
+      numeric.lastIndex = start;
+      const raw = numeric.exec(text)![0];
+      budget.tick(raw.length);
+      const span = { start, end: start + raw.length };
+      at = span.end;
       let before = start - 1;
-      while (before >= 0 && /[ \u00a0\u202f]/u.test(text[before]!)) { budget.tick(); before--; }
+      while (before >= 0 && horizontalSpace.test(text[before]!)) { budget.tick(); before--; }
       const candidates = alternatives(raw);
       const operator = /^[+−-]/u.test(raw) && /[0-9)]/u.test(text[before] ?? '');
       numbers.push({ ...span, raw, quoted: quoted(span), alternatives: operator ? candidates.filter(candidate => candidate.kind !== 'decimal') : candidates });

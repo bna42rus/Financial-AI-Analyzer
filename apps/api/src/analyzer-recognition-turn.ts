@@ -66,6 +66,7 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
 const ready = (outcome: Terminal) => outcome.status === 'semantic_ready' || outcome.status === 'interpreted_needs_compilation';
 const resolution = (value: RecognitionDecision): value is Resolution =>
   value === 'resolve_access' || value === 'repair_once' || value === 'check_catalog';
+const snapshot = <T>(value: T) => freezeRecognitionValue(structuredClone(value));
 function rowsMatch(actual: readonly { id: string }[], expected: readonly { id: string }[]) {
   const keys = new Set(expected.map(row => row.id));
   return actual.length === keys.size && new Set(actual.map(row => row.id)).size === keys.size && actual.every(row => keys.has(row.id));
@@ -80,7 +81,7 @@ export async function coordinateRecognitionTurn<Ticket>(
   ports: RecognitionCoordinatorPorts<Ticket>,
 ) {
   const { requestId, original, basis, deadline, tailMs, certificate, deploymentScope, primaryProfileId, maxOutputTokens } =
-    freezeRecognitionValue(structuredClone(input));
+    snapshot(input);
   const blocked = (detail: string) => ({ status: 'blocked' as const, detail });
   if (!requestId || !original.trim() || original.length > 16384 || basis.registryVersion !== recognitionWire.registry.version ||
       !Number.isFinite(deadline) || deadline <= ports.now() || deadline > ports.now() + 110000) return blocked('basis_or_deadline');
@@ -91,7 +92,8 @@ export async function coordinateRecognitionTurn<Ticket>(
     if (!await ports.authorize(frame)) return blocked('access');
     claim = await ports.claim(frame);
     if (claim.state === 'replay') {
-      return await ports.authorize(frame) ? { status: 'replay' as const, result: claim.result } : blocked('access');
+      const result = snapshot(claim.result);
+      return await ports.authorize(frame) ? { status: 'replay' as const, result } : blocked('access');
     }
   } catch {
     return blocked('request_admission');
@@ -138,9 +140,9 @@ export async function coordinateRecognitionTurn<Ticket>(
         if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
         for (const branch of group) attempts.add(kind === 'repair_once' ? kind : [origin, kind, branch.id].join(':'));
         try {
-          const next = await ports.resolve(kind, group, source, frame, budget);
+          const next = snapshot(await ports.resolve(kind, Object.freeze(group), source, frame, budget));
           if (!rowsMatch(next, group)) throw new TypeError('ANALYZER_RESOLUTION_RECEIPT');
-          resolved.push(...next.map(branch => ({ ...branch, facts: { ...branch.facts,
+          resolved.push(...next.map(branch => freezeRecognitionValue({ ...branch, facts: { ...branch.facts,
             ...(kind === 'repair_once' ? { repairUsed: true } : {}), ...(kind === 'resolve_access' ? { accessAttempted: true } : {}),
           } })));
         } catch {
@@ -152,9 +154,9 @@ export async function coordinateRecognitionTurn<Ticket>(
   }
   try {
     if (!await current()) return blocked('basis_changed');
-    const source = freezeRecognitionValue(structuredClone(await ports.extract(original, frame, budget)));
+    const source = snapshot(await ports.extract(original, frame, budget));
     if (!sameReceipt(source)) return blocked('source_receipt');
-    const local = freezeRecognitionValue(structuredClone(await ports.bind(source, frame, budget)));
+    const local = snapshot(await ports.bind(source, frame, budget));
     const ids = new Set(local.branches.map(branch => branch.id));
     if (!sameReceipt(local) || !local.branches.length || local.branches.some(branch => !branch.id) ||
         ids.size !== local.branches.length || !['exact_partition', 'opaque'].includes(local.partition) ||
@@ -169,9 +171,10 @@ export async function coordinateRecognitionTurn<Ticket>(
     }
     await classify(local.branches.filter(branch => !branch.mode), source, 'local');
     if (needs.length) {
+      Object.freeze(needs);
       let verified: Bound | null = null;
       try {
-        const slice = await ports.project(needs, source, frame, budget);
+        const slice = snapshot(await ports.project(needs, source, frame, budget));
         if (!slice.canValidate || !slice.fullSource) throw new TypeError('ANALYZER_PROJECTION_INCOMPLETE');
         const projectionBasis = { requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest,
           contextDigest: recognitionDigest([...slice.context]) };
@@ -187,7 +190,7 @@ export async function coordinateRecognitionTurn<Ticket>(
         if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
         const normalized = partitionRecognitionReply(reply.value, projection, projectionBasis, budget,
           id => ports.sourceCase(id, source, frame));
-        const checked = await ports.verifyCandidate(normalized, projection, needs, source, local.branches, frame, budget);
+        const checked = snapshot(await ports.verifyCandidate(normalized, projection, needs, source, local.branches, frame, budget));
         if (!sameReceipt(checked) || !checked.fullCoverage || !checked.localPreserved || !rowsMatch(checked.branches, needs)) {
           throw new TypeError('ANALYZER_VALIDATION_RECEIPT');
         }
@@ -199,8 +202,10 @@ export async function coordinateRecognitionTurn<Ticket>(
     }
     if (!await current()) return blocked('basis_changed');
     if (unresolvedData.length) {
-      const resolved = await ports.resolveData(unresolvedData, source, frame, budget);
-      if (!rowsMatch(resolved, unresolvedData) || resolved.some(row => row.status === 'ready_needs_data')) return blocked('data_receipt');
+      const resolved = snapshot(await ports.resolveData(Object.freeze(unresolvedData), source, frame, budget));
+      if (!rowsMatch(resolved, unresolvedData) || resolved.some(row => ['ready_needs_data', 'view_ready', 'command_ready'].includes(row.status))) {
+        return blocked('data_receipt');
+      }
       for (const row of resolved) {
         const modelOnly = unresolvedData.find(branch => branch.id === row.id)?.facts.proof === 'model_only';
         outcomes.set(row.id, modelOnly && ready(row) ? { ...row, status: 'interpreted_needs_compilation',
@@ -208,20 +213,25 @@ export async function coordinateRecognitionTurn<Ticket>(
       }
     }
     if (views.length) {
-      const resolved = await ports.resolveViewsAndCommands(views, source, frame, budget);
-      if (!rowsMatch(resolved, views) || resolved.some(row => row.status !== 'view_ready' && row.status !== 'command_ready')) return blocked('view_receipt');
+      if (!await current()) return blocked('basis_changed');
+      const modes = new Map(views.map(row => [row.id, row.mode + '_ready']));
+      const resolved = snapshot(await ports.resolveViewsAndCommands(Object.freeze(views), source, frame, budget));
+      if (!rowsMatch(resolved, views) || resolved.some(row => row.status !== modes.get(row.id))) return blocked('view_receipt');
       for (const row of resolved) outcomes.set(row.id, row);
     }
     if (!await current()) return blocked('basis_changed');
-    const ordered = local.branches.map(branch => outcomes.get(branch.id)!);
+    let ordered = snapshot(local.branches.map(branch => outcomes.get(branch.id)!));
     let execution: Staged['execution'] = null, planDigest: string | null = null;
     if (ordered.some(ready)) {
-      const graph = await ports.graph(ordered, source, frame, budget);
-      const { envelope } = await compileRecognitionPlan({ ...frame, ...graph }, ports.planProof, budget);
+      const { nodes, bindings } = await ports.graph(ordered, source, frame, budget);
+      if (!nodes.some(node => node.visible)) return blocked('graph_receipt');
+      const { envelope } = await compileRecognitionPlan({ nodes, bindings, ...frame }, ports.planProof, budget);
       if (envelope) {
         execution = await executeRecognitionPlan(envelope, ports.execution(ticket), budget);
         if (execution.status === 'stale' || execution.status === 'technical_block') return blocked(execution.status);
         planDigest = envelope.planDigest;
+      } else {
+        ordered = ordered.map(row => ready(row) ? { id: row.id, status: 'unresolved', detail: 'graph_blocked' } : row);
       }
     }
     const result = freezeRecognitionValue({ outcomes: ordered, execution, planDigest });
