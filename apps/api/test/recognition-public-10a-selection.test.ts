@@ -13,7 +13,7 @@ const sample=(id:string,dataSet='standard_ledger',route='server',execution?:stri
 test('public runner keeps official corpus order and explicitly reports unsupported lanes or datasets',()=>{
  const rows=[sample('beta'),sample('alpha','empty_workspace'),sample('gamma','standard_ledger','weak'),sample('delta','standard_ledger','server','isolated_read')];
  assert.deepEqual(selectPublic10ALedgerCases(rows,['delta/one','gamma/one','alpha/one','beta/one']).map(({caseId,blocked})=>[caseId,blocked]),
-  [['beta/one',null],['alpha/one','DATASET_NOT_SUPPORTED'],['gamma/one','LOCAL_ROUTE_NOT_DECLARED'],['delta/one','SPECIAL_EXECUTION_NOT_SUPPORTED']]);
+  [['beta/one',null],['alpha/one','DATASET_NOT_SELECTED'],['gamma/one','LOCAL_ROUTE_NOT_DECLARED'],['delta/one','SPECIAL_EXECUTION_NOT_SUPPORTED']]);
 });
 test('public runner refuses unknown, duplicate, private or detached/misordered dialogue rows before executing',()=>{
  const row=sample('base');
@@ -31,4 +31,16 @@ test('the fixture reserves one IP per fresh official chat and respects realistic
  // Validate the aggregate bound before accepting any of the turn bodies.
  const rows=Array(public10aMaxSelectedTurns+1).fill(sample('bounded'));
  assert.throws(()=>selectPublic10ALedgerCases(rows,['bounded/one']),/TURN_BUDGET/u);
+});
+
+test('each supported dataset has its own synthetic scope; mixed batches never reuse the wrong workspace',()=>{
+ const rows=[sample('credit','credit_ledger'),sample('goals','goal_history'),sample('common'),sample('empty','empty_workspace')];
+ const ids=rows.map(row=>row.caseId);
+ assert.deepEqual(selectPublic10ALedgerCases(rows,ids,'credit_ledger').map(c=>c.blocked),
+  [null,'DATASET_NOT_SELECTED','DATASET_NOT_SELECTED','DATASET_NOT_SELECTED']);
+ assert.deepEqual(selectPublic10ALedgerCases(rows,ids,'goal_history').map(c=>c.blocked),
+  ['DATASET_NOT_SELECTED',null,'DATASET_NOT_SELECTED','DATASET_NOT_SELECTED']);
+ assert.deepEqual(selectPublic10ALedgerCases(rows,ids,'empty_workspace').map(c=>c.blocked),
+  ['DATASET_NOT_SELECTED','DATASET_NOT_SELECTED','DATASET_NOT_SELECTED',null]);
+ assert.throws(()=>selectPublic10ALedgerCases(rows,ids,'other' as never),/DATASET_INVALID/u);
 });

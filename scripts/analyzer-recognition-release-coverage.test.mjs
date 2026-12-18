@@ -49,3 +49,13 @@ test('failure diagnostics whitelist public relative test locations; never log fa
  assert.deepEqual(data.counts,{tests:1,passed:null,failed:1,skipped:null,todo:null,cancelled:null});
  assert.ok(!JSON.stringify(data).includes('private')&&!JSON.stringify(data).includes('checkout'));
 });
+
+test('source-mapped declarations replace a transpiler location without exposing titles or payloads',()=>{
+ const file='/temporary/checkout/apps/api/test/analyzer-recognition-wire.test.ts';
+ const unknown={file,line:7,name:'user-generated question'};
+ const known={file,line:8,name:'committed assertion title'};
+ const data=safeFailureContext('authenticated_http_pg',{counts:{tests:2,failed:2}},[unknown,known],[file],
+   new Map([[file,new Map([['committed assertion title',137]])]]));
+ assert.deepEqual(data.publicTestLocations,['analyzer-recognition-wire.test.ts:137','analyzer-recognition-wire.test.ts:7']);
+ assert.ok(!JSON.stringify(data).includes('question')&&!JSON.stringify(data).includes('title'));
+});

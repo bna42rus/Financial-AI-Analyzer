@@ -3,6 +3,12 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { readAcceptanceBytes } from '../../../scripts/analyzer-acceptance-input.ts';
 import { loadRecognitionRegression } from '../../../scripts/analyzer-recognition-regression.ts';
+import type { SealedDataSet } from '../src/analyzer-acceptance-seal.ts';
+
+export type Public10aDataset=SealedDataSet|'empty_workspace';
+export function public10aSealedDataset(value:unknown):value is Public10aDataset{
+  return value==='standard_ledger'||value==='goal_history'||value==='credit_ledger'||value==='empty_workspace';
+}
 
 const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 // Pins are the approved public attachment bytes, not local fixture edits or
@@ -24,7 +30,8 @@ export function public10aCaseAddress(ordinal:number){
   return '192.0.2.'+(ordinal+2);
 }
 
-export function selectPublic10ALedgerCases(loaded:readonly Turn[],ids:readonly string[]):Admission[]{
+export function selectPublic10ALedgerCases(loaded:readonly Turn[],ids:readonly string[],dataSet:Public10aDataset='standard_ledger'):Admission[]{
+  if(!public10aSealedDataset(dataSet))throw Error('PUBLIC_10A_DATASET_INVALID');
   if(!ids.length||ids.length>public10aMaxCases||ids.some(id=>!validCase.test(id))||new Set(ids).size!==ids.length)
     throw Error('PUBLIC_10A_CASE_SELECTION_INVALID');
   const selected=new Set(ids),ordered=new Map<string,Turn[]>();
@@ -41,14 +48,15 @@ export function selectPublic10ALedgerCases(loaded:readonly Turn[],ids:readonly s
       throw Error('PUBLIC_10A_CASE_SEQUENCE_INVALID');
     let blocked:string|null=null;
     if(turns.some(t=>t.fixture.corpus!=='public_dev'))throw Error('PUBLIC_10A_PUBLIC_ONLY');
-    if(turns.some(t=>t.fixture.dataSet!=='standard_ledger'))blocked='DATASET_NOT_SUPPORTED';
+    if(turns.some(t=>t.fixture.dataSet!==dataSet))
+      blocked=public10aSealedDataset(turns[0]!.fixture.dataSet)?'DATASET_NOT_SELECTED':'DATASET_NOT_SUPPORTED';
     else if(turns.some(t=>t.fixture.execution!==undefined||t.expected.revisionMutation||t.expected.revisionQuery||
       t.expected.transportFault||t.expected.replayFault||t.expected.proposalOracle))blocked='SPECIAL_EXECUTION_NOT_SUPPORTED';
     else if(turns.some(t=>t.expected.route!=='server'))blocked='LOCAL_ROUTE_NOT_DECLARED';
     return {caseId,turns,blocked};
   });
 }
-export function loadPublic10ALedgerCases(directory:string,ids:readonly string[]){
+export function loadPublic10ALedgerCases(directory:string,ids:readonly string[],dataSet:Public10aDataset='standard_ledger'){
   const root=realpathSync(directory),migrationPath=join(root,'migration-index.json'),candidatesPath=join(root,'public-candidate-corpus.json');
   const migration=readAcceptanceBytes(migrationPath,4_000_000,'PUBLIC_10A_INDEX_REQUIRED');
   const candidates=readAcceptanceBytes(candidatesPath,500_000,'PUBLIC_10A_CANDIDATES_REQUIRED');
@@ -57,7 +65,11 @@ export function loadPublic10ALedgerCases(directory:string,ids:readonly string[])
   const loaded=loadRecognitionRegression(root,migration.text);
   // Even unused rows must stay public; this tool must never grade 10B.
   if(loaded.some(row=>row.fixture.corpus!=='public_dev'))throw Error('PUBLIC_10A_PUBLIC_ONLY');
-  const standard=loaded.filter(row=>row.fixture.dataSet==='standard_ledger');
-  return {cases:selectPublic10ALedgerCases(loaded,ids),standardInventory:{cases:new Set(standard.map(row=>row.caseId)).size,
-    turns:standard.length,oldChecks:standard.reduce((count,row)=>count+row.expected.checks.length,0)}};
+  const inventoryFor=(dataset:Public10aDataset)=>{
+    const rows=loaded.filter(row=>row.fixture.dataSet===dataset);
+    return {cases:new Set(rows.map(row=>row.caseId)).size,turns:rows.length,
+      oldChecks:rows.reduce((count,row)=>count+row.expected.checks.length,0)};
+  };
+  return {cases:selectPublic10ALedgerCases(loaded,ids,dataSet),standardInventory:inventoryFor('standard_ledger'),
+    selectedDatasetInventory:inventoryFor(dataSet)};
 }

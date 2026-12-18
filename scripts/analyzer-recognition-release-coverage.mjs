@@ -21,12 +21,27 @@ export function suiteVerdict(summary){
   [c.failed,c.cancelled,c.skipped,c.todo].every(v=>v===0));
 }
 const countFields=['tests','passed','failed','skipped','todo','cancelled'];
-export function safeFailureContext(phase,summary,failedCases,files){
+// tsx can report generated line 7/8 for dozens of real test declarations.
+// Exact source literals let us locate the authored declaration without
+// exposing the event title, exception, response, path or test input.
+function publicDeclarationLines(files){
+ const result=new Map();
+ for(const file of files){
+  const found=new Map(),lines=readFileSync(file,'utf8').split(/\r?\n/u);
+  for(const [i,line] of lines.entries()){
+   const name=/^\s*test\((['"])([^'"\\]{1,250})\1\s*,/u.exec(line)?.[2];
+   if(name)found.set(name,found.has(name)?null:i+1);
+  }
+  result.set(file, found);
+ }
+ return result;
+}
+export function safeFailureContext(phase,summary,failedCases,files,declarations=new Map()){
  if(!['local_modules','authenticated_http_pg'].includes(phase))throw Error('INVALID_SUITE_PHASE');
  const allow=new Map(files.map(file=>[file,file.split('/').at(-1)]).filter(([,name])=>/^analyzer-recognition-[a-z0-9-]+\.test\.ts$/u.test(name)));
  const wrong=new Set();
  for(const event of failedCases){
-  const name=allow.get(event?.file),line=event?.line;
+  const name=allow.get(event?.file), sourceLine=declarations.get(event?.file)?.get(event?.name),line=sourceLine??event?.line;
   if(name&&Number.isSafeInteger(line)&&line>0)wrong.add(name+':'+line);
  }
  return {code:'PUBLIC_OFFLINE_SUITE_FAILED',phase,
@@ -42,9 +57,9 @@ async function suite(files,isolation,phase){
  const failures=[];
  for await(const event of run({files,concurrency:1,isolation})){
   if(event.type==='test:summary'&&!event.data.file)summary=event.data;
-  if(event.type==='test:fail'&&failures.length<100)failures.push({file:event.data.file,line:event.data.line});
+  if(event.type==='test:fail'&&failures.length<100)failures.push({file:event.data.file,line:event.data.line,name:event.data.name});
  }
- if(!suiteVerdict(summary))throw new FailedPublicSuite(safeFailureContext(phase,summary,failures,files));
+ if(!suiteVerdict(summary))throw new FailedPublicSuite(safeFailureContext(phase,summary,failures,files,publicDeclarationLines(files)));
  // Emit only quantities; no transient data, private output, paths or stack traces.
  return {suites:files.length,testsPassed:summary.counts.passed};
 }

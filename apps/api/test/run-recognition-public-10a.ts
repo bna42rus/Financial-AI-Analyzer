@@ -17,12 +17,15 @@ import { createRecognitionHttpTestRuntime } from '../src/analyzer-recognition-en
 import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
 import { recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import { hashPassword, token } from '../src/crypto.ts';
+import { financeProfile } from '../src/finance-profile.ts';
+import { inspectPublic10aEmpty } from './recognition-public-10a-empty.ts';
+import { installPublic10aReadEffectsObserver } from './recognition-public-10a-effects.ts';
 import { prepareFinance } from '../src/finance.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
 import { beginLocalRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
-import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSignInAddress } from './recognition-public-10a-selection.ts';
+import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSealedDataset, public10aSignInAddress } from './recognition-public-10a-selection.ts';
 
 const repo=realpathSync(fileURLToPath(new URL('../../../',import.meta.url)));
 const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -43,10 +46,13 @@ function output(path:string){
 }
 async function run(args:string[]){
   if(args.length<3||!isAbsolute(args[0]!))throw Error('PUBLIC_10A_USAGE');
-  const [publicDir,outputDir,...selection]=args,identity=target(),directory=output(outputDir!);
-  const {cases,standardInventory}=loadPublic10ALedgerCases(publicDir!,selection),notes:unknown[]=[];
+  const [publicDir,outputDir,...rest]=args,identity=target(),directory=output(outputDir!);
+  const datasetOption=rest[0]?.startsWith('--dataset=')?rest.shift()?.slice('--dataset='.length):undefined;
+  const dataSet=datasetOption??'standard_ledger';
+  if(!public10aSealedDataset(dataSet))throw Error('PUBLIC_10A_DATASET_INVALID');
+  const {cases,standardInventory,selectedDatasetInventory}=loadPublic10ALedgerCases(publicDir!,rest,dataSet),notes:unknown[]=[];
   if(cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
-    admission:'BLOCKED',standardInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked}))};
+    admission:'BLOCKED',standardInventory,selectedDatasetInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked}))};
   const source=(await assistantRuntimeManifest()).sourceSha256;
   const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=token()+'!Aa';
   let attempts=0,app:Awaited<ReturnType<typeof createServer>>|undefined;
@@ -63,9 +69,13 @@ async function run(args:string[]){
     await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[actor+'-account',actor,await hashPassword(password)]);
     await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')",[actor]);
     await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[actor]);
-    const seal=await within(db=>prepareStandardAcceptance(db,actor,source,'standard_ledger'));
-    const inspect=()=>within(db=>inspectAcceptanceSeal(db,actor,source,seal));
-    const workspace=await inspect();if(workspace?.dataSet!=='standard_ledger')throw Error('PUBLIC_10A_DATASET_SEAL_INVALID');
+    const seal=await within(async db=>{
+      if(dataSet!=='empty_workspace')return prepareStandardAcceptance(db,actor,source,dataSet);
+      await financeProfile(db,actor,{timezone:'Europe/Moscow',followsDevice:false});
+      return null;
+    });
+    const inspect=()=>within(async db=>seal?await inspectAcceptanceSeal(db,actor,source,seal):await inspectPublic10aEmpty(db,actor,source));
+    const workspace=await inspect();if(workspace?.dataSet!==dataSet)throw Error('PUBLIC_10A_DATASET_SEAL_INVALID');
     const config:Config={profile:'finance',pool:pg.finance,baseURL:'https://public-10a-api.example.test',
       origin:'https://public-10a-app.example.test',authSecret:token(),wrappingKey:randomBytes(32),environment:'test',
       analyzerNextEmails:[email],assistantProvider:createTestAssistantProvider(pg.finance,async()=>{
@@ -82,8 +92,27 @@ async function run(args:string[]){
     const login=await call('/auth/sign-in/email',{email,password},public10aSignInAddress);
     if(login.statusCode!==200||!login.cookies.length)throw Error('PUBLIC_10A_AUTH_FAILED');
     const cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+    // Mirror the browser's first filterQueue.synchronize for an empty filter:
+    // load the context, then CAS-acknowledge the neutral filter. A cold direct
+    // task otherwise writes analyzer_globals on the first measured turn.
+    // These are explicit authenticated setup calls before the DB observer;
+    // analyzer_globals and analyzer_global_change remain protected per turn.
+    const emptyRecord=(value:unknown)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===0;
+    const load=await call('/finance/analyzer-context',{generation:workspace.generation},public10aSignInAddress,cookie);
+    const initial=load.statusCode===200?load.json():null;
+    if(!initial||initial.revision!==0||!emptyRecord(initial.filter)||!emptyRecord(initial.touched))
+      throw Error('PUBLIC_10A_NEUTRAL_CONTEXT_REQUIRED');
+    const sync=await call('/finance/analyzer-context',{generation:workspace.generation,change:{
+      id:randomUUID(),revision:initial.revision,filter:{},touched:[],
+    }},public10aSignInAddress,cookie);
+    const acknowledged=sync.statusCode===200?sync.json():null;
+    if(!acknowledged||acknowledged.revision!==initial.revision+1||!emptyRecord(acknowledged.filter)||
+      !emptyRecord(acknowledged.touched)||attempts!==0||(await inspect())?.sealSha256!==workspace.sealSha256)
+      throw Error('PUBLIC_10A_NEUTRAL_CONTEXT_REQUIRED');
+    const globalRevision:number=acknowledged.revision;
+    const readEffects=await installPublic10aReadEffectsObserver(pg.owner);
     const manifest={version:'cashneuro-public-10a-capture-manifest/1',target:identity,primaryModel:'',syntheticOnly:true,
-      migration:public10aMigration,candidates:public10aCandidates,datasetSeals:{standard_ledger:workspace.sealSha256}};
+      migration:public10aMigration,candidates:public10aCandidates,datasetSeals:{[dataSet]:workspace.sealSha256}};
     const manifestBytes=JSON.stringify(manifest)+'\n',manifestSha256=sha(manifestBytes);
     const manifestPath=join(directory,'manifest.json'),capturePath=join(directory,'capture');
     writeFileSync(manifestPath,manifestBytes,{flag:'wx',mode:0o600});mkdirSync(capturePath,{mode:0o700});
@@ -103,12 +132,14 @@ async function run(args:string[]){
         if(priorBlocked){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'PRIOR_TURN_UNAVAILABLE'});continue;}
         // The application receives only the frozen utterance and authenticated
         // routing fields. No legacy check, oracle or expected value is sent.
-        const payload={id:randomUUID(),chatId:c.id,chatEpoch:c.chatEpoch,generation:workspace.generation,globalRevision:0,text:row.expected.text};
+        const payload={id:randomUUID(),chatId:c.id,chatEpoch:c.chatEpoch,generation:workspace.generation,globalRevision,text:row.expected.text};
+        const finishEffects=await readEffects.begin(actor,payload);
         const finish=await beginLocalRecognitionHttpObservation(pg.owner,actor,payload);
         const response=await call('/finance/analyzer-task',payload,address,cookie);
         if(attempts)throw Error('PUBLIC_10A_PROVIDER_DISALLOWED');
         if(response.statusCode!==200){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'HTTP_UNAVAILABLE',httpStatus:response.statusCode});priorBlocked=true;continue;}
         const completed=await finish(response,stages.get(payload.id));stages.delete(payload.id);
+        const readOnlyAttestation=await finishEffects(completed.evidence);
         const actualSeal=await inspect();
         if(actualSeal?.sealSha256!==workspace.sealSha256||completed.financialBeforeHash!==completed.financialAfterHash)
           throw Error('PUBLIC_10A_DATASET_OR_EFFECTS_CHANGED');
@@ -117,9 +148,10 @@ async function run(args:string[]){
         const selection=completed.evidence.selectionCoverage;
         const {selectionCoverage:_privateSelection,...artifacts}=completed.evidence;
         capture.record({turnId:'migration/'+entry.caseId+'/'+row.turn,scenarioId:entry.caseId,fixtureId:row.fixture.id,
-          ...completed,evidence:{...artifacts,request:{...artifacts.request,dataset:actualSeal.dataSet,
+          ...completed,evidence:{...artifacts,
+          effects:{...artifacts.effects,...(readOnlyAttestation?{readOnlyAttestation}:{})},request:{...artifacts.request,dataset:actualSeal.dataSet,
           datasetSeal:actualSeal.sealSha256,fixtureSha256:row.fixture.sha256},
-          ...(selection&&row.expected.selection!==undefined?{selectionCoverage:{selection,seal}}:{})}});
+          ...(selection&&seal&&dataSet==='standard_ledger'&&row.expected.selection!==undefined?{selectionCoverage:{selection,seal}}:{})}});
         observedTurns++;
         const route=completed.evidence.stageJournal.localRouteTrace;
         if(!route){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}
@@ -133,8 +165,9 @@ async function run(args:string[]){
     const index=capture.finish();
     assert.equal(attempts,0);
     if(JSON.stringify(target())!==JSON.stringify(identity))throw Error('PUBLIC_10A_TARGET_CHANGED');
-    return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns,localRouteTurns,standardInventory,
-      dataset:{kind:workspace.dataSet,operations:workspace.workspaceTotal},admission:'BLOCKED',outcomes:notes,
+    return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns,localRouteTurns,standardInventory,selectedDatasetInventory,
+      dataset:{kind:workspace.dataSet,operations:workspace.workspaceTotal},
+      preflight:{kind:'authenticated_ui_neutral_context',globalRevision,measurementStartedAfter:true},admission:'BLOCKED',outcomes:notes,
       evidence:{manifestPath,manifestSha256,capturePath,indexSha256:index.sha256}};
   }finally{try{await app?.close();}finally{await pg.close();}}
 }

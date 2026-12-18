@@ -230,3 +230,55 @@ test('ordered comparison binds exact source periods, hidden producers and two di
   const restricted={...baseline,globalRevision:2,globalScope:'restricted',globalSnapshotDigest:'9'.repeat(64)};
   assert.equal(bindRecognitionLedgerComparison(sample(q,restricted),restricted,b()).status,'unresolved');
 });
+
+test('category display binding preserves exact issued period, one plural group dimension and registered sum',()=>{
+ for(const text of ['Расходы по категориям за октябрь 2026 года','Покажи расходы за октябрь 2026 по категориям',
+   'Доходы с 2026-09-11 по 2026-09-23 по категориям','Сумма трат по категориям за прошлый месяц?']){
+  const src=sample(text), p=bindRecognitionLedgerQuery(src,baseline,b());
+  assert.equal(p.status,'proven',JSON.stringify({p,text}));
+  assert.equal(p.mode,'category_groups');
+  assert.equal(p.node.operation,'sum');
+  assert.equal(p.node.parameters?.['analysis.grouping'],'category');
+  assert.deepEqual(p.node.requestedOutputs,['result.display']);
+  const group=p.obligations.find(o=>o.atom.role==='partition_by_category');
+  assert.ok(group);assert.equal(text.slice(group.start,group.end).toLowerCase(),'по категориям');
+  assert.equal(verifyRecognitionLedgerCandidate(p,p.expectedTask,b()),true);
+  assert.equal(verifyRecognitionLedgerCandidate(p,{...p.expectedTask,parameters:{...p.node.parameters,'analysis.grouping':'account'}},b()),false);
+ }
+ for(const text of ['Расходы за октябрь по категориям','Расходы по категории за октябрь 2026',
+   'Список расходов по категориям за октябрь 2026','Расходы по категориям до конца декабря 2026',
+   'Расходы за октябрь 2026 по категориям и по счетам','Расходы по категориям за октябрь 2026 по категориям',
+   'Расходы по категориям за октябрь 2026 на карте','Расходы за октябрь 2026 по категориям выше 200 рублей',
+   'Сравни расходы за август 2026 и октябрь 2026 по категориям','А теперь по категориям за октябрь 2026',
+   'Средние расходы за календарный день за октябрь 2026 по категориям','Расходы за будущее по категориям']){
+  assert.equal(bindRecognitionLedgerQuery(sample(text),baseline,b()).status,'unresolved',text);
+ }
+});
+
+test('category projection refuses truncated, reordered, ambiguously named or financially inconsistent result sets',async()=>{
+ const {verifiedCategoryLedgerDisplay}=await import('../src/analyzer-recognition-ledger-category.ts');
+ const extent={from:'2026-10-01',through:'2026-10-31'}, one='00000000-0000-0000-0000-000000000001',
+   two='00000000-0000-0000-0000-000000000002', zero='00000000-0000-0000-0000-000000000003';
+ const pt=(key:string,label:string,amount:string)=>({key,label,values:{expenses:amount},previousFilter:null,
+   filter:{...extent,metric:'expenses',categoryIds:[key]}});
+ const raw={query:{name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter:extent,options:{topN:50}},
+   analysis:{statistic:'sum',unit:'money',value:'600',sum:'600',count:3},
+   result:{filter:extent,comparisonFilter:null,groupCount:3,totals:{expenses:'600'},points:[
+     pt(one,'Такси','300'),pt(two,'Кафе','300'),pt(zero,'Исключённые траты','0'),
+   ]}};
+ const check=(v:unknown)=>verifiedCategoryLedgerDisplay(v as import('../../../packages/analyzer/src/types.ts').Answer,extent,'reconciled');
+ const good=check(raw);assert.ok(good);
+ assert.deepEqual(good.display.groups,[{label:'Такси',amountMinor:'300'},{label:'Кафе',amountMinor:'300'}]);
+ assert.equal(good.display.totalMinor,'600');
+ assert.equal(good.analysis.notes.length,1);assert.match(good.analysis.notes[0]!,/нулевым итогом не показаны/u);
+ for(const mutate of [
+  (x:typeof raw)=>{x.result.groupCount=51;},
+  (x:typeof raw)=>{x.result.points.reverse();},
+  (x:typeof raw)=>{x.result.points[1]!.label='ТАКСИ';},
+  (x:typeof raw)=>{x.result.points[1]!.values.expenses='299';},
+  (x:typeof raw)=>{x.result.points[1]!.filter.categoryIds=[one];},
+  (x:typeof raw)=>{x.result.points[1]!.label='Корм'+String.fromCharCode(10)+'кошкам';},
+ ]){
+  const copy=structuredClone(raw);mutate(copy);assert.equal(check(copy),null);
+ }
+});

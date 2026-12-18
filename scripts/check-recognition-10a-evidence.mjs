@@ -1,4 +1,7 @@
+import {grade10ATerminal,grade10AExplicitPresentation} from '../apps/api/test/recognition-public-10a-terminal.ts';
+import {gradePublic10aReadEffects} from '../apps/api/test/recognition-public-10a-effects.ts';
 import {gradeStandardSelection} from '../apps/api/test/recognition-public-10a-contributors.ts';
+import {grade10AStructures,public10aSchemaPins,public10aStructureValidators} from '../apps/api/test/recognition-public-10a-structures.ts';
 /** Public stage-10A only. Join exact frozen obligations to privately captured
  * request-scoped persisted HTTP evidence. Neither executes a request nor reads
  * a closed corpus. Process output is aggregate only. */
@@ -67,7 +70,7 @@ function source(directory){
  })));
  need(candidates.length===360&&new Set(candidates.map(t=>t.caseId)).size===180);
  const validator=pinned(join(dir,'reference','acceptance_contract.py'),validatorPin,16_000,{exactPath:true}).text;
- return {turns:[...legacy,...candidates],validator};
+ return {turns:[...legacy,...candidates],validator,schemaRoot:join(dir,'architecture')};
 }
 
 /** The protected fixture observer compares HTTP JSON with the completed DB
@@ -138,7 +141,7 @@ function identities(target){
  return {sha:target.sha,tree:target.tree,registryHash:recognitionWire.registryHash,semanticHash:recognitionWire.semanticHash,
   planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash};
 }
-function loadCapture(options,turns,target) {
+function loadCapture(options,turns,target,schemaRoot) {
  const {manifestPath,manifestSha,indexSha,outputDirectory}=options;
  const manifest=JSON.parse(pinned(manifestPath,manifestSha,16_000,{privateFile:true}).text);
  const actual=identities(target), knownDatasets=new Set(turns.map(t=>t.dataset));
@@ -148,6 +151,8 @@ function loadCapture(options,turns,target) {
    keys(manifest.target,Object.keys(actual))&&Object.entries(actual).every(([k,v])=>manifest.target[k]===v)&&
    object(manifest.datasetSeals)&&Object.entries(manifest.datasetSeals).every(([d,s])=>knownDatasets.has(d)&&isSha(s)),
    'PUBLIC_10A_MANIFEST_MISMATCH');
+ const validators=public10aStructureValidators(Object.fromEntries(Object.entries(public10aSchemaPins)
+   .map(([name,pin])=>[name,pinned(join(schemaRoot,name+'.schema.json'),pin,65536,{exactPath:true}).bytes])));
  const expectedTurns=turns.map(({turnId,scenarioId,fixtureId})=>({turnId,scenarioId,fixtureId}));
  verifyIndependentObservationCapture({outputDirectory,targetSha:target.sha,frozenManifestSha256:manifestSha,indexSha256:indexSha,expectedTurns});
  const index=JSON.parse(pinned(join(outputDirectory,'capture-index.json'),indexSha,1_000_000,{privateFile:true,exactPath:true}).text);
@@ -157,7 +162,7 @@ function loadCapture(options,turns,target) {
   const row=read(entry), o=byId.get(row.turnId);
   need(o&&!accepted.has(o.turnId));
   const articulations={};
-  for(const key of ['request','visibleResponse','stageJournal','routing','execution','selectionCoverage']){
+  for(const key of ['request','visibleResponse','stageJournal','routing','execution','selectionCoverage','semantic','plan','effects']){
    const ref=row.evidence[key];
    if(ref)articulations[key]=read(ref);
   }
@@ -171,6 +176,33 @@ function loadCapture(options,turns,target) {
    const status=gradeStandardSelection(o.legacy.expected.selection,evidence,articulations.execution,
     journal.publication,b.response,articulations.request,manifest.datasetSeals[o.dataset],journal.outcomes);
    if(status!=='NOT_RUN')b.selection={status,evidenceRef:row.evidence.selectionCoverage.sha256};
+  }
+  b.assertionGrades={};
+  const structural=grade10AStructures(articulations,validators);
+  for(const [id,status] of Object.entries(structural)){
+   if(status==='NOT_RUN')continue;
+   const artifact=id==='semantic_schema'?'semantic':'plan';
+   b.assertionGrades[id]={status,evidenceRef:row.evidence[artifact].sha256};
+  }
+  // A read-only expectation is frozen in the public fixture before any run.
+  // Never apply it to isolated changes, proposals, a candidate's own claims,
+  // or a frontend report that only says "nothing changed".
+  if(o.kind==='migration'&&o.legacy.fixture.execution===undefined&&articulations.effects&&
+     o.legacy.expected.checks.some(c=>c.path==='answer.proposal'&&c.op==='absent')){
+   const status=gradePublic10aReadEffects(articulations.effects,{
+    request:articulations.request,visibleResponse:articulations.visibleResponse,stageJournal:articulations.stageJournal,
+    execution:articulations.execution,financialBeforeHash:row.financialBeforeHash,financialAfterHash:row.financialAfterHash,
+   });
+   if(status!=='NOT_RUN')b.assertionGrades.side_effects={status,evidenceRef:row.evidence.effects.sha256};
+  }
+  if(o.kind==='migration'){
+   const expected=o.legacy.expected;
+   const terminal=grade10ATerminal(expected,articulations,structural.plan_types_graph==='PASS');
+   if(terminal.status!=='NOT_RUN')b.assertionGrades.legacyStatus={
+    status:terminal.status,evidenceRef:row.evidence.stageJournal.sha256,reason:terminal.reason};
+   const presentation=grade10AExplicitPresentation(expected,articulations);
+   if(presentation!=='NOT_RUN')b.assertionGrades.presentation={
+    status:presentation,evidenceRef:row.evidence.visibleResponse.sha256};
   }
   b.responseRef=row.evidence.visibleResponse.sha256;
   b.traceRef=row.evidence.routing?.sha256??row.evidence.stageJournal.sha256;
@@ -186,6 +218,8 @@ const zero=()=>Object.fromEntries(states.map(s=>[s,0]));
 export function summarize10A(turns,accepted,grade){
  const migration={cases:0,turns:0,observedTurns:0,legacyChecks:zero(),additionalAssertions:zero(),turnStatuses:zero(),caseStatuses:zero()};
  const direct={cases:0,turns:0,observedTurns:0,assertions:zero(),turnStatuses:zero(),caseStatuses:zero()};
+ const structuralGates={semantic_schema:zero(),plan_types_graph:zero()};
+ const sideEffectsGate=zero(),legacyTerminalGrade=zero(),presentationGate=zero(),terminalReasons={};
  const probe={expected:0,NOT_RUN:0};
  const pending=[],summaries=[];
  const byCase=new Map(),seen=new Set();
@@ -198,15 +232,15 @@ export function summarize10A(turns,accepted,grade){
   const expected=[...o.original,...o.criteria];
   const old=new Map(b&&o.legacy?recognitionLegacyAssertions(o.legacy,b.response).map(a=>[a.id,a.status]):[]);
   const assertions=[...expected,...gates].map(id=>({
-   id,status:old.get(id)??(id==='route_receipt'&&b?.trace?'PASS':id==='selection'&&b?.selection?b.selection.status:'NOT_RUN'),
+   id,status:old.get(id)??(id==='route_receipt'&&b?.trace?'PASS':id==='selection'&&b?.selection?b.selection.status:b?.assertionGrades?.[id]?.status??'NOT_RUN'),
    evidenceRef:old.has(id)?b.responseRef:(id==='route_receipt'&&b?.trace?b.traceRef:
-    id==='selection'&&b?.selection?b.selection.evidenceRef:'NOT_RUN'),
+    id==='selection'&&b?.selection?b.selection.evidenceRef:b?.assertionGrades?.[id]?.evidenceRef??'NOT_RUN'),
   }));
   if(o.probeRequired){probe.expected++;probe.NOT_RUN++;}
   const item={o,report,assertions,verdict:'NOT_RUN'};
   if(b?.trace){pending.push({expected,assertions,trace:b.trace});item.ordinal=pending.length-1;}
   // Exact observed failures remain visible even if a route trace is missing.
-  else if(assertions.some(a=>a.status==='FAIL'))item.verdict='FAIL';
+  else item.verdict=['FAIL','BLOCKED','NEEDS_REVIEW'].find(s=>assertions.some(a=>a.status===s))??'NOT_RUN';
   summaries.push(item);
  }
  need([...accepted.keys()].every(id=>seen.has(id)),'PUBLIC_10A_UNKNOWN_OBSERVATION');
@@ -220,24 +254,31 @@ export function summarize10A(turns,accepted,grade){
   if(ordinal!==undefined&&pending[ordinal].trace.delivery==='unknown')assertions.at(-1).status='BLOCKED';
   for(const a of assertions){
    const counts=o.kind==='direct'?direct.assertions:o.original.includes(a.id)?migration.legacyChecks:migration.additionalAssertions;
-   counts[a.status]++;
+   counts[a.status]++;if(Object.hasOwn(structuralGates,a.id))structuralGates[a.id][a.status]++;
+   if(a.id==='side_effects')sideEffectsGate[a.status]++;
+   if(a.id==='presentation')presentationGate[a.status]++;
+   if(a.id==='legacyStatus'){
+    legacyTerminalGrade[a.status]++;
+    const reason=accepted.get(o.turnId)?.assertionGrades?.legacyStatus?.reason;
+    if(reason)terminalReasons[reason]=(terminalReasons[reason]??0)+1;
+   }
   }
   report.turnStatuses[result]++;
   const key=o.kind+'/'+o.caseId,past=byCase.get(key);
   if(!past||rank.indexOf(result)<rank.indexOf(past.result))byCase.set(key,{report,result});
  }
  for(const {report,result} of byCase.values()){report.cases++;report.caseStatuses[result]++;}
- return {migration,direct,primaryParserProbes:probe,admission:'BLOCKED'};
+ return {migration,direct,structuralGates,sideEffectsGate,legacyTerminalGrade,terminalReasons,presentationGate,primaryParserProbes:probe,admission:'BLOCKED'};
 }
 
 export function inspectPublic10AEvidence(directory,options){
  const clean=()=>need(!git('status','--porcelain','--untracked-files=normal'),'PUBLIC_10A_CLEAN_CHECKOUT_REQUIRED');
- clean();const target=checkout(),{turns,validator}=source(directory);
+ clean();const target=checkout(),{turns,validator,schemaRoot}=source(directory);
  need(revision.test(target.sha)&&revision.test(target.tree));
- const {accepted,primaryModel}=options?loadCapture(options,turns,target):{accepted:new Map(),primaryModel:null};
+ const {accepted,primaryModel}=options?loadCapture(options,turns,target,schemaRoot):{accepted:new Map(),primaryModel:null};
  const details=summarize10A(turns,accepted,items=>officialVerdicts(validator,items,primaryModel));
  clean();need(JSON.stringify(checkout())===JSON.stringify(target),'PUBLIC_10A_CHANGED_CHECKOUT');
- return {version,...identities(target),sources:{migration:migrationPin,candidates:candidatesPin,referenceValidator:validatorPin},
+ return {version,...identities(target),sources:{migration:migrationPin,candidates:candidatesPin,referenceValidator:validatorPin,stage9Schemas:public10aSchemaPins},
   measurement:'OFFLINE_ONLY',...details};
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){

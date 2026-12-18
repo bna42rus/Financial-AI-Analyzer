@@ -6,6 +6,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
+import { verifiesRecognitionDisplayMetadata } from '../src/analyzer-recognition-display-policy.ts';
 import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatch.ts';
 import { createRecognitionHttpCounterfactualParserProbe, createRecognitionHttpTestRuntime, isDeliveredRecognitionHttpStages, matchesRecognitionHttpBasis } from '../src/analyzer-recognition-engine.ts';
 import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
@@ -321,6 +322,7 @@ test('counterfactual isolated mock sends one certified parse and only a fully re
   // Verified follow-ups do not send history or their new source to a model,
   // even when a test explicitly enables the counterfactual parser fixture.
   const followup = nextTurn(exactBasis, 'А за ноябрь 2026 года?');
+  const observeFollowup = await beginLocalRecognitionHttpObservation(pg.owner, 'first', followup);
   const continuation = await route(mock, followup);
   assert.equal(continuation.statusCode, 200, continuation.body);
   assert.equal(continuation.json().answer.mode, 'deterministic');
@@ -328,7 +330,17 @@ test('counterfactual isolated mock sends one certified parse and only a fully re
   assert.equal(continuation.json().result.understandingCalls, 0);
   assert.equal(await reservations(followup.id), 0);
   assert.equal(mockCalls, calls + 2);
-  assert.deepEqual(observedStages.get(followup.id)?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan', 'coordinator_trace']);
+  const followupStages = observedStages.get(followup.id);
+  assert.deepEqual(followupStages?.map(stage => stage.stage),
+    ['verified_local_semantic', 'compiled_plan', 'verified_metric_selection', 'coordinator_trace']);
+  const followupProof = await observeFollowup(continuation, followupStages);
+  const followupSelection = followupProof.evidence.selectionCoverage;
+  assert.ok(followupSelection);
+  assert.deepEqual(followupSelection.operationIds, [standardFixtureLabels.get(14)!]);
+  assert.equal(followupSelection.binding.sum, '4700000');
+  const followupFact = followupProof.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+  assert.ok(followupFact.quality !== 'unavailable');
+  assert.equal(followupFact.provenance.metricContributorsDigest, followupSelection.digest);
 
   const refused = await request(mock);
   syntheticSemantic = { tasks: [{ ...referenceTask, parameters: { 'analysis.metric': 'expenses' } }] };
@@ -532,8 +544,16 @@ test('an explicit period edit recomputes from the current authorized ledger and 
   assert.equal(reply.result.historical, false);
   assert.equal(reply.result.understandingCalls, 0);
   const stages = observedStages.get(edited.id);
-  assert.deepEqual(stages?.map(stage => stage.stage), ['verified_local_semantic', 'compiled_plan', 'coordinator_trace']);
+  assert.deepEqual(stages?.map(stage => stage.stage),
+    ['verified_local_semantic', 'compiled_plan', 'verified_metric_selection', 'coordinator_trace']);
   const observed = await observe(response, stages);
+  const selection = observed.evidence.selectionCoverage;
+  assert.ok(selection);
+  assert.deepEqual(selection.operationIds, [standardFixtureLabels.get(14)!, added].sort());
+  assert.equal(selection.binding.sum, '4800000');
+  const selectedFact = observed.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+  assert.ok(selectedFact.quality !== 'unavailable');
+  assert.equal(selectedFact.provenance.metricContributorsDigest, selection.digest);
   const semantic = observed.evidence.semantic, compiled = observed.evidence.plan;
   assert.ok(semantic?.stage === 'verified_local_semantic' && semantic.mode === 'edit' && compiled);
   assert.deepEqual(semantic.semantic.tasks, [{ context: { mode: 'edit', ref: 'h1',
@@ -1325,6 +1345,92 @@ test('calendar mean refuses unknown zero and cannot be reused as a scalar sum or
   assert.equal(incomplete.reply.answer.analysis,undefined);
   assert.equal(incomplete.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact.quality,'unavailable');
   assert.equal(await reservations(incomplete.requestBody.id),0);
+});
+
+test('authenticated category totals are a signed RUB display without IDs, filters, legacy controls or model dispatch',async()=>{
+ const revision=await ensureUnfilteredRecognitionScope();
+ const text='Покажи расходы за октябрь 2026 по категориям';
+ const {requestBody,reply,artifacts}=await checkedLocal(text,revision);
+ const {answer,result}=reply;
+ assert.equal(result.status,'partial');
+ assert.equal(result.understandingCalls,0);
+ assert.equal(answer.query.grouping,'category');
+ assert.equal(answer.query.metric,'expenses');
+ assert.equal(answer.query.filter.from,'2026-10-01');
+ assert.equal(answer.query.filter.through,'2026-10-31');
+ assert.equal(answer.analysis.value,'610000');
+ assert.deepEqual(answer.categoryGroups.groups,[
+  {label:'Продукты',amountMinor:'400000'}, {label:'Еда вне дома',amountMinor:'100000'},
+  {label:'Транспорт',amountMinor:'60000'}, {label:'Связь и интернет',amountMinor:'50000'},
+ ]);
+ assert.equal(answer.categoryGroups.unit,'RUB');
+ assert.equal(answer.categoryGroups.totalMinor,'610000');
+ assert.equal(answer.categoryGroups.coverageBasis,'declared_source_dates');
+ assert.match(answer.text,/Полнота.*не подтверждена/u);
+ for(const key of ['result','widget','proposal','report','calculation'])assert.equal(answer[key],undefined);
+ const plan=artifacts.evidence.plan!, execution=artifacts.evidence.execution!;
+ assert.deepEqual(plan.bindings,[]);
+ assert.equal(plan.plan.outputs[0]?.output,'result.display');
+ assert.deepEqual(execution.metrics,{invocations:1,materializations:0});
+ assert.equal(execution.outputs[0]?.outputs[0]?.fact.quality,'partial');
+ assert.equal(execution.outputs[0]?.outputs[0]?.fact.referenceEligible,false);
+ assert.equal(execution.outputs[0]?.outputs[0]?.fact.provenance.locator,'ledger_category_period_sum');
+ assert.equal(artifacts.evidence.selectionCoverage,undefined,'group results do not prove group member rows');
+ assert.equal(verifiesRecognitionDisplayMetadata(answer,execution),true);
+ assert.equal(verifiesRecognitionDisplayMetadata({...answer,categoryGroups:{...answer.categoryGroups,
+  groups:[...answer.categoryGroups.groups].reverse()}},execution),false,'cannot reorder or alter a signed display');
+ assert.equal(verifiesRecognitionDisplayMetadata({...answer,categoryGroups:{...answer.categoryGroups,
+  groups:[{...answer.categoryGroups.groups[0],operationIds:['not-a-selection']},...answer.categoryGroups.groups.slice(1)]}},execution),false);
+ assert.equal(verifiesRecognitionDisplayMetadata({...answer,result:{}},execution),false,'legacy read controls never mirror the category display');
+ assert.equal(verifiesRecognitionDisplayMetadata({registryVersion:answer.registryVersion,mode:answer.mode,text:answer.text,
+  report:{version:'cashneuro-report/1',sections:[{index:1,label:'Разбивка',answer:{registryVersion:answer.registryVersion,
+   text:answer.text,mode:answer.mode,categoryGroups:answer.categoryGroups}}],facts:[],narrative:[]}},execution),false);
+ assert.ok(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',requestBody.id])>0);
+ const stored=(await pg.owner.query('SELECT context FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+  ['first',requestBody.id])).rows[0];
+ assert.equal(stored.context,null);
+ const replay=await route(local,requestBody);
+ assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().result.replayed,true);
+ assert.deepEqual(replay.json().answer.categoryGroups,answer.categoryGroups);
+ assert.equal(stageDeliveries.get(requestBody.id),1);
+ const foreign=await route(local,requestBody,foreignCookie);
+ assert.notEqual(foreign.statusCode,200);
+ assert.doesNotMatch(foreign.body,/400000|Продукты/u);
+ const rows=await call(local,'/finance/analyzer-answer-rows',{answerId:requestBody.id,offset:0},firstCookie);
+ assert.equal(rows.statusCode,404,rows.body);
+ const next=await route(local,nextTurn(requestBody,'А теперь за сентябрь?'));
+ assert.equal(next.statusCode,200,next.body);
+ assert.equal(next.json().result.planDigest,null,'cannot turn grouped output into scalar historical context');
+});
+
+test('category scope is not silently removed, inferred or sent to the counterfactual parser',async()=>{
+ const revision=await ensureUnfilteredRecognitionScope(), initialCalls=mockCalls;
+ const incomeSource='Доходы за октябрь 2026 по категориям';
+ const valid={...await request(mock,incomeSource),globalRevision:revision};
+ const grouped=await route(mock,valid);
+ assert.equal(grouped.statusCode,200,grouped.body);
+ assert.equal(grouped.json().result.status,'partial');
+ assert.equal(grouped.json().answer.categoryGroups.metric,'income');
+ assert.equal(grouped.json().answer.categoryGroups.totalMinor,'4530000');
+ assert.equal(grouped.json().result.understandingCalls,0);
+ assert.equal(mockCalls,initialCalls);
+ for(const text of [
+  'Куда растворились мои деньги за октябрь 2026 года?',
+  'Покажи расходы за октябрь 2026 по категориям, кроме переводов',
+  'Покажи расходы за октябрь 2026 по категориям и по счетам',
+  'Покажи расходы по категории «Продукты» за октябрь 2026',
+  'Покажи расходы за октябрь 2026 по категориям'+parallel+shareQuestion,
+ ]) {
+  const body={...await request(mock,text),globalRevision:revision};
+  const refused=await route(mock,body);
+  assert.equal(refused.statusCode,200,refused.body);
+  assert.equal(refused.json().result.planDigest,null,text);
+  assert.equal(refused.json().answer.categoryGroups,undefined);
+  assert.equal(refused.json().result.understandingCalls,0);
+  assert.equal(await reservations(body.id),0);
+ }
+ assert.equal(mockCalls,initialCalls);
 });
 
 test('owned analyzer-state verifies only the active stale recognition receipt and never displays an unchecked old amount',async()=>{

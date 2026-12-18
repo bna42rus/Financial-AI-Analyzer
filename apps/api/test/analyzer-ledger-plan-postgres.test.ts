@@ -305,3 +305,49 @@ test('a selected amount retains live import-file lineage even without statement-
     assert.ok(!JSON.stringify(result).includes(fileId));
   });
 });
+
+test('real issued category ledger plan verifies all shared monetary buckets, release caveat and private dependency lineage',async()=>{
+ const {recognitionLedgerCategoryMetadata}=await import('../src/analyzer-recognition-ledger-category.ts');
+ for(const [text, expected] of [['Расходы по категориям за октябрь 2026 года',['400000','100000','60000','50000']],
+   ['Покажи доходы за октябрь 2026 по категориям',['4500000','30000']],
+   ['Расходы по категориям за 2018-01-01',null]] as const){
+  await claim(text,async context=>{
+   const owned=await context.readRecognitionExtraction(budget());assert.equal(owned.status,'issued');
+   const witness=bindRecognitionLedgerQuery(owned.source,context.basis,budget());assert.equal(witness.status,'proven');
+   assert.equal(witness.mode,'category_groups');
+   const {envelope}=await compileRecognitionPlan({requestId:context.environment.requestId,sourceDigest:witness.frame.sourceDigest,
+     basis:context.basis,nodes:[witness.node],bindings:[]},{current:()=>context.within(async()=>true),
+     verifyNode:async(node,descriptor)=>descriptor.owner==='ledger'&&isDeepStrictEqual(node,witness.node)&&
+       verifyRecognitionLedgerCandidate(witness,witness.expectedTask,budget()),verifyBinding:async()=>false},budget());
+   assert.ok(envelope);
+   const adapter=ports(context), run=await executeRecognitionPlan(envelope,adapter,budget());
+   const root=run.outputs[0];assert.ok(root);
+   assert.deepEqual(root.outputs.map(x=>x.key),['result.display']);
+   const output=root.outputs[0]!,fact=output.fact;
+   if(expected){
+    assert.equal(run.status,'partial');assert.equal(fact.quality,'partial');assert.equal(fact.referenceEligible,false);
+    const accepted=recognitionLedgerCategoryMetadata(output);assert.ok(accepted);
+    assert.deepEqual(accepted.display.groups.map(v=>v.amountMinor),expected);
+    assert.equal(accepted.display.totalMinor,String(expected.reduce((n,x)=>n+BigInt(x),0n)));
+    assert.deepEqual(accepted.query.filter,{from:'2026-10-01',through:'2026-10-31'});
+    assert.match(accepted.analysis.notes[0]!,/Полнота выписок в часовом поясе профиля не подтверждена/u);
+    assert.equal(accepted.display.sourceCoverage,'unverified');
+    const lineage=await adapter.readVerifiedRootLineages(envelope,[root.id]), relevant=lineage?.get(root.id);
+    assert.ok(relevant?.transactions.length);assert.equal(relevant.selection,undefined);
+    assert.ok(relevant.transactions.every(id=>!JSON.stringify(accepted).includes(id)));
+    const same=structuredClone(output);
+    if(same.fact.quality!=='partial')assert.fail('wrong fixture');
+    const forged=same.fact.value as any;
+    forged.display.groups[0].label=forged.display.groups[1].label.toUpperCase();
+    assert.equal(recognitionLedgerCategoryMetadata(same),null);
+    const sums=structuredClone(output);
+    (sums.fact as any).value.display.groups[0].amountMinor='8';
+    assert.equal(recognitionLedgerCategoryMetadata(sums),null);
+   }else{
+    assert.equal(run.status,'unavailable');assert.deepEqual(fact,{quality:'unavailable',reason:'ledger_unverified_zero'});
+    assert.equal(recognitionLedgerCategoryMetadata(output),null);
+    assert.equal(await adapter.readVerifiedDependencies(envelope),null);
+   }
+  });
+ }
+});

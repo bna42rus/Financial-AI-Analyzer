@@ -22,6 +22,7 @@ import type { RecognitionCertificate } from './analyzer-recognition-dispatch.ts'
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
+import { categoryLedgerCoverageNote, recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 import { dailyLedgerExecutionKey, recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
@@ -168,6 +169,18 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       text: handledLedger(descriptor) ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
         proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
           'Результата нет: формула делит на ноль.' : 'Для этого расчёта не подтверждён результат.' } };
+  }
+  if (proof.mode === 'category_groups') {
+    const metadata = recognitionLedgerCategoryMetadata(output);
+    if (!singleton || descriptor !== ledgerKey || !metadata || fact.quality !== 'partial')
+      throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    const {query,analysis,display} = metadata;
+    const label = display.metric === 'expenses' ? 'Расходы по категориям' : 'Доходы по категориям';
+    const groupText=display.groups.map(group=>group.label+': '+factDisplay(group.amountMinor,'money')).join('; ');
+    return { label, answer: { registryVersion, mode, query, analysis, categoryGroups:display,
+      text:label+' по сохранённым операциям за период '+query.filter.from+' — '+query.filter.through+' включительно. '+
+        'Итог по известным операциям: '+factDisplay(display.totalMinor,'money')+'. '+groupText+
+        '. '+categoryLedgerCoverageNote } };
   }
   if (descriptor === dailyLedgerExecutionKey) {
     const display = recognitionLedgerDailyMetadata(output);
@@ -365,7 +378,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const issuedSource = source;
         const bindLeaf = (span?: Segment) => {
           const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget, span);
-          if (read.status === 'proven') return read;
+          if (read.status === 'proven') return read.mode === 'category_groups' ? null : read;
           const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget, span);
           return calc.status === 'proven' ? calc : null;
         };
@@ -394,7 +407,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               obligations:compared.obligations.filter(x => x.atom.branch === node.id) }));
           } else {
             const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
-            if (read.status === 'proven') { proofs = [read]; if (read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
+            if (read.status === 'proven') { proofs = [read]; if (read.mode==='standalone' && read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
             else {
               const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget);
               if (calc.status === 'proven') proofs = [calc];

@@ -117,11 +117,30 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
       slots.push(result); seen.add(result.key);at=result.valueSpan.end;
     }else{
       const hits=lex.filter(x=>x.start===at&&x.kind==='enum'&&x.end<=end)
-        .map(hit=>({hit,value:enumSlot(meta,enumeration,hit,t)})).filter(c=>c.value!==undefined);
+        .map(hit=>({span:{start:hit.start,end:hit.end},value:enumSlot(meta,enumeration,hit,t)})).filter(c=>c.value!==undefined);
+      if(owner==='deposit'){
+        // Russian instrumental form for the already registered monthly option.
+        // Match the explicit cadence plus the tracked capitalization concept;
+        // merely 'с капитализацией' does not specify the native cadence.
+        const monthly=/^с[ \t\u00a0\u202f]+ежемесячной[ \t\u00a0\u202f]+/iu.exec(t.slice(at,end));
+        const startOfSubject=monthly?at+monthly[0].length:-1;
+        const subjects=lex.filter(x=>x.kind==='subject'&&x.key==='capitalization'&&x.start===startOfSubject&&
+          fold(t.slice(x.start,x.end))==='капитализацией');
+        if(subjects.length===1)hits.push({span:{start:at,end:subjects[0]!.end},value:true});
+      }else if(hits.length===1){
+        // A lexical subtype can qualify the adjacent payment noun. No other
+        // text like schedule, fees, alternatives or actual obligations is absorbed.
+        const h=hits[0]!,nounStart=trim(t,h.span.end,end).start;
+        if(nounStart>h.span.end&&/(?:ный|ные)$/iu.test(t.slice(at,h.span.end))){
+          const nouns=lex.filter(x=>x.kind==='role'&&x.key==='payment'&&x.start===nounStart&&
+            /^плат(?:еж|ежи)$/u.test(fold(t.slice(x.start,x.end))));
+          if(nouns.length===1)h.span={start:at,end:nouns[0]!.end};
+        }
+      }
       if(hits.length!==1||seen.has(enumeration))return null;
-      const {hit,value}=hits[0]!;
-      slots.push({key:enumeration,normalized:value!,native:value!,sourceUnit:null,roleSpan:hit,valueSpan:hit});
-      seen.add(enumeration);at=hit.end;
+      const {span,value}=hits[0]!;
+      slots.push({key:enumeration,normalized:value!,native:value!,sourceUnit:null,roleSpan:span,valueSpan:span});
+      seen.add(enumeration);at=span.end;
     }
     const last=at;
     at=trim(t,at,end).start;
@@ -154,11 +173,15 @@ export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSourc
       body=trim(t,body.start,body.end-1);
     const lex=e.lexical.filter(x=>!x.quoted&&x.start>=body.start&&x.end<=body.end);
     const first=lex.find(x=>x.start===body.start&&x.kind==='action'&&x.key==='compute'&&arithmetic.has(fold(t.slice(x.start,x.end))));
-    if(!first)return unresolved('unproved_calculator_intent');
-    const after=trim(t,first.end,body.end);
-    if(after.start===first.end)return unresolved('unseparated_calculator_intent');
+    const after=first?trim(t,first.end,body.end):body;
+    if(first&&after.start===first.end)return unresolved('unseparated_calculator_intent');
     const heads=lex.filter(x=>x.start===after.start&&((x.kind==='subject'&&nominal.get(fold(t.slice(x.start,x.end)))===x.key)||
-      (x.kind==='operation'&&generalOperations.has(fold(t.slice(x.start,x.end))))));
+      (first&&x.kind==='operation'&&generalOperations.has(fold(t.slice(x.start,x.end))))));
+    // A standalone fully specified named product is conventional calculator
+    // input. It never gives implicit intent to effects, free percentages or
+    // parts of a larger request. Every parameter is still independently bound.
+    if(!first&&(segment||heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))
+      return unresolved('unproved_calculator_intent');
     const named=heads.filter(x=>owners.has(x.key)&& /^\s*[:;\n,]/u.test(t.slice(x.end,after.end)));
     let owner:string,head:Span,fields:Span[]=[];
     const bound:Slot[]=[];
@@ -229,7 +252,7 @@ export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSourc
     const add=(id:string,kind:Atom['kind'],path:string[],value:JsonValue,role:string,unit:string|null,s:Span)=>{
       obligations.push({id:extent.id+':'+id,atom:{branch:extent.id,owner,kind,path,normalized:value,role,unit,polarity:'positive',scope:'hypothetical'},start:s.start,end:s.end});
     };
-    add('intent','intent',['action'],meta.surface.action,'arithmetic_calculation',null,first);
+    add('intent','intent',['action'],meta.surface.action,first?'arithmetic_calculation':'complete_hypothetical_product',null,first??head);
     add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,head);
     add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,head);
     for(const x of bound){

@@ -10,6 +10,7 @@ import { recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { NextRecognitionStoreContext } from './analyzer-next-store.ts';
 import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
+import { categoryLedgerDisplayLocator,categoryLedgerGrouping,categoryRecognitionQuery,verifiedCategoryLedgerDisplay } from './analyzer-recognition-ledger-category.ts';
 import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQuery, verifiedDailyMeanDisplay } from './analyzer-recognition-ledger-daily.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
@@ -135,8 +136,10 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       const unavailable = (reason: string) => emit('unavailable',
         Object.fromEntries([...selected].map(key => [key, { quality: 'unavailable', reason }])));
       const daily = execution.key === dailyLedgerExecutionKey;
-      const entry = daily ? dailyRecognitionQuery(step.inputs, input => queryFor(input,inherited)) : queryFor(step.inputs,inherited);
-      if (!entry || sources.length || !selected.size || [...selected].some(key => key !== recognitionResultKey && (daily || key !== totalKey))) {
+      const grouped=execution.key===sumKey&&step.inputs[categoryLedgerGrouping]==='category';
+      const shared=(input:JsonObject)=>queryFor(input,inherited);
+      const entry = daily ? dailyRecognitionQuery(step.inputs,shared) : grouped ? categoryRecognitionQuery(step.inputs,shared) : shared(step.inputs);
+      if (!entry || sources.length || !selected.size || [...selected].some(key => key !== recognitionResultKey && (daily || grouped || key !== totalKey))) {
         return unavailable('ledger_scope_not_supported');
       }
       const { query, period, range } = entry;
@@ -172,7 +175,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         const observed: {value?:Parameters<ObserveMetricContributors>[0]; repeated?:true} = {};
         const { answer, dependencyIds } = await calculateAnalyzerQuery(db, ownerId, query, now,
           { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone,
-            ...(observeMetricSelection ? { observeMetricContributors(value) {
+            ...(observeMetricSelection && !grouped ? { observeMetricContributors(value) {
               if (observed.value) observed.repeated = true;
               else observed.value = value;
             } } : {}) }, dataset);
@@ -188,6 +191,9 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         budget.tick(dependencyIds.length + 1);
         const {coverage: rawCoverage, fileIds} = await readStatementCoverageWithLineage(db, ownerId, dataset, range);
         const coverage = assessStatementCoverage(rawCoverage, range);
+        if(grouped&&value==='0')return unavailable('ledger_unverified_zero');
+        const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status):null;
+        if(grouped&&!groupedDisplay)return unavailable('ledger_category_partition_unavailable');
         // The operations dataset carries live import lineage even when a file
         // lacks statement-period metadata. A cancellation can update a
         // canonical operation without deleting its ID.
@@ -203,7 +209,10 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         }
         const statementFileIds = Object.freeze([...sourceFiles].sort());
         budget.tick(statementFileIds.length + 1);
-        const exact = coverage.status === 'reconciled';
+        // An imported date interval is not yet a certified profile-calendar
+        // interval. Groups are observation-only until the explicit source
+        // calendar gate ships; do not make exact results, refs or zeros.
+        const exact = !grouped && coverage.status === 'reconciled';
         if (!exact && (value === '0' || dailyDisplay?.analysis.value === '0')) return unavailable('ledger_unverified_zero');
         const quality = exact ? 'exact' : 'partial';
         const queryDigest = recognitionDigest(query);
@@ -226,14 +235,14 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         const provenance = { basisDigest, planDigest: plan.planDigest, registryHash: plan.registryHash, stepId,
           owner: execution.owner, inputDigest, queryDigest, dataRevision, accessRevision,
           ...(selection?{metricContributorsDigest:selection.digest}:{}),
-          source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: daily ? 'daily_rate' : 'period_total', unit: 'RUB',
+          source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: daily ? 'daily_rate' : grouped ? 'category_period_totals' : 'period_total', unit: 'RUB',
           encoding: 'minor_integer_string', metric: query.metric, period, coverage,
-          ...(daily ? {locator:dailyLedgerDisplayLocator} :
+          ...(daily ? {locator:dailyLedgerDisplayLocator} : grouped ? {locator:categoryLedgerDisplayLocator} :
             {totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count }}),
           dependencyDigest: recognitionDigest([...dependencyIds].sort()) };
         return emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
           { quality, value, type: 'money', role: 'money', referenceEligible: exact, provenance } :
-          { quality, value: dailyDisplay ? {query:dailyDisplay.query,analysis:{...dailyDisplay.analysis,
+          { quality, value: groupedDisplay ? groupedDisplay as unknown as JsonObject : dailyDisplay ? {query:dailyDisplay.query,analysis:{...dailyDisplay.analysis,
               notes:exact?[]:['Полнота выписок не подтверждена.']}} as unknown as JsonObject :
             { metric: query.metric, totalMinor: value, period, coverage, scope: 'known_workspace_accounts' },
             type: 'display_result', role: 'display', referenceEligible: false, provenance }])),

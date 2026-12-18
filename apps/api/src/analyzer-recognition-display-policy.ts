@@ -2,19 +2,23 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 
 type Execution = Awaited<ReturnType<typeof executeRecognitionPlan>>;
 type Output = Execution['outputs'][number]['outputs'][number];
-type Metadata = Required<Pick<Answer, 'query' | 'analysis'>>;
+type Metadata = Required<Pick<Answer, 'query' | 'analysis'>> & Pick<Answer,'categoryGroups'>;
 type MetadataAdapter = (output: Output) => Metadata | null;
 
 // Only register display adapters with an exact owner/op-independent proof
 // decoder. This table is server code, never candidate/provider registration.
-const compatibility = new Map<string, MetadataAdapter>([
-  ['report.total', recognitionLedgerTotalMetadata],
-  [recognitionResultKey, recognitionLedgerDailyMetadata],
+const compatibility = new Map<string, readonly MetadataAdapter[]>([
+  ['report.total', [recognitionLedgerTotalMetadata]],
+  [recognitionResultKey, [recognitionLedgerDailyMetadata, output=>{
+    const value=recognitionLedgerCategoryMetadata(output);
+    return value?{query:value.query,analysis:value.analysis,categoryGroups:value.display}:null;
+  }]],
 ]);
 
 /** Requires an already authenticated/staged execution. Recognition must never
@@ -27,17 +31,18 @@ export function verifiesRecognitionDisplayMetadata(answer: Answer, execution: Ex
   const sections = answer.report?.sections;
   if (answer.report && (!Array.isArray(sections) || sections.length < 1 || sections.length > 5 ||
       sections.some(section => !section || section.answer && (
-        section.answer.query !== undefined || section.answer.analysis !== undefined ||
+        section.answer.query !== undefined || section.answer.analysis !== undefined || section.answer.categoryGroups !== undefined ||
         section.answer.widget !== undefined || section.answer.result !== undefined ||
         section.answer.proposal !== undefined || section.answer.report !== undefined
       )))) return false;
-  if (answer.query === undefined && answer.analysis === undefined) return true;
+  if (answer.query === undefined && answer.analysis === undefined && answer.categoryGroups === undefined) return true;
   if (!execution || (execution.status !== 'ok' && execution.status !== 'partial') || execution.outputs.length !== 1) return false;
   const root = execution.outputs[0];
   const output = root?.outputs.length === 1 && root.outputs[0];
   if (!output || root.status !== execution.status ||
       output.fact.quality !== (execution.status === 'ok' ? 'exact' : 'partial')) return false;
-  const expected = compatibility.get(output.key)?.(output);
+  const matching=(compatibility.get(output.key)??[]).flatMap(adapter=>adapter(output)??[]);
+  const expected=matching.length===1?matching[0]:null;
   return !!expected && isDeepStrictEqual(answer.query, expected.query) &&
-    isDeepStrictEqual(answer.analysis, expected.analysis);
+    isDeepStrictEqual(answer.analysis, expected.analysis) && isDeepStrictEqual(answer.categoryGroups, expected.categoryGroups);
 }

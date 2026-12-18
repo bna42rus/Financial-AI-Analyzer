@@ -23,14 +23,14 @@ type Metric = 'income' | 'expenses';
 type Period = Readonly<{ start: string; end: string }>;
 type MetricHit = Span & { key: Metric };
 type PeriodRead = Period | Readonly<{ month: number }>;
-type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span }>;
+type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span; grouping?: Span }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
-type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead }>;
+type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span }>;
 type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods: ParsedPeriod[] }>;
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
-type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
+type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'category_groups'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
   semantic: RecognitionSemantic; node: VerifiedRecognitionNode; obligations: readonly Obligation[];
 }>;
 type ProofSource = Readonly<{ source: RecognitionExtractionSource; head?: RecognitionLedgerHead; inheritedYear?: number }>;
@@ -176,7 +176,7 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
 /** All tokens come from the already issued v4 evidence. Only closed grammatical
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
-function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period',
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups',
   segment?: RecognitionLedgerSegment): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [] };
@@ -234,11 +234,17 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     const at = skip(p);
     return at === limit || (at < limit && terminal.test(text[at] ?? '') && skip(at + 1) === limit);
   }
-  function candidates(p: number): ParsedPeriod[] {
-    const out: { span: Span; period: PeriodRead }[] = [];
+  const groupingAt=(p:number):Span[]=>tokens(p,'enum',categoryGroupingKey)
+    .filter(x=>surface(text.slice(x.start,x.end)).replace(/[ \t\u00a0\u202f]+/gu,' ')==='по категориям')
+    .map(({start,end})=>({start,end}));
+  function candidates(p: number, prefixGrouping?:Span): ParsedPeriod[] {
+    const out: ParsedPeriod[] = [];
     const append = (start: number, end: number, period: PeriodRead) => {
       budget.tick();
-      if (complete(end)) out.push({ span: { start, end }, period });
+      if(mode==='category_groups'){
+        if(prefixGrouping){if(complete(end))out.push({span:{start,end},period,grouping:prefixGrouping});}
+        else for(const grouping of groupingAt(end))if(complete(grouping.end))out.push({span:{start,end},period,grouping});
+      }else if (complete(end)) out.push({ span: { start, end }, period });
     };
     const start = skip(p);
     const pref = [word(start, 'за'), word(start, 'в'), ...(mode === 'comparison_period' ? [start] : [])].filter(x => x !== null);
@@ -327,18 +333,19 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     const conflict = initial.some(x => x.end >= action.end &&
       (x.kind === 'operation' && x.key !== 'sum' || x.kind === 'action' && !actionKeys.has(x.key)));
     if (!conflict && (readCollision || arithmeticRequests.has(form)))
-      prefixes.push({ end: action.end, requiresAmount: readCollision });
+      prefixes.push({ end: action.end, requiresAmount: readCollision&&mode!=='category_groups' });
   }
   const out: Parsed[] = [];
   function consumeMetric(m: Lexical) {
     budget.tick();
     if (m.kind !== 'metric' || !metrics.has(m.key) ||
         (byStart.get(m.start) ?? []).some(x => x.kind === 'metric' && x.key !== m.key && x.end >= m.end)) return;
-    for (const r of candidates(m.end)) {
+    const grouped=mode==='category_groups'?groupingAt(m.end).flatMap(grouping=>candidates(grouping.end,grouping)):[];
+    for (const r of [...candidates(m.end),...grouped]) {
       budget.tick();
       if (out.length >= 64) throw new RecognitionWorkLimit();
       out.push({ metric: { start: m.start, end: m.end, key: m.key as Metric },
-        core: { start, end: m.end }, period: r.period, periodSpan: r.span });
+        core: { start, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}) });
     }
   }
   function provesAmount(span: Span) {
@@ -370,7 +377,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       }
     }
   }
-  for (const d of recognitionDailyMeanCores(evidence,budget,begin,limit)) {
+  if(mode==='standalone')for (const d of recognitionDailyMeanCores(evidence,budget,begin,limit)) {
     for (const p of candidates(d.core.end)) {
       budget.tick();
       if (out.length >= 64) throw new RecognitionWorkLimit();
@@ -379,6 +386,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   }
   return { ...empty, standalone: out };
 }
+const categoryGroupingKey=new Set(['analysis.grouping.category']);
 const yearKey = new Set(['year']);
 const yearLabels = new Set(['год', 'года', 'году', 'г.']);
 const relativeMarkers = new Set(['previous', 'yesterday']);
@@ -396,6 +404,7 @@ const operation = (value: Atom['normalized']) => atom('operation', ['operation']
 const metric = (value: Atom['normalized']) => atom('parameter', ['parameters', 'analysis.metric'], value, 'ledger_metric');
 const daily = (value: Atom['normalized']) => atom('parameter', ['parameters', dailyLedgerParameter], value, 'calendar_days_denominator');
 const period = (value: Atom['normalized']) => atom('condition', ['conditions', 'rows'], value, 'operation_date_interval');
+const grouping=(value:Atom['normalized'])=>atom('parameter',['parameters','analysis.grouping'],value,'partition_by_category');
 const defaultScope = atom('parameter', ['scope'], scope, 'initial_global_ledger_scope');
 const editMode = atom('intent', ['context', 'mode'], 'edit', 'continue_with_recomputation');
 const editRoot = atom('reference', ['context', 'ref'], headAlias, 'single_visible_compatible_head');
@@ -409,6 +418,7 @@ function makeObligations(p: Omit<Parsed, 'period'> & { period: Period }): Obliga
     o('operation', operation(p.dailyDenominator ? dailyLedgerSignature.operation : signature.operation), p.core),
     o('metric', metric(p.metric.key), p.metric),
     ...(p.dailyDenominator ? [o('daily-denominator', daily(true), p.dailyDenominator)] : []),
+    ...(p.grouping ? [o('grouping',grouping('category'),p.grouping)] : []),
     o('period', period({ field: 'period', op: 'eq', value: p.period }), p.periodSpan),
   ];
 }
@@ -449,10 +459,10 @@ function reason(error: unknown): string {
 function ledgerConditions(p: Period): JsonObject {
   return { rows: { field: 'period', op: 'eq', value: p } };
 }
-function ledgerNode(m: Metric, p: Period, dailyMean = false): VerifiedRecognitionNode {
+function ledgerNode(m: Metric, p: Period, dailyMean = false, grouped = false): VerifiedRecognitionNode {
   return { id: nodeId, ...(dailyMean ? dailyLedgerSignature : signature), visible: true, proof: 'true',
-    parameters: { 'analysis.metric': m, ...(dailyMean ? {[dailyLedgerParameter]:true} : {}) },
-    conditions: ledgerConditions(p), requestedOutputs: [dailyMean ? recognitionResultKey : total] };
+    parameters: { 'analysis.metric': m, ...(dailyMean ? {[dailyLedgerParameter]:true} : {}), ...(grouped?{'analysis.grouping':'category'}:{}) },
+    conditions: ledgerConditions(p), requestedOutputs: [dailyMean || grouped ? recognitionResultKey : total] };
 }
 function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: JsonObject, node: VerifiedRecognitionNode,
   obligations: readonly Obligation[], budget: RecognitionWorkBudget, head?: RecognitionLedgerHead, inheritedYear?: number) {
@@ -487,20 +497,25 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   if (continuation.test(segment ? text.slice(segment.start, segment.end) : text)) return unresolved('unproved_ledger_source');
   try {
     const today = currentDay(basis);
-    const matches = parse(source.evidence, today, budget, 'standalone', segment).standalone
-      .filter(row => periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator && !('month' in row.period)).map(row =>
+    const grouped=source.evidence.lexical.some(x=>{
+      budget.tick();return x.kind==='enum'&&categoryGroupingKey.has(x.key)&&(!segment||x.start>=segment.start&&x.end<=segment.end);
+    });
+    if(grouped&&periodPolicy==='explicit_or_bound_relative')return unresolved('grouped_operand_not_supported');
+    const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment).standalone
+      .filter(row => (periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator) &&
+        (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
     const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period, dailyMean: !!p.dailyDenominator }), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
     const p = unique.values().next().value!;
     const rejected = rejectPeriod(p.period, today, basis.timezone, budget);
     if (rejected) return unresolved(rejected);
-    const node = { ...ledgerNode(p.metric.key, p.period, !!p.dailyDenominator), id: segment?.id ?? nodeId };
+    const node = { ...ledgerNode(p.metric.key, p.period, !!p.dailyDenominator,!!p.grouping), id: segment?.id ?? nodeId };
     const task = { ...(p.dailyDenominator ? dailyLedgerSignature : signature), ...(segment ? { id: segment.id } : {}),
       parameters: node.parameters!, conditions: ledgerConditions(p.period) };
     const obligations = makeObligations(p).map(o => segment
       ? { ...o, id: segment.id + ':' + o.id, atom: { ...o.atom, branch: segment.id } } : o);
-    return prove('standalone', source, task, node, obligations, budget);
+    return prove(grouped?'category_groups':'standalone', source, task, node, obligations, budget);
   } catch (error) {
     return unresolved(reason(error));
   }
@@ -614,6 +629,9 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
       { occurrence: 'operation', atom: operation(actual.operation!), sourceObligations: ['operation'] },
       { occurrence: 'metric', atom: metric((actual.parameters as JsonObject)['analysis.metric']!), sourceObligations: ['metric'] },
       { occurrence: 'period', atom: period((actual.conditions as JsonObject).rows!), sourceObligations: ['period'] },
+      ...(proof.mode==='category_groups' ? [{
+        occurrence:'grouping',atom:grouping((actual.parameters as JsonObject)['analysis.grouping']!),sourceObligations:['grouping'],
+      }] : []),
       ...(actual.operation === dailyLedgerSignature.operation ? [{
         occurrence:'daily-denominator', atom:daily((actual.parameters as JsonObject)[dailyLedgerParameter]!),
         sourceObligations:['daily-denominator'],

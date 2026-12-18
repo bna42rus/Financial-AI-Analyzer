@@ -101,3 +101,27 @@ test('calculator source uses only an issued basis with explicitly neutral scoped
   }
   assert.equal(bindRecognitionCalculatorQuery(s,{...neutral,globalRevision:3},b()).status,'unresolved');
 });
+
+test('fully specified nominal product forms bind the same registry roles without an artificial command verb',()=>{
+  const questions=[
+    ['Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.','deposit','2','12'],
+    ['Депозит 4000 рублей на два месяца под 5% годовых с ежемесячной капитализацией','deposit','2','5'],
+    ['Кредит 120000 рублей под 0% годовых на 12 месяцев, аннуитетный платёж.','loan','12','0'],
+    ['Вычисли вклад 12300 рублей без капитализации на 6 месяцев под 8 процентов в год','deposit','6','8'],
+  ] as const;
+  for(const [text,kind,months,rate] of questions){const x=val(text);assert.equal(x.status,'proven',JSON.stringify(x));
+    assert.equal(x.node.operation,kind);assert.equal(x.node.parameters![kind+'.months'],months);
+    assert.equal(x.node.parameters![kind+'.annualRate'],rate);
+    assert.equal(x.node.parameters![kind==='loan'?'loan.payment':'deposit.capitalization'],
+      kind==='loan'?'annuity':!text.includes('без капитализации'));
+  }
+  for(const text of [
+    'Вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией',
+    'Вклад 100000 рублей под 12% годовых на 2 месяца с ежегодной капитализацией',
+    'Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и комиссией',
+    'Кредит 120000 рублей под 0% на 1 год, аннуитетный платёж.',
+    'Кредит 120000 рублей под 0% годовых на 12 месяцев, аннуитетный платёж со страховкой.',
+    'Открой вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.',
+    '10% от 100000 рублей','Вклад 100000 рублей','Вклад 100000 рублей в моём банке',
+  ])assert.equal(val(text).status,'unresolved',text);
+});
