@@ -4,7 +4,7 @@ import {mkdtemp,chmod,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {NextReadCache,nextReadCacheKey} from '../src/analyzer-next-read-cache.ts';
+import {NextReadCache,nextReadCacheKey,nextReadCacheShared} from '../src/analyzer-next-read-cache.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -207,12 +207,13 @@ test('saved truncation recovery proves original question and eligibility before 
 test('bounded read cache keeps immutable entries, refreshes identifiers, expires without extending TTL and enforces LRU size',()=>{
  let now=0;
  const cache=new NextReadCache(()=>now);
- const result={answer:{registryVersion:'test',mode:'deterministic' as const,text:'first',widget:{id:randomUUID()}},dependencyIds:[randomUUID()]} as unknown as Parameters<NextReadCache['put']>[1];
+ const widgetId=randomUUID();
+ const result={answer:{registryVersion:'test',mode:'deterministic' as const,text:'first',widget:{id:widgetId},result:{id:widgetId}},dependencyIds:[randomUUID()]} as unknown as Parameters<NextReadCache['put']>[1];
  const expected=structuredClone(result);
  cache.put('first',result);result.answer.text='changed outside cache';result.dependencyIds.length=0;
  const one=cache.get('first','2026-12-07T10:00:00Z')!;
  assert.equal(one.answer.text,expected.answer.text);assert.deepEqual(one.dependencyIds,expected.dependencyIds);
- assert.notEqual(one.answer.widget!.id,expected.answer.widget!.id);
+ assert.notEqual(one.answer.widget!.id,expected.answer.widget!.id);assert.equal(one.answer.result!.id,one.answer.widget!.id);
  assert.equal(one.answer.computedAt,'2026-12-07T10:00:00Z');
  one.answer.text='changed copy';now=29999;
  assert.equal(cache.get('first','later')!.answer.text,'first');
@@ -224,13 +225,16 @@ test('bounded read cache keeps immutable entries, refreshes identifiers, expires
  assert.equal(cache.get('oversized','now'),undefined);assert.ok(cache.get('entry0','now'));
  cache.put('entry0',{...expected,answer:{...expected.answer,text:'я'.repeat(9000)}});
  assert.equal(cache.get('entry0','now'),undefined);
+ const inconsistent=structuredClone(expected);inconsistent.answer.result!.id=randomUUID();cache.put('inconsistent',inconsistent);
+ assert.equal(cache.get('inconsistent','now'),undefined);
 });
 
 
 test('read cache identity separates users, chats, epochs, revisions, timezone, dictionary and read semantics',()=>{
  const e=env(3500,'Расходы'),q={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter:{from:'2026-10-01',through:'2026-10-31'},options:{}} as Query;
  const options={followUp:false,periodFromQuestion:true,modelVersion:null,monthlyEvidence:false};
- const key=(environment=e,query=q,timezone='Europe/Moscow',dictionary='d1',o:{followUp:boolean;periodFromQuestion:boolean;modelVersion:string|null;monthlyEvidence:boolean}=options)=>nextReadCacheKey(environment,query,timezone,dictionary,o);
+ const basis={settingsRevision:'7',erasureRevision:'0'};
+ const key=(environment=e,query=q,timezone='Europe/Moscow',dictionary='d1',o:{followUp:boolean;periodFromQuestion:boolean;modelVersion:string|null;monthlyEvidence:boolean}=options,b=basis)=>nextReadCacheKey(environment,query,timezone,dictionary,o,b);
  const first=key();
  for(const changed of [
   {...e,scope:{...e.scope,ownerId:'another'}},{...e,scope:{...e.scope,chatId:id(3501)}},{...e,scope:{...e.scope,chatEpoch:id(3502)}},{...e,scope:{...e.scope,generation:id(3503)}},
@@ -242,6 +246,20 @@ test('read cache identity separates users, chats, epochs, revisions, timezone, d
   assert.notEqual(key(e,q,'Europe/Moscow','d1',o),first);
  assert.equal(key({...e,question:'Другая формулировка',requestId:id(3504)}),first);
  assert.equal(key(e,{...q,filter:{through:'2026-10-31',from:'2026-10-01'}}),first);
+ for(const b of [{...basis,settingsRevision:'8'},{...basis,erasureRevision:'1'}])
+  assert.notEqual(key(e,q,'Europe/Moscow','d1',options,b),first);
+ const changed={...e,global:{...e.global,filter:{search:'synthetic-private-filter-marker'}}};
+ assert.notEqual(key(changed),first);assert.doesNotMatch(key(changed),/synthetic-private-filter-marker/u);
+ assert.notEqual(key({...e,global:{...e.global,touched:{period:0}}}),first);
+ assert.equal(key({...changed,global:{touched:{},filter:{search:'synthetic-private-filter-marker'},revision:e.global.revision}}),key(changed));
+ assert.equal(nextReadCacheShared(q,options,basis,false),true);
+ assert.equal(nextReadCacheShared(q,options,undefined,false),false);
+ assert.equal(nextReadCacheShared(q,options,basis,true),false);
+ for(const o of [{...options,followUp:true},{...options,monthlyEvidence:true},{...options,modelVersion:'synthetic'}])
+  assert.equal(nextReadCacheShared(q,o,basis,false),false);
+ assert.equal(nextReadCacheShared({...q,options:{purpose:'recurring'}},options,basis,false),false);
+ assert.equal(nextReadCacheShared({...q,filter:{operationIds:[randomUUID()]}},options,basis,false),false);
+
 });
 
 

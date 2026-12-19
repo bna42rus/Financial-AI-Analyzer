@@ -2930,7 +2930,8 @@ test('R11-08 repeat read caches only an authorized snapshot and refreshes after 
  };
  const cold=await sample(b.id),warm=await sample(randomUUID());
  assert.equal(cold.timings.readCache,'miss');assert.equal(warm.timings.readCache,'hit');
- assert.deepEqual(cold.answer.result,warm.answer.result);
+ assert.equal(cold.answer.result.id,cold.answer.widget.id);assert.equal(warm.answer.result.id,warm.answer.widget.id);
+ assert.deepEqual(cold.answer.result,{...warm.answer.result,id:cold.answer.result.id});
  assert.notEqual(cold.answer.widget.id,warm.answer.widget.id);
  assert.equal(warm.timings.calls.length,0);
  const monotonic=performance.now.bind(performance);
@@ -2942,6 +2943,37 @@ test('R11-08 repeat read caches only an authorized snapshot and refreshes after 
  t.diagnostic('R11_CACHE '+JSON.stringify({coldMs:cold.timings.readMs,warmMs:warm.timings.readMs,coldWallMs:cold.timings.serverWallBeforeCommitMs,warmWallMs:warm.timings.serverWallBeforeCommitMs}));
 });
 
+test('distinct legacy IDs never share a deterministic result across accounting modes or torn global snapshots',async()=>{
+ const {seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ await within(db=>seedAnalyzerCreditLedger(db,'first'));
+ const b={...await body(),text:'Покажи расходы за октябрь 2026'};
+ const settings=async()=>(await pg.owner.query("SELECT revision::text,config_revision::text AS settings FROM finance.workspace WHERE user_id='first'")).rows[0];
+ const baseline=await settings();
+ async function sample(id:ReturnType<typeof randomUUID>,amount:string,cached:'hit'|'miss'){
+  const r=await run({...b,id});assert.equal(r.statusCode,200,r.body);
+  const {answer,result}=r.json();assert.equal(result.replayed,false);assert.equal(result.status,'completed');
+  assert.equal(result.understandingCalls,0);assert.equal(answer.result.totals.expenses,amount);
+  assert.equal(answer.result.id,answer.widget.id);
+  const receipt=(await pg.owner.query("SELECT receipt FROM finance.assistant_run WHERE user_id='first' AND request_id=$1",[id])).rows[0].receipt;
+  assert.equal(receipt.result.timings.readCache,cached);
+  return answer.widget.id;
+ }
+ const cold=await sample(b.id,'2500000','miss');
+ if(cold===await sample(randomUUID(),'2500000','hit'))assert.fail('cache must mint a fresh presentation identity');
+ // Simulate an atomic settings-only repair. This intentionally does not use
+ // the finance action route, which already advances the data revision too.
+ await pg.owner.query("UPDATE finance.workspace SET loan_mode='cashflow' WHERE user_id='first'");
+ const changed=await settings();assert.equal(changed.revision,baseline.revision);assert.equal(BigInt(changed.settings),BigInt(baseline.settings)+1n);
+ await sample(randomUUID(),'4000000','miss');
+ await sample(randomUUID(),'4000000','hit');
+ // A restored/torn row must not reuse a cache result proving its old snapshot,
+ // even if the identical explicit query has the same effective dates.
+ await pg.owner.query("UPDATE finance.analyzer_globals SET snapshot=jsonb_set(snapshot,'{touched}',$1::jsonb) WHERE user_id='first'",[JSON.stringify({period:0})]);
+ await sample(randomUUID(),'4000000','miss');
+ await sample(randomUUID(),'4000000','hit');
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query("SELECT count(*)::text AS n FROM commerce.ai_cost_reservation WHERE user_id='first'")).rows[0].n,'0');
+});
 test('R11-04/05 one weak report is sufficient, and a verified different scope recovers once through Strong',async()=>{
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
  const question='Сделай отдельные отчёты по расходам и доходам за октябрь 2026 года.';
@@ -4376,7 +4408,9 @@ test('a repeated deterministic multi-section report reuses all plain reads witho
  const cold=await sample(b.id),warmId=randomUUID(),warm=await sample(warmId);
  assert.equal(cold.timings.readCache,'miss');assert.equal(warm.timings.readCache,'hit');
  assert.equal(warm.timings.readMs,0);
- assert.deepEqual(warm.answer.report.sections.map((s:any)=>s.answer.result),cold.answer.report.sections.map((s:any)=>s.answer.result));
+ assert.deepEqual(warm.answer.report.sections.map((s:any,i:number)=>({...s.answer.result,id:cold.answer.report.sections[i].answer.result.id})),
+  cold.answer.report.sections.map((s:any)=>s.answer.result));
+ for(const section of warm.answer.report.sections)assert.equal(section.answer.result.id,section.answer.widget.id);
  assert.notDeepEqual(warm.answer.report.sections.map((s:any)=>s.answer.widget.id),cold.answer.report.sections.map((s:any)=>s.answer.widget.id));
  const dependencies=await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',warmId]);
  assert.deepEqual(dependencies.rows.map(r=>r.transaction_id).sort(),[...operationIds].sort());

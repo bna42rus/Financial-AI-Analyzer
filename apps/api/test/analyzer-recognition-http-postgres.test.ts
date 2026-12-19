@@ -3197,3 +3197,65 @@ test('owned analyzer-state verifies only the active stale recognition receipt an
  }finally{await noRuntimeReset.close();}
 
 });
+
+test('retired Recognition head keeps mixed transcript private even after the scoped task journal is erased',async t=>{
+  // The pending list writer stays off. Model only the shape installed by 0073
+  // on selective head retirement; its source-edge SQL has separate PG tests.
+  const a=await cashViewActor('retired-head'),server=await a.open(false);
+  const oldServer=await createServer({...config,analyzerNextEmails:[a.user+'@example.test']});
+  t.after(()=>Promise.all([server.close(),oldServer.close()]).then(()=>undefined));
+  const {user,cookie}=a,actor={...a,server},sends=[legacyCalls,mockCalls];
+  const {requestBody:older,reply}=await checkedLocal(shareQuestion,0,actor);
+  const active=nextTurn(older,depositQuestion),posted=await route(server,active,cookie);
+  assert.equal(posted.statusCode,200,posted.body);
+  const legacyQuery=(chatId:string)=>({id:randomUUID(),chatId,text:'Доходы за октябрь 2026 года'});
+  const legacy=legacyQuery(older.chatId),ordinary=await call(oldServer,'/finance/analyzer-query',legacy,cookie);
+  assert.equal(ordinary.statusCode,200,ordinary.body);
+  const legacyAnswer=ordinary.json().answer;
+  const {retiredRecognitionHeadVersion,readOwnedLegacyAnalyzerMessage}=await import('../src/analyzer-message-protocol.ts');
+  const marker={version:retiredRecognitionHeadVersion};
+  await within(user,async db=>{
+    const replaced=await db.query(`UPDATE finance.assistant_conversation SET conversation=$3
+      WHERE (user_id,chat_id)=($1,$2) AND conversation->>'head'=$4`,[user,older.chatId,marker,active.id]);
+    assert.equal(replaced.rowCount,1);
+    await db.query('DELETE FROM finance.analyzer_task_request WHERE (user_id,id)=($1,$2)',[user,active.id]);
+    await db.query('DELETE FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[user,active.id]);
+  });
+  async function checkState(revisionGeneration:string){
+    const state=await call(oldServer,'/finance/analyzer-state',{chatId:older.chatId},cookie);
+    assert.equal(state.statusCode,200,state.body);
+    const chat=state.json().chats.find((c:{id:string})=>c.id===older.chatId);
+    assert.equal(chat?.messages.length,2);
+    const [known,normal]=[older.id,legacy.id].map(id=>chat.messages.find((m:{id:string})=>m.id===id));
+    assert.deepEqual(Object.keys(known.answer).sort(),['mode','registryVersion','text']);
+    assert.equal(known.answer.mode,'unavailable');
+    assert.doesNotMatch(known.answer.text,/₽|1200/u);
+    assert.equal(known.recognitionDisplay.kind,'historical_unavailable');
+    assert.equal(known.recognitionDisplay.generation,revisionGeneration);
+    assert.equal(normal.recognitionDisplay,undefined);assert.deepEqual(normal.answer,legacyAnswer);
+    assert.equal(await within(user,async db=>(await readOwnedLegacyAnalyzerMessage(db,user,older.id))?.kind),'recognition');
+    assert.equal(await within(user,async db=>(await readOwnedLegacyAnalyzerMessage(db,user,legacy.id))?.kind),'legacy');
+  }
+  await checkState(a.generation);
+  const replacementGeneration=randomUUID();
+  await within(user,db=>db.query('UPDATE finance.workspace SET generation=$2,revision=revision+1 WHERE user_id=$1',[user,replacementGeneration]));
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE (user_id,id)=($1,$2)',[user,older.id]),0);
+  assert.deepEqual(await a.head(older.chatId),marker);
+  assert.deepEqual((await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[user,older.id])).rows[0]!.answer,
+    reply.answer,'the safe projection must not rewrite unrelated history');
+  await checkState(replacementGeneration);
+  // Newer/extra marker data cannot activate either protocol or leak ranges.
+  await within(user,db=>db.query('UPDATE finance.assistant_conversation SET conversation=$3 WHERE (user_id,chat_id)=($1,$2)',
+    [user,older.chatId,{version:retiredRecognitionHeadVersion.replace('/1','/2'),unsafePayload:'SYNTHETIC_RAW_20000_RUB'}]));
+  await checkState(replacementGeneration);
+  const halted={...nextTurn(older,shareQuestion),generation:replacementGeneration};
+  for(const res of [await route(server,halted,cookie),await route(oldServer,halted,cookie),
+    await call(oldServer,'/finance/analyzer-query',legacyQuery(older.chatId),cookie)]){
+    assert.equal(res.statusCode,409,res.body);assert.equal(res.json().code,'AI_CHAT_PROTOCOL_CHANGED');
+  }
+  assert.equal(await messages(halted.id),0);assert.equal(await reservations(halted.id),0);
+  const unrelated=await request(server,shareQuestion,cookie,replacementGeneration);
+  const ok=await route(server,unrelated,cookie);
+  assert.equal(ok.statusCode,200,ok.body);assert.equal(ok.json().result.status,'ok');
+  assert.deepEqual([legacyCalls,mockCalls],sends);
+});

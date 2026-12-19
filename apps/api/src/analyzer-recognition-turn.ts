@@ -18,6 +18,11 @@ import type { RecognitionDecision, RecognitionFacts } from './analyzer-recogniti
 import { freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 
+import type { RecognitionPlannedObligationWitness } from './analyzer-recognition-obligation-list-bridge.ts';
+import { inspectRecognitionPlannedObligationStaging, plannedObligationOnlyBasis, recognitionPlannedObligationIntent, recognitionPlannedObligationPlaceholder,
+  recognitionPlannedObligationReady } from './analyzer-recognition-obligation-list-receipt.ts';
+import type { RecognitionPlannedObligationReceipt } from './analyzer-recognition-obligation-list-receipt.ts';
+
 type Frame = Readonly<{ requestId: string; sourceDigest: string; basisDigest: string; basis: JsonObject }>;
 type Source = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & { evidence: JsonObject }>;
 type Branch = Readonly<{ id: string; facts: RecognitionFacts; nodes: readonly VerifiedRecognitionNode[]; mode?: 'view' | 'command'; pendingClarification?: RecognitionPendingCalculatorClarification }>;
@@ -27,7 +32,7 @@ type Bound = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & {
 type Resolution = 'resolve_access' | 'repair_once' | 'check_catalog';
 type Terminal = Readonly<{
   id: string;
-  status: Exclude<RecognitionDecision, Resolution | 'model_once'> | 'view_ready' | 'command_ready';
+  status: Exclude<RecognitionDecision, Resolution | 'model_once'> | 'view_ready' | 'command_ready' | typeof recognitionPlannedObligationReady;
   detail?: string;
   nodes?: readonly VerifiedRecognitionNode[];
   output?: JsonValue;
@@ -40,14 +45,29 @@ type Staged = Readonly<{
   planDigest: string | null;
 }>;
 type CommitFrame = Readonly<Pick<Frame, 'requestId' | 'sourceDigest' | 'basisDigest'>>;
-const commitEvidence = new WeakMap<object, CommitFrame>();
+type CommitPurpose='standard'|'planned_obligation_view';
+const commitEvidence = new WeakMap<object, Readonly<CommitFrame&{purpose:CommitPurpose}>>();
+type PlannedObligationStaged=Readonly<{
+  outcomes:readonly [Readonly<{id:'request';status:typeof recognitionPlannedObligationReady;output:RecognitionPlannedObligationReceipt}>];
+  execution:null;planDigest:null;
+}>;
+/** Isolated, internal C10 boundary; not attached to any current engine or
+ * storage caller. resolveAdmitted must hand back the exact live witness from
+ * the pre-claim authorized read for this turn. Only publish may perform a
+ * final locked re-read/lineage comparison and a future atomic retained write.
+ * Until that exists, synthetic ports can only test the handoff in memory. */
+export type RecognitionPlannedObligationC10<Ticket>=Readonly<{
+  resolveAdmitted(frame:Frame,ticket:Ticket,budget:RecognitionWorkBudget):Promise<RecognitionPlannedObligationWitness|null>;
+  publish(ticket:Ticket,staged:PlannedObligationStaged,placeholder:typeof recognitionPlannedObligationPlaceholder,
+    current:()=>Promise<boolean>):Promise<boolean>;
+}>;
 
 /** One request-local commit payload. A JSON clone, saved result or caller
  * fabricated object is not proof that the coordinator ran this turn. */
-export function isIssuedRecognitionStaged(staged: unknown, frame: CommitFrame): boolean {
+export function isIssuedRecognitionStaged(staged: unknown, frame: CommitFrame, purpose:CommitPurpose='standard'): boolean {
   if (typeof staged !== 'object' || staged === null) return false;
   const issued = commitEvidence.get(staged);
-  return !!issued && issued.requestId === frame.requestId && issued.sourceDigest === frame.sourceDigest &&
+  return !!issued && issued.purpose===purpose && issued.requestId === frame.requestId && issued.sourceDigest === frame.sourceDigest &&
     issued.basisDigest === frame.basisDigest;
 }
 
@@ -91,6 +111,7 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
   execution: (ticket: Ticket) => RecognitionPlanPorts;
   commit: (ticket: Ticket, result: Staged, current: () => Promise<boolean>) => Promise<boolean>;
   release: (ticket: Ticket) => Promise<void>;
+  plannedObligationView?: RecognitionPlannedObligationC10<Ticket>;
   observeTrace?: (trace: RecognitionCoordinatorTrace, frame: CommitFrame) => void;
 }>;
 
@@ -129,12 +150,16 @@ export async function coordinateRecognitionTurn<Ticket>(
       !Number.isFinite(deadline) || deadline <= ports.now() || deadline > ports.now() + 110000) return blocked('basis_or_deadline');
   const frame = Object.freeze({ requestId, sourceDigest: createHash('sha256').update(JSON.stringify(original)).digest('hex'),
     basis, basisDigest: recognitionDigest(basis) });
+  const planned=Object.hasOwn(basis,'plannedObligationView');
+  if(planned&&(!ports.plannedObligationView||deploymentScope!=='test'||!plannedObligationOnlyBasis(basis)))return blocked('planned_obligation_view_unavailable');
   let claim: Awaited<ReturnType<RecognitionCoordinatorPorts<Ticket>['claim']>>;
   try {
     if (!await ports.authorize(frame)) return blocked('access');
     claim = await ports.claim(frame);
     if (claim.state === 'replay') {
       const result = snapshot(claim.result);
+      if(planned||inspectRecognitionPlannedObligationStaging(result,frame,undefined,undefined).status!=='not_planned_obligation')
+        return blocked('planned_obligation_replay_disabled');
       return await ports.authorize(frame) ? { status: 'replay' as const, result } : blocked('access');
     }
   } catch {
@@ -143,6 +168,7 @@ export async function coordinateRecognitionTurn<Ticket>(
   if (claim.state !== 'claimed') return blocked('request_in_progress');
   const ticket = claim.ticket;
   let committed = false;
+  let retirePlannedWitness:(()=>void)|undefined;
   const trace = ports.observeTrace ? { began: performance.now(), stages: [] as { stage: TraceStage; elapsedMs: number }[], valid: true } : null;
   const mark = (stage: TraceStage) => {
     if (!trace?.valid) return;
@@ -214,6 +240,29 @@ export async function coordinateRecognitionTurn<Ticket>(
     const source = snapshot(await ports.extract(original, frame, budget));
     if (!sameReceipt(source)) return blocked('source_receipt');
     mark('source_extracted');
+    if(planned){
+      // Purpose-pinned special lane never enters the generic bind/resolve,
+      // Plan execution, transport, or the existing generic commit port.
+      const port=ports.plannedObligationView!;
+      const {isRecognitionPlannedObligationWitness,takeRecognitionPlannedObligationWitness,retireRecognitionPlannedObligationWitness}=
+        await import('./analyzer-recognition-obligation-list-bridge.ts');
+      if(!await current())return blocked('basis_changed');
+      const approved=await port.resolveAdmitted(frame,ticket,budget);
+      const commitFrame={requestId,sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest};
+      if(!takeRecognitionPlannedObligationWitness(approved,commitFrame))return blocked('planned_obligation_view_unproved');
+      retirePlannedWitness=()=>retireRecognitionPlannedObligationWitness(approved);
+      const result:PlannedObligationStaged=freezeRecognitionValue({outcomes:[{
+        id:'request',status:recognitionPlannedObligationReady,output:snapshot(approved),
+      }],execution:null,planDigest:null});
+      if(inspectRecognitionPlannedObligationStaging(result,commitFrame,recognitionPlannedObligationIntent,
+        recognitionPlannedObligationPlaceholder).status!=='marked_planned_obligation')return blocked('planned_obligation_view_unproved');
+      const live=async()=>await current()&&isRecognitionPlannedObligationWitness(approved,commitFrame);
+      if(!await live())return blocked('basis_changed');
+      commitEvidence.set(result,{...commitFrame,purpose:'planned_obligation_view'});
+      try{committed=await port.publish(ticket,result,recognitionPlannedObligationPlaceholder,live);}
+      finally{commitEvidence.delete(result);}
+      return committed?{status:'committed' as const,result:result as Staged}:blocked('commit_fenced');
+    }
     const local = snapshot(await ports.bind(source, frame, budget));
     const ids = new Set(local.branches.map(branch => branch.id));
     if (!sameReceipt(local) || !local.branches.length || local.branches.some(branch => !branch.id) ||
@@ -284,7 +333,7 @@ export async function coordinateRecognitionTurn<Ticket>(
     if (!await current()) return blocked('basis_changed');
     if (unresolvedData.length) {
       const resolved = snapshot(await ports.resolveData(Object.freeze(unresolvedData), source, frame, budget));
-      if (!rowsMatch(resolved, unresolvedData) || resolved.some(row => ['ready_needs_data', 'view_ready', 'command_ready'].includes(row.status))) {
+      if (!rowsMatch(resolved, unresolvedData) || resolved.some(row => ['ready_needs_data', 'view_ready', 'command_ready', recognitionPlannedObligationReady].includes(row.status))) {
         return blocked('data_receipt');
       }
       mark('data_resolved');
@@ -323,8 +372,10 @@ export async function coordinateRecognitionTurn<Ticket>(
       }
     }
     const result = freezeRecognitionValue({ outcomes: ordered, execution, planDigest });
+    if(inspectRecognitionPlannedObligationStaging(result,frame,undefined,undefined).status!=='not_planned_obligation')
+      return blocked('planned_obligation_view_wrong_purpose');
     if (await current()) {
-      commitEvidence.set(result, { requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest });
+      commitEvidence.set(result, { requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest,purpose:'standard' });
       try { committed = await ports.commit(ticket, result, current); }
       finally { commitEvidence.delete(result); }
     }
@@ -340,6 +391,7 @@ export async function coordinateRecognitionTurn<Ticket>(
   } catch (error) {
     return blocked(terminalTransportDetail(error) ?? 'guarded_execution_failed');
   } finally {
+    retirePlannedWitness?.();
     if (!committed) {
       try { await ports.release(ticket); } catch { /* The existing lease retains its normal expiry and fences. */ }
     }

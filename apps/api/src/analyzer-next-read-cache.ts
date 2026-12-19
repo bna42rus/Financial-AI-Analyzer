@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import type {calculateAnalyzerQuery} from './analyzer.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
@@ -41,7 +41,12 @@ export class NextReadCache{
   const old=this.entries.get(key);if(!old)return;
   this.entries.delete(key);this.entries.set(key,old);
   const copy=structuredClone(old.result);
-  if(copy.answer.widget)copy.answer.widget.id=randomUUID();
+  if(copy.answer.widget){
+   if(copy.answer.result&&copy.answer.result.id!==copy.answer.widget.id){this.remove(key);this.arm();return;}
+   const id=randomUUID();
+   copy.answer.widget.id=id;
+   if(copy.answer.result)copy.answer.result.id=id;
+  }
   copy.answer.computedAt=computedAt;
   return copy;
  }
@@ -57,10 +62,20 @@ export class NextReadCache{
  }
 }
 
+export type NextReadCacheBasis=Readonly<{settingsRevision:string;erasureRevision:string}>;
+type ReadOptions=Readonly<{followUp:boolean;periodFromQuestion:boolean;modelVersion:string|null;monthlyEvidence:boolean}>;
+const readCacheVersion='cashneuro-next-calculation-cache/2';
+/** No shared lookup of references, model results, or derived row selections.
+ * Request-local plain/report memoization remains available for one snapshot. */
+export function nextReadCacheShared(query:Query,options:ReadOptions,basis:NextReadCacheBasis|undefined,requestLocal:boolean){
+ return !!basis&&!requestLocal&&!options.followUp&&options.modelVersion===null&&!options.monthlyEvidence&&
+  !query.options?.purpose&&!query.filter.operationIds&&!query.filter.rowSelection;
+}
 /** Every material input to calculateAnalyzerQuery belongs to the identity.
  * No question text, result, model interpretation or permission is a key. */
 export function nextReadCacheKey(env:Pick<Environment,'scope'|'dataRevision'|'accessRevision'|'global'|'date'>,
- query:Query,timezone:string,dictionary:string,options:{followUp:boolean;periodFromQuestion:boolean;modelVersion:string|null;monthlyEvidence:boolean}){
- return stableJSON({scope:env.scope,data:env.dataRevision,access:env.accessRevision,global:env.global.revision,
+ query:Query,timezone:string,dictionary:string,options:ReadOptions,basis?:NextReadCacheBasis){
+ const global=createHash('sha256').update(stableJSON(env.global)).digest('hex');
+ return stableJSON({version:readCacheVersion,scope:env.scope,data:env.dataRevision,access:env.accessRevision,global,basis:basis??null,
   date:env.date,timezone,query,...options,dictionary,registryVersion,analyzerLexiconVersion,intentVersion});
 }

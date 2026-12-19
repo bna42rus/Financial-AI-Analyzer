@@ -23,6 +23,7 @@ import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
 import type {NextDiagnosticCode,NextReviewDecision} from './analyzer-next-turn.ts';
+import type {NextReadCacheBasis} from './analyzer-next-read-cache.ts';
 import type {DispatchBound} from '../../../packages/analyzer/src/cost.ts';
 import {awaitDispatchAdmission,dispatchLimits,dispatchTransaction,assertDispatchTime} from './analyzer-dispatch-admission.ts';
 import {prepareFinance} from './finance.ts';
@@ -56,6 +57,8 @@ type NameSourceModule=typeof import('./analyzer-recognition-entity-source.ts');
 type BindNames=NameSourceModule['bindRecognitionCatalogNames'];
 type IssuedSource=ReturnType<NameSourceModule['issueRecognitionCatalogSource']>;
 export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
+ /** Only stamped legacy claims may share deterministic read results between IDs. */
+ readCacheBasis?:NextReadCacheBasis;
  // Optional recognition port is lazy: legacy turns do not pay for a second scan.
  readCanonicalNames(budget:Parameters<BindNames>[2]):Promise<ReturnType<BindNames>>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
@@ -378,6 +381,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     }
     if(old.state==='pending'){
      if(old.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
+     if(!recognition&&old.expected.legacyReadSettingsRevision!==undefined&&old.expected.legacyReadSettingsRevision!==now.workspace.config_revision)
+      return fail('AI_STATE_CHANGED');
      if(publication&&old.expected.cashInspectionView!==undefined){
       if(!isCashInspectionMode(old.expected.cashInspectionView))return fail('AI_STATE_CHANGED');
       if(!transport?.writeCashInspectionView){
@@ -408,7 +413,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const calendar=profileCalendar(at,now.timezone),cycle=await analyzerCycle(db,userId);if(!cycle)fail('AI_BUDGET_PERIOD_REQUIRED');
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
    const expected:Expected={checkpointMac:checkpoint?.mac??null,...(publication?{checkpointHead:checkpoint?.head??null,recognitionScopeVersion:1 as const}:{}),
-    globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,timezone:now.timezone};
+    globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,timezone:now.timezone,
+    ...(!recognition&&pgRevision(now.workspace.config_revision)?{legacyReadSettingsRevision:now.workspace.config_revision}:{})};
    const gap=previous&&reader!.calculatorGapFromPublication(previous);
    const sameClarificationBasis=previous&&previous.expected.erasureRevision===expected.erasureRevision&&
     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
@@ -473,10 +479,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       OR anchor_at IS DISTINCT FROM $11::timestamptz OR period_start IS DISTINCT FROM $12::timestamptz
       OR ($13::text IS NOT NULL AND ((expected ? 'erasureRevision' AND (expected->>'erasureRevision') IS DISTINCT FROM $13::text)
        OR ((NOT (expected ? 'erasureRevision')) AND $13::text<>'0')))
-      OR ($14::jsonb IS NOT NULL AND input->'global' IS DISTINCT FROM $14::jsonb))
+      OR ($14::jsonb IS NOT NULL AND input->'global' IS DISTINCT FROM $14::jsonb)
+      OR ($15::text IS NOT NULL AND expected ? 'legacyReadSettingsRevision' AND (expected->>'legacyReadSettingsRevision') IS DISTINCT FROM $15::text))
     RETURNING id`,[userId,body.chatId,body.chatEpoch,body.generation,nextStoreVersion,expected.dataRevision,expected.accessRevision,
      String(expected.globalRevision),expected.timezone,expected.checkpointMac,cycle.anchorExact,cycle.startExact,expected.erasureRevision,
-     publication?null:JSON.stringify(input.global)]);
+     publication?null:JSON.stringify(input.global),expected.legacyReadSettingsRevision??null]);
    if(stale.rows.length)await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=ANY($2::uuid[]) AND state='received'",[userId,stale.rows.map(r=>r.id)]);
    if((await db.query("SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending'",[userId,body.chatId])).rowCount)fail('AI_REQUEST_IN_PROGRESS');
    const row=(await db.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,request,input,expected,anchor_at,period_start,execution_token,execution_until)
@@ -504,7 +511,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
    if(active.execution_token!==token||!active.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
    if(now.workspace.revision!==expected.dataRevision||now.accessRevision!==expected.accessRevision||now.timezone!==expected.timezone||
-    !canResumeErasure(expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
+    !canResumeErasure(expected.erasureRevision,now.erasureRevision)||
+    !recognition&&expected.legacyReadSettingsRevision!==undefined&&expected.legacyReadSettingsRevision!==now.workspace.config_revision)
+    fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
       active.expected.cashInspectionView!==expected.cashInspectionView||
@@ -974,7 +983,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   }
   if(!execute)return fail('AI_CHAT_PROTOCOL_CHANGED');
   const session=initial.checkpoint?restoreNextSessionForStore(scope,initial.checkpoint,key,body.generation):new PrototypeSession(scope);
-  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:contextWithin,readCanonicalNames},primary));
+  const readCacheBasis=!recognition&&pgRevision(expected.legacyReadSettingsRevision)&&pgRevision(expected.erasureRevision)?
+   Object.freeze({settingsRevision:expected.legacyReadSettingsRevision,erasureRevision:expected.erasureRevision}):undefined;
+  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:contextWithin,readCanonicalNames,readCacheBasis},primary));
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');
   const completed=result.status==='completed'?result.outcome:null;

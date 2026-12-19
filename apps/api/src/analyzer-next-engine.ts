@@ -10,7 +10,7 @@ import {connectedDependencies} from '../../../packages/analyzer/src/dependencies
 import {HttpError} from './types.ts';
 import {reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {merchantDictionaryRevision} from '../../../packages/finance-core/src/merchant-dictionary.ts';
-import {NextReadCache,nextReadCacheKey} from './analyzer-next-read-cache.ts';
+import {NextReadCache,nextReadCacheKey,nextReadCacheShared} from './analyzer-next-read-cache.ts';
 import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
@@ -54,7 +54,7 @@ function checksFirstRequestStatus(question:string):boolean{
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
 export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
  const received=performance.now();
- return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,strong,within})=>{
+ return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,strong,within,readCacheBasis})=>{
   const timings:NextTimings={version:'cashneuro-next-timings/2',understandMs:0,reviewMs:0,readMs:0,
    routeMs:0,prepareMs:0,verifyMs:0,executeMs:0,serverWallBeforeCommitMs:0,route:'server',family:understandingFamily(env.question),reviewDecision:'not_reached',calls:[]};
   if(!journal.receipt.route&&journal.receipt.calls.length===0&&checksFirstRequestStatus(env.question)){
@@ -111,9 +111,10 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    // The guarded transaction already checked authorization, workspace,
    // chat epoch and global revision. Keep history-derived follow-ups and
    // model attribution distinct; no cache is a substitute for that guard.
-   const shared=!modelVersion&&!snapshot?.localOnly&&!monthlyEvidence&&!query.options?.purpose;
+   const options={periodFromQuestion,followUp,modelVersion,monthlyEvidence:!!monthlyEvidence};
+   const shared=nextReadCacheShared(query,options,readCacheBasis,snapshot?.localOnly??false);
    const selected=shared?cache:!query.options?.purpose?snapshot?.cache:undefined;
-   const cacheKey=selected?nextReadCacheKey(env,query,calendar.timezone,dictionary,{periodFromQuestion,followUp,modelVersion,monthlyEvidence:!!monthlyEvidence}):null;
+   const cacheKey=selected?nextReadCacheKey(env,query,calendar.timezone,dictionary,options,readCacheBasis):null;
    const lookup=cacheKey?selected!.get(cacheKey,calendar.now.toISOString()):undefined;
    if(lookup&&lookup.answer.generation===env.scope.generation&&lookup.answer.revision===env.dataRevision){
     // A report is an all-hit result only when no section had a miss.
@@ -216,8 +217,8 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     weakRecovery:provider.weakRecovery===true,
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
-    readReport:(queries,modelVersion,goalBudget)=>within(async db=>{
-     const snapshot=reportSnapshot(db,!!goalBudget||queries.some(q=>q.monthlyEvidence));
+    readReport:(queries,modelVersion,goalBudget,parentBound)=>within(async db=>{
+     const snapshot=reportSnapshot(db,parentBound||!!goalBudget||queries.some(q=>q.monthlyEvidence));
      const results=[];
      for(const {query,presentation,monthlyEvidence} of queries){
       const result=await read(db,query,modelVersion,false,snapshot,monthlyEvidence);

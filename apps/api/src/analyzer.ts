@@ -21,7 +21,7 @@ import {actionConfirmation} from '../../../packages/analyzer/src/actions.ts';
 import {prepareFinance,previewFinance,parseIntent} from './finance.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
-import {readOwnedLegacyAnalyzerMessage} from './analyzer-message-protocol.ts';
+import {readOwnedLegacyAnalyzerMessage,retiredRecognitionHeadSql} from './analyzer-message-protocol.ts';
 import type {YandexAnalyzer} from './yandex-runtime.ts';
 import {yandexCatalog} from './yandex-runtime.ts';
 import {gatePrompt,gateSchema,parseGate,planPrompt,planSchema,parseModelPlan,modelInput,yandexContractVersion} from '../../../packages/analyzer/src/yandex-contract.ts';
@@ -70,7 +70,14 @@ export async function analyzerQuery(db:PoolClient,userId:string,value:unknown,ad
  if(prior?.kind==='recognition')throw new HttpError(409,'CONTEXT_UNAVAILABLE');
  const previous=await readOwnedLegacyAnalyzerMessage(db,userId,id);
  if(previous){if(previous.kind!=='legacy'||stableJSON(previous.request)!==stableJSON(request))throw new HttpError(409,'ACTION_REUSED');return {id,answer:previous.answer,quota:await analyzerQuota(db,userId,!!yandex)};}
- if(!(await db.query('SELECT id FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,chatId])).rowCount)throw new HttpError(404,'NOT_FOUND');
+ const chat=(await db.query(`SELECT c.id,COALESCE(${retiredRecognitionHeadSql('a')},false) AS retired
+  FROM finance.analyzer_chat c LEFT JOIN finance.assistant_conversation a
+    ON (a.user_id,a.chat_id,a.chat_epoch)=(c.user_id,c.id,c.epoch)
+  WHERE c.user_id=$1 AND c.id=$2`,[userId,chatId])).rows[0];
+ if(!chat)throw new HttpError(404,'NOT_FOUND');
+ // Old Legacy messages remain readable, but a retired Recognition chat
+ // cannot implicitly switch protocols or accept another Legacy write.
+ if(chat.retired)throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
  if(Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,chatId])).rows[0].n)>=100)throw new HttpError(409,'MESSAGE_LIMIT');
  const now=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
  let context:Query|undefined,previousGlobal:OperationsFilter|undefined;

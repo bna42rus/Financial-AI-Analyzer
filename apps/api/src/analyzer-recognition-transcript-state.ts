@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 import type {AnalyzerState,Answer,Message} from '../../../packages/analyzer/src/types.ts';
 import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import {HttpError} from './types.ts';
-import {analyzerMessageProtocolJoins,isRecognitionMessageSql} from './analyzer-message-protocol.ts';
+import {analyzerMessageProtocolJoins,isRecognitionMessageSql,retiredRecognitionHeadSql} from './analyzer-message-protocol.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
@@ -29,7 +29,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   FROM finance.analyzer_chat c JOIN identity.security_state s ON s.user_id=c.user_id
   LEFT JOIN finance.assistant_profile p ON p.user_id=c.user_id
   LEFT JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id)=(c.user_id,c.id)
-  WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 AND (a.conversation->>'version'=$4 OR EXISTS (
+  WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 AND (a.conversation->>'version'=$4 OR ${retiredRecognitionHeadSql('a')} OR EXISTS (
    SELECT 1 FROM finance.analyzer_message m JOIN finance.analyzer_task_request r ON (r.user_id,r.id)=(m.user_id,m.id)
    WHERE (m.user_id,m.chat_id)=(c.user_id,c.id) AND r.request->'recognition'->>'publication'=$4
   )) FOR SHARE OF c`,
@@ -37,8 +37,9 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  if(!head)return state;
  // Use durable request protocol to recognize these rows. A finance generation
  // reset can erase the request journal even when an unrelated message survives;
- // the owned chat's recognition protocol plus exact task-shaped stored record
- // then identifies only a row to redact, never a proof authorizing display.
+ // the owned conversation's Recognition protocol or its retirement marker,
+ // plus a task-shaped record, may only redact. The SELECT above never exposes
+ // a retirement marker as a candidate for opening or restoring a head.
  const markers=(await db.query<Marker>(`SELECT m.id,${isRecognitionMessageSql} AS recognized,
   COALESCE(mr.state='completed' AND mr.chat_id=m.chat_id AND mr.chat_epoch::text=$3 AND mr.generation::text=$4 AND
    mr.expected->>'dataRevision'=$5 AND m.answer->>'generation'=$4 AND m.answer->>'revision'=$5 AND

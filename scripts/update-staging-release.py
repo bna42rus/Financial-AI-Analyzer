@@ -601,6 +601,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
                 OR (tgname='after_truncated_messages' AND tgtype=32)))))""", '0070_analyzer_chat_erasure.sql'),
         ("SELECT to_regprocedure('control.analyzer_recognition_diagnostics_version()') IS NOT NULL", '0071_analyzer_recognition_diagnostics.sql'),
         ("SELECT to_regprocedure('control.analyzer_cash_view_recorded(uuid,uuid,jsonb,jsonb,jsonb,jsonb)') IS NOT NULL", '0072_analyzer_recorded_cash_views.sql'),
+        ("SELECT to_regclass('finance.analyzer_obligation_dependency') IS NOT NULL AND "
+         "to_regprocedure('finance.assert_analyzer_planned_obligation_publication()') IS NOT NULL", '0073_analyzer_planned_obligation_dependencies.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
