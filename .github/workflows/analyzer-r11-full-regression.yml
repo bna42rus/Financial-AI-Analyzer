@@ -134,6 +134,7 @@ jobs:
             # and logs only per-registry coverage counts and labels. It does
             # not grade 10A/10B or expose private raw observation bundles.
             pnpm --filter @finance/api exec node --import tsx ../../scripts/analyzer-recognition-release-coverage.mjs --run
+            pnpm --filter @finance/api exec node --import tsx --test test/analyzer-recognition-section-percentage-postgres.test.ts
           else
             pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 "test/${TEST_SUITE}.test.ts" | tee "$RUNNER_TEMP/r11-http.log"
           fi

@@ -117,3 +117,36 @@ test('only strict entity submatches in a unique registered output cell are non-a
   assert.equal(bindRecognitionMoneyResultPercentage(original(text.replace('из результата:',relation),catalog('проценты')).s,basis,b()).status,'unresolved');
  }
 });
+
+test('numbered section explicitly binds one named finite result, independently of field order and producer',async()=>{
+ for(const [text,output,base,share] of [
+  [deposit+'; Процент от суммы: сумма из раздела 1 (итог вклада), процент 2,5%.','deposit.ending','11200','28000'],
+  [deposit+'. Доля от суммы: доля: 2,5%; база расчёта: из раздела 1 (начисленные проценты)','deposit.interest','1200','3000'],
+  [loan+'; Процент от суммы: сумма из раздела 1 (переплата процентами), процент десять процентов','loan.interest','0','0'],
+ ] as const){
+  const g=await graph(text);
+  assert.deepEqual(g.p.semantic.tasks[1]!.parameters,{'scenario.base':{ref:'t1',output},'scenario.percent':output==='loan.interest'?'10':'2.5'});
+  const run=await executeRecognitionPlan(g.plan,g.run,b());assert.equal(run.status,'ok');assert.deepEqual(run.metrics,{invocations:2,materializations:1});
+  const fact=run.outputs[1]?.outputs[0]?.fact; assert.equal(fact?.quality,'exact');
+  const result=fact.value as {input:JsonObject;metrics:{metricId?:string;value:string}[]};
+  assert.equal(result.input.baseRubles,base);assert.equal(result.metrics.find(x=>x.metricId==='share')?.value,share);
+ }
+});
+
+test('section number, scope, indexed role, named output and complete input cells are all required',()=>{
+ const base='; Процент от суммы: сумма из раздела 1 (итог вклада), процент 2,5%';
+ for(const suffix of [
+  base.replace('1 (','2 ('),base.replace('1 (','0 ('),base.replace('1 (','01 ('),base.replace('1 (','1.0 ('),
+  base.replace('раздела 1','другого раздела'),base.replace('итог вклада','итог'),base.replace('итог вклада','сумма кредита'),
+  base.replace('итог вклада','итог вклада или начисленные проценты'),base.replace('сумма из','ставка из'),
+  base.replace('1 (','1 и 2 ('),base.replace('1 (','1 (('),base.replace('итог вклада','«итог вклада»'),
+  base+' после налога',base+'; процент 3%',base.replace('2,5%','2,5'),base.replace('1 (','1 «прошлый чат» ('),
+  base.replace('Процент от суммы','Переведи'),base.replace('процент 2,5%','ставка 2,5%'),
+ ]){
+  const text=deposit+suffix,frame={requestId:'section-rejection',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)};
+  const issued=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities:[]},b());
+  assert.equal(issued.status==='issued'?bindRecognitionMoneyResultPercentage(issued.source,basis,b()).status:issued.status,'unresolved',suffix);
+ }
+ const src=original(deposit+base,[{name:'итог вклада',role:'category',id:'shadow'}]);
+ assert.equal(bindRecognitionMoneyResultPercentage(src.s,basis,b()).status,'unresolved');
+});

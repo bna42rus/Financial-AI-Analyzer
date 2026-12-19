@@ -23,7 +23,7 @@ import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuer
 import { bindRecognitionIsolatedLocalBranches, bindRecognitionLocalCalculatorExtent, isRecognitionIsolatedLocalBranches, recognitionLocalDisplayGroupLimit } from './analyzer-recognition-isolated-local-branches.ts';
 import type { RecognitionIsolatedLocalBranches } from './analyzer-recognition-isolated-local-branches.ts';
 import { bindRecognitionNewTopic } from './analyzer-recognition-new-topic.ts';
-import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
+import { bindRecognitionMoneyResultPercentage, hasRecognitionSectionPercentageSurface, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
 import { bindRecognitionFormula, recognitionFormulaPorts } from './analyzer-recognition-formula.ts';
 import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
@@ -600,7 +600,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(!definition)return refused();
             proofs=[definition];glossaryPorts=recognitionGlossaryPorts(definition);registeredGraphPorts=glossaryPorts;
           }
-        } else if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted)) {
+        } else if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted) ||
+                   (!segments && hasRecognitionSectionPercentageSurface(issuedSource))) {
           // A sequence is never independence. Only an authenticated same-turn
           // relation to one typed producer output can construct this graph.
           const g = bindRecognitionMoneyResultPercentage(issuedSource, frame.basis, budget);
