@@ -34,6 +34,7 @@ import {financeProfile} from '../src/finance-profile.ts';
 import {createServer} from '../src/server.ts';
 import type {Config} from '../src/types.ts';
 import {postgresFixture} from './postgres.ts';
+import {inspectAuthenticSavedView} from './recognition-saved-view-diagnostic.ts';
 import {inspectPublic10aEmpty} from './recognition-public-10a-empty.ts';
 
 const FAIL_PREFIX='CASH_TWO_TURN_BROWSER_', host='127.0.0.1';
@@ -231,6 +232,7 @@ async function run(cache:string,suffix:Variant){
   const messages=page.getByRole('log',{name:'Сообщения диалога',exact:true}).getByRole('article');
   type Seen={payload:Payload;answer:NextRecognitionPublicationReply;pin:RecognitionCheckpoint};
   const seen:Seen[]=[];
+  const savedWitnesses:Awaited<ReturnType<typeof inspectAuthenticSavedView>>[]=[];
   let turnsSent=0,outsideCalls=0,routeError:string|undefined;
   const syncs:Response[]=[];
   page.on('response',response=>{
@@ -311,6 +313,11 @@ async function run(cache:string,suffix:Variant){
      const original=await publicationReader.readPublicationHead(db,first.pin);
      need(original&&same(original.stored.reply,first.answer)&&same(native(first.answer.answer),native(answer.answer)),
       'UNCHANGED_SIGNED_PARENT_PRESENTATION');
+     const bound=await inspectAuthenticSavedView(db,key,{scope,body:payload,priorBody:predecessor.payload,
+      parentBody:first.payload,visible:answer,parentVisible:first.answer,view,stagesForChild:deliveredView});
+     // The final reader-only replay revisits the same database row. Do not
+     // count it as another new saved view or original assertion execution.
+     if(ordinal===seen.length)savedWitnesses.push(bound);
     }
     return pin;
    });
@@ -414,13 +421,14 @@ async function run(cache:string,suffix:Variant){
   need(same(scoped.rows[0],{owner_completed:originalTurns.length,foreign_requests:0,owner_messages:originalTurns.length,owner_runs:originalTurns.length,requests:0,reservations:0,usage:0,obligation_edges:0})&&
    (await inspect(actor.id))?.sealSha256===workspace.sealSha256&&(await inspect(other.id))?.sealSha256===foreignWorkspace.sealSha256&&
    turnsSent===originalTurns.length&&!outsideCalls&&!providerAttempts&&!pageErrors&&!routeError&&openingDeliveries===1&&deliveredView===0&&checks===8*originalTurns.length&&
-   same(target(),exact),'EXACT_DIAGNOSTIC_TERMINAL');
+   savedWitnesses.length===originalTurns.length-1&&same(target(),exact),'EXACT_DIAGNOSTIC_TERMINAL');
+  const originalChecks=originalTurns.map((t,i)=>({turn:i+1,visibleAssertionIds:t.checks.map(c=>c.id),scope:'VISIBLE_ASSERTIONS_ONLY'}));
   if(extended)return {version:reportVersion,target:exact,caseId,originalFixtureSha256,scope:'single_original_manual_cash_dialogue',
-   browser:'chromium_desktop_loopback',actualTurns:3,oldChecks:checks,paidCalls:0,authorizedCurrentReloads:3,
+   browser:'chromium_desktop_loopback',actualTurns:3,oldChecks:checks,savedWitnesses,originalChecks,paidCalls:0,authorizedCurrentReloads:3,
    explicitlyLabeledManualMinimum:true,readerOnlyReplay:true,formerAnswersSuppressed:true,otherActiveActorDenied:true,
    derivedChildrenStoreNoNativeAnswer:true,followUpExecution:'planless_verified_projection_only',admission:'BLOCKED',presentation:'NOT_RUN'};
   return {version:reportVersion,target:exact,caseId,originalFixtureSha256,scope:'baseline_first_two_turns_only',browser:'chromium_desktop_loopback',
-   actualTurns:2,oldChecks:checks,paidCalls:0,authorizedCurrentReloads:2,readerOnlyReplay:true,formerAnswerSuppressed:true,
+   actualTurns:2,oldChecks:checks,savedWitnesses,originalChecks,paidCalls:0,authorizedCurrentReloads:2,readerOnlyReplay:true,formerAnswerSuppressed:true,
    otherActiveActorDenied:true,derivedChildStoresNoNativeAnswer:true,followUps:[{turn:3,status:'NOT_RUN'}],admission:'BLOCKED',presentation:'NOT_RUN'};
  }catch(error){
   if(error instanceof Error&&new RegExp('^'+FAIL_PREFIX+'[A-Z_]+$','u').test(error.message))throw error;

@@ -1,9 +1,9 @@
 /** Authenticated Chromium → actual web → Fastify → disposable PG18.
  * The view reopens a signed loan; neither this nor any route is a 10A/10B gate. */
 import {execFileSync} from 'node:child_process';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {createServer as createListener} from 'node:http';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
@@ -16,7 +16,10 @@ import type {PoolClient} from 'pg';
 import {chooseOption} from '../../web/e2e/choice-picker.ts';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
-import {createRecognitionHttpTestRuntime} from '../src/analyzer-recognition-engine.ts';
+import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages} from '../src/analyzer-recognition-engine.ts';
+import type {RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
+import {evaluateChecks,parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
+import {inspectAuthenticSavedView} from './recognition-saved-view-diagnostic.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import {hashPassword,token} from '../src/crypto.ts';
@@ -35,7 +38,8 @@ const single='Кредит 1000 рублей под 12% на 1 месяц, ди�
 const singleZero='Кредит 1000 рублей под 0% на 1 месяц, дифференцированный платёж.';
 const cadence='Ставка кредита: 12% годовых';
 const chartRequest='Покажи график платежей и процентов';
-const selected=process.argv[2]??'--multi';
+const selected=process.argv[2]??'--multi',archived=selected==='--public-boundary';
+const pinnedPublic='716013dffac2ad177760fcf2ae29319a4dbc2b47800bbbe7b4c772107bae6db9';
 const loans={
  '--multi':{question:original,confirm:false,single:false,bps:1200,interest:'1800',payment:'121800'},
  '--single-cadence':{question:single,confirm:true,single:true,bps:1200,interest:'1000',payment:'101000'},
@@ -113,8 +117,16 @@ function publicView(v:NextRecognitionPublicationReply['answer']){
   JSON.stringify(v).includes(recognitionSavedLoanViewPlaceholder)===false;
 }
 async function run(){
- need(Object.hasOwn(loans,selected)&&process.argv.slice(2).length<=1,'DIAGNOSTIC_VARIANT');
- const profile=loans[selected as keyof typeof loans];
+ need((archived||Object.hasOwn(loans,selected))&&process.argv.slice(2).length<=1,'DIAGNOSTIC_VARIANT');
+ const originalCase=archived?await (async()=>{
+  const bytes=await readFile(join(repo,'docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json'));
+  need(createHash('sha256').update(bytes).digest('hex')===pinnedPublic,'PUBLIC_BOUNDARY_ARCHIVE_PIN');
+  const fixture=parseAcceptanceFixture(bytes.toString('utf8')),scenario=fixture.scenarios.find(s=>s.id==='loan-monthly-graph-boundary');
+  need(fixture.corpus==='public_dev'&&fixture.dataSet==='empty_workspace'&&scenario?.turns.length===2&&scenario.turns[1]!.text===chartRequest&&
+   scenario.turns.every(t=>t.status==='completed'&&t.route==='server'),'PUBLIC_BOUNDARY_ORACLE');
+  return scenario;
+ })():null;
+ const profile=originalCase?loans['--single-cadence']:loans[selected as keyof typeof loans];
  const dbURL=new URL(process.env.SECURITY_TEST_DATABASE_URL??'http://invalid.local');
  need(['postgres:','postgresql:'].includes(dbURL.protocol)&&dbURL.hostname===host&&dbURL.pathname==='/postgres'&&
   /^56[0-9]{3}$/u.test(dbURL.port)&&!dbURL.search&&!dbURL.hash,'DISPOSABLE_LOOPBACK_DATABASE_ONLY');
@@ -170,8 +182,10 @@ async function run(){
    const app=await createServer({...config,analyzerNextEmails:[email]},runtime);
    cleanup.unshift(()=>app.close());await app.fastify.ready();return app;
   };
-  off=await ready(createRecognitionHttpTestRuntime());
-  on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeLoanScheduleView:true,...(profile.confirm?{writeLoanRateCadenceClarification:true as const}:{})}));
+  const delivered=new Map<string,readonly RecognitionHttpStageObservation[]>();
+  const record=(rows:readonly RecognitionHttpStageObservation[])=>{const task=rows[0]?.requestId;if(task)delivered.set(task,rows);};
+  off=await ready(createRecognitionHttpTestRuntime(undefined,undefined,record));
+  on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,record,{writeLoanScheduleView:true,...(profile.confirm?{writeLoanRateCadenceClarification:true as const}:{})}));
   phase='CHROMIUM';
   const exe=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   need(!exe||isAbsolute(exe),'CHROMIUM_PATH');
@@ -214,14 +228,39 @@ async function run(){
    return {payload,answer};
   };
   phase='ACTUAL_NATIVE_LOAN';
-  const first=await submit(profile.question,profile.confirm?'clarification':'deterministic');
+  const first=await submit(originalCase?.turns[0]?.text??profile.question,profile.confirm?'clarification':'deterministic');
   if(profile.confirm){
    need(first.answer.answer.notice?.code==='ANALYZER_LOAN_RATE_CADENCE_REQUIRED'&&!first.answer.answer.calculation,'C06_REQUIRED_WITHOUT_DEFAULT');
    await expect(messages.nth(0)).toContainText('12% — за год или за месяц');
    await expect(messages.nth(0).getByRole('img')).toHaveCount(0);
   }
+  if(originalCase){
+   const b=first.payload,turn=originalCase.turns[0]!;
+   need(first.answer.answer.notice?.code==='ANALYZER_LOAN_RATE_CADENCE_REQUIRED'&&!first.answer.answer.calculation&&
+    first.answer.result.status==='planless'&&first.answer.result.planDigest===null&&!delivered.has(b.id)&&
+    providerAttempts===0&&unsafeActions===0&&pageErrors===0&&Number(taskPosts)===1,'PUBLIC_BOUNDARY_NOT_IMPLICITLY_RESOLVED');
+   const observed=await within(actor.id,async db=>{
+    const {rows:[r]}=await db.query('SELECT conversation FROM finance.assistant_conversation WHERE (user_id,chat_id,chat_epoch,generation)=($1,$2,$3,$4)',
+     [actor.id,b.chatId,b.chatEpoch,b.generation]);
+    const reader=recognitionPublicationReader({ownerId:actor.id,chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation},config.wrappingKey);
+    const signed=r?.conversation?.head===b.id?await reader.readPublicationHead(db,r.conversation):null;
+    return !!signed&&signed.recordedSourceDigest===recognitionDigest(turn.text)&&same(signed.stored.reply,first.answer)&&
+     signed.callState===undefined&&signed.stored.staged.execution===null;
+   });
+   need(observed&&git('rev-parse','HEAD')===commit&&git('rev-parse','HEAD^{tree}')===tree&&!git('status','--porcelain','--untracked-files=normal'),
+    'PUBLIC_CADENCE_OBSERVATION');
+   return {version:'cashneuro-public-loan-chart-diagnostic/1',caseId:'empty-finance-deep-variants/'+originalCase.id,
+    originalFixtureSha256:pinnedPublic,commit,tree,scope:'original_first_turn_cadence_only',admission:'BLOCKED',grade:'NOT_RUN',
+    originalChecks:[{turn:1,visibleAssertionIds:turn.checks.map(c=>c.id),
+     mismatches:evaluateChecks(first.answer,turn.checks).map(c=>c.check),scope:'VISIBLE_ASSERTIONS_ONLY'}],
+    followUps:[{turn:2,status:'NOT_RUN',reason:'FROZEN_DIALOGUE_HAS_NO_RATE_CADENCE_CONFIRMATION'}],
+    actualTurns:1,paidCalls:0,formal10A:false,formal10B:false,noDeployment:true};
+  }
   const parent=profile.confirm?await submit(cadence):first,parentDigest=parent.answer.result.planDigest;
   need(parent.answer.result.status==='ok'&&parentDigest&&parent.answer.answer.calculation?.kind==='loan','NATIVE_PARENT');
+  const stages=delivered.get(parent.payload.id);
+  need(stages&&isDeliveredRecognitionHttpStages(stages)&&stages.some(x=>x.stage==='compiled_plan')&&
+   stages.every(x=>x.requestId===parent.payload.id),'NATIVE_PARENT_STAGE_WITNESS');
   const n=profile.confirm?2:1;
   await expect(messages).toHaveCount(n);
   // A question placeholder already occupies an article while C06 is still
@@ -240,7 +279,7 @@ async function run(){
   on=undefined;
   phase='SIGNED_CHILD_NOT_A_CALCULATION_COPY';
   const scope={ownerId:actor.id,chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation};
-  const parentAnswer=await within(actor.id,async db=>{
+  const {parentAnswer,lineage}=await within(actor.id,async db=>{
    const row=(await db.query(`SELECT t.state,t.reply,t.request->'body' AS original,t.expected,a.conversation,m.answer,m.context,m.action_id,j.receipt
     FROM finance.analyzer_task_request t JOIN finance.assistant_conversation a
     ON (a.user_id,a.chat_id,a.chat_epoch,a.generation)=(t.user_id,t.chat_id,t.chat_epoch,t.generation)
@@ -262,7 +301,9 @@ async function run(){
     ON (j.user_id,j.request_id)=(m.user_id,m.id) WHERE j.user_id=$1 AND j.request_id=$2`,[actor.id,parent.payload.id])).rows[0];
    need(previous?.receipt?.result&&same(previous.receipt.result.reply.answer,previous.answer)&&
     same(previous.answer,parent.answer.answer),'SIGNED_PARENT_RECORDED');
-   return previous.answer as NextRecognitionPublicationReply['answer'];
+   const lineage=await inspectAuthenticSavedView(db,config.wrappingKey,{scope,body:b,priorBody:parent.payload,parentBody:parent.payload,
+    visible:child.answer,parentVisible:parent.answer,view:'loan_payment_interest_chart',stagesForChild:delivered.get(b.id)?.length??0});
+   return {parentAnswer:previous.answer as NextRecognitionPublicationReply['answer'],lineage};
   });
   phase='EXACT_SERIES_IN_ACTUAL_UI';
   await expect(messages).toHaveCount(n+1);await assertChart(messages.nth(n),child.answer,parentDigest,profile);
@@ -336,7 +377,7 @@ async function run(){
   return {version:'cashneuro-loan-chart-browser-diagnostic/1',scope:'synthetic_loopback_desktop_only',profile:selected,commit,tree,status:'passed',
    checks:['real_auth','unchanged_chart_utterance','exact_complete_loan_rows',profile.single?'single_real_payment_column':'payment_principal_interest_svg_series',
     'signed_redacted_child_without_financial_copy','reader_only_no_store_reload','foreign_active_user_denied','revoked_parent_denied','stale_head_denied'],
-   explicitRateClarification:profile.confirm,browser:'chromium',providerAttempts,formal10A:false,formal10B:false,noDeployment:true};
+   savedWitnesses:[lineage],explicitRateClarification:profile.confirm,browser:'chromium',providerAttempts,formal10A:false,formal10B:false,noDeployment:true};
  }catch(error){
   if(error instanceof Error&&error.message.startsWith(prefix))throw error;
   const sqlCode=(error as {code?:unknown}|null)?.code;

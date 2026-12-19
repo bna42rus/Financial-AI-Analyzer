@@ -17,6 +17,8 @@ The audited HTTP bootstrap accepts Recognition only through an isolated in-proce
 - Synthetic exact-window fixtures may exercise the same logic with explicitly issued, test-only source evidence. Their test provenance must never be accepted in a real import. Do not alter the official public expected values to paper over missing authority, or make a fake certificate a production configuration.
 - Require the frozen public 10A results, independent 10B, approved one-model quality/cost/latency evidence, live database/model/cancellation bounds, and owner permission before deployment. Rehearse restore on a fresh isolated PostgreSQL cluster: a single database dump cannot recreate the `analyzer_erasure_writer` cluster role. Verify the non-login role, ACL, trigger ownership, rollback and old-receipt fencing, not merely that the column exists.
 
+For independent 10B, use the [public-only freeze prelaunch and independent operator checklist](recognition-independent-10b-prelaunch.md). It accepts no private input and cannot approve a closed run.
+
 Offline guard tests:
 
 ```sh
