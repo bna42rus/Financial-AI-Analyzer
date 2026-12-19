@@ -26,7 +26,7 @@ export async function cancelInactiveRecognitionPlannedObligationLocked(db:PoolCl
    AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
    AND t.request->>'version'=$6 AND t.request#>>'{recognition,publication}'=$7 AND t.request#>>'{recognition,protocol}'=$8
    AND t.expected->>'plannedObligationView'=$9 AND t.expected->'recognitionScopeVersion'='1'::jsonb
-   AND NOT (t.expected ?| array['cashInspectionView','loanScheduleView','clarificationProtocol','clarificationTargetDigest','legacyReadSettingsRevision'])
+   AND NOT (t.expected ?| array['cashInspectionView','loanScheduleView','clarificationProtocol','clarificationTargetDigest','legacyReadSettingsRevision','depositEdit'])
    AND t.request#>>'{body,id}'=t.id::text AND t.request#>>'{body,chatId}'=t.chat_id::text
    AND t.request#>>'{body,chatEpoch}'=t.chat_epoch::text AND t.request#>>'{body,generation}'=t.generation::text
    AND ($10::uuid IS DISTINCT FROM t.id OR

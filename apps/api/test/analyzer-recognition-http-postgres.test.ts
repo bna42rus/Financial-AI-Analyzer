@@ -5063,3 +5063,117 @@ test('public Next and Recognition terminal finalizers fail closed on a held sess
  }
  assert.deepEqual([legacyCalls,mockCalls],before);
 });
+
+test('stale deposit pending retirement cancels only the authenticated old request, never executes the trigger',async()=>{
+ const user='named-deposit-pending-stale',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/named-deposit-pending-stale')};
+ let interrupt:(()=>Promise<void>)|undefined;
+ const writer=await createServer(realm,createRecognitionHttpTestRuntime(undefined,async()=>{
+  const action=interrupt;interrupt=undefined;await action?.();
+ },rememberStages,{writeDepositCapitalizationEdit:true}));
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());
+ const issue=(question:string)=>request(writer,question,cookie,owner.generation);
+ const ask=(body:Awaited<ReturnType<typeof request>>,server=writer)=>route(server,body,cookie);
+ const status=async(id:string)=>(await pg.owner.query(
+  'SELECT state,execution_token,execution_until,reply FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',
+  [user,id])).rows[0];
+ const journal=async(id:string)=>(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id])).rows[0]?.receipt;
+ const tombstones=async(chatId:string)=>(await pg.owner.query('SELECT request_id FROM finance.analyzer_task_cancel WHERE user_id=$1 AND chat_id=$2',[user,chatId])).rows;
+ try{
+  const before=await financeHash(user),previous=[mockCalls,legacyCalls];
+  let damagedScope:Awaited<ReturnType<typeof request>>|undefined;
+  let genuineRequestId:string|undefined;
+  for(const damage of ['withdrawn','bad_signature_input'] as const){
+   const open=await issue(depositEditOpening);
+   assert.equal((await ask(open)).statusCode,200);
+   const child=nextTurn(open,'Без капитализации');
+   interrupt=async()=>{
+    if(damage==='withdrawn')
+     assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,open.id])).rowCount,1);
+    else assert.equal((await pg.owner.query(
+     "UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb($3::text)) WHERE user_id=$1 AND id=$2",
+     [user,open.id,'incorrect synthetic answer'])).rowCount,1);
+   };
+   const stopped=await ask(child);assert.equal(stopped.statusCode,409,stopped.body);
+   assert.equal(interrupt,undefined);
+   const pending=await status(child.id),receipt=await journal(child.id);
+   assert.deepEqual(pending,{state:'pending',execution_token:null,execution_until:null,reply:null});
+   if(receipt)assert.deepEqual(receipt,{fingerprint:receipt.fingerprint,calls:[]});
+   const trigger=nextTurn(open,'Посчитай 10% от 1000 рублей');
+   const disabled=await ask(trigger,off);assert.equal(disabled.statusCode,409,disabled.body);
+   assert.equal((await ask(child,off)).statusCode,409);
+   assert.deepEqual(await status(child.id),pending);assert.deepEqual(await tombstones(open.chatId),[]);
+   const outOfScope=await ask({...trigger,globalRevision:90001});
+   assert.equal(outOfScope.statusCode,409,outOfScope.body);assert.deepEqual(await status(child.id),pending);
+   const result=await ask(trigger);assert.equal(result.statusCode,409,result.body);
+   assert.equal(result.json().code,'AI_REQUEST_CANCELLED');assert.equal(result.json().answer,undefined);
+   assert.deepEqual(await status(child.id),{state:'cancelled',execution_token:null,execution_until:null,reply:null});
+   assert.deepEqual(await tombstones(open.chatId),[{request_id:child.id}]);
+   assert.deepEqual(await journal(child.id),receipt);
+   assert.equal(await status(trigger.id),undefined);assert.equal(await messages(trigger.id),0);assert.equal(await messages(child.id),0);
+   assert.equal((await ask(child)).json().code,'AI_REQUEST_CANCELLED');
+   if(damage==='bad_signature_input'){damagedScope=open;genuineRequestId=child.id;}
+  }
+  // An exact-looking imported/test-corrupted row is not an authenticated
+  // request. A stale parent is not sufficient authority to clear the row.
+  const unverified=nextTurn(damagedScope!,'Без капитализации');
+  const planted=await pg.owner.query(`INSERT INTO finance.analyzer_task_request
+   (user_id,id,chat_id,chat_epoch,generation,request,input,expected,anchor_at,period_start)
+   SELECT user_id,$3::uuid,chat_id,chat_epoch,generation,
+    jsonb_set(jsonb_set(request,'{body,id}',to_jsonb($3::uuid::text)),'{recognition,submitted}',to_jsonb(repeat('0',64))),
+    input,expected,anchor_at,period_start FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,
+   [user,genuineRequestId,unverified.id]);
+  assert.equal(planted.rowCount,1);
+  const probe=nextTurn(damagedScope!,'Посчитай 20% от 1000 рублей'),refused=await ask(probe);
+  assert.equal(refused.statusCode,409,refused.body);assert.equal(refused.json().code,'AI_REQUEST_IN_PROGRESS');
+  assert.equal((await status(unverified.id)).state,'pending');assert.equal(await status(probe.id),undefined);
+  assert.deepEqual(await tombstones(damagedScope!.chatId),[{request_id:genuineRequestId}]);
+  assert.equal(await financeHash(user),before);assert.deepEqual([mockCalls,legacyCalls],previous);
+  for(const table of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
+   assert.equal(await count('SELECT count(*) AS n FROM '+table+' WHERE user_id=$1',[user]),0);
+ }finally{await off.close();await writer.close();}
+});
+
+test('stale deposit pending retirement retains live and recoverable work and never retires another lane',async()=>{
+ const user='named-deposit-pending-disjoint',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/named-deposit-pending-disjoint')};
+ let interrupt:(()=>Promise<void>)|undefined;
+ const writer=await createServer(realm,createRecognitionHttpTestRuntime(undefined,async()=>{
+  const action=interrupt;interrupt=undefined;await action?.();
+ },rememberStages,{writeDepositCapitalizationEdit:true}));
+ const issue=(question:string)=>request(writer,question,cookie,owner.generation);
+ const ask=(body:Awaited<ReturnType<typeof request>>)=>route(writer,body,cookie);
+ const status=async(id:string)=>(await pg.owner.query(
+  'SELECT state,execution_token,execution_until,reply FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',
+  [user,id])).rows[0];
+ const tombstoneCount=async(id:string)=>count('SELECT count(*) AS n FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[user,id]);
+ const gate=()=>{let open!:()=>void; const wait=new Promise<void>(resolve=>{open=resolve;});return {open,wait};};
+ const entered=gate(),release=gate();
+ let inFlight:ReturnType<typeof ask>|undefined;
+ try{
+  const open=await issue(depositEditOpening);assert.equal((await ask(open)).statusCode,200);
+  const edit=nextTurn(open,'Без капитализации');
+  interrupt=async()=>{entered.open();await release.wait;throw new Error('ordinary synthetic interruption');};
+  inFlight=ask(edit);
+  await Promise.race([entered.wait,inFlight.then(r=>{throw new Error('deposit did not reach final hook: '+r.body);})]);
+  const trigger=nextTurn(open,'Посчитай 10% от 1000 рублей'),blocked=await ask(trigger);
+  assert.equal(blocked.statusCode,409,blocked.body);assert.equal(blocked.json().code,'AI_REQUEST_IN_PROGRESS');
+  assert.ok((await status(edit.id)).execution_token);
+  release.open();
+  assert.equal((await inFlight).statusCode,409);assert.equal((await status(edit.id)).execution_token,null);
+  const retain=await ask(trigger);assert.equal(retain.statusCode,409,retain.body);
+  assert.equal(retain.json().code,'AI_REQUEST_IN_PROGRESS');
+  assert.equal((await status(edit.id)).state,'pending');assert.equal(await status(trigger.id),undefined);
+  assert.equal(await tombstoneCount(edit.id),0);
+  const resumed=await ask(edit);assert.equal(resumed.statusCode,200,resumed.body);assert.equal(resumed.json().answer.calculation.endingMinor,'1060200');
+  // A clean query in the same writer configuration is not a deposit claim.
+  const regular=await issue('Посчитай 10% от 1000 рублей');
+  interrupt=async()=>{throw new Error('interrupt ordinary query');};
+  const held=await ask(regular);assert.equal(held.statusCode,409,held.body);
+  const different=nextTurn(regular,'Без капитализации'),denied=await ask(different);
+  assert.equal(denied.statusCode,409,denied.body);assert.equal(await status(different.id),undefined);
+  assert.equal((await status(regular.id)).state,'pending');assert.equal(await tombstoneCount(regular.id),0);
+  const ordinary=await ask(regular);assert.equal(ordinary.statusCode,200,ordinary.body);
+  assert.equal(ordinary.json().answer.calculation.kind,'percentage');
+ }finally{release.open();await inFlight?.catch(()=>undefined);await writer.close();}
+});

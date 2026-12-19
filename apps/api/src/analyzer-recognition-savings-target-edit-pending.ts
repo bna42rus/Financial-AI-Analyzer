@@ -5,14 +5,29 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionSavingsTargetEditVersion}
+import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionSavingsTargetEditVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {Expected} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
 
 type Scope=Parameters<typeof recognitionPublicationReader>[0];
+type Reader=ReturnType<typeof recognitionPublicationReader>;
+type DepositRetirement=Readonly<{reader:Reader;triggerId:string;triggerGlobalRevision:number;checkSession:(db:PoolClient)=>Promise<void>;
+ originalBinding:unknown}>;
+type EditRetirement=
+ Readonly<{marker:'savingsTargetEdit';version:typeof recognitionSavingsTargetEditVersion;writerOff:boolean}>|
+ Readonly<{marker:'depositEdit';version:typeof recognitionDepositEditVersion;request:DepositRetirement;
+  acceptsText:(text:string)=>boolean}>;
+// Pending expected/cycle fields were never licensed by a completed receipt.
+// Deposit cleanup relies on the same installed immutable INSERT boundary.
+const fixedClaimTrigger=`EXISTS(SELECT 1 FROM pg_catalog.pg_trigger tr
+ WHERE tr.tgrelid='finance.analyzer_task_request'::regclass
+  AND tr.tgname='fixed_claim' AND tr.tgtype=19 AND NOT tr.tgisinternal AND tr.tgenabled IN ('O','A')
+  AND tr.tgfoid=pg_catalog.to_regprocedure('finance.fixed_task_claim()'))`;
+
 const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&
  Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const isUuid=(v:unknown):v is string=>{try{return typeof v==='string'&&v.length===36&&uuid(v)===v;}catch{return false;}};
@@ -30,19 +45,23 @@ type Row={request:unknown;expected:unknown;input:unknown;anchorExact:string;peri
  globalRevision:string|null;globalGeneration:string|null;invalidated:boolean|null;globalSnapshot:unknown;
  activeHead:unknown;activeEpoch:string|null;activeGeneration:string|null};
 
-function exactClaim(row:Row,scope:Scope,id:string,key:Uint8Array){
- const {request,expected,input}=row;
+function exactClaim(row:Row,scope:Scope,id:string,key:Uint8Array,policy:EditRetirement){
+ const {request,expected:stamps,input}=row;
+ const expected:Record<string,unknown>|null=policy.marker==='depositEdit'?
+  hasExactRecognitionDepositEditScope(stamps)?stamps:null:
+  exact(stamps,['recognitionScopeVersion','checkpointHead','checkpointMac','dataRevision','accessRevision','erasureRevision',
+   'globalRevision','timezone','savingsTargetEdit'])?stamps:null;
  if(!exact(request,['version','body','recognition','binding'])||request.version!==nextStoreVersion||
    !exact(request.body,['id','chatId','chatEpoch','generation','globalRevision','text'])||
    !same([request.body.id,request.body.chatId,request.body.chatEpoch,request.body.generation],
     [id,scope.chatId,scope.chatEpoch,scope.generation])||
    typeof request.body.text!=='string'||!request.body.text.trim()||request.body.text.length>240||
+   policy.marker==='depositEdit'&&(!policy.acceptsText(request.body.text)||!same(request.binding,policy.request.originalBinding))||
    !exact(request.recognition,['protocol','publication','submitted','certificate'])||
    request.recognition.protocol!==recognitionContract.transportVersion||request.recognition.publication!==recognitionCheckpointVersion||
    request.recognition.certificate!==noModelCertificate||!isDigest(request.recognition.submitted)||
-   !exact(expected,['recognitionScopeVersion','checkpointHead','checkpointMac','dataRevision','accessRevision','erasureRevision',
-    'globalRevision','timezone','savingsTargetEdit'])||expected.recognitionScopeVersion!==1||
-   expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||!isUuid(expected.checkpointHead)||expected.checkpointHead===id||
+   !expected||expected.recognitionScopeVersion!==1||
+   expected[policy.marker]!==policy.version||!isUuid(expected.checkpointHead)||expected.checkpointHead===id||
    !isDigest(expected.checkpointMac)||!pgRevision(expected.dataRevision)||!pgRevision(expected.accessRevision)||!pgRevision(expected.erasureRevision)||
    !Number.isSafeInteger(expected.globalRevision)||typeof expected.globalRevision!=='number'||expected.globalRevision<0||
    request.body.globalRevision!==expected.globalRevision||typeof expected.timezone!=='string'||!expected.timezone||
@@ -59,8 +78,23 @@ function exactClaim(row:Row,scope:Scope,id:string,key:Uint8Array){
  * Retain a still-current claim while a writer is configured, irrespective of
  * the incoming request ID. Deliberate rollback can retire a clean claim;
  * timeouts and unknown/infrastructure errors never prove stale authority. */
-export async function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,writerOff:boolean){
+export function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,writerOff:boolean){
+ return retireStaleEditLocked(db,scope,id,key,{marker:'savingsTargetEdit',version:recognitionSavingsTargetEditVersion,writerOff});
+}
+
+/** An enabled, still authenticated synthetic HTTP invocation may only retire
+ * the previously discovered sole owned request. It cannot consume the old
+ * authority, resume it under a new ID, or publish a result. */
+export async function retireStaleRecognitionDepositEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,request:DepositRetirement){
+ if(!isUuid(request.triggerId)||request.triggerId===id||!Number.isSafeInteger(request.triggerGlobalRevision)||request.triggerGlobalRevision<0)
+  return false;
+ const {potentialRecognitionDepositEdit}=await import('./analyzer-recognition-deposit-edit.ts');
+ return retireStaleEditLocked(db,scope,id,key,{marker:'depositEdit',version:recognitionDepositEditVersion,
+  request,acceptsText:potentialRecognitionDepositEdit});
+}
+async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,policy:EditRetirement){
  if(!isUuid(id)||!isUuid(scope.chatId)||!isUuid(scope.chatEpoch)||!isUuid(scope.generation))return false;
+ const deposit=policy.marker==='depositEdit'?policy.request:undefined;
  const params=[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,id];
  const row=(await db.query<Row>(`SELECT t.request,t.input,t.expected,t.anchor_at::text AS "anchorExact",t.period_start::text AS "periodExact",
   w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",c.erasure_revision::text AS "erasureRevision",p.timezone,
@@ -73,11 +107,12 @@ export async function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Sco
  LEFT JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id)=(t.user_id,t.chat_id)
  WHERE (${lockedScope}) AND (t.user_id,t.chat_id,t.chat_epoch,t.generation,t.id)=($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid)
   AND t.state='pending' AND t.reply IS NULL AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
-  AND t.expected->>'savingsTargetEdit'=$6 FOR UPDATE OF t FOR SHARE OF c`,
-  [...params,recognitionSavingsTargetEditVersion])).rows[0];
- const claim=row&&exactClaim(row,scope,id,key);
- if(!row||!claim)return false;
- const {expected,input,certificate,fingerprint}=claim,reader=recognitionPublicationReader(scope,key);
+  AND t.expected->>$6::text=$7::text ${deposit?'AND '+fixedClaimTrigger:''} FOR UPDATE OF t FOR SHARE OF c`,
+  [...params,policy.marker,policy.version])).rows[0];
+ const claim=row&&exactClaim(row,scope,id,key,policy);
+ if(!row||!claim||deposit&&(row.globalGeneration!==scope.generation||row.invalidated!==false||
+  row.globalRevision!==String(deposit.triggerGlobalRevision)))return false;
+ const {expected,input,certificate,fingerprint}=claim,reader=deposit?.reader??recognitionPublicationReader(scope,key);
  // Decode the original complete immutable basis separately. If its shape is
  // damaged, we cannot establish eligibility, even if current data changed.
  let recorded;
@@ -87,7 +122,7 @@ export async function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Sco
  if(recorded.globalScope!=='unfiltered'||!isDigest(recorded.globalSnapshotDigest))return false;
  const active=row.activeHead;
  if(isRecognitionCheckpoint(active)&&active.head===id)return false;
- let stale=writerOff||row.dataRevision!==expected.dataRevision||row.accessRevision!==expected.accessRevision||
+ let stale=policy.marker==='savingsTargetEdit'&&policy.writerOff||row.dataRevision!==expected.dataRevision||row.accessRevision!==expected.accessRevision||
   row.erasureRevision!==expected.erasureRevision||row.timezone!==expected.timezone||
   row.globalGeneration!==scope.generation||row.globalRevision!==String(expected.globalRevision)||row.invalidated!==false||
   !same(row.globalSnapshot,input.global)||row.activeEpoch!==scope.chatEpoch||row.activeGeneration!==scope.generation||
@@ -102,14 +137,24 @@ export async function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Sco
    // availability is immaterial. A missing or failed signed-storage read is
    // not finance input and is never displayed or replaced with a past head.
    const prior=await reader.readPublicationHead(db,active);
-   stale=!prior||!prior.currentLedgerWindowPolicy||!prior.currentPeriodComparisonPolicy||prior.hasDependencies||
+   if(deposit){
+    const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());
+    stale=!prior||!await reader.depositEditParent(db,active,prior,recorded,budget);
+   }else stale=!prior||!prior.currentLedgerWindowPolicy||!prior.currentPeriodComparisonPolicy||prior.hasDependencies||
     prior.callState!==undefined||Object.hasOwn(prior.expected,'savingsTargetEdit')||
     ['dataRevision','accessRevision','erasureRevision','globalRevision','globalScope','globalSnapshotDigest','timezone','anchorAt',
      'periodStart','certificate','registryVersion','registryHash','semanticHash','planHash','promptHash','policyVersion']
      .some(field=>prior.recordedBasis[field]!==recorded[field]);
-  }catch(error){if(error instanceof HttpError&&error.status===409)stale=true;else throw error;}
+  }catch(error){
+   // A definite scoped integrity rejection is distinct from a timeout, SQL
+   // error or unknown failure. No new deposit tombstone for the latter.
+   if(error instanceof HttpError&&error.status===409&&
+    (!deposit||['AI_STATE_CHANGED','AI_CHAT_PROTOCOL_CHANGED'].includes(error.code)))stale=true;
+   else throw error;
+  }
  }
  if(!stale)return false;
+ if(deposit)await deposit.checkSession(db);
  // Recheck the terminal preconditions in the same statement. An empty
  // internal journal may remain; no money, messages, edges or holds are touched.
  const result=await db.query<{id:string}>(`WITH retired AS (
@@ -118,6 +163,10 @@ export async function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Sco
    AND t.state='pending' AND t.reply IS NULL AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
    AND t.request=$6::jsonb AND t.expected=$7::jsonb AND t.input=$8::jsonb
    AND t.anchor_at=$9::timestamptz AND t.period_start=$10::timestamptz
+   ${deposit?`AND ${fixedClaimTrigger}
+    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_request q WHERE
+     (q.user_id,q.chat_id,q.chat_epoch,q.generation)=(t.user_id,t.chat_id,t.chat_epoch,t.generation)
+     AND q.state='pending' AND q.id<>t.id)`:''}
    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel c WHERE (c.user_id,c.request_id)=(t.user_id,t.id)
     AND (c.chat_id,c.chat_epoch) IS DISTINCT FROM (t.chat_id,t.chat_epoch))
    AND NOT EXISTS(SELECT 1 FROM finance.assistant_conversation a WHERE (a.user_id,a.chat_id)=(t.user_id,t.chat_id)

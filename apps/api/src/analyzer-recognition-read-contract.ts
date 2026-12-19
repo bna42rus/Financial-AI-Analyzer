@@ -22,6 +22,16 @@ export const recognitionSectionChainEditVersion='cashneuro-recognition-section-c
 export const purchaseAmountAdapterVersion='cashneuro-recognition-purchase-amount/1';
 export const expenseCategoryAdapterVersion='cashneuro-recognition-expense-category-observation/1' as const;
 export const recognitionDepositEditVersion='cashneuro-recognition-deposit-capitalization-edit/1' as const;
+const depositEditScopeFields=['recognitionScopeVersion','checkpointHead','checkpointMac','dataRevision',
+ 'accessRevision','erasureRevision','globalRevision','timezone','depositEdit'] as const;
+/** A deposit continuation cannot carry another storage lane or an unknown
+ * stamp. Shape only: the reader must still prove revisions and the signed parent. */
+export function hasExactRecognitionDepositEditScope(value:unknown):value is Record<typeof depositEditScopeFields[number],unknown>{
+ if(!value||typeof value!=='object'||Object.getPrototypeOf(value)!==Object.prototype||
+  Object.keys(value).length!==depositEditScopeFields.length||!depositEditScopeFields.every(k=>Object.hasOwn(value,k)))return false;
+ const e=value as Record<string,unknown>;
+ return e.recognitionScopeVersion===1&&e.depositEdit===recognitionDepositEditVersion;
+}
 export type Expected={expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:typeof recognitionDepositEditVersion;loanTermsVersion?:typeof loanTermsGapVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */

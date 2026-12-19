@@ -1,3 +1,4 @@
+import {hasExactRecognitionDepositEditScope,recognitionDepositEditVersion} from '../src/analyzer-recognition-read-contract.ts';
 import {strict as assert} from 'node:assert';
 import test from 'node:test';
 import {ambiguousRecognitionDepositEditQuestion,potentialRecognitionDepositEdit} from '../src/analyzer-recognition-deposit-edit.ts';
@@ -18,4 +19,15 @@ test('a deposit question requires a now/recalculate marker before it can request
   assert.equal(potentialRecognitionDepositEdit(text),false,text);
   assert.equal(ambiguousRecognitionDepositEditQuestion(text),false,text);
  }
+});
+
+test('deposit continuation stamps define one exact lane, not authorization',()=>{
+ const stamp={recognitionScopeVersion:1,checkpointMac:'a'.repeat(64),checkpointHead:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  dataRevision:'8',accessRevision:'0',erasureRevision:'0',globalRevision:3,timezone:'Europe/Moscow',depositEdit:recognitionDepositEditVersion};
+ assert.equal(hasExactRecognitionDepositEditScope(stamp),true);
+ assert.equal(hasExactRecognitionDepositEditScope({...stamp,recognitionScopeVersion:2}),false);
+ const {checkpointMac,...incomplete}=stamp;
+ assert.equal(hasExactRecognitionDepositEditScope(incomplete),false);
+ for(const other of ['savingsTargetEdit','plannedObligationView','expenseCategoryAdapter','purchaseAmountAdapter','sectionChainRestore','unknown'])
+  assert.equal(hasExactRecognitionDepositEditScope({...stamp,[other]:null}),false);
 });

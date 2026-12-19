@@ -62,7 +62,7 @@ import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarif
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
-import {loanTermsGapVersion,recognitionDepositEditVersion} from './analyzer-recognition-read-contract.ts';
+import {hasExactRecognitionDepositEditScope,loanTermsGapVersion,recognitionDepositEditVersion} from './analyzer-recognition-read-contract.ts';
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
 
@@ -490,16 +490,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  // only pending slot. Never touch a live lease, result, model call, expense
  // or unknown accounting state. This is a terminal update, not deletion.
  const cancelInactiveSavedView=async(db:PoolClient,id:string|null,
-  stale?:{expected:Expected;anchor:string;start:string},lane:'cash'|'loan'|'section'|'section_restore'|'deposit'='cash')=>db.query<{id:string}>(`UPDATE finance.analyzer_task_request t
+  stale?:{expected:Expected;anchor:string;start:string},lane:'cash'|'loan'|'section'|'section_restore'='cash')=>db.query<{id:string}>(`UPDATE finance.analyzer_task_request t
   SET state='cancelled',execution_token=NULL,execution_until=NULL WHERE t.user_id=$1 AND t.chat_id=$2 AND t.chat_epoch=$3
    AND t.generation=$4 AND ($5::uuid IS NULL OR t.id=$5) AND t.state='pending' AND t.reply IS NULL
    AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
    AND t.request->>'version'=$6 AND t.request->'recognition'->>'publication'=$7
-   AND CASE WHEN $11::text='deposit' THEN
-    t.expected->>'depositEdit'=$12 AND t.expected->>'recognitionScopeVersion'='1' AND
-    (t.expected - ARRAY['depositEdit','checkpointHead','checkpointMac','recognitionScopeVersion','erasureRevision',
-      'globalRevision','dataRevision','accessRevision','timezone'] = '{}'::jsonb)
-   WHEN $11::text='section_restore' THEN
+   AND CASE WHEN $11::text='section_restore' THEN
     t.expected->>'sectionChainRestore'='cashneuro-recognition-section-chain-restore/1' AND NOT (t.expected ?| array['cashInspectionView','sectionChainEdit',
      'loanScheduleView','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter','clarificationProtocol','clarificationTargetDigest'])
    WHEN $11::text='section' THEN
@@ -509,7 +505,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     t.expected->>'loanScheduleView'='loan_payment_interest_chart' AND NOT (t.expected ?| array['cashInspectionView','sectionChainEdit','sectionChainRestore',
      'plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter','clarificationProtocol','clarificationTargetDigest'])
    ELSE t.expected->>'cashInspectionView' IN ('cash_shortage_days','cash_minimum_opening') AND NOT (t.expected ?| array['loanScheduleView','sectionChainEdit','sectionChainRestore']) END
-   AND ($11::text='deposit' OR NOT (t.expected ? 'depositEdit'))
+   AND NOT (t.expected ? 'depositEdit')
    AND ($8::jsonb IS NULL OR NOT (t.expected @> $8::jsonb) OR t.anchor_at IS DISTINCT FROM $9::timestamptz OR t.period_start IS DISTINCT FROM $10::timestamptz)
    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_message m WHERE (m.user_id,m.id)=(t.user_id,t.id))
    AND NOT EXISTS(SELECT 1 FROM finance.assistant_run r WHERE (r.user_id,r.request_id)=(t.user_id,t.id) AND NOT
@@ -522,7 +518,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   [userId,body.chatId,body.chatEpoch,body.generation,id,nextStoreVersion,recognitionCheckpointVersion,
    stale?JSON.stringify({checkpointHead:stale.expected.checkpointHead,checkpointMac:stale.expected.checkpointMac,
     dataRevision:stale.expected.dataRevision,erasureRevision:stale.expected.erasureRevision,accessRevision:stale.expected.accessRevision,
-    globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,lane,recognitionDepositEditVersion]);
+    globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,lane]);
  const retireStaleEdit=async(db:PoolClient,id:string)=>{
   // Never run this cleanup from an ordinary Legacy request/claim.
   if(!publication||!recognition||provider?.environment!=='test')return false;
@@ -558,6 +554,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // Only an already committed answer can cross a release or catalog
     // change. Pending claims retain the exact dispatch authorization.
     if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
+    const markedDepositEdit=!!old.expected&&Object.hasOwn(old.expected,'depositEdit');
+    if(markedDepositEdit&&!hasExactRecognitionDepositEditScope(old.expected))return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedSectionEdit=!!old.expected&&Object.hasOwn(old.expected,'sectionChainEdit');
     const markedSectionRestore=!!old.expected&&Object.hasOwn(old.expected,'sectionChainRestore');
     if((markedSectionEdit||markedSectionRestore)&&(!publication||markedSectionEdit&&markedSectionRestore||
@@ -575,12 +573,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
      return fail('AI_REQUEST_CHANGED');
     if(old.state==='cancelled')fail('AI_REQUEST_CANCELLED');
-    const markedDepositEdit=!!old.expected&&Object.hasOwn(old.expected,'depositEdit');
-    if(markedDepositEdit&&publication&&!writesDepositEdit&&old.state==='pending'){
-     if((await cancelInactiveSavedView(db,body.id,undefined,'deposit')).rowCount!==1)return fail('AI_CHAT_PROTOCOL_CHANGED');
-     return {isolatedViewCancelled:true as const};
-    }
-    if(markedDepositEdit&&(!selectedDepositEdit||old.expected.depositEdit!==recognitionDepositEditVersion)||
+    if(markedDepositEdit&&(!selectedDepositEdit||old.chat_id!==scope.chatId||
+      old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation)||
       selectedDepositEdit&&!markedDepositEdit)return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedLoanTerms=!!old.expected&&(Object.hasOwn(old.expected,'loanTermsVersion')||Object.hasOwn(old.expected,'loanTermsTargetDigest'));
     if(markedLoanTerms&&(!writesLoanTerms||old.expected.loanTermsVersion!==loanTermsGapVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -809,9 +803,22 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;category:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean;depositEdit:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
     expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'expenseCategoryAdapter' AS category,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore",expected ? 'depositEdit' AS "depositEdit"
     FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 2`,[userId,body.chatId])).rows;
-   const pendingEdit=pendingRows.length===1&&pendingRows[0]?.edit&&!pendingRows[0].planned&&!pendingRows[0].expense&&!pendingRows[0].amount&&!pendingRows[0].category&&!pendingRows[0].depositEdit&&!pendingRows[0].loanView&&!pendingRows[0].sectionEdit&&!pendingRows[0].sectionRestore?pendingRows[0]:null;
+   const solePending=pendingRows.length===1?pendingRows[0]:undefined;
+   // An unrelated fresh POST is only a wakeup for this already owned stale
+   // claim. Retire before trying to open a lost head, and do not execute the
+   // fresh POST in the transaction that creates the retirement tombstone.
+   if(writesDepositEdit&&reader&&finalSession&&solePending?.depositEdit){
+    if(solePending.planned||solePending.edit||solePending.expense||solePending.amount||solePending.category||solePending.loanView||
+     solePending.sectionEdit||solePending.sectionRestore)return fail('AI_REQUEST_IN_PROGRESS');
+    const {retireStaleRecognitionDepositEditLocked}=await import('./analyzer-recognition-savings-target-edit-pending.ts');
+    if(await retireStaleRecognitionDepositEditLocked(db,scope,solePending.id,key,{reader,triggerId:body.id,
+     triggerGlobalRevision:body.globalRevision,originalBinding:binding,checkSession:finalSession}))return {isolatedViewCancelled:true as const};
+    return fail('AI_REQUEST_IN_PROGRESS');
+   }
+   const pendingEdit=solePending?.edit&&!solePending.depositEdit&&!solePending.planned&&!solePending.expense&&!solePending.amount&&!solePending.category&&!solePending.loanView&&!solePending.sectionEdit&&!solePending.sectionRestore?solePending:null;
    const retiredEdit=pendingEdit?await retireStaleEdit(db,pendingEdit.id):false;
-   const pendingExpense=pendingRows.length===1&&(Number(!!pendingRows[0]?.expense)+Number(!!pendingRows[0]?.amount)+Number(!!pendingRows[0]?.category)===1)&&!pendingRows[0]!.planned&&!pendingRows[0]!.edit&&!pendingRows[0]!.depositEdit&&!pendingRows[0]!.loanView&&!pendingRows[0]!.sectionEdit&&!pendingRows[0]!.sectionRestore?pendingRows[0]:null;
+   const pendingExpense=solePending&&(Number(solePending.expense)+Number(solePending.amount)+Number(solePending.category)===1)&&!solePending.depositEdit&&
+    !solePending.planned&&!solePending.edit&&!solePending.loanView&&!solePending.sectionEdit&&!solePending.sectionRestore?solePending:null;
    let retiredExpense=false;
    if(pendingExpense&&publication&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/')){
     // A follow-up or rollback can clear exactly one owned, inactive,
@@ -996,9 +1003,6 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const restorePending=pendingRows.length===1&&pendingRows[0]?.sectionRestore?pendingRows[0].id:null;
    const retiredRestore=publication&&restorePending?await cancelInactiveSavedView(db,restorePending,transport?.writeSectionChainRestore?
     {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,'section_restore'):undefined;
-   const depositPending=pendingRows.length===1&&pendingRows[0]?.depositEdit?pendingRows[0].id:null;
-   const retiredDeposit=publication&&depositPending?await cancelInactiveSavedView(db,depositPending,writesDepositEdit?
-    {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,'deposit'):undefined;
    const stale=await db.query<{id:string}>(`UPDATE finance.analyzer_task_request
     SET state='cancelled',execution_token=NULL,execution_until=NULL
     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND state='pending'
@@ -1018,13 +1022,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(stale.rows.length)await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=ANY($2::uuid[]) AND state='received'",[userId,stale.rows.map(r=>r.id)]);
    // The same chat lock guards both checks: only the explicitly retired
    // IDs are removed from the original pending lookup.
-   const retiredIds=new Set([...stale.rows,...(retiredCash?.rows??[]),...(retiredLoan?.rows??[]),...(retiredSection?.rows??[]),...(retiredRestore?.rows??[]),...(retiredDeposit?.rows??[])].map(({id})=>id));
+   const retiredIds=new Set([...stale.rows,...(retiredCash?.rows??[]),...(retiredLoan?.rows??[]),...(retiredSection?.rows??[]),...(retiredRestore?.rows??[])].map(({id})=>id));
    if(retiredEdit&&pendingEdit)retiredIds.add(pendingEdit.id);
    if(retiredExpense&&pendingExpense)retiredIds.add(pendingExpense.id);
    const pending=pendingRows.filter(row=>!retiredIds.has(row.id));
    if(pending.length){
     const row=pending[0];
-    if(pending.length!==1||!row?.planned||row.edit||row.expense||row.amount||row.category)return fail('AI_REQUEST_IN_PROGRESS');
+    if(pending.length!==1||!row?.planned||row.edit||row.expense||row.amount||row.category||row.depositEdit)return fail('AI_REQUEST_IN_PROGRESS');
     const {cancelInactiveRecognitionPlannedObligationLocked}=await import('./analyzer-recognition-obligation-list-pending.ts');
     const closed=await cancelInactiveRecognitionPlannedObligationLocked(db,scope,{retain:await retainedPlannedRequest(db),current:{
      expected,global:input.global,anchor:cycle.anchorExact,start:cycle.startExact}});

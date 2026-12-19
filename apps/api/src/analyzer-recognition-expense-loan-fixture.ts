@@ -53,7 +53,7 @@ export async function cancelInactiveRecognitionExpenseLoan(db:PoolClient,scope:P
    WHERE (t.user_id,t.id,t.chat_id,t.chat_epoch,t.generation)=($1,$2,$3,$4,$5) AND t.state='pending' AND t.reply IS NULL
     AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
     AND (t.expected->>($12::text))=$6 AND NOT (t.expected ?| $13::text[]) AND t.expected @> '{"recognitionScopeVersion":1,"checkpointHead":null,"checkpointMac":null}'::jsonb
-    AND NOT (t.expected ?| array['cashInspectionView','loanScheduleView','plannedObligationView','savingsTargetEdit','clarificationTargetDigest','clarificationProtocol'])
+    AND NOT (t.expected ?| array['cashInspectionView','loanScheduleView','plannedObligationView','savingsTargetEdit','clarificationTargetDigest','clarificationProtocol','depositEdit'])
     AND t.request->>'version'=$7 AND t.request->'recognition'->>'publication'=$8 AND t.request->'recognition'->>'certificate'=$11
     AND t.request->'body'->>'id'=t.id::text AND t.request->'body'->>'chatId'=t.chat_id::text AND t.request->'body'->>'chatEpoch'=t.chat_epoch::text
     AND t.request->'body'->>'generation'=t.generation::text AND t.request=$10::jsonb
