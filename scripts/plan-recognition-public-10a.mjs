@@ -1,0 +1,151 @@
+/** Plan, don't rewrite: full public 10A on exact approved bytes. No external
+ * provider, operator-supplied commands, raw cases/answers, or private input. */
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {storedLocalBatches} from './recognition-public-10a-local-index.mjs';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {join,isAbsolute} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {withPinned10AInputs} from './run-recognition-public-10a.mjs';
+import {loadRecognitionRegression} from './analyzer-recognition-regression.ts';
+import {selectPublic10ALedgerCases} from '../apps/api/test/recognition-public-10a-selection.ts';
+
+const dir=fileURLToPath(new URL('../',import.meta.url));
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const digest=x=>sha(JSON.stringify(x));
+const fail=code=>{throw Error('PUBLIC_10A_'+code);};
+const git=(...args)=>execFileSync('git',['--no-optional-locks','-C',dir,...args],{encoding:'utf8'}).trim();
+function target(){
+ if(git('status','--porcelain','--untracked-files=normal'))fail('CLEAN_CHECKOUT_REQUIRED');
+ return {sha:git('rev-parse','HEAD^{commit}'),tree:git('rev-parse','HEAD^{tree}')};
+}
+const approvedSha='e5f68ef0ed1c51155596038478a75ebdefc388e131c2d54a121174f74caa964d';
+const local='LOCAL_HTTP_PG_ELIGIBLE', maxCases=64, maxTurns=240;
+const compare=(a,b)=>a<b?-1:a>b?1:0;
+
+function rowsFromPublic(publicDir) {
+ const bytes=name=>readFileSync(join(publicDir,name));
+ const migration=bytes('migration-index.json'), candidates=bytes('public-candidate-corpus.json');
+ const turns=loadRecognitionRegression(publicDir,migration.toString('utf8')), groups=new Map();
+ for(const t of turns){if(!groups.has(t.caseId))groups.set(t.caseId,[]);groups.get(t.caseId).push(t);}
+ // Reuse the runner's authoritative lane check; any special/model turn
+ // holds the whole dialogue. Every original turn stays in the same batch.
+ const rows=[];
+ for(const [id,ts] of groups){
+  const first=ts[0],ds=first.fixture.dataSet;
+  const [checked]=selectPublic10ALedgerCases(ts,[id],ds);
+  const links=first.scenario.links, family=first.fixture.id;
+  rows.push({id,dataset:ds,capability:family,links,source: first.fixture.sha256,turns:ts.length,
+   oldChecks:ts.reduce((n,t)=>n+t.expected.checks.length,0),probes:ts.filter(t=>t.probeRequired).length,
+   lane:checked.blocked??local});
+ }
+ const can=JSON.parse(candidates),candidateRows=['cases','dialogues'].flatMap(kind=>can[kind].map(c=>({
+  id:c.id,dataset:c.dataset,capability:'candidate-family-'+c.family,links:[],source:sha(candidates),turns:c.turns.length,
+  oldChecks:0,probes:0,lane:'CANDIDATE_DRIVER_NOT_AVAILABLE',kind})));
+ if(can.cases.length!==120||can.dialogues.length!==60||new Set(candidateRows.map(r=>r.id)).size!==180)fail('CANDIDATE_INVENTORY_CHANGED');
+ return {rows:[...rows,...candidateRows],sources:{approvedSha256:approvedSha,migrationSha256:sha(migration),
+  candidatesSha256:sha(candidates),originalValidatorSha256:sha(bytes('reference/acceptance_contract.py')),
+  stage9SemanticSha256:sha(bytes('architecture/semantic.schema.json')),stage9PlanSha256:sha(bytes('architecture/plan.schema.json'))},
+  obligations:JSON.parse(migration).sourceCounts};
+}
+
+export function preparePlan({rows,sources,obligations},gitTarget){
+ const buckets=new Map(),fixtureHashes=new Set(),covered=new Set(),datasets={},lanes={}; let totalTurns=0,oldChecks=0,parserProbes=0;
+ for(const r of rows){
+  if(covered.has(r.id)||!Number.isSafeInteger(r.turns)||r.turns<1||r.turns>maxTurns)fail('INVALID_COVERAGE');
+  covered.add(r.id);if(!r.kind)fixtureHashes.add(r.source);totalTurns+=r.turns;oldChecks+=r.oldChecks;parserProbes+=r.probes;
+  const key=JSON.stringify([r.dataset,r.capability,r.lane,r.kind??'migration']);if(!buckets.has(key))buckets.set(key,[]);
+  buckets.get(key).push(r);
+  for(const [obj,k] of [[datasets,r.dataset],[lanes,r.lane]]){
+   const counters=obj[k]??={cases:0,turns:0,oldChecks:0};counters.cases++;counters.turns+=r.turns;counters.oldChecks+=r.oldChecks;
+  }
+ }
+ const batches=[];
+ for(const key of [...buckets.keys()].sort(compare)){
+  const [dataset,capability,lane,kind]=JSON.parse(key);let current=[],turns=0;
+  const flush=()=>{if(!current.length)return;
+   batches.push({id:'B'+String(batches.length+1).padStart(3,'0'),dataset,capability,lane,kind,turns,
+    caseIds:current.map(r=>r.id),turnsByCase:current.map(r=>r.turns),sourceHashes:[...new Set(current.map(r=>r.source))],
+    links:[...new Set(current.flatMap(r=>r.links))].sort(compare),oldChecks:current.reduce((n,r)=>n+r.oldChecks,0),status:'NOT_RUN'});
+   current=[];turns=0;};
+  for(const r of buckets.get(key)){if(current.length===maxCases||turns+r.turns>maxTurns)flush();current.push(r);turns+=r.turns;}flush();
+ }
+ return {version:'cashneuro-public-10a-plan/1',target:gitTarget,sources,
+  coverage:{allCases:rows.length,allTurns:totalTurns,legacyFixtures:fixtureHashes.size,oldChecks,primaryParserProbes:parserProbes,
+   datasets,lanes,activeTaskSlots:obligations.activeTaskSlots,activeTasks:obligations.activeTasks,dialogueObligations:obligations.historicalDialogueObligations},
+  batches,admission:'BLOCKED',status:'PLAN_NOT_EXECUTED',paidCalls:0,closed10B:'NOT_ACCESSED_SEPARATE_OPERATOR_ONLY'};
+}
+export function batchFor(plan,expected,id){
+ if(!/^[a-f0-9]{64}$/.test(expected)||expected!==digest(plan))fail('PLAN_HASH_MISMATCH');
+ const matches=plan.batches.filter(b=>b.id===id);
+ if(matches.length!==1)fail('UNKNOWN_BATCH');
+ if(matches[0].lane!==local||matches[0].kind!=='migration')fail('BATCH_NOT_OFFLINE_RUNNABLE');
+ return matches[0];
+}
+export function checkReport(report,b,target,sources){
+ const r=report?.runtime,j=report?.joined;
+ if(report?.version!=='cashneuro-public-10a-operator/1'||report.admission!=='BLOCKED'||report.paidCalls!==0||
+   r?.version!=='cashneuro-public-10a-runtime/1'||r.target?.sha!==target.sha||r.target?.tree!==target.tree||r.admission!=='BLOCKED'||r.paidCalls!==0||
+   r.dataset?.kind!==b.dataset||!Number.isInteger(r.observedTurns)||r.observedTurns<0||r.observedTurns>b.turns||
+   !Array.isArray(r.outcomes)||r.outcomes.some(o=>!b.caseIds.includes(o.caseId))||
+   new Set(r.outcomes.map(o=>o.caseId)).size!==b.caseIds.length||
+   !j||j.version!=='cashneuro-public-10a-joined-evidence/1'||j.sha!==target.sha||j.tree!==target.tree||
+   j.measurement!=='OFFLINE_ONLY'||j.admission!=='BLOCKED'||j.migration?.observedTurns!==r.observedTurns)fail('BATCH_RESULT_NOT_VERIFIED');
+ const turns=b.caseIds.flatMap((id,i)=>Array.from({length:b.turnsByCase[i]},(_,n)=>[id,n+1]));
+ if(r.outcomes.length!==turns.length||r.outcomes.some((o,i)=>o.caseId!==turns[i][0]||o.turn!==turns[i][1]))fail('BATCH_TURN_SEQUENCE_CHANGED');
+ const c=j.migration.legacyChecks;
+ if(!c||!['PASS','FAIL'].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0)||c.PASS+c.FAIL>b.oldChecks)
+  fail('BATCH_GRADER_COUNTS_INVALID');
+ const s=j.sources;
+ if(!s||s.migration!==sources.migrationSha256||s.candidates!==sources.candidatesSha256||
+    s.referenceValidator!==sources.originalValidatorSha256||s.stage9Schemas?.semantic!==sources.stage9SemanticSha256||
+    s.stage9Schemas?.plan!==sources.stage9PlanSha256)fail('BATCH_GRADER_PINS_CHANGED');
+ for(const k of ['registryHash','semanticHash','planHash','promptHash'])
+   if(!/^[a-f0-9]{64}$/.test(j[k]??'')||j[k]!==r.target[k])fail('BATCH_RUNTIME_PINS_CHANGED');
+ return report;
+}
+function cli(args) {
+ const [mode,flag,file,...rest]=args;
+ if(!['--plan','--summary','--run','--next','--index'].includes(mode)||flag!=='--package'||!isAbsolute(file??'')||
+    (mode==='--run'?(rest.length!==2||!/^B[0-9]{3}$/.test(rest[1])):['--next','--index'].includes(mode)?rest.length!==1:rest.length!==0))fail('PLAN_USAGE');
+ const t=target();
+ const plan=withPinned10AInputs(file,root=>preparePlan(rowsFromPublic(root),t));
+ if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
+ const planSha256=digest(plan);
+ if(mode==='--plan')return {planSha256,plan};
+ if(mode==='--summary')return {planSha256,target:t,status:plan.status,coverage:plan.coverage,batches:plan.batches.length,
+  runnableBatches:plan.batches.filter(b=>b.lane===local).map(b=>({id:b.id,dataset:b.dataset,capability:b.capability,cases:b.caseIds.length})),
+  paidCalls:0,admission:'BLOCKED'};
+ if(rest[0]!==planSha256)fail('PLAN_HASH_MISMATCH');
+ const eligible=plan.batches.filter(b=>b.lane===local);
+ function validate(receipt,b){
+  if(receipt?.version!=='cashneuro-public-10a-batch-observation/1'||receipt.target?.sha!==t.sha||receipt.target?.tree!==t.tree||
+     receipt.planSha256!==planSha256||receipt.batch!==b?.id||receipt.dataset!==b.dataset||receipt.paidCalls!==0||
+     receipt.admission!=='BLOCKED'||receipt.status!=='OBSERVED_NOT_ACCEPTED')fail('STORED_BATCH_CHANGED');
+  return checkReport(receipt.report,b,t,plan.sources);
+ }
+ function run(b){
+  const child=spawnSync(process.execPath,[join(dir,'scripts/run-recognition-public-10a.mjs'),'--package',file,'--dataset='+b.dataset,...b.caseIds],
+   {cwd:dir,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:700000,maxBuffer:4_000_000});
+  // Exit 2 is the existing fail-closed operator convention. A runtime
+  // failure also exits 2, so the parsed, signed-source joined report matters.
+  if(child.status!==2||!child.stdout?.trim()) {
+   let reason;try{reason=JSON.parse(child.stderr.trim()).reason;}catch{}
+   if(/^PUBLIC_10A_[A-Z0-9_]+$/.test(reason??''))throw Error(reason);
+   fail('RUNNER_UNAVAILABLE');
+  }
+  const report=JSON.parse(child.stdout),receipt={version:'cashneuro-public-10a-batch-observation/1',target:t,
+   planSha256,batch:b.id,dataset:b.dataset,status:'OBSERVED_NOT_ACCEPTED',admission:'BLOCKED',paidCalls:0,report};
+  validate(receipt,b);
+  if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
+  return receipt;
+ }
+ if(mode==='--run')return run(batchFor(plan,rest[0],rest[1]));
+ return storedLocalBatches({root:dir,target:t,planSha256,allTurns:plan.coverage.allTurns,eligible,validate,runNext:mode==='--next'?run:null});
+
+}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ try{const value=cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--next'].includes(process.argv[2]))process.exitCode=2;}
+ catch(e){console.error(JSON.stringify({version:'cashneuro-public-10a-plan-error/1',status:'NOT_RUN',admission:'BLOCKED',
+  reason:/^PUBLIC_10A_[A-Z0-9_]+$/.test(e?.message)?e.message:'PUBLIC_10A_PREPARATION_FAILED'}));process.exitCode=2;}
+}

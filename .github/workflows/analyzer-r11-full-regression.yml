@@ -103,6 +103,7 @@ jobs:
           - analyzer-next-http
           - analyzer-next-store
           - analyzer-recognition-http-postgres
+          - analyzer-recognition-loan-schedule-view-postgres
           - analyzer-ledger-plan-postgres
           - analyzer-statement-dependencies-postgres
           - obligations

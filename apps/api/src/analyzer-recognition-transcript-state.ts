@@ -71,6 +71,9 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
       // The saved-view reader reauthorizes this exact global snapshot itself.
       view=await reader.cashInspectionAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
+     }else if(verified.expected.loanScheduleView){
+      view=await reader.loanScheduleAnswer(db,head.conversation,verified,
+       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      }else if(verified.expected.savingsTargetEdit){
       view=await reader.savingsTargetEditAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});

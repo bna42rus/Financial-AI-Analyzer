@@ -126,15 +126,26 @@ const failure=(child,stage)=>{
  return error(typeof known==='string'&&reason.test(known)?known:stage);
 };
 
-function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly}){
- if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
- const api=join(root,'apps','api'),base=realpathSync(mkdtempSync(join(tmpdir(),'cashneuro-public-10a-')));
+// Keep planning and execution on one archive boundary. The callback is local
+// application code only, never provided through the CLI; paths die on return.
+export function withPinned10AInputs(filename, callback){
+ const base=realpathSync(mkdtempSync(join(tmpdir(),'cashneuro-public-10a-')));
  try{
   if(!relative(root,base).startsWith('..'+sep))error('PUBLIC_10A_OPERATOR_PRIVATE_ROOT');
-  const fixtures=join(base,'public'),output=join(base,'result');
-  mkdirSync(fixtures,{mode:0o700});mkdirSync(output,{mode:0o700});
-  const unpack=run('python3',['-I','-S','-B','-c',extract,filename,fixtures,approved],{cwd:api});
+  const fixtures=join(base,'public');
+  mkdirSync(fixtures,{mode:0o700});
+  const unpack=run('python3',['-I','-S','-B','-c',extract,filename,fixtures,approved],{cwd:root});
   if(unpack.status!==0)error('PUBLIC_10A_APPROVED_ARCHIVE_REQUIRED');
+  return callback(fixtures,base);
+ }finally{rmSync(base,{recursive:true,force:true});}
+}
+
+function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly}){
+ if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
+ const api=join(root,'apps','api');
+ return withPinned10AInputs(filename,(fixtures,base)=>{
+  const output=join(base,'result');
+  mkdirSync(output,{mode:0o700});
   if(browserThrough){
    const browser=run(process.execPath,['--import','tsx','test/run-recognition-public-10a-browser.ts',
     fixtures,output,cases[0],browserProfile,...(firstTurnOnly?['--first-turn-only']:[])],{cwd:api});
@@ -172,7 +183,7 @@ function runApproved({filename,dataset,cases,replayDirectory,browserThrough,brow
   if(replayDirectory&&(checked.browserReplay?.turns!==cases.length||!dig.test(checked.browserReplay.fileSha256)||
      checked.browserReplay.presentation!=='NOT_RUN'))error('PUBLIC_10A_NATIVE_REPLAY_UNATTESTED');
   return {version:'cashneuro-public-10a-operator/1',admission:'BLOCKED',paidCalls:0,runtime:report,joined:checked};
- }finally{rmSync(base,{recursive:true,force:true});}
+ });
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){

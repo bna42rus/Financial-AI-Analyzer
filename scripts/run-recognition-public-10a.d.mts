@@ -18,3 +18,4 @@ export function parseRecognitionOfflineArguments(args: string[]): {
   browserProfile?: PublicBrowserThroughProfile;
   firstTurnOnly?: true;
 };
+export function withPinned10AInputs<T>(filename:string, callback:(publicDirectory:string, privateRoot:string)=>T):T;

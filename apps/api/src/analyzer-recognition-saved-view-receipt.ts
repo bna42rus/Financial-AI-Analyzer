@@ -5,6 +5,10 @@ import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.t
 
 export const recognitionSavedViewVersion='cashneuro-recognition-saved-view/1';
 export const recognitionSavedCashViewPlaceholder='Просмотр сохранённого кассового сценария.';
+export const recognitionSavedLoanViewPlaceholder='Просмотр сохранённого графика кредита.';
+export const isRecognitionSavedViewPlaceholder=(text:unknown)=>text===recognitionSavedCashViewPlaceholder||text===recognitionSavedLoanViewPlaceholder;
+export const recognitionSavedViewPlaceholder=(view:RecognitionSavedView)=>view==='loan_payment_interest_chart'?
+ recognitionSavedLoanViewPlaceholder:recognitionSavedCashViewPlaceholder;
 const views={
  loan_payment_interest_chart:{owner:'loan',format:'chart'},
  cash_shortage_days:{owner:'cash_schedule',format:'table'},
@@ -61,5 +65,5 @@ export function inspectRecognitionSavedViewStaging(value:unknown,expectedFrame:R
 /** Temporary read fence until the parent is reopened under the current authorization
  * and the answer can be reconstructed. In particular, never serve the placeholder. */
 export function recognitionSavedViewReadBlocked(staged:unknown,answerText:unknown,frame:RecognitionSourceFrame):boolean {
- return answerText===recognitionSavedCashViewPlaceholder||inspectRecognitionSavedViewStaging(staged,frame).status!=='not_view';
+ return isRecognitionSavedViewPlaceholder(answerText)||inspectRecognitionSavedViewStaging(staged,frame).status!=='not_view';
 }

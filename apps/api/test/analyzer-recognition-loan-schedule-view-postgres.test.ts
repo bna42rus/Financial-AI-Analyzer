@@ -15,18 +15,19 @@ import { readCurrentRecognitionLoanScheduleViewLocked } from '../src/analyzer-re
 import { prepareRecognitionLoanScheduleView } from '../src/analyzer-recognition-loan-schedule-view.ts';
 import { recognitionPublicationReader } from '../src/analyzer-recognition-publication-reader.ts';
 import { isRecognitionCheckpoint } from '../src/analyzer-recognition-read-contract.ts';
-import { inspectRecognitionSavedViewStaging } from '../src/analyzer-recognition-saved-view-receipt.ts';
+import { inspectRecognitionSavedViewStaging, recognitionSavedLoanViewPlaceholder } from '../src/analyzer-recognition-saved-view-receipt.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
 import { recognitionDigest } from '../src/analyzer-recognition-wire.ts';
 import { yandexCatalogWithNameEvidence } from '../src/yandex-runtime.ts';
 
 // The native loan settles on the real authenticated HTTP route. The new
-// candidate reader is deliberately invoked separately under a current store
-// transaction; no saved view writer, external model, or live ledger data.
+// test uses both an independent locked read and the actual C10 task route;
+// no external model or live ledger data.
 test('an authenticated native loan yields one transient chart only at its current signed parent',async()=>{
  const pg=await postgresFixture(),actor='signed-loan-view',email=actor+'@example.test',password='Signed loan synthetic password 91!';
  const origin='https://app.example.test',key=randomBytes(32);
- let server:Awaited<ReturnType<typeof createServer>>|undefined,calls=0;
+ let server:Awaited<ReturnType<typeof createServer>>|undefined,readerServer:typeof server,calls=0;
+ let beforeCommit:(()=>Promise<void>)|undefined;
  try{
   const {owner}=pg;
   await owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic section user',$2,true,now(),now())",[actor,email]);
@@ -42,10 +43,12 @@ test('an authenticated native loan yields one transient chart only at its curren
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   const provider=createTestAssistantProvider(pg.finance,async()=>{calls++;throw Error('forbidden provider');},
    {projectId:'test/signed-loan-view',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'1'});
-  server=await createServer({profile:'finance',pool:pg.finance,baseURL:'https://api.example.test',origin,authSecret:token(),wrappingKey:key,
-   environment:'test',assistantProvider:provider,analyzerNextEmails:[email]},createRecognitionHttpTestRuntime());
+  const boot={profile:'finance' as const,pool:pg.finance,baseURL:'https://api.example.test',origin,authSecret:token(),wrappingKey:key,
+   environment:'test' as const,assistantProvider:provider,analyzerNextEmails:[email]};
+  server=await createServer(boot,createRecognitionHttpTestRuntime(undefined,async()=>{const lower=beforeCommit;beforeCommit=undefined;await lower?.();},undefined,{writeLoanScheduleView:true,writeLoanRateCadenceClarification:true}));
+  readerServer=await createServer(boot,createRecognitionHttpTestRuntime());
   let cookie='';
-  const call=(url:string,payload:Record<string,unknown>)=>server!.fastify.inject({method:'POST',url,remoteAddress:'192.0.2.121',payload,
+  const call=(url:string,payload:Record<string,unknown>,target=server)=>target!.fastify.inject({method:'POST',url,remoteAddress:'192.0.2.121',payload,
    headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
   const login=await call('/auth/sign-in/email',{email,password});assert.equal(login.statusCode,200,login.body);
   cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
@@ -124,7 +127,101 @@ test('an authenticated native loan yields one transient chart only at its curren
    assert.equal((await projectionTx.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE user_id=$1',[actor])).rows[0].n,1);
    await projectionTx.query('COMMIT');
   }catch(e){await projectionTx.query('ROLLBACK');throw e;}finally{projectionTx.release();}
+  const version={...row,id:randomUUID(),text:chart};
+  const shown=await call('/finance/analyzer-task',version);assert.equal(shown.statusCode,200,shown.body);
+  const completed=shown.json();assert.deepEqual(completed.answer.presentation,{format:'chart',detail:'normal'});
+  assert.deepEqual(completed.answer.calculation,answer.calculation);
+  assert.deepEqual([completed.result.status,completed.result.planDigest,completed.result.understandingCalls,completed.result.historical],
+   ['planless',null,0,false]);
+  const saved=(await owner.query(`SELECT t.expected,m.answer,r.receipt FROM finance.analyzer_task_request t JOIN finance.analyzer_message m
+   ON (m.user_id,m.id)=(t.user_id,t.id) JOIN finance.assistant_run r ON (r.user_id,r.request_id)=(t.user_id,t.id)
+   WHERE t.user_id=$1 AND t.id=$2`,[actor,version.id])).rows[0];assert.ok(saved);
+  assert.equal(saved.expected.loanScheduleView,'loan_payment_interest_chart');
+  assert.equal(Object.hasOwn(saved.expected,'cashInspectionView'),false);
+  assert.equal(saved.answer.text,recognitionSavedLoanViewPlaceholder);
+  assert.deepEqual(Object.keys(saved.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+  assert.deepEqual(saved.receipt.result.reply.answer,saved.answer);
+  const staged=saved.receipt.result.staged;
+  assert.equal(staged.execution,null);assert.equal(staged.planDigest,null);assert.deepEqual(saved.receipt.calls,[]);
+  assert.equal(staged.outcomes[0].output.parent.head,row.id);
+  assert.equal(staged.outcomes[0].output.parentPlanDigest,settled.json().result.planDigest);
+  assert.deepEqual(Object.keys(staged.outcomes[0].output).sort(),['frame','parent','parentPlanDigest','version','view']);
+  for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
+   assert.equal((await owner.query('SELECT count(*)::int AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[actor,version.id])).rows[0].n,0);
+  const replay=await call('/finance/analyzer-task',version,readerServer);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,completed.answer);
+  const showState=async()=>{
+   const state=await call('/finance/analyzer-state',{chatId:row.chatId},readerServer);assert.equal(state.statusCode,200,state.body);
+   return state.json().chats.find((c:{id:string})=>c.id===row.chatId)?.messages.find((m:{id:string})=>m.id===version.id);
+  };
+  assert.deepEqual((await showState()).answer,completed.answer);
+  const repeat=await call('/finance/analyzer-task',{...version,id:randomUUID()});
+  assert.equal(repeat.statusCode,409,repeat.body);
+  const noParent=await call('/finance/analyzer-task',{...await open(),id:randomUUID(),text:chart});
+  assert.equal(noParent.statusCode,409,noParent.body);
+  const noWriterChat=await open();
+  const nativeBefore=await call('/finance/analyzer-task',{...noWriterChat,id:randomUUID(),text:original},readerServer);
+  assert.equal(nativeBefore.statusCode,200,nativeBefore.body);
+  const withWriterDisabled=await call('/finance/analyzer-task',{...noWriterChat,id:randomUUID(),text:chart},readerServer);
+  assert.equal(withWriterDisabled.statusCode,200,withWriterDisabled.body);
+  assert.equal(Object.hasOwn(withWriterDisabled.json().answer,'calculation'),false);
+  // A new native turn replaces chart authority; no backwards chart replay or transcript disclosure.
+  const next=await call('/finance/analyzer-task',{...row,id:randomUUID(),text:original});
+  assert.equal(next.statusCode,200,next.body);
+  const stale=await call('/finance/analyzer-task',version,readerServer);assert.equal(stale.statusCode,409,stale.body);
+  assert.equal((await showState()).recognitionDisplay.kind,'historical_unavailable');
+  assert.equal(Object.hasOwn((await showState()).answer,'calculation'),false);
+  // A state change between resolution and C10 settlement cannot expose rows or move the head.
+  const interrupted={...row,id:randomUUID(),text:chart};
+  beforeCommit=async()=>{await owner.query('UPDATE finance.analyzer_chat SET erasure_revision=erasure_revision+1 WHERE user_id=$1 AND id=$2',[actor,row.chatId]);};
+  const lost=await call('/finance/analyzer-task',interrupted);
+  assert.equal(lost.statusCode,409,lost.body);
+  assert.doesNotMatch(lost.body,/61200|60600|paymentMinor|interestMinor/u);
+  assert.equal((await owner.query('SELECT count(*)::int AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+   [actor,interrupted.id])).rows[0].n,0);
+  assert.equal((await owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',
+   [actor,row.chatId])).rows[0].conversation.head,next.json().id);
+  // A real C06 question -> explicit confirmed annual rate -> read-only chart.
+  const gap={...await open(),id:randomUUID(),text:'Кредит 12000 рублей под 20% на 1 год, аннуитетный платёж.'};
+  const asked=await call('/finance/analyzer-task',gap);assert.equal(asked.statusCode,200,asked.body);
+  assert.equal(asked.json().answer.notice?.code,'ANALYZER_LOAN_RATE_CADENCE_REQUIRED');
+  assert.match(asked.json().answer.text,/20% — за год или за месяц/u);
+  for(const text of ['Покажи график платежей и процентов','Ставка кредита: 20% в месяц','Ставка кредита: 21% годовых']){
+   const refused=await call('/finance/analyzer-task',{...gap,id:randomUUID(),text});
+   assert.equal(refused.statusCode,409,refused.body);assert.match(refused.body,/ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE/u);
+  }
+  const exact={...gap,id:randomUUID(),text:'Ставка кредита: 20,00% годовых'};
+  const confirmed=await call('/finance/analyzer-task',exact);assert.equal(confirmed.statusCode,200,confirmed.body);
+  const c06loan=confirmed.json();
+  assert.equal(c06loan.answer.calculation.input.annualRatePercent,'20');
+  assert.equal(c06loan.answer.calculation.rows.length,12);assert.equal(c06loan.answer.calculation.rows[0].interestMinor,'20000');
+  const resolvedChart={...gap,id:randomUUID(),text:'Покажи график платежей и процентов'};
+  const resolved=await call('/finance/analyzer-task',resolvedChart);
+  assert.equal(resolved.statusCode,200,resolved.body);
+  assert.deepEqual(resolved.json().answer.calculation,c06loan.answer.calculation);
+  assert.deepEqual(resolved.json().answer.presentation,{format:'chart',detail:'normal'});
+  assert.equal(resolved.json().result.planDigest,null);assert.equal(resolved.json().result.understandingCalls,0);
+  const updatedChart=(await owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[actor,resolvedChart.id])).rows[0].receipt;
+  assert.equal(updatedChart.result.reply.answer.text,recognitionSavedLoanViewPlaceholder);
+  assert.equal(Object.hasOwn(updatedChart.result.reply.answer,'calculation'),false);
+  assert.equal(updatedChart.result.staged.outcomes[0].output.parent.head,exact.id);
+  assert.equal(updatedChart.result.staged.outcomes[0].output.parentPlanDigest,c06loan.result.planDigest);
+  const sameChart=await call('/finance/analyzer-task',resolvedChart,readerServer);assert.equal(sameChart.statusCode,200,sameChart.body);
+  assert.deepEqual(sameChart.json().answer,resolved.json().answer);
+  const getChart=async()=>{
+   const state=await call('/finance/analyzer-state',{chatId:gap.chatId},readerServer);assert.equal(state.statusCode,200,state.body);
+   return state.json().chats.find((c:{id:string})=>c.id===gap.chatId)?.messages.find((m:{id:string})=>m.id===resolvedChart.id);
+  };
+  assert.deepEqual((await getChart()).answer,resolved.json().answer);
+  // No fallback to a valid native row if its own C06 question can no longer be authenticated.
+  await owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE user_id=$1 AND id=$2",
+    [actor,gap.id]);
+  const staleCadence=await call('/finance/analyzer-task',resolvedChart,readerServer);
+  assert.equal(staleCadence.statusCode,409,staleCadence.body);
+  const redacted=await getChart();assert.equal(redacted.recognitionDisplay.kind,'historical_unavailable');
+  assert.equal(Object.hasOwn(redacted.answer,'calculation'),false);
   assert.equal(calls,0);
+  assert.equal((await owner.query('SELECT count(*)::int AS n FROM commerce.analyzer_usage WHERE user_id=$1',[actor])).rows[0].n,0);
   assert.equal((await owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[actor])).rows[0].n,0);
- }finally{await server?.close();await pg.close();}
+ }finally{await Promise.all([server?.close(),readerServer?.close()]);await pg.close();}
 });

@@ -63,7 +63,7 @@ function split(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
  * number is fabricated for the missing principal, and no route is enabled. */
 export function bindRecognitionExpenseLoanSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):Proof|null{
   if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
-    ['clarificationTargetDigest','clarificationProtocol','cashInspectionView','plannedObligationView','savingsTargetEdit']
+    ['clarificationTargetDigest','clarificationProtocol','cashInspectionView','loanScheduleView','plannedObligationView','savingsTargetEdit']
       .some(key=>Object.hasOwn(basis,key)))return null;
   try{
     const part=split(source,budget);

@@ -1,9 +1,14 @@
 import { isDeepStrictEqual as same } from 'node:util';
 import { registryVersion } from '../../../packages/analyzer/src/registry.ts';
+import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import { proveRecognitionLoanRateCadenceSource, proposeRecognitionLoanRateCadenceCompletion } from './analyzer-recognition-calculator-binding.ts';
+import type { RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionNativeCalculator } from './analyzer-recognition-native-calculators.ts';
 import type { recognitionPublicationReader } from './analyzer-recognition-publication-reader.ts';
-import { isRecognitionCheckpoint, pgRevision, recognitionCheckpointVersion, recognitionHasUnfilteredLedgerScope } from './analyzer-recognition-read-contract.ts';
+import { isRecognitionCheckpoint, loanRateCadenceClarificationVersion, pgRevision, recognitionCheckpointVersion, recognitionHasUnfilteredLedgerScope } from './analyzer-recognition-read-contract.ts';
 import type { RecognitionCheckpoint } from './analyzer-recognition-read-contract.ts';
 import { freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject } from './analyzer-recognition-wire.ts';
@@ -27,11 +32,14 @@ const dateLiteral=(v:unknown)=>typeof v==='string' && /^[0-9]{4}-[0-9]{2}-[0-9]{
 // savedContext -> reader.readPublicationHead(db, active), and the current claim's
 // own recognitionBasis(..., true). Never pass request JSON, a cached historical
 // parent, or a separately looked up message. Repeat inside the final C10 fence.
-function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,b:JsonObject){
+function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,b:JsonObject,verifiedCadence=false){
  const r=prior.recordedBasis,e=prior.expected;
- if(!isRecognitionCheckpoint(active)||!same(active,prior.checkpoint)||!keys(b,fields)||!keys(r,fields)||
+ if(!isRecognitionCheckpoint(active)||!same(active,prior.checkpoint)||!keys(b,fields)||!keys(r,verifiedCadence?[...fields,'clarificationTargetDigest','clarificationProtocol']:fields)||
   b.checkpointHead!==active.head||b.checkpointMac!==active.mac||e.recognitionScopeVersion!==1||
-  e.clarificationTargetDigest!==undefined||e.clarificationProtocol!==undefined||prior.hasDependencies!==false||
+  (verifiedCadence?
+   e.clarificationProtocol!==loanRateCadenceClarificationVersion||r.clarificationProtocol!==e.clarificationProtocol||
+   typeof e.clarificationTargetDigest!=='string'||r.clarificationTargetDigest!==e.clarificationTargetDigest:
+   e.clarificationTargetDigest!==undefined||e.clarificationProtocol!==undefined)||prior.hasDependencies!==false||
   prior.callState!==undefined||prior.currentLedgerWindowPolicy!==true||prior.currentPeriodComparisonPolicy!==true||
   !scopeFields.every(k=>r[k]===b[k])||r.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(r)||
   !pgRevision(r.dataRevision)||!pgRevision(r.accessRevision)||!pgRevision(r.erasureRevision)||
@@ -88,11 +96,43 @@ export function currentRecognitionCashScheduleParent(prior:Prior | null,active:R
  return freezeRecognitionValue(structuredClone({parameters:p,calculation}));
 }
 
+type CadenceWitness=Readonly<{version:'current-loan-cadence/1'}>;
+const issuedCadence=new WeakMap<CadenceWitness,Readonly<{
+ prior:Prior;original:RecognitionExtractionSource;reply:RecognitionExtractionSource;node:RecognitionCalculatorClarificationCompletion['node'];
+}>>();
+/** Reprove the two scoped signed sources before allowing the C06 native
+ * loan shape. Both rows MUST come from the locked authenticated reader.
+ * A consumed clarification is history, not a resumable request here. */
+export function proveRecognitionLoanScheduleCadenceLineage(
+ prior:Prior,question:Prior,original:RecognitionExtractionSource,reply:RecognitionExtractionSource,budget:RecognitionWorkBudget,
+):CadenceWitness|null{
+ const b=prior.recordedBasis,e=prior.expected,q=question.recordedBasis;
+ const pin=question.checkpoint,gap=one(question.stored.staged.outcomes)?.pendingClarification;
+ const eqFrame=(s:RecognitionExtractionSource,p:Prior)=>isIssuedRecognitionExtractionSource(s)&&
+  s.frame.requestId===p.checkpoint.head&&s.frame.sourceDigest===p.recordedSourceDigest&&s.frame.basisDigest===p.recordedBasisDigest&&
+  s.evidence.text.length===p.recordedSourceLength;
+ if(e.clarificationProtocol!==loanRateCadenceClarificationVersion||!gap||gap.version!==loanRateCadenceClarificationVersion||
+  !isRecognitionCheckpoint(pin)||pin.head===prior.checkpoint.head||pin.head!==b.checkpointHead||pin.mac!==b.checkpointMac||
+  pin.head!==e.checkpointHead||pin.mac!==e.checkpointMac||question.hasDependencies!==false||question.callState!==undefined||
+  !question.currentLedgerWindowPolicy||!question.currentPeriodComparisonPolicy||question.stored.staged.planDigest!==null||
+  question.stored.staged.execution!==null||!scopeFields.every(k=>q[k]===b[k])||
+  !eqFrame(original,question)||!eqFrame(reply,prior))return null;
+ const first=proveRecognitionLoanRateCadenceSource(original,q,budget);
+ if(first.status!=='loan_rate_cadence_source_proof'||!same(first.proof,gap)||recognitionDigest(first.proof)!==e.clarificationTargetDigest)return null;
+ const completed=proposeRecognitionLoanRateCadenceCompletion(first.proof,question.recordedSourceLength,q,reply,b,budget);
+ if(completed.status!=='completion_proposed')return null;
+ const witness:CadenceWitness=Object.freeze({version:'current-loan-cadence/1'});
+ issuedCadence.set(witness,{prior,original,reply,node:completed.completion.node});
+ return witness;
+}
+
 /** One authenticated, visible native loan. The caller must pass the active
  * head from the locked current conversation and the server's live basis;
  * never pass a client-selected message or a detached historical row. */
-export function currentRecognitionLoanScheduleParent(prior:Prior|null,active:RecognitionCheckpoint|null,basis:JsonObject){
- if(!prior||!active||!sameCurrentBasis(prior,active,basis))return null;
+export function currentRecognitionLoanScheduleParent(prior:Prior|null,active:RecognitionCheckpoint|null,basis:JsonObject,witness?:CadenceWitness){
+ const cadence=witness?issuedCadence.get(witness):undefined;
+ if(!prior||!active||(witness&&(!cadence||cadence.prior!==prior||!isIssuedRecognitionExtractionSource(cadence.original)||
+  !isIssuedRecognitionExtractionSource(cadence.reply)))||!sameCurrentBasis(prior,active,basis,!!cadence))return null;
  const {stored}=prior,{reply,staged}=stored;
  if(!keys(stored,['reply','staged'])||!keys(staged,['planDigest','execution','outcomes'])||
   !keys(reply,['id','answer','quota','result'])||reply.id!==active.head||
@@ -103,7 +143,7 @@ export function currentRecognitionLoanScheduleParent(prior:Prior|null,active:Rec
  const cap=recognitionNativeCalculator('loan'),branch=one(staged.outcomes),n=one(branch?.nodes);
  if(!cap||cap.displayOnly||!keys(branch,['id','status','nodes'])||branch?.id!=='request'||branch.status!=='semantic_ready'||
   !n||!obj(n.parameters)||!same(n,{id:'calculator',...cap.leaf,visible:true,variant:cap.variant,proof:'true',
-   parameters:n.parameters}))return null;
+   parameters:n.parameters})||(cadence&&!same(n,cadence.node)))return null;
  const step={id:n.id,action:n.action,operation:cap.key,inputs:n.parameters},output=recognitionResultKey;
  const planDigest=recognitionDigest({steps:[step],outputs:[{ref:n.id,output}]});
  const execution=staged.execution,root=one(execution?.outputs),selected=one(root?.outputs),fact=selected?.fact;

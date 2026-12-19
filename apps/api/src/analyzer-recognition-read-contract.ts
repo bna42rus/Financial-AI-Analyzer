@@ -13,9 +13,11 @@ export const isStrictCalculatorProtocol=(v:unknown):v is StrictCalculatorProtoco
  v===savingsHorizonClarificationVersion||v===loanRateCadenceClarificationVersion;
 export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
 export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash_shortage_days'||v==='cash_minimum_opening';
+export const recognitionLoanScheduleView='loan_payment_interest_chart' as const;
+export type RecognitionLoanScheduleView=typeof recognitionLoanScheduleView;
 export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
 export const purchaseAmountAdapterVersion='cashneuro-recognition-purchase-amount/1';
-export type Expected={purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export type Expected={purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */
 export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {

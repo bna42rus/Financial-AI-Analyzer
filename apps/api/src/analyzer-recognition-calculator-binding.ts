@@ -685,7 +685,7 @@ export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSourc
 /** Isolated fresh-task proof. The C04 caller can opt in, but this adapter
  * has no prior context and does not change routing or clear a chat. */
 export function bindRecognitionCalculatorNewTopic(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,offered?:RecognitionNewTopic){
- if(basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||basis.cashInspectionView!==undefined)
+ if(basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||basis.cashInspectionView!==undefined||basis.loanScheduleView!==undefined)
   return unresolved('active_calculator_context');
  const topic=offered??bindRecognitionNewTopic(source,budget);
  if(!topic||!isIssuedRecognitionNewTopic(topic,source))return unresolved('unproved_new_topic');

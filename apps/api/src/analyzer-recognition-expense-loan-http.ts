@@ -14,7 +14,7 @@ import { HttpError } from './types.ts';
 export async function executeRecognitionExpenseLoanFixture(context:NextRecognitionPublicationContext,deadline:number,
   beforePublication?:()=>Promise<void>):Promise<void>{
   const admitted=context.expenseLoanFixture;
-  if(!admitted||!context.readExactLedgerCalendar||context.savingsTargetEdit||context.requiresCashInspectionView||
+  if(!admitted||!context.readExactLedgerCalendar||context.savingsTargetEdit||context.requiresSavedView||
     context.requiresStrictCalculatorReply||context.plannedObligationView)throw new HttpError(409,'AI_STATE_CHANGED');
   const {source,proof}=admitted;
   const ticket=Object.freeze({});

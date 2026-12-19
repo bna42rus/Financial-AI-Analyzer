@@ -58,6 +58,11 @@ const end=/^[ \t\u00a0\u202f]*[.!?]?[ \t\u00a0\u202f]*$/u;
  * The known READ/COMPUTE lexical alternative at "покажи" is not suppressed or
  * treated as a context grant. An eventual consumer must authenticate the exact
  * unique current native loan head (and choose view vs clarify) separately. */
+export function potentialRecognitionLoanScheduleView(text:string):boolean {
+  // Cheap selection, never an issued proof.
+  return text.length<=256&&/^\s*(?:покажи(?:те)?|отобрази(?:те)?)\s+график\s+платежей\s+и\s+процентов(?:\s+без\s+пересч[её]та)?\s*[.!?]?\s*$/iu.test(text);
+}
+
 export function proveRecognitionLoanScheduleViewSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
   if(!displayContract||!isIssuedRecognitionExtractionSource(source)||
     source.frame.basisDigest!==recognitionDigest(basis)||

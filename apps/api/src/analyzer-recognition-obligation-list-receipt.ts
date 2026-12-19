@@ -11,7 +11,7 @@ const edgesVersion='cashneuro-recognition-planned-obligation-edges/1';
 const maxRevision=9_223_372_036_854_775_807n;
 
 export const plannedObligationOnlyBasis=(basis:Readonly<Record<string,unknown>>)=>basis.plannedObligationView===recognitionPlannedObligationIntent&&
- basis.globalScope==='unfiltered'&&!Object.hasOwn(basis,'cashInspectionView')&&
+ basis.globalScope==='unfiltered'&&!Object.hasOwn(basis,'cashInspectionView')&&!Object.hasOwn(basis,'loanScheduleView')&&
  !Object.hasOwn(basis,'clarificationProtocol')&&!Object.hasOwn(basis,'clarificationTargetDigest');
 
 /** Retained descriptor only, never a proof, callable read, signed result,

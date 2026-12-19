@@ -60,11 +60,13 @@ type View=Readonly<{receipt:RecognitionSavedViewReceipt;presentation:Readonly<Pi
 export function prepareRecognitionLoanScheduleView(
  source:RecognitionExtractionSource,basis:JsonObject,active:RecognitionCheckpoint,
  prior:Parameters<typeof currentRecognitionLoanScheduleParent>[0],budget:RecognitionWorkBudget,issued?:Candidate,
+ lineage?:Parameters<typeof currentRecognitionLoanScheduleParent>[3],
 ):View|null {
  try{
   const verified=issued?{status:'candidate' as const,candidate:issued}:proveRecognitionLoanScheduleViewSource(source,basis,budget);
   if(verified.status!=='candidate'||!isIssuedRecognitionLoanScheduleViewSource(verified.candidate,source,basis))return null;
-  const {candidate}=verified,target=currentRecognitionLoanScheduleParent(prior,active,basis);
+  const {candidate}=verified,{loanScheduleView:_view,...nativeBasis}=basis;
+  const target=currentRecognitionLoanScheduleParent(prior,active,nativeBasis,lineage);
   if(!target)return null;
   const calculation=checkedSchedule(target.parameters,target.calculation,candidate.display.executionKey,candidate.display.variant,budget);
   if(!calculation)return null;

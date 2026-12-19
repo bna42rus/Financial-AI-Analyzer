@@ -3,7 +3,6 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import { analyzerCycle } from './analyzer.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { proveRecognitionLoanScheduleViewSource } from './analyzer-recognition-loan-schedule-view-source.ts';
-import { prepareRecognitionLoanScheduleView } from './analyzer-recognition-loan-schedule-view.ts';
 import { recognitionPublicationReader } from './analyzer-recognition-publication-reader.ts';
 import { isRecognitionCheckpoint } from './analyzer-recognition-read-contract.ts';
 import type { JsonObject } from './analyzer-recognition-wire.ts';
@@ -39,6 +38,6 @@ export async function readCurrentRecognitionLoanScheduleViewLocked(
   await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
   const cycle=await analyzerCycle(db,scope.ownerId);
   if(!cycle||cycle.startExact!==basis.periodStart||cycle.anchorExact!==basis.anchorAt)return null;
-  return prepareRecognitionLoanScheduleView(source,basis,pin,verified,budget,proof.candidate);
+  return await reader.prepareLoanScheduleView(db,pin,verified,source,basis,budget);
  }catch(e){if(e instanceof HttpError&&e.status===409)return null;throw e;}
 }
