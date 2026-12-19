@@ -35,3 +35,14 @@ test('projection and download prohibit extra private fields and unsupported legi
   {...reply(),records:[{...reply().records[0],models:['private-unregistered-label']}]},
  ])assert.equal(verifiedSingleControlProjection(bad,1,release,bucket),null);
 });
+
+test('recorded view is a safe journal label but cannot satisfy an exact calculation proof',()=>{
+ const oracle=reply(),recorded={...oracle.records[0],status:'recorded_view',route:null};
+ const input={...oracle,records:[{...recorded,privatePayload:'never exported'}]};
+ const parsed=parseAnalyzerDiagnostics(input);
+ assert.equal(parsed?.records[0]?.status,'recorded_view');
+ assert.equal(JSON.stringify(parsed).includes('never exported'),false);
+ assert.equal(verifiedSingleControlProjection({...oracle,records:[recorded]},1,release,bucket),null);
+ for(const wrong of [{server_ms:0},{route:'server'},{calls:1},{held_atoms:'1'},{code:'OTHER'},{models:['other']}])
+   assert.equal(parseAnalyzerDiagnostics({...oracle,records:[{...recorded,...wrong}]})?.records[0]?.status,'unknown');
+});

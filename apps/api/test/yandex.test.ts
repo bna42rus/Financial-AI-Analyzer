@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+import { createYandexAnalyzer } from '../src/yandex-runtime.ts';
+import { stableJSON } from '../src/finance-history.ts';
 import { createYandexTransport, yandexSettings, yandexEndpoint, YandexFailure } from '../src/yandex-transport.ts';
-import { modelInput, parseGate, parseModelPlan, gateSchema, gatePrompt } from '../../../packages/analyzer/src/yandex-contract.ts';
+import { modelInput, parseGate, parseModelPlan, gateSchema, gatePrompt, planSchema, planPrompt } from '../../../packages/analyzer/src/yandex-contract.ts';
 const settings = { realm: 'staging/finance' as const, apiKey: 'synthetic-api-key-for-tests-only', modelUri: 'gpt://b1g00000000000000000/yandexgpt-5.1', allowedEmails: ['owner@example.test'], maxDailyCalls: 5, maxTokens: 512, timeoutMs: 1000 };
 const response = (value: unknown, change: Record<string, unknown> = {}) => new Response(JSON.stringify({ result: { alternatives: [{ message: { role: 'assistant', text: JSON.stringify(value) }, status: 'ALTERNATIVE_STATUS_FINAL' }], usage: { inputTextTokens: '20', completionTokens: '10', totalTokens: '30' }, modelVersion: 'synthetic-1', ...change } }), { headers: { 'content-type': 'application/json' } });
 test('configuration pins realm, model URI, recipient allowlist and bounded trial calls', () => {
@@ -120,4 +123,73 @@ test('failed tokenization or denied reservation causes no paid dispatch', async 
     await assert.rejects(client.complete(gatePrompt,{},gateSchema,async()=>{throw new YandexFailure('AI_USER_COST_EXHAUSTED',false,undefined,undefined,false);}));
     assert.equal(paid,0);
   }
+});
+
+test('native Yandex exact recovery binds actual wire and locked scope before reading a saved plan', async () => {
+  const requestId=randomUUID(),chatId=randomUUID(),userId='synthetic',step='plan' as const;
+  const question='Покажи необычные покупки вчера';
+  const binding={chatEpoch:randomUUID(),generation:randomUUID(),revision:'3',configRevision:'2',erasureRevision:'0',
+    accessRevision:'4',registryVersion:'registry/a',contextVersion:'context/a',yandexContractVersion:'contract/a',timezone:'Europe/Moscow',
+    currentDate:'2026-12-18',request:{filter:{}},catalog:{accounts:[]}};
+  const request={requestId,chatId,userId,step,binding,prompt:planPrompt,input:modelInput(question,{},'2026-12-18'),schema:planSchema};
+  const value={status:'query',query:{name:'query_finances',filter:{from:'2026-12-17',through:'2026-12-17'}}};
+  let post=0,privateReads=0,payload:unknown;
+  let row: {fingerprint:string;provider:string;state:string;model:string;usage_state:string;model_version?:string;input_tokens?:number;output_tokens?:number}|undefined;
+  const fetcher:typeof fetch=async (_url,option)=>{
+    post++;const wire=JSON.parse(String(option?.body));
+    assert.deepEqual(JSON.parse(wire.messages[1].text),request.input);
+    assert.deepEqual(wire.jsonSchema.schema,request.schema);
+    return response(value);
+  };
+  const db={
+    release(){},
+    async query(sql:string,params:unknown[]=[]){
+      if(sql.startsWith('SELECT * FROM commerce.analyzer_request')){
+        assert.deepEqual(params,[userId,requestId,step]);return {rows:row?[row]:[]};
+      }
+      if(sql.startsWith('SELECT payload FROM finance.analyzer_provider_plan')){
+        assert.deepEqual(params,[userId,requestId,step,chatId]);privateReads++;return {rows:[{payload}]};
+      }
+      if(sql.startsWith('SELECT count(*)'))return {rows:[{n:0}]};
+      if(sql.startsWith('INSERT INTO commerce.analyzer_request')){
+        row={fingerprint:String(params[3]),provider:'yandex-ai-studio',state:'sent',model:String(params[4]),usage_state:'unknown'};
+      }else if(sql.startsWith('INSERT INTO finance.analyzer_provider_plan'))payload=JSON.parse(String(params[4]));
+      else if(sql.includes("SET state='received'")){
+        assert.ok(row);
+        Object.assign(row,{state:'received',usage_state:'reported',input_tokens:params[3],output_tokens:params[4],model_version:params[5]});
+      }else assert.ok(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.includes('set_config')||sql.includes('pg_advisory_xact_lock'),sql);
+      return {rows:[]};
+    }
+  };
+  const pool={connect:async()=>db} as unknown as Pool;
+  const make=(config=settings,policy?:Parameters<typeof createYandexAnalyzer>[2])=>createYandexAnalyzer(pool,createYandexTransport(config,fetcher),policy);
+  const yandex=make(),parse=(v:unknown)=>v;
+  assert.deepEqual((await yandex.call(request,parse)).value,value);assert.equal(post,1);assert.equal(privateReads,0);
+  assert.deepEqual(await yandex.call({...request,binding:{...binding}},parse),{value,inputTokens:20,outputTokens:10,modelVersion:'synthetic-1'});
+  assert.equal(privateReads,1);
+  for(const changed of [
+    {...request,input:modelInput(question,{},'2026-12-19')},
+    {...request,prompt:request.prompt+' Changed instruction.'},
+    {...request,schema:{...request.schema,description:'Changed schema'}},
+    ...Object.entries({chatEpoch:randomUUID(),generation:randomUUID(),revision:'4',configRevision:'3',erasureRevision:'1',accessRevision:'5',
+      registryVersion:'registry/b',contextVersion:'context/b',yandexContractVersion:'contract/b',timezone:'Asia/Yekaterinburg',currentDate:'2026-12-19',
+      request:{filter:{from:'2026-12-16'}},catalog:{accounts:[{id:randomUUID(),name:'Changed'}]}}).map(([field,v])=>({...request,binding:{...binding,[field]:v}})),
+  ])await assert.rejects(yandex.call(changed,parse),/AI_REQUEST_CHANGED/u);
+  for(const config of [{...settings,maxTokens:513},{...settings,maxDailyCalls:6},{...settings,timeoutMs:1001},
+    {...settings,modelUri:'gpt://b1g00000000000000000/yandexgpt-5-lite'}])
+    await assert.rejects(make(config).call(request,parse),/AI_REQUEST_CHANGED/u);
+  await assert.rejects(make(settings,{projectId:'staging/finance/synthetic',projectPeriodStart:'2020-01-01T00:00:00Z',
+    projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'1000',price:{version:'synthetic',currency:'RUB',inputRubPerMillion:'10',outputRubPerMillion:'10'}})
+    .call(request,parse),/AI_REQUEST_CHANGED/u);
+  assert.ok(row);
+  const unaltered={...row};
+  await assert.rejects(yandex.call({...request,binding:{...binding,accessRevision:'6'}},()=>assert.fail('never parse invalid rebound plan')),/AI_REQUEST_CHANGED/u);
+  assert.deepEqual(row,unaltered);
+  row={...unaltered,state:'unknown',usage_state:'unknown'};
+  await assert.rejects(yandex.call(request,parse),/AI_DELIVERY_UNKNOWN/u);
+  assert.equal(row.state,'unknown');assert.equal(row.usage_state,'unknown');
+  const v1=createHash('sha256').update(stableJSON({userId,chatId,step,binding})).digest('hex');
+  row={...unaltered,fingerprint:v1};
+  await assert.rejects(yandex.call(request,parse),/AI_REQUEST_CHANGED/u);
+  assert.equal(row.fingerprint,v1);assert.equal(row.state,'received');assert.equal(privateReads,1);assert.equal(post,1);
 });

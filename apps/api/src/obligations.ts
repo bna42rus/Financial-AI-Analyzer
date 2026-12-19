@@ -14,8 +14,8 @@ import {prepareFinance} from './finance.ts';
 const invalid=():never=>{throw new HttpError(400,'INVALID_INPUT');};
 const changed=():never=>{throw new HttpError(409,'FINANCE_CHANGED');};
 function revision(raw:unknown):string{if(typeof raw!=='string'||!/^(0|[1-9]\d{0,18})$/u.test(raw))return invalid();return raw;}
-export async function obligationBook(db:PoolClient,userId:string,generation:string):Promise<ObligationBook>{
- const entries=(await db.query<Obligation>('SELECT id,revision,enabled,entry FROM finance.obligation WHERE user_id=$1 ORDER BY label_key,id',[userId])).rows;
+export async function obligationBook(db:PoolClient,userId:string,generation:string,boundedRead?:true):Promise<ObligationBook>{
+ const entries=(await db.query<Obligation>(`SELECT id,revision,enabled,entry FROM finance.obligation WHERE user_id=$1 ORDER BY label_key,id${boundedRead?' LIMIT 121':''}`,[userId])).rows;
  return {generation,entries};
 }
 function assertGeneration(value:unknown,actual:string){if(uuid(value)!==actual)throw new HttpError(409,'GENERATION_CHANGED');}

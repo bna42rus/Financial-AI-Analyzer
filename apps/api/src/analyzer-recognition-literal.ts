@@ -1,4 +1,4 @@
-import { calculatorRublesMinor } from '../../../packages/analyzer/src/calculators.ts';
+import { calculatorRateBasisPoints, calculatorRublesMinor } from '../../../packages/analyzer/src/calculators.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -25,12 +25,32 @@ type Destination = Readonly<{
   // For a registered monthly contribution, the adjacent original role label
   // may explicitly carry cadence while the amount carries only its currency.
   cadenceRoleSpan?: Span;
+  // C06-only: strip redundant decimal zeroes on an exact annual reply.
+  confirmKnownLoanAnnualRate?: true;
 }>;
 const horizontal = /[ \t\u00a0\u202f]/u;
 const span = (start: number, end: number): Span => ({ start, end });
 const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
 const goalCadenceTag='explicit_goal_month_cadence_from_role_label' as const;
 const recurringUnits=new Set(['money_per_day','money_per_week','money_per_month','money_per_year']);
+const hasRateCadence=(source:RecognitionExtractionSource,unit:Span,budget:RecognitionWorkBudget)=>{
+  const {text,lexical}=source.evidence;
+  let after=unit.end;
+  while(after<text.length&&horizontal.test(text[after]!)){budget.tick();after++;}
+  for(const token of lexical){
+    budget.tick();
+    if(!token.quoted&&token.kind==='unit'&&['percent_per_year','percent_per_month'].includes(token.key)&&
+       (token.start===unit.start&&token.end>unit.end||token.start===after))return true;
+  }
+  return false;
+};
+// Input is already the mathematical value of exactly one issued R18/R22
+// decimal. Removing trailing fractional zeroes is not rate conversion.
+const canonicalDecimal=(value:string)=>value.includes('.')?value.replace(/0+$/u,'').replace(/\.$/u,''):value;
+export type RecognitionUnqualifiedLoanRate = Readonly<{
+  value:string;unit:'percent';cadence:'unknown';spans:Readonly<{value:Span;unit:Span}>;
+}>;
+
 
 const inside = (a: Span, b: Span) => a.start >= b.start && a.end <= b.end;
 const overlap = (a: Span, b: Span) => a.start < b.end && a.end > b.start;
@@ -73,7 +93,8 @@ function ownsGoalMonthlyCadence(source:RecognitionExtractionSource,label:Span,rh
  * Reads only the request's original extraction, never tokenizes a substring.
  * Does not prove a destination label, branch, intent or authority to execute. */
 export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, destination: Destination,
-  budget: RecognitionWorkBudget, rhs: Span) {
+  budget: RecognitionWorkBudget, rhs: Span,
+  noteUnqualifiedLoanRate?: (rate: RecognitionUnqualifiedLoanRate) => void) {
   if (!isIssuedRecognitionExtractionSource(source)) return unresolved('unissued_source');
   const { frame, evidence } = source;
   const { text } = evidence;
@@ -132,13 +153,17 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
        normalization?.normalization==='explicit_zero_goal_term_rate_invariant'){
       // An explicit cadence belongs to the entire literal, even if a caller
       // offered the shorter bare-percent prefix while testing role boundaries.
-      let after=unit.end;
-      while(after<text.length&&horizontal.test(text[after]!)){budget.tick();after++;}
-      for(const token of evidence.lexical){
-        budget.tick();
-        if(!token.quoted&&token.kind==='unit'&&['percent_per_year','percent_per_month'].includes(token.key)&&
-           (token.start===unit.start&&token.end>unit.end||token.start===after))return unresolved('explicit_rate_unit_outside_span');
-      }
+      if(hasRateCadence(source,unit,budget))return unresolved('explicit_rate_unit_outside_span');
+    }
+    const loanRate=destination.executionKey==='exec:compute:loan:loan'&&destination.variant==='registered'&&
+      key==='loan.annualRate'&&slot.type==='percentage'&&slot.unit==='percent_per_year'&&slot.cadence==='year';
+    if(noteUnqualifiedLoanRate&&loanRate&&sourceUnit==='percent'&&!normalization&&!n.consumedScale){
+      if(hasRateCadence(source,unit,budget))return unresolved('explicit_rate_unit_outside_span');
+      const value=canonicalDecimal(n.value);
+      // Only ask when any exact same-number annual reply could be admitted.
+      // Checking representability does not put this value in an annual slot.
+      if(calculatorRateBasisPoints(value)>0n)noteUnqualifiedLoanRate(freezeRecognitionValue({value,unit:'percent',cadence:'unknown',
+        spans:{value:span(n.start,n.end),unit}}));
     }
     const cadenceFromLabel=slot.type==='money'&&slot.cadence==='month'&&sourceUnit==='RUB'&&
       key==='savings.monthlyAddition'&&destination.executionKey==='exec:compute:savings:goal_term'&&destination.variant==='registered'&&
@@ -147,7 +172,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' && !cadenceFromLabel :
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
     } else if (sourceUnit !== slot.unit && !normalization) return unresolved('unit_mismatch');
-    const normalized = slot.type === 'money' ? calculatorRublesMinor(n.value) : normalization?.canonical ?? n.value;
+    const normalized = slot.type === 'money' ? calculatorRublesMinor(n.value) : normalization?.canonical ??
+      (destination.confirmKnownLoanAnnualRate&&loanRate&&sourceUnit==='percent_per_year'&&!n.consumedScale?canonicalDecimal(n.value):n.value);
     const decoded = registered.decode(normalized);
     return freezeRecognitionValue({ status: 'scalar_proposal' as const, frame: { requestId: frame.requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest },
       executionKey: destination.executionKey, variant: destination.variant, path: [key], role: key,

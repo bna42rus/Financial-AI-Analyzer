@@ -78,7 +78,7 @@ function exactSavedViewQuota(q:PublishedResult['reply']['quota']){
 // publication receipts sign the exact server-held filter AND all touch stamps.
 // Only a neutral C04 source scope is eligible here; non-empty/unknown filters
 // must remain blocked until the ledger adapter implements their exact predicate.
-function snapshotProof(raw:unknown,revision:number) {
+export function snapshotProof(raw:unknown,revision:number) {
  const g=globalSnapshot(raw);
  if(g.revision!==revision||!isDeepStrictEqual(raw,g))return fail('AI_CONTEXT_CHANGED');
  return {globalSnapshotDigest:createHash('sha256').update('cashneuro-global-snapshot/1\0'+stableJSON(g)).digest('hex'),

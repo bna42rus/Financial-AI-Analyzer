@@ -223,7 +223,7 @@ test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without to
   await db.query('BEGIN');
   const monetary=async()=>(await db.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows;
   const before=await monetary();
-  await db.query('DROP FUNCTION control.analyzer_recognition_diagnostics_version(); DROP FUNCTION control.analyzer_diagnostic_summary_version(); DROP INDEX commerce.analyzer_diagnostics_cost_created; DROP POLICY analyzer_diagnostics_commerce_owner ON commerce.analyzer_request; DROP FUNCTION control.analyzer_diagnostic_dispatch_version()');
+  await db.query('DROP FUNCTION control.analyzer_cash_view_recorded(uuid,uuid,jsonb,jsonb,jsonb,jsonb); DROP POLICY analyzer_diagnostics_usage_owner ON commerce.analyzer_usage; DROP FUNCTION control.analyzer_recognition_diagnostics_version(); DROP FUNCTION control.analyzer_diagnostic_summary_version(); DROP INDEX commerce.analyzer_diagnostics_cost_created; DROP POLICY analyzer_diagnostics_commerce_owner ON commerce.analyzer_request; DROP FUNCTION control.analyzer_diagnostic_dispatch_version()');
   await db.query(legacy.slice(legacy.indexOf('CREATE FUNCTION'),legacy.indexOf('REVOKE ALL ON FUNCTION')).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION'));
   assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false)->'summary' ? 'dispatching' AS has")).rows[0].has,false);
   await db.query(`DROP FUNCTION control.analyzer_diagnostics(integer,boolean);
@@ -253,6 +253,8 @@ test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without to
   };
   const legacyProjection = await comparable();
   await db.query(await migration('0071_analyzer_recognition_diagnostics'));
+  assert.deepEqual(await comparable(),legacyProjection);
+  await db.query(await migration('0072_analyzer_recorded_cash_views'));
   assert.deepEqual(await comparable(),legacyProjection);
   assert.deepEqual(await monetary(),before);
  }finally{await db.query('ROLLBACK');db.release();}

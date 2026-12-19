@@ -471,6 +471,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     return {...reply,...(claim.historicalView?{answer:claim.historicalView}:{}),result:{...reply.result,
      historical:!!claim.historicalView,replayed:true,understandingCalls:0}};
    }
+   if(!claim.now)return fail('AI_STATE_CHANGED');
    const reply=structuredClone(claim.row.reply) as NextReply;
    return {...reply,result:{...reply.result,replayed:true,understandingCalls:0,historical:reply.result.asOfRevision!==claim.now.workspace.revision}};
   }

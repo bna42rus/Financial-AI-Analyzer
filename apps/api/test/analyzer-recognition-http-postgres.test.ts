@@ -966,6 +966,114 @@ test('authenticated saved cash views re-open the native parent and never persist
   assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),financial);
 });
 
+test('control diagnostics record an exact durable cash view separately from calculations, costs and errors',async t=>{
+  const a=await cashViewActor('diagnostics'),server=await a.open(true),actor={...a,server};
+  t.after(()=>server.close());
+  const query='SELECT control.analyzer_diagnostics(1,$1) AS projection';
+  const project=async(errors=false)=>(await pg.control.query(query,[errors])).rows[0].projection;
+  const manual='Кассовый план: начальная сумма 5000 рублей; начиная с 2026-12-10; по дату 2026-12-20; события 2026-12-10 расход 6000 рублей';
+  const {requestBody:parent}=await checkedLocal(manual,0,actor),before=await project();
+  const view=nextTurn(parent,'В какие дни может не хватить денег на известные платежи');
+  const response=await route(server,view,a.cookie);
+  assert.equal(response.statusCode,200,response.body);
+  assert.equal(response.json().result.status,'planless');
+  assert.match(response.json().answer.text,/2026-12-10/u);
+  const after=await project(),errorOnly=await project(true),base=before.summary;
+  assert.equal(after.summary.requests,base.requests+1);
+  for(const key of ['errors','completed','timing_samples','calls','paid_atoms','held_atoms','avg_server_ms','p50_server_ms','p95_server_ms'])
+    assert.equal(after.summary[key],base[key],key);
+  assert.deepEqual(after.monetary,before.monetary);
+  assert.equal(after.routeCounts.unknown,(before.routeCounts.unknown??0)+1);
+  assert.equal(after.routeCounts.server,before.routeCounts.server);
+  const views=(p:typeof before)=>p.records.filter((row:{status:string})=>row.status==='recorded_view');
+  assert.equal(views(after).length,views(before).length+1);
+  for(const row of views(after)){
+    assert.deepEqual({route:row.route,cause:row.cause,code:row.code,server_ms:row.server_ms,calls:row.calls,unknown:row.unknown,
+      paid_atoms:row.paid_atoms,held_atoms:row.held_atoms,models:row.models,dispatching:row.dispatching},
+     {route:null,cause:null,code:null,server_ms:null,calls:0,unknown:0,paid_atoms:'0',held_atoms:'0',models:[],dispatching:0});
+  }
+  assert.equal(views(errorOnly).length,0);
+  assert.deepEqual(errorOnly.summary,after.summary);
+  const stored=(await pg.owner.query(`SELECT t.expected,t.input,t.reply,j.receipt
+    FROM finance.analyzer_task_request t JOIN finance.assistant_run j ON (j.user_id,j.request_id)=(t.user_id,t.id)
+    WHERE t.user_id=$1 AND t.id=$2`,[a.user,view.id])).rows[0];
+  const parentId=stored.receipt.result.staged.outcomes[0].output.parent.head;
+  assert.equal(parentId,parent.id);
+  for(const secret of [view.id,view.chatId,view.text,manual,parentId,a.user,stored.receipt.conversation.publication.mac,
+    stored.receipt.result.staged.outcomes[0].output.parentPlanDigest,'Просмотр сохранённого кассового сценария.'])
+   assert.equal(JSON.stringify(after).includes(secret),false,secret);
+  // Only test-local immutable classifier arguments, not diagnostic row writes.
+  const judge='SELECT control.analyzer_cash_view_recorded($1,$2,$3,$4,$5,$6) AS ok';
+  const validates=async(values:typeof stored)=>(await pg.owner.query(judge,[view.id,a.generation,
+    values.expected,values.input,values.reply,values.receipt])).rows[0].ok;
+  assert.equal(await validates(stored),true);
+  for(const mutate of [
+    (s:typeof stored)=>{delete s.expected.cashInspectionView;},
+    (s:typeof stored)=>{s.receipt.result.staged.outcomes[0].output.frame.basisDigest='a'.repeat(64);},
+    (s:typeof stored)=>{s.receipt.result.staged.outcomes[0].output.version='cashneuro-recognition-saved-view/9';},
+    (s:typeof stored)=>{s.receipt.result.staged.outcomes[0].output.closingMinor='-100000';},
+    (s:typeof stored)=>{s.reply.answer.text='private';s.receipt.result.reply.answer.text='private';},
+    (s:typeof stored)=>{s.reply.quota.extra='private';s.receipt.result.reply.quota.extra='private';},
+    (s:typeof stored)=>{s.receipt.calls=[{state:'received'}];},
+    (s:typeof stored)=>{s.input.global.filter={direction:'out'};},
+    (s:typeof stored)=>{s.receipt.result.staged.outcomes={bad:true};},
+    (s:typeof stored)=>{s.receipt.conversation.publication.dependencyDigest='a'.repeat(64);},
+  ]){
+    const changed=structuredClone(stored);mutate(changed);assert.equal(await validates(changed),false);
+  }
+  await assert.rejects(pg.control.query(judge,[view.id,a.generation,stored.expected,stored.input,stored.reply,stored.receipt]),/permission denied/u);
+  await assert.rejects(pg.control.query('SELECT receipt FROM finance.assistant_run'),/permission denied/u);
+  await assert.rejects(pg.finance.query(query,[false]),/permission denied/u);
+
+  // The added owner-only usage read matches the security-definer owner, not the
+  // control login. Test the real projection with FORCE RLS and rollback all
+  // inconsistent test fixtures. No production writer or accounting is called.
+  const role=(await pg.owner.query(`SELECT p.polroles=ARRAY[f.proowner] AS "ownerOnly",
+    p.polcmd='r' AND c.relrowsecurity AND c.relforcerowsecurity AS "forceRead",
+    f.prosecdef AS "securityDefiner"
+    FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid CROSS JOIN pg_proc f
+    WHERE p.polname='analyzer_diagnostics_usage_owner' AND p.polrelid='commerce.analyzer_usage'::regclass
+    AND f.oid='control.analyzer_diagnostics(integer,boolean)'::regprocedure`)).rows[0];
+  assert.deepEqual(role,{ownerOnly:true,forceRead:true,securityDefiner:true});
+  const db=await pg.owner.connect();
+  try{
+    await db.query('BEGIN');
+    // Simulate an existing inconsistent usage row; metadata alone must not be
+    // relabeled as a no-use view. This row is rolled back, not billable.
+    const imitation=await db.query(`INSERT INTO commerce.analyzer_usage(user_id,request_id,anchor_at,period_start,
+      units,input_tokens,output_tokens,provider,model,provider_version)
+      SELECT user_id,id,anchor_at,period_start,1,1,1,'test','test','test'
+      FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[a.user,view.id]);
+    assert.equal(imitation.rowCount,1);
+    // Closed test-local rows, with neither a Recognition publication nor
+    // chargeable use. One has a bad Expected marker; the other a mismatched
+    // staged marker. Neither may fall back to the legacy status or timing.
+    for(const stamp of [true,false]){
+      const fixtureId=randomUUID();
+      const mixed=await db.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,
+       request,input,expected,anchor_at,period_start,state,reply)
+       SELECT user_id,$3,chat_id,chat_epoch,generation,request-'recognition',input,$4,anchor_at,period_start,'completed',
+        '{"result":{"status":"completed"},"answer":{"mode":"deterministic"}}'::jsonb
+       FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,
+       [a.user,view.id,fixtureId,stamp?{cashInspectionView:'unrecognized'}:{}]);
+      assert.equal(mixed.rowCount,1);
+      const journal={fingerprint:stored.receipt.fingerprint,calls:[],conversation:{},result:{
+        timings:{route:'server',serverWallBeforeCommitMs:57},
+        ...(stamp?{}:{staged:{outcomes:[{status:'failed',output:{version:'cashneuro-recognition-saved-view/9'}}]}}),
+      }};
+      await db.query('INSERT INTO finance.assistant_run(user_id,request_id,workflow,receipt) VALUES($1,$2,$3,$4)',
+       [a.user,fixtureId,'cashneuro-next-store/1',journal]);
+    }
+    await db.query('SET LOCAL ROLE control_api');
+    const inconsistent=(await db.query(query,[false])).rows[0].projection;
+    assert.equal(views(inconsistent).length,views(before).length);
+    assert.equal(inconsistent.summary.errors,after.summary.errors+3);
+    assert.equal(inconsistent.summary.completed,after.summary.completed);
+    assert.equal(inconsistent.summary.timing_samples,after.summary.timing_samples);
+    assert.equal(inconsistent.routeCounts.server,after.routeCounts.server);
+  }finally{await db.query('ROLLBACK');db.release();}
+});
+
 test('interrupted saved cash view resumes once; disabling its writer releases only the abandoned claim',async t=>{
   const a=await cashViewActor('recovery'),{user,cookie}=a,sends=[legacyCalls,mockCalls],financial=await financeHash(user);
   let stop=false,interruptions=0;

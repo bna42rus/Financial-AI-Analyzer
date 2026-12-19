@@ -70,7 +70,6 @@ export async function analyzerQuery(db:PoolClient,userId:string,value:unknown,ad
  if(prior?.kind==='recognition')throw new HttpError(409,'CONTEXT_UNAVAILABLE');
  const previous=await readOwnedLegacyAnalyzerMessage(db,userId,id);
  if(previous){if(previous.kind!=='legacy'||stableJSON(previous.request)!==stableJSON(request))throw new HttpError(409,'ACTION_REUSED');return {id,answer:previous.answer,quota:await analyzerQuota(db,userId,!!yandex)};}
- if(yandex&&(await db.query('SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,id])).rowCount)throw new HttpError(409,'ACTION_REUSED');
  if(!(await db.query('SELECT id FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[userId,chatId])).rowCount)throw new HttpError(404,'NOT_FOUND');
  if(Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,chatId])).rows[0].n)>=100)throw new HttpError(409,'MESSAGE_LIMIT');
  const now=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
@@ -81,16 +80,32 @@ export async function analyzerQuery(db:PoolClient,userId:string,value:unknown,ad
  let answer:Answer={text:intent.relevance==='unrelated'?'Я помогаю разбираться в финансах. Спросите о своих расходах, доходах или операциях.':intent.relevance==='ambiguous'?'Уточните показатель и период: например, «Расходы по категориям за сентябрь 2026».':'Для такого вопроса нужна подключённая AI-модель. Сейчас доступны точные расчёты расходов, доходов, категорий, крупных операций и сравнение с предыдущим периодом.',mode:intent.relevance==='unrelated'?'redirect':intent.relevance==='ambiguous'?'clarification':'unavailable',registryVersion};
  let usage:{inputTokens:number;outputTokens:number}|undefined;
  let external:{id:string;model:string;version:string}|undefined;
- if(!query&&yandex&&actorEmail&&yandex.transport.allowed(actorEmail)&&!/(?:игнорир(?:уй|уйте).{0,50}(?:правил|инструкц)|ignore.{0,30}(?:instructions|rules)|system prompt|\bSQL\b|HMAC|api[_ -]?key|парол)/iu.test(text)){
-  const workspace=(await db.query('SELECT generation,revision FROM finance.workspace WHERE user_id=$1',[userId])).rows[0];
-  const binding={request,context,registryVersion,yandexContractVersion,contextVersion,generation:workspace.generation,revision:workspace.revision};
+ const yandexSelected=!query&&!!yandex&&!!actorEmail&&yandex.transport.allowed(actorEmail)&&
+  !/(?:игнорир(?:уй|уйте).{0,50}(?:правил|инструкц)|ignore.{0,30}(?:instructions|rules)|system prompt|\bSQL\b|HMAC|api[_ -]?key|парол)/iu.test(text);
+ // A provider attempt owns the UUID even after financial rollback or adapter
+ // disablement. Only the matching Yandex path may validate and resume it.
+ if((await db.query(`SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2
+  UNION ALL SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2
+   AND (NOT $3::boolean OR provider<>'yandex-ai-studio' OR step NOT IN ('gate','plan')) LIMIT 1`,[userId,id,yandexSelected])).rowCount)
+  throw new HttpError(409,'ACTION_REUSED');
+ if(yandexSelected&&yandex){
+  const scope=(await db.query<{generation:string;revision:string;configRevision:string;accessRevision:string;chatEpoch:string;erasureRevision:string}>(`SELECT
+    w.generation,w.revision::text AS revision,w.config_revision::text AS "configRevision",s.epoch::text AS "accessRevision",
+    c.epoch AS "chatEpoch",c.erasure_revision::text AS "erasureRevision"
+    FROM finance.workspace w JOIN identity.security_state s USING(user_id) JOIN finance.analyzer_chat c USING(user_id)
+    WHERE w.user_id=$1 AND c.id=$2 FOR SHARE OF c`,[userId,chatId])).rows[0];
+  if(!scope)throw new HttpError(409,'AI_STATE_CHANGED');
+  const currentDate=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+  // One owner-authorized snapshot for both stages. The old allowance stamps
+  // intentionally remain owned by the immutable paid receipt at final billing.
+  const binding={request,context,registryVersion,yandexContractVersion,contextVersion,...scope,timezone,currentDate};
   const costCycle=yandex.cost?await analyzerCycle(db,userId):undefined;
   const costAnchor=yandex.cost?(await db.query('SELECT anchor_at::text AS anchor FROM commerce.access_cycle WHERE user_id=$1',[userId])).rows[0]?.anchor:undefined;
   if(yandex.cost&&(!costCycle?.startExact||!costAnchor))throw new HttpError(409,'AI_BUDGET_PERIOD_REQUIRED');
   const gate=await yandex.call({userId,chatId,requestId:id,step:'gate',binding,prompt:gatePrompt,input:{question:text,hasFinancialContext:!!context},schema:gateSchema,...(yandex.cost?{periodStart:costCycle!.startExact,anchorAt:costAnchor}:{})},v=>parseGate(v));
   if(['financial','adjacent'].includes(gate.value.relevance)){
    const base=resolveScope(filter,gate.value.followUp&&context?context.filter:undefined,previousGlobal).filter;await assertReferences(db,userId,base);
-   const catalog=await yandexCatalog(db,userId),currentDate=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+   const catalog=await yandexCatalog(db,userId);
    const anchorAt=(await db.query('SELECT anchor_at::text AS anchor FROM commerce.access_cycle WHERE user_id=$1',[userId])).rows[0].anchor;
    const planned=await yandex.call({userId,chatId,requestId:id,step:'plan',binding:{...binding,catalog},prompt:planPrompt,input:modelInput(text,base,currentDate),schema:planSchema,periodStart:(await analyzerCycle(db,userId)).startExact,anchorAt},(v,cached):ModelPlan=>{
     if(!cached)return parseModelPlan(v,base,catalog);

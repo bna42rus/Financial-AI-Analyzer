@@ -14,10 +14,10 @@ import {createYandexAnalyzer} from '../src/yandex-runtime.ts';
 import type {Config} from '../src/types.ts';
 
 let pg:Awaited<ReturnType<typeof postgresFixture>>,server:Awaited<ReturnType<typeof createServer>>,metadata:Pool,config:Config,cookie:string,account:string,category:string;
-let behavior='normal',followUp=false,calls:{gate:boolean;input:Record<string,unknown>}[]=[];
+let behavior='normal',followUp=false,tokenizerCalls=0,calls:{gate:boolean;input:Record<string,unknown>}[]=[];
 const password='Synthetic Analyzer password 123!',modelUri='gpt://b1g00000000000000000/yandexgpt-5.1',question='Подсчитай мои расходы на покупки за сентябрь 2026';
 const transport=createYandexTransport({realm:'staging/finance',apiKey:'synthetic-api-key-for-tests-only',modelUri,allowedEmails:['first@example.test'],maxDailyCalls:30,maxTokens:512,timeoutMs:1000},async(_url,options)=>{
- if(String(_url).endsWith('/tokenizeCompletion'))return new Response(JSON.stringify({tokens:Array.from({length:20},(_,i)=>({id:String(i),text:'synthetic',special:false})),modelVersion:'synthetic-1'}));
+ if(String(_url).endsWith('/tokenizeCompletion')){tokenizerCalls++;return new Response(JSON.stringify({tokens:Array.from({length:20},(_,i)=>({id:String(i),text:'synthetic',special:false})),modelVersion:'synthetic-1'}));}
  const body=JSON.parse(String(options?.body)),gate=!!body.jsonSchema.schema.properties.relevance,input=JSON.parse(body.messages[1].text);calls.push({gate,input});
  if(behavior==='http-gate'&&gate)return new Response('synthetic-private-body-must-not-be-reflected',{status:403});
  if(behavior==='timeout-plan'&&!gate)throw new Error('synthetic-secret-network-error');
@@ -38,7 +38,7 @@ async function request(path:string,payload:unknown={}){return server.fastify.inj
 async function chat(){const id=randomUUID(),r=await request('/finance/analyzer-chat',{id,create:true});assert.equal(r.statusCode,200,r.body);return id;}
 function body(chatId:string,extra:Record<string,unknown>={}){return {id:randomUUID(),chatId,text:question,filter:{},...extra};}
 beforeEach(async()=>{
- calls=[];behavior='normal';followUp=false;await pg.owner.query('TRUNCATE identity.auth_user,identity.rate_limit,finance.workspace,commerce.access_cycle CASCADE');
+ calls=[];behavior='normal';followUp=false;tokenizerCalls=0;await pg.owner.query('TRUNCATE identity.auth_user,identity.rate_limit,finance.workspace,commerce.access_cycle CASCADE');
  for(const id of ['first','second']){await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic user',$2,true,now(),now())",[id,id+'@example.test']);await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[id]);}
  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES('first-account','first','first','credential',$1,now(),now())",[await hashPassword(password)]);
  const login=await server.fastify.inject({method:'POST',url:'/auth/sign-in/email',payload:{email:'first@example.test',password},headers:{origin:config.origin,'content-type':'application/json'}});assert.equal(login.statusCode,200,login.body);cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
@@ -119,6 +119,57 @@ test('received response survives financial rollback; cache retry bills original 
  try{const first=await request('/finance/analyzer-query',payload);assert.equal(first.statusCode,400,first.body);}finally{await pg.owner.query('DROP TRIGGER fail_yandex_message ON finance.analyzer_message;DROP FUNCTION finance.fail_yandex_message()');}
  assert.equal(calls.length,2);const reserved=(await pg.owner.query("SELECT anchor_at::text AS anchor,period_start::text AS period,state FROM commerce.analyzer_request WHERE step='plan'")).rows[0];assert.equal(reserved.state,'received');
  await pg.owner.query("UPDATE commerce.access_cycle SET anchor_at=anchor_at-interval '2 months' WHERE user_id='first'");const retry=await request('/finance/analyzer-query',payload);assert.equal(retry.statusCode,200,retry.body);assert.equal(calls.length,2);const billed=(await pg.owner.query('SELECT anchor_at::text AS anchor,period_start::text AS period FROM commerce.analyzer_usage')).rows[0];assert.deepEqual(billed,{anchor:reserved.anchor,period:reserved.period});assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.analyzer_usage')).rows[0].n,'1');
+});
+test('received Yandex plan is not recovered after the authenticated financial calendar changes',async()=>{
+ const original=config.yandexAnalyzer;config.yandexAnalyzer=createYandexAnalyzer(metadata,transport,costPolicy);
+ try{
+  const id=await chat(),payload=body(id);
+  const profile=await request('/finance/profile',{timezone:'Europe/Moscow'});assert.equal(profile.statusCode,200,profile.body);
+  await pg.owner.query("CREATE FUNCTION finance.fail_yandex_recovery() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic rollback';END $$;CREATE TRIGGER fail_yandex_recovery BEFORE INSERT ON finance.analyzer_message FOR EACH ROW EXECUTE FUNCTION finance.fail_yandex_recovery()");
+  try{const first=await request('/finance/analyzer-query',payload);assert.equal(first.statusCode,400,first.body);}
+  finally{await pg.owner.query('DROP TRIGGER fail_yandex_recovery ON finance.analyzer_message;DROP FUNCTION finance.fail_yandex_recovery()');}
+  const accounting=async()=>({
+   journal:(await pg.owner.query("SELECT step,fingerprint,state,usage_state FROM commerce.analyzer_request WHERE user_id='first' AND request_id=$1 ORDER BY step",[payload.id])).rows,
+   reservations:(await pg.owner.query("SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation WHERE user_id='first' AND request_id=$1 ORDER BY step",[payload.id])).rows,
+  });
+  const held=await accounting();assert.equal(calls.length,2);assert.equal(tokenizerCalls,2);
+  assert.deepEqual(held.journal.map(r=>r.state),['received','received']);assert.equal(held.reservations.length,2);
+  assert.ok(held.reservations.every(r=>r.state==='settled'&&BigInt(r.settled_atoms)>0n));
+  const changed=await request('/finance/profile',{timezone:'Asia/Yekaterinburg'});assert.equal(changed.statusCode,200,changed.body);
+  const stale=await request('/finance/analyzer-query',payload);assert.equal(stale.statusCode,409,stale.body);
+  assert.equal(stale.json().code,'AI_REQUEST_CHANGED');assert.equal(stale.json().answer,undefined);
+  assert.equal(calls.length,2);assert.equal(tokenizerCalls,2);assert.deepEqual(await accounting(),held);
+  assert.equal((await pg.owner.query('SELECT id FROM finance.analyzer_message WHERE id=$1',[payload.id])).rowCount,0);
+  assert.equal((await pg.owner.query('SELECT request_id FROM commerce.analyzer_usage WHERE request_id=$1',[payload.id])).rowCount,0);
+ }finally{config.yandexAnalyzer=original;}
+});
+test('paid uncommitted Yandex ID cannot be replaced by a deterministic result or after provider disablement',async()=>{
+ const original=config.yandexAnalyzer,priced=createYandexAnalyzer(metadata,transport,costPolicy);config.yandexAnalyzer=priced;
+ try{
+  const id=await chat(),payload=body(id);
+  await pg.owner.query("CREATE FUNCTION finance.fail_yandex_collision() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic rollback';END $$;CREATE TRIGGER fail_yandex_collision BEFORE INSERT ON finance.analyzer_message FOR EACH ROW EXECUTE FUNCTION finance.fail_yandex_collision()");
+  try{const first=await request('/finance/analyzer-query',payload);assert.equal(first.statusCode,400,first.body);}
+  finally{await pg.owner.query('DROP TRIGGER fail_yandex_collision ON finance.analyzer_message;DROP FUNCTION finance.fail_yandex_collision()');}
+  const ledger=async()=>(await pg.owner.query("SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation WHERE user_id='first' AND request_id=$1 ORDER BY step",[payload.id])).rows;
+  const paid=await ledger();assert.equal(paid.length,2);assert.ok(paid.every(r=>r.state==='settled'&&BigInt(r.settled_atoms)>0n));
+  const deterministic={...payload,text:'Мои расходы'};
+  async function denied(value:typeof payload){
+   const conflict=await request('/finance/analyzer-query',value);assert.equal(conflict.statusCode,409,conflict.body);
+   assert.equal(conflict.json().code,'ACTION_REUSED');assert.equal(conflict.json().answer,undefined);
+  }
+  await denied(deterministic);
+  config.yandexAnalyzer=undefined;
+  await denied(payload);await denied(deterministic);
+  const local=await request('/finance/analyzer-query',{...deterministic,id:randomUUID()});
+  assert.equal(local.statusCode,200,local.body);assert.equal(local.json().answer.mode,'deterministic');
+  assert.equal((await pg.owner.query('SELECT id FROM finance.analyzer_message WHERE id=$1',[payload.id])).rowCount,0);
+  assert.deepEqual(await ledger(),paid);assert.equal(calls.length,2);assert.equal(tokenizerCalls,2);
+  config.yandexAnalyzer=priced;
+  const restored=await request('/finance/analyzer-query',payload);assert.equal(restored.statusCode,200,restored.body);
+  assert.equal(restored.json().answer.mode,'ai');assert.equal(restored.json().answer.result.totals.expenses,'24690');
+  assert.equal(restored.json().quota.used,1);assert.deepEqual(await ledger(),paid);
+  assert.equal(calls.length,2);assert.equal(tokenizerCalls,2);
+ }finally{config.yandexAnalyzer=original;}
 });
 test('simultaneous requests ignore the legacy request cap without a metadata connection deadlock',async()=>{
  await pg.owner.query("UPDATE commerce.access_cycle SET quota_policy='{\"source\":\"override\",\"limit\":1}' WHERE user_id='first'");const id=await chat();const rs=await Promise.all([request('/finance/analyzer-query',body(id)),request('/finance/analyzer-query',body(id))]);assert.deepEqual(rs.map(r=>r.statusCode).sort(),[200,200]);assert.equal(calls.filter(c=>!c.gate).length,2);assert.equal((await within(db=>analyzerQuota(db,'first',true))).used,2);

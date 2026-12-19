@@ -600,6 +600,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
                AND ((tgname='after_erased_messages' AND tgtype=8 AND tgoldtable='removed_analyzer_messages')
                 OR (tgname='after_truncated_messages' AND tgtype=32)))))""", '0070_analyzer_chat_erasure.sql'),
         ("SELECT to_regprocedure('control.analyzer_recognition_diagnostics_version()') IS NOT NULL", '0071_analyzer_recognition_diagnostics.sql'),
+        ("SELECT to_regprocedure('control.analyzer_cash_view_recorded(uuid,uuid,jsonb,jsonb,jsonb,jsonb)') IS NOT NULL", '0072_analyzer_recorded_cash_views.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')

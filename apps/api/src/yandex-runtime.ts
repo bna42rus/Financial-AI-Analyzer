@@ -34,14 +34,22 @@ export function createYandexAnalyzer(pool: Pool, transport: YandexTransport, pol
   const service: YandexAnalyzer = {
     pool, transport, cost,
     async call<T>(request: Call, parse: (value: unknown, cached: boolean) => T): Promise<Result<T>> {
-      const fingerprint = createHash('sha256').update(stableJSON({ userId: request.userId, chatId: request.chatId, step: request.step, binding: request.binding })).digest('hex');
+      const wire = transport.prepare(request.prompt, request.input, request.schema);
+      // v1 did not bind the invocation (including its date) or the full
+      // authority snapshot. Unknown or unfinished v1 rows cannot be upgraded.
+      // The serialized provider request is hashed, never persisted/exported.
+      const fingerprint = createHash('sha256').update('cashneuro-yandex-recovery/2\0').update(stableJSON({
+        userId: request.userId, chatId: request.chatId, requestId: request.requestId, step: request.step,
+        binding: request.binding, wire: wire.body, transport: transport.recoveryIdentity, cost: cost ?? null,
+      })).digest('hex');
       const previous = await within(pool, request.userId, async db => {
         await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['yandex-dispatch:' + request.userId]);
         const old = (await db.query('SELECT * FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3 FOR UPDATE', [request.userId, request.requestId, request.step])).rows[0];
         if (old) {
-          if (old.fingerprint !== fingerprint || old.model !== transport.model) throw new HttpError(409, 'AI_REQUEST_CHANGED');
+          if (old.fingerprint !== fingerprint || old.provider !== 'yandex-ai-studio' || old.model !== transport.model) throw new HttpError(409, 'AI_REQUEST_CHANGED');
           if (['sent', 'unknown'].includes(old.state)) throw new HttpError(409, 'AI_DELIVERY_UNKNOWN');
           if (old.state === 'failed') throw new HttpError(502, old.error_code?.startsWith('AI_PLAN_INVALID__') ? 'AI_PLAN_INVALID' : old.error_code ?? 'AI_RESPONSE_INVALID');
+          if (!['received', 'completed'].includes(old.state) || old.usage_state !== 'reported' || !old.model_version) throw new HttpError(409, 'AI_RESPONSE_UNAVAILABLE');
           const cache = (await db.query('SELECT payload FROM finance.analyzer_provider_plan WHERE user_id=$1 AND request_id=$2 AND step=$3 AND chat_id=$4', [request.userId, request.requestId, request.step, request.chatId])).rows[0];
           if (!cache) throw new HttpError(409, 'AI_RESPONSE_UNAVAILABLE');
           return { value: parse(cache.payload, true), inputTokens: old.input_tokens, outputTokens: old.output_tokens, modelVersion: old.model_version } as Result<T>;
@@ -55,7 +63,7 @@ export function createYandexAnalyzer(pool: Pool, transport: YandexTransport, pol
       if (previous) return previous;
       let completion: Awaited<ReturnType<YandexTransport['complete']>> | undefined;
       try {
-        completion = await transport.complete(request.prompt, request.input, request.schema, cost ? async bound => {
+        completion = await wire.dispatch(cost ? async bound => {
           if (!request.anchorAt || !request.periodStart) throw new YandexFailure('AI_BUDGET_PERIOD_REQUIRED', false, undefined, undefined, false);
           try {
             await within(pool, request.userId, db => reserveCost(db, { userId: request.userId, requestId: request.requestId, step: request.step, anchorAt: request.anchorAt!, periodStart: request.periodStart! }, cost, bound));
