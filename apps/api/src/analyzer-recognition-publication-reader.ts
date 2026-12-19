@@ -1,3 +1,4 @@
+import {purchaseAmountAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import {matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
  recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
@@ -107,7 +108,7 @@ export function snapshotProof(raw:unknown,revision:number) {
 
 /** Reads only. Both callers must be inside an authorized transaction with
  * the workspace lock already held. No lease, model, quota or focus writes. */
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -116,6 +117,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  if(Object.hasOwn(expected,'purchaseAmountAdapter')&&(!publication||expected.purchaseAmountAdapter!==purchaseAmountAdapterVersion||
+   expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||expected.checkpointHead!==null||expected.checkpointMac!==null||
+   ['expenseLoanFixture','savingsTargetEdit','plannedObligationView','cashInspectionView','clarificationTargetDigest','clarificationProtocol'].some(k=>Object.hasOwn(expected,k))))
+   return fail('AI_STATE_CHANGED');
   if(Object.hasOwn(expected,'expenseLoanFixture')&&(!publication||expected.expenseLoanFixture!==recognitionExpenseLoanWindowVersion||
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||expected.checkpointHead!==null||expected.checkpointMac!==null||
    ['savingsTargetEdit','plannedObligationView','cashInspectionView','clarificationTargetDigest','clarificationProtocol'].some(k=>Object.hasOwn(expected,k))))
@@ -140,6 +145,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(expected.plannedObligationView?{plannedObligationView:expected.plannedObligationView}:{}),
    ...(expected.cashInspectionView?{cashInspectionView:expected.cashInspectionView}:{}),
    ...(expected.savingsTargetEdit?{savingsTargetEdit:expected.savingsTargetEdit}:{}),
+   ...(expected.purchaseAmountAdapter?{purchaseAmountAdapter:expected.purchaseAmountAdapter}:{}),
    ...(expected.expenseLoanFixture?{expenseLoanFixture:expected.expenseLoanFixture}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
    ...(publication&&expected.clarificationProtocol?{clarificationProtocol:expected.clarificationProtocol}:{}),
@@ -232,6 +238,23 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   assertValidSignedStrictClarification(stored,recordedFrame,
    row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
+  const hasAmount=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-purchase-amount'))||
+   !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&o.fact.provenance.locator==='ledger.operation_amount_display/1'));
+  if(hasAmount!==Object.hasOwn(row.expected,'purchaseAmountAdapter'))return fail('AI_STATE_CHANGED');
+  if(hasAmount){
+   if(!matchesRecognitionExpenseLoanFixture(amountFixture,scope,row.id,recordedSourceDigest)||checked.calls.length||
+    recordedBasis.certificate!==recognitionDigest(null)||recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis))
+    return fail('AI_STATE_CHANGED');
+   const {purchaseAmountAnswer,verifiesPurchaseAmountDependencies}=await import('./analyzer-recognition-purchase-amount-display.ts');
+   const inverse=purchaseAmountAnswer(stored.staged);
+   if(!verifiesPurchaseAmountDependencies(stored.staged,deps,statementFiles,stored.ledgerWindows,recordedBasisDigest,
+    row.expected.dataRevision,row.expected.accessRevision)||!await recognitionExpenseLoanHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
+   if(!inverse||!isDeepStrictEqual(stored.reply.answer,{...inverse,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
+    return fail('AI_STATE_CHANGED');
+   await guardGlobal(db,row.expected,row.input.global);
+   const cycle=await analyzerCycle(db,userId);
+   if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
+  }
   const requiresExpense=Object.hasOwn(row.expected,'expenseLoanFixture');
   if(requiresExpense!==Object.hasOwn(stored,'expenseLoanFixture'))return fail('AI_STATE_CHANGED');
   let authorizedExpense=false;
@@ -281,6 +304,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // and scoped dependencies in their own current transaction. Both showing
  // old text and reusing a recipe require the same exact visible ledger root.
  const ledgerRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>):RecognitionLedgerHead|null=>{
+  if(prior.expected.purchaseAmountAdapter)return null;
   const {staged,reply}=prior.stored;
   const execution=staged.execution;
   const status=execution?.status;
@@ -340,7 +364,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   // start a new chat. It does not disclose or authenticate a result.
   if(forNewRequest&&head.chat_id===scope.chatId&&head.chat_epoch===scope.chatEpoch&&head.generation===scope.generation&&
    head.state==='completed'&&head.request?.body?.id===checkpoint.head&&head.request.recognition?.publication===recognitionCheckpointVersion&&
-   (head.expected?.expenseLoanFixture===recognitionExpenseLoanWindowVersion||
+   (head.expected?.purchaseAmountAdapter===purchaseAmountAdapterVersion||head.expected?.expenseLoanFixture===recognitionExpenseLoanWindowVersion||
     head.expected?.plannedObligationView===recognitionPlannedObligationIntent&&head.reply?.answer?.text===recognitionPlannedObligationPlaceholder))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   const result=await readPublication(db,head);
@@ -437,7 +461,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // Only the active already verified head can yield detached historical text.
  const historicalDisplay=async(db:PoolClient,headId:string,verified:Awaited<ReturnType<typeof readPublication>>,
   now:{workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string})=>{
-  if(verified.expected.expenseLoanFixture||headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
+  if(verified.expected.purchaseAmountAdapter||verified.expected.expenseLoanFixture||headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
    verified.expected.timezone!==now.timezone||verified.expected.accessRevision!==now.accessRevision||
    !pgRevision(verified.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(verified.expected.dataRevision)>=BigInt(now.workspace.revision)||
    !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||

@@ -12,6 +12,7 @@ import {AnalyzerDeviceAction} from './AnalyzerDeviceAction';
 import type {AnalyzerDeviceControls} from './AnalyzerDeviceAction';
 import {AnalyzerTopup} from './AnalyzerTopup';
 import {AnalyzerAnswerRows} from './AnalyzerAnswerRows';
+import {RecognitionPurchaseList} from './RecognitionPurchaseList';
 import {RecognitionCategoryGroups} from './RecognitionCategoryGroups';
 import {CalculatorDetails} from './CalculatorDetails';
 import {merchantRuleDraft} from '../../../packages/analyzer/src/merchant-rule';
@@ -170,6 +171,7 @@ export function ServerAnalyzer({visible=true,demo=false,device,state,filter,filt
   if(transcriptDisplay==='historical_replay'||transcriptDisplay==='historical_unavailable')
    return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор · сохранённый расчёт</span></div><p role={transcriptDisplay==='historical_unavailable'?'status':undefined}>{m.answer.text}</p></div>;
   const a=m.answer;
+  if(Object.hasOwn(a,'purchaseList'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionPurchaseList message={m} workspace={state}/></div>;
   // This C04 payload is always detached from every legacy chart, drill-down
   // and mutation control, including when its schema needs a text fallback.
   if(Object.hasOwn(a,'categoryGroups'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionCategoryGroups message={m} workspace={state}/></div>;

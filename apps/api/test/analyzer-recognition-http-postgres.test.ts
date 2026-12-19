@@ -22,6 +22,7 @@ import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
 import { beginLocalRecognitionHttpObservation, beginSyntheticParserRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
+import {seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
 import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>;
@@ -3885,47 +3886,7 @@ test('one scoped synthetic expense-to-loan request publishes exact hidden lineag
     assert.equal(state.statusCode,200,state.body);
     return state.json().chats.find((row:{id:string})=>row.id===chatId)?.messages[0];
   };
-  async function seedMonth(month:'01'|'03'|'05',signed:'one'|'all'){
-    const from='2024-'+month+'-01',through='2024-'+month+'-31';
-    return within(user,async db=>{
-      const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
-      const date={precision:'day' as const,date:'2024-'+month+'-15'},minor='-120001';
-      const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{
-        accountId,operationDate:date,postedDate:date,amountMinor:minor,currency:'RUB',merchantText:'Приватный синтетический продавец',
-        description:'Синтетическое содержимое выписки',bankCategory:'Учебные расходы',bankRefHmac:null,
-        versions:{parser:'synthetic-expense-loan-1',normalizer:'1',sanitizer:'1'},
-      },'purchase');
-      const now=await financeView(db,user);
-      await editFinance(db,user,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
-        intent:{kind:'operation',id:transactionId,patch:{role:'expense',categoryId:null,subcategoryId:null}}});
-      const physical=(await db.query("SELECT source_observation_id FROM finance.transaction WHERE user_id=$1 AND id=$2",
-        [user,transactionId])).rows[0];
-      assert.ok(physical?.source_observation_id);
-      await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",
-        [user,batch,workspace.generation,randomUUID()]);
-      const files:string[]=[];
-      let emptyFile:string|undefined;
-      const seeds:Parameters<typeof authority.record>[3][number][]=[];
-      for(const [index,account] of workspace.accounts.entries()){
-        const file=randomUUID(),used=account.id===accountId;
-        files.push(file);
-        if(!used)emptyFile=file;
-        await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
-          statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
-          VALUES($1,$2,$3,$4,'tbank',$5,$6,false,$7,$8,'operation',$6,true,$9)`,
-          [user,file,batch,index+1,file.replace(/-/gu,'').repeat(2),Number(used),from,through,used?null:account.id]);
-        if(used)await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
-          VALUES($1,$2,$3,1,'imported','existing',$4,'bank_account',repeat('d',64),'debit')`,
-          [user,randomUUID(),file,physical.source_observation_id]);
-        if(signed==='all'||used)seeds.push({fileId:file,accountId:account.id,from,through,
-          rows:used?[{ordinal:1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:minor}]:[]});
-      }
-      assert.equal(workspace.accounts.length,2);
-      assert.ok(emptyFile);
-      await authority.record(db,user,workspace.generation,seeds);
-      return {files:files.sort(),transactionId,batch,emptyFile,seeds,from,through};
-    });
-  }
+  const seedMonth=(m:'01'|'03'|'05',s:'one'|'all')=>seedSinglePurchaseMonth(user,authority,m,s);
   const text=(ru:string)=>'Рассчитай сумму расходов за '+ru+' 2024 года; затем рассчитай кредит: сумма кредита: итог отчёта; '+
     'ставка кредита: 0% годовых; срок кредита: 1 месяц; тип платежей: аннуитет; только итог';
   const create=(body:Awaited<ReturnType<typeof request>>,beforePublication?:()=>Promise<void>,serverConfig=localConfig)=>createServer(serverConfig,
@@ -4167,4 +4128,141 @@ test('one scoped synthetic expense-to-loan request publishes exact hidden lineag
   assert.equal(await financeHash(user),ownedLedger,'cancelling the empty file never changes the financial ledger');
   assert.equal(await financeHash('second'),foreignLedger);
   assert.deepEqual([legacyCalls,mockCalls],providerBefore);
+});
+
+function seedSinglePurchaseMonth(user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:'01'|'03'|'05',signed:'one'|'all'){
+ return within(user,db=>seedSyntheticPurchaseMonth(db,user,authority,month,signed));
+}
+
+test('one scoped purchase amount aggregate filters a whole RUB purchase, signs the window and refuses stale, foreign or unproved reads',async t=>{
+ const user='purchase-amount-aggregate',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/purchase-amount-http'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const exact=await seedSinglePurchaseMonth(user,authority,'01','all');
+ await seedSinglePurchaseMonth(user,authority,'03','one');
+ const edge=await seedSinglePurchaseMonth(user,authority,'05','all');
+ const text=(month:string,op:string)=>'Посчитай сумму покупок '+op+' за '+month+' 2024.';
+ const make=async(body:Awaited<ReturnType<typeof request>>,before?:()=>Promise<void>,cfg=realm)=>{
+  const fixture={ownerId:user,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)};
+  const server=await createServer(cfg,createRecognitionHttpTestRuntime(undefined,before,undefined,{purchaseAmountFixture:fixture}));
+  t.after(()=>server.close());return server;
+ };
+ const get=async(server:Awaited<ReturnType<typeof createServer>>,chatId:string)=>{
+  const state=await call(server,'/finance/analyzer-state',{chatId},cookie);
+  assert.equal(state.statusCode,200,state.body);
+  return state.json().chats.find((c:{id:string})=>c.id===chatId)?.messages[0];
+ };
+ const body=await request(off,text('январь','дороже 1200 ₽'),cookie,actor.generation),server=await make(body);
+ const wrong=await make(body,undefined,{...realm,analyzerNextEmails:['second@example.test']});
+ assert.equal((await route(wrong,body,foreignCookie)).statusCode,409);
+ const other=await request(off,body.text,cookie,actor.generation);
+ assert.equal((await route(server,{...other,id:body.id},cookie)).statusCode,409);
+ const paid=[legacyCalls,mockCalls];
+ const run=await route(server,body,cookie);assert.equal(run.statusCode,200,run.body);
+ const reply=run.json();assert.equal(reply.result.status,'ok');assert.equal(reply.result.understandingCalls,0);
+ assert.match(reply.answer.text,/1\s?200,01 ₽/u);assert.match(reply.answer.text,/Количество: 1/u);
+ assert.equal(reply.answer.result,undefined);assert.equal(reply.answer.query,undefined);assert.equal(reply.answer.actions,undefined);
+ assert.ok(!run.body.includes('Приватный синтетический продавец'));
+ const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,body.id])).rows[0].receipt;
+ assert.deepEqual(saved.calls,[]);assert.equal(saved.result.ledgerWindows.length,1);assert.deepEqual(saved.result.ledgerWindows[0].fileIds,exact.files);
+ const f=saved.result.staged.execution.outputs[0].outputs[0].fact;assert.equal(f.referenceEligible,false);assert.equal(f.provenance.locator,'ledger.operation_amount_display/1');
+ const deps=(await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,body.id])).rows;
+ assert.deepEqual(deps,[{id:exact.transactionId}]);
+ // Two distinct roles: hash of metric contributors, full SQL dependency list.
+ assert.match(f.provenance.metricContributorsDigest,/^[a-f0-9]{64}$/u);
+ assert.equal(f.provenance.dependencyDigest,recognitionDigest([exact.transactionId]));
+ assert.equal(f.provenance.coverageManifestDigest,saved.result.ledgerWindows[0].digest);
+
+ assert.equal((await route(server,body,cookie)).json().result.replayed,true);assert.equal((await get(server,body.chatId)).recognitionDisplay.kind,'current_verified');
+ assert.equal((await route(off,body,cookie)).statusCode,409);assert.equal((await get(off,body.chatId)).recognitionDisplay.kind,'historical_unavailable');
+ assert.equal((await route(off,nextTurn(body,'А за март?'),cookie)).statusCode,409);
+ const zero=await request(off,text('январь','дороже 2000 ₽'),cookie,actor.generation),z=await make(zero);
+ const empty=await route(z,zero,cookie);assert.equal(empty.statusCode,200,empty.body);assert.equal(empty.json().result.status,'ok');assert.match(empty.json().answer.text,/расходов: 0 ₽/u);
+ const partial=await request(off,text('март','дороже 1200 ₽'),cookie,actor.generation),p=await make(partial);
+ const pr=await route(p,partial,cookie);assert.equal(pr.statusCode,200,pr.body);assert.equal(pr.json().result.status,'partial');assert.match(pr.json().answer.text,/только известные операции/u);
+ const none=await request(off,text('март','дороже 2000 ₽'),cookie,actor.generation),u=await make(none);
+ const un=await route(u,none,cookie);assert.equal(un.statusCode,200,un.body);assert.equal(un.json().answer.mode,'unavailable');
+ assert.doesNotMatch(un.json().answer.text,/расходов: 0/u);assert.equal((await route(u,none,cookie)).json().result.replayed,true);
+ let entered=0;
+ const race=await request(off,text('май','дороже 1200 ₽'),cookie,actor.generation),r=await make(race,async()=>{entered++;authority.forget(edge.files[0]!);});
+ const revoked=await route(r,race,cookie);assert.equal(revoked.statusCode,409,revoked.body);assert.equal(entered,1);assert.equal(await messages(race.id),0);
+ const clean=await route(off,nextTurn(race,'Рассчитай 10% от 1000 рублей'),cookie);
+ assert.equal(clean.statusCode,200,clean.body);assert.equal(clean.json().answer.calculation.kind,'percentage');
+ assert.match((await route(r,race,cookie)).body,/AI_REQUEST_CANCELLED/u);
+
+ await pg.owner.query('DELETE FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 AND transaction_id=$3',[user,body.id,exact.transactionId]);
+ assert.equal((await route(server,body,cookie)).statusCode,409);assert.equal((await get(server,body.chatId)).recognitionDisplay.kind,'historical_unavailable');
+ authority.forget(exact.files[0]!);
+ assert.equal((await route(z,zero,cookie)).statusCode,409);assert.equal((await get(z,zero.chatId)).recognitionDisplay.kind,'historical_unavailable');
+ assert.deepEqual([legacyCalls,mockCalls],paid);
+});
+
+test('typed complete purchase list is current only: same explicit threshold produces rows or sum according to requested view',async t=>{
+ const user='purchase-amount-list',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/purchase-list-http'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const exact=await seedSinglePurchaseMonth(user,authority,'01','all');
+ await seedSinglePurchaseMonth(user,authority,'03','one');
+ const fixture=async(text:string)=>{
+  const b=await request(off,text,cookie,owner.generation);
+  const srv=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,undefined,{purchaseAmountFixture:{
+   ownerId:user,chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation,requestId:b.id,sourceDigest:recognitionDigest(text)}}));
+  t.after(()=>srv.close());return {b,srv,res:await route(srv,b,cookie)};
+ };
+ const before=[legacyCalls,mockCalls];
+ const full=await fixture('Покажи покупки за январь 2024 от 1200 рублей.');
+ assert.equal(full.res.statusCode,200,full.res.body);
+ const reply=full.res.json(),fullList={version:'cashneuro-recognition-purchase-list/1',
+  rows:[{day:'2024-01-15',purchaseMinor:'120001',expenseMinor:'120001'}],count:1,totalMinor:'120001'};
+ assert.equal(reply.result.understandingCalls,0);assert.equal(reply.result.status,'ok');assert.deepEqual(reply.answer.purchaseList,fullList);
+ assert.match(reply.answer.text,/учтённые в расходах/u);assert.doesNotMatch(reply.answer.text,/2024-01-15/u);
+ assert.doesNotMatch(full.res.body,/Приватный синтетический продавец|Синтетическое содержимое выписки|selectionDigest|windowDigest|operationId/u);
+ assert.equal(full.res.body.includes(exact.transactionId),false);assert.equal(reply.answer.result,undefined);assert.equal(reply.answer.query,undefined);
+ assert.deepEqual((await route(full.srv,full.b,cookie)).json().answer.purchaseList,fullList);
+ const {purchaseAmountAnswer}=await import('../src/analyzer-recognition-purchase-amount-display.ts');
+ const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,full.b.id])).rows[0].receipt;
+ const original=saved.result.staged;
+ assert.deepEqual(purchaseAmountAnswer(original)?.purchaseList,fullList);
+ const extra=structuredClone(original);extra.execution.outputs[0].outputs[0].fact.value.extra=true;
+ assert.equal(purchaseAmountAnswer(extra),null);
+ const different=structuredClone(original);different.execution.outputs[0].outputs[0].fact.provenance.purchaseAmountView='purchase_sum';
+ assert.equal(purchaseAmountAnswer(different),null);
+ const badPlan=structuredClone(original);badPlan.outcomes[0].nodes[0].conditions.groups={field:'other'};
+ assert.equal(purchaseAmountAnswer(badPlan),null);
+
+ const state=async(server:Awaited<ReturnType<typeof createServer>>,chatId:string)=>call(server,'/finance/analyzer-state',{chatId},cookie);
+ const fresh=await state(full.srv,full.b.chatId);assert.ok(fresh.body.includes('"purchaseList"'));
+ const hidden=await state(off,full.b.chatId);assert.ok(!hidden.body.includes('"purchaseList"'));assert.ok(!hidden.body.includes('2024-01-15'));
+ const sum=await fixture('Покажи сумму покупок за январь 2024 от 1200 рублей.');
+ assert.equal(sum.res.statusCode,200,sum.res.body);assert.equal(sum.res.json().answer.purchaseList,undefined);assert.match(sum.res.json().answer.text,/расходов: 1\s?200,01 ₽/u);
+ const strict=await fixture('За январь 2024 покажи только покупки, которые строго дороже 1200 рублей.');
+ assert.equal(strict.res.statusCode,200,strict.res.body);assert.deepEqual(strict.res.json().answer.purchaseList,fullList);
+ const empty=await fixture('Покажи покупки за январь 2024 от 2000 рублей.');
+ assert.equal(empty.res.statusCode,200,empty.res.body);assert.deepEqual(empty.res.json().answer.purchaseList,{...fullList,rows:[],count:0,totalMinor:'0'});
+ const un=await fixture('Покажи покупки за март 2024 от 1200 рублей.');
+ assert.equal(un.res.statusCode,200,un.res.body);assert.equal(un.res.json().answer.mode,'unavailable');
+ assert.equal(un.res.json().answer.purchaseList,undefined);assert.match(un.res.json().answer.text,/Полный список покупок не подтверждён/u);
+ const noRows=await fixture('Покажи покупки за март 2024 от 2000 рублей.');
+ assert.equal(noRows.res.statusCode,200,noRows.res.body);assert.equal(noRows.res.json().answer.mode,'unavailable');
+ assert.equal(noRows.res.json().answer.purchaseList,undefined);assert.equal(noRows.res.json().answer.text.includes('Покупок: 0'),false);
+ // No inherited recipe or historical list, even when a new chat also owns an equal amount.
+ const follow=await route(off,nextTurn(full.b,'А за март?'),cookie);assert.equal(follow.statusCode,409);
+ authority.forget(exact.files[0]!);
+ const stale=await route(full.srv,full.b,cookie);assert.equal(stale.statusCode,409,stale.body);
+ const afterRevoke=await state(full.srv,full.b.chatId);assert.ok(!afterRevoke.body.includes('"purchaseList"'));
+ const erased=await call(full.srv,'/finance/analyzer-chat',{id:full.b.chatId,delete:true},cookie);assert.equal(erased.statusCode,200,erased.body);
+ const gone=await route(full.srv,full.b,cookie);assert.ok(gone.statusCode>=400,gone.body);assert.ok(!gone.body.includes('"purchaseList"'));
+ // Separate proof of stale scope when the original window is still valid:
+ // restore the owner's exact previously certified snapshot, then change another operation.
+ await within(user,db=>authority.record(db,user,owner.generation,exact.seeds));
+ assert.equal((await route(strict.srv,strict.b,cookie)).statusCode,200);
+ const previous=await within(user,db=>financeView(db,user));
+ const change=await call(strict.srv,'/finance/edit',{actionId:randomUUID(),generation:previous.generation,revision:previous.revision,
+  intent:{kind:'operation',id:exact.transactionId,patch:{comment:'Новая синтетическая отметка'}}},cookie);
+ assert.equal(change.statusCode,200,change.body);
+ const changed=await route(strict.srv,strict.b,cookie);assert.equal(changed.statusCode,409,changed.body);
+ assert.ok(!(await state(strict.srv,strict.b.chatId)).body.includes('"purchaseList"'));
+ assert.deepEqual([legacyCalls,mockCalls],before);
 });

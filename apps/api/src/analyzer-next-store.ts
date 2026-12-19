@@ -1,3 +1,4 @@
+import {purchaseAmountAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import {cancelInactiveRecognitionExpenseLoan,matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
  recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
@@ -86,6 +87,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeLoanRateCadenceClarification?:true;
  writeCashInspectionView?:true;
  savingsTargetEditFixtureRequestId?:string;
+ purchaseAmountFixture?:RecognitionExpenseLoanFixture;
  expenseLoanFixture?:RecognitionExpenseLoanFixture;
  plannedObligationFixtureRequestId?:string;
  plannedObligationFixture?:SyntheticPlannedObligationCapability;
@@ -134,6 +136,7 @@ export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:Re
 }
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
  readonly requiresCashInspectionView:boolean;
+ readonly purchaseAmountProof?:Readonly<{source:RecognitionExtractionSource;proof:import('./analyzer-recognition-purchase-amount.ts').RecognitionPurchaseAmountProof}>;
  readonly expenseLoanFixture?:Readonly<{source:RecognitionExtractionSource;proof:NonNullable<ReturnType<typeof bindRecognitionExpenseLoanSource>>;
   windows():RecognitionLedgerWindows}>;
  readonly savingsTargetEdit?:Readonly<{admission:RecognitionSavingsTargetEditAdmission;
@@ -199,7 +202,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const ledgerCalendar=publication?await import('./analyzer-recognition-ledger-window.ts'):undefined;
  const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture);
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
  const selectedEdit=!!publication&&provider.environment==='test'&&transport?.certificate===null&&
   transport.savingsTargetEditFixtureRequestId===body.id;
@@ -217,6 +220,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
  const displayPolicy=publicationExecute?await import('./analyzer-recognition-display-policy.ts'):undefined;
  const hashSource=()=>createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
+ const selectedAmount=transport?.purchaseAmountFixture?.requestId===body.id;
+ if(selectedAmount&&(!publication||provider.environment!=='test'||!provider.policy.projectId.startsWith('test/')||
+  transport?.certificate!==null||!matchesRecognitionExpenseLoanFixture(transport.purchaseAmountFixture,scope,body.id,hashSource())))
+  return fail('AI_REQUEST_CHANGED');
+ let amountAdmission:NextRecognitionPublicationContext['purchaseAmountProof'];
  const selectedExpense=transport?.expenseLoanFixture?.requestId===body.id;
  if(selectedExpense&&(!publication||!calendarTrust||provider.environment!=='test'||!provider.policy.projectId.startsWith('test/')||
   transport?.certificate!==null||!matchesRecognitionExpenseLoanFixture(transport?.expenseLoanFixture,scope,body.id,hashSource())))
@@ -415,6 +423,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
      return fail('AI_REQUEST_CHANGED');
     if(old.state==='cancelled')fail('AI_REQUEST_CANCELLED');
+    const markedAmount=!!old.expected&&Object.hasOwn(old.expected,'purchaseAmountAdapter');
+    if(selectedAmount&&!markedAmount||markedAmount&&(!publication||old.expected.purchaseAmountAdapter!==purchaseAmountAdapterVersion||
+      old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
+     return fail('AI_REQUEST_CHANGED');
+    if(markedAmount&&old.state==='pending'){
+     if(old.leaseActive)return fail('AI_REQUEST_IN_PROGRESS');
+     if(!recognition||!await cancelInactiveRecognitionExpenseLoan(db,scope,old,nextStoreVersion,recognitionCheckpointVersion,
+      recognition.dispatch.recognitionContract.transportVersion,key,'purchaseAmountAdapter'))return fail('AI_STATE_CHANGED');
+     return {cashViewCancelled:true as const};
+    }
+    if(markedAmount&&(!selectedAmount||cancellation))return fail(cancellation?'AI_REQUEST_CANCELLED':'AI_CHAT_PROTOCOL_CHANGED');
     const markedExpense=!!old.expected&&Object.hasOwn(old.expected,'expenseLoanFixture');
     if(selectedExpense&&!markedExpense||markedExpense&&(!publication||old.expected.expenseLoanFixture!==recognitionExpenseLoanWindowVersion||
       old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
@@ -498,7 +517,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
      if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await reader!.readPublicationHead(db,head))fail('AI_STATE_CHANGED');
-     if(verified.expected.expenseLoanFixture){
+     if(verified.expected.expenseLoanFixture||verified.expected.purchaseAmountAdapter){
       if(!head||!isDeepStrictEqual(head,verified.checkpoint)||old.expected.dataRevision!==now.workspace.revision||
        old.expected.erasureRevision!==now.erasureRevision)return fail('AI_STATE_CHANGED');
       await guardGlobal(db,old.expected,old.input.global);
@@ -573,12 +592,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    // The ordinary pending lookup also finds the isolated edit lane. Read
    // it before attempting to open a possibly erased or corrupt active head.
-   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
-    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense
+   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
+    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount
     FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 2`,[userId,body.chatId])).rows;
-   const pendingEdit=pendingRows.length===1&&pendingRows[0]?.edit&&!pendingRows[0].planned&&!pendingRows[0].expense?pendingRows[0]:null;
+   const pendingEdit=pendingRows.length===1&&pendingRows[0]?.edit&&!pendingRows[0].planned&&!pendingRows[0].expense&&!pendingRows[0].amount?pendingRows[0]:null;
    const retiredEdit=pendingEdit?await retireStaleEdit(db,pendingEdit.id):false;
-   const pendingExpense=pendingRows.length===1&&pendingRows[0]?.expense&&!pendingRows[0].planned&&!pendingRows[0].edit?pendingRows[0]:null;
+   const pendingExpense=pendingRows.length===1&&(!!pendingRows[0]?.expense!==!!pendingRows[0]?.amount)&&!pendingRows[0]!.planned&&!pendingRows[0]!.edit?pendingRows[0]:null;
    let retiredExpense=false;
    if(pendingExpense&&publication&&provider.environment==='test'&&provider.policy.projectId.startsWith('test/')){
     // A follow-up or rollback can clear exactly one owned, inactive,
@@ -589,7 +608,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        AND (execution_until IS NULL OR execution_until<=clock_timestamp()) FOR UPDATE`,
       [userId,pendingExpense.id,scope.chatId,scope.chatEpoch,scope.generation])).rows[0];
     if(r&&recognition)retiredExpense=await cancelInactiveRecognitionExpenseLoan(db,scope,r,nextStoreVersion,recognitionCheckpointVersion,
-      recognition.dispatch.recognitionContract.transportVersion,key);
+      recognition.dispatch.recognitionContract.transportVersion,key,pendingExpense.amount?'purchaseAmountAdapter':'expenseLoanFixture');
    }
    const priorContext=await (async()=>{
     const global=await analyzerTaskContext(db,userId,{generation:body.generation});
@@ -624,6 +643,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
     recognitionHasUnfilteredLedgerScope(previous.recordedBasis);
+   if(selectedAmount){
+    if(checkpoint||count!==0||gap||!recognitionOriginalPreserved)return fail('AI_CHAT_PROTOCOL_CHANGED');
+    expected.purchaseAmountAdapter=purchaseAmountAdapterVersion;
+    const a=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
+    if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+    const {bindRecognitionPurchaseAmount}=await import('./analyzer-recognition-purchase-amount.ts');
+    const proof=bindRecognitionPurchaseAmount(a.issued.source,a.basis,a.budget);
+    if(!proof||proof.status!=='proven'||!['purchase_list','purchase_sum'].includes(proof.view))return fail('AI_STATE_CHANGED');
+    amountAdmission={source:a.issued.source,proof};
+    admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+   }
    if(selectedExpense){
     if(checkpoint||count!==0||gap)return fail('AI_CHAT_PROTOCOL_CHANGED');
     expected.expenseLoanFixture=recognitionExpenseLoanWindowVersion;
@@ -698,7 +728,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const stale=await db.query<{id:string}>(`UPDATE finance.analyzer_task_request
     SET state='cancelled',execution_token=NULL,execution_until=NULL
     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND state='pending'
-     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','plannedObligationView','savingsTargetEdit','expenseLoanFixture'])
+     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter'])
      AND (execution_until IS NULL OR execution_until<=clock_timestamp())
      AND (expected->>'dataRevision' IS DISTINCT FROM $6::text OR expected->>'accessRevision' IS DISTINCT FROM $7::text
       OR expected->>'globalRevision' IS DISTINCT FROM $8::text OR expected->>'timezone' IS DISTINCT FROM $9::text
@@ -748,6 +778,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   claimed=true;
   const expected=claim.row.expected as Expected;
   const requiresEdit=expected.savingsTargetEdit===recognitionSavingsTargetEditVersion;
+  if((expected.purchaseAmountAdapter===purchaseAmountAdapterVersion)!==selectedAmount||selectedAmount&&!amountAdmission)return fail('AI_STATE_CHANGED');
   const requiresExpense=expected.expenseLoanFixture===recognitionExpenseLoanWindowVersion;
   if(requiresExpense!==selectedExpense||requiresExpense&&!expenseAdmission)return fail('AI_STATE_CHANGED');
 
@@ -770,7 +801,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
       active.expected.cashInspectionView!==expected.cashInspectionView||active.expected.plannedObligationView!==expected.plannedObligationView||
-      active.expected.savingsTargetEdit!==expected.savingsTargetEdit||active.expected.expenseLoanFixture!==expected.expenseLoanFixture||
+      active.expected.purchaseAmountAdapter!==expected.purchaseAmountAdapter||active.expected.savingsTargetEdit!==expected.savingsTargetEdit||active.expected.expenseLoanFixture!==expected.expenseLoanFixture||
       active.expected.clarificationTargetDigest!==expected.clarificationTargetDigest||
       active.expected.clarificationProtocol!==expected.clarificationProtocol)))fail('AI_CONTEXT_CHANGED');
    await guardGlobal(db,expected,claim.row.input.global);
@@ -1085,7 +1116,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      return true;
     },
    }:undefined;
-   await publicationExecute({...primary,...(requiresExpense&&expenseAdmission?{expenseLoanFixture:{...expenseAdmission,
+   await publicationExecute({...primary,...(selectedAmount&&amountAdmission?{purchaseAmountProof:amountAdmission}:{}),...(requiresExpense&&expenseAdmission?{expenseLoanFixture:{...expenseAdmission,
     windows:()=>Object.freeze([...ledgerWindowReads.values()])}}:{}),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},
     environment:structuredClone(environment),within:contextWithin,
     ...(requiresEdit&&editLane&&editAdmission?{savingsTargetEdit:{admission:editAdmission,
@@ -1126,11 +1157,18 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       rawExpenseReceipt,observedWindows,dependencies,statementFiles);
      if(requiresExpense&&(!expenseRange||receipt.calls.length||receipt.route||
        !isDeepStrictEqual(answerInput,expenseModule!.recognitionExpenseLoanAnswer(staged))))return fail('NEXT_RESULT_INVALID');
+     if(selectedAmount){
+      if(!amountAdmission||receipt.calls.length||receipt.route||!isDeepStrictEqual(answerInput,(await import('./analyzer-recognition-purchase-amount-display.ts')).purchaseAmountAnswer(staged,amountAdmission.proof.node,amountAdmission.proof.view)))
+       return false;
+     }
      const requiredWindows=expenseRange?[expenseRange]:ledgerCalendar!.requiredRecognitionLedgerWindows(staged.execution);
      if(!requiredWindows)return fail('NEXT_RESULT_INVALID');
      const exactWindows=requiredWindows.map(r=>ledgerWindowReads.get(ledgerCalendar!.recognitionLedgerWindowKey(r)));
      if(exactWindows.some(m=>!m||m.fileIds.some(id=>!statementFiles.includes(id))))return fail('DEPENDENCY_UNAVAILABLE');
      const ledgerWindows=exactWindows.length?(exactWindows as RecognitionLedgerWindows):undefined;
+     if(selectedAmount&&!(await import('./analyzer-recognition-purchase-amount-display.ts')).verifiesPurchaseAmountDependencies(
+      staged,dependencies,statementFiles,ledgerWindows,basisDigest,expected.dataRevision,expected.accessRevision))
+      return fail('DEPENDENCY_UNAVAILABLE');
      const classified=cashViews!.inspectRecognitionSavedViewStaging(staged,{requestId:body.id,sourceDigest,basisDigest});
      if(classified.status==='invalid'||requiresCashInspectionView!==(classified.status==='marked_view')||
       (classified.status==='marked_view'&&(!issuedCash||!isDeepStrictEqual(issuedCash,classified.receipt)||
@@ -1198,6 +1236,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      }:{}),generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
      reply=await dispatchTransaction(pool,userId,deadline,async db=>{
       await guard(db);
+      if(selectedAmount&&(!amountAdmission||issuedSource?.status!=='issued'||amountAdmission.source!==issuedSource.source||
+       !await recognitionExpenseLoanHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
       if(requiresExpense){
        if(!expenseModule||!expenseRange||!rawExpenseReceipt||!expenseAdmission||issuedSource?.status!=='issued'||
         expenseAdmission.source!==issuedSource.source||!await recognitionExpenseLoanHasNoCommercialRows(db,userId,body.id)||

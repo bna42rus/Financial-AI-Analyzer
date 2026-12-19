@@ -7,6 +7,7 @@ import {createServer} from 'vite';
 import type {ViteDevServer} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {syntheticDetail,syntheticPreview} from '../test/synthetic-finance';
+import {recognitionPurchaseMessage} from '../test/recognition-purchase-message';
 import {recognitionCategoryMessage} from '../test/recognition-category-message';
 import {aggregate} from '../../../packages/finance-core/src/graph';
 import {calculateOverview,defaultOverview,parseOverviewView} from '../../../packages/finance-core/src/overview';
@@ -263,6 +264,56 @@ test('historical results retain their saved values and show current-data warning
  await expect(log(page)).toContainText('Сохранённый расчёт: финансовые данные изменились');
  await expect(log(page)).toContainText('Проверьте, какими из этих сервисов вы пользуетесь.');
  await expect(log(page)).toContainText('300 ₽');
+});
+
+// Connected app UI, synthetic task transport: this is not authenticated API/PG or formal T8.
+test('synthetic purchase list renders whole amounts and expense shares on send and reload',async({page})=>{
+ const h=await setup(page,undefined,undefined,(task,w,quota)=>({id:task.id,quota,answer:recognitionPurchaseMessage(w,registryVersion).answer,
+  result:{version:'cashneuro-recognition-checkpoint/1',historical:false,replayed:false,status:'ok',asOfRevision:w.revision}}));
+ const question=recognitionPurchaseMessage(h.state).question;
+ const body=log(page).getByRole('article').filter({hasText:question});
+ const check=async()=>{
+  const table=body.getByRole('table',{name:'Покупки, учтённые в расходах',exact:true});
+  await expect(table).toBeVisible();
+  await expect(table.getByRole('columnheader')).toHaveText(['Дата','Полная сумма покупки','Учтено в расходах']);
+  const rows=table.locator('tbody tr');await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).locator('td')).toHaveText(['25.01.2024','154,99 ₽','39,99 ₽']);
+  await expect(rows.nth(1).locator('td')).toHaveText(['25.01.2024','154,99 ₽','0,00 ₽']);
+  await expect(rows.nth(2).locator('td')).toHaveText(['15.01.2024','120,00 ₽','−0,25 ₽']);
+  await expect(body.locator('button,a,[data-operation-id]')).toHaveCount(0);
+  const region=body.getByRole('region',{name:'Строки покупок'});await region.focus();await expect(region).toBeFocused();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
+ };
+ await send(page,question);await check();await page.reload();
+ await page.getByRole('link',{name:'Анализатор',exact:true}).click();await check();
+ expect(h.calls.filter(c=>c.path==='/finance/analyzer-task')).toHaveLength(1);
+ // Same operator, no typed list: never create rows from the question or an unavailable summary.
+ for(const m of h.chats[0]!.messages){delete m.answer.purchaseList;m.answer.mode='unavailable';m.answer.text='Полный список покупок не подтверждён.';}
+ await page.reload();await page.getByRole('link',{name:'Анализатор',exact:true}).click();
+ await expect(body).toContainText('Полный список покупок не подтверждён.');
+ await expect(body.getByRole('table')).toHaveCount(0);await expect(body).not.toContainText('нет покупок');
+ expect(h.calls.filter(c=>['/finance/analyzer-answer-rows','/finance/analyzer-propose','/finance/commit'].includes(c.path))).toHaveLength(0);
+});
+
+test('synthetic purchase list: at 320px all 50 rows and long exact amounts stay inside the scrollable table',async({page},info)=>{
+ test.skip(info.project.name!=='mobile','Original 320px reflow check');
+ await page.setViewportSize({width:320,height:700});
+ const h=await setup(page,undefined,undefined,(task,w,quota)=>{
+  const {answer}=recognitionPurchaseMessage(w,registryVersion);
+  // Whole magnitude of signed BIGINT minimum. Deliberately keep both long columns;
+  // no binary float conversion, deduplication, clipping or page-wide overflow.
+  const row={day:'2024-01-15',purchaseMinor:'9223372036854775808',expenseMinor:'9223372036854775807'};
+  return {id:task.id,quota,answer:{...answer,text:'Расходы по подтверждённой выборке. Покупок: 50.',
+   purchaseList:{version:answer.purchaseList.version,rows:Array(50).fill(row),count:50,totalMinor:'461168601842738790350'}},
+   result:{version:'cashneuro-recognition-checkpoint/1',historical:false,replayed:false,status:'ok',asOfRevision:w.revision}};
+ });
+ await send(page,recognitionPurchaseMessage(h.state).question);
+ const region=log(page).getByRole('region',{name:'Строки покупок'}),rows=region.getByRole('table').locator('tbody tr');
+ await expect(rows).toHaveCount(50);
+ await expect(rows.last().locator('td')).toHaveText(['15.01.2024','92 233 720 368 547 758,08 ₽','92 233 720 368 547 758,07 ₽']);
+ expect(await region.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+ await region.focus();await page.keyboard.press('ArrowRight');await expect.poll(()=>region.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
 });
 
 test('verified category groups are responsive read-only rows with one signed coverage explanation',async({page})=>{

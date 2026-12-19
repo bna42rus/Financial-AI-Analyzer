@@ -116,6 +116,7 @@ type Runtime = Readonly<{
   writePlannedObligationFixture?:true;
   savingsScheduleFixtureRequestId?:string;
   savingsTargetEditFixtureRequestId?:string;
+  purchaseAmountFixture?:RecognitionExpenseLoanFixture;
   expenseLoanFixture?:RecognitionExpenseLoanFixture;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
@@ -138,9 +139,13 @@ export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
     writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
-    writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture}>,
+    writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  const amountOption=options&&Object.getOwnPropertyDescriptor(options,'purchaseAmountFixture');
+  const purchaseAmountFixture=amountOption&&Object.hasOwn(amountOption,'value')?recognitionExpenseLoanFixtureScope(amountOption.value):undefined;
+  if(options&&'purchaseAmountFixture' in options&&(!purchaseAmountFixture||!!mock||Reflect.ownKeys(options).length!==1))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   const expenseOption=options&&Object.getOwnPropertyDescriptor(options,'expenseLoanFixture');
   const expenseLoanFixture=expenseOption&&Object.hasOwn(expenseOption,'value')?
@@ -155,7 +160,7 @@ export function createRecognitionHttpTestRuntime(
     if (!certificate || !complete || String(target) !== certificate.endpoint || typeof options?.body !== 'string') return refused();
     return complete(options.body);
   };
-  const otherOptions=expenseLoanFixture?undefined:options;
+  const otherOptions=expenseLoanFixture||purchaseAmountFixture?undefined:options;
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(otherOptions?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
@@ -166,7 +171,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:otherOptions.plannedObligationFixtureRequestId}:{}),
     ...(otherOptions?.savingsScheduleFixtureRequestId?{savingsScheduleFixtureRequestId:otherOptions.savingsScheduleFixtureRequestId}:{}),
     ...(otherOptions?.savingsTargetEditFixtureRequestId?{savingsTargetEditFixtureRequestId:otherOptions.savingsTargetEditFixtureRequestId}:{}),
-    ...(expenseLoanFixture?{expenseLoanFixture}:{}) });
+    ...(purchaseAmountFixture?{purchaseAmountFixture}:{}),...(expenseLoanFixture?{expenseLoanFixture}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
@@ -442,6 +447,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   captureStage?: (value: RecognitionHttpStageObservation) => void) {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const { question: original, requestId } = context.environment;
+  if(context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId===requestId){
+    if(!context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId!==requestId||runtime.certificate!==null)
+      throw new HttpError(409,'AI_STATE_CHANGED');
+    const {executeRecognitionPurchaseAmount}=await import('./analyzer-recognition-purchase-amount-http.ts');
+    return executeRecognitionPurchaseAmount(context,deadline,runtime.beforePublication);
+  }
   if(context.expenseLoanFixture||runtime.expenseLoanFixture?.requestId===requestId){
     if(!context.expenseLoanFixture||runtime.expenseLoanFixture?.requestId!==requestId||runtime.certificate!==null)
       throw new HttpError(409,'AI_STATE_CHANGED');

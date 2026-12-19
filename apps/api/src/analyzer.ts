@@ -203,7 +203,7 @@ export async function analyzerPropose(db:PoolClient,userId:string,value:unknown)
 }
 
 /** Shared exact financial execution for both HTTP contracts. No model arithmetic. */
-export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Query,now:Date,options:{mode:Answer['mode'];periodFromQuestion:boolean;followUp:boolean;timezone?:string;provider?:Answer['provider'];monthlyEvidence?:true;observeMetricContributors?:ObserveMetricContributors},dataset?:Awaited<ReturnType<typeof operationsDataset>>){
+export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Query,now:Date,options:{mode:Answer['mode'];periodFromQuestion:boolean;followUp:boolean;timezone?:string;provider?:Answer['provider'];monthlyEvidence?:true;observeMetricContributors?:ObserveMetricContributors;observePurchaseContributors?:import('../../../packages/analyzer/src/analysis.ts').ObservePurchaseContributors;includePurchaseRows?:true},dataset?:Awaited<ReturnType<typeof operationsDataset>>){
  await assertReferences(db,userId,query.filter);const {state,operations,links}=dataset??await operationsDataset(db,userId);
   const widget=parseWidget({id:randomUUID(),name:metricNames[query.metric],metrics:[query.metric],grouping:query.grouping,filter:query.filter,period:query.grouping==='time'&&(options.periodFromQuestion||query.options?.analysisMode==='expense_month_ranking'||query.options?.analysisMode==='calendar_daily_mean')&&query.filter.from&&query.filter.through?'fixed':'global',comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:query.options?.chart??(query.grouping==='time'?'line':query.grouping==='none'||query.options?.groupFilter?'table':'bar'),topN:query.options?.topN??10,granularity:query.options?.granularity??'auto',direction:query.options?.direction??'desc'});
   const timezone=options.timezone??await financialTimezone(db,userId)??'Etc/UTC';
@@ -213,9 +213,19 @@ export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Q
   let dependencyIds=selected.map(o=>o.id);if(result.comparisonFilter)dependencyIds=[...new Set([...dependencyIds,...select(result.comparisonFilter).map(o=>o.id)])];
   // Linked source facts outside the visible period contribute to terminal allocations.
   dependencyIds=connectedDependencies(dependencyIds,links);
-  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:query.options?.groupFilter||query.filter.rowSelection?0:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
+  // The legacy operations selection route uses the metric-scoped selector.
+  // This is also the existing action count read, kept distinct from wider
+  // linked dependencies; never run it twice to attest purchase list parity.
+  const metricRows=query.options?.groupFilter||query.filter.rowSelection?null:select({...query.filter,metric:query.metric});
+  const observePurchases=options.observePurchaseContributors;
+  const verifyPurchaseSelection:typeof observePurchases=observePurchases?(seen,rows)=>{
+   if(!metricRows||metricRows.length>1000||seen.operationIds.length!==metricRows.length)return;
+   const ids=metricRows.map(r=>r.id).sort();
+   if(ids.every((id,i)=>id===seen.operationIds[i]))observePurchases(seen,rows);
+  }:undefined;
+  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:metricRows?.length??0,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
  const analysisDate=query.options?.purpose==='recurring'||query.options?.savingsProjection?calendarDay(now,timezone):undefined;
- answer.analysis=decorateAnalysis(query,operations,state,result,analysisDate,select,options.observeMetricContributors);
+ answer.analysis=decorateAnalysis(query,operations,state,result,analysisDate,select,options.observeMetricContributors,verifyPurchaseSelection,options.includePurchaseRows);
  if(result.tablePoints)delete result.tablePoints;
  return {answer,dependencyIds};
 }

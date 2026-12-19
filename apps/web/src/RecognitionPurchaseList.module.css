@@ -1,0 +1,7 @@
+.scroll{margin-block:.65rem;min-width:0;max-width:100%;overflow-x:auto}
+.scroll:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
+.table{width:100%;border-collapse:collapse;font-size:calc(15px * var(--text-scale,1));color:var(--color-text)}
+.table caption{text-align:start;font-weight:650;font-size:calc(18px * var(--text-scale,1));padding-block:.4rem}
+.table :is(th,td){text-align:end;border-bottom:1px solid var(--color-border);padding:.55rem .4rem;vertical-align:top}
+.table :is(th,td):first-child{text-align:start}
+.table td{white-space:nowrap;font-variant-numeric:tabular-nums}

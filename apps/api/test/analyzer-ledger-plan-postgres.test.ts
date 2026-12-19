@@ -12,8 +12,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { compileRecognitionPlan, recognitionStepDescriptor } from '../src/analyzer-recognition-plan.ts';
 import type { VerifiedRecognitionNode } from '../src/analyzer-recognition-plan.ts';
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
-import { analyzerChat } from '../src/analyzer.ts';
-import { acceptObservation, editFinance, importEpoch, prepareFinance, financeView } from '../src/finance.ts';
+import { analyzerChat, calculateAnalyzerQuery } from '../src/analyzer.ts';
+import { readCapability } from '../../../packages/analyzer/src/registry.ts';
+import type { ObserveMetricContributors, PurchaseMetricRow } from '../../../packages/analyzer/src/analysis.ts';
+import { acceptObservation, commitFinance, editFinance, importEpoch, prepareFinance, previewFinance, financeView } from '../src/finance.ts';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import { postgresFixture } from './postgres.ts';
 import { recognitionDigest } from '../src/analyzer-recognition-wire.ts';
@@ -405,4 +407,60 @@ test('proved counterfactual credit modes recalculate both real source projection
   return transactionId;
  });
  await run('октябрь',{payments:'4100000',cashflow:'4100000',economic:'1000000',difference:'3100000',principal:'3000000',unresolved:'100000'},[...ids.values(),incomplete]);
+});
+
+test('purchase amount filters select whole effective rows once; the metric, dependency closure and previews do not determine one another', async () => {
+ const user='c09-amount-proof';await seedLedgerOwner(user);
+ await within(user,async db=>{
+  const initial=await financeView(db,user),accountId=initial.accounts[0]!.id;
+  const append=async(amountMinor:string,merchantText:string,kind:'purchase'|'refund'|'cashback'='purchase',day='2024-01-15')=>{
+   const date={precision:'day',date:day};
+   return (await acceptObservation(db,user,importEpoch(initial),randomUUID(),null,{accountId,operationDate:date,postedDate:date,
+    amountMinor,currency:'RUB',merchantText,description:merchantText,bankCategory:'Synthetic',bankRefHmac:null,
+    versions:{parser:'synthetic-c09',normalizer:'1',sanitizer:'1'}},kind)).transactionId;
+  };
+  const change=async(intent:unknown)=>{
+   const w=await financeView(db,user),actionId=randomUUID();
+   await previewFinance(db,user,{actionId,generation:w.generation,revision:w.revision,intent});
+   await commitFinance(db,user,{actionId});
+  };
+  const under=await append('-99999','under'),equal=await append('-100000','equal'),
+   split=await append('-100001','split'),corrected=await append('-90000','corrected'),
+   excluded=await append('-165000','excluded'),positive=await append('100001','purchase credit'),
+   refund=await append('1723','linked outside','refund','2024-02-01');
+  await append('-190000','other period','purchase','2023-12-31');
+  await append('200000','other kind','cashback');
+  await change({kind:'components',id:split,parts:[{type:'other',role:'expense',amountMinor:'-60000'},
+   {type:'other',role:'neutral',amountMinor:'-40001'}]});
+  await change({kind:'operation',id:corrected,patch:{corrections:{amountMinor:'-110000'}}});
+  await change({kind:'operation',id:excluded,patch:{analyticsOverride:'exclude'}});
+  await change({kind:'link',link:{sourceId:refund,targetId:corrected,kind:'refund',amountMinor:'1723',status:'confirmed'}});
+  const fixtures=[
+   [{amountFrom:'100001'},[split,corrected,positive],[split,corrected,excluded,positive,refund],'69999'],
+   [{amountFrom:'100000'},[equal,split,corrected,positive],[equal,split,corrected,excluded,positive,refund],'169999'],
+   [{amountThrough:'99999'},[under],[under],'99999'],
+   [{amountThrough:'100000'},[under,equal],[under,equal],'199999'],
+   [{amountFrom:'100000',amountThrough:'100000'},[equal],[equal],'100000'],
+   [{amountFrom:'200001'},[],[],'0'],
+  ] as const;
+  for(const grouping of ['none','operation'] as const)for(const [bounds,contributors,lineage,totalMinor] of fixtures){
+   const filter={from:'2024-01-01',through:'2024-01-31',kind:'purchase',amountBasis:'absolute_operation',...bounds};
+   const query=readCapability.parse({name:'query_finances',metric:'expenses',comparison:'none',grouping,filter});
+   const seen:Parameters<ObserveMetricContributors>[0][]=[];
+   const lists:(readonly PurchaseMetricRow[]|undefined)[]=[];
+   const {answer,dependencyIds}=await calculateAnalyzerQuery(db,user,query,new Date('2024-03-01T00:00:00Z'),
+    {mode:'deterministic',periodFromQuestion:true,followUp:false,timezone:'Europe/Moscow',
+     ...(grouping==='operation'?{includePurchaseRows:true as const}:{}),
+     observePurchaseContributors:(value,rows)=>{seen.push(value);lists.push(rows);},
+     observeMetricContributors:()=>assert.fail('legacy period-only witness must not accept amount rows')});
+   assert.deepEqual(answer.result?.filter,filter);assert.deepEqual(answer.query,query);
+   assert.equal(answer.analysis?.count,contributors.length);assert.equal(answer.analysis?.sum,totalMinor);
+   assert.deepEqual(seen,[{from:filter.from,through:filter.through,metric:'expenses',statistic:'sum',sum:totalMinor,
+    operationIds:[...contributors].sort()}]);assert.deepEqual([...dependencyIds].sort(),[...lineage].sort());
+   const truth=new Map([[under,['-99999','99999']],[equal,['-100000','100000']],[split,['-100001','60000']],
+     [corrected,['-110000','110000']],[positive,['100001','-100001']]]);
+   assert.deepEqual(lists,grouping==='none'?[undefined]:[[...contributors].sort().map(operationId=>({
+    operationId,day:'2024-01-15',wholeMinor:truth.get(operationId)![0],contributionMinor:truth.get(operationId)![1]}))]);
+  }
+ });
 });

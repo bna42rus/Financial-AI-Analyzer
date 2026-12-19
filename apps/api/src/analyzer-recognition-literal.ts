@@ -1,3 +1,4 @@
+import { POSTGRES_BIGINT_MAX } from "../../../packages/finance-core/src/money.ts";
 import { calculatorRateBasisPoints, calculatorRublesMinor } from '../../../packages/analyzer/src/calculators.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -109,14 +110,14 @@ export function recognitionAbbreviatedMoneySuffixes(source:RecognitionExtraction
   return suffixes;
 }
 
-function scaleExactRubles(value:string,places:number):string|null{
+function scaleExactRubles(value:string,places:number,convert:(decimal:string)=>string|null=calculatorRublesMinor):string|null{
   const parts=/^((?:0|[1-9][0-9]*))(?:\.([0-9]+))?$(?![\s\S])/u.exec(value);
   if(!parts)return null;
   const fraction=parts[2]??'', remainder=fraction.slice(places).replace(/0+$/u,'');
   if(remainder.length>2)return null; // No fractional kopeck; never round.
   const rubles=(parts[1]!+fraction.slice(0,places).padEnd(places,'0')).replace(/^0+(?=[0-9])/u,'');
   // Apply the same range/sign boundary and minor-unit conversion as a bare RUB amount.
-  return calculatorRublesMinor(rubles+(remainder?'.'+remainder:''));
+  return convert(rubles+(remainder?'.'+remainder:''));
 }
 
 function ownsGoalMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Span,unit:Span,budget:RecognitionWorkBudget){
@@ -171,6 +172,35 @@ function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs
   }
   const n=scalars[0];
   return scalars.length===1&&n&&n.start===rhs.start?{status:'one' as const,n}:unresolved('incomplete_value');
+}
+
+/** Standalone whole-operation predicate. Reuse the same maximal issued R18/R22
+ * scalar and registered R23 scale evidence, but NOT the calculator's domain
+ * cap: OperationsFilter uses nonnegative PostgreSQL BIGINT minor units. */
+export function recognitionIssuedRubleThreshold(source: RecognitionExtractionSource, rhs: Span, budget: RecognitionWorkBudget) {
+  if (!isIssuedRecognitionExtractionSource(source) || !bounded(rhs, source.evidence.text)) return null;
+  const { text, lexical }=source.evidence;
+  const value=singleIssuedScalar(source.evidence,rhs,budget);
+  if(value.status!=='one')return null;
+  const n=value.n, unit=trim(text,n.end,rhs.end);
+  if(unit.end<=unit.start || /^[+−-]|^(?:плюс|минус)(?:\s|$)/iu.test(text.slice(n.start,n.end))) return null;
+  const raw=text.slice(n.start,n.end);
+  if(/[+−-]/u.test(raw)||lexical.some(x=>x.kind==='entity'&&overlap(x,rhs)))return null;
+  const hits=lexical.filter(x=>{budget.tick();return x.kind==='unit'&&!x.quoted&&x.start===unit.start&&x.end===unit.end;});
+  let places=0, currency=unit, scale:Span|undefined;
+  if(!hits.length) {
+    if(n.consumedScale)return null;
+    const suffix=recognitionAbbreviatedMoneySuffixes(source,unit.start,budget).filter(x=>x.unit.end===rhs.end);
+    if(suffix.length!==1||suffix[0]!.sourceUnit!=='RUB')return null;
+    ({places,unit:currency,scale}=suffix[0]!);
+  } else if(hits.some(x=>x.key!=='RUB')) return null;
+  const minor=scaleExactRubles(n.value,places,decimal=>{
+    const [whole,fraction='']=decimal.split('.');
+    if(!whole||whole.length>17||fraction.length>2)return null;
+    const amount=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+    return amount<=POSTGRES_BIGINT_MAX?String(amount):null;
+  });
+  return minor===null?null:{minor,value:span(n.start,n.end),unit:currency,...(scale?{scale}:{})};
 }
 
 /** The owning schedule grammar proves the physical header and each colon.

@@ -73,7 +73,10 @@ export type ObserveMetricContributors=(value:Readonly<{
  metric:'income'|'expenses'; from:string;through:string; statistic:'sum'|'mean'; sum:string;
  operationIds:readonly string[];
 }>)=>void;
-export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors):AnalysisResult{
+/** Request-private list witness, not a cursor or a user-visible drill handle. */
+export type PurchaseMetricRow=Readonly<{operationId:string;day:string;wholeMinor:string;contributionMinor:string}>;
+export type ObservePurchaseContributors=(value:Parameters<ObserveMetricContributors>[0],rows?:readonly PurchaseMetricRow[])=>void;
+export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
  const selected=select(filter);
  const values:bigint[]=[],qualifying:OperationRow[]=[];
@@ -208,16 +211,36 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
   answer.notes.push('Повторные платежи — кандидаты для проверки, а не подтверждённые активные подписки. Одно списание не доказывает регулярность; повторные покупки также могут не быть подпиской.');
   if(answer.recurring.some(p=>p.sameAmountCloseDates))answer.notes.push('Близкие списания — одинаковые суммы одному получателю с разницей не более двух дней. Проверьте их перед выводом о дубле.');
  }
- // Same actual rows used above, never connected invalidation dependencies.
- // Only the whole bounded period total/daily mean has selection semantics.
- if(observeContributors&&qualifying.length<=1000&&query.grouping==='none'&&query.comparison==='none'&&
+ // The operation identities come from the same terminal-part scan, not
+ // preview points or the wider invalidation closure. Distinct observer ports
+ // keep the pre-existing period-only witness from accepting new semantics.
+ if((observeContributors||observePurchaseContributors)&&qualifying.length<=1000&&query.comparison==='none'&&
   (metric==='income'||metric==='expenses')&&filter.from&&filter.through&&
-  Object.keys(filter).length===2&&filter.from===query.filter.from&&filter.through===query.filter.through&&
-  (Object.keys(options).length===0&&statistic==='sum'||
-   Object.keys(options).length===2&&statistic==='mean'&&options.analysisMode==='calendar_daily_mean')){
-  const ids=qualifying.map(op=>op.id).sort();
-  if(new Set(ids).size===ids.length)observeContributors(Object.freeze({metric,from:filter.from,through:filter.through,
-   statistic,sum:stats.sum,operationIds:Object.freeze(ids)}));
+  filter.from===query.filter.from&&filter.through===query.filter.through){
+  const calendar=observeContributors&&query.grouping==='none'&&Object.keys(filter).length===2&&
+   (Object.keys(options).length===0&&statistic==='sum'||
+    Object.keys(options).length===2&&statistic==='mean'&&options.analysisMode==='calendar_daily_mean');
+  const samePurchaseFilter=observePurchaseContributors&&metric==='expenses'&&statistic==='sum'&&
+   (query.grouping==='none'||query.grouping==='operation')&&Object.keys(options).length===0&&
+   filter.kind==='purchase'&&filter.amountBasis==='absolute_operation'&&
+   (filter.amountFrom!==undefined||filter.amountThrough!==undefined)&&
+   Object.keys(filter).every(k=>['from','through','kind','amountBasis','amountFrom','amountThrough'].includes(k))&&
+   Object.keys(filter).length===Object.keys(query.filter).length&&
+   (Object.keys(filter) as (keyof typeof filter)[]).every(k=>filter[k]===query.filter[k]);
+  const receive=calendar?observeContributors:samePurchaseFilter?observePurchaseContributors:undefined;
+  if(receive&&(statistic==='sum'||statistic==='mean')){
+   const ids=qualifying.map(op=>op.id).sort();
+   if(new Set(ids).size===ids.length){
+    const value=Object.freeze({metric,from:filter.from,through:filter.through,statistic,sum:stats.sum,operationIds:Object.freeze(ids)});
+    if(samePurchaseFilter&&includePurchaseRows&&observePurchaseContributors&&qualifying.length<=50){
+     // No second aggregation: values[i] is precisely the terminal-parts
+     // contribution already counted in this SUM (never median-sorted here).
+     const rows=qualifying.map((o,i)=>Object.freeze({operationId:o.id,day:operationDay(o.date),
+      wholeMinor:o.amountMinor,contributionMinor:values[i]!.toString()})).sort((a,b)=>a.operationId.localeCompare(b.operationId));
+     observePurchaseContributors(value,Object.freeze(rows));
+    }else receive(value);
+   }
+  }
  }
  return answer;
 }
@@ -276,8 +299,8 @@ export function operationExtremum(query:Query){
 }
 
 /** Group-level statistics use the exact drill-down filter, including comparison-only buckets. */
-export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors){
- const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select,observeContributors),stat=query.options?.statistic;
+export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false){
+ const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select,observeContributors,observePurchaseContributors,includePurchaseRows),stat=query.options?.statistic;
  if(operationExtremum(query)&&result.tablePoints){
   const extrema=analysis.value===null?[]:result.tablePoints.filter(point=>point.values[query.metric]===analysis.value);
   const previewSize=50;
