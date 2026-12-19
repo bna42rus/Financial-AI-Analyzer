@@ -1867,6 +1867,261 @@ test('A09-10 original opening turns execute one scoped native savings schedule w
   assert.equal((await within(user,db=>financeView(db,user))).revision,rev);
 });
 
+test('A09-10 authenticated target edit retains no copied amounts and reauthorizes exactly one live parent',async t=>{
+  const {user,cookie,privateConfig,reader,issue,send,head}=await isolatedSavingsHorizonActor('native-schedule-edit');
+  t.after(()=>reader.close());
+  const {recognitionSavingsTargetEditVersion}=await import('../src/analyzer-recognition-read-contract.ts');
+  const {savingsTargetEditPlaceholder}=await import('../src/analyzer-recognition-savings-target-edit-publication.ts');
+  const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1');
+  const scenarios=parseAcceptanceFixture(raw.toString('utf8')).scenarios.filter(row=>row.id.startsWith('goal-price-change-'));
+  assert.equal(scenarios.length,4);
+  const sends=[legacyCalls,mockCalls],financial=await financeHash(user),rev=(await within(user,db=>financeView(db,user))).revision;
+  const journal=async(id:string)=>(await pg.owner.query(
+    'SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id])).rows[0]?.receipt;
+  const own=async(id:string)=>(await pg.owner.query(
+    'SELECT expected,reply,state FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,id])).rows[0];
+  const message=async(id:string)=>(await pg.owner.query(
+    'SELECT question,answer,context,action_id FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,id])).rows[0];
+  async function shown(chatId:string,id:string){
+    const res=await call(reader,'/finance/analyzer-state',{chatId},cookie);
+    assert.equal(res.statusCode,200,res.body);
+    const item=res.json().chats.find((c:{id:string})=>c.id===chatId)?.messages.find((m:{id:string})=>m.id===id);
+    assert.ok(item,id);return item;
+  }
+  async function opening(text:string){
+    const body=await issue(reader,text),server=await createServer(privateConfig,
+     createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,{savingsScheduleFixtureRequestId:body.id}));
+    try{
+      const answer=await send(server,body);assert.equal(answer.statusCode,200,answer.body);
+      assert.equal(answer.json().answer.calculation?.kind,'savings_schedule');
+      return body;
+    }finally{await server.close();}
+  }
+  const editing=(id:string,beforePublication?:()=>Promise<void>)=>createServer(privateConfig,
+   createRecognitionHttpTestRuntime(undefined,beforePublication,rememberStages,{savingsTargetEditFixtureRequestId:id}));
+  await assert.rejects(createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,undefined,
+   {savingsTargetEditFixtureRequestId:randomUUID(),savingsScheduleFixtureRequestId:randomUUID()})),
+   /ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/u);
+  // The text alone is never a marker: an unrelated Legacy receipt can
+  // legitimately use precisely that caption and must remain visible.
+  const legacy=await createServer(privateConfig);
+  t.after(()=>legacy.close());
+  const ordinary=await issue(reader,'Доходы за октябрь 2026 года');
+  const ordinaryBody={id:ordinary.id,chatId:ordinary.chatId,text:ordinary.text};
+  const old=await call(legacy,'/finance/analyzer-query',ordinaryBody,cookie);assert.equal(old.statusCode,200,old.body);
+  const caption={...old.json().answer,text:savingsTargetEditPlaceholder};
+  await within(user,db=>db.query('UPDATE finance.analyzer_message SET answer=$3 WHERE (user_id,id)=($1,$2)',[user,ordinary.id,caption]));
+  assert.deepEqual((await call(legacy,'/finance/analyzer-query',ordinaryBody,cookie)).json().answer,caption);
+  const visibleOrdinary=await shown(ordinary.chatId,ordinary.id);
+  assert.equal(visibleOrdinary.recognitionDisplay,undefined);assert.deepEqual(visibleOrdinary.answer,caption);
+  let checks=0;
+  for(const [index,scenario] of scenarios.entries()){
+    const ask=await opening(scenario.turns[0]!.text),first=await journal(ask.id),originalHead=await head(ask.chatId);
+    const follow=scenario.turns[1]!,child=nextTurn(ask,follow.text),writer=await editing(child.id);
+    let response:NextRecognitionPublicationReply;
+    try{
+      if(index===0){
+        const foreign=await send(writer,child,foreignCookie);
+        assert.equal(foreign.statusCode,403,foreign.body);assert.equal(await own(child.id),undefined);
+      }
+      const edited=await send(writer,child);assert.equal(edited.statusCode,200,edited.body);
+      response=edited.json();
+      assert.equal(response.result.status,'ok');assert.equal(response.result.replayed,false);
+      assert.equal(response.result.understandingCalls,0);assert.equal(response.answer.mode,'deterministic');
+      assert.deepEqual(evaluateChecks(response,follow.checks),[],scenario.id);checks+=follow.checks.length;
+    }finally{await writer.close();}
+    const stages=observedStages.get(child.id),plan=stages?.find(row=>row.stage==='compiled_plan');
+    assert.equal(stages?.some(r=>r.stage==='verified_local_semantic'&&r.mode==='savings_target_edit'),true);
+    assert.deepEqual(plan?.plan.outputs,[{ref:'calculator',output:recognitionResultKey}]);
+    assert.deepEqual(plan?.bindings,[]);assert.equal(plan?.nodes.length,1);
+    const copy=await journal(child.id),durable=await own(child.id),msg=await message(child.id),active=await head(ask.chatId);
+    assert.equal(active.head,child.id);
+    assert.equal(copy.conversation.publication.mac,active.mac);
+    assert.deepEqual(copy.calls,[]);
+    assert.deepEqual(copy.result.staged,{outcomes:[],execution:null,planDigest:null});
+    assert.equal(copy.result.reply.result.status,'planless');assert.equal(copy.result.reply.result.planDigest,null);
+    assert.equal(copy.result.savingsTargetEdit.nativePlanDigest,response.result.planDigest);
+    assert.deepEqual(Object.keys(copy.result.savingsTargetEdit).sort(),['answerDigest','descriptor','nativePlanDigest']);
+    assert.deepEqual(copy.result.savingsTargetEdit.descriptor.parent,originalHead);
+    assert.equal(durable.expected.savingsTargetEdit,recognitionSavingsTargetEditVersion);
+    assert.equal(msg.question,follow.text);assert.equal(msg.context,null);assert.equal(msg.action_id,null);
+    assert.equal(durable.reply.answer.text,savingsTargetEditPlaceholder);
+    assert.deepEqual(durable.reply,copy.result.reply);assert.deepEqual(msg.answer,durable.reply.answer);
+    for(const entry of [durable.reply,copy.result,msg.answer]){
+      assert.doesNotMatch(JSON.stringify(entry),/"calculation"|"rows"|"savings\.initialCapital"|"savings\.additions"/u);
+    }
+    const replay=await send(reader,child);
+    assert.equal(replay.statusCode,200,replay.body);
+    assert.deepEqual(replay.json(),{...response,result:{...response.result,status:'planless',planDigest:null,replayed:true}});
+    assert.deepEqual((await shown(child.chatId,child.id)).answer,response.answer);
+    assert.equal(stageDeliveries.get(child.id),1);assert.deepEqual(await journal(child.id),copy);
+    assert.deepEqual(await journal(ask.id),first);
+    assert.equal(await reservations(child.id),0);assert.equal(await messages(child.id),1);
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency','analyzer_obligation_dependency'])
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,child.id]),0);
+    if(index===0){
+      const rawFallback=await call(legacy,'/finance/analyzer-query',{id:child.id,chatId:child.chatId,text:child.text},cookie);
+      assert.equal(rawFallback.statusCode,409,rawFallback.body);assert.equal(rawFallback.json().answer,undefined);
+      const another=nextTurn(child,'Теперь цель 63000 рублей'),chain=await editing(another.id);
+      try{
+        const refused=await send(chain,another);assert.equal(refused.statusCode,409,refused.body);
+        assert.equal(await own(another.id),undefined);
+      }finally{await chain.close();}
+      assert.equal((await send(reader,{...child,text:'Теперь цель 63000 рублей'})).statusCode,409);
+      const oldMsg=await message(ask.id);
+      await within(user,db=>db.query('UPDATE finance.analyzer_message SET question=$3 WHERE user_id=$1 AND id=$2',
+       [user,ask.id,'Неподтверждённое исходное сообщение']));
+      try{
+        assert.equal((await send(reader,child)).statusCode,409,'same revision does not excuse a broken source');
+        const hidden=await shown(child.chatId,child.id);
+        assert.equal(hidden.recognitionDisplay.kind,'historical_unavailable');assert.equal(hidden.answer.calculation,undefined);
+      }finally{await within(user,db=>db.query('UPDATE finance.analyzer_message SET question=$3 WHERE user_id=$1 AND id=$2',
+        [user,ask.id,oldMsg.question]));}
+      const gone=await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,ask.id]);
+      assert.equal(gone.rowCount,1);
+      const refused=await send(reader,child);assert.equal(refused.statusCode,409,refused.body);
+      assert.equal(refused.json().answer,undefined);
+      const hidden=await shown(child.chatId,child.id);
+      assert.equal(hidden.recognitionDisplay.kind,'historical_unavailable');
+      assert.equal(hidden.answer.calculation,undefined);assert.notEqual(hidden.answer.text,savingsTargetEditPlaceholder);
+      assert.deepEqual(await journal(child.id),copy,'only the amount-free child descriptor can remain');
+    }
+  }
+  assert.equal(checks,92,'four unchanged second turns');
+  const first=scenarios[0]!,beforeLoss=await opening(first.turns[0]!.text),doomed=nextTurn(beforeLoss,first.turns[1]!.text);
+  const oldHead=await head(beforeLoss.chatId);
+  let removed=0;
+  const losing=await editing(doomed.id,async()=>{
+    removed=(await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,beforeLoss.id])).rowCount??0;
+  });
+  try{
+    const lost=await send(losing,doomed);assert.equal(lost.statusCode,409,lost.body);
+    assert.equal(removed,1);assert.equal(await messages(doomed.id),0);
+    assert.equal((await journal(doomed.id))?.result,undefined);assert.deepEqual(await head(beforeLoss.chatId),oldHead);
+    assert.equal(await reservations(doomed.id),0);
+  }finally{await losing.close();}
+  const partial=await issue(reader,'Посчитай 12% от 100 рублей; отдельно: Рассчитай необходимый взнос: цель накопления: 120000 рублей; имеющиеся накопления: 20000 рублей; ставка накоплений: 12% годовых');
+  const parts=await send(reader,partial);assert.equal(parts.statusCode,200,parts.body);assert.equal(parts.json().result.status,'partial');
+  const rejected=nextTurn(partial,first.turns[1]!.text),wrong=await editing(rejected.id);
+  try{
+    const denied=await send(wrong,rejected);assert.equal(denied.statusCode,409,denied.body);
+    assert.equal(await own(rejected.id),undefined);assert.equal(await reservations(rejected.id),0);
+  }finally{await wrong.close();}
+  const superseded=await opening(first.turns[0]!.text),replacement=nextTurn(superseded,shareQuestion);
+  assert.equal((await send(reader,replacement)).statusCode,200);
+  const stale=nextTurn(superseded,first.turns[1]!.text),notActive=await editing(stale.id);
+  try{
+    const denied=await send(notActive,stale);assert.equal(denied.statusCode,409,denied.body);
+    assert.equal(await own(stale.id),undefined);assert.equal(await reservations(stale.id),0);
+    assert.equal((await head(stale.chatId)).head,replacement.id);
+  }finally{await notActive.close();}
+  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),financial);
+  assert.equal((await within(user,db=>financeView(db,user))).revision,rev);
+});
+
+test('expired A09 target edit retires only stale clean work while its exact writer stays on',async t=>{
+  const {user,generation,cookie,privateConfig,reader,issue,send,head}=await isolatedSavingsHorizonActor('native-schedule-edit-pending');
+  t.after(()=>reader.close());
+  const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url));
+  const baseline=parseAcceptanceFixture(raw.toString('utf8')).scenarios.find(item=>item.id==='goal-price-change-baseline')!;
+  const certain=[legacyCalls,mockCalls],wealth=await financeHash(user);
+  let globalRevision=0;
+  async function opening(){
+    const body={...await issue(reader,baseline.turns[0]!.text),globalRevision};
+    const initial=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
+      {savingsScheduleFixtureRequestId:body.id}));
+    try{
+      const answer=await send(initial,body);assert.equal(answer.statusCode,200,answer.body);
+      assert.equal(answer.json().answer.calculation?.kind,'savings_schedule');
+    }finally{await initial.close();}
+    return body;
+  }
+  const editing=(id:string,beforePublication:()=>Promise<void>)=>createServer(privateConfig,
+   createRecognitionHttpTestRuntime(undefined,beforePublication,rememberStages,{savingsTargetEditFixtureRequestId:id}));
+  const state=async(id:string)=>(await pg.owner.query(
+   'SELECT state,execution_token,execution_until,reply FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,id])).rows[0];
+  const journal=async(id:string)=>(await pg.owner.query(
+   'SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id])).rows[0]?.receipt;
+  async function cancelled(id:string){
+    assert.deepEqual(await state(id),{state:'cancelled',execution_token:null,execution_until:null,reply:null});
+    assert.equal(await messages(id),0);assert.equal(await reservations(id),0);
+    assert.deepEqual(Object.keys(await journal(id)).sort(),['calls','fingerprint']);
+    assert.deepEqual((await journal(id)).calls,[]);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[user,id]),1);
+  }
+  const once=(action:()=>Promise<void>)=>{let first=true;return async()=>{if(first){first=false;await action();}};};
+  {
+    const ask=await opening(),edit=nextTurn(ask,baseline.turns[1]!.text),headBefore=await head(ask.chatId);
+    const gate=()=>{let resolve!:()=>void; const promise=new Promise<void>(yes=>{resolve=yes;}); return {promise,resolve};};
+    const entered=gate(),release=gate();
+    const writer=await editing(edit.id,once(async()=>{entered.resolve();await release.promise;throw Error('interrupted clean target edit');}));
+    const attempt=send(writer,edit);
+    try{
+      await Promise.race([entered.promise,attempt.then(r=>{throw Error('A09 edit did not reach C10: '+r.body);})]);
+      const other=nextTurn(ask,shareQuestion),live=await send(writer,other);
+      assert.equal(live.statusCode,409,live.body);assert.match(live.body,/AI_REQUEST_IN_PROGRESS/u);
+      assert.ok((await state(edit.id)).execution_token,'no cleanup while the original still owns the lease');
+      release.resolve();
+      const incomplete=await attempt;assert.equal(incomplete.statusCode,409,incomplete.body);
+      assert.equal((await state(edit.id)).execution_token,null);
+      const competing=await send(writer,other);
+      assert.equal(competing.statusCode,409,competing.body);assert.match(competing.body,/AI_REQUEST_IN_PROGRESS/u);
+      assert.equal((await state(edit.id)).state,'pending');assert.deepEqual(await head(ask.chatId),headBefore);
+      const resumed=await send(writer,edit);assert.equal(resumed.statusCode,200,resumed.body);
+      assert.equal(resumed.json().answer.calculation?.kind,'savings_schedule');assert.equal((await state(edit.id)).state,'completed');
+    }finally{release.resolve();await attempt.catch(()=>undefined);await writer.close();}
+  }
+  {
+    const ask=await opening(),edit=nextTurn(ask,baseline.turns[1]!.text),headBefore=await head(ask.chatId);
+    const writer=await editing(edit.id,once(async()=>{
+      const changed=await call(reader,'/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:globalRevision,
+        filter:{},touched:['period']}},cookie);
+      assert.equal(changed.statusCode,200,changed.body);assert.equal(changed.json().revision,++globalRevision);
+    }));
+    try{
+      const blocked=await send(writer,edit);assert.equal(blocked.statusCode,409,blocked.body);
+      assert.equal((await state(edit.id)).state,'pending');assert.deepEqual(await head(ask.chatId),headBefore);
+      const changed={...nextTurn(ask,shareQuestion),globalRevision};
+      // Same server and same live writer opt-in, but the stale pending
+      // request cannot resume at the new scope stamp. Separate local work can.
+      const good=await send(writer,changed);assert.equal(good.statusCode,200,good.body);
+      assert.equal(good.json().answer.calculation?.kind,'percentage');
+      await cancelled(edit.id);
+      assert.equal((await head(ask.chatId)).head,changed.id);
+      assert.match((await send(writer,edit)).body,/AI_REQUEST_CANCELLED/u);
+    }finally{await writer.close();}
+  }
+  for(const firstRetryIsSameId of [true,false]){
+    const ask=await opening(),edit=nextTurn(ask,baseline.turns[1]!.text),headBefore=await head(ask.chatId);
+    const writer=await editing(edit.id,once(async()=>{
+      assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,ask.id])).rowCount,1);
+    }));
+    try{
+      const blocked=await send(writer,edit);assert.equal(blocked.statusCode,409,blocked.body);
+      assert.equal((await state(edit.id)).state,'pending');
+      const retry=firstRetryIsSameId?edit:nextTurn(ask,shareQuestion),denied=await send(writer,retry);
+      assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().answer,undefined);
+      assert.match(denied.body,firstRetryIsSameId?/AI_REQUEST_CANCELLED/u:/AI_CHAT_PROTOCOL_CHANGED/u);
+      await cancelled(edit.id);assert.deepEqual(await head(ask.chatId),headBefore);
+      if(!firstRetryIsSameId)assert.equal(await state(retry.id),undefined);
+      const healthy={...await issue(reader,shareQuestion),globalRevision},safe=await send(writer,healthy);
+      assert.equal(safe.statusCode,200,safe.body);assert.equal(safe.json().answer.calculation?.kind,'percentage');
+    }finally{await writer.close();}
+  }
+  {
+    const ask=await opening(),edit=nextTurn(ask,baseline.turns[1]!.text);
+    const writer=await editing(edit.id,async()=>{throw Error('intentionally disable the clean writer');});
+    try{
+      const blocked=await send(writer,edit);assert.equal(blocked.statusCode,409,blocked.body);
+      assert.equal((await state(edit.id)).state,'pending');
+    }finally{await writer.close();}
+    const safe=await send(reader,nextTurn(ask,shareQuestion));assert.equal(safe.statusCode,200,safe.body);
+    assert.equal(safe.json().answer.calculation?.kind,'percentage');await cancelled(edit.id);
+  }
+  assert.deepEqual([legacyCalls,mockCalls],certain);assert.equal(await financeHash(user),wealth);
+});
+
 test('planned-obligation synthetic writer cannot claim, borrow another lane or expose a placeholder while reader is closed',async t=>{
   const actor=await isolatedSavingsHorizonActor('planned-writer-disabled');
   const {privateConfig,reader:local,issue,send,head}=actor;

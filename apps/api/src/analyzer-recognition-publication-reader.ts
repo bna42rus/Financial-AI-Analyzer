@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
+import {analyzerCycle} from './analyzer.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
 import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
 import {assistantWorkflowVersion} from './assistant-workflow.ts';
@@ -32,7 +33,12 @@ import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarif
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
 import {matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
-import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
+import {decodeSavedSavingsTargetEdit,projectSavedSavingsTargetEdit}
+ from './analyzer-recognition-savings-target-edit-publication.ts';
+import type {SavedSavingsTargetEdit} from './analyzer-recognition-savings-target-edit-publication.ts';
+import {prepareRecognitionSavingsTargetEdit,proveRecognitionSavingsTargetEditSource} from './analyzer-recognition-savings-target-edit.ts';
+import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 
 import {inspectRecognitionPlannedObligationStaging,recognitionPlannedObligationIntent,recognitionPlannedObligationPlaceholder} from './analyzer-recognition-obligation-list-receipt.ts';
 
@@ -42,7 +48,7 @@ import {inspectRecognitionPlannedObligationStaging,recognitionPlannedObligationI
 export function recognitionPlannedObligationPublicationReady():boolean { return false; }
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
-type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows};
+type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;savingsTargetEdit?:SavedSavingsTargetEdit};
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
 
 // Called after HMAC verification, before any consumer (including same-ID
@@ -101,9 +107,14 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
  const cashSources=new WeakMap<object,{receipt:RecognitionSavedViewReceipt;text:string}>();
+ const editSources=new WeakMap<object,{receipt:SavedSavingsTargetEdit;text:string}>();
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  if(Object.hasOwn(expected,'savingsTargetEdit')&&(!publication||expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||
+   expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||!expected.checkpointHead||!expected.checkpointMac||
+   Object.hasOwn(expected,'plannedObligationView')||Object.hasOwn(expected,'cashInspectionView')||
+   Object.hasOwn(expected,'clarificationTargetDigest')||Object.hasOwn(expected,'clarificationProtocol')))return fail('AI_STATE_CHANGED');
   if(Object.hasOwn(expected,'plannedObligationView')&&(!publication||expected.plannedObligationView!==recognitionPlannedObligationIntent||
     expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||Object.hasOwn(expected,'cashInspectionView')||
     Object.hasOwn(expected,'clarificationTargetDigest')||Object.hasOwn(expected,'clarificationProtocol')))return fail('AI_STATE_CHANGED');
@@ -119,6 +130,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
    ...(expected.plannedObligationView?{plannedObligationView:expected.plannedObligationView}:{}),
    ...(expected.cashInspectionView?{cashInspectionView:expected.cashInspectionView}:{}),
+   ...(expected.savingsTargetEdit?{savingsTargetEdit:expected.savingsTargetEdit}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
    ...(publication&&expected.clarificationProtocol?{clarificationProtocol:expected.clarificationProtocol}:{}),
    ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
@@ -199,6 +211,15 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
      result:{version:recognitionCheckpointVersion,status:'planless',planDigest:null,replayed:false,asOfRevision:row.expected.dataRevision,
       historical:false,understandingCalls:0}})||!exactSavedViewQuota(q))return fail('AI_STATE_CHANGED');
   }
+  let savedEdit:SavedSavingsTargetEdit|null=null;
+  if(Object.hasOwn(row.expected,'savingsTargetEdit')||Object.hasOwn(stored,'savingsTargetEdit')){
+   if(row.expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||marked.status!=='not_view'||hasDependencies||
+     checked.calls.length||Object.keys(stored).length!==3||Object.keys(checked).length!==4||Object.keys(authenticated).length!==2||
+     !exactSavedViewQuota(stored.reply.quota)||recordedBasis.certificate!==recognitionDigest(null)||
+     recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis))return fail('AI_STATE_CHANGED');
+   savedEdit=decodeSavedSavingsTargetEdit(stored.savingsTargetEdit,stored.staged,stored.reply,recordedBasis,recordedFrame,stored.reply.quota);
+   if(!savedEdit)return fail('AI_STATE_CHANGED');
+  }
   assertValidSignedStrictClarification(stored,recordedFrame,
    row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
   const requiredWindows=requiredRecognitionLedgerWindows(stored.staged.execution);
@@ -214,6 +235,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
   if(marked.status==='marked_view')cashSources.set(verified,{receipt:marked.receipt,text:row.request.body.text});
+  if(savedEdit)editSources.set(verified,{receipt:savedEdit,text:row.request.body.text});
   return verified;
  };
  // Shared, pure receipt interpretation. It authenticates no storage and
@@ -288,6 +310,30 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
 
  type Verified=Awaited<ReturnType<typeof readPublication>>;
  type Budget=ReturnType<typeof recognitionWorkBudget>;
+ // Separate display authority for the one active deferred child. The
+ // parent may be opened only at its authenticated immediate pin; no history scan.
+ const savingsTargetEditAnswer=async(db:PoolClient,active:RecognitionCheckpoint,verified:Verified,
+  now:{workspace:{revision:string};accessRevision:string;erasureRevision:string;timezone:string})=>{
+  const saved=editSources.get(verified),basis=verified.recordedBasis,e=verified.expected;
+  if(!saved||!isDeepStrictEqual(active,verified.checkpoint)||!verified.currentPeriodComparisonPolicy||!verified.currentLedgerWindowPolicy||
+    e.dataRevision!==now.workspace.revision||e.accessRevision!==now.accessRevision||e.erasureRevision!==now.erasureRevision||
+    e.timezone!==now.timezone)return fail('AI_STATE_CHANGED');
+  await guardGlobal(db,e,verified.inputGlobal);
+  const cycle=await analyzerCycle(db,userId);
+  if(!cycle||cycle.anchorExact!==basis.anchorAt||cycle.startExact!==basis.periodStart)return fail('AI_STATE_CHANGED');
+  const native=await readPublicationHead(db,saved.receipt.descriptor.parent);
+  if(!native||Object.hasOwn(native.expected,'savingsTargetEdit'))return fail('AI_STATE_CHANGED');
+  const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+  const issued=issueRecognitionCatalogSource(saved.receipt.descriptor.frame,saved.text,await yandexCatalogWithNameEvidence(db,userId),budget);
+  if(issued.status!=='issued')return fail('AI_STATE_CHANGED');
+  try{
+   const proof=proveRecognitionSavingsTargetEditSource(issued.source,basis,budget);
+   const p=proof&&prepareRecognitionSavingsTargetEdit(proof,issued.source,basis,saved.receipt.descriptor.parent,native,budget);
+   const answer=p&&projectSavedSavingsTargetEdit(saved.receipt,p,basis,budget);
+   return answer??fail('AI_STATE_CHANGED');
+  }catch(error){if(error instanceof TypeError||error instanceof RecognitionWorkLimit)return fail('AI_STATE_CHANGED');throw error;}
+  finally{retireRecognitionExtractionSource(issued.source);}
+ };
  // Keep the new source bound to its true frame and actual predecessor. Only
  // the parent interpreter sees the explicitly pinned native checkpoint.
  const asNativeBasis=(basis:JsonObject,pin:RecognitionCheckpoint)=>{
@@ -369,5 +415,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!view)return fail('AI_STATE_CHANGED');
   return view;
  };
- return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,prepareCashInspection,cashInspectionAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,historicalDisplay};
+ return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,prepareCashInspection,cashInspectionAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,historicalDisplay};
 }

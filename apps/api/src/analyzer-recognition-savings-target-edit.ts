@@ -10,14 +10,14 @@ import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extrac
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {proposeRecognitionScalarAt} from './analyzer-recognition-literal.ts';
 import type {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 
 const owner='savings_schedule',variant='registered',target='savings.target';
 const leaf=recognitionLeafSignature(owner),executionKey=recognitionExecutionKey(leaf);
-export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
+export {recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
 type Span=Readonly<{start:number;end:number}>;
 type Prior=NonNullable<Awaited<ReturnType<ReturnType<typeof recognitionPublicationReader>['readPublicationHead']>>>;
 const object=(value:unknown):value is JsonObject=>!!value&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype;

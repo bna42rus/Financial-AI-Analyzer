@@ -67,7 +67,15 @@ type PositiveComparison = Extract<ReturnType<typeof bindRecognitionLedgerCompari
 type PositiveCreditModes = Extract<ReturnType<typeof bindRecognitionLoanModes>, { status:'proven' }>;
 type LedgerPresentation = NonNullable<ReturnType<typeof verifyRecognitionLedgerPresentation> |
   ReturnType<typeof defaultRecognitionLedgerPresentation>>;
-type Meaning = RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type SavingsTargetEditMeaning = Readonly<{
+  mode:'savings_target_edit';
+  frame:RecognitionSavingsScheduleSource['frame'];
+  node:RecognitionSavingsScheduleSource['node'];
+  semantic:RecognitionSemantic;
+  expectedTask:JsonObject;
+  obligations:RecognitionSavingsScheduleSource['obligations'];
+}>;
+type Meaning = SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
@@ -105,6 +113,7 @@ type Runtime = Readonly<{
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
   writePlannedObligationFixture?:true;
   savingsScheduleFixtureRequestId?:string;
+  savingsTargetEditFixtureRequestId?:string;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
 const counterfactualParserProbes = new WeakSet<Runtime>();
@@ -126,7 +135,7 @@ export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
     writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
-    writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string}>,
+    writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -143,7 +152,8 @@ export function createRecognitionHttpTestRuntime(
     ...(options?.writePlannedObligationFixture===true?{writePlannedObligationFixture:true as const}:{}),
     ...(options?.plannedObligationFixture?{plannedObligationFixture:options.plannedObligationFixture}:{}),
     ...(options?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:options.plannedObligationFixtureRequestId}:{}),
-    ...(options?.savingsScheduleFixtureRequestId?{savingsScheduleFixtureRequestId:options.savingsScheduleFixtureRequestId}:{}) });
+    ...(options?.savingsScheduleFixtureRequestId?{savingsScheduleFixtureRequestId:options.savingsScheduleFixtureRequestId}:{}),
+    ...(options?.savingsTargetEditFixtureRequestId?{savingsTargetEditFixtureRequestId:options.savingsTargetEditFixtureRequestId}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
@@ -160,8 +170,10 @@ export function createRecognitionHttpCounterfactualParserProbe(
 }
 
 export function validateRecognitionHttpTestRuntime(runtime: Runtime, provider: AssistantProvider) {
-  const { certificate, savingsScheduleFixtureRequestId } = runtime;
-  if (savingsScheduleFixtureRequestId && (certificate || runtime.writeCashInspectionView || runtime.allowFreshCalculatorTopic ||
+  const { certificate, savingsScheduleFixtureRequestId, savingsTargetEditFixtureRequestId } = runtime;
+  if ((savingsScheduleFixtureRequestId || savingsTargetEditFixtureRequestId) &&
+      (savingsScheduleFixtureRequestId && savingsTargetEditFixtureRequestId ||
+       certificate || runtime.writeCashInspectionView || runtime.allowFreshCalculatorTopic ||
       runtime.writeSavingsHorizonClarification || runtime.writeLoanRateCadenceClarification || runtime.plannedObligationFixtureRequestId ||
       runtime.plannedObligationFixture || runtime.writePlannedObligationFixture))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
@@ -266,7 +278,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         '. В расчёте календарных дней: '+display.analysis.calendarDays+
         (fact.quality==='partial'?'. Полнота выписок не подтверждена.':'. Сверено по известным счетам.') } };
   }
-  const native = proof.mode === 'hypothetical_savings_schedule' && singleton && fact.provenance.owner === 'savings_schedule'
+  const native = (proof.mode === 'hypothetical_savings_schedule' || proof.mode === 'savings_target_edit') && singleton && fact.provenance.owner === 'savings_schedule'
     ? recognitionSavingsScheduleFixtureCapability()
     : typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
   const formula = fact.provenance.owner === formulaOwner;
@@ -418,6 +430,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const { question: original, requestId } = context.environment;
   const savingsScheduleFixtureSelected = runtime.savingsScheduleFixtureRequestId === requestId;
+  const savingsTargetEdit = runtime.savingsTargetEditFixtureRequestId === requestId ? context.savingsTargetEdit : undefined;
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
   let clarification: RecognitionPendingCalculatorClarification | null = null;
@@ -440,6 +453,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       p.frame.basisDigest === source!.frame.basisDigest &&
       (p.mode !== 'hypothetical_savings_schedule' ||
         savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
+      (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
       (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
@@ -466,7 +480,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     return { sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest, evidence: { authority: source ? 'issued' : 'unavailable' } };
   };
   const ledger = recognitionLedgerExecutionPorts(context, !!captureStage);
-  const savingsSchedulePort = savingsScheduleFixtureSelected ? resolveRecognitionSavingsScheduleFixture : undefined;
+  const savingsSchedulePort = savingsScheduleFixtureSelected || savingsTargetEdit ? resolveRecognitionSavingsScheduleFixture : undefined;
   const calculator = recognitionCalculatorExecutionPorts(savingsSchedulePort);
   function port(d: RecognitionExecution) {
     if (handledLedger(d.key) && d.owner === 'ledger') return ledger;
@@ -494,6 +508,25 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     extract: requireSource,
     bind: async (sourceReceipt, frame, budget) => {
+      if (savingsTargetEdit) {
+        const {target,node,descriptor}=savingsTargetEdit.admission;
+        if(!source||!savingsTargetEdit.matchesNode(source,node)||target.frame.basisDigest!==frame.basisDigest||
+           target.frame.sourceDigest!==frame.sourceDigest||target.frame.requestId!==frame.requestId)return refused();
+        const {id,action,subject,operation,parameters}=node;
+        const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id,action,subject,operation,parameters}]}));
+        // These are physical obligations only for the updated target. The
+        // other schedule inputs were authorized by the exact parent witness.
+        const obligations:RecognitionSavingsScheduleSource['obligations']=
+          (['role','value','unit'] as const).map(slot=>({id:'target-edit:'+slot,...target.spans[slot],
+           atom:{branch:id,owner:'savings_schedule',kind:'parameter',path:['parameters',...target.path],
+            normalized:target.amountMinor,role:'savings.target',unit:'RUB',polarity:'positive',scope:'hypothetical'}}));
+        const proof:SavingsTargetEditMeaning={mode:'savings_target_edit',frame:descriptor.frame,semantic,expectedTask:semantic.tasks[0]!,node,obligations};
+        proofs=[proof];
+        captureStage?.({stage:'verified_local_semantic',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
+          basisDigest:frame.basisDigest,semantic,mode:proof.mode,sourceProof:observedSourceProof(proof),
+          sourceProofs:[observedSourceProof(proof)]});
+        return {...sourceReceipt,partition:'exact_partition',branches:[detectorBranch('request',proof,'local',false)]};
+      }
       if (context.requiresCashInspectionView) {
         // An admitted saved inspection is a different C10 operation. Never
         // degrade it to a new calculation, an unrelated reply or model routing.
@@ -747,7 +780,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
             descriptor.adapter === 'purchase_analysis' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
-          (proofs.length === 1 && proofs[0]!.mode === 'hypothetical_savings_schedule') && !!savingsSchedulePort?.(descriptor, node.variant) ||
+          (proofs.length === 1 && (proofs[0]!.mode === 'hypothetical_savings_schedule' || proofs[0]!.mode === 'savings_target_edit')) &&
+            !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&
             descriptor.owner === formulaOwner && !!registeredGraphPorts) &&
         proofs.some(p => isDeepStrictEqual(p.node, node)) &&

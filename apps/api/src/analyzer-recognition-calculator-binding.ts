@@ -153,6 +153,36 @@ type Slot = Readonly<{key:string; normalized:JsonValue; native:JsonValue; source
   normalization?:Atom['normalization']; roleSpan:Span; valueSpan:Span; dischargesCategoryShadow?:true}>;
 type Lex=RecognitionExtractionSource['evidence']['lexical'][number];
 const loanAnnualRate='loan.annualRate' as const;
+const loanPrincipal='loan.principal' as const;
+const loanPrincipalCompanions=new Set([loanAnnualRate,'loan.months','loan.payment']);
+type NamedLoanPrincipalRef=Readonly<{role:Span;output:Span;connector?:Span}>;
+export type RecognitionLoanPrincipalRefSource=Readonly<{
+  frame:RecognitionSourceFrame; path:readonly [typeof loanPrincipal]; unit:'RUB';
+  draft:JsonObject; obligations:readonly Obligation[]; reference:NamedLoanPrincipalRef;
+}>;
+const principalRefSources=new WeakMap<RecognitionLoanPrincipalRefSource,{source:RecognitionExtractionSource;segment:Segment}>();
+
+/** One registered output label occupying the entire named money cell.
+ * The optional existing explicit result introducer is the same notation as
+ * the percentage binder; less specific from_result forms can mean a
+ * remainder or part instead of this exact output. */
+function namedReportTotal(source:RecognitionExtractionSource,lex:readonly Lex[],role:Span,rhs:Span,budget:RecognitionWorkBudget):NamedLoanPrincipalRef|null{
+  const {text}=source.evidence;
+  let output=rhs,connector:Span|undefined;
+  const colon=text.slice(rhs.start,rhs.end).indexOf(':');
+  if(colon>=0){
+    const prefix=trim(text,rhs.start,rhs.start+colon);
+    const hits=lex.filter(x=>x.kind==='marker'&&x.key==='from_result'&&x.start===prefix.start&&x.end===prefix.end);
+    if(hits.length!==1||labelFold(text.slice(prefix.start,prefix.end))!=='из результата')return null;
+    connector=prefix;
+    output=trim(text,rhs.start+colon+1,rhs.end);
+  }
+  budget.tick(lex.length+1);
+  const hits=lex.filter(x=>x.kind==='output'&&x.start===output.start&&x.end===output.end);
+  return hits.length===1&&hits[0]!.key==='report.total'
+    ? {role:{start:role.start,end:role.end},output,...(connector?{connector}:{})}:null;
+}
+
 const loanKnown=new Set(['loan.principal','loan.months','loan.payment']);
 type LoanRateGap = Readonly<{key:typeof loanAnnualRate;roleSpan:Span;valueSpan:Span;unqualifiedRate:RecognitionUnqualifiedLoanRate}>;
 type Assignment=Slot|LoanRateGap;
@@ -335,7 +365,8 @@ function admitCalculatorSource(source:RecognitionExtractionSource,semantic:Recog
  * original source is partitioned. This does not read accounts or perform actions. */
 function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment,
   missingMode:'none'|'deposit-v1'|'savings-horizon-source'|'savings-horizon-writer'|'savings-horizon-branch'='none',
-  observeLoanRateGap?: (proof:RecognitionLoanRateCadenceSourceProof) => void,newTopic?:RecognitionNewTopic) {
+  observeLoanRateGap?: (proof:RecognitionLoanRateCadenceSourceProof) => void,newTopic?:RecognitionNewTopic,
+  observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void) {
   if(!isIssuedRecognitionExtractionSource(source) || source.frame.basisDigest!==recognitionDigest(basis) ||
      basis.registryVersion!==recognitionWire.registry.version || basis.registryHash!==recognitionWire.registryHash ||
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
@@ -343,7 +374,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
      segment.end!==newTopic.body.end||missingMode!=='none'||observeLoanRateGap))return unresolved('unproved_new_topic');
   try {
     const {evidence:e}=source,t=e.text;
-    if(!observeLoanRateGap && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
+    if(!observeLoanRateGap && !observePrincipalRef && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
     }
     const extent=segment??{start:0,end:t.length,id:'calculator'};
@@ -395,7 +426,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // an unowned amount followed by an arbitrary percentage.
     if(!newTopic&&!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner))&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
-    let owner:string,head:Span,fields:Span[]=[];
+    let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[];
     if(named.size===1){
       const title=named.values().next().value!; owner=title.owner; head=title.head;const h=head;
@@ -456,6 +487,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       // A label can also name different domains. Only one slot of the
       // independently fixed owner may fit, and even that slot must consume
       // the entire right-hand side. Prefer nothing merely by dictionary rank.
+      if(observePrincipalRef&&segment&&owner==='loan'&&label&&matches.length===1&&matches[0]!.key===loanPrincipal){
+        const reference=namedReportTotal(source,lex,matches[0]!,trim(t,f.start+explicit+1,f.end),budget);
+        if(!reference||principalReference)return unresolved('unproved_loan_principal_reference');
+        principalReference=reference;
+        continue;
+      }
       const options:Assignment[]=[];
       for(const m of matches){
         const role=meta.roles.get(m.key)!; if(role.indexed||role.members.length!==1)continue;
@@ -501,13 +538,17 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const designLoanCadence=!!observeLoanRateGap&&!segment&&owner==='loan'&&!!loanRate&&
       missing.length===1&&gapKey===loanAnnualRate&&bound.length===loanKnown.size&&bound.every(x=>loanKnown.has(x.key));
     if(observeLoanRateGap&&!designLoanCadence)return unresolved('not_one_missing_loan_rate_cadence');
+    const designPrincipalRef=!!observePrincipalRef&&!!segment&&!!first&&owner==='loan'&&!!principalReference&&
+      missing.length===1&&gapKey===loanPrincipal&&bound.length===loanPrincipalCompanions.size&&
+      bound.every(x=>loanPrincipalCompanions.has(x.key));
+    if(observePrincipalRef&&!designPrincipalRef)return unresolved('not_one_missing_loan_principal');
     const designSavingsHorizon=(((missingMode==='savings-horizon-source'||missingMode==='savings-horizon-writer')&&!segment)||
       (missingMode==='savings-horizon-branch'&&!!segment))&&!!first&&owner===savingsGoal&&
       missing.length===1&&gapKey==='savings.months'&&bound.length===savingsHorizonKnown.size&&
       bound.every(x=>savingsHorizonKnown.has(x.key)&&!x.normalization);
     // C06 v1 is still deposit-only and cannot carry the separate
     // decimal-year provenance. Savings horizon uses a distinct draft version.
-    if(missing.length&&!designSavingsHorizon&&!designLoanCadence&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
+    if(missing.length&&!designSavingsHorizon&&!designLoanCadence&&!designPrincipalRef&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
         !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key)||
           x.normalization===exactDecimalYearTermPolicy)))
       return unresolved('missing_calculator_role');
@@ -527,6 +568,20 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     for(const x of bound){
       const path=['parameters',x.key];add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan,x.normalization);
       add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan,x.normalization);
+    }
+    if(designPrincipalRef&&segment&&principalReference){
+      const shape=recognitionCalculatorSlot(meta.key,meta.variant,[loanPrincipal],budget)?.slot;
+      if(meta.variant!=='registered'||shape?.role!==loanPrincipal||shape.type!=='money'||shape.unit!=='RUB'||
+          typeof native.annualRatePercent!=='string')return unresolved('unregistered_loan_principal_reference');
+      calculatorRateBasisPoints(native.annualRatePercent);
+      const draft=semantic.tasks[0]!;
+      if(!verifyCalculatorSourceClaims(draft,obligations,source,budget))return unresolved('calculator_coverage_unknown');
+      const proof:RecognitionLoanPrincipalRefSource=freezeRecognitionValue({
+        frame:source.frame,path:[loanPrincipal],unit:'RUB',draft,obligations,reference:principalReference,
+      });
+      principalRefSources.set(proof,{source,segment:Object.freeze({...segment})});
+      observePrincipalRef!(proof);
+      return unresolved('loan_principal_requires_result');
     }
     if(designLoanCadence&&loanRate){
       const schema=missing[0]?.[1].members[0]?.schema;
@@ -601,6 +656,19 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     throw error;
   }
 }
+/** Source-only incomplete loan branch: not C06, not an execution node,
+ * and never authority to fill the missing amount or refer to chat history. */
+export function proveRecognitionLoanPrincipalRefSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment:Segment){
+  let proof:RecognitionLoanPrincipalRefSource|undefined;
+  bindCalculatorSource(source,basis,budget,segment,'none',undefined,undefined,value=>{proof=value;});
+  return proof;
+}
+
+export function isRecognitionLoanPrincipalRefSource(proof:RecognitionLoanPrincipalRefSource,source:RecognitionExtractionSource,segment:Segment){
+  const issued=principalRefSources.get(proof);
+  return issued?.source===source&&isDeepStrictEqual(issued.segment,segment)&&isIssuedRecognitionExtractionSource(source);
+}
+
 /** Existing complete-user-query API remains unchanged for all callers.
  * The HTTP C06 coordinator will choose the broader result only for a whole
  * source, never for a segment or relationship. */

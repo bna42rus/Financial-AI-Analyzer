@@ -11,7 +11,10 @@ import {invokeRecognitionCalculator} from '../src/analyzer-recognition-calculato
 import {recognitionCalculatorExecutionPorts} from '../src/analyzer-recognition-calculator-execution.ts';
 import {executeRecognitionPlan} from '../src/analyzer-recognition-execute.ts';
 import {compileRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
-import {resolveRecognitionSavingsScheduleFixture} from '../src/analyzer-recognition-native-calculators.ts';
+import {recognitionSavingsScheduleFixtureCapability,resolveRecognitionSavingsScheduleFixture} from '../src/analyzer-recognition-native-calculators.ts';
+import {stageSavingsTargetEditStorage,savingsTargetEditPlaceholder}
+ from '../src/analyzer-recognition-savings-target-edit-publication.ts';
+import type {NextRecognitionPublicationReply,NextRecognitionStaged} from '../src/analyzer-next-store.ts';
 import {proveRecognitionSavingsScheduleSource} from '../src/analyzer-recognition-savings-schedule-source.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {prepareRecognitionPublication} from '../src/analyzer-recognition-publication.ts';
@@ -332,4 +335,65 @@ test('four unchanged A09-10 second-turn target literals fit the common sealed na
   assert.deepEqual(await lane.recheckLocked(db,admitted,source,basis,allowance(2)),checkpoint);
  }
  assert.equal(checked,88);
+});
+
+
+test('the actual signed deferred reader reproduces the exact native reply only while its direct owned source is available',async()=>{
+ const {checkpoint,next,db,data}=await recognizedParent();
+ const lane=recognitionSavingsTargetEditAdmission(scope,key),basis={...next,savingsTargetEdit:recognitionSavingsTargetEditVersion};
+ const text='Теперь цель 65000 рублей',source=issued(text,basis),admitted=await lane.admitLocked(db,source,basis,allowance());
+ assert.ok(admitted);
+ const current=async()=>true,reject=async()=>false,compiled=await compileRecognitionPlan({...source.frame,basis,nodes:[admitted.node],bindings:[]},
+  {current,verifyBinding:reject,verifyNode:async(node)=>lane.matchesNode(admitted,source,basis,node)},allowance());
+ const envelope=compiled.envelope;assert.ok(envelope);
+ const execution=await executeRecognitionPlan(envelope,{...recognitionCalculatorExecutionPorts(resolveRecognitionSavingsScheduleFixture),
+  current,claimExecution:current,verifyResultBinding:reject,materialize:async()=>{throw Error('UNEXPECTED_REF');},
+  validateMaterialized:async(_step,_d,sources)=>sources.length===0,classifyError:async()=>'global'},allowance());
+ const calculation=invokeRecognitionCalculator(executionKey,variant,admitted.node.parameters!,allowance());
+ const answer={calculation,registryVersion,mode:'deterministic' as const,text:recognitionSavingsScheduleFixtureCapability().render(calculation)};
+ const stage:NextRecognitionStaged={planDigest:envelope.planDigest,execution,outcomes:[{id:'request',status:'semantic_ready',nodes:[admitted.node]}]};
+ const detached=stageSavingsTargetEditStorage(admitted,stage,answer);assert.ok(detached);
+ assert.equal(stageSavingsTargetEditStorage(admitted,stage,{...answer,text:'Другой результат'}),null);
+ assert.doesNotMatch(JSON.stringify(detached),/"calculation"|"rows"|"savings\.initialCapital"|"savings\.additions"/u);
+ const childExpected:Parameters<typeof reader.recognitionBasis>[0]['expected']={...originalExpected,checkpointHead:checkpoint.head,checkpointMac:checkpoint.mac,savingsTargetEdit:recognitionSavingsTargetEditVersion};
+ const childRequest={...request,body:{...request.body,id:childId,text}};
+ const childRow={...row,id:childId,request:childRequest,expected:childExpected,input:{now:childTime,global}};
+ assert.deepEqual(reader.recognitionBasis(childRow,true),basis);
+ const reply:NextRecognitionPublicationReply={id:childId,answer:{...detached.answer,generation:scope.generation,revision:'7',computedAt:childTime},
+  quota:{available:false,limit:null,used:0,remaining:null,periodStart:null,resetAt:null,warning:null},
+  result:{version:recognitionCheckpointVersion,status:'planless',planDigest:null,replayed:false,asOfRevision:'7',
+   historical:false,understandingCalls:0}};
+ const fingerprint=hex(nextStoreVersion+'\0'+stableJSON(childRequest));
+ const stored={reply,staged:detached.stage,savingsTargetEdit:detached.receipt};
+ const publication=prepareRecognitionPublication({requestId:childId,requestFingerprint:fingerprint,sourceDigest:source.frame.sourceDigest,
+  basisDigest:source.frame.basisDigest,scope,planDigest:null,resultDigest:recognitionDigest(stored),
+  dependencyDigest:recognitionDigest({transactions:[],statementFiles:[]})},key);
+ const child={version:recognitionCheckpointVersion,head:childId,mac:publication.mac} as const;
+ const childDb={async query(sql:string,args:unknown[]){
+  if(sql.includes('FROM finance.analyzer_globals'))return {rows:[{revision:'0',invalidated:false,snapshot:global,generation:scope.generation}]};
+  if(/FROM finance\.(account|category|counterparty) WHERE/u.test(sql))return {rows:[]};
+  if(args[1]!==childId)return db.query(sql,args);
+  if(sql.includes('FROM finance.analyzer_task_request'))return {rows:[{...childRow,reply}]};
+  if(sql.includes('FROM finance.analyzer_message'))return {rows:[{chat_id:scope.chatId,question:text,answer:reply.answer,
+   request:childRequest.body,context:null,action_id:null}]};
+  if(sql.includes('FROM finance.assistant_run'))return {rows:[{workflow:nextStoreVersion,receipt:{fingerprint,calls:[],
+   result:stored,conversation:{publication,checkpoint:child}}}]};
+  if(sql.includes('FROM finance.analyzer_statement_dependency')||sql.includes('FROM finance.analyzer_dependency'))return {rows:[]};
+  throw Error('Unexpected readonly query: '+sql);
+ }} as unknown as Parameters<typeof reader.readPublicationHead>[0];
+ const verified=await reader.readPublicationHead(childDb,child);assert.ok(verified);
+ const now={workspace:{revision:'7'},accessRevision:'5',erasureRevision:'2',timezone:'Europe/Moscow'};
+ const projected=await reader.savingsTargetEditAnswer(childDb,child,verified,now);
+ assert.deepEqual(projected,{...answer,generation:scope.generation,revision:'7',computedAt:childTime});
+ assert.equal(verified.stored.reply.answer.text,savingsTargetEditPlaceholder);
+ assert.equal(verified.stored.reply.answer.calculation,undefined);
+ await assert.rejects(reader.savingsTargetEditAnswer(childDb,checkpoint,verified,now),/AI_STATE_CHANGED/);
+ await assert.rejects(reader.savingsTargetEditAnswer(childDb,child,structuredClone(verified),now),/AI_STATE_CHANGED/);
+ await assert.rejects(reader.savingsTargetEditAnswer(childDb,child,verified,{...now,erasureRevision:'3'}),/AI_STATE_CHANGED/);
+ const original=data.message.question;
+ data.message.question='Иное исходное сообщение';
+ await assert.rejects(reader.savingsTargetEditAnswer(childDb,child,verified,now),/AI_STATE_CHANGED/);
+ data.message.question=original;
+ data.parentExists=false;
+ await assert.rejects(reader.savingsTargetEditAnswer(childDb,child,verified,now),/AI_STATE_CHANGED/);
 });
