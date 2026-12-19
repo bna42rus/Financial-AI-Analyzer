@@ -245,7 +245,11 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   const { text } = evidence;
   const indexedAmount=destination.executionKey===scheduleKey&&destination.variant==='registered'&&destination.path.length===3&&
     destination.path[0]==='savings.additions'&&schedulePosition(destination.path[1])&&destination.path[2]==='savings.additions.amount';
-  if (destination.mode !== 'hypothesis' || !indexedAmount&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
+  const indexedTax=destination.executionKey==='exec:compute:tax:tax_by_rules'&&destination.variant==='registered'&&destination.path.length===3&&
+    destination.path[0]==='tax.bands'&&schedulePosition(destination.path[1])&&destination.path[1]<20&&
+    (destination.path[2]==='tax.bands.rate'||destination.path[2]==='tax.bands.upTo');
+  const indexed=indexedAmount||indexedTax;
+  if (destination.mode !== 'hypothesis' || !indexed&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
   try {
@@ -255,8 +259,9 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
-    const key=destination.path[indexedAmount?2:0] as string;
-    const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget);
+    const key=destination.path[indexed?2:0] as string;
+    const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
+      indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':undefined);
     if (!registered || registered.slot.role !== key) return unresolved('slot_or_unit');
     const {slot}=registered;
     let unit = trim(text, n.end, rhs.end);
@@ -325,7 +330,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     const normalized = slot.type === 'money'
       ? (scaled ? scaleExactRubles(n.value,scaled.places) : calculatorRublesMinor(n.value))
       : normalization?.canonical ??
-      (destination.confirmKnownLoanAnnualRate&&loanRate&&sourceUnit==='percent_per_year'&&!n.consumedScale?canonicalDecimal(n.value):n.value);
+      ((destination.confirmKnownLoanAnnualRate&&loanRate&&sourceUnit==='percent_per_year'||indexedTax&&key==='tax.bands.rate'&&sourceUnit==='percent')&&
+        !n.consumedScale?canonicalDecimal(n.value):n.value);
     if(normalized===null)return unresolved('invalid_value');
     const decoded = registered.decode(normalized);
     return freezeRecognitionValue({ status: 'scalar_proposal' as const, frame: { requestId: frame.requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest },

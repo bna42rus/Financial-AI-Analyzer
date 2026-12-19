@@ -6,9 +6,11 @@ import {investmentCashflowSchema,validateInvestmentCashflow,calculateInvestmentC
 import type {InvestmentCashflow} from './investment-cashflow.ts';
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const en=(v:readonly string[])=>({type:'string',enum:v}),money={type:'string',minLength:1,maxLength:40,pattern:'^(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'},month={type:'integer',minimum:1,maximum:600};
+const hypotheticalTaxSchema=closed({kind:en(['tax_by_rules']),incomeRubles:money,exemptionRubles:money,rounding:en(['kopeck','ruble']),
+ bands:{type:'array',minItems:1,maxItems:20,items:closed({upToRubles:{anyOf:[money,{type:'null'}]},ratePercent:money})}});
 export const planningSchemas=[
  closed({kind:en(['investment_change']),initialRubles:money,changePercent:{...money,pattern:'^-?(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'},feesRubles:money}),
- closed({kind:en(['tax_by_rules']),incomeRubles:money,exemptionRubles:money,rounding:en(['kopeck','ruble']),bands:{type:'array',minItems:1,maxItems:20,items:closed({upToRubles:{anyOf:[money,{type:'null'}]},ratePercent:money})}}),
+ hypotheticalTaxSchema,
  closed({kind:en(['insurance_case']),premiumRubles:money,insuredLimitRubles:money,deductibleRubles:money,deductibleKind:en(['conditional','unconditional']),lossRubles:money}),
  closed({kind:en(['savings_schedule']),initialRubles:money,annualRatePercent:money,months:month,targetRubles:money,additions:{type:'array',maxItems:120,items:closed({month,amountRubles:money})}},['kind','initialRubles','annualRatePercent','months','additions']),
 ];
@@ -42,6 +44,29 @@ export function calculateInvestmentTrajectory(raw:unknown,parseMoney:(v:string)=
  metric("management_fees",'Регулярные комиссии',managementFees),metric("exit_fee",'Комиссия при выходе',exitFee),metric("capital_shortfall",'Максимальный дефицит относительно внесённых средств',maxShortfall)
  ],assumptions:['Условная номинальная годовая доходность / 12 применяется к капиталу на начало месяца; результат реинвестируется. Затем комиссия за управление (годовой процент / 12 от стоимости после изменения), потом взнос в конце месяца. Округление до копейки.','Разовая комиссия при выходе вычитается после последнего взноса; месячные строки показывают стоимость до неё. Отрицательный итог означает непокрытые внешними средствами издержки.','Это детерминированная траектория, не прогноз, не оценка вероятности убытков и не модель конкретной ценной бумаги. Налоги, инфляция и ликвидность не включены.']};
 }
+type HypotheticalTaxInput=Extract<PlanningInput,{kind:'tax_by_rules'}>;
+function normalizeHypotheticalTaxRates(input:HypotheticalTaxInput,moneyMinor:(v:string)=>string){
+ const minor=(v:string)=>BigInt(moneyMinor(v));
+ const income=minor(input.incomeRubles),exemption=minor(input.exemptionRubles),base=income>exemption?income-exemption:0n;
+ let previous=0n;
+ const bands=input.bands.map((band,i)=>{
+  const upper=band.upToRubles===null?null:minor(band.upToRubles);
+  if(upper!==null&&upper<=previous||upper===null&&i!==input.bands.length-1)fail('CALCULATOR_TAX_BANDS_INVALID');
+  const rateBasisPoints=minor(band.ratePercent);
+  if(rateBasisPoints>10000n)fail();
+  const width=upper===null?null:upper-previous;
+  if(upper!==null)previous=upper;
+  return {width,rateBasisPoints};
+ });
+ if(bands.at(-1)?.width!==null&&previous<base)fail('CALCULATOR_TAX_BANDS_INCOMPLETE');
+ return {income,exemption,base,bands};
+}
+/** A typed scenario preflight, not a simulator or interpretation of statute.
+ * C04 and the executable calculator check exactly the same band rules. */
+export function validateHypotheticalTaxRules(raw:unknown,moneyMinor:(value:string)=>string){
+ assertClosedSchema(raw,hypotheticalTaxSchema);
+ normalizeHypotheticalTaxRates(raw as HypotheticalTaxInput,moneyMinor);
+}
 export function calculatePlanning(raw:PlanningInput,parseMoney:(v:string)=>string):PlanningResult{
  assertClosedSchema(raw,{anyOf:planningSchemas});const input=structuredClone(raw),amount=(s:string)=>BigInt(parseMoney(s)),rate=(s:string,max=100000n)=>{const n=amount(s);if(n>max)fail();return n;};
  const r:PlanningResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Финансовый сценарий',metrics:[],rows:[],assumptions:['Использованы введённые условия. Применимость договора, льготы или налоговой нормы к пользователю этим арифметическим расчётом не подтверждается.']},add=(metricId:string|null,label:string,value:bigint,unit:'money'|'percent'='money')=>r.metrics.push({...(metricId?{metricId}:{}),label,value:value.toString(),unit});
@@ -49,11 +74,13 @@ export function calculatePlanning(raw:PlanningInput,parseMoney:(v:string)=>strin
   const initial=amount(input.initialRubles),change=(input.changePercent.startsWith('-')?-1n:1n)*rate(input.changePercent.replace(/^-/u,'')),fees=amount(input.feesRubles);if(change< -10000n)fail();const gross=round(initial*(10000n+change),10000n),net=gross-fees;
   r.title='Сценарий изменения стоимости';add(null,'Начальная сумма',initial);add(null,'Изменение стоимости',change,'percent');add(null,'Стоимость до комиссий',gross);add("cost",'Комиссии',fees);add("ending",'Чистая стоимость после издержек',net);add("net_result",'Финансовый результат',net-initial);r.assumptions.push('Процент задан за весь рассматриваемый сценарий, не объявляется годовой доходностью. Рост и падение — условия модели, не прогноз. Налоги не включены. Если комиссии превышают стоимость, разницу потребуется покрыть другими деньгами.');
  }else if(input.kind==='tax_by_rules'){
-  const income=amount(input.incomeRubles),exemption=amount(input.exemptionRubles),base=income>exemption?income-exemption:0n;let previous=0n,remaining=base,tax=0n;
-  for(const [i,band]of input.bands.entries()){
-   const upper=band.upToRubles===null?null:amount(band.upToRubles);if(upper!==null&&upper<=previous||upper===null&&i!==input.bands.length-1)fail('CALCULATOR_TAX_BANDS_INVALID');const bps=rate(band.ratePercent,10000n),size=upper===null?remaining:upper-previous,used=remaining<size?remaining:size;tax+=round(used*bps,10000n);remaining-=used;if(upper!==null)previous=upper;
+  const {income,exemption,base,bands}=normalizeHypotheticalTaxRates(input,parseMoney);
+  let remaining=base,tax=0n;
+  for(const {width,rateBasisPoints} of bands){
+   const used=width===null||width>remaining?remaining:width;
+   tax+=round(used*rateBasisPoints,10000n);remaining-=used;
   }
-  if(remaining)fail('CALCULATOR_TAX_BANDS_INCOMPLETE');if(input.rounding==='ruble')tax=round(tax,100n)*100n;r.title='Налог по заданным правилам';add(null,'Доход',income);add(null,'Заданная необлагаемая сумма',exemption);add(null,'Расчётная база',base);add("tax",'Налог',tax);r.assumptions.push('Пороги ступеней относятся к базе после вычитания заданной необлагаемой суммы. Каждая ступень округляется до копейки; итог '+(input.rounding==='ruble'?'до целого рубля.':'до копейки.')+' Правила, период, статус и право на освобождение должны быть проверены отдельно.');
+if(input.rounding==='ruble')tax=round(tax,100n)*100n;r.title='Налог по заданным правилам';add(null,'Доход',income);add(null,'Заданная необлагаемая сумма',exemption);add(null,'Расчётная база',base);add("tax",'Налог',tax);r.assumptions.push('Пороги ступеней относятся к базе после вычитания заданной необлагаемой суммы. Каждая ступень округляется до копейки; итог '+(input.rounding==='ruble'?'до целого рубля.':'до копейки.')+' Правила, период, статус и право на освобождение должны быть проверены отдельно.');
  }else if(input.kind==='insurance_case'){
   const premium=amount(input.premiumRubles),limit=amount(input.insuredLimitRubles),deductible=amount(input.deductibleRubles),loss=amount(input.lossRubles),eligible=input.deductibleKind==='conditional'?(loss>deductible?loss:0n):(loss>deductible?loss-deductible:0n),payout=eligible<limit?eligible:limit;r.title='Страховой сценарий по условиям';add(null,'Убыток в сценарии',loss);add("payout",'Расчётная выплата',payout);add("shortfall",'Непокрытая часть убытка',loss-payout);add(null,'Страховая премия',premium);add("cost",'Общие расходы пользователя',premium+loss-payout);r.assumptions.push('Сценарий предполагает, что событие признано страховым и иных исключений нет. Условная франшиза: при превышении порога франшиза не вычитается. Безусловная — вычитается из каждого убытка. Это не обещание выплаты страховщиком.');
  }else{

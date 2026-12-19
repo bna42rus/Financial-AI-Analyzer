@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
+import {proveRecognitionHypotheticalTaxSource} from './analyzer-recognition-tax-by-rules-source.ts';
 import { loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
 import { calculatorRateBasisPoints, calculatorRublesMinor, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {loanPrepaymentListKey,proveRecognitionLoanPrepaymentsField} from './analyzer-recognition-loan-prepayments.ts';
 import { recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
@@ -138,8 +140,27 @@ const namedScalarScenarios = new Map([
   ['сценарий вложения','investment_change'],
   ['сценарий инвестиций','investment_change'],
   ['изменение стоимости инвестиций','investment_change'],
+  ['страховой сценарий','insurance_case'],
+  ['гипотетический страховой сценарий','insurance_case'],
 ] as const);
 const investmentInitialAlias='начальная сумма';
+const insuranceOwner='insurance_case';
+const namedInsuranceFields:ReadonlyMap<string,Readonly<{name:string;label:readonly string[];type:'money'|'enum'}>>=new Map([
+ ['insurance.premium',{name:'premiumRubles',label:['премия','страховая премия'],type:'money'}],
+ ['insurance.insuredLimit',{name:'insuredLimitRubles',label:['лимит','страховой лимит'],type:'money'}],
+ ['insurance.deductible',{name:'deductibleRubles',label:['франшиза'],type:'money'}],
+ ['insurance.deductibleKind',{name:'deductibleKind',label:['вид франшизы'],type:'enum'}],
+ ['insurance.loss',{name:'lossRubles',label:['убыток','ущерб'],type:'money'}],
+] as const);
+type InsurancePremise='covered-event'|'no-other-exclusions';
+const insurancePremiseLabels:ReadonlyMap<string,InsurancePremise>=new Map([
+ ['событие признано страховым','covered-event'],
+ ['иных исключений нет','no-other-exclusions'],
+ ['других исключений нет','no-other-exclusions'],
+]);
+const insuranceDeductibleNames:ReadonlyMap<string,string>=new Map([
+ ['условная','conditional'],['безусловная','unconditional'],
+]);
 
 function pieces(t:string, s:Span,budget:RecognitionWorkBudget) {
   // "," can be a decimal separator. A bare comma between digits never
@@ -166,11 +187,19 @@ const loanAnnualRate='loan.annualRate' as const;
 const loanPrincipal='loan.principal' as const;
 // Shorthand is a local grammar of an explicitly titled loan, not a global
 // dictionary alias. Resolve it through the active scalar/enum slot below.
-const namedLoanAliases:ReadonlyMap<string,Readonly<{name:string;label:string;type:string;unit?:string}>>=new Map([
+type NamedFieldAliases=ReadonlyMap<string,Readonly<{name:string;label:string;type:string;unit?:string}>>;
+const namedLoanAliases:NamedFieldAliases=new Map([
  [loanPrincipal,{name:'principalRubles',label:'сумма',type:'money',unit:'RUB'}],
  [loanAnnualRate,{name:'annualRatePercent',label:'ставка',type:'percentage',unit:'percent_per_year'}],
  ['loan.months',{name:'months',label:'срок',type:'integer',unit:'month'}],
  ['loan.payment',{name:'payment',label:'схема',type:'enum'}],
+] as const);
+// Compatibility labels of the *named* deposit, resolved through the
+// existing roles. Neither 'ставка' nor 'капитализация' establishes cadence.
+const namedDepositAliases:NamedFieldAliases=new Map([
+ ['deposit.principal',{name:'principalRubles',label:'сумма',type:'money',unit:'RUB'}],
+ ['deposit.annualRate',{name:'annualRatePercent',label:'ставка',type:'percentage',unit:'percent_per_year'}],
+ ['deposit.months',{name:'months',label:'срок',type:'integer',unit:'month'}],
 ] as const);
 const loanPrincipalCompanions=new Set([loanAnnualRate,'loan.months','loan.payment']);
 type NamedLoanPrincipalRef=Readonly<{role:Span;output:Span;connector?:Span}>;
@@ -408,6 +437,14 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const {evidence:e}=source,t=e.text;
     if(!observeLoanRateGap && !observePrincipalRef && !observeLoanTermsDraft && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
+      const tax=proveRecognitionHypotheticalTaxSource(source,budget);
+      if(tax){
+        const {leaf,surface,variant}=owners.get('tax_by_rules')!;
+        const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:tax.semanticParameters}]}));
+        const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant,proof:'true',
+          parameters:tax.parameters,requestedOutputs:[recognitionResultKey]};
+        return admitCalculatorSource(source,semantic,node,tax.obligations,budget)??unresolved('calculator_coverage_unknown');
+      }
     }
     const extent=segment??{start:0,end:t.length,id:'calculator'};
     if(!Number.isSafeInteger(extent.start)||!Number.isSafeInteger(extent.end)||extent.start<0||extent.end>t.length||
@@ -423,7 +460,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       categoryShadow=entity;
     }
     // Keep unit abbreviations that own a full stop. Only one closing punctuation is grammar.
-    if(/[?!]/u.test(t[body.end-1]!) || (t[body.end-1]==='.' && !e.lexical.some(x=>x.kind==='unit'&&x.end===body.end)))
+    const terminal=t[body.end-1];
+    if(/[?!]/u.test(terminal??'') || (terminal==='.' && !e.lexical.some(x=>x.kind==='unit'&&x.end===body.end)))
       body=trim(t,body.start,body.end-1);
     const lex=e.lexical.filter(x=>!x.quoted&&x.start>=body.start&&x.end<=body.end);
     const first=lex.find(x=>x.start===body.start&&x.kind==='action'&&x.key==='compute'&&arithmetic.has(fold(t.slice(x.start,x.end))));
@@ -467,7 +505,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change')&&
+    if(!newTopic&&!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||x.owner===insuranceOwner)&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[];
@@ -501,13 +539,35 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       }
     }
     const meta=owners.get(owner)!;
-    // The title and its colon delimit a whole standalone registered loan.
-    // Do not widen unlabeled nominal phrases, mixed branches/Refs, or title
-    // recovery from context. RHS proof/duplicates still take the same path.
-    const shortLoanFields=owner==='loan'&&meta.variant==='registered'&&!segment&&named.size===1&&
-      /^\s*:/u.test(t.slice(head.end,after.end));
+    // Abbreviated roles have authority only within a complete standalone
+    // registered product title and colon, not as defaults or context edits.
+    const shortProductFields=meta.variant==='registered'&&!segment&&named.size===1&&
+      /^\s*:/u.test(t.slice(head.end,after.end))?(owner==='loan'?namedLoanAliases:
+        owner==='deposit'?namedDepositAliases:null):null;
+    const shortLoanFields=owner==='loan'&&shortProductFields!==null;
+    if(shortLoanFields)budget.tick(1+lex.length);
+    const prepaymentHeads=shortLoanFields?new Set(lex.filter(x=>x.kind==='parameter'&&x.key===loanPrepaymentListKey).map(x=>x.start)):null;
+    const prepaymentFields=prepaymentHeads?fields.filter(f=>prepaymentHeads.has(f.start)):[];
+    if(prepaymentFields.length>1||prepaymentFields.length&&(observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft))
+      return unresolved('unproved_loan_prepayment_input');
+    const prepaymentField=prepaymentFields[0],prepayments=prepaymentField?
+      proveRecognitionLoanPrepaymentsField(source,prepaymentField,budget):null;
+    if(prepaymentField&&!prepayments)return unresolved('unproved_loan_prepayment_input');
+    const namedInsurance=owner===insuranceOwner&&meta.variant==='registered'&&!segment&&!newTopic&&named.size===1;
+    // A final “событие признано страховым?” or “других исключений нет?”
+    // is not a stated premise. Do not lose that distinction during trim.
+    if(namedInsurance&&/[?!]/u.test(terminal??''))return unresolved('insurance_premises_require_statements');
+    const premises=new Map<InsurancePremise,Span>();
     for(const f of fields){
       budget.tick(lex.length+1);
+      if(f===prepaymentField)continue;
+      if(namedInsurance){
+        const premise=insurancePremiseLabels.get(labelFold(t.slice(f.start,f.end)));
+        if(premise){
+          if(premises.has(premise))return unresolved('duplicate_insurance_premise');
+          premises.set(premise,f);continue;
+        }
+      }
       const explicit=t.slice(f.start,f.end).indexOf(':');
       const label=explicit<0?undefined:trim(t,f.start,f.start+explicit);
       const matches=lex.flatMap<FieldRole>(x=>{
@@ -526,7 +586,18 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         if(end!==undefined&&end<f.end&&!matches.some(x=>x.key==='investment.initial'&&x.end===end))
           matches.push({start:f.start,end,key:'investment.initial'});
       }
-      if(namedGoal||shortLoanFields){
+      if(namedInsurance)for(const [key,role] of meta.roles){
+        const field=namedInsuranceFields.get(key),entry=role.members[0];
+        if(!field||role.indexed||role.members.length!==1||entry?.name!==field.name||entry.schema.role!==key||
+           entry.schema.type!==field.type||(field.type==='money'&&entry.schema.unit!=='RUB'))continue;
+        for(const alias of field.label){
+          const end=label?(labelFold(t.slice(label.start,label.end))===alias?label.end:undefined):
+            ownedAliasEnd(t,f.start,f.end,alias);
+          if(end!==undefined&&end<f.end&&!matches.some(x=>x.key===key&&x.start===f.start&&x.end===end))
+            matches.push({start:f.start,end,key});
+        }
+      }
+      if(namedGoal||shortProductFields){
         // Native named compatibility labels have authority only inside this
         // independently fixed owner. Use its active singleton role layout.
         for(const [key,role] of meta.roles){
@@ -538,7 +609,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             if(!Object.hasOwn(savingsGoalLexical.fields,nativeName))continue;
             alias=savingsGoalLexical.fields[nativeName as keyof typeof savingsGoalLexical.fields];
           }else{
-            const field=namedLoanAliases.get(key);
+            const field=shortProductFields?.get(key);
             if(!field||field.name!==nativeName||entry.schema.role!==key||entry.schema.type!==field.type||
               ('unit'in field&&entry.schema.unit!==field.unit))continue;
             alias=field.label;
@@ -571,13 +642,31 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             if(value===undefined)continue;
             options.push({key:m.key,normalized:value,native:value,sourceUnit:null,roleSpan:m,valueSpan:rhs});
           }
+          if(owner==='deposit'&&shortProductFields&&m.key==='deposit.capitalization'&&slot.type==='boolean'&&
+              labelFold(t.slice(m.start,m.end))==='капитализация'){
+            const mode=labelFold(t.slice(rhs.start,rhs.end));
+            const value=mode==='ежемесячная'||mode==='ежемесячно'?true:mode==='нет'||mode==='отсутствует'?false:undefined;
+            if(value!==undefined&&!options.some(x=>'normalized' in x&&x.key===m.key&&x.normalized===value))
+              options.push({key:m.key,normalized:value,native:value,sourceUnit:null,roleSpan:m,valueSpan:rhs});
+          }
+          if(namedInsurance&&m.key==='insurance.deductibleKind'){
+            const value=insuranceDeductibleNames.get(labelFold(t.slice(rhs.start,rhs.end)));
+            if(value&&slot.values?.includes(value)&&!options.some(x=>x.key===m.key&&'normalized'in x&&x.normalized===value))
+              options.push({key:m.key,normalized:value,native:value,sourceUnit:null,roleSpan:m,valueSpan:rhs});
+          }
         }else{
           const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[m.key],
-            mode:'hypothesis',allowAbbreviatedMoneyScale:true,normalizationScope:goals.has(owner)?'complete_nominal_fixed_product':'registered_calendar_term',
+            mode:'hypothesis',allowAbbreviatedMoneyScale:true,// Exact zero is cadence-invariant in the existing fixed loan rule.
+            // A bare nonzero rate or an incomplete prepayment loan still fails.
+            normalizationScope:goals.has(owner)||prepayments&&m.key===loanAnnualRate?'complete_nominal_fixed_product':'registered_calendar_term',
             ...(owner===goalTerm&&m.key==='savings.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs,
             observeLoanRateGap&&!segment&&owner==='loan'&&m.key===loanAnnualRate&&
             !lex.some(x=>x.kind==='unit'&&(x.key==='percent_per_year'||x.key==='percent_per_month')&&overlap(m,x))?
               unknown=>options.push(pendingLoanRate(m,rhs,unknown)):undefined);
+          // The registry unit is a destination, not evidence that the
+          // author stated RUB. Each insurance amount must own its actual unit.
+          if(namedInsurance&&(val.status!=='scalar_proposal'||val.sourceUnit!=='RUB'))
+            return unresolved('insurance_amount_requires_explicit_rub');
           if(val.status==='scalar_proposal'&&!(owner===goalBudget&&m.key===budgetCommitments&&
             val.normalizedValue!=='0'&&!m.separateCommitments)){
             // This local recipe accepts no ledger operands. A strict category
@@ -604,8 +693,11 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         return unresolved('unproved_calculator_assignment');
       keepAssignment(options[0]!,bound,unqualifiedRates);
     }
+    if(owner===insuranceOwner&&(!namedInsurance||premises.size!==2||bound.length!==namedInsuranceFields.size))
+      return unresolved('insurance_case_premises_or_terms_unproved');
     if(categoryShadow&&!bound.some(x=>x.dischargesCategoryShadow))return unresolved('ambiguous_source');
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
+    if(prepayments&&missing.length)return unresolved('loan_prepayment_requires_complete_terms');
     if(missing.length&&bound.some(x=>x.normalization===abbreviatedMoneyScalePolicy))
       return unresolved('scaled_money_requires_complete_calculator');
     const gapKey=missing[0]?.[0], loanRate=unqualifiedRates.length===1?unqualifiedRates[0]:undefined;
@@ -633,9 +725,13 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       return unresolved('missing_calculator_role');
     const parameters=Object.fromEntries(bound.map(x=>[x.key,x.normalized]));
     const native=Object.fromEntries(bound.map(x=>[meta.roles.get(x.key)!.members[0]!.name,x.native]));
+    if(prepayments){
+      parameters[loanPrepaymentListKey]=prepayments.rows.map(row=>row.encoded);
+      native.prepayments=prepayments.rows.map(row=>row.native);
+    }
     const task={...meta.surface,...(segment&&!newTopic?{id:extent.id}:{}),parameters},semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
     const obligations:Obligation[]=[];
-    const add=(id:string,kind:Atom['kind'],path:string[],value:JsonValue,role:string,unit:string|null,s:Span,normalization?:Atom['normalization'])=>{
+    const add=(id:string,kind:Atom['kind'],path:(string|number)[],value:JsonValue,role:string,unit:string|null,s:Span,normalization?:Atom['normalization'])=>{
       obligations.push({id:extent.id+':'+id,atom:{branch:extent.id,owner,kind,path,normalized:value,role,unit,...(normalization?{normalization}:{}),polarity:'positive',scope:'hypothetical'},start:s.start,end:s.end});
     };
     add('intent','intent',['action'],meta.surface.action,first||goalQuestion?'arithmetic_calculation':goals.has(owner)?'complete_hypothetical_goal':'complete_hypothetical_product',null,first??goalQuestion??head);
@@ -644,6 +740,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(newTopic)add('new-topic','intent',['action'],meta.surface.action,'explicit_new_task',null,newTopic.prefix);
     add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,head);
     add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,head);
+    // Premises prove the scope of the hypothetical compute intent; they
+    // are not fields of a policy, provider facts or extra calculator inputs.
+    for(const [premise,span] of premises)
+      add('insurance:'+premise,'intent',['action'],meta.surface.action,'insurance_assumption:'+premise,null,span);
     for(const x of bound){
       const path=['parameters',x.key];add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan,x.normalization);
       add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan,x.normalization);
@@ -656,6 +756,18 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       if(!verifyCalculatorSourceClaims(draft,obligations,source,budget))return unresolved('calculator_coverage_unknown');
       observeLoanTermsDraft!(freezeRecognitionValue({frame:source.frame,draft,obligations}));
       return unresolved('explicit_loan_terms_required');
+    }
+    if(prepayments){
+      const path=['parameters',loanPrepaymentListKey];
+      add(loanPrepaymentListKey+':role','parameter',path,parameters[loanPrepaymentListKey]!,loanPrepaymentListKey,null,prepayments.label);
+      for(const [i,row] of prepayments.rows.entries()){
+        for(const [role,span,unit] of [
+          ['loan.prepayments.month',row.month,'schedule_month_index'],
+          ['loan.prepayments.amount',row.amount,'RUB'],
+          ['loan.prepayments.amount',row.currency,'RUB'],
+          ['loan.prepayments.strategy',row.strategy,null],
+        ] as const)add(role+':'+i+':'+span.start,'parameter',[...path,i,role],row.encoded[role],role,unit,span);
+      }
     }
     if(designPrincipalRef&&segment&&principalReference){
       const shape=recognitionCalculatorSlot(meta.key,meta.variant,[loanPrincipal],budget)?.slot;
@@ -737,7 +849,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(owner===goalTerm&&parameters['savings.target']==='0')return unresolved('nonpositive_goal_term_target');
     parseCalculatorInput({kind:owner,...native});
     const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters,
-      ...(owner==='investment_change'?{requestedOutputs:[recognitionResultKey]}:{})};
+      ...(owner==='investment_change'||owner===insuranceOwner||prepayments?{requestedOutputs:[recognitionResultKey]}:{})};
     return admitCalculatorSource(source,semantic,node,obligations,budget)??unresolved('calculator_coverage_unknown');
   }catch(error){
     if(error instanceof RecognitionWorkLimit)return unresolved('work_limit');

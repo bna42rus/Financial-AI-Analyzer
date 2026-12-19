@@ -726,6 +726,44 @@ async function checkedLocal(text: string, globalRevision = 0,
   return { requestBody, reply, artifacts };
 }
 
+test('B055 authenticated native early repayment keeps each whole indexed input exact, display-only and zero-model', async t=>{
+ const user='indexed-loan-prepayments-http',seed=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const server=await createServer({...config,assistantProvider:fixtureProvider('test/recognition-b055-prepayments'),
+  analyzerNextEmails:[user+'@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ t.after(()=>server.close());
+ const actor={user,cookie,generation:seed.generation,server};
+ const fixture=JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'))
+  .scenarios.find((row:{id:string})=>row.id==='loan-early-payment').turns[0].text as string;
+ const paid=[legacyCalls,mockCalls];
+ const full=await checkedLocal(fixture,0,actor),calculation=full.reply.answer.calculation;
+ assert.equal(full.reply.result.status,'ok');assert.equal(calculation.kind,'loan');
+ assert.equal(calculation.rows[5].extraMinor,'200000');assert.equal(calculation.months,10);
+ assert.equal(calculation.totalPaidMinor,'1200000');assert.equal(calculation.interestMinor,'0');
+ assert.equal(full.reply.answer.proposal,undefined);
+ assert.deepEqual(full.artifacts.evidence.plan!.plan.outputs,[{ref:'calculator',output:'result.display'}]);
+ assert.deepEqual(full.artifacts.evidence.execution!.outputs[0]!.outputs.map(x=>[x.key,
+  'referenceEligible'in x.fact?x.fact.referenceEligible:null]),[['result.display',false]]);
+ const replay=await route(server,full.requestBody,cookie);assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,full.reply.answer);
+ const base=fixture.slice(0,fixture.indexOf('досрочные взносы'));
+ const multi=await checkedLocal(base+'досрочные платежи: 2:1000 рублей сократить срок и 4:500,25 ₽ уменьшить платёж.',0,actor);
+ assert.equal(multi.reply.result.status,'ok');assert.equal(multi.reply.answer.calculation.rows[1].extraMinor,'100000');
+ assert.equal(multi.reply.answer.calculation.rows[3].extraMinor,'50025');
+ const unpaid=await checkedLocal(base+'досрочные взносы 1:12000 рублей сократить срок и 6:2000 рублей уменьшить платёж.',0,actor);
+ assert.equal(unpaid.reply.result.status,'unavailable');assert.equal(unpaid.reply.answer.calculation,undefined);
+ assert.deepEqual(unpaid.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact,
+  {quality:'unavailable',reason:'calculator_unapplied_prepayment'});
+ for(const edits of ['13:2000 рублей уменьшить срок','6:2000 рублей уменьшить срок и 6:20 рублей уменьшить платёж',
+   '6:2000 евро уменьшить срок','6:2000 рублей','6:2000 рублей уменьшить срок и спиши с моего счёта']){
+   const requestBody=await request(server,base+'досрочные взносы '+edits,cookie,seed.generation);
+   const denied=await route(server,requestBody,cookie);
+   assert.equal(denied.statusCode,200,denied.body);assert.equal(denied.json().result.planDigest,null,edits);
+   assert.equal(denied.json().answer.calculation,undefined,edits);assert.equal(denied.json().answer.proposal,undefined);
+   assert.equal(denied.json().result.understandingCalls,0);assert.equal(await reservations(requestBody.id),0);
+ }
+ assert.deepEqual([legacyCalls,mockCalls],paid);
+});
+
 test('standalone native loan, deposit and percentage settle without fictitious ledger dependencies or model usage', async () => {
   for (const [source, kind, expected] of [
     [depositQuestion, 'deposit', /11\s200,00 ₽/u],
@@ -4490,5 +4528,33 @@ test('authenticated negative investment scenario uses the registered local calcu
   assert.equal(actual.evidence.stageJournal.localRouteTrace?.dispatches,0);
   assert.equal(await reservations(body.id),0);assert.equal(legacyCalls,before);
   assert.equal(await financeHash(user),financialBefore);
+ }finally{await server.close();}
+});
+
+test('named deposit short roles use the native calculation without guessing nonzero rate or capitalization cadence',async()=>{
+ const user='named-deposit-explicit',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/named-deposit-explicit')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ const issue=(text:string)=>request(server,text,cookie,owner.generation);
+ const ask=(body:Awaited<ReturnType<typeof request>>)=>route(server,body,cookie);
+ try{
+  const before=await financeHash(user),previous=legacyCalls;
+  const text='Вклад: ставка 12% годовых; срок 2 месяца; сумма 100000 рублей; капитализация: ежемесячная.';
+  for(const [request,closing] of [[text,'10201000'],[text.replace('ежемесячная','нет'),'10200000']] as const){
+   const body=await issue(request);
+   const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,body);
+   const r=await ask(body);assert.equal(r.statusCode,200,r.body);
+   const x=r.json();
+   assert.equal(x.result.status,'ok');assert.equal(x.answer.calculation.kind,'deposit');
+   assert.equal(x.answer.calculation.endingMinor,closing);
+   assert.equal(x.result.understandingCalls,0);
+   assert.equal((await observe(r,observedStages.get(body.id))).evidence.stageJournal.localRouteTrace?.dispatches,0);
+  }
+  for(const request of [text.replace('12% годовых','12%'),text.replace('ежемесячная','да')]){
+   const r=await ask(await issue(request));assert.equal(r.statusCode,200,r.body);
+   assert.equal(r.json().result.planDigest,null);assert.equal(r.json().answer.calculation,undefined);
+  }
+  assert.equal(await financeHash(user),before);assert.equal(legacyCalls,previous);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[user]),0);
  }finally{await server.close();}
 });

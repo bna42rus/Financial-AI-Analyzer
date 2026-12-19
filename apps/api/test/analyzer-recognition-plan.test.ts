@@ -3,7 +3,7 @@ import test from 'node:test';
 import { recognitionCalculatorExecutionPorts } from '../src/analyzer-recognition-calculator-execution.ts';
 import { executeRecognitionPlan } from '../src/analyzer-recognition-execute.ts';
 import type { RecognitionPlanPorts } from '../src/analyzer-recognition-execute.ts';
-import { compileRecognitionPlan } from '../src/analyzer-recognition-plan.ts';
+import { compileRecognitionPlan,recognitionStepDescriptor } from '../src/analyzer-recognition-plan.ts';
 import type { RecognitionBinding } from '../src/analyzer-recognition-plan.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
@@ -184,9 +184,33 @@ test('an unapplied requested prepayment does not gain an exact receipt', async (
   const payments = ['1', '2'].map(month => ({ 'loan.prepayments.month': month, 'loan.prepayments.amount': '10000000',
     'loan.prepayments.strategy': 'reduce_term' }));
   const compiled = await compileRecognitionPlan({ ...frame, nodes: [{ ...loan, visible: true,
-    parameters: { ...loan.parameters, 'loan.prepayments': payments }, requestedOutputs: ['loan.interest_saved'] }], bindings: [] }, proof, graphBudget());
+    parameters: { ...loan.parameters, 'loan.prepayments': payments }, requestedOutputs: ['result.display'] }], bindings: [] }, proof, graphBudget());
   assert.ok(compiled.envelope);
   const out = await executeRecognitionPlan(compiled.envelope, runtime().ports, graphBudget());
   assert.equal(out.status, 'unavailable');
   assert.deepEqual(out.outputs[0]!.outputs[0]!.fact, { quality: 'unavailable', reason: 'calculator_unapplied_prepayment' });
+});
+
+test('an applied hypothetical early payment is not an independent downstream scalar',async()=>{
+ const payment={'loan.prepayments.month':'2','loan.prepayments.amount':'200000','loan.prepayments.strategy':'reduce_term'};
+ const compiled=await compileRecognitionPlan({...frame,nodes:[{...loan,visible:true,
+  parameters:{...loan.parameters,'loan.prepayments':[payment]},requestedOutputs:['loan.interest_saved']}],bindings:[]},proof,graphBudget());
+ assert.ok(compiled.envelope);
+ const out=await executeRecognitionPlan(compiled.envelope,runtime().ports,graphBudget());
+ assert.equal(out.status,'unavailable');
+ assert.deepEqual(out.outputs[0]!.outputs[0]!.fact,{quality:'unavailable',reason:'calculator_output_not_certified'});
+});
+
+test('a materialized loan cannot remove or change a sealed indexed event to publish a different schedule',async()=>{
+ const payment={'loan.prepayments.month':'2','loan.prepayments.amount':'200000','loan.prepayments.strategy':'reduce_term'};
+ const compiled=await compileRecognitionPlan({...frame,nodes:[{...loan,visible:true,
+  parameters:{...loan.parameters,'loan.prepayments':[payment]},requestedOutputs:['result.display']}],bindings:[]},proof,graphBudget());
+ const original=compiled.envelope?.plan.steps[0];assert.ok(compiled.envelope&&original);
+ const descriptor=recognitionStepDescriptor(compiled.envelope,original);
+ const {ports}=runtime();
+ for(const inputs of [loan.parameters,{...loan.parameters,'loan.prepayments':[{...payment,'loan.prepayments.month':'3'}]}]){
+  const receipt=await ports.invoke({...original,inputs},descriptor,[],compiled.envelope,graphBudget());
+  assert.equal(receipt.status,'unavailable');
+  assert.deepEqual(receipt.outputs['result.display'],{quality:'unavailable',reason:'calculator_output_not_certified'});
+ }
 });

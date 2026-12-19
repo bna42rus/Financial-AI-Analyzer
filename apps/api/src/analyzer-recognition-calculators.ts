@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { calculateFinancial, calculateRelatedFinancial, calculatorText } from '../../../packages/analyzer/src/calculators.ts';
+import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText } from '../../../packages/analyzer/src/calculators.ts';
+import { validateHypotheticalTaxRules } from '../../../packages/analyzer/src/planning-calculators.ts';
 import { calculateExpressionWithText } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey } from './analyzer-recognition-catalogue.ts';
@@ -136,7 +137,9 @@ const calculators = new Map(recognitionCalculatorDescriptors().map(([owner, leaf
 }));
 if (calculators.size !== recognitionCalculatorDescriptors().length) throw new Error('ANALYZER_CALCULATOR_DUPLICATE_SIGNATURE');
 
-export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget) {
+const taxRulesExecutionKey='exec:compute:tax:tax_by_rules';
+export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget,
+  literalBranch?: 'explicit_tax_cap_rubles') {
   const variant = calculators.get(executionKey)?.variants.get(variantId);
   if (!variant) return undefined;
   function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
@@ -151,7 +154,15 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
     const member = row.members.find(member => member.index === path[i + 1]);
     return member ? lookup(member.schema, i + 2) : [];
   }
-  const candidates = lookup(variant.input, 0), slot = candidates[0];
+  const choices = lookup(variant.input, 0);
+  // A full numeric RUB occurrence cannot mean the independently written
+  // open-end marker. Never narrow another union or allow a Ref to pick it.
+  const explicitTaxCap=literalBranch==='explicit_tax_cap_rubles'&&executionKey===taxRulesExecutionKey&&variantId==='registered'&&
+    path.length===3&&path[0]==='tax.bands'&&typeof path[1]==='number'&&Number.isInteger(path[1])&&path[1]>=0&&path[1]<20&&path[2]==='tax.bands.upTo';
+  const candidates=explicitTaxCap&&choices.length===2&&
+    choices.filter(s=>s.type==='explicit_null'&&s.role===path[2]).length===1?
+    choices.filter(s=>s.type==='money'&&s.unit==='RUB'&&s.role===path[2]):choices;
+  const slot = candidates[0];
   if (!slot || !candidates.every(candidate => isDeepStrictEqual(candidate, slot)) ||
       !['money', 'percentage', 'integer'].includes(slot.type ?? '')) return undefined;
   return { slot, decode(value: JsonValue) { return scalarCodec(slot)(value, budget); } };
@@ -168,6 +179,12 @@ function decodeRecognitionCalculator(
   const raw = { kind: entry.owner, ...requiredObject(variant.decode(parameters, budget)) };
   if (!variant.validate(raw)) return invalid();
   return {owner:entry.owner,variant,raw};
+}
+// Verify the closed native runtime input and the same financial coverage
+// requirements as execution, without calculating or releasing any tax.
+export function validateRecognitionHypotheticalTaxInputs(parameters:JsonObject,budget:WorkBudget){
+ const {raw}=decodeRecognitionCalculator(taxRulesExecutionKey,'registered',parameters,budget);
+ validateHypotheticalTaxRules(raw,calculatorRublesMinor);
 }
 /** Call on a C04-verified leaf after exact typed reference materialization. */
 export function invokeRecognitionCalculator(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget){

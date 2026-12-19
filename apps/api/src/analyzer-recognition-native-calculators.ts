@@ -29,7 +29,11 @@ const definitions = [
     displayOnly: true, renderer: withBudgetAssumptions },
   { owner: 'investment_change', subject: 'investment', operation: 'investment_projection', label: 'Сценарий вложения',
     displayOnly: true, renderer: withAssumptions },
+  { owner: 'insurance_case', subject: 'insurance', operation: 'insurance_case', label: 'Страховой сценарий',
+    displayOnly: true, renderer: withAssumptions },
   { owner: 'cash_schedule', subject: 'cashflow', operation: 'cash_schedule', label: 'Кассовый план',
+    displayOnly: true, renderer: withAssumptions },
+  { owner: 'tax_by_rules', subject: 'tax', operation: 'tax_by_rules', label: 'Налог по заданным правилам',
     displayOnly: true, renderer: withAssumptions },
 ] as const;
 

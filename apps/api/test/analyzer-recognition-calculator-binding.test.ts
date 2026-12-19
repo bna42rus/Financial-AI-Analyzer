@@ -2,6 +2,8 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
+import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
+import { readFileSync } from 'node:fs';
 import { proposeRecognitionScalarAt } from '../src/analyzer-recognition-literal.ts';
 import { abbreviatedMoneyScalePolicy } from '../src/analyzer-recognition-literal-normalization.ts';
 import { projectRecognition } from '../src/analyzer-recognition-catalogue.ts';
@@ -370,4 +372,81 @@ test('named investment variants bind complete same-scope inputs and no financial
     assert.equal(val(unsuitable).status,'unresolved',unsuitable);
   }
   assert.equal(bindRecognitionCalculatorQuery(source(text,[{id:'one',name:'сценарий вложения',role:'account'}]),basis,b()).status,'unresolved');
+});
+
+test('named deposit short roles still require the stated rate cadence and capitalization type',()=>{
+ const explicit='Вклад: ставка 12% годовых; срок 6 месяцев; сумма 100000 рублей; капитализация ежемесячная капитализация.';
+ const yes=val(explicit);assert.equal(yes.status,'proven',JSON.stringify(yes));
+ assert.deepEqual(yes.node.parameters,{'deposit.annualRate':'12','deposit.months':'6',
+  'deposit.principal':'10000000','deposit.capitalization':true});
+ const no=val(explicit.replace('капитализация ежемесячная капитализация','капитализация без капитализации'));
+ assert.equal(no.status,'proven',JSON.stringify(no));assert.equal(no.node.parameters?.['deposit.capitalization'],false);
+ for(const [mode,expected] of [['ежемесячная',true],['ежемесячно',true],['нет',false],['отсутствует',false]] as const){
+  const answer=val(explicit.replace('ежемесячная капитализация',mode));
+  assert.equal(answer.status,'proven',JSON.stringify(answer));
+  assert.equal(answer.node.parameters?.['deposit.capitalization'],expected);
+ }
+ for(const text of [explicit.replace('12% годовых','12%'),explicit.replace('12% годовых','12% в месяц'),
+  explicit.replace('ежемесячная капитализация','да'),explicit.replace('ежемесячная капитализация','ежедневная капитализация'),explicit.replace('100000 рублей','100000'),
+  explicit.replace('Вклад:','Открой вклад:'),explicit+' Переведи деньги.']){
+  assert.equal(val(text).status,'unresolved',text);
+ }
+});
+
+const earlyFixture=JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'))
+ .scenarios.find((value:{id:string})=>value.id==='loan-early-payment').turns[0].text as string;
+const earlyBase=earlyFixture.slice(0,earlyFixture.indexOf('досрочные взносы'));
+test('B055 registered loan consumes the unchanged exact whole indexed prepayment and only asks for display',()=>{
+ const x=source(earlyFixture),witness=bindRecognitionCalculatorQuery(x,basis,b());
+ assert.equal(witness.status,'proven',JSON.stringify(witness));
+ assert.deepEqual(witness.node.requestedOutputs,['result.display']);
+ const args=witness.node.parameters!;
+ assert.deepEqual(args['loan.prepayments'],[{'loan.prepayments.month':'6','loan.prepayments.amount':'200000',
+  'loan.prepayments.strategy':'reduce_term'}]);
+ assert.ok(verifyRecognitionCalculatorCandidate(witness,witness.expectedTask,b()));
+ const modified=structuredClone(witness.expectedTask);
+ (modified.parameters as JsonObject)['loan.prepayments']=[{'loan.prepayments.month':'5','loan.prepayments.amount':'200000',
+  'loan.prepayments.strategy':'reduce_term'}];
+ assert.equal(verifyRecognitionCalculatorCandidate(witness,modified,b()),false);
+ retireRecognitionExtractionSource(x);
+ assert.equal(verifyRecognitionCalculatorCandidate(witness,witness.expectedTask,b()),false);
+ const result=invokeRecognitionCalculator('exec:compute:loan:loan','registered',args,b());
+ assert.equal(result.kind,'loan');assert.equal(result.rows[5]?.extraMinor,'200000');assert.equal(result.months,10);
+ assert.equal(result.totalPaidMinor,'1200000');assert.equal(result.interestMinor,'0');
+});
+test('explicit indexed credit prepayments retain each exact amount, index and its own strategy',()=>{
+ const text=earlyBase+'досрочные платежи: 2 : 1 000 рублей сократить срок и 4:500,25 ₽ уменьшить платёж.';
+ const proved=val(text);
+ assert.equal(proved.status,'proven',JSON.stringify(proved));
+ assert.deepEqual(proved.node.parameters?.['loan.prepayments'],[
+  {'loan.prepayments.month':'2','loan.prepayments.amount':'100000','loan.prepayments.strategy':'reduce_term'},
+  {'loan.prepayments.month':'4','loan.prepayments.amount':'50025','loan.prepayments.strategy':'reduce_payment'},
+ ]);
+ const result=invokeRecognitionCalculator('exec:compute:loan:loan','registered',proved.node.parameters!,b());
+ assert.equal(result.kind,'loan');assert.equal(result.rows[1]?.extraMinor,'100000');assert.equal(result.rows[3]?.extraMinor,'50025');
+ assert.equal(result.months,11);assert.equal(result.totalPaidMinor,'1200000');assert.equal(result.interestMinor,'0');
+});
+test('duplicate, out-of-term, ambiguous amount and incomplete credit inputs never produce a prepayment plan',()=>{
+ for(const bad of [
+  earlyBase+'досрочные взносы 6:2000 рублей уменьшить срок и 6:1000 рублей уменьшить платёж',
+  earlyBase+'досрочные взносы 13:2000 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 601:2000 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 06:2000 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 0:2000 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 6:0 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 6:999999999999999999 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 6:2000,001 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 6:20:00 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 6:2000 долларов уменьшить срок',
+  earlyBase+'досрочные взносы 6:2000 уменьшить срок',
+  earlyBase+'досрочные взносы 6:-2000 рублей уменьшить срок',
+  earlyBase+'досрочные взносы 6:2000 рублей',
+  earlyBase+'досрочные взносы 6:2000 рублей уменьшить срок и 8:1000 рублей',
+  earlyBase+'досрочные взносы 6:2000 рублей уменьшить срок и списать со счёта',
+  earlyFixture.replace('схема аннуитетная; ',''),
+  earlyFixture.replace('ставка 0%; ',''),
+  earlyFixture.replace('ставка 0%','ставка 1%'),
+  earlyFixture.replace('срок 12 месяцев; ',''),
+  earlyFixture.replace('сумма 12000 рублей; ',''),
+ ])assert.equal(val(bad).status,'unresolved',bad);
 });
