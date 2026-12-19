@@ -13,9 +13,10 @@ import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHea
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
-  isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt } from './analyzer-recognition-calculator-binding.ts';
+  bindRecognitionCalculatorNewTopic, isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionIsolatedLocalBranches, bindRecognitionLocalCalculatorExtent, isRecognitionIsolatedLocalBranches, recognitionLocalDisplayGroupLimit } from './analyzer-recognition-isolated-local-branches.ts';
 import type { RecognitionIsolatedLocalBranches } from './analyzer-recognition-isolated-local-branches.ts';
+import { bindRecognitionNewTopic } from './analyzer-recognition-new-topic.ts';
 import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
 import { bindRecognitionFormula, recognitionFormulaPorts } from './analyzer-recognition-formula.ts';
 import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
@@ -93,7 +94,7 @@ type Runtime = Readonly<{
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
-  writeLoanRateCadenceClarification?:true;
+  writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
   writeCashInspectionView?:true;
   plannedObligationFixtureRequestId?:string;
 }>;
@@ -115,7 +116,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string}>,
+  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -127,6 +128,7 @@ export function createRecognitionHttpTestRuntime(
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(options?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
     ...(options?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
+    ...(options?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
     ...(options?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
     ...(options?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:options.plannedObligationFixtureRequestId}:{}) });
   testRuntimes.add(runtime);
@@ -499,10 +501,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if (continuation&&isIssuedRecognitionCalculatorContinuation(continuation,issuedSource.frame)) proofs=[continuation];
         if(context.requiresStrictCalculatorReply&&!proofs.length)return {...sourceReceipt,partition:'opaque',
           branches:[detectorBranch('request',null,'local',false)]};
-        glossary=continuation?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
-        const segments = continuation || glossary ? null : independentSegments(issuedSource, budget);
+        const freshTopic=!continuation&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
+          ? bindRecognitionNewTopic(issuedSource,budget):null;
+        glossary=continuation||freshTopic?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
+        const segments=continuation||freshTopic||glossary?null:independentSegments(issuedSource,budget);
         if (continuation) {
           if (!proofs.length) return refused();
+        } else if (freshTopic) {
+          // A proved new topic never inherits prior money, dispatches a model or opens a clarification.
+          const calc=bindRecognitionCalculatorNewTopic(issuedSource,frame.basis,budget,freshTopic);
+          if(calc.status==='proven')proofs=[calc];
         } else if (glossary) {
           if(glossary.route==='local') {
             const definition=verifyRecognitionGlossary(glossary,issuedSource,null,budget);

@@ -1820,6 +1820,97 @@ test('planned-obligation placeholder requires trusted Recognition metadata and c
   assert.deepEqual((await shown(normal.chatId,normal.id)).answer,oldAnswer);
 });
 
+test('explicit new-topic singleton uses only current source and a native publication after an unrelated report', async t=>{
+  // Scoped synthetic HTTP/PG bracket around the frozen public CAN-O/D07 /4 wording, not its entire original dialog.
+  const text='Теперь новый вопрос: 10% от 9000 ₽.';
+  const user='recognition-fresh-calculator-topic',{generation}=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const {financialMetric}=await import('../../../packages/analyzer/src/financial-metrics.ts');
+  const mode={allowFreshCalculatorTopic:true,writeLoanRateCadenceClarification:true} as const;
+  const control=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  const enabled=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,mode));
+  t.after(()=>Promise.all([control.close(),enabled.close()]).then(()=>undefined));
+  const issue=(server:typeof control,question:string)=>request(server,question,cookie,generation);
+  const send=(server:typeof control,body:Awaited<ReturnType<typeof issue>>)=>route(server,body,cookie);
+  const message=async(id:string)=>(await pg.owner.query(
+    'SELECT question,answer,context,request FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[user,id])).rows[0];
+  const global=async()=>(await pg.owner.query(
+    'SELECT revision,snapshot,invalidated FROM finance.analyzer_globals WHERE user_id=$1',[user])).rows[0];
+  const blank=await issue(control,text);
+  const disabled=await send(control,blank);
+  assert.equal(disabled.statusCode,200,disabled.body);
+  assert.equal(disabled.json().result.planDigest,null,'additional grammar remains disabled by default');
+  const old=await issue(control,localQuestion),oldReply=await send(control,old);
+  assert.equal(oldReply.statusCode,200,oldReply.body);
+  assert.equal(oldReply.json().result.status,'partial');
+  assert.match(oldReply.json().answer.text,/45\s300,00 ₽/u);
+  const oldMessage=await message(old.id),scope=await global(),money=await financeHash(user),calls=[legacyCalls,mockCalls];
+  assert.ok(oldMessage&&scope);
+  const fresh=nextTurn(old,text);
+  assert.equal((await route(enabled,fresh,foreignCookie)).statusCode,403);
+  const settle=await beginLocalRecognitionHttpObservation(pg.owner,user,fresh);
+  const reply=await send(enabled,fresh);
+  assert.equal(reply.statusCode,200,reply.body);
+  const {answer,result}=reply.json();
+  assert.equal(result.status,'ok');assert.equal(result.replayed,false);assert.equal(result.understandingCalls,0);
+  assert.equal(answer.mode,'deterministic');assert.equal(answer.calculation.kind,'percentage');
+  assert.equal(financialMetric(answer.calculation,'share','money'),'90000');
+  for(const field of ['query','analysis','proposal','report'])assert.equal(answer[field],undefined,field);
+  const {evidence}=await settle(reply,observedStages.get(fresh.id));
+  const semantic=evidence.semantic,plan=evidence.plan,execution=evidence.execution;
+  assert.ok(semantic&&plan&&execution);
+  assert.equal(semantic.semantic.tasks.length,1);
+  assert.deepEqual(semantic.semantic.tasks[0]!.parameters,{'scenario.base':'900000','scenario.percent':'10'});
+  assert.equal(semantic.semantic.tasks[0]!.conditions,undefined);
+  assert.equal(plan.nodes.length,1);assert.deepEqual(plan.bindings,[]);assert.equal(plan.plan.steps.length,1);
+  assert.equal(execution.metrics.invocations,1);assert.equal(execution.metrics.materializations,0);
+  assert.equal(evidence.stageJournal.localRouteTrace?.dispatches,0);
+  const reset=semantic.sourceProofs[0]?.obligations.find(o=>o.atom.role==='explicit_new_task');
+  assert.ok(reset);assert.equal(text.slice(reset.start,reset.end),'Теперь новый вопрос: ');
+  const stored=await message(fresh.id);
+  assert.equal(stored.question,text);assert.equal(stored.context,null);assert.deepEqual(stored.answer,answer);
+  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE (user_id,request_id)=($1,$2)',
+    [user,fresh.id])).rows[0]?.receipt;
+  assert.ok(receipt);assert.deepEqual(receipt.calls,[]);assert.equal(receipt.result.staged.planDigest,result.planDigest);
+  for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
+    assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,fresh.id]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[user,fresh.id]),0);
+  assert.equal(await reservations(fresh.id),0);assert.equal(await messages(fresh.id),1);
+  const replay=await send(control,fresh);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,answer);
+  const changed=await send(enabled,{...fresh,text:text.replace('9000','18000')});
+  assert.equal(changed.statusCode,409,changed.body);assert.equal(changed.json().code,'AI_REQUEST_CHANGED');
+  assert.equal(stageDeliveries.get(fresh.id),1);
+  assert.deepEqual(await message(old.id),oldMessage);assert.deepEqual(await global(),scope);
+  const vague=nextTurn(fresh,'Теперь новый вопрос: 10% от предыдущей суммы.');
+  const unresolved=await send(enabled,vague);
+  assert.equal(unresolved.statusCode,200,unresolved.body);assert.equal(unresolved.json().answer.mode,'unavailable');
+  assert.equal(unresolved.json().result.planDigest,null);assert.equal(unresolved.json().result.understandingCalls,0);
+  const ordinary=nextTurn(vague,shareQuestion);
+  assert.equal((await send(enabled,ordinary)).json().answer.calculation?.kind,'percentage','ordinary calculator is unchanged');
+  const pending=await issue(enabled,'Кредит 12000 рублей под 20% на 1 год, аннуитетный платёж.');
+  assert.equal((await send(enabled,pending)).json().answer.notice?.code,'ANALYZER_LOAN_RATE_CADENCE_REQUIRED');
+  const wrong=nextTurn(pending,text),denied=await send(enabled,wrong);
+  assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().code,'ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+  assert.equal(await messages(wrong.id),0);assert.equal(await reservations(wrong.id),0);
+  const exact=nextTurn(pending,'Ставка кредита: 20% годовых');
+  assert.equal((await send(enabled,exact)).json().answer.calculation?.kind,'loan','strict pending target was not replaced');
+  let fence=0;
+  const race=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,async()=>{
+    fence++;
+    const change=await call(control,'/finance/analyzer-context',{generation,change:{id:randomUUID(),
+      revision:0,filter:{},touched:['period']}},cookie);
+    assert.equal(change.statusCode,200,change.body);assert.equal(change.json().revision,1);
+  },rememberStages,mode));
+  try{
+    const stale=nextTurn(ordinary,text),rejected=await send(race,stale);
+    assert.equal(rejected.statusCode,409,rejected.body);assert.equal(fence,1);
+    assert.equal(await messages(stale.id),0);assert.equal(observedStages.has(stale.id),false);
+    assert.equal(await reservations(stale.id),0);
+  }finally{await race.close();}
+  assert.deepEqual([legacyCalls,mockCalls],calls);assert.equal(await financeHash(user),money);
+});
+
 test('durable C06 loan-rate cadence is signed, local-only, restartable and spent exactly once',async t=>{
   const actor=await isolatedSavingsHorizonActor('loan-cadence');
   const {user,privateConfig,reader:local,issue,send,head}=actor;

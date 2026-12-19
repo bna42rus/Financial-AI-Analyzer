@@ -611,11 +611,11 @@ export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSourc
 }
 /** Isolated fresh-task proof. The C04 caller can opt in, but this adapter
  * has no prior context and does not change routing or clear a chat. */
-export function bindRecognitionCalculatorNewTopic(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+export function bindRecognitionCalculatorNewTopic(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,offered?:RecognitionNewTopic){
  if(basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||basis.cashInspectionView!==undefined)
   return unresolved('active_calculator_context');
- const topic=bindRecognitionNewTopic(source,budget);
- if(!topic)return unresolved('unproved_new_topic');
+ const topic=offered??bindRecognitionNewTopic(source,budget);
+ if(!topic||!isIssuedRecognitionNewTopic(topic,source))return unresolved('unproved_new_topic');
  const result=bindCalculatorSource(source,basis,budget,{...topic.body,id:'calculator'},'none',undefined,topic);
  return result.status==='proven'?result:unresolved('unproved_new_topic_calculator');
 }
