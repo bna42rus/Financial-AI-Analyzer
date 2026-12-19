@@ -2950,6 +2950,51 @@ test('R38 publishes a proved native calculation beside a separately typed missin
   assert.equal(await financeHash(),before);
 });
 
+test('R38 runs both proven roots around a known gap, without making it a reusable question',async()=>{
+  const revision=await ensureUnfilteredRecognitionScope();
+  const before=await financeHash(), sends=[legacyCalls,mockCalls];
+  const percent='Посчитай 12% от 100 рублей';
+  const savings='Рассчитай необходимый взнос: цель накопления: 120000 рублей; имеющиеся накопления: 20000 рублей; ставка накоплений: 12% годовых';
+  const join=(parts: readonly string[])=>parts.join('; отдельно: ');
+  for(const parts of [[savings,percent,depositQuestion],[percent,savings,depositQuestion],[depositQuestion,percent,savings]]){
+    const body={...await request(local,join(parts)),globalRevision:revision},response=await route(local,body);
+    assert.equal(response.statusCode,200,response.body);
+    const reply=response.json(),ids=parts.map((_,i)=>'part-'+(i+1)),ready=ids.filter((_,i)=>parts[i]!==savings);
+    assert.equal(reply.result.status,'partial');assert.equal(reply.result.understandingCalls,0);
+    const lines=reply.answer.text.split('\n');
+    assert.equal(lines.length,parts.length);
+    for(const [i,part] of parts.entries()){
+      assert.match(lines[i]!,new RegExp('^'+(i+1)+'\\. '));
+      assert.match(lines[i]!,part===percent?/12,00\s*₽/u:part===savings?/не указан срок накопления/u:/11\s200,00\s*₽/u);
+    }
+    for(const field of ['calculation','query','analysis','result','report','proposal','notice'])assert.equal(reply.answer[field],undefined,field);
+    const plan=observedStages.get(body.id)?.find(row=>row.stage==='compiled_plan');
+    assert.deepEqual(plan?.plan.steps.map(step=>step.id),ready);
+    assert.deepEqual(plan?.visibleRoots,ready);assert.deepEqual(plan?.bindings,[]);
+    const row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[body.id])).rows[0]!.receipt;
+    assert.deepEqual(row.calls,[]);
+    assert.deepEqual(row.result.staged.execution.metrics,{invocations:2,materializations:0});
+    assert.deepEqual(row.result.staged.outcomes.map((item:{id:string;status:string;nodes:unknown[]})=>[item.id,item.status,item.nodes.length]),
+      ids.map((id,i)=>parts[i]===savings?[id,'unresolved',0]:[id,'semantic_ready',1]));
+    assert.ok(row.result.staged.outcomes.every((item:Record<string,unknown>)=>!Object.hasOwn(item,'pendingClarification')));
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE message_id=$1',[body.id]),0);
+    assert.equal(await reservations(body.id),0);assert.equal(await messages(body.id),1);
+    const replay=await route(local,body);
+    assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
+    assert.deepEqual(replay.json().answer,reply.answer);assert.equal(stageDeliveries.get(body.id),1);
+  }
+  for(const text of [join([percent,savings,'Не знаю что сделать']),join([percent,savings,depositQuestion+' и перечисли деньги']),
+    [percent,savings,depositQuestion].join('; затем: '),join([percent,savings,depositQuestion+' только если хватит суммы'])]){
+    const body={...await request(local,text),globalRevision:revision},response=await route(local,body);
+    assert.equal(response.statusCode,200,response.body);
+    assert.equal(response.json().result.planDigest,null,text);
+    assert.equal(response.json().answer.calculation,undefined);
+    assert.equal(response.json().answer.proposal,undefined);assert.equal(await reservations(body.id),0);
+  }
+  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(),before);
+});
+
 test('safe control diagnostics recognize an exact durable local calculation without exposing private evidence', async () => {
   const query = 'SELECT control.analyzer_diagnostics(1,false) AS projection';
   const project = async (client: Pick<PoolClient,'query'> = pg.control) => (await client.query(query)).rows[0].projection;

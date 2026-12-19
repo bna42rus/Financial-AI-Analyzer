@@ -14,8 +14,8 @@ import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from '.
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
   isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt } from './analyzer-recognition-calculator-binding.ts';
-import { bindRecognitionIsolatedLocalPair, isRecognitionIsolatedLocalPair } from './analyzer-recognition-isolated-local-pair.ts';
-import type { RecognitionIsolatedLocalPair } from './analyzer-recognition-isolated-local-pair.ts';
+import { bindRecognitionIsolatedLocalBranches, bindRecognitionLocalCalculatorExtent, isRecognitionIsolatedLocalBranches, recognitionLocalDisplayGroupLimit } from './analyzer-recognition-isolated-local-branches.ts';
+import type { RecognitionIsolatedLocalBranches } from './analyzer-recognition-isolated-local-branches.ts';
 import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
 import { bindRecognitionFormula, recognitionFormulaPorts } from './analyzer-recognition-formula.ts';
 import { recognitionCalculatorExecutionPorts } from './analyzer-recognition-calculator-execution.ts';
@@ -346,7 +346,7 @@ function independentSegments(source: RecognitionExtractionSource, budget: Recogn
     if (text[right] === ':') right++;
     else if (!space.test(text[right] ?? '')) continue;
     // Report/1 only defines fact references s1..s5.
-    if (marks.length >= 4) return null;
+    if (marks.length >= recognitionLocalDisplayGroupLimit - 1) return null;
     marks.push({ start: left, end: right, marker: token, conjunction });
   }
   if (!marks.length) return null;
@@ -408,22 +408,22 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let glossary: ReturnType<typeof bindRecognitionGlossary> = null;
   let glossaryPorts: ReturnType<typeof recognitionGlossaryPorts> | null = null;
   let ledgerHead: RecognitionLedgerHead | null = null;
-  let isolatedPair: RecognitionIsolatedLocalPair | null = null;
+  let isolatedBranches: RecognitionIsolatedLocalBranches | null = null;
   let cashInspection: RecognitionSavedViewReceipt | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
-    (!isolatedPair || isRecognitionIsolatedLocalPair(isolatedPair,source)) &&
+    (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
       (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
-  const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedPair ? 'request' : proof.node.id;
-  const matchesPairOutcomes = (pair:RecognitionIsolatedLocalPair,outcomes:Staged['outcomes']) =>
-    outcomes.length===2 && pair.isolation.groups.every((group,i)=>{
+  const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedBranches ? 'request' : proof.node.id;
+  const matchesIsolatedOutcomes = (mixed:RecognitionIsolatedLocalBranches,outcomes:Staged['outcomes']) =>
+    outcomes.length===mixed.groups.length && mixed.groups.every((group,i)=>{
       const row=outcomes[i];
       if(!row||row.id!==group.id||row.pendingClarification!==undefined||row.output!==undefined)return false;
-      return group.id===pair.blockedId ? row.status==='unresolved'&&isDeepStrictEqual(row.nodes,[]) :
-        row.status==='semantic_ready'&&isDeepStrictEqual(row.nodes,[pair.ready.node]);
+      return 'blocked' in group ? row.status==='unresolved'&&isDeepStrictEqual(row.nodes,[]) :
+        row.status==='semantic_ready'&&isDeepStrictEqual(row.nodes,[group.ready.node]);
     });
   let plan: SealedRecognitionPlan | undefined;
   let claimed = false, dispatched = false;
@@ -478,11 +478,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       }
       if (source && isIssuedRecognitionExtractionSource(source)) {
         const issuedSource = source;
-        const bindLeaf = (span?: Segment) => {
+        const calculatorLeaves = new Map<string,PositiveCalculatorProof>();
+        const bindLeaf = (span: Segment) => {
           const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget, span);
           if (read.status === 'proven') return read.mode === 'category_groups' ? null : read;
-          const calc = bindRecognitionCalculatorQuery(issuedSource, frame.basis, budget, span);
-          return calc.status === 'proven' ? calc : null;
+          const calc = bindRecognitionLocalCalculatorExtent(issuedSource, frame.basis, span, budget);
+          if (!calc) return null;
+          calculatorLeaves.set(span.id,calc);
+          return calc;
         };
         const continuation=await context.readRecognitionCalculatorContinuation();
         if (continuation&&isIssuedRecognitionCalculatorContinuation(continuation,issuedSource.frame)) proofs=[continuation];
@@ -512,9 +515,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         } else if (segments) {
           const bound = segments.map(span => bindLeaf(span));
           if (bound.every((p, i): p is NonNullable<typeof p> => !!p && p.node.id === segments[i]!.id)) proofs = bound;
-          else {
-            isolatedPair=bindRecognitionIsolatedLocalPair(issuedSource,frame.basis,segments,budget);
-            if(isolatedPair)proofs=[isolatedPair.ready];
+          // Keep this mixed mode data-agnostic: ledger/linked execution
+          // has additional lineage and rendering contracts, not defaults.
+          else if(bound.every((p,i)=>!p||p===calculatorLeaves.get(segments[i]!.id))){
+            isolatedBranches=bindRecognitionIsolatedLocalBranches(issuedSource,frame.basis,segments,budget,calculatorLeaves);
+            if(isolatedBranches)proofs=[...isolatedBranches.ready];
           }
         } else {
           const compared = bindRecognitionLedgerComparison(issuedSource, frame.basis, budget);
@@ -576,7 +581,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       // the observer must not change admissibility. Only binders, never the
       // request, assign task IDs. Inherited edits stay single and unmodified.
       const first = proofs[0];
-      if (first && !mockProof && !isolatedPair) {
+      if (first && !mockProof && !isolatedBranches) {
         const semantic = comparison?.semantic ?? (reference ? reference.semantic : proofs.length === 1 ? first.semantic : decodeRecognitionSemantic(JSON.stringify({
           tasks: proofs.map(p => ({ ...p.expectedTask, id: p.node.id })),
         })));
@@ -590,12 +595,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
         }}],
       };
-      if(isolatedPair){
+      if(isolatedBranches){
         if(!sourceProofCurrent())return refused();
-        const pair=isolatedPair;
-        return {...sourceReceipt,partition:'exact_partition',branches:pair.isolation.groups.map((group):Branch=>
-          group.id===pair.blockedId ? {id:group.id,nodes:[],facts:{origin:'local',access:'allowed',schemaOK:true,
-            sourceIntact:true,proof:'unknown',modelPermitted:false}} : detectorBranch(group.id,pair.ready,'local',false))};
+        return {...sourceReceipt,partition:'exact_partition',branches:isolatedBranches.groups.map((group):Branch=>
+          'blocked' in group ? {id:group.id,nodes:[],facts:{origin:'local',access:'allowed',schemaOK:true,
+            sourceIntact:true,proof:'unknown',modelPermitted:false}} : detectorBranch(group.id,group.ready,'local',false))};
       }
       const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'?'compute':null;
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
@@ -675,9 +679,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       return [{id:'request',status:'view_ready',output:receipt}];
     },
     graph: async outcomes => {
-      if(isolatedPair){
-        if(!sourceProofCurrent()||!matchesPairOutcomes(isolatedPair,outcomes))return refused();
-        return {nodes:[isolatedPair.ready.node],bindings:[]};
+      if(isolatedBranches){
+        if(!sourceProofCurrent()||!matchesIsolatedOutcomes(isolatedBranches,outcomes))return refused();
+        return {nodes:isolatedBranches.ready.map(proof=>proof.node),bindings:[]};
       }
       if (!sourceProofCurrent() || outcomes.length !== proofs.length || !proofs.every(p => {
         const branch = outcomes.find(o => o.id === branchId(p));
@@ -770,15 +774,20 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
       }
       let answer: Answer;
-      if(isolatedPair){
-        const pair=isolatedPair, roots=staged.execution?.outputs, root=roots?.length===1?roots[0]:undefined;
-        if(!plan||dispatched||!sourceProofCurrent()||!matchesPairOutcomes(pair,staged.outcomes)||
-           !root||root.id!==pair.ready.node.id||transactions.size||files.size||staged.planDigest!==plan.planDigest)return false;
-        const part=rootAnswer(root,'deterministic',pair.ready,true).answer;
-        // A text-only result cannot act as the typed output of a sibling or
-        // imply an active C06 question for an incompletely implemented graph.
-        answer={registryVersion,mode:part.mode,text:pair.isolation.groups.map((g,i)=>(i+1)+'. '+(g.id===pair.blockedId?
-          'Взнос на цель не рассчитан: не указан срок накопления.':part.text)).join('\n')};
+      if(isolatedBranches){
+        const mixed=isolatedBranches,roots=staged.execution?.outputs;
+        if(!plan||dispatched||!sourceProofCurrent()||!matchesIsolatedOutcomes(mixed,staged.outcomes)||
+           !roots||!isDeepStrictEqual(roots.map(row=>row.id),mixed.isolation.order)||
+           !isDeepStrictEqual(plan.visibleRoots,mixed.isolation.order)||plan.bindings.length||
+           transactions.size||files.size||staged.planDigest!==plan.planDigest)return false;
+        const rootById=new Map(roots.map(root=>[root.id,root]));
+        const parts=mixed.groups.map(group=>'blocked' in group?
+          {mode:'unavailable' as const,text:'Взнос на цель не рассчитан: не указан срок накопления.'}:
+          rootAnswer(rootById.get(group.id)!,'deterministic',group.ready,true).answer);
+        // Keep only verified display text in source order. Never promote a
+        // typed gap or a sibling value to durable C06, a Ref or a control.
+        answer={registryVersion,mode:parts.some(p=>p.mode==='deterministic')?'deterministic':'unavailable',
+          text:parts.map((p,i)=>(i+1)+'. '+p.text).join('\n')};
       }else if (comparison) {
         const rows=staged.execution?.outputs, root=rows?.length===1?rows[0]:undefined;
         const output=root?.outputs.length===1?root.outputs[0]:undefined, fact=output?.fact;
