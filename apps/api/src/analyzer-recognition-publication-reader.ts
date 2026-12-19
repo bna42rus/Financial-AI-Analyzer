@@ -7,6 +7,7 @@ import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
 import {analyzerCycle} from './analyzer.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
+import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
 import {assistantWorkflowVersion} from './assistant-workflow.ts';
 import {checkedAssistantReceipt} from './assistant-journal.ts';
@@ -387,8 +388,12 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(view!==basis.cashInspectionView)return null;
   const projected=projectRecognitionCashInspection(proof,{forFrame:source.frame,...target},budget);
   if(!projected)return null;
+  const presentation:Readonly<Pick<Answer,'text'|'calculation'>>=projected.view==='shortage_days'?
+   Object.freeze({text:projected.text,calculation:projected.calculation}):Object.freeze({text:projected.text});
+  // Only the data-free receipt is publishable. The presentation is transient
+  // and is rebuilt under the same active-source and live-scope fences.
   return {receipt:freezeRecognitionValue({version:recognitionSavedViewVersion,view,frame:source.frame,
-    parent:pin,parentPlanDigest:parent.stored.staged.planDigest} satisfies RecognitionSavedViewReceipt),text:projected.text};
+    parent:pin,parentPlanDigest:parent.stored.staged.planDigest} satisfies RecognitionSavedViewReceipt),presentation};
  };
  const readSavedCashProjection=async(db:PoolClient,previous:Verified,native:Verified|null,budget:Budget)=>{
   const saved=cashSources.get(previous);if(!saved)return null;
@@ -427,7 +432,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!native||cashSources.has(native))return fail('AI_STATE_CHANGED');
   const p=await readSavedCashProjection(db,verified,native,recognitionWorkBudget(performance.now()+5000,()=>performance.now()));
   if(!p)return fail('AI_STATE_CHANGED');
-  return {...verified.stored.reply.answer,text:p.text};
+  return {...verified.stored.reply.answer,...p.presentation};
  };
  // Only the active already verified head can yield detached historical text.
  const historicalDisplay=async(db:PoolClient,headId:string,verified:Awaited<ReturnType<typeof readPublication>>,

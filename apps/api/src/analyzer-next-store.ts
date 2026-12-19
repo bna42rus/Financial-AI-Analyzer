@@ -1209,7 +1209,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
         if(!current||!isDeepStrictEqual(current,issuedLedgerHead))return fail('AI_STATE_CHANGED');
        }catch(error){retireSource();throw error;}
       }
-      let consumed:RecognitionCheckpoint|undefined,visibleCashText:string|undefined;
+      let consumed:RecognitionCheckpoint|undefined,visibleCashPresentation:Readonly<Pick<Answer,'text'|'calculation'>>|undefined;
       if(requiresEdit){
        const live=editLane&&editAdmission&&issuedSource?.status==='issued'&&
         await editLane.recheckLocked(db,editAdmission,issuedSource.source,basis,recognitionWorkBudget(deadline,()=>performance.now()));
@@ -1220,7 +1220,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        const source=issuedSource?.status==='issued'&&issuedSource.source;
        const fresh=source&&await reopenCash(db,source,basis,recognitionWorkBudget(deadline,()=>performance.now()));
        if(!fresh||!issuedCash||!isDeepStrictEqual(fresh.receipt,issuedCash))return fail('AI_STATE_CHANGED');
-       consumed=fresh.active;visibleCashText=fresh.text;
+       consumed=fresh.active;visibleCashPresentation=fresh.presentation;
       }
       if(issuedCalculatorContinuation||preservePending){
        const head=await savedContext(db);
@@ -1291,7 +1291,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       await db.query('UPDATE finance.analyzer_chat SET modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[userId,body.chatId]);
       return savedEdit?{...next,answer:{...answerInput,generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now},
        result:{...next.result,status,planDigest:staged.planDigest}}:
-       visibleCashText!==undefined?{...next,answer:{...answer,text:visibleCashText}}:next;
+       // The transaction/receipt/message above always use the fixed placeholder.
+       // Release the freshly authenticated parent display only in this reply.
+       visibleCashPresentation?{...next,answer:{...answer,...visibleCashPresentation}}:next;
      });
      return true;
     },

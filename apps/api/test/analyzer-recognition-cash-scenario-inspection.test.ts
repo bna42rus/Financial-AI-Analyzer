@@ -40,7 +40,7 @@ async function native(text:string){
   assert.deepEqual(result.metrics,{invocations:1,materializations:0});return structuredClone({parameters:p.node.parameters!,calculation:fact.value as JsonObject});
 }
 
-test('all four pinned current manual parents expose negative dated closes only; the original ambiguous account follow-up never proves a view',async()=>{
+test('all four pinned parents project dated shortages plus exactly the native display; the ambiguous account question never proves a view',async()=>{
   assert.equal(createHash('sha1').update('blob '+file.length+'\0').update(file).digest('hex'),'7dd0c47c377aabea13f40746f0255f3c96cc2b7a');
   const expected=[['2026-12-10','-100000','600000'],['2026-12-12','-100000','1100000'],['2026-12-13','-150000','950000'],[null,null,'100000']];
   assert.equal(scenarios.length,4);
@@ -48,9 +48,11 @@ test('all four pinned current manual parents expose negative dated closes only; 
     const saved=await native(s.turns[0]!.text),p=proof(s.turns[1]!.text),v=projectRecognitionCashInspection(p,{forFrame:p.frame,...saved},budget());
     const [day,close,minimum]=expected[i]!;
     assert.ok(v&&v.view==='shortage_days');assert.deepEqual(v.shortageDays,day?[{date:day,closingMinor:close}]:[]);
+    assert.deepEqual(v.calculation,saved.calculation);assert.notStrictEqual(v.calculation,saved.calculation);
+    assert.equal(Object.isFrozen(v.calculation.days),true);
     assert.match(v.text,/на конец|На конец/u);assert.match(v.text,/Внутридневной порядок/u);assert.match(v.text,/не сведения о реальных счетах/u);
     const m=proof(minimumText),r=projectRecognitionCashInspection(m,{forFrame:m.frame,...saved},budget());
-    assert.ok(r&&r.view==='minimum_opening');assert.equal(r.minimumOpeningMinor,minimum);assert.match(r.text,/на начало/u);
+    assert.ok(r&&r.view==='minimum_opening');assert.equal(r.minimumOpeningMinor,minimum);assert.match(r.text,/на начало/u);assert.equal(Object.hasOwn(r,'calculation'),false);
     assert.equal(potentialRecognitionCashInspectionSource(s.turns[2]!.text),null);assert.equal(proveRecognitionCashInspectionSource(source(s.turns[2]!.text),budget()),null);
   }
 });

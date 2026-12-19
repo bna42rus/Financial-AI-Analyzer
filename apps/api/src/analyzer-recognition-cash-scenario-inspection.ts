@@ -1,4 +1,5 @@
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import type { ScenarioResult } from '../../../packages/analyzer/src/scenario-calculators.ts';
 import { factDisplay } from '../../../packages/analyzer/src/fact-display.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -141,6 +142,10 @@ export function projectRecognitionCashInspection(proof:RecognitionCashInspection
       `Минимальный остаток на начало этого плана: ${factDisplay(String(minimumOpening),'money')}. Этой начальной суммы достаточно для неотрицательного остатка на конец каждого указанного дня. ${note}`});
     const headline=shortageDays.length?'Дефицит на конец указанных дней (остаток): '+
       shortageDays.map(d=>`${d.date}: ${factDisplay(d.closingMinor,'money')}`).join('; ')+'.':'На конец каждого указанного дня дефицита нет.';
-    return freezeRecognitionValue({view:proof.view,shortageDays,text:headline+' '+note});
+    // The verified native values are already the whole parent display. Only
+    // the shortage inspection may carry that read-only presentation; the
+    // current C10 caller must never use it as a new calculation or retain it.
+    const calculation=freezeRecognitionValue(structuredClone(target.calculation)) as unknown as ScenarioResult & {kind:'cash_schedule'};
+    return freezeRecognitionValue({view:proof.view,shortageDays,text:headline+' '+note,calculation});
   }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }
