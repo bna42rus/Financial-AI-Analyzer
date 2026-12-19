@@ -9,13 +9,13 @@ import {grade10ATerminal} from './recognition-public-10a-terminal.ts';
 import type {Native10AExpected} from './recognition-public-10a-native.ts';
 import type {CalculatorResult} from '../../../packages/analyzer/src/calculators.ts';
 
-type NativeKind='deposit'|'loan'|'savings_goal'|'goal_term';
+type NativeKind='deposit'|'loan'|'savings_goal'|'goal_term'|'cash_schedule';
 // ScenarioResult uses one broad kind field; an Extract would wrongly remove
 // both scenarios. The independent closed kind guard above the renderer narrows it.
 type NativeDisplay=CalculatorResult&{kind:NativeKind;rows:readonly unknown[]};
 type BrowserExpectation=Native10AExpected;
 type BrowserEvidence=Parameters<typeof grade10AStructures>[0];
-const nativeKinds=new Set<NativeKind>(['deposit','loan','savings_goal','goal_term']);
+const nativeKinds=new Set<NativeKind>(['deposit','loan','savings_goal','goal_term','cash_schedule']);
 
 export function public10aBrowserConfirmableOracle(expected:BrowserExpectation){
  return expected.status==='completed'&&expected.checks.length>1&&
@@ -48,6 +48,8 @@ export function verifiedPublic10aBrowserCalculation(evidence:BrowserEvidence,val
  const answer=(evidence.visibleResponse as {body:{answer:{calculation?:NativeDisplay}}}).body.answer;
  const value=answer.calculation;
  if(!value||!nativeKinds.has(value.kind)||value.input?.kind!==value.kind||!Array.isArray(value.rows))return null;
+ if(value.kind==='cash_schedule'&&(!('metrics'in value)||value.rows.length!==0||!value.days?.length||
+   value.days.length>64||value.calendar!==undefined))return null;
  return value;
 }
 

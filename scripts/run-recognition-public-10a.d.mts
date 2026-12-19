@@ -4,6 +4,9 @@ export const publicNativeMobileCustomer: Readonly<{
   devicePixelRatio: 3; touch: true; coarsePointer: true;
 }>;
 export function matchesPublicBrowserThroughProfile(browser: unknown, profile: PublicBrowserThroughProfile): boolean;
+export const publicCashBrowserFirstTurnCase:'empty-finance-deep-variants/cash-plan-and-shortage-baseline';
+export function publicBrowserThroughCase(id: unknown, profile: PublicBrowserThroughProfile, firstTurnOnly?: boolean): boolean;
+export function matchesPublicBrowserThroughSlice(report: unknown, firstTurnOnly?: boolean): boolean;
 export function publicNativeBrowserOriginal(id: unknown): id is string;
 export function localRecognitionPostgres(value: unknown): boolean;
 export function parseRecognitionOfflineArguments(args: string[]): {
@@ -13,4 +16,5 @@ export function parseRecognitionOfflineArguments(args: string[]): {
   replayDirectory?: string;
   browserThrough?: true;
   browserProfile?: PublicBrowserThroughProfile;
+  firstTurnOnly?: true;
 };

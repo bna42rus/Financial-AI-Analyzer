@@ -18,6 +18,21 @@ const publicNativeBrowserIds=new Set([
  'goal-term-baseline','goal-term-conversational','goal-term-structural','goal-term-boundary',
 ].map(id=>'empty-calculators-and-routes/'+id));
 export const publicNativeBrowserOriginal=(id)=>typeof id==='string'&&publicNativeBrowserIds.has(id);
+export const publicCashBrowserFirstTurnCase='empty-finance-deep-variants/cash-plan-and-shortage-baseline';
+export function publicBrowserThroughCase(id,profile,firstTurnOnly=false){
+ return firstTurnOnly?profile==='desktop'&&id===publicCashBrowserFirstTurnCase:publicNativeBrowserOriginal(id);
+}
+export function matchesPublicBrowserThroughSlice(report,firstTurnOnly=false){
+ if(!report||typeof report!=='object')return false;
+ if(!firstTurnOnly)return !Object.hasOwn(report,'scope')&&!Object.hasOwn(report,'followUps');
+ const rows=report.followUps,b=report.browser;
+ return report.scope==='first_turn_only'&&report.caseId===publicCashBrowserFirstTurnCase&&report.turn===1&&
+  report.oldChecks===8&&b?.runtimeTaskCount===1&&matchesPublicBrowserThroughProfile(b,'desktop')&&
+  b.nativeKind==='cash_schedule'&&b.scheduleUnit==='day'&&b.chart==='required_absence_verified'&&
+  b.scheduleTable==='verified'&&Number.isSafeInteger(b.scheduleRows)&&b.scheduleRows>0&&b.scheduleRows<=64&&
+  Array.isArray(rows)&&rows.length===2&&[rows[0],rows[1]].every((r,i)=>r&&Object.keys(r).length===2&&
+    Object.hasOwn(r,'turn')&&Object.hasOwn(r,'status')&&r.turn===i+2&&r.status==='NOT_RUN');
+}
 export const publicNativeMobileCustomer=Object.freeze({
  descriptor:'iPhone 13',viewportWidth:390,viewportHeight:664,screenWidth:390,screenHeight:844,devicePixelRatio:3,
  touch:true,coarsePointer:true,
@@ -89,13 +104,15 @@ export function parseRecognitionOfflineArguments(args){
  const dataset=rest[0]?.startsWith('--dataset=')?rest.shift().slice('--dataset='.length):'standard_ledger';
  const browserProfile=rest[0]==='--browser-through=mobile'?'mobile':rest[0]==='--browser-through'?'desktop':undefined;
  const browserThrough=browserProfile!==undefined;if(browserThrough)rest.shift();
+ const firstTurnOnly=browserThrough&&rest[0]==='--first-turn-only';if(firstTurnOnly)rest.shift();
  const replayDirectory=rest[0]?.startsWith('--browser-replay=')?rest.shift().slice('--browser-replay='.length):undefined;
  if(replayDirectory!==undefined&&(!isAbsolute(replayDirectory)||dataset!=='empty_workspace'))return error('PUBLIC_10A_OPERATOR_USAGE');
- if(browserThrough&&(replayDirectory!==undefined||dataset!=='empty_workspace'||rest.length!==1||!publicNativeBrowserOriginal(rest[0])))
+ if(browserThrough&&(replayDirectory!==undefined||dataset!=='empty_workspace'||rest.length!==1||!publicBrowserThroughCase(rest[0],browserProfile,firstTurnOnly)))
   return error('PUBLIC_10A_OPERATOR_USAGE');
  if(!datasets.has(dataset)||rest.length<1||rest.length>64||rest.some(x=>!ref.test(x))||new Set(rest).size!==rest.length)
   return error('PUBLIC_10A_OPERATOR_USAGE');
- return {filename:args[1],dataset,cases:rest,...(replayDirectory?{replayDirectory}:{}),...(browserThrough?{browserThrough,browserProfile}:{})};
+ return {filename:args[1],dataset,cases:rest,...(replayDirectory?{replayDirectory}:{}),...(browserThrough?{browserThrough,browserProfile}:{}),
+  ...(firstTurnOnly?{firstTurnOnly}:{})};
 }
 export function localRecognitionPostgres(value){
  try{const u=new URL(value);return ['postgres:','postgresql:'].includes(u.protocol)&&['127.0.0.1','localhost'].includes(u.hostname)&&u.pathname==='/postgres'&&Number(u.port)>0&&!u.search&&!u.hash;}
@@ -109,7 +126,7 @@ const failure=(child,stage)=>{
  return error(typeof known==='string'&&reason.test(known)?known:stage);
 };
 
-function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile}){
+function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly}){
  if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
  const api=join(root,'apps','api'),base=realpathSync(mkdtempSync(join(tmpdir(),'cashneuro-public-10a-')));
  try{
@@ -119,11 +136,13 @@ function runApproved({filename,dataset,cases,replayDirectory,browserThrough,brow
   const unpack=run('python3',['-I','-S','-B','-c',extract,filename,fixtures,approved],{cwd:api});
   if(unpack.status!==0)error('PUBLIC_10A_APPROVED_ARCHIVE_REQUIRED');
   if(browserThrough){
-   const browser=run(process.execPath,['--import','tsx','test/run-recognition-public-10a-browser.ts',fixtures,output,cases[0],browserProfile],{cwd:api});
+   const browser=run(process.execPath,['--import','tsx','test/run-recognition-public-10a-browser.ts',
+    fixtures,output,cases[0],browserProfile,...(firstTurnOnly?['--first-turn-only']:[])],{cwd:api});
    if(browser.status!==0)failure(browser,'PUBLIC_10A_BROWSER_THROUGH_FAILED');
    const report=json(browser.stdout,'cashneuro-public-10a-browser-through/1');
    if(!report||report.caseId!==cases[0]||report.turn!==1||report.admission!=='BLOCKED'||
-     report.presentation!=='NOT_RUN'||report.paidCalls!==0||!matchesPublicBrowserThroughProfile(report.browser,browserProfile)||report.browser?.requestSigned!==true||
+     report.presentation!=='NOT_RUN'||report.paidCalls!==0||!matchesPublicBrowserThroughProfile(report.browser,browserProfile)||
+     !matchesPublicBrowserThroughSlice(report,firstTurnOnly)||report.browser?.requestSigned!==true||
      report.control?.sanitizedDownload!==true||report.verifiedNativeProfile!==true||
      report.control?.financeOnlyDenied!==true||report.browser?.sameSignedAnswerAfterReload!==true||report.browser?.clockMatchesSignedAnswer!==true)error('PUBLIC_10A_BROWSER_THROUGH_UNATTESTED');
    return report;

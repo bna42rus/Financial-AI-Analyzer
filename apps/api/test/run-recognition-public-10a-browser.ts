@@ -13,7 +13,7 @@ import {chromium,devices,expect} from '@playwright/test';
 import type {BrowserContext,Locator,Page,Request,Response} from '@playwright/test';
 import type {PoolClient} from 'pg';
 import {recognitionLegacyAssertions} from '../../../scripts/analyzer-recognition-regression.ts';
-import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,publicNativeBrowserOriginal,publicNativeMobileCustomer} from '../../../scripts/run-recognition-public-10a.mjs';
+import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,publicBrowserThroughCase,publicNativeMobileCustomer} from '../../../scripts/run-recognition-public-10a.mjs';
 import type {PublicBrowserThroughProfile} from '../../../scripts/run-recognition-public-10a.mjs';
 import {verifyNativeRendered} from '../../web/e2e/native-calculation-dom.ts';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
@@ -153,15 +153,15 @@ function readPayload(value:unknown,text:string,generation:string,revision:number
  return r as unknown as TurnPayload;
 }
 
-async function run(publicDir:string,outputDir:string,caseId:string,profile:PublicBrowserThroughProfile){
- if(!isAbsolute(publicDir)||!isAbsolute(outputDir)||!publicNativeBrowserOriginal(caseId)||
+async function run(publicDir:string,outputDir:string,caseId:string,profile:PublicBrowserThroughProfile,firstTurnOnly:boolean){
+ if(!isAbsolute(publicDir)||!isAbsolute(outputDir)||!publicBrowserThroughCase(caseId,profile,firstTurnOnly)||
   !localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))return fail('USAGE');
  const output=await lstat(outputDir);
  if(await realpath(outputDir)!==outputDir||!relative(repo,outputDir).startsWith('..'+sep)||!output.isDirectory()||
     output.uid!==process.getuid?.()||(output.mode&0o077)!==0||(await readdir(outputDir)).length)return fail('PRIVATE_OUTPUT');
  const exact=target(),{cases}=loadPublic10ALedgerCases(publicDir,[caseId],'empty_workspace'),entry=cases[0];
  const row=entry?.turns[0];
- if(!row||entry.blocked||entry.turns.length!==1||row.turn!==1||
+ if(!row||entry.blocked||entry.turns.length!==(firstTurnOnly?3:1)||row.turn!==1||
   !public10aBrowserConfirmableOracle(row.expected))return fail('ORIGINAL_CASE_UNSUPPORTED');
  const validators=readPublic10aBrowserSchemas(publicDir);
  const runtimeRelease=(await assistantRuntimeManifest()).sourceSha256;
@@ -321,10 +321,14 @@ async function run(publicDir:string,outputDir:string,caseId:string,profile:Publi
     dependencyDigest:recognitionDigest({transactions:[],statementFiles:[]}),
    },wrappingKey))return fail('SIGNED_PUBLICATION');
   phase='CUSTOMER_RENDER';
-  const article=customer.getByRole('log',{name:'Сообщения диалога'}).getByRole('article')
-   .filter({has:customer.getByText(row.expected.text,{exact:true})});
+  // The new single-task workspace and exact persisted request above bind this
+  // singleton. The original question is an assertion, not a row selector.
+  const article=customer.getByRole('log',{name:'Сообщения диалога'}).getByRole('article');
+  await expect(article).toHaveCount(1);
+  await expect(article.getByText(row.expected.text,{exact:true})).toHaveCount(1);
   const calculation=verifiedPublic10aBrowserCalculation(evidence,validators,row.expected);
-  if(!calculation)return fail('UNVERIFIED_NATIVE_PROFILE');
+  if(!calculation||(calculation.kind==='cash_schedule')!==firstTurnOnly)return fail('UNVERIFIED_NATIVE_PROFILE');
+  const scheduleRows=calculation.kind==='cash_schedule'&&'days'in calculation?calculation.days?.length??0:calculation.rows.length;
   await verifyNativeRendered(article,calculation,received.result.planDigest,profile);
   const userViewPrivacy=async()=>{
    const userDom=await article.textContent()??'';
@@ -379,10 +383,13 @@ async function run(publicDir:string,outputDir:string,caseId:string,profile:Publi
   if(privateMarkers.some(v=>bytes.includes(v)||controlVisible.includes(v))||forbidden||tasked!==1||attempts||browserErrors||
    !isDeepStrictEqual(exact,target()))return fail('FINAL_INVARIANT');
   return {version:'cashneuro-public-10a-browser-through/1',target:exact,caseId,turn:1,admission:'BLOCKED',presentation:'NOT_RUN',
+   ...(firstTurnOnly?{scope:'first_turn_only',
+    followUps:entry.turns.slice(1).map(t=>({turn:t.turn,status:'NOT_RUN'}))}:{}),
    paidCalls:0,oldChecks:original.length,verifiedNativeProfile:true,browser:{engine:'chromium',profile,...(customerDevice?{customerDevice}:{}),runtimeTaskCount:1,
     local:true,requestSigned:true,protectedEffects:'unchanged',nativeKind:calculation.kind,
     sameSignedAnswerAfterReload:true,clockMatchesSignedAnswer:true,chart:calculation.rows.length>=2?'verified':'required_absence_verified',
-    scheduleTable:calculation.rows.length>0?'verified':'required_absence_verified',scheduleRows:calculation.rows.length},
+    ...(firstTurnOnly?{scheduleUnit:'day'}:{}),
+    scheduleTable:scheduleRows>0?'verified':'required_absence_verified',scheduleRows},
    control:{authorizedBy:'password_and_totp',unauthenticatedDenied:true,passwordOnlyDenied:true,financeOnlyDenied:true,
     status:'completed',route:'server',calls:0,paidAtoms:'0',heldAtoms:'0',timingSamples:0,sanitizedDownload:true}};
  }catch(error){
@@ -396,8 +403,9 @@ async function run(publicDir:string,outputDir:string,caseId:string,profile:Publi
 }
 try{
  const [publicDir,outputDir,caseId,profile='desktop',...tail]=process.argv.slice(2);
- if(!publicDir||!outputDir||!caseId||tail.length||(profile!=='desktop'&&profile!=='mobile'))fail('USAGE');
- console.log(JSON.stringify(await run(publicDir!,outputDir!,caseId!,profile as PublicBrowserThroughProfile),null,2));
+ const firstTurnOnly=tail.length===1&&tail[0]==='--first-turn-only';
+ if(!publicDir||!outputDir||!caseId||(tail.length&&!firstTurnOnly)||(profile!=='desktop'&&profile!=='mobile'))fail('USAGE');
+ console.log(JSON.stringify(await run(publicDir!,outputDir!,caseId!,profile as PublicBrowserThroughProfile,firstTurnOnly),null,2));
 }catch(error){
  const reason=error instanceof Error&&/^PUBLIC_10A_BROWSER_[A-Z_]+$/u.test(error.message)?error.message:'PUBLIC_10A_BROWSER_FAILED';
  console.error(JSON.stringify({version:'cashneuro-public-10a-runtime/1',admission:'BLOCKED',reason}));process.exitCode=1;

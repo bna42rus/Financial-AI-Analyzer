@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { publicNativeBrowserOriginal } from '../../../scripts/run-recognition-public-10a.mjs';
+import { publicCashBrowserFirstTurnCase,publicNativeBrowserOriginal } from '../../../scripts/run-recognition-public-10a.mjs';
 import { loadRecognitionRegression } from '../../../scripts/analyzer-recognition-regression.ts';
 import { parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
 import { bindRecognitionCalculatorQuery } from '../src/analyzer-recognition-calculator-binding.ts';
@@ -194,6 +194,16 @@ test('a proved positive-rate loan or contextual/native result cannot borrow the 
 });
 
 const publicPackage=process.env.CASHNEURO_PUBLIC_10A_PACKAGE;
+if(publicPackage)test('approved archive keeps the isolated Chromium cash slice a three-turn case',()=>{
+ const turns=loadRecognitionRegression(publicPackage,readFileSync(publicPackage+'/migration-index.json','utf8'))
+  .filter(row=>row.caseId===publicCashBrowserFirstTurnCase);
+ assert.deepEqual(turns.map(t=>t.turn),[1,2,3]);
+ assert.ok(turns.every(t=>t.fixture.corpus==='public_dev'&&t.fixture.dataSet==='empty_workspace'&&t.expected.route==='server'));
+ const scope=readPublic10aBrowserSchemas(publicPackage), first=turns[0]!.expected;
+ const proof=fixture('cash_schedule',first.text);
+ assert.equal(verifiedPublic10aBrowserCalculation(proof,scope,first)?.kind,'cash_schedule');
+ for(const follow of turns.slice(1))assert.equal(verifiedPublic10aBrowserCalculation(proof,scope,follow.expected),null);
+});
 if(publicPackage)test('all four exact public 10A fixtures support the native execution grade without modifying the oracle',()=>{
  const turns=loadRecognitionRegression(publicPackage,readFileSync(publicPackage+'/migration-index.json','utf8'));
  const ids=['deposit-base','deposit-no-capitalization','annuity-zero','differentiated-zero'];
@@ -372,6 +382,22 @@ test('independent source and cash schedule grade agrees with each of four unmodi
    assert.deepEqual(grade10AStructures(f,validators,later),{semantic_schema:'PASS',plan_types_graph:'NOT_RUN'});
   }
  }
+});
+
+test('browser daily cash admits a proved original first turn, never a frozen continuation or changed signed display',()=>{
+ const scenario=frozenCashSchedules().find(s=>s.id==='cash-plan-and-shortage-baseline')!;
+ const [first,...following]=scenario.turns;
+ assert.ok(first);assert.equal(following.length,2);
+ const f=fixture('cash_schedule',first.text),display=verifiedPublic10aBrowserCalculation(f,validators,first);
+ assert.ok(display?.kind==='cash_schedule'&&'metrics'in display);
+ assert.deepEqual(display.rows,[],'no monthly schedule');
+ const expectedDays=first.checks.find(c=>c.id==='daily-rows')?.value;
+ assert.deepEqual(display.days,expectedDays);
+ assert.equal(display.days?.[0]?.closingMinor,'-100000');
+ assert.equal(display.metrics.find(m=>m.metricId==='shortfall')?.value,'100000');
+ for(const untouched of following)assert.equal(verifiedPublic10aBrowserCalculation(f,validators,untouched),null);
+ setBoth(f,a=>{(a.days as Record<string,unknown>[])[0]!.closingMinor='100000';});f.rebind();
+ assert.equal(verifiedPublic10aBrowserCalculation(f,validators,first),null);
 });
 
 test('cash source verifier refuses impossible dates, ambiguous money and unowned conditions independently',()=>{

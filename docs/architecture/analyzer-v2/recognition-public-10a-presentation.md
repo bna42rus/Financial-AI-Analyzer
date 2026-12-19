@@ -110,3 +110,27 @@ the active browser document before and after the reload, not from a label.
 This is Chromium touch emulation, not testing a physical iPhone or Safari.
 The default `--browser-through` report stays desktop and unchanged in shape.
 Neither customer profile is a formal T8 pass.
+
+### Кассовый план: отдельно первая реплика
+
+Для одного исходного трёхрепликового сценария есть закрытый режим
+первой реплики, только для Chromium desktop:
+
+```bash
+node scripts/run-recognition-public-10a.mjs \
+  --package /absolute/CashNeuro_Codex_final_package.zip \
+  --dataset=empty_workspace --browser-through --first-turn-only \
+  empty-finance-deep-variants/cash-plan-and-shortage-baseline
+```
+
+Эта команда отправляет в штатном интерфейсе только исходный кассовый план.
+Кроме подписанного HTTP/PG-результата, авторизованной перезагрузки, запрета
+доступа в админку из финансовой сессии и безопасного экспорта после TOTP,
+проверяется таблица по фактическим датам: чистое движение, отрицательный
+остаток и порядок строк, а также отдельная сумма резерва. Месячный график не требуется и не
+должен появиться. Нулевые вызовы модели и неизменность защищённых данных
+подтверждаются тем же наблюдением, что и у 13 одиночных сценариев.
+
+В отчёте `scope: first_turn_only`, `scheduleUnit: day`, обе последующие
+реплики `NOT_RUN`. Старые ожидания сценария не меняются; код 2,
+`admission: BLOCKED` и `presentation: NOT_RUN` сохраняются.

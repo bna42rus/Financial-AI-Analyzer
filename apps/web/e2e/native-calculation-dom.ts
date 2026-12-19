@@ -3,9 +3,9 @@ import type {Locator} from '@playwright/test';
 import type {CalculatorResult} from '../../../packages/analyzer/src/calculators.ts';
 
 const moneyInDom=(v:string)=>{
- if(!/^(?:0|[1-9][0-9]*)$/u.test(v))throw Error('UNEXPECTED_T8_MONEY');
- const n=BigInt(v),cent=n%100n;
- return (n/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+(cent?','+cent.toString().padStart(2,'0'):'')+' ₽';
+ if(!/^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u.test(v))throw Error('UNEXPECTED_T8_MONEY');
+ const signed=BigInt(v),n=signed<0n?-signed:signed,cent=n%100n;
+ return (signed<0n?'−':'')+(n/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+(cent?','+cent.toString().padStart(2,'0'):'')+' ₽';
 };
 const moneySummary=(a:Locator)=>a.locator('[aria-label="Итоги расчёта кредита"]');
 function metricPair(a:Locator,label:string){return a.locator(':scope > div').filter({has:a.page().locator('dt').getByText(label,{exact:true})});}
@@ -18,14 +18,16 @@ await expect(article).toHaveCount(1);await expect(article).toBeVisible();
  expect((await article.textContent()??'').includes(privatePlanDigest)).toBe(false);
  await expect(article.getByRole('alert')).toHaveCount(0);
  const summary=article.locator('summary');await expect(summary).toHaveCount(1);await expect(summary).toBeVisible();
- if(native.kind==='savings_goal'||native.kind==='goal_term') {
-  if(!('metrics'in native))throw Error('MISSING_NATIVE_GOAL_METRICS');
+ if(native.kind==='cash_schedule'||native.kind==='savings_goal'||native.kind==='goal_term') {
+  if(!('metrics'in native))throw Error('MISSING_NATIVE_SCENARIO_METRICS');
   const region=article.getByRole('region',{name:native.title,exact:true});await expect(region).toBeVisible();
   for(const metric of native.metrics){
    const row=metricPair(region.locator('dl').first(),metric.label);await expect(row).toHaveCount(1);
    await expect(row.locator('dd')).toHaveText(metric.unit==='money'?moneyInDom(metric.value):metric.value);
   }
-  await expect(article).not.toContainText('Цель —');await expect(article).not.toContainText('Итог накоплений —');
+  if(native.kind!=='cash_schedule'){
+   await expect(article).not.toContainText('Цель —');await expect(article).not.toContainText('Итог накоплений —');
+  }
   for(const assumption of native.assumptions)await expect(article.getByText(assumption,{exact:false})).toHaveCount(1);
  }else if(native.kind==='deposit'){
   await expect(article).toContainText('По введённым условиям');await expect(article).toContainText('без налогов и комиссий');
@@ -64,7 +66,20 @@ await expect(article).toHaveCount(1);await expect(article).toBeVisible();
   await expect(metricPair(terms,'Начальный капитал, ₽').locator('dd')).toHaveText(native.input.initialRubles);
   await expect(metricPair(terms,'Годовая ставка, %').locator('dd')).toHaveText(native.input.annualRatePercent);
  }
- if(!rowCount){await expect(article.getByRole('table')).toHaveCount(0);}
+ if(native.kind==='cash_schedule'){
+  if(!('metrics'in native)||native.input.kind!=='cash_schedule'||!native.days?.length||rowCount||native.calendar)
+   throw Error('MISMATCHED_NATIVE_CASH_SCHEDULE');
+  await expect(metricPair(details.locator('dl').first(),'Остаток на начало плана, ₽').locator('dd')).toHaveText(native.input.initialRubles);
+  const daily=article.getByRole('region',{name:'Движения по датам',exact:true});await expect(daily).toBeVisible();
+  await expect(daily).toHaveAttribute('tabindex','0');
+  await expect(article.getByRole('table')).toHaveCount(1);
+  await expect(daily.getByRole('columnheader')).toHaveText(['Дата','Движение за день','Остаток на конец дня']);
+  await expect(daily.getByRole('row')).toHaveCount(native.days.length+1);
+  for(const [i,d]of native.days.entries())await expect(daily.getByRole('row').nth(i+1).getByRole('cell')).toHaveText(
+   [d.date,moneyInDom(d.amountMinor),moneyInDom(d.closingMinor)]);
+  await expect(article.getByRole('img')).toHaveCount(0);
+  await expect(article.getByRole('button',{name:/Показать ещё/u})).toHaveCount(0);
+ }else if(!rowCount){await expect(article.getByRole('table')).toHaveCount(0);}
  else {
   const name=native.kind==='loan'?'Расчётный график кредита':native.kind==='deposit'?'Расчётный график накоплений':'Расчётный график сценария';
   const schedule=article.getByRole('region',{name,exact:true});await expect(schedule).toBeVisible();

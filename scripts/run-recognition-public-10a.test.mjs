@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,parseRecognitionOfflineArguments,publicNativeMobileCustomer} from './run-recognition-public-10a.mjs';
+import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,matchesPublicBrowserThroughSlice,parseRecognitionOfflineArguments,publicCashBrowserFirstTurnCase,publicNativeBrowserOriginal,publicNativeMobileCustomer} from './run-recognition-public-10a.mjs';
 
 test('single operator command allows only absolute approved archive and explicit bounded public scenario IDs',()=>{
  const path='/tmp/package.zip', id='empty-calculators-and-routes/deposit-base';
@@ -68,4 +68,33 @@ test('operator verifies the mobile device witness rather than accepting a rename
   {...mobile,customerDevice:{...mobile.customerDevice,secret:'synthetic only'}}])
    assert.equal(matchesPublicBrowserThroughProfile(wrong,'mobile'),false);
  assert.equal(matchesPublicBrowserThroughProfile({...desktop,customerDevice:mobile.customerDevice},'desktop'),false);
+});
+
+test('only the pinned cash first turn is explicitly admitted in the desktop browser slice',()=>{
+ const path='/tmp/package.zip',id=publicCashBrowserFirstTurnCase;
+ const inEmpty=(...args)=>parseRecognitionOfflineArguments(['--package',path,'--dataset=empty_workspace',...args]);
+ assert.deepEqual(inEmpty('--browser-through','--first-turn-only',id),{filename:path,dataset:'empty_workspace',cases:[id],
+  browserThrough:true,browserProfile:'desktop',firstTurnOnly:true});
+ assert.equal(publicNativeBrowserOriginal(id),false,'the original 13 one-turn case set is unchanged');
+ for(const args of [[id,'--first-turn-only'],['--first-turn-only',id],['--browser-through',id],
+  ['--browser-through=mobile','--first-turn-only',id],['--browser-through','--first-turn-only',id,id],
+  ['--browser-through','--first-turn-only',id+'-conversational'],
+  ['--browser-through','--first-turn-only','empty-calculators-and-routes/goal-term-boundary'],
+  ['--browser-through','--first-turn-only','--browser-replay=/tmp/private',id]])
+  assert.throws(()=>inEmpty(...args),/PUBLIC_10A_OPERATOR_USAGE/u);
+});
+
+test('first-turn report does not imply either cash continuation or a monthly chart was observed',()=>{
+ const cash={caseId:publicCashBrowserFirstTurnCase,turn:1,scope:'first_turn_only',oldChecks:8,
+  followUps:[{turn:2,status:'NOT_RUN'},{turn:3,status:'NOT_RUN'}],
+  browser:{engine:'chromium',profile:'desktop',nativeKind:'cash_schedule',runtimeTaskCount:1,
+   scheduleUnit:'day',scheduleRows:3,chart:'required_absence_verified',scheduleTable:'verified'}};
+ assert.equal(matchesPublicBrowserThroughSlice(cash,true),true);
+ assert.equal(matchesPublicBrowserThroughSlice(cash),false);
+ assert.equal(matchesPublicBrowserThroughSlice({caseId:'empty-calculators-and-routes/deposit-base',turn:1}),true);
+ for(const wrong of [{...cash,scope:undefined},{...cash,turn:2},{...cash,oldChecks:24},{...cash,followUps:[]},
+  {...cash,followUps:[{turn:2,status:'PASS'},cash.followUps[1]]},{...cash,followUps:[cash.followUps[1],cash.followUps[0]]},
+  {...cash,browser:{...cash.browser,chart:'verified'}},{...cash,browser:{...cash.browser,scheduleUnit:'month'}},
+  {...cash,browser:{...cash.browser,runtimeTaskCount:2}},{...cash,browser:{...cash.browser,profile:'mobile'}},
+ ])assert.equal(matchesPublicBrowserThroughSlice(wrong,true),false);
 });
