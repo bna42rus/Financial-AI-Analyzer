@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cashneuro:derived-display-read:candidate:1",
+  "description": "Review-only candidate for an isolated server envelope. Shape is not issuance, permission, a lease or publication evidence.",
+  "type": "object",
+  "required": ["contract", "claim", "step", "bindings", "outputs"],
+  "additionalProperties": false,
+  "properties": {
+    "contract": { "const": "cashneuro-derived-display/candidate-1" },
+    "claim": { "$ref": "#/$defs/Claim" },
+    "step": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["operation", "input"],
+          "properties": { "operation": { "const": "exec:compute:report:top_category_share" }, "input": { "$ref": "#/$defs/RatioInput" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["operation", "input"],
+          "properties": { "operation": { "const": "exec:compute:report:observed_expense_prefix" }, "input": { "$ref": "#/$defs/PrefixInput" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["operation", "input"],
+          "properties": { "operation": { "const": "exec:compute:report:upcoming_saved_plans" }, "input": { "$ref": "#/$defs/ScheduleInput" } }
+        }
+      ]
+    },
+    "bindings": { "const": [] },
+    "outputs": { "const": [{ "ref": "derived", "output": "result.display" }] }
+  },
+  "$defs": {
+    "Digest": { "type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])" },
+    "Id": { "type": "string", "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$(?![\\s\\S])" },
+    "Day": { "type": "string", "pattern": "^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])$(?![\\s\\S])" },
+    "UtcMicrosecond": { "type": "string", "pattern": "^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{6}Z$(?![\\s\\S])" },
+    "Rank": { "type": "string", "pattern": "^(?:[1-9]|[1-4][0-9]|50)$(?![\\s\\S])" },
+    "CountedDays": { "type": "string", "pattern": "^(?:[1-9][0-9]{0,2}|[12][0-9]{3}|3[0-5][0-9]{2}|36[0-5][0-9]|3660)$(?![\\s\\S])" },
+    "HorizonDays": { "type": "string", "pattern": "^(?:[1-9]|[1-8][0-9]|90)$(?![\\s\\S])" },
+    "Metric": { "enum": ["expenses", "gross_expenses"] },
+    "Claim": {
+      "type": "object", "additionalProperties": false,
+      "required": ["requestId", "sourceDigest", "basisDigest", "snapshotDigest", "capturedAt"],
+      "properties": {
+        "requestId": { "$ref": "#/$defs/Id" },
+        "sourceDigest": { "$ref": "#/$defs/Digest" },
+        "basisDigest": { "$ref": "#/$defs/Digest" },
+        "snapshotDigest": { "$ref": "#/$defs/Digest" },
+        "capturedAt": { "$ref": "#/$defs/UtcMicrosecond" }
+      }
+    },
+    "RatioInput": {
+      "type": "object", "additionalProperties": false, "required": ["metric", "rankCount", "start", "endExclusive"],
+      "properties": {
+        "metric": { "$ref": "#/$defs/Metric" }, "rankCount": { "$ref": "#/$defs/Rank" },
+        "start": { "$ref": "#/$defs/Day" }, "endExclusive": { "$ref": "#/$defs/Day" }
+      }
+    },
+    "PrefixInput": {
+      "type": "object", "additionalProperties": false, "required": ["metric", "window", "cutoffAt"],
+      "properties": {
+        "metric": { "$ref": "#/$defs/Metric" }, "cutoffAt": { "$ref": "#/$defs/UtcMicrosecond" },
+        "window": {
+          "oneOf": [
+            {
+              "type": "object", "additionalProperties": false, "required": ["kind"],
+              "properties": { "kind": { "enum": ["today", "this_week"] } }
+            },
+            {
+              "type": "object", "additionalProperties": false, "required": ["kind", "days"],
+              "properties": { "kind": { "const": "last_days" }, "days": { "$ref": "#/$defs/CountedDays" } }
+            }
+          ]
+        }
+      }
+    },
+    "ScheduleInput": {
+      "type": "object", "additionalProperties": false, "required": ["scope", "horizonDays"],
+      "properties": { "scope": { "enum": ["mandatory_outgoing", "all_outgoing"] }, "horizonDays": { "$ref": "#/$defs/HorizonDays" } }
+    },
+    "Outcome": {
+      "description": "Envelope for private current C09 proof, not a financial display DTO or an authorization.",
+      "type": "object", "additionalProperties": false,
+      "required": ["operation", "snapshotDigest", "referenceEligible", "quality", "sourceProof"],
+      "properties": {
+        "operation": { "type": "string" }, "snapshotDigest": { "$ref": "#/$defs/Digest" },
+        "referenceEligible": { "const": false }, "quality": { "type": "string" }, "sourceProof": { "type": "string" }
+      },
+      "oneOf": [
+        { "properties": {
+          "operation": { "const": "exec:compute:report:top_category_share" },
+          "quality": { "const": "complete_for_selector" }, "sourceProof": { "const": "same_scope_closed_statement" }
+        } },
+        { "properties": {
+          "operation": { "const": "exec:compute:report:observed_expense_prefix" },
+          "quality": { "const": "observed_partial" }, "sourceProof": { "const": "current_event_prefix" }
+        } },
+        { "properties": {
+          "operation": { "const": "exec:compute:report:upcoming_saved_plans" },
+          "quality": { "const": "plan_only" }, "sourceProof": { "const": "current_authorized_plan_revision" }
+        } }
+      ]
+    }
+  }
+}

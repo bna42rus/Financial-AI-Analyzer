@@ -10,6 +10,7 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import {loanPrepaymentListKey,proveRecognitionLoanPrepaymentsField} from './analyzer-recognition-loan-prepayments.ts';
 import { recognitionNativeCalculator, recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { proveExplicitBondCashflowSource } from './analyzer-recognition-bond-source.ts';
+import { proveRecognitionSavingsAlternativesSource } from './analyzer-recognition-savings-alternatives-source.ts';
 import { proveRecognitionSubstitutionSource } from './analyzer-recognition-substitution-source.ts';
 import { proveExplicitPortfolioCashflowSource } from './analyzer-recognition-portfolio-source.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
@@ -482,20 +483,26 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         return admitCalculatorSource(source,semantic,node,tax.obligations,budget)??unresolved('calculator_coverage_unknown');
       }
       if(!newTopic){
-        const substitution=proveRecognitionSubstitutionSource(source,budget);
-        if(substitution){
-          const {owner,parameters}=substitution;
+        const costScenario=proveRecognitionSubstitutionSource(source,budget)??proveRecognitionSavingsAlternativesSource(source,budget);
+        if(costScenario){
+          const {owner,parameters}=costScenario;
+          const alternatives=owner==='savings_alternatives';
+          const proofType=alternatives?'alternatives':'substitution';
           const {leaf,surface,variant}=owners.get(owner)!;
           const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters}]}));
           const obligations:Obligation[]=[];
           const add=(kind:Atom['kind'],path:Atom['path'],value:JsonValue,role:string,unit:string|null,span:Span,normalization?:Atom['normalization'])=>{
-            obligations.push({id:`calculator:substitution:${obligations.length}`,atom:{branch:'calculator',owner,kind,path,
+            obligations.push({id:`calculator:${proofType}:${obligations.length}`,atom:{branch:'calculator',owner,kind,path,
               normalized:value,role,unit,polarity:'positive',scope:'hypothetical',...(normalization?{normalization}:{})},...span});
           };
-          add('intent',['action'],surface.action,'complete_hypothetical_cost_substitution',null,substitution.intent);
-          add('subject',['subject'],surface.subject,'typed_subject',null,substitution.operation);
-          add('operation',['operation'],surface.operation!,'registry_operation',null,substitution.operation);
-          for(const claim of substitution.claims)add('parameter',['parameters',claim.role],claim.value,claim.role,claim.unit,claim.span,claim.normalization);
+          add('intent',['action'],surface.action,alternatives?'complete_hypothetical_independent_alternatives':
+            'complete_hypothetical_cost_substitution',null,costScenario.intent);
+          add('subject',['subject'],surface.subject,'typed_subject',null,costScenario.operation);
+          add('operation',['operation'],surface.operation!,'registry_operation',null,costScenario.operation);
+          for(const claim of costScenario.claims){
+            const path=['parameters',claim.role,...('position' in claim&&typeof claim.position==='number'?[claim.position]:[])];
+            add('parameter',path,claim.value,claim.role,claim.unit,claim.span,claim.normalization);
+          }
           const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant,proof:'true',parameters,
             requestedOutputs:[recognitionResultKey]};
           return admitCalculatorSource(source,semantic,node,obligations,budget)??unresolved('calculator_coverage_unknown');

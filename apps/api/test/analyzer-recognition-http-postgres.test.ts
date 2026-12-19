@@ -5449,3 +5449,43 @@ test('B058/B059 authenticated hypothetical replacement cost scenarios are exact 
   assert.equal(observedStages.has(old.id),false);
   assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),before);
 });
+
+test('N32 authenticated one stated base keeps all three expense alternatives isolated, rounded, non-actionable and replay-stable',async t=>{
+  const user='budget-alternatives-proof',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+  const isolated={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(isolated,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  const ordinary=await createServer(isolated);
+  t.after(()=>Promise.all([server.close(),ordinary.close()]).then(()=>undefined));
+  const actor={user,cookie,generation:owner.generation,server},before=await financeHash(user),sends=[legacyCalls,mockCalls];
+  const q='Сравни три независимых варианта сокращения расходов на 33.33%, 66.67% и 100% от одной суммы 101 рублей';
+  const named='Три сценария экономии: третий процент 100%; сумма 101 рубль; первый процент 33,33%; второй процент 66,67%';
+  for(const text of [q,named]){
+    const {requestBody,reply,artifacts}=await checkedLocal(text,0,actor);
+    assert.equal(reply.result.status,'ok');assert.equal(reply.answer.calculation.kind,'savings_alternatives');
+    assert.equal(reply.answer.calculation.metrics.length,10);
+    assert.deepEqual(reply.answer.calculation.metrics.map((m:{value:string})=>m.value),['10100','3333','3366','6734','6667','6734','3366','10000','10100','0']);
+    assert.match(reply.answer.text,/независимо к одной исходной сумме, не складываются/u);
+    assert.equal(reply.answer.proposal,undefined);assert.equal(reply.answer.query,undefined);
+    const fact=artifacts.evidence.execution!.outputs[0]?.outputs[0]?.fact;
+    assert.ok(fact?.quality==='exact');assert.equal(fact.type,'display_result');assert.equal(fact.referenceEligible,false);
+    assert.deepEqual(fact.provenance.sourceReceipts,[]);
+    assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:1,materializations:0});
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency']){
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,requestBody.id]),0);
+    }
+    const replay=await route(server,requestBody,cookie);assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+    assert.equal(stageDeliveries.get(requestBody.id),1);
+  }
+  for(const text of [q.replace('101 рублей','моих расходов за октябрь'),q.replace('66.67%','33,33%'),named+'; создай бюджет',
+    q.replace('независимых','последовательных'),q+'; сложи экономию']){
+    const body=await request(server,text,cookie,actor.generation),deny=await route(server,body,cookie);
+    assert.equal(deny.statusCode,200,deny.body);assert.equal(deny.json().result.planDigest,null,text);
+    assert.equal(deny.json().answer.calculation,undefined);assert.equal(deny.json().answer.proposal,undefined);
+    assert.equal(await reservations(body.id),0);
+  }
+  const old=await request(ordinary,q,cookie,actor.generation),oldReply=await route(ordinary,old,cookie);
+  assert.equal(oldReply.statusCode,200,oldReply.body);assert.equal(oldReply.json().answer.calculation.kind,'savings_alternatives');
+  assert.equal(observedStages.has(old.id),false);
+  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),before);
+});

@@ -31,6 +31,8 @@ const definitions = [
     displayOnly: true, renderer: withAssumptions },
   { owner: 'transit_savings', subject: 'budget', operation: 'transit_savings', label: 'Такси или проездной',
     displayOnly: true, renderer: withAssumptions },
+  { owner: 'savings_alternatives', subject: 'savings', operation: 'savings_alternatives', label: 'Три независимых варианта экономии',
+    displayOnly: true, renderer: withAssumptions },
   { owner: 'investment_change', subject: 'investment', operation: 'investment_projection', label: 'Сценарий вложения',
     displayOnly: true, renderer: withAssumptions },
   { owner: 'insurance_case', subject: 'insurance', operation: 'insurance_case', label: 'Страховой сценарий',

@@ -9,18 +9,20 @@ umask 077
 
 usage() {
   printf '%s\n' 'Usage: run-recognition-offline-wave.sh --suite SUITE --pg-bin /abs/bin --port 56xxx' \
-    '       [--pg-lib /abs/lib] [--chromium /abs/executable] [--public-archive /abs/approved.zip]' \
+    '       [--shard 1|2|3|4] [--pg-lib /abs/lib] [--chromium /abs/executable] [--public-archive /abs/approved.zip]' \
+    'Shards are available only for recognition-http.' \
     'Suites: recognition-http, section-percentage, erasure-rows, obligation-dependencies, browser-desktop, browser-mobile, purchase-browser.'
 }
 die() { printf 'LOCAL_OFFLINE_WAVE: %s\n' "$1" >&2; exit 2; }
-suite= pg_bin= pg_lib= port= chromium= archive=
+suite= pg_bin= pg_lib= port= chromium= archive= shard=
 while (($#)); do
   case "$1" in
     --help) usage; exit 0 ;;
-    --suite|--pg-bin|--pg-lib|--port|--chromium|--public-archive)
+    --suite|--pg-bin|--pg-lib|--port|--chromium|--public-archive|--shard)
       (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || die 'Missing option value'
       case "$1" in
         --suite) [[ -z "$suite" ]] || die 'Duplicate option'; suite=$2 ;;
+        --shard) [[ -z "$shard" ]] || die 'Duplicate option'; shard=$2 ;;
         --pg-bin) [[ -z "$pg_bin" ]] || die 'Duplicate option'; pg_bin=$2 ;;
         --pg-lib) [[ -z "$pg_lib" ]] || die 'Duplicate option'; pg_lib=$2 ;;
         --port) [[ -z "$port" ]] || die 'Duplicate option'; port=$2 ;;
@@ -39,6 +41,10 @@ case "$suite" in
   browser-desktop|browser-mobile|purchase-browser) fixture='' ;;
   *) usage >&2; die 'Choose an ordinary offline suite (restore profiles are unsupported)' ;;
 esac
+if [[ -n "$shard" ]]; then
+  [[ "$suite" == recognition-http ]] || die '--shard is only available for recognition-http'
+  [[ "$shard" =~ ^[1-4]$ ]] || die 'Choose a fixed HTTP shard from 1 to 4'
+fi
 [[ "$port" =~ ^56[0-9]{3}$ ]] || die 'Supply a distinct local port from 56000 to 56999'
 [[ "$pg_bin" = /* && -d "$pg_bin" && "$pg_bin" != *$'\n'* ]] || die '--pg-bin must be a vetted absolute directory'
 if [[ -n "$pg_lib" ]]; then
@@ -66,6 +72,8 @@ work=
 test_pid=
 attempted=0
 stage='setup'
+actual_test_exit=
+shard_evidence_exit=not-run
 rc_cleanup=0
 echo "Report: $run_dir"
 trap 'exit 130' INT
@@ -75,7 +83,7 @@ finish() {
   local rc=$? test_output_status=not-run
   trap - EXIT INT TERM HUP
   set +e
-  [[ "$stage" != test && "$stage" != complete ]] || test_output_status=$rc
+  [[ "$stage" != test && "$stage" != complete ]] || test_output_status=${actual_test_exit:-$rc}
   if [[ -n "$test_pid" ]]; then
     kill -TERM "$test_pid" 2>/dev/null
     wait "$test_pid"
@@ -91,6 +99,7 @@ finish() {
     ((rc != 0)) || rc=1
   fi
   printf 'stage=%s\ntest_exit=%s\ncleanup_exit=%s\nexit=%s\n' "$stage" "$test_output_status" "$rc_cleanup" "$rc" >"$run_dir/status.txt"
+  if [[ -n "$shard" ]]; then printf 'shard_evidence_exit=%s\n' "$shard_evidence_exit" >>"$run_dir/status.txt"; fi
   printf 'Exit %s. Logs: %s\n' "$rc" "$run_dir"
   exit "$rc"
 }
@@ -118,6 +127,20 @@ printf 'suite=%s\nhead=%s\ntree=%s\npostgres=%s\nport=%s\n' "$suite" "$sha" "$tr
 if [[ -z "$state" ]]; then printf '%s\n' 'clean=true' >>"$run_dir/run.txt"; else printf '%s\n' 'clean=false' >>"$run_dir/run.txt"; fi
 [[ -d "$repo/apps/api/node_modules/tsx" && -d "$repo/apps/api/node_modules/pg" ]] ||
   die 'Install the locked dependencies in this checkout first; the launcher never downloads'
+if [[ -n "$shard" ]]; then
+  printf 'shard=%s/4\n' "$shard" >>"$run_dir/run.txt"
+  shard_utility="$repo/scripts/recognition-offline-wave-shards.mjs"
+  # Construct an anchored literal selection from the fixed source before
+  # spending time on the database; never accept an operator filter or JS.
+  pattern=$("${env_clean[@]}" "$node" --input-type=module - "$shard_utility" "$shard" "$run_dir" 2>>"$run_dir/setup.log" <<'JS'
+import {pathToFileURL} from 'node:url';
+const [utility,shard,report]=process.argv.slice(2);
+const {prepareRecognitionHttpShard}=await import(pathToFileURL(utility).href);
+process.stdout.write(await prepareRecognitionHttpShard(shard,report));
+JS
+  ) || die 'HTTP shard inventory invalid; see setup.log'
+  [[ -n "$pattern" ]] || die 'HTTP shard inventory produced no selection'
+fi
 password=$("${env_clean[@]}" "$node" --input-type=module -e "import {randomBytes} from 'node:crypto'; process.stdout.write(randomBytes(24).toString('hex'))")
 printf '%s\n' "$password" >"$work/password"
 pg "$pg_bin/initdb" -D "$work/data" -U postgres --auth=scram-sha-256 --pwfile="$work/password" --no-locale -E UTF8 \
@@ -149,6 +172,11 @@ JS
 printf '%s\n' 'Verified fresh PostgreSQL 18 loopback, no Unix sockets.' >>"$run_dir/setup.log"
 if [[ -n "$fixture" ]]; then
   args=("$node" --import tsx --test --test-reporter=tap "$fixture")
+  if [[ -n "$shard" ]]; then
+    args=("$node" --import tsx --test --test-concurrency=1 "--test-name-pattern=$pattern"
+      --test-reporter=tap --test-reporter-destination=stdout
+      "--test-reporter=$shard_utility" "--test-reporter-destination=$run_dir/shard-observed.json" "$fixture")
+  fi
 elif [[ "$suite" == purchase-browser ]]; then
   env_clean+=("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$chromium")
   args=("$node" --import tsx test/run-recognition-purchase-list-browser-diagnostic.ts)
@@ -168,4 +196,18 @@ test_exit=0
 wait "$test_pid" || test_exit=$?
 test_pid=
 stage='complete'
+actual_test_exit=$test_exit
+if [[ -n "$shard" ]] && ((test_exit == 0)); then
+  shard_evidence_exit=0
+  "${env_clean[@]}" "$node" --input-type=module - "$shard_utility" "$shard" "$run_dir" >>"$run_dir/setup.log" 2>&1 <<'JS' || shard_evidence_exit=$?
+import {pathToFileURL} from 'node:url';
+const [utility,shard,report]=process.argv.slice(2);
+const {verifyRecognitionHttpShard}=await import(pathToFileURL(utility).href);
+console.log(`Verified ${await verifyRecognitionHttpShard(shard,report)} exact named HTTP cases.`);
+JS
+  if ((shard_evidence_exit != 0)); then
+    printf '%s\n' 'LOCAL_OFFLINE_WAVE: HTTP shard evidence did not match the selected cases; see setup.log' >&2
+    exit "$shard_evidence_exit"
+  fi
+fi
 exit "$test_exit"

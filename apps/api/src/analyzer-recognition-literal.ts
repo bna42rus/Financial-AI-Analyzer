@@ -164,7 +164,7 @@ const indexedSchedulePath=(position:number,member:'savings.additions.month'|'sav
  ['savings.additions',position,member] as const;
 const schedulePosition=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<120;
 function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs:Span,budget:RecognitionWorkBudget,
-  signedScenarioPercent=false){
+  {signedScenarioPercent=false,dottedAlternativePercent=false}:Readonly<{signedScenarioPercent?:boolean;dottedAlternativePercent?:boolean}>={}){
   if (evidence.syntax.some(x => overlap(x, rhs))) return unresolved('not_one_assignment');
   const scalars: (Span & { value: string; consumedScale: boolean })[] = [];
   for (const n of evidence.wordNumbers) {
@@ -184,7 +184,12 @@ function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs
     // The full typed percent value begins at the exact issued envelope. One
     // adjacent unary sign is lexical here; a binary expression, range, date,
     // whitespace or another sign remains ambiguous. No other slot uses it.
-    if (n.quoted || n.alternatives.length !== 1&&!directSign || d?.kind !== 'decimal' || d.value === undefined)
+    // R18 keeps the dotted token's calendar alternative. Only a fixed
+    // N32 percentage cell can disambiguate it; the caller must still check
+    // the whole following unit is `percent`, not a date or rate cadence.
+    const dottedPercent=dottedAlternativePercent&&n.start===rhs.start&&n.end<rhs.end&&n.alternatives.length===2&&
+      n.alternatives[1]?.kind==='date_without_year'&&/^(?:0|[1-9][0-9]?)\.[0-9]{1,2}$/u.test(evidence.text.slice(n.start,n.end));
+    if (n.quoted || n.alternatives.length !== 1&&!directSign&&!dottedPercent || d?.kind !== 'decimal' || d.value === undefined)
       return unresolved('ambiguous_literal');
     scalars.push({ start: n.start, end: n.end, value: d.value, consumedScale: false });
   }
@@ -242,6 +247,10 @@ export function proposeRecognitionScheduleMonthIndexAt(source:RecognitionExtract
   }
 }
 
+export const savingsAlternativesLiteral=Object.freeze({
+  executionKey:'exec:compute:savings:savings_alternatives',role:'budget.alternativePercent',
+} as const);
+
 /** A numeric value plus an explicit source unit for an already proved role.
  * Reads only the request's original extraction, never tokenizes a substring.
  * Does not prove a destination label, branch, intent or authority to execute. */
@@ -260,22 +269,26 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   const indexedTax=destination.executionKey==='exec:compute:tax:tax_by_rules'&&destination.variant==='registered'&&destination.path.length===3&&
     destination.path[0]==='tax.bands'&&schedulePosition(destination.path[1])&&destination.path[1]<20&&
     (destination.path[2]==='tax.bands.rate'||destination.path[2]==='tax.bands.upTo');
-  const indexed=indexedAmount||indexedTax;
+  const alternative=destination.executionKey===savingsAlternativesLiteral.executionKey&&destination.variant==='registered'&&
+    destination.path.length===2&&destination.path[0]===savingsAlternativesLiteral.role&&
+    (destination.path[1]===0||destination.path[1]===1||destination.path[1]===2);
+  const indexed=indexedAmount||indexedTax||alternative;
   if (destination.mode !== 'hypothesis' || !indexed&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
   try {
     budget.tick(rhs.end - rhs.start);
     const candidate=singleIssuedScalar(evidence,rhs,budget,
-      destIsInvestmentPercent(destination));
+      {signedScenarioPercent:destIsInvestmentPercent(destination),dottedAlternativePercent:alternative});
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
-    const key=destination.path[indexed?2:0] as string;
+    const key=destination.path[indexedAmount||indexedTax?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
       indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':undefined);
     if (!registered || registered.slot.role !== key) return unresolved('slot_or_unit');
     const {slot}=registered;
+    if(alternative&&(slot.type!=='percentage'||slot.unit!=='percent'||slot.cadence!=='specified_by_slot'))return unresolved('slot_or_unit');
     let unit = trim(text, n.end, rhs.end);
     const units = new Set<string>();
     let hasScaleToken=false;
