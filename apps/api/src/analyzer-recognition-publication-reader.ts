@@ -59,6 +59,8 @@ export function recognitionPlannedObligationPublicationReady():boolean { return 
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
+import {validLoanTermsExpected,loanTermsAnswerFromStage,loanTermsParentPin} from './analyzer-recognition-loan-terms-c10.ts';
+type LoanTermsParent=import('./analyzer-recognition-loan-terms-c10.ts').RecognitionLoanTermsParent;
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
 
 // Called after HMAC verification, before any consumer (including same-ID
@@ -112,17 +114,20 @@ export function snapshotProof(raw:unknown,revision:number) {
 
 /** Reads only. Both callers must be inside an authorized transaction with
  * the workspace lock already held. No lease, model, quota or focus writes. */
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
  const cashSources=new WeakMap<object,{receipt:RecognitionSavedViewReceipt;text:string}>();
  const loanSources=new WeakMap<object,{receipt:RecognitionSavedViewReceipt;text:string}>();
  const cadenceTexts=new WeakMap<object,{frame:RecognitionSourceFrame;text:string}>();
+ const loanTermsParents=new WeakMap<object,LoanTermsParent>();
  const editSources=new WeakMap<object,{receipt:SavedSavingsTargetEdit;text:string}>();
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  const hasTerms=Object.hasOwn(expected,'loanTermsVersion')||Object.hasOwn(expected,'loanTermsTargetDigest');
+  if(hasTerms&&(!loanTermsEnabled||!validLoanTermsExpected(expected,publication)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'purchaseAmountAdapter')&&(!publication||expected.purchaseAmountAdapter!==purchaseAmountAdapterVersion||
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||expected.checkpointHead!==null||expected.checkpointMac!==null||
    ['expenseLoanFixture','savingsTargetEdit','plannedObligationView','cashInspectionView','clarificationTargetDigest','clarificationProtocol'].some(k=>Object.hasOwn(expected,k))))
@@ -168,6 +173,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(expected.savingsTargetEdit?{savingsTargetEdit:expected.savingsTargetEdit}:{}),
    ...(expected.purchaseAmountAdapter?{purchaseAmountAdapter:expected.purchaseAmountAdapter}:{}),
    ...(expected.expenseLoanFixture?{expenseLoanFixture:expected.expenseLoanFixture}:{}),
+   ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
+   ...(hasTerms&&expected.loanTermsTargetDigest?{clarificationProtocol:expected.loanTermsVersion!,clarificationTargetDigest:expected.loanTermsTargetDigest}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
    ...(publication&&expected.clarificationProtocol?{clarificationProtocol:expected.clarificationProtocol}:{}),
    ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
@@ -275,6 +282,27 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   assertValidSignedStrictClarification(stored,recordedFrame,
    row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
+  const markedTerms=Object.hasOwn(row.expected,'loanTermsVersion');
+  const anyTerms=stored.staged.outcomes.some(o=>o.pendingClarification?.version==='cashneuro-recognition-fixed-product-gap/1')||
+   stored.reply.answer.notice?.code==='ANALYZER_LOAN_CURRENCY_REQUIRED'||stored.reply.answer.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED';
+  if(anyTerms&&!markedTerms)return fail('AI_STATE_CHANGED');
+  let termsOpen:LoanTermsParent['gap']|null=null;
+  if(markedTerms){
+   if(!loanTermsEnabled||hasDependencies||checked.calls.length||checked.route||stored.ledgerWindows||
+    Object.keys(stored).length!==2||!exactSavedViewQuota(stored.reply.quota)||
+    recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
+    recordedBasis.certificate!==recognitionDigest(null)||!await recognitionExpenseLoanHasNoCommercialRows(db,userId,row.id))
+    return fail('AI_STATE_CHANGED');
+   const shown=loanTermsAnswerFromStage(stored.staged,recordedFrame,row.expected,row.request.body.text.length);
+   if(!shown||!isDeepStrictEqual(stored.reply.answer,{...shown.answer,generation:scope.generation,
+    revision:row.expected.dataRevision,computedAt:row.input.now})||!isDeepStrictEqual(stored.reply.result,
+     {version:recognitionCheckpointVersion,status:shown.kind==='complete'?'ok':'planless',planDigest:stored.staged.planDigest,
+       replayed:false,asOfRevision:row.expected.dataRevision,historical:false,understandingCalls:0}))return fail('AI_STATE_CHANGED');
+   if(shown.kind==='open')termsOpen=shown.pending;
+   await guardGlobal(db,row.expected,row.input.global);
+   const cycle=await analyzerCycle(db,userId);
+   if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
+  }
   const hasAmount=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-purchase-amount'))||
    !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&o.fact.provenance.locator==='ledger.operation_amount_display/1'));
   if(hasAmount!==Object.hasOwn(row.expected,'purchaseAmountAdapter'))return fail('AI_STATE_CHANGED');
@@ -338,6 +366,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    (Array.isArray(stored.staged.outcomes)&&stored.staged.outcomes.length===1&&
     stored.staged.outcomes[0]?.pendingClarification?.version===loanRateCadenceClarificationVersion))
    cadenceTexts.set(verified,{frame:recordedFrame,text:row.request.body.text});
+  if(termsOpen)loanTermsParents.set(verified,{gap:termsOpen,digest:recognitionDigest(termsOpen),basis:recordedBasis,
+    text:row.request.body.text,checkpoint:authenticated.checkpoint});
   if(savedEdit)editSources.set(verified,{receipt:savedEdit,text:row.request.body.text});
   return verified;
  };
@@ -390,6 +420,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const {staged,reply}=prior.stored;
   const branch=staged.outcomes.length===1?staged.outcomes[0]:undefined;
   const pending=branch?.pendingClarification;
+  if(pending?.version==='cashneuro-recognition-fixed-product-gap/1')return null;
   if(!pending||prior.callState||prior.hasDependencies||branch?.status!=='clarify'||branch.nodes?.length||
    staged.execution!==null||staged.planDigest!==null||reply.result.status!=='planless'||reply.result.understandingCalls!==0||
    reply.answer.mode!=='clarification'||reply.answer.notice?.kind!=='clarification'||
@@ -413,6 +444,16 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   return isDeepStrictEqual(result.checkpoint,checkpoint)?result:null;
  };
 
+ const loanTermsParent=(prior:Awaited<ReturnType<typeof readPublication>>)=>loanTermsParents.get(prior)??null;
+ const loanTermsPredecessorLive=async(db:PoolClient,child:Awaited<ReturnType<typeof readPublication>>)=>{
+  const pin=loanTermsParentPin(child.expected);
+  if(!child.expected.loanTermsTargetDigest||!pin)return false;
+  const previous=await readPublicationHead(db,pin),parent=previous&&loanTermsParent(previous);
+  return !!previous&&!!parent&&parent.digest===child.expected.loanTermsTargetDigest&&
+   previous.expected.erasureRevision===child.expected.erasureRevision&&previous.expected.accessRevision===child.expected.accessRevision&&
+   previous.expected.dataRevision===child.expected.dataRevision&&previous.expected.timezone===child.expected.timezone&&
+   isDeepStrictEqual(previous.inputGlobal,child.inputGlobal);
+ };
  type Verified=Awaited<ReturnType<typeof readPublication>>;
  type Budget=ReturnType<typeof recognitionWorkBudget>;
  // Separate display authority for the one active deferred child. The
@@ -621,5 +662,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(error){close();throw error;}
   close();return null;
  };
- return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,historicalDisplay};
+ return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,historicalDisplay};
 }

@@ -4,6 +4,7 @@ import type {JsonObject} from './analyzer-recognition-wire.ts';
 export const nextStoreVersion='cashneuro-next-store/1';
 export const recognitionCheckpointVersion='cashneuro-recognition-checkpoint/1';
 export type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
+export const loanTermsGapVersion='cashneuro-recognition-fixed-product-gap/1' as const;
 export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-gap/2';
 export const savingsHorizonClarificationNotice='ANALYZER_SAVINGS_HORIZON_REQUIRED';
 export const loanRateCadenceClarificationVersion='cashneuro-recognition-scalar-cadence-gap/1';
@@ -19,7 +20,7 @@ export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-
 export const recognitionSectionChainRestoreVersion='cashneuro-recognition-section-chain-restore/1' as const;
 export const recognitionSectionChainEditVersion='cashneuro-recognition-section-chain-edit/1' as const;
 export const purchaseAmountAdapterVersion='cashneuro-recognition-purchase-amount/1';
-export type Expected={sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export type Expected={loanTermsVersion?:typeof loanTermsGapVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */
 export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {

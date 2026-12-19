@@ -206,6 +206,11 @@ type LoanRateGap = Readonly<{key:typeof loanAnnualRate;roleSpan:Span;valueSpan:S
 type Assignment=Slot|LoanRateGap;
 const pendingLoanRate=(roleSpan:Span,valueSpan:Span,unqualifiedRate:RecognitionUnqualifiedLoanRate):LoanRateGap=>
   ({key:loanAnnualRate,roleSpan:{start:roleSpan.start,end:roleSpan.end},valueSpan,unqualifiedRate});
+/** Sparse, same-turn C04 proof only. No pending state or executable node. */
+export type RecognitionLoanTermsDraftSource=Readonly<{
+  frame:RecognitionSourceFrame;draft:JsonObject;obligations:readonly Obligation[];
+}>;
+const loanTermsEssentialFields=new Set(['loan.principal','loan.annualRate','loan.months']);
 function keepAssignment(assignment:Assignment,slots:Slot[],gaps:LoanRateGap[]){
   if('unqualifiedRate' in assignment)gaps.push(assignment);else slots.push(assignment);
 }
@@ -392,7 +397,8 @@ function admitCalculatorSource(source:RecognitionExtractionSource,semantic:Recog
 function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment,
   missingMode:'none'|'deposit-v1'|'savings-horizon-source'|'savings-horizon-writer'|'savings-horizon-branch'='none',
   observeLoanRateGap?: (proof:RecognitionLoanRateCadenceSourceProof) => void,newTopic?:RecognitionNewTopic,
-  observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void) {
+  observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void,
+  observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void) {
   if(!isIssuedRecognitionExtractionSource(source) || source.frame.basisDigest!==recognitionDigest(basis) ||
      basis.registryVersion!==recognitionWire.registry.version || basis.registryHash!==recognitionWire.registryHash ||
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
@@ -400,7 +406,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
      segment.end!==newTopic.body.end||missingMode!=='none'||observeLoanRateGap))return unresolved('unproved_new_topic');
   try {
     const {evidence:e}=source,t=e.text;
-    if(!observeLoanRateGap && !observePrincipalRef && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
+    if(!observeLoanRateGap && !observePrincipalRef && !observeLoanTermsDraft && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
     }
     const extent=segment??{start:0,end:t.length,id:'calculator'};
@@ -606,6 +612,11 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const designLoanCadence=!!observeLoanRateGap&&!segment&&owner==='loan'&&!!loanRate&&
       missing.length===1&&gapKey===loanAnnualRate&&bound.length===loanKnown.size&&bound.every(x=>loanKnown.has(x.key));
     if(observeLoanRateGap&&!designLoanCadence)return unresolved('not_one_missing_loan_rate_cadence');
+    const designLoanTerms=!!observeLoanTermsDraft&&!segment&&!newTopic&&owner==='loan'&&meta.variant==='registered'&&
+      !unqualifiedRates.length&&bound.some(x=>loanTermsEssentialFields.has(x.key))&&
+      missing.some(([key])=>loanTermsEssentialFields.has(key))&&
+      bound.every(x=>loanTermsEssentialFields.has(x.key)||x.key==='loan.payment');
+    if(observeLoanTermsDraft&&!designLoanTerms)return unresolved('not_missing_fixed_loan_terms');
     const designPrincipalRef=!!observePrincipalRef&&!!segment&&!!first&&owner==='loan'&&!!principalReference&&
       missing.length===1&&gapKey===loanPrincipal&&bound.length===loanPrincipalCompanions.size&&
       bound.every(x=>loanPrincipalCompanions.has(x.key));
@@ -616,7 +627,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       bound.every(x=>savingsHorizonKnown.has(x.key)&&!x.normalization);
     // C06 v1 is still deposit-only and cannot carry the separate
     // decimal-year provenance. Savings horizon uses a distinct draft version.
-    if(missing.length&&!designSavingsHorizon&&!designLoanCadence&&!designPrincipalRef&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
+    if(missing.length&&!designSavingsHorizon&&!designLoanCadence&&!designPrincipalRef&&!designLoanTerms&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
         !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key)||
           x.normalization===exactDecimalYearTermPolicy)))
       return unresolved('missing_calculator_role');
@@ -636,6 +647,15 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     for(const x of bound){
       const path=['parameters',x.key];add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan,x.normalization);
       add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan,x.normalization);
+    }
+    if(designLoanTerms){
+      // A recognized empty slot does not imply zero, a payment method, or an account.
+      if(native.principalRubles==='0')return unresolved('nonpositive_loan_principal');
+      if(typeof native.annualRatePercent==='string')calculatorRateBasisPoints(native.annualRatePercent);
+      const draft=semantic.tasks[0]!;
+      if(!verifyCalculatorSourceClaims(draft,obligations,source,budget))return unresolved('calculator_coverage_unknown');
+      observeLoanTermsDraft!(freezeRecognitionValue({frame:source.frame,draft,obligations}));
+      return unresolved('explicit_loan_terms_required');
     }
     if(designPrincipalRef&&segment&&principalReference){
       const shape=recognitionCalculatorSlot(meta.key,meta.variant,[loanPrincipal],budget)?.slot;
@@ -664,7 +684,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         rate:{...loanRate.unqualifiedRate,occurrence:extent.id+':'+loanAnnualRate,
           spans:{...loanRate.unqualifiedRate.spans,role:loanRate.roleSpan}},
       });
-      const scope=loanRateCadenceScope(basis);
+      const scope=recognitionHypotheticalClarificationScope(basis);
       if(!scope)return unresolved('unavailable_loan_cadence_scope');
       loanRateCadenceProofs.set(proof,{source,scope});
       observeLoanRateGap!(proof);
@@ -736,6 +756,14 @@ export function proveRecognitionLoanPrincipalRefSource(source:RecognitionExtract
 export function isRecognitionLoanPrincipalRefSource(proof:RecognitionLoanPrincipalRefSource,source:RecognitionExtractionSource,segment:Segment){
   const issued=principalRefSources.get(proof);
   return issued?.source===source&&isDeepStrictEqual(issued.segment,segment)&&isIssuedRecognitionExtractionSource(source);
+}
+
+/** Private opt-in for the versioned multi-gap reader. Old /1 and /2 callers
+ * never reach this branch; it cannot broaden any complete calculator path. */
+export function proveRecognitionLoanTermsDraftSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+  let proof:RecognitionLoanTermsDraftSource|undefined;
+  bindCalculatorSource(source,basis,budget,undefined,'none',undefined,undefined,undefined,x=>{proof=x;});
+  return proof;
 }
 
 /** Existing complete-user-query API remains unchanged for all callers.
@@ -823,7 +851,7 @@ export type RecognitionLoanRateCadenceSourceProof = Readonly<{
 const stableLoanCadenceFields=['ownerId','chatId','chatEpoch','generation','dataRevision','accessRevision','erasureRevision',
   'globalSnapshotDigest','timezone','anchorAt','periodStart','registryVersion','registryHash','semanticHash','planHash',
   'promptHash','policyVersion','certificate'] as const;
-function loanRateCadenceScope(basis:JsonObject){
+export function recognitionHypotheticalClarificationScope(basis:JsonObject){
   const {asOf,contextVersion}=basis;
   if(basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
       !pgRevision(basis.dataRevision)||!pgRevision(basis.accessRevision)||!pgRevision(basis.erasureRevision)||
@@ -837,7 +865,7 @@ function loanRateCadenceScope(basis:JsonObject){
   return freezeRecognitionValue({stable:{...stable,globalRevision:basis.globalRevision,contextVersion},asOf});
 }
 const loanRateCadenceProofs=new WeakMap<RecognitionLoanRateCadenceSourceProof,Readonly<{
-  source:RecognitionExtractionSource;scope:NonNullable<ReturnType<typeof loanRateCadenceScope>>;
+  source:RecognitionExtractionSource;scope:NonNullable<ReturnType<typeof recognitionHypotheticalClarificationScope>>;
 }>>();
 
 /** Opt-in source only: the existing named/nominal grammar must prove the
@@ -861,7 +889,7 @@ export function proveRecognitionLoanRateCadenceReply(proof:RecognitionLoanRateCa
   const admitted=loanRateCadenceProofs.get(proof);
   if(!admitted||admitted.source!==original||!isIssuedRecognitionExtractionSource(original)||!isIssuedRecognitionExtractionSource(source)||
       proof.frame.requestId===source.frame.requestId||source.frame.basisDigest!==recognitionDigest(basis))return {status:'invalid_reply' as const};
-  const current=loanRateCadenceScope(basis);
+  const current=recognitionHypotheticalClarificationScope(basis);
   if(!current||current.asOf<admitted.scope.asOf||!isDeepStrictEqual(current.stable,admitted.scope.stable))
     return {status:'invalid_reply' as const};
   return loanAnnualRateLiteral(proof,source,budget);
@@ -1098,7 +1126,7 @@ export function matchesRecognitionLoanRateCadenceShape(raw:unknown,budget:Recogn
  * separately rechecks this immutable target and the live scope at commit. */
 export function proposeRecognitionLoanRateCadenceCompletion(gap:RecognitionLoanRateCadenceSourceProof,
   originalLength:number,originalBasis:JsonObject,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
- const prior=loanRateCadenceScope(originalBasis),current=loanRateCadenceScope(basis);
+ const prior=recognitionHypotheticalClarificationScope(originalBasis),current=recognitionHypotheticalClarificationScope(basis);
  if(!prior||!current||current.asOf<prior.asOf||!isDeepStrictEqual(prior.stable,current.stable)||
   !isIssuedRecognitionExtractionSource(source)||gap.frame.requestId===source.frame.requestId||
   source.frame.basisDigest!==recognitionDigest(basis)||gap.frame.basisDigest!==recognitionDigest(originalBasis)||

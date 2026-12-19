@@ -22,7 +22,7 @@ const contracts = Object.freeze({
 // model, source or release readiness; all release gates below stay closed.
 const auditedBoot = Object.freeze({
   'apps/api/src/main.ts': 'd8480e73b917b5fce835c0fcc336b27212490c0c602e42af16cc29ad952f3fc3',
-  'apps/api/src/server.ts': 'be37a510b462c6ab834741621005afb0199170ab7f256db326cfb6fa87826cf3',
+  'apps/api/src/server.ts': '5f38a89a3d92084ccc834fb7c9cc681b3eeed7103f0bc277d97d795a5fa5fef8',
   'apps/api/src/analyzer-next-config.ts': '87f7d483d261c422f4d536ebeb9ccc25089851da95a28afb3fcf5d7dfea1ea85',
   'apps/api/src/analyzer-recognition-local-composition.ts': '5d59cc1a5d54990fc459f1346b89a54e52a8c68ed58d050dd3584e6756366998',
   'apps/api/src/analyzer-recognition-local-policy.ts': '5624a1b86ddc2fbcaf5616f269109466fc4241645ba66707c42496f9ebd799bf',

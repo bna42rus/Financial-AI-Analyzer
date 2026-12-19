@@ -1,0 +1,159 @@
+import {strict as assert} from 'node:assert';
+import {randomBytes,randomUUID} from 'node:crypto';
+import test from 'node:test';
+import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
+import {createRecognitionHttpTestRuntime} from '../src/analyzer-recognition-engine.ts';
+import {hashPassword,token} from '../src/crypto.ts';
+import {financeView,prepareFinance} from '../src/finance.ts';
+import {createServer} from '../src/server.ts';
+import {postgresFixture} from './postgres.ts';
+
+/** Ordinary disposable PostgreSQL 18, real Fastify auth/HTTP and durable
+ * stores. No provider, 10A grading, staging, deployment or restore. */
+test('a current signed loan draft requests explicit currency, consumes its exact parent once and attests both real native schedules',async(t)=>{
+ const pg=await postgresFixture(),db=pg.owner,actor='synthetic-loan-terms',other='synthetic-loan-foreign',
+  password='Synthetic loan terms password 83!',origin='https://app.example.test';
+ let app:Awaited<ReturnType<typeof createServer>>|undefined,disabled:typeof app,foreignApp:typeof app,providerCalls=0;
+ let beforePublish:(()=>Promise<void>)|undefined;
+ try{
+  const generations=new Map<string,string>();
+  for(const id of [actor,other]){
+   const email=id+'@example.test';
+   await db.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic actor',$2,true,now(),now())",[id,email]);
+   await db.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[id]);
+   await db.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",
+    [id+'-login',id,await hashPassword(password)]);
+   await db.query(`INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy)
+    VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{"source":"override","limit":1000}')`,[id]);
+   await db.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',1000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[id]);
+   const connection=await pg.finance.connect();
+   try{await connection.query('BEGIN');await prepareFinance(connection,id);
+    generations.set(id,(await financeView(connection,id)).generation);await connection.query('COMMIT');
+   }catch(e){await connection.query('ROLLBACK');throw e;}finally{connection.release();}
+  }
+  const provider=createTestAssistantProvider(pg.finance,async()=>{providerCalls++;throw Error('forbidden external provider');},
+   {projectId:'test/loan-terms',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'1'});
+  const config={profile:'finance' as const,pool:pg.finance,baseURL:'https://api.example.test',origin,authSecret:token(),wrappingKey:randomBytes(32),
+   environment:'test' as const,assistantProvider:provider,analyzerNextEmails:[actor+'@example.test']};
+  app=await createServer(config,createRecognitionHttpTestRuntime(undefined,async()=>{
+   const before=beforePublish;beforePublish=undefined;await before?.();
+  },undefined,{writeLoanTermsClarification:true}));
+  disabled=await createServer(config,createRecognitionHttpTestRuntime());
+  foreignApp=await createServer({...config,analyzerNextEmails:[other+'@example.test']},
+   createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeLoanTermsClarification:true}));
+  const cookies=new Map<string,string>();
+  const call=(url:string,payload:Record<string,unknown>,id=actor,target=app)=>target!.fastify.inject({method:'POST',url,remoteAddress:'192.0.2.183',payload,
+   headers:{origin,'content-type':'application/json',...(cookies.has(id)?{cookie:cookies.get(id)}:{})}});
+  for(const id of [actor,other]){
+   const login=await call('/auth/sign-in/email',{email:id+'@example.test',password},id);assert.equal(login.statusCode,200,login.body);
+   cookies.set(id,login.cookies.map(c=>c.name+'='+c.value).join('; '));
+   const profile=await call('/finance/assistant-profile',{timezone:'Europe/Moscow'},id);assert.equal(profile.statusCode,200,profile.body);
+  }
+  const open=async(id=actor)=>{
+   const response=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},id);assert.equal(response.statusCode,200,response.body);
+   return {chatId:response.json().id as string,chatEpoch:response.json().chatEpoch as string,generation:generations.get(id)!,globalRevision:0};
+  };
+  const submit=(b:Record<string,unknown>,id=actor,target=app)=>call('/finance/analyzer-task',b,id,target);
+  const head=async(chatId:string)=>(await db.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[actor,chatId])).rows[0]?.conversation;
+  const marked=async(id:string)=>(await db.query("SELECT expected->>'loanTermsVersion' AS v FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2",[actor,id])).rows[0]?.v;
+  const financeRows=async()=>{
+   const sql=['account','transaction','obligation','action','budget'].map(t=>`SELECT count(*)::int FROM finance.${t} WHERE user_id=$1`).join(' UNION ALL ');
+   return (await db.query(sql,[actor])).rows;
+  };
+  const initialRows=await financeRows();
+  const defaultAsk={...await open(),id:randomUUID(),text:'Кредит на 15 лет'};
+  const off=await submit(defaultAsk,actor,disabled);assert.ok(off.statusCode===409||off.json().answer.notice?.code!=='ANALYZER_LOAN_TERMS_REQUIRED',off.body);
+  assert.ok(!await marked(defaultAsk.id));
+  assert.throws(()=>createRecognitionHttpTestRuntime(undefined,undefined,undefined,
+   {writeLoanTermsClarification:true,writeLoanRateCadenceClarification:true}),/CONFIGURATION_DENIED/u);
+
+  for(const scenario of [
+   {question:'Кредит на 15 лет', bare:'500к, 0%', explicit:'500000 рублей, 0%',principal:'50000000',months:180},
+   {question:'Кредит на 12 месяцев',bare:'Исправь срок на 24 месяца, сумма кредита 120к, ставка 0%',
+    explicit:'Исправь срок на 24 месяца, сумма кредита 120000 рублей, ставка 0%',principal:'12000000',months:24},
+  ]){
+   const scope=await open(),opening={...scope,id:randomUUID(),text:scenario.question};
+   const p=await submit(opening);assert.equal(p.statusCode,200,p.body);
+   assert.equal(p.json().answer.mode,'clarification');assert.equal(p.json().answer.notice.code,'ANALYZER_LOAN_TERMS_REQUIRED');
+   assert.match(p.json().answer.text,/сумма кредита в рублях.*ставка/u);
+   assert.equal(p.json().answer.calculation,undefined);assert.equal(p.json().result.understandingCalls,0);
+   const pin=await head(scope.chatId);assert.equal(pin.head,opening.id);assert.match(pin.mac,/^[a-f0-9]{64}$/u);
+   assert.equal(await marked(opening.id),'cashneuro-recognition-fixed-product-gap/1');
+   const pAgain=await submit(opening);assert.equal(pAgain.statusCode,200,pAgain.body);
+   assert.equal(pAgain.json().result.replayed,true);assert.deepEqual(pAgain.json().answer,p.json().answer);
+   assert.equal((await submit(opening,actor,disabled)).statusCode,409);
+   const needCurrency={...scope,id:randomUUID(),text:scenario.bare};
+   const c=await submit(needCurrency);assert.equal(c.statusCode,200,c.body);
+   assert.equal(c.json().answer.notice.code,'ANALYZER_LOAN_CURRENCY_REQUIRED');assert.equal(c.json().answer.report,undefined);
+   assert.match(c.json().answer.text,/валют/u);assert.deepEqual(await head(scope.chatId),pin);
+   const cAgain=await submit(needCurrency);assert.equal(cAgain.statusCode,200,cAgain.body);
+   assert.equal(cAgain.json().result.replayed,true);assert.deepEqual(cAgain.json().answer,c.json().answer);
+   const wrong={...scope,id:randomUUID(),text:'Срок кредита 36 месяцев, 120000 рублей, 0%'};
+   assert.equal((await submit(wrong)).statusCode,409);assert.deepEqual(await head(scope.chatId),pin);
+   assert.equal((await db.query('SELECT 1 FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,wrong.id])).rowCount,0);
+   const complying={...scope,id:randomUUID(),text:scenario.explicit};
+   const foreign=await submit(complying,other,foreignApp);assert.ok([401,403,404,409,503].includes(foreign.statusCode),foreign.body);
+   const result=await submit(complying);assert.equal(result.statusCode,200,result.body);
+   const exact=result.json();assert.equal(exact.result.status,'ok');assert.equal(exact.result.understandingCalls,0);
+   assert.equal(exact.answer.mode,'deterministic');assert.equal(exact.answer.proposal,undefined);
+   const sections=exact.answer.report.sections.map((s:{calculation:{input:{payment:string};principalMinor:string;interestMinor:string;rows:unknown[];regularPaymentMinor:string}})=>s.calculation);
+   assert.deepEqual(sections.map((c:typeof sections[number])=>[c.input.payment,c.principalMinor,c.interestMinor,c.rows.length]),
+    [['annuity',scenario.principal,'0',scenario.months],['differentiated',scenario.principal,'0',scenario.months]]);
+   if(scenario.months===24)assert.deepEqual(sections.map((c:typeof sections[number])=>c.regularPaymentMinor),['500000','500000']);
+   assert.equal((await head(scope.chatId)).head,complying.id);
+   const stored=(await db.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[actor,complying.id])).rows[0].receipt;
+   assert.deepEqual(stored.calls,[]);assert.deepEqual(stored.result.staged.execution.metrics,{invocations:2,materializations:0});
+   assert.deepEqual(stored.result.reply.answer,exact.answer);
+   assert.equal((await submit({...complying,text:scenario.explicit+'!'})).statusCode,409);
+   const replay=await submit(complying);assert.equal(replay.statusCode,200,replay.body);
+   assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,exact.answer);
+   assert.equal((await submit(needCurrency)).statusCode,409);assert.equal((await submit({...complying,id:randomUUID()})).statusCode,409);
+   const visible=await call('/finance/analyzer-state',{chatId:scope.chatId});assert.equal(visible.statusCode,200,visible.body);
+   assert.ok(visible.json().chats.find((row:{id:string})=>row.id===scope.chatId).messages.some((m:{id:string;answer:{report:unknown}})=>m.id===complying.id&&!!m.answer.report));
+   const offView=await call('/finance/analyzer-state',{chatId:scope.chatId},actor,disabled);assert.equal(offView.statusCode,200,offView.body);
+   assert.ok(!offView.json().chats.find((row:{id:string})=>row.id===scope.chatId).messages.some((m:{id:string;answer:{report:unknown}})=>m.id===complying.id&&!!m.answer.report));
+   await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,opening.id]);
+   assert.equal((await submit(complying)).statusCode,409);
+   const erased=await call('/finance/analyzer-state',{chatId:scope.chatId});assert.equal(erased.statusCode,200,erased.body);
+   assert.ok(!erased.json().chats.find((row:{id:string})=>row.id===scope.chatId).messages.some((m:{id:string;answer:{report:unknown}})=>m.id===complying.id&&!!m.answer.report));
+  }
+  await t.test('deleting exact parent while holding the final test hook prevents publication and leaves no terminal receipt',async()=>{
+   const scope=await open(),opening={...scope,id:randomUUID(),text:'Кредит на 12 месяцев'};
+   const p=await submit(opening);assert.equal(p.statusCode,200,p.body);
+   const terminal={...scope,id:randomUUID(),text:'120000 ₽, 0%'};
+   let deleted=0;
+   beforePublish=async()=>{deleted=(await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,opening.id])).rowCount??0;};
+   const response=await submit(terminal);assert.equal(response.statusCode,409,response.body);assert.equal(deleted,1);
+   assert.equal((await db.query('SELECT 1 FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,terminal.id])).rowCount,0);
+   assert.equal((await db.query("SELECT 1 FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2 AND receipt ? 'result'",[actor,terminal.id])).rowCount,0);
+   assert.equal((await submit(terminal)).statusCode,409);
+  });
+  await t.test('two answers racing the active question cannot both publish a result; an explicitly chosen method has one schedule',async()=>{
+   const scope=await open(),opening={...scope,id:randomUUID(),text:'Кредит на 12 месяцев'};
+   const p=await submit(opening);assert.equal(p.statusCode,200,p.body);
+   let entered!:()=>void,release!:()=>void;
+   const atCommit=new Promise<void>(r=>{entered=r;}),continueCommit=new Promise<void>(r=>{release=r;});
+   beforePublish=async()=>{entered();await continueCommit;};
+   const one={...scope,id:randomUUID(),text:'120000 ₽, тип платежей: аннуитет, 0%'};
+   const two={...one,id:randomUUID(),text:'240000 ₽, тип платежей: аннуитет, 0%'};
+   const held=submit(one);
+   let otherResult:Awaited<ReturnType<typeof submit>>;
+   try{
+    await Promise.race([atCommit,held.then(r=>{throw Error('First completion did not reach C10: '+r.body);})]);
+    otherResult=await submit(two);
+   }finally{release();}
+   const firstResult=await held,both=[firstResult,otherResult];
+   assert.deepEqual(both.map(r=>r.statusCode).sort(),[200,409],both.map(r=>r.body).join(' '));
+   const winning=both.find(r=>r.statusCode===200)!.json();
+   assert.equal(winning.answer.report,undefined);
+   assert.equal(winning.answer.calculation.input.payment,'annuity');
+   assert.equal(winning.answer.calculation.rows.length,12);
+   assert.equal(winning.result.understandingCalls,0);
+   assert.equal((await head(scope.chatId)).head,winning.id);
+   assert.equal((await db.query('SELECT 1 FROM finance.analyzer_message WHERE user_id=$1 AND id=ANY($2::uuid[])',[actor,[one.id,two.id]])).rowCount,1);
+  });
+  assert.equal(providerCalls,0);assert.deepEqual(await financeRows(),initialRows);
+  for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+   assert.equal((await db.query('SELECT 1 FROM commerce.'+table+' WHERE user_id=$1',[actor])).rowCount,0);
+ }finally{await foreignApp?.close();await disabled?.close();await app?.close();await pg.close();}
+});

@@ -21,6 +21,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
  * return unchecked saved recognition values, including at the same revision. */
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
  db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,
+ testLoanTerms?:Readonly<{readSyntheticLoanTerms:true}>,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -61,7 +62,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
   const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
   const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic);
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,testLoanTerms?.readSyntheticLoanTerms===true);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
@@ -74,6 +75,11 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      }else if(verified.expected.loanScheduleView){
       view=await reader.loanScheduleAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
+     }else if(verified.expected.loanTermsVersion){
+      if(!verified.expected.loanTermsTargetDigest||await reader.loanTermsPredecessorLive(db,verified)){
+       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
+       view=verified.stored.reply.answer;
+      }
      }else if(verified.expected.sectionChainEdit||verified.expected.sectionChainRestore){
       if(await reader.sectionChainPredecessorLive(db,verified)){
        await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
@@ -86,7 +92,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
       view=verified.stored.reply.answer;
      }
-    }else{
+    }else if(!verified.expected.loanTermsVersion){
      view=await reader.historicalDisplay(db,head.conversation.head,verified,
       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      historical=true;

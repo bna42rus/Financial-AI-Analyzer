@@ -113,7 +113,7 @@ type Runtime = Readonly<{
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
-  writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
+  writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;allowFreshCalculatorTopic?:true;
   writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
@@ -141,11 +141,14 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
+  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;allowFreshCalculatorTopic?:true;
     writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeLoanTermsClarification' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeLoanTermsClarification')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
@@ -175,6 +178,7 @@ export function createRecognitionHttpTestRuntime(
   const otherOptions=expenseLoanFixture||purchaseAmountFixture?undefined:options;
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(otherOptions?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
+    ...(otherOptions?.writeLoanTermsClarification===true?{writeLoanTermsClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(otherOptions?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
     ...(otherOptions?.writeSectionChainRestore===true?{writeSectionChainRestore:true as const}:{}),
@@ -363,6 +367,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
 function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
   const pending = staged.outcomes.length===1 && staged.outcomes[0]?.status==='clarify' ? staged.outcomes[0].pendingClarification : undefined;
   if(pending&&!staged.execution&&staged.planDigest===null) {
+    if(pending.version==='cashneuro-recognition-fixed-product-gap/1')throw new HttpError(409,'AI_STATE_CHANGED');
     const {code,text}=recognitionCalculatorClarificationPrompt(pending);
     return {registryVersion,mode:'clarification',notice:{kind:'clarification',code},text};
   }
@@ -465,6 +470,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test') {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const { question: original, requestId } = context.environment;
+  if(context.loanTermsC10){
+    if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
+    const {executeRecognitionLoanTermsHttp}=await import('./analyzer-recognition-loan-terms-http.ts');
+    return executeRecognitionLoanTermsHttp(context,deadline,runtime.beforePublication);
+  }
   if(context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId===requestId){
     if(!context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId!==requestId||runtime.certificate!==null)
       throw new HttpError(409,'AI_STATE_CHANGED');
