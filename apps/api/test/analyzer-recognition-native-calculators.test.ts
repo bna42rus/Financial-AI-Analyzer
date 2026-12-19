@@ -23,6 +23,8 @@ const examples = [
     'Срок накопления: цель 1000 рублей; начальная сумма 200 рублей; ставка 0%; ежемесячное пополнение 100 рублей'],
   ['goal_budget_gap', 'goal_contribution', 'Достижимость цели по бюджету', true,
     'Вычисли цель и бюджет: цель накопления: 1000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 10 месяцев; зарплата нетто: 6000 рублей в месяц; траты в месяц: 4000 рублей в месяц; прочие обязательства в месяц отдельно от указанных трат: 1000 рублей в месяц'],
+  ['investment_change','investment_projection','Сценарий вложения',true,
+    'Сценарий вложения: начальная сумма 1000 рублей, изменение стоимости минус 10%, комиссии 5 рублей.'],
   ['cash_schedule','cash_schedule','Кассовый план',true,
     'Кассовый план: начальная сумма 5000 рублей; начиная с 2026-12-10; по дату 2026-12-20; события 2026-12-10 расход 6000 рублей'],
 ] as const;
@@ -88,7 +90,17 @@ test('the exact frozen native registrations agree through source proof, sealed P
       assert.match(text, /Новый взнос на цель не входит в исходные расходы/u);
       assert.doesNotMatch(text, /Недостаёт в месяц для цели/u);
       assert.deepEqual(nativeResult, signedShape, 'rendering must not change the calculation wire');
-    } else assert.equal(cap.render(nativeResult), registeredText);
+    } else {
+      assert.equal(cap.render(nativeResult), registeredText);
+      if(owner==='investment_change'){
+        assert.equal(nativeResult.kind,'investment_change');
+        assert.ok('metrics' in nativeResult);
+        assert.equal(nativeResult.metrics.find(x=>x.metricId==='ending')?.value,'89500');
+        assert.equal(nativeResult.metrics.find(x=>x.metricId==='net_result')?.value,'-10500');
+        assert.match(registeredText,/не прогноз/u);
+        assert.match(registeredText,/Налоги не включены/u);
+      }
+    }
     assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: 'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }

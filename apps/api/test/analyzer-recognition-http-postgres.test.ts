@@ -4467,3 +4467,28 @@ test('civil period edit binds the signed head year in authenticated HTTP; no oth
   assert.equal(await count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[user]),0);
  }finally{await server.close();}
 });
+
+test('authenticated negative investment scenario uses the registered local calculator and no financial writes',async()=>{
+ const user='native-investment-scenario',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/native-investment-scenario')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ try{
+  const financialBefore=await financeHash(user),before=legacyCalls;
+  const text='Сценарий вложения: начальная сумма 1000 рублей, изменение стоимости минус 10%, комиссии 5 рублей.';
+  const body=await request(server,text,cookie,owner.generation);
+  const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,body);
+  const response=await route(server,body,cookie);assert.equal(response.statusCode,200,response.body);
+  const actual=await observe(response,observedStages.get(body.id));
+  const result=response.json();
+  assert.equal(result.result.status,'ok',JSON.stringify({result,trace:actual.evidence.stageJournal}));
+  assert.equal(result.answer.calculation.kind,'investment_change');
+  assert.equal(result.answer.calculation.metrics[2].value,'90000');
+  assert.equal(result.answer.calculation.metrics[4].value,'89500');
+  assert.equal(result.answer.calculation.metrics[5].value,'-10500');
+  assert.equal(result.answer.proposal,undefined);
+  assert.equal(result.result.understandingCalls,0);
+  assert.equal(actual.evidence.stageJournal.localRouteTrace?.dispatches,0);
+  assert.equal(await reservations(body.id),0);assert.equal(legacyCalls,before);
+  assert.equal(await financeHash(user),financialBefore);
+ }finally{await server.close();}
+});

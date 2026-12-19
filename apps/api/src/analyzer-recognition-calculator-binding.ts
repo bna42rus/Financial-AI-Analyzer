@@ -9,7 +9,7 @@ import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-sch
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
-import { isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
+import { isRecognitionCatalogExpenseLabel, isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { proposeRecognitionLiteral, proposeRecognitionScalarAt, recognitionAbbreviatedMoneySuffixes } from './analyzer-recognition-literal.ts';
@@ -131,6 +131,16 @@ const arithmetic = new Set(['рассчитай','посчитай','вычис�
 const nominal = new Map([['вклад','deposit'],['депозит','deposit'],['срочный вклад','deposit'],
   ['кредит','loan'],['заем','loan'],['займ','loan'],['потребительский кредит','loan']]);
 const generalOperations = new Set(['расчет вклада','расчет кредита','процент от суммы','доля от суммы']);
+// Named hypothetical scenarios must consume the complete independent title
+// and each scalar cell. Do not select this mode for actual positions,
+// advice, transactions, forecasts, or an unexplained investment reference.
+const namedScalarScenarios = new Map([
+  ['сценарий вложения','investment_change'],
+  ['сценарий инвестиций','investment_change'],
+  ['изменение стоимости инвестиций','investment_change'],
+] as const);
+const investmentInitialAlias='начальная сумма';
+
 function pieces(t:string, s:Span,budget:RecognitionWorkBudget) {
   // "," can be a decimal separator. A bare comma between digits never
   // terminates a parameter. Empty clauses, including trailing punctuation
@@ -231,6 +241,11 @@ function explicitBudgetRole(t:string,lex:readonly Lex[],role:Lex,label:Span|unde
   return disjoint?{start:role.start,end,key:role.key,separateCommitments:true}:null;
 }
 type Owner=NonNullable<ReturnType<typeof owners.get>>;
+function keyedNamedInvestment(meta:Owner){
+  const role=meta.roles.get('investment.initial'), entry=role?.members[0], shape=entry?.schema;
+  return meta.variant==='registered'&&!!role&&!role.indexed&&role.members.length===1&&entry?.name==='initialRubles'&&
+    shape?.role==='investment.initial'&&shape.type==='money'&&shape.unit==='RUB';
+}
 function enumSlot(meta:Owner, key:string, hit:Lex, t:string) {
   const shape=meta.roles.get(key)?.members[0]?.schema;
   if(!shape || hit.kind!=='enum'|| !hit.key.startsWith(key+'.'))return;
@@ -397,7 +412,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     for(const entity of e.lexical){
       budget.tick();
       if(entity.kind!=='entity'||!overlap(body,entity))continue;
-      if(categoryShadow||segment||!isRecognitionCatalogFlowCategory(source,entity,budget))return unresolved('ambiguous_source');
+      if(categoryShadow||segment||!isRecognitionCatalogFlowCategory(source,entity,budget)&&
+        !isRecognitionCatalogExpenseLabel(source,entity,budget))return unresolved('ambiguous_source');
       categoryShadow=entity;
     }
     // Keep unit abbreviations that own a full stop. Only one closing punctuation is grammar.
@@ -425,6 +441,16 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     };
     for(const x of heads)addTitle(headOwner(x),{start:x.start,end:x.end});
     if(declaredGoalTitle)addTitle(declaredGoalTitle.owner,declaredGoalTitle.head);
+    if(!segment&&!newTopic){
+      const at=t.indexOf(':',after.start);
+      if(at>=0&&at<after.end){
+        const head=trim(t,after.start,at);
+        if(head.end>head.start&&head.end-head.start<=64){
+          const owner=(namedScalarScenarios as ReadonlyMap<string,string>).get(labelFold(t.slice(head.start,head.end)));
+          if(owner)addTitle(owner,head);
+        }
+      }
+    }
     if(goalQuestion){
       const metricStart=trim(t,goalQuestion.end,after.end).start;
       if(metricStart>goalQuestion.end&&lex.some(x=>x.kind==='unit'&&x.key==='month'&&x.start===metricStart)){
@@ -435,7 +461,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner))&&
+    if(!newTopic&&!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change')&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[];
@@ -445,7 +471,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       const rest=trim(t,at+1,after.end);fields=pieces(t,rest,budget);
       if(!fields.length)return unresolved('incomplete_calculator_fields');
       if(owner===goalBudget&&(!first||segment))return unresolved('unproved_complete_budget_scenario');
-      if(categoryShadow&&owner!==goalBudget)return unresolved('ambiguous_source');
+      if(categoryShadow&&owner!==goalBudget&&owner!=='investment_change')return unresolved('ambiguous_source');
     }else if(categoryShadow){
       return unresolved('ambiguous_source');
     }else if(!named.size&&heads.length===1&&heads[0]!.kind==='subject'&&['loan','deposit'].includes(heads[0]!.key)){
@@ -488,6 +514,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         return (label?x.end===label.end:ws.test(t[x.end]!))?[x]:[];
       });
       const namedGoal=goals.has(owner);
+      if(owner==='investment_change'&&keyedNamedInvestment(meta)){
+        const end=label?(labelFold(t.slice(label.start,label.end))===investmentInitialAlias?label.end:undefined):
+          ownedAliasEnd(t,f.start,f.end,investmentInitialAlias);
+        if(end!==undefined&&end<f.end&&!matches.some(x=>x.key==='investment.initial'&&x.end===end))
+          matches.push({start:f.start,end,key:'investment.initial'});
+      }
       if(namedGoal||shortLoanFields){
         // Native named compatibility labels have authority only inside this
         // independently fixed owner. Use its active singleton role layout.
@@ -546,10 +578,17 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             // submatch is non-authorizing only when the explicit colon-delimited
             // income heading has its own *unshadowed* net suffix and the RHS is
             // entirely bound as an actual stated monthly money literal.
-            const dischargesCategoryShadow=categoryShadow&&owner===goalBudget&&m.key===budgetIncome&&
-              label&&label.start===m.start&&label.end===m.end&&m.netWitness&&val.sourceUnit==='money_per_month'&&
-              categoryShadow.start>=m.start&&categoryShadow.end<m.netWitness.start&&m.netWitness.end===m.end&&
-              /^\s+$/u.test(t.slice(categoryShadow.end,m.netWitness.start));
+            const dischargesCategoryShadow=categoryShadow&&(
+              owner===goalBudget&&m.key===budgetIncome&&isRecognitionCatalogFlowCategory(source,categoryShadow,budget)&&
+                label&&label.start===m.start&&label.end===m.end&&m.netWitness&&
+                val.sourceUnit==='money_per_month'&&categoryShadow.start>=m.start&&categoryShadow.end<m.netWitness.start&&
+                m.netWitness.end===m.end&&/^\s+$/u.test(t.slice(categoryShadow.end,m.netWitness.start))||
+              // Inside a fully named investment scenario, an exact registered
+              // fee-label homonym followed by one complete stated amount is
+              // the amount field, not evidence referring to that category.
+              owner==='investment_change'&&m.key==='scenario.fees'&&slot.type==='money'&&slot.unit==='RUB'&&
+                val.sourceUnit==='RUB'&&categoryShadow.start===m.start&&categoryShadow.end===m.end&&
+                isRecognitionCatalogExpenseLabel(source,categoryShadow,budget));
             options.push({key:m.key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,
               normalization:val.normalization,roleSpan:m,valueSpan:rhs,...(dischargesCategoryShadow?{dischargesCategoryShadow:true}:{})});
           }
@@ -677,7 +716,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // The branch above cannot produce an execution node or call this parser.
     if(owner===goalTerm&&parameters['savings.target']==='0')return unresolved('nonpositive_goal_term_target');
     parseCalculatorInput({kind:owner,...native});
-    const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters};
+    const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters,
+      ...(owner==='investment_change'?{requestedOutputs:[recognitionResultKey]}:{})};
     return admitCalculatorSource(source,semantic,node,obligations,budget)??unresolved('calculator_coverage_unknown');
   }catch(error){
     if(error instanceof RecognitionWorkLimit)return unresolved('work_limit');

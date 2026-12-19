@@ -27,6 +27,8 @@ const definitions = [
     displayOnly: true, renderer: withAssumptions },
   { owner: 'goal_budget_gap', subject: 'savings', operation: 'goal_contribution', label: 'Достижимость цели по бюджету',
     displayOnly: true, renderer: withBudgetAssumptions },
+  { owner: 'investment_change', subject: 'investment', operation: 'investment_projection', label: 'Сценарий вложения',
+    displayOnly: true, renderer: withAssumptions },
   { owner: 'cash_schedule', subject: 'cashflow', operation: 'cash_schedule', label: 'Кассовый план',
     displayOnly: true, renderer: withAssumptions },
 ] as const;

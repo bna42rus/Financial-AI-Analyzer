@@ -84,7 +84,10 @@ async function run(args:string[]){
     const stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
     app=await createServer(config,createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
       const id=rows[0]?.requestId;if(id)stages.set(id,rows);
-    }));
+    // These local-only capabilities are uniform for every eligible case.
+    // The test operator never passes fixture names, answers, or expected
+    // values to the app, and production bootstrap is not affected.
+    },{writeSectionChainEdit:true,writeSectionChainRestore:true}));
     const server=app;
     const call=(url:string,payload:Record<string,unknown>,remoteAddress:string,cookie?:string)=>
       server.fastify.inject({method:'POST',url,payload,remoteAddress,

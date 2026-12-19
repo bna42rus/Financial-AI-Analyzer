@@ -151,7 +151,8 @@ const scheduleKey='exec:compute:savings:savings_schedule';
 const indexedSchedulePath=(position:number,member:'savings.additions.month'|'savings.additions.amount')=>
  ['savings.additions',position,member] as const;
 const schedulePosition=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<120;
-function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs:Span,budget:RecognitionWorkBudget){
+function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs:Span,budget:RecognitionWorkBudget,
+  signedScenarioPercent=false){
   if (evidence.syntax.some(x => overlap(x, rhs))) return unresolved('not_one_assignment');
   const scalars: (Span & { value: string; consumedScale: boolean })[] = [];
   for (const n of evidence.wordNumbers) {
@@ -166,7 +167,12 @@ function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs
     if (!inside(n, rhs) || (n.wordNumberSpan && !inside(n.wordNumberSpan, rhs))) return unresolved('ambiguous_literal');
     if (n.wordNumberSpan) continue;
     const d = n.alternatives[0];
-    if (n.quoted || n.alternatives.length !== 1 || d?.kind !== 'decimal' || d.value === undefined)
+    const directSign=signedScenarioPercent&&n.start===rhs.start&&n.alternatives.length===2&&
+      n.alternatives[1]?.kind==='expression'&&/^[+−-][0-9]+(?:[.,][0-9]{1,2})?$/u.test(evidence.text.slice(n.start,n.end));
+    // The full typed percent value begins at the exact issued envelope. One
+    // adjacent unary sign is lexical here; a binary expression, range, date,
+    // whitespace or another sign remains ambiguous. No other slot uses it.
+    if (n.quoted || n.alternatives.length !== 1&&!directSign || d?.kind !== 'decimal' || d.value === undefined)
       return unresolved('ambiguous_literal');
     scalars.push({ start: n.start, end: n.end, value: d.value, consumedScale: false });
   }
@@ -227,6 +233,10 @@ export function proposeRecognitionScheduleMonthIndexAt(source:RecognitionExtract
 /** A numeric value plus an explicit source unit for an already proved role.
  * Reads only the request's original extraction, never tokenizes a substring.
  * Does not prove a destination label, branch, intent or authority to execute. */
+function destIsInvestmentPercent(destination:Destination){
+  return destination.mode==='hypothesis'&&destination.executionKey==='exec:compute:investment:investment_change'&&
+    destination.variant==='registered'&&destination.path.length===1&&destination.path[0]==='investment.changePercent';
+}
 export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, destination: Destination,
   budget: RecognitionWorkBudget, rhs: Span,
   noteUnqualifiedLoanRate?: (rate: RecognitionUnqualifiedLoanRate) => void) {
@@ -240,7 +250,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
   try {
     budget.tick(rhs.end - rhs.start);
-    const candidate=singleIssuedScalar(evidence,rhs,budget);
+    const candidate=singleIssuedScalar(evidence,rhs,budget,
+      destIsInvestmentPercent(destination));
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');

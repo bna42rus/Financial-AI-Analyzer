@@ -348,3 +348,26 @@ test('actual local percentage obligations do not close a hard unknown via an add
  assert.equal(compareRecognitionCoverage({...cleanInput,claims:claims.slice(1)},b()).proof,'unknown',
   'an omitted original role cannot be hidden behind a softer interpretation');
 });
+
+test('named investment variants bind complete same-scope inputs and no financial Reference',()=>{
+  const text='Сценарий вложения: начальная сумма 1000 рублей, изменение стоимости минус 10%, комиссии 5 рублей.';
+  for(const [request,rate] of [[text,'-10'],[
+    'Вычисли сценарий инвестиций: расходы на сделку 0 ₽; начальный капитал 2 тыс. руб.; изменение стоимости 7,5%',
+    '7.5'],[text.replace('минус 10','-100'),'-100'],[text.replace('минус 10','+7,5'),'7.5']] as const){
+    const checked=val(request);
+    assert.equal(checked.status,'proven',JSON.stringify({request,checked}));
+    assert.equal(checked.node.operation,'investment_change');
+    assert.deepEqual(checked.node.requestedOutputs,['result.display']);
+    assert.equal(checked.node.parameters?.['investment.changePercent'],rate);
+    assert.ok(verifyRecognitionCalculatorCandidate(checked,checked.expectedTask,b()));
+  }
+  for(const unsuitable of [text.replace(', комиссии 5 рублей',''),text.replace('1000 рублей','1000'),
+    text.replace('1000 рублей','с карты 1000 рублей'),text.replace('5 рублей','5 евро'),
+    text.replace('5 рублей','5 рублей или 0 рублей'),text+' Купи активы.',
+    text.replace('минус 10','-+10'),text.replace('минус 10','-10–20'),text.replace('минус 10','- 10'),
+    text.replace('минус 10','-10+20'),text.replace('10%','10% годовых'),
+    text.replace('Сценарий вложения','Вложи прямо сейчас')]){
+    assert.equal(val(unsuitable).status,'unresolved',unsuitable);
+  }
+  assert.equal(bindRecognitionCalculatorQuery(source(text,[{id:'one',name:'сценарий вложения',role:'account'}]),basis,b()).status,'unresolved');
+});
