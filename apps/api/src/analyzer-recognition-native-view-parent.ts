@@ -87,3 +87,37 @@ export function currentRecognitionCashScheduleParent(prior:Prior | null,active:R
     inputDigest:recognitionDigest(step),calculatorVersion:calculation.version,sourceReceipts:[],locator:'native_result'}}))return null;
  return freezeRecognitionValue(structuredClone({parameters:p,calculation}));
 }
+
+/** One authenticated, visible native loan. The caller must pass the active
+ * head from the locked current conversation and the server's live basis;
+ * never pass a client-selected message or a detached historical row. */
+export function currentRecognitionLoanScheduleParent(prior:Prior|null,active:RecognitionCheckpoint|null,basis:JsonObject){
+ if(!prior||!active||!sameCurrentBasis(prior,active,basis))return null;
+ const {stored}=prior,{reply,staged}=stored;
+ if(!keys(stored,['reply','staged'])||!keys(staged,['planDigest','execution','outcomes'])||
+  !keys(reply,['id','answer','quota','result'])||reply.id!==active.head||
+  !keys(reply.answer,['registryVersion','generation','revision','computedAt','mode','text','calculation'])||
+  reply.answer.registryVersion!==registryVersion||reply.answer.mode!=='deterministic'||reply.answer.generation!==basis.generation||
+  reply.answer.revision!==basis.dataRevision||reply.answer.computedAt!==prior.recordedAt||
+  typeof reply.answer.text!=='string'||!reply.answer.text.trim()||reply.answer.text.length>100000)return null;
+ const cap=recognitionNativeCalculator('loan'),branch=one(staged.outcomes),n=one(branch?.nodes);
+ if(!cap||cap.displayOnly||!keys(branch,['id','status','nodes'])||branch?.id!=='request'||branch.status!=='semantic_ready'||
+  !n||!obj(n.parameters)||!same(n,{id:'calculator',...cap.leaf,visible:true,variant:cap.variant,proof:'true',
+   parameters:n.parameters}))return null;
+ const step={id:n.id,action:n.action,operation:cap.key,inputs:n.parameters},output=recognitionResultKey;
+ const planDigest=recognitionDigest({steps:[step],outputs:[{ref:n.id,output}]});
+ const execution=staged.execution,root=one(execution?.outputs),selected=one(root?.outputs),fact=selected?.fact;
+ if(staged.planDigest!==planDigest||!same(reply.result,{version:recognitionCheckpointVersion,status:'ok',planDigest,
+  replayed:false,asOfRevision:basis.dataRevision,historical:false,understandingCalls:0})||
+  !keys(execution,['status','outputs','nodeStates','metrics'])||execution?.status!=='ok'||
+  !same(execution.metrics,{invocations:1,materializations:0})||!same(execution.nodeStates,[[n.id,'ok']])||
+  !keys(root,['id','status','outputs'])||root?.status!=='ok'||root.id!==n.id||
+  !keys(selected,['key','fact'])||selected?.key!==output||fact?.quality!=='exact'||!obj(fact.value))return null;
+ const calculation=fact.value;
+ if(calculation.version!=='cashneuro-calculator/1'||calculation.kind!=='loan'||!same(calculation,reply.answer.calculation)||
+  !same(fact,{quality:'exact',type:'display_result',role:'display',referenceEligible:false,value:calculation,
+   producer:n.id,output,basisDigest:prior.recordedBasisDigest,provenance:{basisDigest:prior.recordedBasisDigest,
+    planDigest,registryHash:recognitionWire.registryHash,stepId:n.id,owner:cap.owner,variant:cap.variant,
+    inputDigest:recognitionDigest(step),calculatorVersion:calculation.version,sourceReceipts:[],locator:'native_result'}}))return null;
+ return {parameters:n.parameters,calculation,planDigest} as const;
+}

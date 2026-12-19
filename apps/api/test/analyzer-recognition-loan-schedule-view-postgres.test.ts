@@ -1,0 +1,130 @@
+import { strict as assert } from 'node:assert';
+import { randomBytes, randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
+import { createRecognitionHttpTestRuntime } from '../src/analyzer-recognition-engine.ts';
+import { hashPassword, token } from '../src/crypto.ts';
+import { financeView, prepareFinance } from '../src/finance.ts';
+import { createServer } from '../src/server.ts';
+import { postgresFixture } from './postgres.ts';
+import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { analyzerCycle } from '../src/analyzer.ts';
+import { issueRecognitionCatalogSource } from '../src/analyzer-recognition-entity-source.ts';
+import { retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
+import { readCurrentRecognitionLoanScheduleViewLocked } from '../src/analyzer-recognition-loan-schedule-view-reader.ts';
+import { prepareRecognitionLoanScheduleView } from '../src/analyzer-recognition-loan-schedule-view.ts';
+import { recognitionPublicationReader } from '../src/analyzer-recognition-publication-reader.ts';
+import { isRecognitionCheckpoint } from '../src/analyzer-recognition-read-contract.ts';
+import { inspectRecognitionSavedViewStaging } from '../src/analyzer-recognition-saved-view-receipt.ts';
+import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
+import { recognitionDigest } from '../src/analyzer-recognition-wire.ts';
+import { yandexCatalogWithNameEvidence } from '../src/yandex-runtime.ts';
+
+// The native loan settles on the real authenticated HTTP route. The new
+// candidate reader is deliberately invoked separately under a current store
+// transaction; no saved view writer, external model, or live ledger data.
+test('an authenticated native loan yields one transient chart only at its current signed parent',async()=>{
+ const pg=await postgresFixture(),actor='signed-loan-view',email=actor+'@example.test',password='Signed loan synthetic password 91!';
+ const origin='https://app.example.test',key=randomBytes(32);
+ let server:Awaited<ReturnType<typeof createServer>>|undefined,calls=0;
+ try{
+  const {owner}=pg;
+  await owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic section user',$2,true,now(),now())",[actor,email]);
+  await owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[actor]);
+  await owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[actor+'-account',actor,await hashPassword(password)]);
+  await owner.query(`INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy)
+    VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{"source":"override","limit":1000}')`,[actor]);
+  await owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',1000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[actor]);
+  const db=await pg.finance.connect();let generation:string;
+  try{
+   await db.query('BEGIN');await prepareFinance(db,actor);generation=(await financeView(db,actor)).generation;
+   await db.query('COMMIT');
+  }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  const provider=createTestAssistantProvider(pg.finance,async()=>{calls++;throw Error('forbidden provider');},
+   {projectId:'test/signed-loan-view',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'1'});
+  server=await createServer({profile:'finance',pool:pg.finance,baseURL:'https://api.example.test',origin,authSecret:token(),wrappingKey:key,
+   environment:'test',assistantProvider:provider,analyzerNextEmails:[email]},createRecognitionHttpTestRuntime());
+  let cookie='';
+  const call=(url:string,payload:Record<string,unknown>)=>server!.fastify.inject({method:'POST',url,remoteAddress:'192.0.2.121',payload,
+   headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
+  const login=await call('/auth/sign-in/email',{email,password});assert.equal(login.statusCode,200,login.body);
+  cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+  const profile=await call('/finance/assistant-profile',{timezone:'Europe/Moscow'});assert.equal(profile.statusCode,200,profile.body);
+  const open=async()=>{const r=await call('/finance/analyzer-chat',{id:randomUUID(),create:true});assert.equal(r.statusCode,200,r.body);
+   return {chatId:r.json().id as string,chatEpoch:r.json().chatEpoch as string,generation,globalRevision:0};};
+  const budget=()=>recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+  const chart='Покажи график платежей и процентов без пересчёта';
+  const original='Рассчитай кредит: сумма кредита: 1200 рублей; ставка кредита: 12 процентов годовых; срок кредита: 2 месяца; тип платежей: дифференцированные';
+  const row={...await open(),id:randomUUID(),text:original};
+  const settled=await call('/finance/analyzer-task',row);assert.equal(settled.statusCode,200,settled.body);
+  const answer=settled.json().answer;assert.equal(answer.calculation.kind,'loan');
+  const scope={ownerId:actor,chatId:row.chatId,chatEpoch:row.chatEpoch,generation};
+  const projectionTx=await pg.finance.connect();
+  try{
+   await projectionTx.query('BEGIN');
+   await projectionTx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['analyzer-chat:'+actor+':'+row.chatId]);
+   const workspace=await prepareFinance(projectionTx,actor);
+   const pin=(await projectionTx.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[actor,row.chatId])).rows[0].conversation;
+   assert.ok(isRecognitionCheckpoint(pin));
+   const reader=recognitionPublicationReader(scope,key),prior=await reader.readPublicationHead(projectionTx,pin);
+   assert.ok(prior);
+   const cycle=await analyzerCycle(projectionTx,actor),now=(await projectionTx.query('SELECT clock_timestamp() AS ts')).rows[0].ts.toISOString();
+   const global=(await projectionTx.query('SELECT snapshot FROM finance.analyzer_globals WHERE user_id=$1',[actor])).rows[0].snapshot;
+   const epoch=(await projectionTx.query('SELECT epoch::text AS epoch FROM identity.security_state WHERE user_id=$1',[actor])).rows[0].epoch;
+   const erasure=(await projectionTx.query('SELECT erasure_revision::text AS revision FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[actor,row.chatId])).rows[0].revision;
+   const basis=reader.recognitionBasis({expected:{checkpointMac:pin.mac,checkpointHead:pin.head,recognitionScopeVersion:1,
+    erasureRevision:erasure,globalRevision:0,dataRevision:workspace.revision,accessRevision:epoch,timezone:'Europe/Moscow'},
+    request:{recognition:{certificate:String(prior.recordedBasis.certificate)}},input:{now,global},anchorExact:cycle.anchorExact,periodExact:cycle.startExact},true);
+   const names=await yandexCatalogWithNameEvidence(projectionTx,actor),requestId=randomUUID();
+   const issue=(text=chart,b=basis,id=requestId)=>{
+    const source=issueRecognitionCatalogSource({requestId:id,sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(b)},text,names,budget());
+    assert.equal(source.status,'issued');return source.source;
+   };
+   const source=issue(),read=(s=source,b=basis,sk=key,actorScope=scope)=>
+    readCurrentRecognitionLoanScheduleViewLocked(projectionTx,actorScope,sk,s,b,budget());
+   const result=await read();assert.ok(result,'current signed loan candidate');
+   assert.deepEqual(result.presentation.presentation,{format:'chart',detail:'normal'});
+   assert.deepEqual(result.presentation.calculation,answer.calculation);
+   assert.notEqual(result.presentation.calculation,prior.stored.reply.answer.calculation);
+   assert.deepEqual(result.presentation.calculation?.kind==='loan' ? result.presentation.calculation.rows.map(r=>
+    [r.month,r.openingMinor,r.principalMinor,r.paymentMinor,r.interestMinor,r.closingMinor]):[],[
+     [1,'120000','60000','61200','1200','60000'],[2,'60000','60000','60600','600','0'],
+   ]);
+   assert.equal(result.receipt.parentPlanDigest,settled.json().result.planDigest);
+   assert.deepEqual(Object.keys(result.receipt).sort(),['frame','parent','parentPlanDigest','version','view']);
+   assert.deepEqual(inspectRecognitionSavedViewStaging({outcomes:[{id:'request',status:'view_ready',output:result.receipt}],
+    execution:null,planDigest:null},source.frame),{status:'marked_view',receipt:result.receipt});
+   assert.equal(await read(issue('Пересчитай график платежей и процентов')),null);
+   assert.equal(await read(issue(chart,basis,row.id)),null,'no self-reference');
+   assert.equal(await read(source,basis,randomBytes(32)),null,'parent signature required');
+   assert.equal(await read(source,basis,key,{...scope,ownerId:'another-owner'}),null);
+   const drifts:JsonObject[]=[{checkpointHead:randomUUID()},{checkpointMac:'a'.repeat(64)},{dataRevision:'999'},{accessRevision:'999'},
+    {erasureRevision:'999'},{timezone:'UTC'},{globalSnapshotDigest:'1'.repeat(64)},{anchorAt:'foreign cycle'}];
+   for(const patch of drifts){
+    const drift={...basis,...patch};assert.equal(await read(issue(chart,drift),drift),null,JSON.stringify(patch));
+   }
+   for(const mutate of [
+    (x:typeof prior)=>{Reflect.set(x.stored.staged.execution!.metrics,'materializations',1);},
+    (x:typeof prior)=>{Reflect.set(x.stored.staged.outcomes[0]!.nodes![0]!,'requestedOutputs',['loan.interest']);},
+    (x:typeof prior)=>{Reflect.set(x.stored.reply.answer,'calculation',{...answer.calculation,interestMinor:'1'});},
+    // Both result copies agree, but its payment composition no longer reconciles.
+    (x:typeof prior)=>{
+     const out=x.stored.staged.execution!.outputs[0]!.outputs[0]!.fact;
+     assert.equal(out.quality,'exact');
+     const bad=structuredClone(answer.calculation);bad.rows[1].interestMinor='1';
+     Reflect.set(out,'value',bad);Reflect.set(x.stored.reply.answer,'calculation',bad);
+    },
+   ]){
+    const changed:typeof prior=structuredClone(prior);mutate(changed);
+    assert.equal(prepareRecognitionLoanScheduleView(source,basis,pin,changed,budget()),null);
+   }
+   retireRecognitionExtractionSource(source);
+   assert.equal(await read(),null);
+   assert.equal((await projectionTx.query('SELECT count(*)::int AS n FROM finance.analyzer_message WHERE user_id=$1',[actor])).rows[0].n,1);
+   assert.equal((await projectionTx.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE user_id=$1',[actor])).rows[0].n,1);
+   await projectionTx.query('COMMIT');
+  }catch(e){await projectionTx.query('ROLLBACK');throw e;}finally{projectionTx.release();}
+  assert.equal(calls,0);
+  assert.equal((await owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[actor])).rows[0].n,0);
+ }finally{await server?.close();await pg.close();}
+});
