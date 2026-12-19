@@ -1,0 +1,181 @@
+import {strict as assert} from 'node:assert';
+import {createHash} from 'node:crypto';
+import test from 'node:test';
+import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {recognitionExecutionKey,recognitionLeafSignature,recognitionResultKey} from '../src/analyzer-recognition-catalogue.ts';
+import {invokeRecognitionCalculator} from '../src/analyzer-recognition-calculators.ts';
+import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
+import {prepareRecognitionPublication} from '../src/analyzer-recognition-publication.ts';
+import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
+import {nextStoreVersion,recognitionCheckpointVersion} from '../src/analyzer-recognition-read-contract.ts';
+import {isPreparedRecognitionSavingsTargetEdit,prepareRecognitionSavingsTargetEdit as prepare,proveRecognitionSavingsTargetEditSource as prove}
+ from '../src/analyzer-recognition-savings-target-edit.ts';
+import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
+import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
+import {stableJSON} from '../src/finance-history.ts';
+
+const id=(n:number)=>`a0072026-0020-4187-8138-${String(n).padStart(12,'0')}`;
+const scope={ownerId:'goal-edit-synthetic',chatId:id(1),chatEpoch:id(2),generation:id(3)};
+const key=Buffer.alloc(32,79),reader=recognitionPublicationReader(scope,key);
+const allowance=(steps=65_536)=>recognitionWorkBudget(1000,()=>0,steps);
+const hex=(text:string)=>createHash('sha256').update(text).digest('hex');
+const global={revision:0,filter:{},touched:{}};
+const leaf=recognitionLeafSignature('savings_schedule'),executionKey=recognitionExecutionKey(leaf),variant='registered',output=recognitionResultKey;
+const parameters:JsonObject={'savings.initialCapital':'1000000','savings.annualRate':'0','savings.months':'4','savings.target':'5000000',
+ 'savings.additions':[1,2,3,4].map(month=>({'savings.additions.month':String(month),'savings.additions.amount':'1000000'}))};
+const previousTime='2026-12-19T13:00:00.000Z',childTime='2026-12-19T13:01:00.000Z';
+const priorId=id(4),childId=id(5);
+const previousText='Синтетический график с четырьмя взносами';
+const originalExpected={checkpointHead:null,checkpointMac:null,recognitionScopeVersion:1 as const,
+ erasureRevision:'2',globalRevision:0,dataRevision:'7',accessRevision:'5',timezone:'Europe/Moscow'};
+const request={version:nextStoreVersion,body:{id:priorId,chatId:scope.chatId,chatEpoch:scope.chatEpoch,generation:scope.generation,
+ globalRevision:0,text:previousText},recognition:{certificate:recognitionDigest(null),publication:recognitionCheckpointVersion}};
+const row={id:priorId,chat_id:scope.chatId,chat_epoch:scope.chatEpoch,generation:scope.generation,state:'completed',request,
+ expected:originalExpected,input:{now:previousTime,global},anchorExact:previousTime,periodExact:previousTime};
+
+function issued(text:string,basis:JsonObject,requestId=childId,entities:{name:string;id:string;role:string}[]=[]){
+ const basisDigest=recognitionDigest(basis),frame={requestId,sourceDigest:recognitionDigest(text),basisDigest};
+ const result=issueRecognitionExtractionSource(frame,text,{basisDigest,complete:true,entities},allowance());
+ assert.equal(result.status,'issued',text);return result.source;
+}
+async function recognizedParent(params:JsonObject=parameters,badMac=false){
+ // Assemble a signed in-memory parent envelope from the actual registered
+ // native calculator. This is not a claim that its initial HTTP writer exists.
+ const basis=reader.recognitionBasis(row,true),basisDigest=recognitionDigest(basis),sourceDigest=recognitionDigest(previousText);
+ const node={id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:params,requestedOutputs:[output]};
+ const step={id:node.id,action:node.action,operation:executionKey,inputs:params};
+ const planDigest=recognitionDigest({steps:[step],outputs:[{ref:node.id,output}]});
+ const value=JSON.parse(JSON.stringify(invokeRecognitionCalculator(executionKey,variant,params,allowance()))) as JsonObject;
+ const fact={quality:'exact',type:'display_result',role:'display',referenceEligible:false,value,producer:node.id,output,basisDigest,
+  provenance:{basisDigest,planDigest,registryHash:basis.registryHash,stepId:node.id,owner:'savings_schedule',variant,
+   inputDigest:recognitionDigest(step),calculatorVersion:value.version,sourceReceipts:[],locator:'native_result'}};
+ const staged={outcomes:[{id:'request',status:'semantic_ready',nodes:[node]}],planDigest,execution:{status:'ok',
+  outputs:[{id:node.id,status:'ok',outputs:[{key:output,fact}]}],nodeStates:[[node.id,'ok']],metrics:{invocations:1,materializations:0}}};
+ const answer={registryVersion,mode:'deterministic',text:'Отдельный сохранённый результат.',calculation:value,generation:scope.generation,revision:'7',computedAt:previousTime};
+ const reply={id:priorId,answer,quota:{},result:{version:recognitionCheckpointVersion,status:'ok',planDigest,
+  replayed:false,asOfRevision:'7',historical:false,understandingCalls:0}};
+ const result={reply,staged},requestFingerprint=hex(nextStoreVersion+'\0'+stableJSON(request));
+ const publication=prepareRecognitionPublication({requestId:priorId,requestFingerprint,sourceDigest,scope,basisDigest,planDigest,
+  resultDigest:recognitionDigest(result),dependencyDigest:recognitionDigest({transactions:[],statementFiles:[]})},key);
+ const signed=badMac?{...publication,mac:'b'.repeat(64)}:publication;
+ const checkpoint={version:recognitionCheckpointVersion,head:priorId,mac:signed.mac} as const;
+ const db={async query(sql:string){
+  if(sql.includes('FROM finance.analyzer_task_request'))return {rows:[{...row,reply}]};
+  if(sql.includes('FROM finance.analyzer_message'))return {rows:[{chat_id:scope.chatId,question:previousText,answer,request:request.body,context:null,action_id:null}]};
+  if(sql.includes('FROM finance.assistant_run'))return {rows:[{workflow:nextStoreVersion,receipt:{fingerprint:requestFingerprint,calls:[],
+    result,conversation:{publication:signed,checkpoint}}}]};
+  if(sql.includes('FROM finance.analyzer_statement_dependency')||sql.includes('FROM finance.analyzer_dependency'))return {rows:[]};
+  throw Error('Unexpected readonly query: '+sql);
+ }} as unknown as Parameters<typeof reader.readPublicationHead>[0];
+ const prior=await reader.readPublicationHead(db,checkpoint);
+ assert.ok(prior);
+ const next=reader.recognitionBasis({...row,expected:{...originalExpected,checkpointHead:priorId,checkpointMac:checkpoint.mac},input:{now:childTime,global}},true);
+ return {prior,checkpoint,next};
+}
+
+test('whole issued target edit binds a RUB scalar using independent natural constructions and original UTF-16 spans',async()=>{
+ const {next}=await recognizedParent();
+ for(const [text,edit,role,value,unit,minor] of [
+  [' Теперь цель 60\u202f000 рублей. ','Теперь','цель','60\u202f000','рублей','6000000'],
+  ['Измените целевую сумму на шестьдесят тысяч рублей!','Измените','целевую сумму','шестьдесят тысяч','рублей','6000000'],
+  ['Сумма цели теперь составляет 61 200,50 ₽','теперь','Сумма цели','61 200,50','₽','6120050'],
+  ['Пусть цель накопления будет 62500 рублей','Пусть','цель накопления','62500','рублей','6250000'],
+  ['Отныне целевая сумма: 70001 рубль','Отныне','целевая сумма','70001','рубль','7000100'],
+ ] as const){
+  const source=issued(text,next),proof=prove(source,next,allowance());assert.ok(proof,text);
+  assert.deepEqual(proof.path,['savings.target']);assert.equal(proof.operation,'replace_absolute');
+  assert.equal(proof.amountMinor,minor);
+  assert.deepEqual(['edit','role','value','unit'].map(k=>{const s=proof.spans[k as keyof typeof proof.spans];return text.slice(s.start,s.end);}),
+    [edit,role,value,unit]);
+  assert.ok(Object.isFrozen(proof.spans));
+ }
+});
+
+test('unsupported purpose, relative/mixed edit, unsupported unit, alternative and fake source cannot borrow a goal',async()=>{
+ const {next}=await recognizedParent(),gold='Теперь цель 60000 рублей';
+ for(const text of ['Цель 60000 рублей','Теперь цель 60000 рублей?','Теперь новая цель 60000 рублей',
+  'Увеличь цель на 60000 рублей','Измени начальную сумму на 60000 рублей','Теперь ежемесячный взнос 60000 рублей',
+  'Измени срок на 6 месяцев','Измени целевую сумму на 60000 рублей и срок на 6 месяцев','Теперь цель 60000 рублей, если получится',
+  'Теперь цель 60000 рублей в месяц','Теперь цель 600 долларов','Теперь цель 60%','Теперь цель 0 рублей','Теперь цель 60000',
+  'Теперь цель минус 60000 рублей','Теперь цель 60000–80000 рублей','Теперь цель «60000 рублей»','Теперь не цель 60000 рублей',
+  'Теперь цель из первого результата','Теперь цель 60000 рублей; переведи со счёта','Теперь цель 60000 рублей\n',
+  'Теперь цель 10000000000001 рублей']){
+  assert.equal(prove(issued(text,next),next,allowance()),null,text);
+ }
+ const sound=issued(gold,next);
+ assert.equal(prove(structuredClone(sound),next,allowance()),null);
+ assert.equal(prove(sound,next,allowance(1)),null);
+ const restricted={...next,globalScope:'restricted'};
+ assert.equal(prove(issued(gold,restricted),restricted,allowance()),null);
+ const collision=issued(gold,next,childId,[{name:'цель',id:id(6),role:'account'}]);
+ assert.equal(prove(collision,next,allowance()),null);
+});
+
+test('A09-10 changes only the target: preserve all authoritatively signed money and schedule inputs',async()=>{
+ const {prior,checkpoint,next}=await recognizedParent(),source=issued('Измени сумму цели на 60000 рублей',next);
+ const proof=prove(source,next,allowance());assert.ok(proof);
+ const out=prepare(proof,source,next,checkpoint,prior,allowance());assert.ok(out);
+ const expected:JsonObject={...parameters,'savings.target':'6000000'};
+ assert.deepEqual(out.parameters,expected);
+ assert.deepEqual(Object.keys(out.descriptor).sort(),['version','frame','parent','parentPlanDigest'].sort());
+ assert.equal(out.descriptor.frame.requestId,childId);
+ assert.equal(out.descriptor.parent.head,priorId);assert.equal(out.descriptor.parentPlanDigest,prior.stored.staged.planDigest);
+ assert.ok(Object.isFrozen(out.parameters['savings.additions']));
+ assert.notEqual(out.parameters['savings.additions'],parameters['savings.additions']);
+ assert.equal(isPreparedRecognitionSavingsTargetEdit(out,source),true);
+ assert.equal(isPreparedRecognitionSavingsTargetEdit(structuredClone(out),source),false);
+ const result=invokeRecognitionCalculator(executionKey,variant,out.parameters,allowance());
+ assert.equal(result.kind,'savings_schedule');assert.ok('metrics' in result);
+ assert.deepEqual(result.input,{kind:'savings_schedule',initialRubles:'10000',annualRatePercent:'0',months:4,targetRubles:'60000',
+  additions:[1,2,3,4].map(month=>({month,amountRubles:'10000'}))});
+ assert.deepEqual(result.metrics.map(x=>[x.metricId,x.value]),[['contributed','5000000'],['interest','0'],['ending','5000000'],['shortfall','1000000']]);
+ // Check capability neither on a clone nor after revocation.
+ retireRecognitionExtractionSource(source);
+ assert.equal(isPreparedRecognitionSavingsTargetEdit(out,source),false);
+ assert.equal(prepare(proof,source,next,checkpoint,prior,allowance()),null);
+});
+
+function set(value:unknown,path:string,to:unknown){
+ const names=path.split('.');let cursor=value;
+ for(const name of names.slice(0,-1)){assert.ok(cursor&&typeof cursor==='object');cursor=Reflect.get(cursor,name);}
+ assert.ok(cursor&&typeof cursor==='object');Reflect.set(cursor,names.at(-1)!,to);
+}
+test('missing, foreign, stale, re-signed wrong-shape, partial or tampered parents cannot donate the unchanged inputs',async()=>{
+ const {prior,checkpoint,next}=await recognizedParent(),text='Теперь цель 60000 рублей',source=issued(text,next);
+ const proof=prove(source,next,allowance());assert.ok(proof);
+ assert.equal(prepare(proof,source,next,null,prior,allowance()),null);
+ assert.equal(prepare(proof,source,next,checkpoint,null,allowance()),null);
+ assert.equal(prepare(structuredClone(proof),source,next,checkpoint,prior,allowance()),null);
+ assert.equal(prepare(proof,source,next,{...checkpoint,head:id(6)},prior,allowance()),null);
+ for(const [field,value] of [['ownerId','other'],['chatId',id(6)],['chatEpoch',id(7)],['generation',id(8)],['accessRevision','6'],
+  ['dataRevision','8'],['erasureRevision','3'],['globalSnapshotDigest','d'.repeat(64)],['globalRevision',2],['timezone','Etc/UTC'],
+  ['certificate','e'.repeat(64)],['anchorAt','changed'],['periodStart','changed'],['asOf','2026-12-18T13:00:00.000Z']] as const){
+  const moved={...next,[field]:value},own=issued(text,moved),claimed=prove(own,moved,allowance());assert.ok(claimed,field);
+  assert.equal(prepare(claimed,own,moved,checkpoint,prior,allowance()),null,field);
+ }
+ const self=issued(text,next,priorId),selfProof=prove(self,next,allowance());assert.ok(selfProof);
+ assert.equal(prepare(selfProof,self,next,checkpoint,prior,allowance()),null);
+ const node='stored.staged.outcomes.0.nodes.0.',fact='stored.staged.execution.outputs.0.outputs.0.fact.';
+ for(const [path,to] of [
+  ['callState','unknown'],['hasDependencies',true],['currentLedgerWindowPolicy',false],['currentPeriodComparisonPolicy',false],
+  ['stored.ledgerWindows',[]],['expected.recognitionScopeVersion',undefined],['expected.erasureRevision','1'],
+  ['recordedBasis.ownerId','someone_else'],[node+'variant','model'],[node+'visible',false],
+  [node+'parameters',{'savings.target':'5000000'}],[fact+'quality','partial'],[fact+'referenceEligible',true],
+  [fact+'provenance.inputDigest','b'.repeat(64)],['stored.reply.result.historical',true],['stored.reply.answer.calculation',{}],
+ ] as const){
+  const changed=structuredClone(prior);set(changed,path,to);
+  assert.equal(prepare(proof,source,next,checkpoint,changed,allowance()),null,path);
+ }
+ // Mutate the same native value in both copies; shape equality and Math
+ // cannot be replaced with agreement between two copies of a wrong result.
+ const coTampered=structuredClone(prior);
+ set(coTampered,fact+'value.rows.0.closingMinor','0');
+ set(coTampered,'stored.reply.answer.calculation.rows.0.closingMinor','0');
+ assert.equal(prepare(proof,source,next,checkpoint,coTampered,allowance()),null);
+ const {['savings.target']:_target,...withoutTarget}=parameters;
+ const unset=await recognizedParent(withoutTarget),unsetSource=issued(text,unset.next),unsetProof=prove(unsetSource,unset.next,allowance());
+ assert.ok(unsetProof);
+ assert.equal(prepare(unsetProof,unsetSource,unset.next,unset.checkpoint,unset.prior,allowance()),null);
+ await assert.rejects(recognizedParent(parameters,true),/AI_STATE_CHANGED/);
+});

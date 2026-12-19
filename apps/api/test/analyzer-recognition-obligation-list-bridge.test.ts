@@ -1,9 +1,10 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import type { PoolClient } from 'pg';
+import type { RecognitionPlannedObligationWitness } from '../src/analyzer-recognition-obligation-list-bridge.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { issueRecognitionExtractionSource,isIssuedRecognitionExtractionSource,retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
-import { prepareRecognitionPlannedObligationViewLocked } from '../src/analyzer-recognition-obligation-list-bridge.ts';
+import { prepareRecognitionPlannedObligationViewLocked,recheckRecognitionPlannedObligationViewLocked } from '../src/analyzer-recognition-obligation-list-bridge.ts';
 import { recognitionPlannedObligationIntent, recognitionPlannedObligationPlaceholder, recognitionPlannedObligationReady } from '../src/analyzer-recognition-obligation-list-receipt.ts';
 import { snapshotProof } from '../src/analyzer-recognition-publication-reader.ts';
 import { coordinateRecognitionTurn,isIssuedRecognitionStaged } from '../src/analyzer-recognition-turn.ts';
@@ -23,10 +24,12 @@ const bookRow={id:id(8),revision:'4',enabled:true,entry:{label,kind:'mandatory',
  firstDate:'2027-01-02',repeat:'once'}};
 const b=()=>recognitionWorkBudget(performance.now()+10000,()=>performance.now());
 const refused=async()=>assert.fail('wrong compiler, dispatcher or generic C10 port');
-function fixture(original=text,ownBasis=basis,settings:{empty?:boolean;retireAtPublish?:boolean;oldResult?:unknown;forged?:boolean}={}){
+function changedBookRow(){ return {...bookRow,entry:{...bookRow.entry,amountRubles:'99914.55'}}; }
+function fixture(original=text,ownBasis=basis,settings:{empty?:boolean;retireAtPublish?:boolean;oldResult?:unknown;forged?:boolean;recheck?:boolean;amountChanges?:boolean}={}){
  const frame={requestId:id(9),sourceDigest:recognitionDigest(original),basisDigest:recognitionDigest(ownBasis)};
  const source=issueRecognitionExtractionSource(frame,original,{basisDigest:frame.basisDigest,complete:true,entities:[]},b());assert.equal(source.status,'issued');
  const counts={queries:0,publish:0,release:0,claims:0};
+ let witness:RecognitionPlannedObligationWitness|undefined;
  const db={async query(sql:string,params:unknown[]){
   counts.queries++;assert.match(sql,/^\s*SELECT/u);assert.doesNotMatch(sql,/finance\.(?:transaction|account|obligation_settlement)|\b(?:INSERT|UPDATE|DELETE)\b/u);
   if(sql.includes('pg_catalog.pg_locks')){
@@ -35,7 +38,7 @@ function fixture(original=text,ownBasis=basis,settings:{empty?:boolean;retireAtP
     globalRevision:'0',snapshot,invalidated:false}]};
   }
   assert.match(sql,/FROM finance\.obligation WHERE user_id=\$1.*LIMIT 121/u);assert.deepEqual(params,[scope.ownerId]);
-  return {rows:settings.empty?[]:[bookRow]};
+  return {rows:settings.empty?[]:[settings.amountChanges&&counts.queries>2?changedBookRow():bookRow]};
  }} as unknown as PoolClient;
  const input={requestId:frame.requestId,original,basis:ownBasis,certificate:null,deploymentScope:'test',
   deadline:performance.now()+8000,tailMs:1000,primaryProfileId:'fixture',maxOutputTokens:100};
@@ -52,7 +55,8 @@ function fixture(original=text,ownBasis=basis,settings:{empty?:boolean;retireAtP
    if(!loaded)return null;
    assert.ok(loaded.comparison.displayDigest);assert.equal(loaded.comparison.edges.length,settings.empty?0:1);
    assert.ok(!JSON.stringify(loaded.comparison).includes(amount));
-   return settings.forged?structuredClone(loaded.witness):loaded.witness;
+   witness=loaded.witness;
+   return settings.forged?structuredClone(witness):witness;
   },async publish(ticket,staged,placeholder,live){
    counts.publish++;assert.equal(ticket,'synthetic');assert.equal(placeholder,recognitionPlannedObligationPlaceholder);
    assert.equal(isIssuedRecognitionStaged(staged,frame),false,'generic store cannot accept a special handoff');
@@ -60,6 +64,11 @@ function fixture(original=text,ownBasis=basis,settings:{empty?:boolean;retireAtP
    assert.equal(isIssuedRecognitionStaged(structuredClone(staged),frame,'planned_obligation_view'),false);
    assert.ok(![label,amount,bookRow.id,'displayDigest'].some(privateValue=>JSON.stringify(staged).includes(privateValue)));
    if(settings.retireAtPublish)retireRecognitionExtractionSource(source.source);
+   if(settings.recheck){
+    const fresh=witness&&await recheckRecognitionPlannedObligationViewLocked(db,scope,witness,ownBasis,b());
+    if(!fresh)return false;
+    assert.equal(fresh.display.rows[0]?.amountMinor,'9187237');
+   }
    return await live();
   }},
  };
@@ -108,4 +117,15 @@ test('wrong scope, unknown names, added work, spoofed witness, retired source an
  }
  const unsupported=fixture();assert.equal((await coordinateRecognitionTurn({...unsupported.input,deploymentScope:'staging'},unsupported.ports)).status,'blocked');
  assert.equal(unsupported.counts.claims,0);
+});
+
+
+test('C10 repeats the owned SELECT; equal edge IDs and revisions never substitute for the identical projected amount',async()=>{
+ for(const amountChanges of [true,false]){
+  const h=fixture(text,basis,{recheck:true,amountChanges});
+  const result=await coordinateRecognitionTurn(h.input,h.ports);
+  assert.equal(result.status,amountChanges?'blocked':'committed');
+  assert.equal(h.counts.queries,4);assert.equal(h.counts.publish,1);assert.equal(h.counts.release,amountChanges?1:0);
+  assert.equal(isIssuedRecognitionExtractionSource(h.source),false);
+ }
 });

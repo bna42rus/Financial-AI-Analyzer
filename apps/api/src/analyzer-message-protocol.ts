@@ -28,6 +28,7 @@ export const analyzerMessageProtocolJoins=`
  LEFT JOIN finance.assistant_conversation ma ON (ma.user_id,ma.chat_id,ma.chat_epoch)=(m.user_id,m.chat_id,mc.epoch)`;
 export const isRecognitionMessageSql=`(
  COALESCE(mr.request->'recognition'->>'publication'='${recognitionCheckpointVersion}',false) OR
+ COALESCE(mr.expected ? 'plannedObligationView',false) OR
  COALESCE(mr.id IS NULL AND m.request->>'id'=m.id::text AND m.request->>'chatId'=m.chat_id::text AND
   m.request->>'chatEpoch'=mc.epoch::text AND (ma.conversation->>'version'='${recognitionCheckpointVersion}' OR
     ${retiredRecognitionHeadSql('ma')} AND m.request->>'text'=m.question AND m.request ?& ARRAY['generation','globalRevision']),false)
@@ -59,7 +60,8 @@ export async function readOwnedLegacyAnalyzerMessage(
  * (which has no message yet) and a chat with a surviving protocol checkpoint. */
 export async function legacyAnalyzerTaskConflictsWithRecognition(db:PoolClient,userId:string,id:string,chatId:string):Promise<boolean>{
  const row=(await db.query<{recognized:boolean}>(`SELECT
-  EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND request->'recognition'->>'publication'=$4) OR
+  EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND
+   (request->'recognition'->>'publication'=$4 OR expected ? 'plannedObligationView')) OR
   EXISTS(SELECT 1 FROM finance.assistant_conversation a WHERE a.user_id=$1 AND a.chat_id=$3
    AND (a.conversation->>'version'=$4 OR ${retiredRecognitionHeadSql('a')})) OR
   EXISTS(SELECT 1 FROM finance.analyzer_message m ${analyzerMessageProtocolJoins}

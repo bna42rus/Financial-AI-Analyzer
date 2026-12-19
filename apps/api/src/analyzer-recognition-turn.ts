@@ -59,7 +59,7 @@ type PlannedObligationStaged=Readonly<{
 export type RecognitionPlannedObligationC10<Ticket>=Readonly<{
   resolveAdmitted(frame:Frame,ticket:Ticket,budget:RecognitionWorkBudget):Promise<RecognitionPlannedObligationWitness|null>;
   publish(ticket:Ticket,staged:PlannedObligationStaged,placeholder:typeof recognitionPlannedObligationPlaceholder,
-    current:()=>Promise<boolean>):Promise<boolean>;
+    current:()=>Promise<boolean>,deadline:number):Promise<boolean>;
 }>;
 
 /** One request-local commit payload. A JSON clone, saved result or caller
@@ -259,7 +259,7 @@ export async function coordinateRecognitionTurn<Ticket>(
       const live=async()=>await current()&&isRecognitionPlannedObligationWitness(approved,commitFrame);
       if(!await live())return blocked('basis_changed');
       commitEvidence.set(result,{...commitFrame,purpose:'planned_obligation_view'});
-      try{committed=await port.publish(ticket,result,recognitionPlannedObligationPlaceholder,live);}
+      try{committed=await port.publish(ticket,result,recognitionPlannedObligationPlaceholder,live,deadline);}
       finally{commitEvidence.delete(result);}
       return committed?{status:'committed' as const,result:result as Staged}:blocked('commit_fenced');
     }

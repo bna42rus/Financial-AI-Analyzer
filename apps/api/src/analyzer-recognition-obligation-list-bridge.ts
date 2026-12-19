@@ -9,6 +9,7 @@ import type { RecognitionExtractionSource, RecognitionSourceFrame } from './anal
 import { readRecognitionPlannedObligationListLocked } from './analyzer-recognition-obligation-list-reader.ts';
 import { decodeRecognitionPlannedObligationReceipt, plannedObligationOnlyBasis, recognitionPlannedObligationReceiptVersion } from './analyzer-recognition-obligation-list-receipt.ts';
 import type { RecognitionPlannedObligationReceipt } from './analyzer-recognition-obligation-list-receipt.ts';
+import type { RecognitionPlannedObligationSource } from './analyzer-recognition-obligation-list-source.ts';
 import { proveRecognitionPlannedObligationSource, verifyRecognitionPlannedObligationSource } from './analyzer-recognition-obligation-list-source.ts';
 import { compileRecognitionPlan, recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import { recognitionDigest } from './analyzer-recognition-wire.ts';
@@ -17,7 +18,10 @@ import type { JsonObject } from './analyzer-recognition-wire.ts';
 // A descriptor's JSON, even with exact valid fields, never confers this
 // request-local capability. The only issuer performs the real locked read.
 export type RecognitionPlannedObligationWitness = RecognitionPlannedObligationReceipt;
-const witnesses=new WeakMap<RecognitionPlannedObligationWitness,RecognitionExtractionSource>();
+type Read=NonNullable<Awaited<ReturnType<typeof readRecognitionPlannedObligationListLocked>>>;
+const witnesses=new WeakMap<RecognitionPlannedObligationWitness,Readonly<{
+ source:RecognitionExtractionSource;proof:RecognitionPlannedObligationSource;comparison:Read['lineage'];
+}>>();
 const used=new WeakSet<RecognitionPlannedObligationWitness>();
 
 /** Synthetic C10 admission seam. A trusted caller holds the session and the
@@ -53,7 +57,7 @@ export async function prepareRecognitionPlannedObligationViewLocked(db:PoolClien
   const witness=decodeRecognitionPlannedObligationReceipt({version:recognitionPlannedObligationReceiptVersion,
    frame:source.frame,recipeDigest:plan.planDigest},source.frame);
   if(!witness)return null;
-  witnesses.set(witness,source);
+  witnesses.set(witness,{source,proof,comparison:preRead.lineage});
   // Deliberately do not retain the display, labels, amounts or a read token
   // in either product. This exact comparison object is transient private C10
   // evidence, not the descriptor or an authority to omit the final reread.
@@ -63,7 +67,7 @@ export async function prepareRecognitionPlannedObligationViewLocked(db:PoolClien
 
 export function isRecognitionPlannedObligationWitness(value:unknown,frame:RecognitionSourceFrame):value is RecognitionPlannedObligationWitness{
  if(!value||typeof value!=='object')return false;
- const source=witnesses.get(value as RecognitionPlannedObligationWitness);
+ const source=witnesses.get(value as RecognitionPlannedObligationWitness)?.source;
  return !!source&&isIssuedRecognitionExtractionSource(source)&&same(source.frame,frame)&&!!decodeRecognitionPlannedObligationReceipt(value,frame);
 }
 export function takeRecognitionPlannedObligationWitness(value:unknown,frame:RecognitionSourceFrame):value is RecognitionPlannedObligationWitness{
@@ -71,6 +75,18 @@ export function takeRecognitionPlannedObligationWitness(value:unknown,frame:Reco
  used.add(value);return true;
 }
 export function retireRecognitionPlannedObligationWitness(value:RecognitionPlannedObligationWitness){
- const source=witnesses.get(value);witnesses.delete(value);
+ const source=witnesses.get(value)?.source;witnesses.delete(value);
  if(source)retireRecognitionExtractionSource(source);
+}
+
+/** The final transaction calls this while still owning the exact live
+ * source, basis and lease. No fabricated read DTO, replay, or re-issuance.
+ * Return fresh current rows to the private commit caller only; it must
+ * publish no text if its transaction fails. */
+export async function recheckRecognitionPlannedObligationViewLocked(db:PoolClient,scope:Readonly<TaskScope>,
+ witness:RecognitionPlannedObligationWitness,basis:JsonObject,budget:RecognitionWorkBudget){
+ const entry=witnesses.get(witness);
+ if(!entry||!used.has(witness)||!plannedObligationOnlyBasis(basis)||!verifyRecognitionPlannedObligationSource(entry.proof,entry.source,basis))return null;
+ const fresh=await readRecognitionPlannedObligationListLocked(db,scope,entry.proof,entry.source,basis,budget);
+ return fresh&&same(entry.comparison,fresh.lineage)&&isRecognitionPlannedObligationWitness(witness,entry.source.frame)?fresh:null;
 }

@@ -1756,6 +1756,70 @@ async function isolatedSavingsHorizonActor(label:string){
       'SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,chatId])).rows[0]?.conversation};
 }
 
+test('planned-obligation synthetic writer cannot claim, borrow another lane or expose a placeholder while reader is closed',async t=>{
+  const actor=await isolatedSavingsHorizonActor('planned-writer-disabled');
+  const {privateConfig,reader:local,issue,send,head}=actor;
+  t.after(()=>local.close());
+  const ask={...await issue(local,'Покажи сохранённые обязательства'),globalRevision:0};
+  let published=0;
+  const writer=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,async()=>{published++;},
+   rememberStages,{plannedObligationFixtureRequestId:ask.id}));
+  try{
+    const before=[legacyCalls,mockCalls],denied=await send(writer,ask);
+    assert.equal(denied.statusCode,409,denied.body);assert.match(denied.body,/ANALYZER_PLANNED_OBLIGATION_READER_UNAVAILABLE/u);
+    assert.equal(denied.json().answer,undefined);assert.equal(published,0);assert.equal(await head(ask.chatId),undefined);
+    assert.equal(await messages(ask.id),0);assert.equal(await reservations(ask.id),0);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE id=$1',[ask.id]),0);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.assistant_run WHERE request_id=$1',[ask.id]),0);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_obligation_dependency WHERE message_id=$1',[ask.id]),0);
+    assert.deepEqual([legacyCalls,mockCalls],before);
+  }finally{await writer.close();}
+});
+
+test('planned-obligation placeholder requires trusted Recognition metadata and cannot redact an exact-text legacy answer',async t=>{
+  const {user,generation,cookie,privateConfig,reader:local,issue,send}=await isolatedSavingsHorizonActor('planned-marker-collision');
+  const legacy=await createServer(privateConfig);
+  t.after(()=>Promise.all([local.close(),legacy.close()]).then(()=>undefined));
+  const {recognitionPlannedObligationPlaceholder:text}=await import('../src/analyzer-recognition-obligation-list-receipt.ts');
+  const {readOwnedLegacyAnalyzerMessage}=await import('../src/analyzer-message-protocol.ts');
+  const normal=await issue(local,'Доходы за октябрь 2026 года');
+  const legacyBody={id:normal.id,chatId:normal.chatId,text:normal.text};
+  const first=await call(legacy,'/finance/analyzer-query',legacyBody,cookie);
+  assert.equal(first.statusCode,200,first.body);
+  const oldAnswer={...first.json().answer,text};
+  await within(user,db=>db.query('UPDATE finance.analyzer_message SET answer=$3 WHERE (user_id,id)=($1,$2)',[user,normal.id,oldAnswer]));
+  const fromLegacy=await call(legacy,'/finance/analyzer-query',legacyBody,cookie);
+  assert.equal(fromLegacy.statusCode,200,fromLegacy.body);assert.deepEqual(fromLegacy.json().answer,oldAnswer);
+  async function shown(chatId:string,id:string){
+    const res=await call(local,'/finance/analyzer-state',{chatId},cookie);
+    assert.equal(res.statusCode,200,res.body);
+    const item=res.json().chats.find((c:{id:string})=>c.id===chatId)?.messages.find((m:{id:string})=>m.id===id);
+    assert.ok(item);return item;
+  }
+  const ordinary=await shown(normal.chatId,normal.id);
+  assert.equal(ordinary.recognitionDisplay,undefined);assert.deepEqual(ordinary.answer,oldAnswer);
+  const protectedBody={...await issue(local,shareQuestion),globalRevision:0};
+  const legitimate=await send(local,protectedBody);assert.equal(legitimate.statusCode,200,legitimate.body);
+  // Caption/shape tampering is not a trusted planned receipt: protect it only
+  // because this row has the genuine persisted Recognition publication type.
+  const altered={...legitimate.json().answer,text};
+  await within(user,db=>db.query('UPDATE finance.analyzer_message SET answer=$3 WHERE (user_id,id)=($1,$2)',[user,protectedBody.id,altered]));
+  const denied=await send(local,protectedBody);
+  assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().answer,undefined);
+  assert.deepEqual(await within(user,db=>readOwnedLegacyAnalyzerMessage(db,user,protectedBody.id)),{kind:'recognition'});
+  assert.equal(await within(user,db=>readOwnedLegacyAnalyzerMessage(db,user,protectedBody.id,normal.chatId)),null);
+  for(const now of [generation,randomUUID()]){
+    if(now!==generation)await within(user,db=>db.query('UPDATE finance.workspace SET generation=$2,revision=revision+1 WHERE user_id=$1',[user,now]));
+    const row=await shown(protectedBody.chatId,protectedBody.id);
+    assert.equal(row.recognitionDisplay.kind,'historical_unavailable');
+    assert.equal(row.recognitionDisplay.generation,now);
+    assert.equal(row.answer.mode,'unavailable');
+    assert.notEqual(row.answer.text,text);
+    assert.equal(row.answer.calculation,undefined);
+  }
+  assert.deepEqual((await shown(normal.chatId,normal.id)).answer,oldAnswer);
+});
+
 test('durable C06 loan-rate cadence is signed, local-only, restartable and spent exactly once',async t=>{
   const actor=await isolatedSavingsHorizonActor('loan-cadence');
   const {user,privateConfig,reader:local,issue,send,head}=actor;

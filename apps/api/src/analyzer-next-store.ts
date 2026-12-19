@@ -40,7 +40,7 @@ import type {RecognitionPendingCalculatorClarification,RecognitionCalculatorClar
 import type {RecognitionSavedViewReceipt} from './analyzer-recognition-saved-view-receipt.ts';
 import {isCashInspectionMode} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import type {RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
+import type {RecognitionCoordinatorPorts,RecognitionPlannedObligationC10} from './analyzer-recognition-turn.ts';
 import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 
@@ -76,6 +76,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
  writeCashInspectionView?:true;
+ plannedObligationFixtureRequestId?:string;
 }>;
 type LedgerCalendarModule=typeof import('./analyzer-recognition-ledger-window.ts');
 type ExactLedgerWindowRead=LedgerCalendarModule['readExactRecognitionCalendarWindow'];
@@ -120,6 +121,7 @@ export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:Re
 }
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
  readonly requiresCashInspectionView:boolean;
+ readonly plannedObligationView?:RecognitionPlannedObligationC10<object>;
  readRecognitionCashInspectionView(source:RecognitionExtractionSource,basis:JsonObject,budget:Parameters<BindNames>[2]):Promise<RecognitionSavedViewReceipt|null>;
  readRecognitionCalculatorContinuation():Promise<RecognitionCalculatorClarificationCompletion|null>;
  readonly requiresStrictCalculatorReply:boolean;
@@ -179,7 +181,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const publication=publicationExecute?await import('./analyzer-recognition-publication.ts'):undefined;
  const ledgerCalendar=publication?await import('./analyzer-recognition-ledger-window.ts'):undefined;
  const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
- const reader=recognition?(await import('./analyzer-recognition-publication-reader.ts')).recognitionPublicationReader(scope,key,calendarTrust):undefined;
+ const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust);
+ const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
+ const plannedBridge=selectedPlanned?await import('./analyzer-recognition-obligation-list-bridge.ts'):undefined;
  const cashViews=publicationExecute?await import('./analyzer-recognition-saved-view-receipt.ts'):undefined;
  const statements=publicationExecute?await import('./analyzer-recognition-statement-dependencies.ts'):undefined;
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
@@ -188,6 +193,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  type AdmissionSource=Readonly<{frame:RecognitionSourceFrame;issued:IssuedSource;
   catalogSource:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>;completion?:RecognitionCalculatorClarificationCompletion}>;
  let admissionSource:AdmissionSource|undefined;
+ let plannedAdmission:Awaited<ReturnType<typeof import('./analyzer-recognition-obligation-list-bridge.ts')['prepareRecognitionPlannedObligationViewLocked']>>;
  let issuedCalculatorContinuation:RecognitionCalculatorClarificationCompletion|undefined;
  const extractCalculatorAtAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},
   anchorExact:string,periodExact:string,finalSlot=false)=>{
@@ -314,6 +320,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(!locked)fail('AI_REQUEST_IN_PROGRESS');
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['analyzer-chat:'+userId+':'+body.chatId]);
    const now=await current(db),old=(await own(db)).rows[0];
+   if(selectedPlanned&&!readerModule?.recognitionPlannedObligationPublicationReady())return fail('ANALYZER_PLANNED_OBLIGATION_READER_UNAVAILABLE');
+   if(old?.expected&&Object.hasOwn(old.expected,'plannedObligationView'))return fail('AI_STATE_CHANGED');
+   if(selectedPlanned&&old)return fail('AI_STATE_CHANGED');
    // Check the cancellation's chat lifetime, not just its global request ID.
    // Legacy late cancellations may already have a tombstone: a committed
    // reply remains authoritative, subject to all original access fences.
@@ -420,6 +429,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
     recognitionHasUnfilteredLedgerScope(previous.recordedBasis);
+   if(selectedPlanned){
+    if(gap||!plannedBridge||!pgRevision(expected.erasureRevision)||!recognitionOriginalPreserved)return fail('AI_STATE_CHANGED');
+    expected.plannedObligationView='planned_obligation_list';
+    const a=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
+    if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+    plannedAdmission=await plannedBridge.prepareRecognitionPlannedObligationViewLocked(db,scope,a.issued.source,a.basis,a.budget);
+    if(!plannedAdmission?.comparison.edges.some(e=>e.role==='display'))return fail('AI_STATE_CHANGED');
+    admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+   }
    if(gap&&isStrictCalculatorProtocol(gap.pending.version)){
     // Reject a revoked target before it can fall through to ordinary topic
     // recognition or silently replace the still-authenticated question.
@@ -434,7 +452,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     if(body.text.includes(':'))
      admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,gap.originalLength,gap.originalBasis,expected,input,cycle.anchorExact,cycle.startExact);
    }
-   if(publication&&transport?.writeCashInspectionView===true){
+   if(!selectedPlanned&&publication&&transport?.writeCashInspectionView===true){
     const {potentialRecognitionCashInspectionSource}=await import('./analyzer-recognition-cash-scenario-inspection.ts');
     const candidate=potentialRecognitionCashInspectionSource(body.text);
     if(candidate){
@@ -446,7 +464,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
     }
    }
-   if(publication&&!expected.cashInspectionView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
+   if(publication&&!expected.plannedObligationView&&!expected.cashInspectionView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
     // Do not admit a durable request which can never publish its question.
     // Only a proved strict gap is refused: a complete ordinary calculation
     // still gets the final slot. Reuse this exact source if it is admitted.
@@ -504,6 +522,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   }
   claimed=true;
   const expected=claim.row.expected as Expected;
+  const requiresPlanned=expected.plannedObligationView==='planned_obligation_list';
   const requiresCashInspectionView=isCashInspectionMode(expected.cashInspectionView);
   const requiresStrictCalculatorReply=isStrictCalculatorProtocol(expected.clarificationProtocol);
   const checkCurrent=async(db:PoolClient)=>{
@@ -514,9 +533,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     !canResumeErasure(expected.erasureRevision,now.erasureRevision)||
     !recognition&&expected.legacyReadSettingsRevision!==undefined&&expected.legacyReadSettingsRevision!==now.workspace.config_revision)
     fail('AI_STATE_CHANGED');
+   if(requiresPlanned&&(!isDeepStrictEqual(active.request,request)||!isDeepStrictEqual(active.expected,expected)||
+    !isDeepStrictEqual(active.input,claim.row.input)))return fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
-      active.expected.cashInspectionView!==expected.cashInspectionView||
+      active.expected.cashInspectionView!==expected.cashInspectionView||active.expected.plannedObligationView!==expected.plannedObligationView||
       active.expected.clarificationTargetDigest!==expected.clarificationTargetDigest||
       active.expected.clarificationProtocol!==expected.clarificationProtocol)))fail('AI_CONTEXT_CHANGED');
    await guardGlobal(db,expected,claim.row.input.global);
@@ -594,7 +615,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
-   if(!validNextReceiptRoute(receipt)||requiresStrictCalculatorReply&&receipt.calls.length||recognition&&(receipt.route||receipt.calls.length>1)||
+   if(!validNextReceiptRoute(receipt)||(requiresStrictCalculatorReply||requiresPlanned)&&receipt.calls.length||recognition&&(receipt.route||receipt.calls.length>1)||
     receipt.route&&(weakRecoveryRoute(receipt)?provider.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
@@ -713,7 +734,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const {dispatch,certificate,http,credentials,fetcher}=recognition;
    return {basis,readRecognitionExtraction:(budget:Parameters<BindNames>[2])=>withExtraction(budget,(_module,_frame,issued)=>issued),
    async dispatchPrimary(quote:RecognitionDispatch){
-    if(requiresCashInspectionView)return fail('AI_STATE_CHANGED');
+    if(requiresCashInspectionView||requiresPlanned)return fail('AI_STATE_CHANGED');
     if(requiresStrictCalculatorReply)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
     if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
     if(!certificate||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
@@ -798,8 +819,32 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     });
    const ledgerWindowReads=new Map<string,RecognitionLedgerWindows[number]>();
    const calendarBasis={ownerId:userId,generation:scope.generation,timezone:expected.timezone,asOf:claim.row.input.now};
+   const plannedObligationView:RecognitionPlannedObligationC10<object>|undefined=requiresPlanned?{
+    async resolveAdmitted(frame,_ticket,_budget){
+     return plannedAdmission&&plannedBridge?.isRecognitionPlannedObligationWitness(plannedAdmission.witness,{
+      requestId:frame.requestId,sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest})?plannedAdmission.witness:null;
+    },
+    async publish(_ticket,staged,_placeholder,live,deadline){
+     if(attempted||!plannedAdmission||receipt.calls.length||receipt.route||!await live())return false;
+     attempted=true;
+     const witness=plannedAdmission.witness;
+     const {publishRecognitionPlannedObligationLocked}=await import('./analyzer-recognition-obligation-list-writer.ts');
+     // Same turn deadline and lease guard, with no second wall-clock allowance.
+     const committed=await dispatchTransaction(pool,userId,deadline,async db=>{
+      await guard(db);
+      if(!await sameStoredSlots(db))return fail('AI_STATE_CHANGED');
+      const head=await savedContext(db);
+      return publishRecognitionPlannedObligationLocked(db,{scope,body,expected,checkpoint:head,recordedAt:claim.row.input.now,
+       token,fingerprint,key,witness,basis,staged,deadline});
+     });
+     const {renderRecognitionPlannedObligationList}=await import('./analyzer-recognition-obligation-list-display.ts');
+     // No renderer output exists before COMMIT or enters FINANCE storage.
+     reply={...committed.reply,answer:{...committed.reply.answer,text:renderRecognitionPlannedObligationList(committed.display)}};
+     return true;
+    },
+   }:undefined;
    await publicationExecute({...primary,calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},
-    environment:structuredClone(environment),within:contextWithin,readCanonicalNames,readRecognitionLedgerHead,requiresCashInspectionView,readRecognitionCashInspectionView,
+    environment:structuredClone(environment),within:contextWithin,...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,requiresCashInspectionView,readRecognitionCashInspectionView,
     ...(calendarTrust?{async readExactLedgerCalendar(db,range,dataset,declared){
      const result=await ledgerCalendar!.readExactRecognitionCalendarWindow(db,calendarBasis,range,calendarTrust,dataset,declared);
      if(!result)return null;
@@ -812,7 +857,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     permitsLoanRateCadenceWriter:initial.permitsLoanRateCadenceWriter,
     readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[]){
-     if(attempted)return fail('AI_STATE_CHANGED');
+     if(attempted||requiresPlanned)return fail('AI_STATE_CHANGED');
      attempted=true;
      if(!Number.isFinite(deadline)||performance.now()>=deadline)return false;
      if(!coordinator!.isIssuedRecognitionStaged(rawStaged,{requestId:body.id,sourceDigest,basisDigest}))

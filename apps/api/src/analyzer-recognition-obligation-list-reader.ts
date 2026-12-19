@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import type { TaskScope } from '../../../packages/analyzer/src/task-context.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { plannedObligationLockedOwnerSql } from './analyzer-recognition-obligation-list-edges.ts';
 import { verifyRecognitionPlannedObligationSource } from './analyzer-recognition-obligation-list-source.ts';
 import type { RecognitionPlannedObligationSource } from './analyzer-recognition-obligation-list-source.ts';
 import { materializeRecognitionPlannedObligationList } from './analyzer-recognition-obligation-list-lineage.ts';
@@ -29,17 +30,11 @@ const pinnedScope=`
  JOIN finance.analyzer_chat chat ON chat.user_id=w.user_id AND chat.id=$2::uuid
  JOIN finance.assistant_profile p ON p.user_id=w.user_id
  JOIN finance.analyzer_globals g ON g.user_id=w.user_id
- WHERE w.user_id=$1 AND current_user='finance_api' AND current_setting('app.user_id',true)=$1
+ WHERE w.user_id=$1 AND (${plannedObligationLockedOwnerSql})
    AND w.marketplace_catalog_initialized AND w.bank_events_repaired AND w.classifier_dictionary_initialized
    AND u.email_verified AND s.status='active'
    AND CASE WHEN a.user_id IS NOT NULL THEN a.indefinite OR a.access_end>clock_timestamp()
-       ELSE s.indefinite OR s.access_end>clock_timestamp() END
-   AND NOT EXISTS (
-     SELECT 1 FROM (VALUES (hashtextextended('access-cycle:'||$1,0)),(hashtextextended('finance-workspace:'||$1,0))) AS wanted(k)
-     WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l
-       WHERE l.locktype='advisory' AND l.pid=pg_backend_pid() AND l.granted AND l.mode='ExclusiveLock' AND l.objsubid=1
-         AND l.classid::bigint=((wanted.k >> 32) & 4294967295::bigint) AND l.objid::bigint=(wanted.k & 4294967295::bigint))
-   )`;
+       ELSE s.indefinite OR s.access_end>clock_timestamp() END`;
 
 type Stamps={generation:string;dataRevision:string;accessRevision:string;chatEpoch:string;erasureRevision:string;timezone:string;
   globalGeneration:string;globalRevision:string;snapshot:unknown;invalidated:boolean};

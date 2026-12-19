@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseObligationEntry,clipObligation,calculateObligationPlan,checkRegistrySelection,materializeRegistryCalendar,selectRegistry} from '../src/obligations.ts';
+import {parseObligationEntry,clipObligation,calculateObligationPlan,checkRegistrySelection,materializeRegistryCalendar,selectRegistry,obligationOccurrences,adjustObligationPlan} from '../src/obligations.ts';
+import type {ObligationSettlement} from '../src/obligations.ts';
 import type {CalendarEntry} from '../src/cashflow-calendar.ts';
 const rent:CalendarEntry={label:'Аренда',kind:'mandatory',certainty:'confirmed',amountRubles:'100',firstDate:'2024-01-31',repeat:'months',interval:1,endDate:'2030-01-31',dayRule:'anchor'};
 test('long-lived saved recurrence is clipped without losing original month day or skipping leap day',()=>{
@@ -88,4 +89,45 @@ test('registry source proof cannot omit named exclusions, change inclusion to ex
 test('named registry selection does not absorb separately named manual schedules or confirmed plan conditions',()=>{
  const source='По моим обязательствам «Аренда» и новый график «Кредит», подтвержденные платежи по плану';
  assert.deepEqual(checkRegistrySelection({scope:'include',names:['Аренда'],settlementMode:'planned'},source),{scope:'include',names:['Аренда'],settlementMode:'planned'});
+});
+
+test('reconciliation distinguishes valid links, stale rows, unlink, overpay and out-of-window cash',()=>{
+ // This is the pure projection *after* the owned settlement reader has
+ // verified links. These booleans are synthetic, not C04/SQL authority.
+ const due='2024-02-29',row={id:'rent',revision:'7',enabled:false,entry:{
+  label:'Аренда',kind:'mandatory',certainty:'confirmed',amountRubles:'1000',firstDate:due,repeat:'once',
+ } as const};
+ const valid:ObligationSettlement={id:'first-owned-operation',obligationId:row.id,dueDate:due,actualDate:'2024-02-28',amountMinor:'40000',valid:true};
+ const stale:ObligationSettlement={...valid,id:'stale-owned-operation',actualDate:due,amountMinor:'99900',valid:false};
+ const over:ObligationSettlement={...valid,id:'second-owned-operation',actualDate:due,amountMinor:'70000'};
+ const read=(links:ObligationSettlement[])=>obligationOccurrences([row],due,due,links)[0]!;
+ const money=(r:ReturnType<typeof read>)=>[r.status,r.plannedMinor,r.actualMinor,r.remainingMinor,r.deltaMinor,r.staleCount];
+ const partial=read([valid,stale]);
+ assert.deepEqual(money(partial),['partial','100000','40000','60000','-60000',1]);
+ assert.deepEqual(partial.matches.map(x=>[x.id,x.valid]),[[valid.id,true],[stale.id,false]],
+  'stale link is still a material input: it accounts for the displayed stale count');
+ assert.deepEqual(money(read([valid,over,stale])),['overpaid','100000','110000','0','10000',1]);
+ assert.deepEqual(money(read([over])),['partial','100000','70000','30000','-30000',0],'unlink is removal of evidence only');
+ assert.deepEqual(money(read([stale])),['unmatched','100000','0','100000','-100000',1]);
+ assert.deepEqual(money(read([])),['unmatched','100000','0','100000','-100000',0],
+  'unmatched is absence of valid explicit links, not a financial claim that nothing was paid');
+ const after={...valid,actualDate:'2024-03-01'};
+ assert.equal(read([after]).actualMinor,'40000','linked amount for this due occurrence is not the in-period cash flow');
+ assert.deepEqual(adjustObligationPlan([row],due,due,[after]).amendments,[],
+  'a linked movement after through must not become cash in the selected window');
+ assert.deepEqual(adjustObligationPlan([row],due,due,[valid]).summary,
+  {linkedOperations:1,reflectedBeforeOpening:1,actualWithinWindow:0,staleLinks:0,dependencyIds:[valid.id]});
+ assert.throws(()=>read([valid,{...stale,id:valid.id}]));
+});
+test('reconciliation has inclusive civil dates with a hard finite bound',()=>{
+ const row={id:'rent',revision:'0',enabled:true,entry:{label:'Аренда',kind:'mandatory',certainty:'confirmed',
+  amountRubles:'100',firstDate:'2024-01-01',repeat:'once',} as const};
+ const repeated={...row,entry:{...row.entry,repeat:'days' as const,interval:1,endDate:'2026-12-31'}};
+ assert.equal(obligationOccurrences([row],'2024-01-01','2024-01-01',[]).length,1);
+ assert.equal(obligationOccurrences([row],'2024-01-02','2026-12-31',[]).length,0);
+ assert.equal(obligationOccurrences([repeated],'2024-01-01','2026-12-31',[]).length,1096);
+ assert.throws(()=>obligationOccurrences([row],'2024-01-01','2027-01-01',[]));
+ assert.throws(()=>obligationOccurrences([row],'2024-01-02','2024-01-01',[]));
+ assert.throws(()=>obligationOccurrences(Array.from({length:4},(_,i)=>({...repeated,id:'daily-'+i,entry:{...repeated.entry,label:'Обязательство '+i}})),
+  '2024-01-01','2026-12-31',[]),'a 4001st due rejects the projection instead of losing later linked facts');
 });

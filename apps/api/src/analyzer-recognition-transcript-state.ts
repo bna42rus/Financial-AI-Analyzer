@@ -31,7 +31,8 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   LEFT JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id)=(c.user_id,c.id)
   WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 AND (a.conversation->>'version'=$4 OR ${retiredRecognitionHeadSql('a')} OR EXISTS (
    SELECT 1 FROM finance.analyzer_message m JOIN finance.analyzer_task_request r ON (r.user_id,r.id)=(m.user_id,m.id)
-   WHERE (m.user_id,m.chat_id)=(c.user_id,c.id) AND r.request->'recognition'->>'publication'=$4
+   WHERE (m.user_id,m.chat_id)=(c.user_id,c.id) AND (r.request->'recognition'->>'publication'=$4 OR
+    r.expected ? 'plannedObligationView')
   )) FOR SHARE OF c`,
  [userId,selected.id,selected.chatEpoch,recognitionCheckpointVersion])).rows[0];
  if(!head)return state;

@@ -95,6 +95,7 @@ type Runtime = Readonly<{
   writeSavingsHorizonClarification?:true;
   writeLoanRateCadenceClarification?:true;
   writeCashInspectionView?:true;
+  plannedObligationFixtureRequestId?:string;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
 const counterfactualParserProbes = new WeakSet<Runtime>();
@@ -114,7 +115,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeCashInspectionView?:true}>,
+  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -126,7 +127,8 @@ export function createRecognitionHttpTestRuntime(
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(options?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
     ...(options?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
-    ...(options?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}) });
+    ...(options?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
+    ...(options?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:options.plannedObligationFixtureRequestId}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
@@ -449,6 +451,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const localTicket = Object.freeze({});
   const ports: RecognitionCoordinatorPorts<object> = {
     now: () => performance.now(),
+    ...(context.plannedObligationView?{plannedObligationView:{resolveAdmitted:context.plannedObligationView.resolveAdmitted,
+      publish:async(ticket,staged,placeholder,live,publicationDeadline)=>{
+        if(ticket!==localTicket||runtime.plannedObligationFixtureRequestId!==requestId||plan||dispatched)return false;
+        await runtime.beforePublication?.();
+        return context.plannedObligationView!.publish(ticket,staged,placeholder,live,publicationDeadline);
+      }}}:{}),
     ...(captureStage ? { observeTrace: (trace: RecognitionCoordinatorTrace, frame: ObservationScope) =>
       captureStage({ stage: 'coordinator_trace', requestId: frame.requestId, sourceDigest: frame.sourceDigest,
         basisDigest: frame.basisDigest, trace }) } : {}),

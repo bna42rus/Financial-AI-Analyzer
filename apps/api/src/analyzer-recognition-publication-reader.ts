@@ -34,6 +34,13 @@ import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLe
 import {matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 
+import {inspectRecognitionPlannedObligationStaging,recognitionPlannedObligationIntent,recognitionPlannedObligationPlaceholder} from './analyzer-recognition-obligation-list-receipt.ts';
+
+// Deliberate stop until the separate current-only, edge-authenticating reader
+// AND an independent source-erasure/restore gate are wired. This is not a
+// persisted, request-controlled or test fixture signal.
+export function recognitionPlannedObligationPublicationReady():boolean { return false; }
+
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows};
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
@@ -97,6 +104,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  if(Object.hasOwn(expected,'plannedObligationView')&&(!publication||expected.plannedObligationView!==recognitionPlannedObligationIntent||
+    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||Object.hasOwn(expected,'cashInspectionView')||
+    Object.hasOwn(expected,'clarificationTargetDigest')||Object.hasOwn(expected,'clarificationProtocol')))return fail('AI_STATE_CHANGED');
   if(expected.cashInspectionView!==undefined&&(!publication||!isCashInspectionMode(expected.cashInspectionView)||
     expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||!expected.checkpointHead||!expected.checkpointMac||
     expected.clarificationTargetDigest!==undefined||expected.clarificationProtocol!==undefined)||expected.recognitionScopeVersion!==undefined&&expected.recognitionScopeVersion!==1||
@@ -107,6 +117,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    semanticHash:recognitionWire.semanticHash,planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash,
    policyVersion:recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
+   ...(expected.plannedObligationView?{plannedObligationView:expected.plannedObligationView}:{}),
    ...(expected.cashInspectionView?{cashInspectionView:expected.cashInspectionView}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
    ...(publication&&expected.clarificationProtocol?{clarificationProtocol:expected.clarificationProtocol}:{}),
@@ -140,6 +151,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  })=>{
   if(row.state!=='completed'||row.request.recognition?.publication!==recognitionCheckpointVersion||
    row.chat_id!==scope.chatId||row.chat_epoch!==scope.chatEpoch||row.generation!==scope.generation||row.request.body.id!==row.id)return fail('AI_STATE_CHANGED');
+  if(Object.hasOwn(row.expected,'plannedObligationView'))return fail('AI_STATE_CHANGED');
+  const rowText=(row.reply as {answer?:{text?:unknown}}|null)?.answer?.text;
+  if(rowText===recognitionPlannedObligationPlaceholder)return fail('AI_STATE_CHANGED');
   const [message,run]=[
    (await db.query('SELECT chat_id,question,answer,request,context,action_id FROM finance.analyzer_message WHERE user_id=$1 AND id=$2 FOR KEY SHARE',[userId,row.id])).rows[0],
    (await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,row.id])).rows[0],
@@ -149,6 +163,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const requestFingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(row.request)).digest('hex');
   const checked=checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},requestFingerprint);
   const stored=checked.result as unknown as PublishedResult|undefined;
+  const markerFrame={requestId:row.id,sourceDigest:'',basisDigest:''};
+  if(message.answer?.text===recognitionPlannedObligationPlaceholder||
+    inspectRecognitionPlannedObligationStaging(stored?.staged,markerFrame,undefined,stored?.reply?.answer?.text).status!=='not_planned_obligation')
+   return fail('AI_STATE_CHANGED');
   const authenticated=checked.conversation as unknown as {checkpoint:RecognitionCheckpoint;publication:RecognitionPublicationReceipt}|undefined;
   if(checked.route||checked.calls.length>1||!stored?.staged||!authenticated||!isRecognitionCheckpoint(authenticated.checkpoint)||
    authenticated.checkpoint.head!==row.id||authenticated.checkpoint.mac!==authenticated.publication?.mac||

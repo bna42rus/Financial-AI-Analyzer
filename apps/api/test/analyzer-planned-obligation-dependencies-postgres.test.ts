@@ -4,6 +4,7 @@ import { after,before,test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { prepareFinance } from '../src/finance.ts';
 import { obligationChange } from '../src/obligations.ts';
+import { readRecognitionPlannedObligationEdgesLocked } from '../src/analyzer-recognition-obligation-list-edges.ts';
 import { prepareRecognitionPublication } from '../src/analyzer-recognition-publication.ts';
 import { plannedRecognitionObligationDependencyEvidence,recognitionPlannedObligationIntent,recognitionPlannedObligationPlaceholder,
   recognitionPlannedObligationReady,recognitionPlannedObligationReceiptVersion } from '../src/analyzer-recognition-obligation-list-receipt.ts';
@@ -112,6 +113,25 @@ test('empty protected lineage permits trusted cascade cleanup but not app-role t
   }finally{try{await admin.query('ROLLBACK');}finally{admin.release();}}
   assert.ok((await pg.owner.query('SELECT 1 FROM finance.obligation WHERE user_id=$1',[owner])).rowCount);
   await assert.rejects(within(owner,db=>db.query('TRUNCATE finance.obligation CASCADE')),{code:'42501'});
+});
+
+test('locked planned edges distinguish an exact empty owned message from absent, unmarked or foreign scope',async()=>{
+  const own=scope(owner,12),generationId=own.generation;
+  assert.equal(await within(owner,db=>readRecognitionPlannedObligationEdgesLocked(db,owner,id(77),generationId)),null);
+  const rollback=new Error('abort synthetic planned dependency witness only');
+  await assert.rejects(within(owner,async db=>{
+    const row=await stage(db,own,77);
+    assert.deepEqual(await readRecognitionPlannedObligationEdgesLocked(db,owner,row.requestId,generationId),[]);
+    assert.equal(await readRecognitionPlannedObligationEdgesLocked(db,owner,row.requestId,generation(foreign)),null);
+    assert.equal(await readRecognitionPlannedObligationEdgesLocked(db,foreign,row.requestId,generation(foreign)),null);
+    const selected=[edge(sourceOne),edge(sourceTwo,'0','selector_witness')];
+    for(const e of selected)await attach(db,row,e);
+    assert.deepEqual(await readRecognitionPlannedObligationEdgesLocked(db,owner,row.requestId,generationId),selected);
+    const ordinary=await stage(db,own,78,false);
+    assert.equal(await readRecognitionPlannedObligationEdgesLocked(db,owner,ordinary.requestId,generationId),null);
+    throw rollback;
+  }), error=>error===rollback);
+  assert.equal(await within(owner,db=>readRecognitionPlannedObligationEdgesLocked(db,owner,id(77),generationId)),null);
 });
 
 test('closed provenance: refuses unmarked/wrong revision/generation/owner/role and prevents draft or fake descriptor commits',async()=>{

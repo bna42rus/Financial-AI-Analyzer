@@ -2,6 +2,10 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
+import { projectRecognition } from '../src/analyzer-recognition-catalogue.ts';
+import { partitionRecognitionReply } from '../src/analyzer-recognition-cases.ts';
+import { compareRecognitionCoverage } from '../src/analyzer-recognition-coverage.ts';
+import { preparePublishedRecognitionQuestion } from '../src/analyzer-recognition-source-admission.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
@@ -204,4 +208,87 @@ test('B316 exact decimal years prove integer months only in the registered fixed
   assert.equal(text.slice(value.start,value.end),span,text);
   assert.equal(verifyRecognitionCalculatorCandidate(got,got.expectedTask,b()),true);
  }
+});
+
+// These are negative R33 boundaries, not a financial model route. The
+// independently complete utterance stays local; proving both operands in a
+// smaller text is not proof of an intent-only remainder in the whole one.
+test('a known percent core cannot discard unresolved intent, restrictions, a second task or private scope',async()=>{
+ const core='10% от 12\u202f345,60 рублей', complete='Посчитай '+core+'.';
+ const admitted=await preparePublishedRecognitionQuestion(complete);
+ assert.equal(admitted,complete);
+ const local=val(admitted);
+ assert.equal(local.status,'proven');
+ assert.equal(local.node.proof,'true');
+ assert.deepEqual(local.node.parameters,{'scenario.percent':'10','scenario.base':'1234560'});
+ assert.ok(local.obligations.some(o=>o.id.endsWith('scenario.base:value')&&complete.slice(o.start,o.end)==='12\u202f345,60 рублей'));
+ for(const text of [
+  core, 'Что из этого может получиться: '+core+'?', 'Не считай '+core+'.',
+  'Посчитай '+core+' без комиссии.', 'Посчитай '+core+' если это за месяц.',
+  'Посчитай '+core+'; затем зарезервируй результат.', 'Посчитай 10% от моего остатка.',
+ ])assert.notEqual(val(text).status,'proven',text);
+ const privateOriginal=complete+' Уточнение: fixture@example.test.';
+ const safe=await preparePublishedRecognitionQuestion(privateOriginal);
+ assert.notEqual(safe,privateOriginal);
+ const frame={requestId:'private-source-control',sourceDigest:recognitionDigest(privateOriginal),basisDigest:recognitionDigest(basis)};
+ assert.deepEqual(issueRecognitionExtractionSource(frame,safe,{basisDigest:frame.basisDigest,complete:true,entities:[]},b()),
+  {status:'unresolved',reason:'source_changed'});
+});
+
+test('a projected Semantic/9 percentage leaf is structural only and cannot establish amounts, output authority or input ownership',()=>{
+ // This is a whole-source local receipt used as a control. It does NOT
+ // issue a financial intent offer or represent a natural model result.
+ const proof=val('Посчитай 10% от 12\u202f345,60 рублей.');
+ assert.equal(proof.status,'proven');
+ const context:[]=[];
+ const frame={...proof.frame,contextDigest:recognitionDigest(context)};
+ const project=projectRecognition({candidates:['calc:percentage'],complete:true},frame,context,262144);
+ assert.equal(project.status,'projection_ready');
+ assert.deepEqual(project.projection.leafCandidates,['calc:percentage']);
+ const parse=(...tasks:JsonObject[])=>partitionRecognitionReply(JSON.stringify({tasks}),project.projection,frame,b());
+ type CandidateRow=ReturnType<typeof partitionRecognitionReply>['rows'][number]|undefined;
+ const exact=parse(proof.expectedTask);
+ assert.equal(exact.rows[0]?.status,'leaf');
+ assert.equal(verifyRecognitionCalculatorCandidate(proof,exact.rows[0]!.task,b()),true);
+ const changedParams:JsonObject[]=[
+   {'scenario.base':'12\u202f345,60','scenario.percent':'10'}, // Original RUB surface is not the canonical minor amount.
+   {'scenario.base':'1234561','scenario.percent':'10'},
+   {'scenario.base':'10','scenario.percent':'1234560'}, // Swapped monetary and rate roles.
+   {'scenario.base':{ref:'earlier',output:'report.total'},'scenario.percent':'10'},
+   {'scenario.percent':'10'},
+ ];
+ for(const changed of changedParams) {
+   const row:CandidateRow=parse({...proof.expectedTask,parameters:changed}).rows[0];
+   assert.equal(row?.status,'leaf');
+   assert.equal(verifyRecognitionCalculatorCandidate(proof,row.task,b()),false);
+ }
+ const changedOptions:JsonObject[]=[{presentation:{format:'text',detail:'short'}},{emit:false}];
+ for(const changed of changedOptions){
+  const row:CandidateRow=parse({...proof.expectedTask,...changed}).rows[0];
+  assert.equal(row?.status,'leaf');
+  assert.equal(verifyRecognitionCalculatorCandidate(proof,row.task,b()),false);
+ }
+ const two=parse({...proof.expectedTask,id:'t1'},{...proof.expectedTask,id:'t2'});
+ assert.equal(two.rows.length,2,'a structural decode is not an attested singleton');
+});
+
+test('actual local percentage obligations do not close a hard unknown via an added model-only speech act',()=>{
+ const original='Посчитай 10% от 12\u202f345,60 рублей.';
+ const proof=val(original);assert.equal(proof.status,'proven');
+ const [intent]=proof.obligations;assert.equal(intent?.atom.kind,'intent');
+ const obligations=proof.obligations.slice(1);
+ const claims=[...obligations.map(o=>({occurrence:o.id,atom:o.atom,sourceObligations:[o.id]})),
+   {occurrence:'model-intent',atom:intent!.atom}];
+ const hard={schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',
+  dependencies:'pass',presentation:'pass',effects:'pass'} as const;
+ for(const dimension of Object.keys(hard) as (keyof typeof hard)[]){
+  const checked=compareRecognitionCoverage({original,obligations,claims,origins:[],issues:[],hard:{...hard,[dimension]:'unknown'},
+    grammarComplete:false,model:true,readOnlyInterpretation:true,materialAlternative:false},b());
+  assert.equal(checked.proof,'unknown',dimension);
+ }
+ const cleanInput={original,obligations,claims,origins:[],issues:[],hard,grammarComplete:false,
+  model:true,readOnlyInterpretation:true,materialAlternative:false} as const;
+ assert.equal(compareRecognitionCoverage({...cleanInput,materialAlternative:true},b()).proof,'unknown');
+ assert.equal(compareRecognitionCoverage({...cleanInput,claims:claims.slice(1)},b()).proof,'unknown',
+  'an omitted original role cannot be hidden behind a softer interpretation');
 });
