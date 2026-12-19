@@ -145,6 +145,7 @@ jobs:
               test/analyzer-recognition-loan-terms-postgres.test.ts \
               test/analyzer-recognition-tax-by-rules-postgres.test.ts \
               test/analyzer-recognition-insurance-http-postgres.test.ts \
+              test/recognition-public-10a-recurring-history-prototype.test.ts \
               test/recognition-private-dispatch-row-postgres.test.mjs
           else
             pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 "test/${TEST_SUITE}.test.ts" | tee "$RUNNER_TEMP/r11-http.log"

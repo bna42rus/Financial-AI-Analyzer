@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {profileCalendar} from '../src/assistant-plan.ts';
+import {completedCivilMonthWindow} from '../src/civil-day-window.ts';
 import {periodExpression,periodFacts,seasonSource} from '../src/next/period.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {prepareTask,emptyState} from '../src/next/tasks.ts';
@@ -109,6 +110,15 @@ test('closed week and natural three-month periods use the shared calendar',()=>{
  ] as const)assert.deepEqual(periodExpression(phrase,phrase,date),interval(from,through));
 });
 
+test('completed civil months share half-open arithmetic and keep the first local day exclusive',()=>{
+ const source='за три завершившихся календарных месяца';
+ assert.deepEqual(completedCivilMonthWindow('2024-03-01',3),{start:'2023-12-01',end:'2024-03-01'});
+ assert.deepEqual(periodExpression(source,source,'2024-03-01'),interval('2023-12-01','2024-02-29'));
+ assert.deepEqual(completedCivilMonthWindow('2027-01-01',1),{start:'2026-12-01',end:'2027-01-01'});
+ assert.deepEqual(completedCivilMonthWindow('0099-02-05',1),{start:'0099-01-01',end:'0099-02-01'});
+ for(const [day,count] of [['0001-02-01',2],['0000-02-01',1],['2024-02-30',1],['2024-01-01',0],['2024-01-01',121],['2024-01-01',1.25]] as const)
+  assert.equal(completedCivilMonthWindow(day,count),null);
+});
 test('calendar boundaries survive wording and partial quotes without accepting conflicting or imagined dates',()=>{
  assert.deepEqual(periodExpression('текущую календарную неделю','Посчитай траты за полную текущую календарную неделю, включая воскресенье.',date),interval('2026-11-23','2026-11-29'));
  assert.deepEqual(periodExpression('месяц до нынешнего','Какой расход за месяц до нынешнего?',date),interval('2026-10-01','2026-10-31'));

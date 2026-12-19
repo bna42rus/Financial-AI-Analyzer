@@ -2,6 +2,7 @@ import { dateFact } from '../../finance-core/src/model.ts';
 import { parseOperationsFilter } from '../../finance-core/src/operations.ts';
 import type { OperationsFilter } from '../../finance-core/src/operations.ts';
 import { parseMoneyLiteral, parseMoneyRange } from './money-literals.ts';
+import {completedCivilMonthWindow} from './civil-day-window.ts';
 
 export const literalContractVersion = 'analyzer-task-literals/1';
 const normalized = (s: string) => s.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').replace(/\s+/gu, ' ').trim();
@@ -12,6 +13,11 @@ export function questionQuote(value: unknown, question: string): string {
 const day = (v: unknown) => (dateFact({ precision: 'day', date: v }) as { date: string }).date;
 const iso = (v: Date) => day(v.toISOString().slice(0, 10));
 const plusDays = (v: string, n: number) => { const d = new Date(v + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+function completedMonths(today:string,count:number){
+  const result=completedCivilMonthWindow(today,count);
+  if(!result)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+  return {from:result.start,through:plusDays(result.end,-1)};
+}
 function monthPeriod(year: number, month: number) {
   const from = day(`${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`);
   const end = new Date(from + 'T00:00:00Z'); end.setUTCMonth(end.getUTCMonth() + 1, 0);
@@ -36,10 +42,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
   if (calendarMonths) {
     const words=['','один','два','три','четыре','пять'];
     const count=calendarMonths[1]==='две'?2:Number(calendarMonths[1])||words.indexOf(calendarMonths[1]!);
-    if(count<1||count>120)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
-    const start=new Date(today.slice(0,7)+'-01T00:00:00Z');
-    start.setUTCMonth(start.getUTCMonth()-count);
-    return {from:iso(start),through:plusDays(today.slice(0,7)+'-01',-1)};
+    return completedMonths(today,count);
   }
   const slidingDays = /^(?:(?:последние|последних) (?:ровно )?|ровно )?(девяносто|тридцать|семь|\d{1,4}) (?:календарных )?(?:дней|дня|день)(?:[,]? (?:включая сегодня|включая сегодняшний день|с учетом сегодняшнего дня|вместе с сегодняшним днем|считая сегодня (последним|девяностым|тридцатым|седьмым|\d{1,4}(?:-м|-ым)?)))?$/u.exec(s);
   if (slidingDays) {
@@ -60,8 +63,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     return { from: plusDays(today, -offset - (isPast ? 7 : 0)), through: isPast ? plusDays(today, -offset - 1) : today };
   }
   if (/^(?:(?:прошлый|предыдущий|прошедший|минувший) (?:полный )?(?:календарный )?месяц|(?:прошлом|предыдущем|прошедшем|минувшем) (?:полном )?(?:календарном )?месяце|(?:календарный )?месяц (?:перед (?:нынешним|текущим)|до (?:нынешнего|текущего)))(?:,? (?:строго )?от (?:его )?первого до (?:его )?последнего числа)?$/u.test(s)) {
-    const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
-    return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
+    return completedMonths(today,1);
   }
   m=/^(\d{4}) (?:календарный )?год(?:а)?$/u.exec(s);
   if(m)return {from:day(m[1]+'-01-01'),through:day(m[1]+'-12-31')};
@@ -75,8 +77,8 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
   if (m) {
     const count = Number(m[1]); if (!count || count > 3660 || !m[2]!.startsWith('д') && count > 120) throw new TypeError('TASK_PERIOD_UNSUPPORTED');
     if (m[2]!.startsWith('д')) return { from: plusDays(today, 1 - count), through: today };
+    if (m[2]!.startsWith('полных')) return completedMonths(today,count);
     const d = new Date(today + 'T00:00:00Z'), original = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - count);
-    if (m[2]!.startsWith('полных')) return { from: iso(d), through: plusDays(today.slice(0, 7) + '-01', -1) };
     const last = monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1).through;
     d.setUTCDate(Math.min(original, Number(last.slice(-2)))); return { from: iso(d), through: today };
   }

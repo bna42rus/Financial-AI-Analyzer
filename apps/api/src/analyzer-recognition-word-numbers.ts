@@ -37,6 +37,16 @@ for (const [value, forms] of Object.entries({
   for (const word of forms.split(' ')) cardinal.set(word, Number(value));
 }
 
+/** Narrow a physical R22 envelope to a pure, unsigned cardinal count.
+ * Signed, mixed digit/word, scaled or explicitly fractional spellings
+ * must not become a positive count solely because their value is integral. */
+export function recognitionUnsignedWordCardinal(evidence:WordNumberEvidence):number|null{
+  if(evidence.kind!=='word_number'||evidence.quoted||evidence.formatAmbiguous||evidence.consumedScale||
+     evidence.raw.length>128||!/^\d{1,3}$/u.test(evidence.value))return null;
+  const words=evidence.raw.toLowerCase().replaceAll('ё','е').split(/[ \u00a0\u202f]+/u);
+  return words.every(word=>cardinal.has(word))?Number(evidence.value):null;
+}
+
 type Decimal = { coefficient: bigint; places: number };
 const decimal = (coefficient: bigint, places = 0): Decimal => ({ coefficient, places });
 const atomicScale = new Map([['полтысячи', decimal(500n)], ['полмиллиона', decimal(500000n)], ['полмиллиарда', decimal(500000000n)]]);

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { civilDayWindow,civilDayWindowSurfaces } from '../../../packages/analyzer/src/civil-day-window.ts';
+import { civilDayWindow,civilDayWindowSurfaces,completedCivilMonthWindow } from '../../../packages/analyzer/src/civil-day-window.ts';
 import { profileCalendar } from '../../../packages/analyzer/src/assistant-plan.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -18,6 +18,7 @@ import type { RecognitionExtractionSource, RecognitionSourceFrame } from './anal
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
+import { recognitionUnsignedWordCardinal } from './analyzer-recognition-word-numbers.ts';
 
 type Evidence = RecognitionExtractionSource['evidence'];
 type Span = Readonly<{ start: number; end: number }>;
@@ -146,7 +147,12 @@ function previous(today: string, unit: string): Period {
     const monday = shiftDays(today, -((d.getUTCDay() + 6) % 7));
     return interval(shiftDays(monday, -7), monday);
   }
-  const span = unit === 'month' ? 1 : unit === 'quarter' ? 3 : unit === 'year' ? 12 : 0;
+  if(unit==='month'){
+    const window=completedCivilMonthWindow(today,1);
+    if(!window)throw new CalendarRefusal();
+    return window;
+  }
+  const span = unit === 'quarter' ? 3 : unit === 'year' ? 12 : 0;
   if (!span) throw new CalendarRefusal();
   const base = first(year, Math.floor((mo - 1) / span) * span + 1);
   return interval(shiftMonths(base, -span), base);
@@ -195,9 +201,12 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       evidence.syntax[0]!.end !== detachedQuote.end || detachedQuote.start < limit)) return empty;
   const outside = (s: Span) => s.end <= begin || s.start >= limit;
   const crosses = (s: Span) => s.start < begin || s.end > limit;
-  if (segment) for (const n of evidence.wordNumbers) {
+  const wordCounts = new Map<number, Evidence['wordNumbers'][number]>();
+  for (const n of evidence.wordNumbers) {
     budget.tick();
-    if (!outside(n) && crosses(n)) return empty;
+    if (outside(n)) continue;
+    if (crosses(n)) return empty;
+    wordCounts.set(n.start,n);
   }
   const byStart = new Map<number, Evidence['lexical'][number][]>();
   const numbers = new Map<number, Evidence['numbers'][number]>();
@@ -233,6 +242,13 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     if (!n || n.quoted || n.wordNumberSpan || wordChar.test(text[n.start - 1] ?? '') ||
         wordChar.test(text[n.end] ?? '')) return undefined;
     return n;
+  }
+  function monthCount(p:number){
+    const at=skip(p),spelled=wordCounts.get(at),n=number(at);
+    const count=spelled?recognitionUnsignedWordCardinal(spelled):
+      n&&/^[0-9]{1,3}$/u.test(n.raw)&&n.alternatives.length===1&&n.alternatives[0]?.kind==='decimal'?Number(n.raw):null;
+    const end=spelled?.end??n?.end;
+    return count!==null&&count>=1&&count<=120&&end!==undefined&&end<limit&&horizontal.test(text[end]!)?{count,end}:null;
   }
   function date(p: number) {
     const n = number(p);
@@ -329,15 +345,42 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
         // rolling duration; it cannot qualify another period by accident.
         if(agreement==='m_acc'||agreement==='m_prep'){
           const afterFull=word(m.end,agreement==='m_acc'?'полный':'полном');
-          if(afterFull!==null){
-            const afterCalendar=word(afterFull,agreement==='m_acc'?'календарный':'календарном');
-            for(const position of afterCalendar===null?[afterFull]:[afterCalendar]){
-              for(const unit of tokens(position,'unit',units)){
-                if(unit.key==='month'&&previousNouns.month?.get(surface(text.slice(unit.start,unit.end)))===agreement)
-                  append(start,unit.end,previous(today,'month'));
-              }
-            }
+          const beforeCalendar=afterFull??m.end;
+          const afterCalendar=word(beforeCalendar,agreement==='m_acc'?'календарный':'календарном');
+          const monthAt=afterCalendar??afterFull;
+          if(monthAt!==null)for(const unit of tokens(monthAt,'unit',monthKey)){
+            if(previousNouns.month?.get(surface(text.slice(unit.start,unit.end)))===agreement)
+              append(start,unit.end,previous(today,'month'));
           }
+        }
+      }
+    }
+    // A rolling N-month interval is a different condition and never
+    // promotes itself to a completed month. Qualifiers and month unit own
+    // their original spans before the common windows are derived.
+    for(const {at,preposition} of relatives){
+      if(preposition==='в')continue;
+      const anchors=[{at,explicitLast:false},...tokens(at,'marker',completeMonthCountMarkers)
+        .filter(m=>['последние','предыдущие'].includes(surface(text.slice(m.start,m.end))))
+        .map(m=>({at:m.end,explicitLast:m.key==='last_n'}))];
+      for(const anchor of anchors){
+        const found=monthCount(anchor.at);
+        if(!found)continue;
+        const {count,end}=found,isSingular=count%10===1&&count%100!==11;
+        const noun=isSingular?'месяц':[2,3,4].includes(count%10)&&!(count%100>=12&&count%100<=14)?'месяца':'месяцев';
+        const calendar=isSingular?'календарный':'календарных';
+        const full=anchor.explicitLast?word(end,isSingular?'полный':'полных'):null;
+        let monthAt=full===null?null:word(full,calendar)??full;
+        if(monthAt===null)for(const [one,many] of completedMonthParticiples){
+          const named=word(end,isSingular?one:many);
+          const verified=named===null?null:word(named,calendar);
+          if(verified!==null){monthAt=verified;break;}
+        }
+        if(monthAt===null)continue;
+        const window=completedCivilMonthWindow(today,count);
+        if(!window)continue;
+        for(const m of tokens(monthAt,'unit',monthKey)){
+          if(surface(text.slice(m.start,m.end))===noun)append(start,m.end,window);
         }
       }
     }
@@ -450,6 +493,10 @@ const categoryGroupingKey=new Set(['analysis.grouping.category']);
 const yearKey = new Set(['year']);
 const yearLabels = new Set(['год', 'года', 'году', 'г.']);
 const relativeMarkers = new Set(['previous', 'yesterday']);
+const monthKey=new Set(['month']);
+const completeMonthCountMarkers=new Set(['last_n','previous']);
+const completedMonthParticiples=[['закончившийся','закончившихся'],['прошедший','прошедших'],
+  ['завершившийся','завершившихся'],['закрытый','закрытых']] as const;
 const inclusionMarkers = new Set(['inclusive', 'exclusive']);
 const actionKeys = new Set(['compute', 'read']);
 const computeKey = new Set(['compute']);

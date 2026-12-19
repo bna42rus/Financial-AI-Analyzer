@@ -17,6 +17,18 @@ export function civilDayWindow(localDay:string,first:number,last:number,month:nu
  catch(error){if(error instanceof TypeError)throw new TypeError('TASK_PERIOD_DAY_RANGE_DATE');throw error;}
 }
 
+/** Half-open interval for the last N completed calendar months on the
+ * caller's civil day. This is date arithmetic, not statement coverage. */
+export function completedCivilMonthWindow(localDay:string,count:number){
+ if(!/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/u.test(localDay)||
+    !Number.isSafeInteger(count)||count<1||count>120)return null;
+ try{dateFact({precision:'day',date:localDay});}catch(error){if(error instanceof TypeError)return null;throw error;}
+ const end=localDay.slice(0,7)+'-01',start=new Date(end+'T00:00:00.000Z');
+ start.setUTCMonth(start.getUTCMonth()-count);
+ if(start.getUTCFullYear()<1)return null;
+ return {start:start.toISOString().slice(0,10),end};
+}
+
 // Russian civil intervals whose second endpoint supplies the same month.
 // Match their whole exposed span once, including invalid shape, so that no
 // caller can promote an interior month name to a whole-month period.
