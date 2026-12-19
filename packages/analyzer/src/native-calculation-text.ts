@@ -13,6 +13,26 @@ export function nativeScenarioMetricLabel(kind:ScenarioResult['kind'],metric:Sce
   'Дефицит бюджета после взноса':metric.label;
 }
 
+const withoutPortfolioTax:ReadonlyMap<string,string>=new Map([
+ ['cost','Заданные издержки без налога'],
+ ['ending','Итог после заданных издержек без учёта налога'],
+ ['net_result','Финансовый результат без учёта налога'],
+ ['real_ending','Итог в покупательной способности начала периода без учёта налога'],
+ ['real_result','Реальный финансовый результат без учёта налога'],
+]);
+/** A scenario may omit the hypothetical tax altogether. Its native tax=0
+ * then records no applied withholding, not a known tax amount. Filter only
+ * presentation; the exact indexed result/evidence remains untouched. */
+export function nativeScenarioDisplayMetrics(r:Pick<ScenarioResult,'kind'|'input'|'metrics'|'assumptions'>):readonly ScenarioMetric[]{
+ const c=r.kind==='portfolio_cashflow'&&r.input.kind==='portfolio_cashflow'?r.input.cashflow:undefined;
+ if(!c||Object.hasOwn(c,'taxRatePercent')||!r.assumptions.includes(
+   c.instrument==='cash'?'Без процентов и иных доходов; налог не моделируется.':'Налог не задан и не учтён.'))return r.metrics;
+ return r.metrics.filter(m=>m.metricId!=='tax'||m.unit!=='money').map(m=>{
+  const label=m.unit==='money'&&m.metricId?withoutPortfolioTax.get(m.metricId):undefined;
+  return label===undefined?m:{...m,label};
+ });
+}
+
 export function nativeScenarioInputLabel(kind:ScenarioResult['kind'],field:string,verifiedGoalBudget=false){
  if(kind==='cash_schedule'&&field==='initialRubles')return 'Остаток на начало плана, ₽';
  if(kind!=='goal_budget_gap')return undefined;
@@ -28,7 +48,7 @@ export function nativeScenarioAssumptionLines(r:Pick<ScenarioResult,'kind'|'assu
   ...(verifiedGoalBudget?[verifiedGoalBudgetSourceConvention]:[])])]:r.assumptions;
 }
 
-export function nativeScenarioMetricsText(r:Pick<ScenarioResult,'title'|'metrics'>,
+export function nativeScenarioMetricsText(r:Readonly<{title:string;metrics:readonly ScenarioMetric[]}>,
  label:(metric:ScenarioMetric)=>string=metric=>metric.label){
  return r.title+': '+r.metrics.map(m=>label(m)+' — '+(m.unit==='money'?nativeRublesText(m.value):m.unit==='percent'?((BigInt(m.value)<0n?'-':'')+(BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))/100n+'.'+((BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))%100n).toString().padStart(2,'0')+'%'):m.value)).join('; ')+'.';
 }

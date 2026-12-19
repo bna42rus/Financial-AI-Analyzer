@@ -32,7 +32,7 @@ const dateLiteral=(v:unknown)=>typeof v==='string' && /^[0-9]{4}-[0-9]{2}-[0-9]{
 // savedContext -> reader.readPublicationHead(db, active), and the current claim's
 // own recognitionBasis(..., true). Never pass request JSON, a cached historical
 // parent, or a separately looked up message. Repeat inside the final C10 fence.
-function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,b:JsonObject,verifiedCadence=false){
+export function matchesCurrentRecognitionNativeParentBasis(prior:Prior,active:RecognitionCheckpoint,b:JsonObject,verifiedCadence=false){
  const r=prior.recordedBasis,e=prior.expected;
  if(!isRecognitionCheckpoint(active)||!same(active,prior.checkpoint)||!keys(b,fields)||!keys(r,verifiedCadence?[...fields,'clarificationTargetDigest','clarificationProtocol']:fields)||
   b.checkpointHead!==active.head||b.checkpointMac!==active.mac||e.recognitionScopeVersion!==1||
@@ -57,7 +57,7 @@ function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,b:JsonObject,
  * new question was admitted as an inspection. No historical text, financial
  * Ref, permission, plan reissuance, calculation, model or DB call here. */
 export function currentRecognitionCashScheduleParent(prior:Prior | null,active:RecognitionCheckpoint | null,basis:JsonObject){
- if(!prior||!active||!sameCurrentBasis(prior,active,basis))return null;
+ if(!prior||!active||!matchesCurrentRecognitionNativeParentBasis(prior,active,basis))return null;
  const {stored}=prior, {reply,staged}=stored;
  if(!keys(stored,['reply','staged'])||!keys(staged,['planDigest','execution','outcomes'])||
   !keys(reply,['id','answer','quota','result'])||reply.id!==active.head||
@@ -132,7 +132,7 @@ export function proveRecognitionLoanScheduleCadenceLineage(
 export function currentRecognitionLoanScheduleParent(prior:Prior|null,active:RecognitionCheckpoint|null,basis:JsonObject,witness?:CadenceWitness){
  const cadence=witness?issuedCadence.get(witness):undefined;
  if(!prior||!active||(witness&&(!cadence||cadence.prior!==prior||!isIssuedRecognitionExtractionSource(cadence.original)||
-  !isIssuedRecognitionExtractionSource(cadence.reply)))||!sameCurrentBasis(prior,active,basis,!!cadence))return null;
+  !isIssuedRecognitionExtractionSource(cadence.reply)))||!matchesCurrentRecognitionNativeParentBasis(prior,active,basis,!!cadence))return null;
  const {stored}=prior,{reply,staged}=stored;
  if(!keys(stored,['reply','staged'])||!keys(staged,['planDigest','execution','outcomes'])||
   !keys(reply,['id','answer','quota','result'])||reply.id!==active.head||

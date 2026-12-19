@@ -189,10 +189,14 @@ export function validateRecognitionHypotheticalTaxInputs(parameters:JsonObject,b
 
 /** C04 input validation only. The registered codec and native input validator
  * reject invalid financial conditions; neither result nor a Plan is created. */
-export function validateRecognitionStandaloneCalculatorInput(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget) {
+export function readRecognitionStandaloneCalculatorInput(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget) {
   const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
   if(decoded.variant.calculate!==calculateFinancial)return invalid();
-  parseCalculatorInput(decoded.raw);
+  return parseCalculatorInput(decoded.raw);
+}
+
+export function validateRecognitionStandaloneCalculatorInput(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget) {
+  readRecognitionStandaloneCalculatorInput(executionKey,variantId,parameters,budget);
 }
 
 /** Call on a C04-verified leaf after exact typed reference materialization. */

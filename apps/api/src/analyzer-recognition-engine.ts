@@ -81,7 +81,8 @@ type SavingsTargetEditMeaning = Readonly<{
   expectedTask:JsonObject;
   obligations:RecognitionSavingsScheduleSource['obligations'];
 }>;
-type Meaning = SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
+type Meaning = DepositEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
@@ -113,7 +114,7 @@ type Runtime = Readonly<{
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
-  writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;allowFreshCalculatorTopic?:true;
+  writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;allowFreshCalculatorTopic?:true;
   writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
@@ -141,11 +142,14 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;allowFreshCalculatorTopic?:true;
+  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;allowFreshCalculatorTopic?:true;
     writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeDepositCapitalizationEdit' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeDepositCapitalizationEdit')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeLoanTermsClarification' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeLoanTermsClarification')?.value!==true))
@@ -178,6 +182,7 @@ export function createRecognitionHttpTestRuntime(
   const otherOptions=expenseLoanFixture||purchaseAmountFixture?undefined:options;
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(otherOptions?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
+    ...(otherOptions?.writeDepositCapitalizationEdit===true?{writeDepositCapitalizationEdit:true as const}:{}),
     ...(otherOptions?.writeLoanTermsClarification===true?{writeLoanTermsClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(otherOptions?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
@@ -488,6 +493,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     return executeRecognitionExpenseLoanFixture(context,deadline,runtime.beforePublication);
   }
 
+  const depositEdit=context.depositEdit;
+  const depositEditLive=depositEdit?(await import('./analyzer-recognition-deposit-edit.ts')).recognitionDepositEditLive:undefined;
+  if(depositEdit&&(runtime.writeDepositCapitalizationEdit!==true||runtime.certificate!==null))
+    throw new HttpError(409,'AI_STATE_CHANGED');
   const savingsScheduleFixtureSelected = runtime.savingsScheduleFixtureRequestId === requestId;
   const savingsTargetEdit = runtime.savingsTargetEditFixtureRequestId === requestId ? context.savingsTargetEdit : undefined;
   let source: RecognitionExtractionSource | undefined;
@@ -517,6 +526,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'hypothetical_savings_schedule' ||
         savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
+      (p.mode !== 'deposit_capitalization_edit' || !!depositEditLive?.(p,source!)) &&
       (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
@@ -571,6 +581,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     extract: requireSource,
     bind: async (sourceReceipt, frame, budget) => {
+      if(depositEdit){
+        if(!source||!depositEditLive?.(depositEdit,source))return refused();
+        proofs=[depositEdit];
+        captureStage?.({stage:'verified_local_semantic',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
+          basisDigest:frame.basisDigest,semantic:depositEdit.semantic,mode:depositEdit.mode,sourceProof:observedSourceProof(depositEdit),
+          sourceProofs:[observedSourceProof(depositEdit)]});
+        return {...sourceReceipt,partition:'exact_partition',branches:[detectorBranch('request',depositEdit,'local',false)]};
+      }
       if (savingsTargetEdit) {
         const {target,node,descriptor}=savingsTargetEdit.admission;
         if(!source||!savingsTargetEdit.matchesNode(source,node)||target.frame.basisDigest!==frame.basisDigest||

@@ -8,6 +8,7 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import {loanPrepaymentListKey,proveRecognitionLoanPrepaymentsField} from './analyzer-recognition-loan-prepayments.ts';
 import { recognitionNativeCalculator, recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { proveExplicitBondCashflowSource } from './analyzer-recognition-bond-source.ts';
+import { proveExplicitPortfolioCashflowSource } from './analyzer-recognition-portfolio-source.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
 import { recognitionCalculatorSlot, validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
@@ -412,20 +413,22 @@ function bindExplicitCashSchedule(source:RecognitionExtractionSource,budget:Reco
 
 /** Full independent scenario only. This branch cannot emit scalar
  * clarification, history context, graph links, or registry reference outputs. */
-function bindExplicitBondCashflow(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):Proven|null {
-  const capability=recognitionNativeCalculator('bond_cashflow')!,owner=capability.owner,id='calculator';
-  const shape=proveExplicitBondCashflowSource(source,capability.input,budget);
+function bindExplicitInvestmentCashflow(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,
+  owner:'bond_cashflow'|'portfolio_cashflow'):Proven|null {
+  const capability=recognitionNativeCalculator(owner)!,id='calculator';
+  const prove=owner==='bond_cashflow'?proveExplicitBondCashflowSource:proveExplicitPortfolioCashflowSource;
+  const shape=prove(source,capability.input,budget);
   if(!shape)return null;
   const {parameters}=shape;
   validateRecognitionStandaloneCalculatorInput(capability.key,capability.variant,parameters,budget);
   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...capability.surface,parameters:shape.semanticParameters}]}));
   const obligations:Obligation[]=[];
   const add=(kind:Atom['kind'],path:Atom['path'],value:JsonValue,role:string,unit:string|null,span:Span)=>{
-    obligations.push({id:id+':bond:'+obligations.length,
+    obligations.push({id:id+':'+(owner==='bond_cashflow'?'bond':'portfolio')+':'+obligations.length,
       atom:{branch:id,owner,kind,path,normalized:value,role,unit,polarity:'positive',scope:'hypothetical'},
       start:span.start,end:span.end});
   };
-  add('intent',['action'],capability.surface.action,'complete_hypothetical_bond_cashflow',null,shape.intent);
+  add('intent',['action'],capability.surface.action,'complete_hypothetical_'+owner,null,shape.intent);
   add('subject',['subject'],capability.surface.subject,'typed_subject',null,shape.operation);
   add('operation',['operation'],capability.surface.operation!,'registry_operation',null,shape.operation);
   for(const claim of shape.claims)add('parameter',claim.path,claim.value,claim.role,claim.unit,claim.span);
@@ -470,7 +473,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           parameters:tax.parameters,requestedOutputs:[recognitionResultKey]};
         return admitCalculatorSource(source,semantic,node,tax.obligations,budget)??unresolved('calculator_coverage_unknown');
       }
-      if(!newTopic){const bond=bindExplicitBondCashflow(source,budget);if(bond)return bond;}
+      if(!newTopic){
+        const bond=bindExplicitInvestmentCashflow(source,budget,'bond_cashflow');if(bond)return bond;
+        const portfolio=bindExplicitInvestmentCashflow(source,budget,'portfolio_cashflow');if(portfolio)return portfolio;
+      }
     }
     const extent=segment??{start:0,end:t.length,id:'calculator'};
     if(!Number.isSafeInteger(extent.start)||!Number.isSafeInteger(extent.end)||extent.start<0||extent.end>t.length||

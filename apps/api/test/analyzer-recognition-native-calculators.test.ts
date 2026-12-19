@@ -17,6 +17,7 @@ import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-
 const bondFixture=JSON.parse(readFileSync(new URL(
   '../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'));
 const bondQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='bond-cashflows').turns[0].text;
+const portfolioQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='portfolio-cashflows').turns[0].text;
 const examples = [
   ['loan', 'loan', 'Кредит', false, 'Кредит 12000 рублей под 0% на 1 год, дифференцированные'],
   ['deposit', 'deposit_projection', 'Вклад', false, 'Вклад 1200 рублей под 12% годовых на 2 месяца без капитализации'],
@@ -32,6 +33,7 @@ const examples = [
   ['insurance_case','insurance_case','Страховой сценарий',true,
     'Страховой сценарий: премия 100 рублей, лимит 1000 рублей, франшиза 100 рублей, вид франшизы безусловная, убыток 500 рублей, событие признано страховым, других исключений нет.'],
   ['bond_cashflow','bond_cashflow','Денежные потоки облигаций',true,bondQuestion],
+  ['portfolio_cashflow','investment_projection','Инвестиционный денежный поток',true,portfolioQuestion],
   ['cash_schedule','cash_schedule','Кассовый план',true,
     'Кассовый план: начальная сумма 5000 рублей; начиная с 2026-12-10; по дату 2026-12-20; события 2026-12-10 расход 6000 рублей'],
   ['tax_by_rules','tax_by_rules','Налог по заданным правилам',true,

@@ -4656,3 +4656,130 @@ test('authenticated bond calculator keeps explicit annual and per-paper literals
   assert.equal(await financeHash(user),financialBefore);
  }finally{await server.close();}
 });
+
+const depositEditOpening='Вклад: сумма 10000 рублей; ставка 12% годовых; срок 2 месяца; капитализация: ежемесячная; ежемесячное пополнение 200 рублей';
+test('deposit capitalization edit uses one current signed native deposit and changes only capitalization',async()=>{
+ const user='named-deposit-edit',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/named-deposit-edit')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,{writeDepositCapitalizationEdit:true}));
+ const off=await createServer(realm,createRecognitionHttpTestRuntime(undefined));
+ try{
+  const before=await financeHash(user),previous=legacyCalls;
+  const parent=await request(server,depositEditOpening,cookie,owner.generation);
+  const baseline=await route(server,parent,cookie);
+  assert.equal(baseline.statusCode,200,baseline.body);
+  const first=baseline.json().answer.calculation;
+  assert.equal(first.endingMinor,'1060300');
+  const currentPin=async()=>(await pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',
+    [user,parent.chatId])).rows[0]?.conversation;
+  const beforeQuestions=await currentPin();
+  assert.equal(beforeQuestions.head,parent.id);
+  for(const text of ['Без капитализации?','А без капитализации?']){
+   const ambiguous=nextTurn(parent,text), r=await route(server,ambiguous,cookie);
+   assert.equal(r.statusCode,409,r.body);assert.equal(r.json().code,'ANALYZER_DEPOSIT_CONTINUATION_AMBIGUOUS');
+   assert.equal(r.json().answer,undefined);assert.deepEqual(await currentPin(),beforeQuestions);
+   assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,ambiguous.id]),0);
+  }
+  const child=nextTurn(parent,'А теперь без капитализации?');
+  const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,child);
+  const changed=await route(server,child,cookie);assert.equal(changed.statusCode,200,changed.body);
+  const reply=changed.json(), second=reply.answer.calculation;
+  assert.equal(reply.result.understandingCalls,0);assert.equal(reply.result.status,'ok');assert.equal(second.endingMinor,'1060200');
+  assert.deepEqual(second.input,{...first.input,capitalization:false});
+  assert.equal(second.contributedMinor,first.contributedMinor);
+  assert.equal(second.interestMinor,'20200');
+  const observed=await observe(changed,observedStages.get(child.id));
+  assert.equal(observed.evidence.stageJournal.localRouteTrace?.dispatches,0);
+  const again=await route(server,child,cookie);assert.equal(again.statusCode,200,again.body);
+  assert.equal(again.json().result.replayed,true);assert.deepEqual(again.json().answer.calculation,second);
+  const duplicate=await route(server,nextTurn(child,'Без капитализации'),cookie);assert.equal(duplicate.statusCode,409,duplicate.body);
+  const reworded=await route(server,{...child,text:'Без капитализации и без пополнений'},cookie);assert.equal(reworded.statusCode,409,reworded.body);
+  const disabled=await route(off,child,cookie);assert.equal(disabled.statusCode,409,disabled.body);
+  for(const instance of [server,off]){
+   const transcript=await call(instance,'/finance/analyzer-state',{chatId:child.chatId},cookie);
+   assert.equal(transcript.statusCode,200,transcript.body);
+   const chat=transcript.json().chats.find((row:{id:string})=>row.id===child.chatId);
+   assert.equal(chat.messages.find((row:{id:string})=>row.id===child.id)?.recognitionDisplay.kind,'historical_unavailable');
+   assert.doesNotMatch(transcript.body,/1060200/u);
+  }
+  assert.equal(await financeHash(user),before);assert.equal(legacyCalls,previous);
+  for(const name of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
+   assert.equal(await count('SELECT count(*) AS n FROM '+name+' WHERE user_id=$1',[user]),0);
+  // A mathematical outcome derived from a withdrawn parent is not replayable.
+  const gone=await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,parent.id]);
+  assert.equal(gone.rowCount,1);
+  const lost=await route(server,child,cookie);assert.equal(lost.statusCode,409,lost.body);
+ }finally{await off.close();await server.close();}
+});
+
+test('deposit capitalization edit refuses missing, unrelated and withdrawn parents at exact C10 fence',async()=>{
+ const user='named-deposit-edit-guards',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/named-deposit-edit-guards')};
+ let withdraw:string|undefined,alterClaim:string|undefined;
+ let alteredRows=0;
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,async()=>{
+  if(withdraw){
+   assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,withdraw])).rowCount,1);
+   withdraw=undefined;
+  }
+  if(alterClaim){
+   const id=alterClaim;
+   alterClaim=undefined;
+   alteredRows=(await pg.owner.query('UPDATE finance.analyzer_task_request SET execution_until=clock_timestamp() WHERE user_id=$1 AND id=$2',
+    [user,id])).rowCount??0;
+  }
+ },rememberStages,{writeDepositCapitalizationEdit:true}));
+ const issue=(text:string)=>request(server,text,cookie,owner.generation);
+ const ask=(body:Awaited<ReturnType<typeof request>>)=>route(server,body,cookie);
+ try{
+  const bare=await ask(await issue('Без капитализации'));assert.equal(bare.statusCode,409,bare.body);
+  const wrong=await issue('Посчитай 10% от 1000 рублей');
+  assert.equal((await ask(wrong)).statusCode,200);
+  const foreign=await ask(nextTurn(wrong,'Без капитализации'));assert.equal(foreign.statusCode,409,foreign.body);
+  const ambiguous=await issue(depositEditOpening.replace('12% годовых','12%'));
+  const r=await ask(ambiguous);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().answer.calculation,undefined);
+  const missingRate=await ask(nextTurn(ambiguous,'Без капитализации'));assert.equal(missingRate.statusCode,409,missingRate.body);
+  const original=await issue(depositEditOpening);
+  assert.equal((await ask(original)).statusCode,200);
+  withdraw=original.id;
+  const withdrawn=nextTurn(original,'Без капитализации'),lost=await ask(withdrawn);
+  assert.equal(lost.statusCode,409,lost.body);assert.equal(withdraw,undefined);
+  const other=await issue(depositEditOpening);
+  assert.equal((await ask(other)).statusCode,200);
+  const rejected=nextTurn(other,'А теперь без капитализации?');
+  alterClaim=rejected.id;
+  const stale=await ask(rejected);assert.equal(stale.statusCode,409,stale.body);assert.equal(alterClaim,undefined);
+  assert.equal(alteredRows,1,stale.body);
+  for(const id of [withdrawn.id,rejected.id])
+   assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,id]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[user]),0);
+ }finally{await server.close();}
+});
+
+test('deposit capitalization edit rejects a different workspace, multiple roots and a damaged parent receipt',async()=>{
+ const user='named-deposit-edit-scope',intruder='named-deposit-edit-foreign';
+ const owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ await seedHttpActor(intruder,undefined,true,true);const foreignCookie=await signIn(intruder);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/named-deposit-edit-scope')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,{writeDepositCapitalizationEdit:true}));
+ const issue=(text:string)=>request(server,text,cookie,owner.generation);
+ const foreignServer=await createServer({...realm,analyzerNextEmails:[intruder+'@example.test']},
+  createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeDepositCapitalizationEdit:true}));
+ const ask=(body:Awaited<ReturnType<typeof request>>)=>route(server,body,cookie);
+ try{
+  const multi=await issue('Посчитай займ 12000 ₽ на двенадцать месяцев под 10 процентов в год, дифференцированные'+
+   ', а отдельно рассчитай вклад на 50000 рублей на 12 месяцев под 10% годовых с ежемесячной капитализацией');
+  const twin=await ask(multi);assert.equal(twin.statusCode,200,twin.body);
+  assert.deepEqual(twin.json().answer.report.sections.map((s:{calculation:CalculatorResult})=>s.calculation.kind),['loan','deposit']);
+  const many=await ask(nextTurn(multi,'Без капитализации'));assert.equal(many.statusCode,409,many.body);
+  const parent=await issue(depositEditOpening);assert.equal((await ask(parent)).statusCode,200);
+  const requested=nextTurn(parent,'Без капитализации');
+  const cross=await route(foreignServer,requested,foreignCookie);assert.ok(cross.statusCode>=400&&cross.statusCode<500,cross.body);
+  assert.doesNotMatch(cross.body,/1060200/u);
+  const damage=await pg.owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb($3::text)) WHERE user_id=$1 AND id=$2",
+   [user,parent.id,'synthetic incorrect reply']);
+  assert.equal(damage.rowCount,1);
+  const damaged=await ask(requested);assert.equal(damaged.statusCode,409,damaged.body);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,requested.id]),0);
+ }finally{await foreignServer.close();await server.close();}
+});

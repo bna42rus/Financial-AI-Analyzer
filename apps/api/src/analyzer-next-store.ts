@@ -61,7 +61,7 @@ import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarif
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
-import {loanTermsGapVersion} from './analyzer-recognition-read-contract.ts';
+import {loanTermsGapVersion,recognitionDepositEditVersion} from './analyzer-recognition-read-contract.ts';
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
 
@@ -95,6 +95,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
  writeLoanTermsClarification?:true;
+ writeDepositCapitalizationEdit?:true;
  writeCashInspectionView?:true;
  writeLoanScheduleView?:true;
  writeSectionChainEdit?:true;
@@ -156,6 +157,7 @@ export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:Re
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
  readonly requiresSavedView:boolean;
  readonly loanTermsC10?:RecognitionLoanTermsC10;
+ readonly depositEdit?:import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
  readonly requiresSectionChainContinuation:boolean;
  readRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,budget:Parameters<BindNames>[2]):
   Promise<import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null>;
@@ -239,7 +241,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
  const writesLoanTerms=!!publication&&transport?.writeLoanTermsClarification===true&&transport.certificate===null&&
   provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms);
+ const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
+  provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit);
+ const depositModule=writesDepositEdit&&body.text.length<=96?
+  await import('./analyzer-recognition-deposit-edit.ts'):undefined;
+ const selectedDepositEdit=depositModule?.potentialRecognitionDepositEdit(body.text)===true;
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
  const selectedEdit=!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
   transport.savingsTargetEditFixtureRequestId===body.id;
@@ -271,6 +278,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  type AdmissionSource=Readonly<{frame:RecognitionSourceFrame;issued:IssuedSource;
   catalogSource:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>;completion?:RecognitionCalculatorClarificationCompletion}>;
  let admissionSource:AdmissionSource|undefined;
+ let depositEdit:NextRecognitionPublicationContext['depositEdit'];
  let plannedAdmission:Awaited<ReturnType<typeof import('./analyzer-recognition-obligation-list-bridge.ts')['prepareRecognitionPlannedObligationViewLocked']>>;
  let issuedCalculatorContinuation:RecognitionCalculatorClarificationCompletion|undefined;
  const extractCalculatorAtAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},
@@ -291,6 +299,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    revokeIssuedHandle=()=>extraction.retireRecognitionExtractionSource(issued.source);
   }
   return {frame,issued,catalogSource,basis,budget,capacity};
+ };
+ const prepareDepositEditAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string,
+   previous:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>)=>{
+  if(!selectedDepositEdit||!recognitionOriginalPreserved||expected.depositEdit!==recognitionDepositEditVersion)
+   return fail('AI_CHAT_PROTOCOL_CHANGED');
+  const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
+  const pin=depositModule?.depositEditPin(a.basis);
+  if(!pin||a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+  depositEdit=await reader!.prepareDepositEdit(db,pin,previous,a.issued.source,a.basis,a.budget,a.catalogSource)??undefined;
+  if(!depositEdit)return fail('AI_STATE_CHANGED');
+  admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
  let loanTermsC10:RecognitionLoanTermsC10|undefined;
  let revokeLoanTermsParent:(()=>void)|undefined;
@@ -461,12 +480,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  // only pending slot. Never touch a live lease, result, model call, expense
  // or unknown accounting state. This is a terminal update, not deletion.
  const cancelInactiveSavedView=async(db:PoolClient,id:string|null,
-  stale?:{expected:Expected;anchor:string;start:string},lane:'cash'|'loan'|'section'|'section_restore'='cash')=>db.query<{id:string}>(`UPDATE finance.analyzer_task_request t
+  stale?:{expected:Expected;anchor:string;start:string},lane:'cash'|'loan'|'section'|'section_restore'|'deposit'='cash')=>db.query<{id:string}>(`UPDATE finance.analyzer_task_request t
   SET state='cancelled',execution_token=NULL,execution_until=NULL WHERE t.user_id=$1 AND t.chat_id=$2 AND t.chat_epoch=$3
    AND t.generation=$4 AND ($5::uuid IS NULL OR t.id=$5) AND t.state='pending' AND t.reply IS NULL
    AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
    AND t.request->>'version'=$6 AND t.request->'recognition'->>'publication'=$7
-   AND CASE WHEN $11::text='section_restore' THEN
+   AND CASE WHEN $11::text='deposit' THEN
+    t.expected->>'depositEdit'=$12 AND t.expected->>'recognitionScopeVersion'='1' AND
+    (t.expected - ARRAY['depositEdit','checkpointHead','checkpointMac','recognitionScopeVersion','erasureRevision',
+      'globalRevision','dataRevision','accessRevision','timezone'] = '{}'::jsonb)
+   WHEN $11::text='section_restore' THEN
     t.expected->>'sectionChainRestore'='cashneuro-recognition-section-chain-restore/1' AND NOT (t.expected ?| array['cashInspectionView','sectionChainEdit',
      'loanScheduleView','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','clarificationProtocol','clarificationTargetDigest'])
    WHEN $11::text='section' THEN
@@ -476,6 +499,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     t.expected->>'loanScheduleView'='loan_payment_interest_chart' AND NOT (t.expected ?| array['cashInspectionView','sectionChainEdit','sectionChainRestore',
      'plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','clarificationProtocol','clarificationTargetDigest'])
    ELSE t.expected->>'cashInspectionView' IN ('cash_shortage_days','cash_minimum_opening') AND NOT (t.expected ?| array['loanScheduleView','sectionChainEdit','sectionChainRestore']) END
+   AND ($11::text='deposit' OR NOT (t.expected ? 'depositEdit'))
    AND ($8::jsonb IS NULL OR NOT (t.expected @> $8::jsonb) OR t.anchor_at IS DISTINCT FROM $9::timestamptz OR t.period_start IS DISTINCT FROM $10::timestamptz)
    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_message m WHERE (m.user_id,m.id)=(t.user_id,t.id))
    AND NOT EXISTS(SELECT 1 FROM finance.assistant_run r WHERE (r.user_id,r.request_id)=(t.user_id,t.id) AND NOT
@@ -488,7 +512,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   [userId,body.chatId,body.chatEpoch,body.generation,id,nextStoreVersion,recognitionCheckpointVersion,
    stale?JSON.stringify({checkpointHead:stale.expected.checkpointHead,checkpointMac:stale.expected.checkpointMac,
     dataRevision:stale.expected.dataRevision,erasureRevision:stale.expected.erasureRevision,accessRevision:stale.expected.accessRevision,
-    globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,lane]);
+    globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,lane,recognitionDepositEditVersion]);
  const retireStaleEdit=async(db:PoolClient,id:string)=>{
   // Never run this cleanup from an ordinary Legacy request/claim.
   if(!publication||!recognition||provider?.environment!=='test')return false;
@@ -500,7 +524,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const locked=(await db.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked',[lockKey])).rows[0].locked;
    if(!locked)fail('AI_REQUEST_IN_PROGRESS');
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['analyzer-chat:'+userId+':'+body.chatId]);
-   const now=await current(db),old=(await own(db)).rows[0];
+   const now=await current(db);
+   // An inspection-shaped question cannot silently replace the working
+   // scenario with an unrelated planless result in this isolated test lane.
+   if(depositModule?.ambiguousRecognitionDepositEditQuestion(body.text))
+    return fail('ANALYZER_DEPOSIT_CONTINUATION_AMBIGUOUS');
+   const old=(await own(db)).rows[0];
    if(selectedPlanned&&!old&&(!await canReadPlanned(db)||transport?.writePlannedObligationFixture!==true))
     return fail('ANALYZER_PLANNED_OBLIGATION_READER_UNAVAILABLE');
    // Check the cancellation's chat lifetime, not just its global request ID.
@@ -536,6 +565,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
      return fail('AI_REQUEST_CHANGED');
     if(old.state==='cancelled')fail('AI_REQUEST_CANCELLED');
+    const markedDepositEdit=!!old.expected&&Object.hasOwn(old.expected,'depositEdit');
+    if(markedDepositEdit&&publication&&!writesDepositEdit&&old.state==='pending'){
+     if((await cancelInactiveSavedView(db,body.id,undefined,'deposit')).rowCount!==1)return fail('AI_CHAT_PROTOCOL_CHANGED');
+     return {isolatedViewCancelled:true as const};
+    }
+    if(markedDepositEdit&&(!selectedDepositEdit||old.expected.depositEdit!==recognitionDepositEditVersion)||
+      selectedDepositEdit&&!markedDepositEdit)return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedLoanTerms=!!old.expected&&(Object.hasOwn(old.expected,'loanTermsVersion')||Object.hasOwn(old.expected,'loanTermsTargetDigest'));
     if(markedLoanTerms&&(!writesLoanTerms||old.expected.loanTermsVersion!==loanTermsGapVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedAmount=!!old.expected&&Object.hasOwn(old.expected,'purchaseAmountAdapter');
@@ -632,6 +668,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
      if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await reader!.readPublicationHead(db,head))fail('AI_STATE_CHANGED');
+     if(verified.expected.depositEdit){
+      const cycle=await analyzerCycle(db,userId);
+      if(!cycle||cycle.startExact!==old.periodExact||cycle.anchorExact!==old.anchorExact||
+       !isDeepStrictEqual(verified.checkpoint,head)||old.expected.dataRevision!==now.workspace.revision||
+       old.expected.erasureRevision!==now.erasureRevision||old.expected.accessRevision!==now.accessRevision||
+       old.expected.timezone!==now.timezone||!await reader!.depositEditPredecessorLive(db,verified))return fail('AI_STATE_CHANGED');
+      await guardGlobal(db,old.expected,old.input.global);
+      return {row:old,now};
+     }
      if(verified.expected.loanTermsVersion){
       const e=verified.expected;
       const currency=e.loanTermsTargetDigest!==undefined&&verified.stored.staged.planDigest===null;
@@ -731,8 +776,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    // The ordinary pending lookup also finds the isolated edit lane. Read
    // it before attempting to open a possibly erased or corrupt active head.
-   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
-    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore"
+   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean;depositEdit:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
+    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore",expected ? 'depositEdit' AS "depositEdit"
     FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 2`,[userId,body.chatId])).rows;
    const pendingEdit=pendingRows.length===1&&pendingRows[0]?.edit&&!pendingRows[0].planned&&!pendingRows[0].expense&&!pendingRows[0].amount&&!pendingRows[0].loanView&&!pendingRows[0].sectionEdit&&!pendingRows[0].sectionRestore?pendingRows[0]:null;
    const retiredEdit=pendingEdit?await retireStaleEdit(db,pendingEdit.id):false;
@@ -782,6 +827,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
     recognitionHasUnfilteredLedgerScope(previous.recordedBasis);
+   if(selectedDepositEdit){
+    if(!checkpoint||!previous||!sameClarificationBasis||gap||!pgRevision(expected.erasureRevision))
+     return fail('AI_STATE_CHANGED');
+    expected.depositEdit=recognitionDepositEditVersion;
+    await prepareDepositEditAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous);
+   }
    if(previous?.expected.loanTermsVersion){
     const target=reader!.loanTermsParent(previous);
     if(!writesLoanTerms||!target||!sameClarificationBasis||!pgRevision(expected.erasureRevision))return fail('AI_STATE_CHANGED');
@@ -905,10 +956,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const restorePending=pendingRows.length===1&&pendingRows[0]?.sectionRestore?pendingRows[0].id:null;
    const retiredRestore=publication&&restorePending?await cancelInactiveSavedView(db,restorePending,transport?.writeSectionChainRestore?
     {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,'section_restore'):undefined;
+   const depositPending=pendingRows.length===1&&pendingRows[0]?.depositEdit?pendingRows[0].id:null;
+   const retiredDeposit=publication&&depositPending?await cancelInactiveSavedView(db,depositPending,writesDepositEdit?
+    {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,'deposit'):undefined;
    const stale=await db.query<{id:string}>(`UPDATE finance.analyzer_task_request
     SET state='cancelled',execution_token=NULL,execution_until=NULL
     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND state='pending'
-     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','loanScheduleView','sectionChainEdit','sectionChainRestore','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter'])
+     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','loanScheduleView','sectionChainEdit','sectionChainRestore','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','depositEdit'])
      AND (execution_until IS NULL OR execution_until<=clock_timestamp())
      AND (expected->>'dataRevision' IS DISTINCT FROM $6::text OR expected->>'accessRevision' IS DISTINCT FROM $7::text
       OR expected->>'globalRevision' IS DISTINCT FROM $8::text OR expected->>'timezone' IS DISTINCT FROM $9::text
@@ -924,7 +978,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(stale.rows.length)await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=ANY($2::uuid[]) AND state='received'",[userId,stale.rows.map(r=>r.id)]);
    // The same chat lock guards both checks: only the explicitly retired
    // IDs are removed from the original pending lookup.
-   const retiredIds=new Set([...stale.rows,...(retiredCash?.rows??[]),...(retiredLoan?.rows??[]),...(retiredSection?.rows??[]),...(retiredRestore?.rows??[])].map(({id})=>id));
+   const retiredIds=new Set([...stale.rows,...(retiredCash?.rows??[]),...(retiredLoan?.rows??[]),...(retiredSection?.rows??[]),...(retiredRestore?.rows??[]),...(retiredDeposit?.rows??[])].map(({id})=>id));
    if(retiredEdit&&pendingEdit)retiredIds.add(pendingEdit.id);
    if(retiredExpense&&pendingExpense)retiredIds.add(pendingExpense.id);
    const pending=pendingRows.filter(row=>!retiredIds.has(row.id));
@@ -981,7 +1035,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const prepareSavedView=requiresLoanScheduleView?reader?.prepareLoanScheduleView:reader?.prepareCashInspection;
   const requiresLoanTermsC10=expected.loanTermsVersion===loanTermsGapVersion;
   const requiresStrictCalculatorReply=isStrictCalculatorProtocol(expected.clarificationProtocol);
-  const requiresExactClaim=requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10;
+  const requiresDepositEdit=expected.depositEdit===recognitionDepositEditVersion;
+  if(Object.hasOwn(expected,'depositEdit')&&(!requiresDepositEdit||!selectedDepositEdit))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  const requiresExactClaim=requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit;
   const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
@@ -996,7 +1052,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // snapshot in memory. An entire continued-report request and its signed
    // scope (including exact PostgreSQL cycle columns) must remain unchanged.
    if(requiresExactClaim&&(!isDeepStrictEqual(active.request,request)||!isDeepStrictEqual(active.expected,expected)||
-    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10)&&
+    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit)&&
     (active.anchorExact!==claim.row.anchorExact||active.periodExact!==claim.row.periodExact)))return fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
@@ -1068,6 +1124,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      if(!prior||a.issued.status!=='issued'||!await prepareSavedView!(db,checkpoint,prior,a.issued.source,a.basis,a.budget))
       return fail('AI_STATE_CHANGED');
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+    }
+   }
+   if(requiresDepositEdit){
+    if(!checkpoint||recovered.calls.length||recovered.route||recovered.result||recovered.conversation||rows.length||
+     !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
+    if(!depositEdit){
+     const prior=await reader!.readPublicationHead(db,checkpoint);
+     if(!prior)return fail('AI_STATE_CHANGED');
+     await prepareDepositEditAdmission(db,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact,prior);
     }
    }
    if(requiresLoanTermsC10){
@@ -1222,7 +1287,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const {dispatch,certificate,http,credentials,fetcher}=recognition;
    return {basis,readRecognitionExtraction:(budget:Parameters<BindNames>[2])=>withExtraction(budget,(_module,_frame,issued)=>issued),
    async dispatchPrimary(quote:RecognitionDispatch){
-    if(requiresSavedView||requiresSectionChainContinuation||requiresPlanned||requiresEdit||requiresExpense)return fail('AI_STATE_CHANGED');
+    if(requiresSavedView||requiresSectionChainContinuation||requiresPlanned||requiresEdit||requiresExpense||requiresDepositEdit)return fail('AI_STATE_CHANGED');
     if(requiresStrictCalculatorReply||requiresLoanTermsC10)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
     if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
     if(!certificate||!http||!fetcher||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
@@ -1393,6 +1458,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      return result;
     }}:{}),
     ...(loanTermsC10?{loanTermsC10}:{}),
+    ...(depositEdit?{depositEdit}:{}),
     requiresStrictCalculatorReply,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
     permitsLoanRateCadenceWriter:initial.permitsLoanRateCadenceWriter,
     readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
@@ -1452,6 +1518,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       const {stageSavingsTargetEditStorage}=await import('./analyzer-recognition-savings-target-edit-publication.ts');
       savedEdit=stageSavingsTargetEditStorage(editAdmission,staged,answerInput);
       if(!savedEdit)return fail('NEXT_RESULT_INVALID');
+     }
+     if(requiresDepositEdit){
+      if(!depositModule||!depositEdit||issuedSource?.status!=='issued'||
+       !depositModule.recognitionDepositEditLive(depositEdit,issuedSource.source)||
+       dependencies.length||statementFiles.length||ledgerWindows||receipt.calls.length||receipt.route||
+       !isDeepStrictEqual(Object.keys(answerInput).sort(),['calculation','mode','registryVersion','text'])||
+       !isDeepStrictEqual(depositModule.exactRecognitionDeposit(staged,answerInput,basisDigest,false,
+        recognitionWorkBudget(deadline,()=>performance.now()))?.node,depositEdit.node))
+       return fail('NEXT_RESULT_INVALID');
      }
      const pending=staged.outcomes.find(outcome=>outcome.pendingClarification)?.pendingClarification;
      if(requiresLoanTermsC10){
@@ -1568,6 +1643,18 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        if(!fresh||!issuedSavedView||!isDeepStrictEqual(fresh.receipt,issuedSavedView))return fail('AI_STATE_CHANGED');
        consumed=fresh.active;visibleSavedPresentation=fresh.presentation;
       }
+      if(requiresDepositEdit){
+       if(!depositModule||!depositEdit||issuedSource?.status!=='issued'||
+        !depositModule.recognitionDepositEditLive(depositEdit,issuedSource.source)||
+        !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
+       const active=await savedContext(db);
+       if(!active||!isDeepStrictEqual(active,depositEdit.parent.pin))return fail('AI_STATE_CHANGED');
+       const prior=await reader!.readPublicationHead(db,active);
+       const fresh=prior&&await reader!.depositEditParent(db,active,prior,basis,recognitionWorkBudget(deadline,()=>performance.now()));
+       if(!fresh||fresh.planDigest!==depositEdit.parent.planDigest||
+        !isDeepStrictEqual(depositModule.depositEditDelta(fresh.node),depositEdit.node))return fail('AI_STATE_CHANGED');
+       consumed=active;
+      }
       if(requiresLoanTermsC10){
        const terms=await import('./analyzer-recognition-loan-terms-c10.ts');
        if(!loanTermsC10||!terms.loanTermsCurrent(loanTermsC10)||issuedSource?.status!=='issued'||
@@ -1618,7 +1705,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       const executionStatus=(staged.execution?.status??'planless') as NextRecognitionPublicationReply['result']['status'];
       const status=executionStatus==='ok'&&staged.outcomes.some(o=>o.status!=='semantic_ready'&&o.status!=='interpreted_needs_compilation')
        ?'partial':executionStatus;
-      if(!requiresLoanTermsC10)await finalizeUsage(db,slot?.state==='received'&&(status==='ok'||status==='partial'));
+      if(!requiresLoanTermsC10&&!requiresDepositEdit)await finalizeUsage(db,slot?.state==='received'&&(status==='ok'||status==='partial'));
       const next:NextRecognitionPublicationReply={id:body.id,answer,quota:await analyzerQuota(db,userId,true),result:{
        version:recognitionCheckpointVersion,status:savedEdit?'planless':status,planDigest:savedEdit?null:staged.planDigest,replayed:false,asOfRevision:expected.dataRevision,
        historical:false,understandingCalls:slot&&!(slot.state==='failed'&&slot.code==='ASSISTANT_TURN_DEADLINE')?1:0,

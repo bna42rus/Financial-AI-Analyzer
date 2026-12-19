@@ -1,4 +1,4 @@
-import {nativeLoanText,nativeRublesText as rubles,nativeScenarioMetricsText} from './native-calculation-text.ts';
+import {nativeLoanText,nativeRublesText as rubles,nativeScenarioDisplayMetrics,nativeScenarioMetricsText} from './native-calculation-text.ts';
 import {monthlyAccount} from './monthly-account-core.ts';
 import {amortizingDebt,annuityPayment} from './debt-fixed-core.ts';
 import {realReturnRate} from './calculator-math-core.ts';
@@ -152,7 +152,7 @@ export function calculatorText(r:CalculatorResult){
  if('metrics'in r&&isExtendedDecisionKind(r.kind))return extendedDecisionResultText(r);
  if('metrics'in r&&isExplicitDecisionKind(r.kind))return explicitDecisionResultText(r);
  if('metrics'in r&&isDepositContractKind(r.kind))return depositContractResultText(r);
- if('metrics'in r)return nativeScenarioMetricsText(r);
+ if('metrics'in r)return nativeScenarioMetricsText({title:r.title,metrics:nativeScenarioDisplayMetrics(r)});
  if(r.kind==='real_return')return `Реальная доходность по введённым условиям: ${r.realReturnPercent.replace('.',',')}%. Это расчётная модель, а не прогноз.`;
  if(r.kind==='deposit')return `По введённым условиям за ${r.input.months} мес.: внесено ${rubles(r.contributedMinor)}, проценты ${rubles(r.interestMinor)}, всего ${rubles(r.endingMinor)}. Расчётная модель без налогов и комиссий.`;
  return nativeLoanText(r);

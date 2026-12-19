@@ -56,8 +56,9 @@ test('original B055 bond text supplies exact registered leaves and retains the n
   assert.equal(original.slice(tail!.start,tail!.end),'2026-01-01');
   assert.equal(verifyRecognitionCalculatorCandidate(proof,proof.expectedTask,budget()),true);
   assert.ok(proof.obligations.every(o=>o.start<o.end&&o.end<=original.length));
-  assert.equal(recognitionNativeCalculator('portfolio_cashflow'),undefined);
-  assert.equal(bind(scenarios.find((x:{id:string})=>x.id==='portfolio-cashflows').turns[0].text).status,'unresolved');
+  const standalonePortfolio=bind(scenarios.find((x:{id:string})=>x.id==='portfolio-cashflows').turns[0].text);
+  assert.equal(standalonePortfolio.status,'proven');
+  assert.equal(standalonePortfolio.node.operation,'portfolio_cashflow','distinct calculator, not a bond shortcut');
 });
 
 test('same explicit shape works with registered titles, reordered declarations, leap day and decimal rubles',()=>{

@@ -94,3 +94,38 @@ it('keeps the cash inspection headline and removes only an already displayed ful
  expect(details()).toContain(conditional);
  expect(recognitionNativeLead({...reply,text:String(conditional).slice(0,-1)})).toBeNull();
 });
+
+describe('optional portfolio tax in the calculator card',()=>{
+ const input={
+  kind:'portfolio_cashflow',initialRubles:'50000',changePercent:'12',feesRubles:'0',months:2,
+  monthlyAdditionRubles:'0',annualFeePercent:'0',
+  cashflow:{instrument:'portfolio',inflationPercent:'12',coupons:[],priceShocks:[]},
+ } as const;
+
+ it('does not present an omitted tax as a known zero on the visible web card',()=>{
+  const value=calculateFinancial(input);
+  if(!('metrics'in value)||value.input.kind!=='portfolio_cashflow')throw new Error('test expected portfolio scenario');
+  const snapshot=structuredClone(value);
+  expect(Object.hasOwn(value.input.cashflow,'taxRatePercent')).toBe(false);
+  expect(value.metrics.find(m=>m.metricId==='tax')?.value).toBe('0');
+  const html=renderToStaticMarkup(createElement(CalculatorDetails,{value,showChart:false,showAssumptions:false}));
+  expect(html).toContain('Итог после заданных издержек без учёта налога');
+  expect(html).toContain('Заданные издержки без налога');
+  expect(html).toContain('Реальный финансовый результат без учёта налога');
+  expect(html).not.toContain('Расчётный налог');
+  expect(calculatorText(value)).not.toContain('Расчётный налог');
+  expect(value).toEqual(snapshot);
+ });
+
+ it('retains the tax metric for both an explicit zero and a positive rate',()=>{
+  for(const taxRatePercent of ['0','10']){
+   const value=calculateFinancial({...input,cashflow:{...input.cashflow,taxRatePercent}});
+   if(!('metrics'in value)||value.input.kind!=='portfolio_cashflow')throw new Error('test expected portfolio scenario');
+   const html=renderToStaticMarkup(createElement(CalculatorDetails,{value,showChart:false,showAssumptions:false}));
+   expect(html).toContain('Расчётный налог');
+   expect(html).not.toContain('без учёта налога');
+   expect(value.metrics.find(m=>m.metricId==='tax')?.value==='0').toBe(taxRatePercent==='0');
+   expect(calculatorText(value)).toContain('Расчётный налог');
+  }
+ });
+});
