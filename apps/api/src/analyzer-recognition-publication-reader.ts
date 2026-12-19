@@ -1,3 +1,5 @@
+import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
+import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
 import {purchaseAmountAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import {matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
  recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
@@ -110,7 +112,7 @@ export function snapshotProof(raw:unknown,revision:number) {
 
 /** Reads only. Both callers must be inside an authorized transaction with
  * the workspace lock already held. No lease, model, quota or focus writes. */
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -193,11 +195,14 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const readPublication=async(db:PoolClient,row:{
   id:string;chat_id:string;chat_epoch:string;generation:string;state:string;
-  request:{body:{id:string;text:string};recognition?:{publication?:string;certificate?:string}};
+  request:{body:{id:string;text:string};binding?:unknown;recognition?:{publication?:string;certificate?:string}};
   expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string;reply:unknown;
  })=>{
   if(row.state!=='completed'||row.request.recognition?.publication!==recognitionCheckpointVersion||
    row.chat_id!==scope.chatId||row.chat_epoch!==scope.chatEpoch||row.generation!==scope.generation||row.request.body.id!==row.id)return fail('AI_STATE_CHANGED');
+  const markedDeterministic=!!row.request.binding&&typeof row.request.binding==='object'&&Object.hasOwn(row.request.binding,'deterministicRecognition');
+  if(markedDeterministic!==deterministic||deterministic&&(!isDeepStrictEqual(row.request.binding,deterministicRecognitionBinding)||
+    row.request.recognition?.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(row.expected,'plannedObligationView'))return fail('AI_STATE_CHANGED');
   const rowText=(row.reply as {answer?:{text?:unknown}}|null)?.answer?.text;
   if(rowText===recognitionPlannedObligationPlaceholder)return fail('AI_STATE_CHANGED');
@@ -221,6 +226,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    stored.reply.result.asOfRevision!==row.expected.dataRevision||stored.reply.result.planDigest!==stored.staged.planDigest||
    !isDeepStrictEqual(stored.reply,row.reply)||!isDeepStrictEqual(stored.reply.answer,message.answer)||
    message.context!==null)return fail('AI_STATE_CHANGED');
+  if(deterministic&&(checked.calls.length||!await recognitionHasNoCommercialRows(db,userId,row.id)))return fail('AI_STATE_CHANGED');
   const deps=(await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[userId,row.id])).rows.map(d=>d.transaction_id);
   await checkDependencies(db,deps);
   const statementFiles=await readRecognitionStatementDependencies(db,userId,row.id);

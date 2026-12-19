@@ -7,7 +7,8 @@ import {join} from 'node:path';
 import {recognitionOperatorReport} from './check-recognition-release-preflight.mjs';
 
 const names=['implementation-manifest.json','registry-v11.json','model-prompt-v11.md','semantic.schema.json','plan.schema.json','request-byte-policy.json'];
-const boot=['apps/api/src/main.ts','apps/api/src/server.ts'];
+const boot=['main','server','analyzer-next-config','analyzer-recognition-local-composition',
+  'analyzer-recognition-local-policy','analyzer-recognition-deterministic-runtime'].map(file=>'apps/api/src/'+file+'.ts');
 const pins=names=>names.map(file=>({file,matches:true}));
 const exact={expectedSha:'1'.repeat(40),head:'1'.repeat(40),tree:'2'.repeat(40),clean:true,packageStatus:'match',
   contractPins:pins(names),bootPins:pins(boot)};
@@ -73,7 +74,11 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
     assert.ok(changedBoot.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
     assert.ok(!changedBoot.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
     assert.equal(changedBoot.deploymentAuthorized,false);
-    await rm(server);
+    await cp(new URL('../'+boot[1],import.meta.url),server);
+    const policy=join(base,boot[4]);
+    await writeFile(policy,'// synthetic unreviewed local policy');
+    assert.ok(JSON.parse(preflight().stdout).blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
+    await rm(policy);
     const missing=preflight();
     assert.equal(missing.status,2,missing.stderr);
     assert.ok(JSON.parse(missing.stdout).blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));

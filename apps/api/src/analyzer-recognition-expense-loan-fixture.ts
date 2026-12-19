@@ -1,3 +1,4 @@
+import {recognitionHasNoCommercialRows as recognitionExpenseLoanHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
 import {purchaseAmountAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import type { PoolClient } from 'pg';
 import { uuid } from '../../../packages/finance-core/src/model.ts';
@@ -26,12 +27,7 @@ export function matchesRecognitionExpenseLoanFixture(fixture:RecognitionExpenseL
   return !!fixture&&fixture.requestId===requestId&&fixture.ownerId===scope.ownerId&&fixture.chatId===scope.chatId&&
     fixture.chatEpoch===scope.chatEpoch&&fixture.generation===scope.generation&&fixture.sourceDigest===textDigest;
 }
-export async function recognitionExpenseLoanHasNoCommercialRows(db:PoolClient,ownerId:string,id:string):Promise<boolean>{
-  const {rows}=await db.query<{clean:boolean}>(`SELECT NOT EXISTS(SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2)
-   AND NOT EXISTS(SELECT 1 FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2)
-   AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2) AS clean`,[ownerId,id]);
-  return rows[0]?.clean===true;
-}
+export {recognitionExpenseLoanHasNoCommercialRows};
 /** Expired synthetic claims never take over. Caller already owns the chat
  * and request rows under the normal locks. Don't delete any accounting or
  * reuse an ambiguous/corrupt journal, result or prior focus. */

@@ -15,7 +15,9 @@ import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { AssistantProvider } from './analyzer-assistant-provider.ts';
 import { recognitionExpenseLoanFixtureScope } from './analyzer-recognition-expense-loan-fixture.ts';
 import type { RecognitionExpenseLoanFixture } from './analyzer-recognition-expense-loan-fixture.ts';
-import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
+import {isRecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
@@ -122,7 +124,7 @@ type Runtime = Readonly<{
   expenseLoanFixture?:RecognitionExpenseLoanFixture;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
-const counterfactualParserProbes = new WeakSet<Runtime>();
+const counterfactualParserProbes = new WeakSet<object>();
 const stageObservers = new WeakMap<Runtime, StageObserver>();
 const deliveredStageBundles = new WeakSet<readonly RecognitionHttpStageObservation[]>();
 
@@ -458,8 +460,9 @@ function blockedStatus(detail: string): string {
 const observedSourceProof = ({ expectedTask, obligations, node }: Meaning): ObservedSourceProof =>
   ({ expectedTask, obligations, node });
 
-async function executeTurn(context: NextRecognitionPublicationContext, runtime: Runtime, deadline: number,
-  captureStage?: (value: RecognitionHttpStageObservation) => void) {
+type ExecutionRuntime=Omit<Runtime,'credentials'|'fetcher'>;
+async function executeTurn(context: NextRecognitionPublicationContext, runtime: ExecutionRuntime, deadline: number,
+  captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test') {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const { question: original, requestId } = context.environment;
   if(context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId===requestId){
@@ -991,10 +994,26 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     release: async () => {},
   };
   const result = await coordinateRecognitionTurn({ requestId, original, basis: context.basis,
-    certificate, deploymentScope: 'test', primaryProfileId: certificate?.primaryProfileId ?? 'no-model',
+    certificate, deploymentScope, primaryProfileId: certificate?.primaryProfileId ?? 'no-model',
     deadline, tailMs: 2000, maxOutputTokens: 200 }, ports);
   if (result.status !== 'committed') throw new HttpError(409,
     result.status === 'blocked' ? blockedStatus(result.detail) : 'AI_STATE_CHANGED');
+}
+
+const deterministicExecution:ExecutionRuntime=Object.freeze({
+ certificate:null,countTokens:refused,
+});
+
+/** Existing Recognition/C10 execution, with no test observer, fixture,
+ * model allocation or credential transport admitted. Server startup does
+ * not select this callable without separately issued composition authority. */
+export function executeDeterministicRecognitionHttpRequest(
+ pool:StoreArgs[0],userId:StoreArgs[1],value:StoreArgs[2],runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5],
+){
+ if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
+ const deadline=performance.now()+45000;
+ return runDeterministicRecognitionPublicationRequest(pool,userId,value,runtime,key,authorize,
+  context=>executeTurn(context,deterministicExecution,deadline,undefined,runtime.version));
 }
 
 export function executeRecognitionHttpRequest(

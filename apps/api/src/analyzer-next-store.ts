@@ -26,6 +26,10 @@ import {checkedAssistantReceipt} from './assistant-journal.ts';
 import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
 import {nextReceiptPhases,strongDispatchIndex,understandingIndex,weakRecoveryRoute,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
+import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
+import {deterministicRecognitionBinding,isRecognitionDeterministicRuntime,requireDeterministicRecognitionAccess}
+ from './analyzer-recognition-deterministic-runtime.ts';
+import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
 import type {NextDiagnosticCode,NextReviewDecision} from './analyzer-next-turn.ts';
@@ -83,7 +87,7 @@ const canResumeErasure=(recorded:unknown,current:unknown)=>recorded===undefined?
 const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)fail('TASK_REVISION_INVALID');return value as number;};
 
 type RecognitionDispatchRuntime = Readonly<{
- certificate:RecognitionCertificate|null;credentials:unknown;fetcher:typeof fetch;
+ certificate:RecognitionCertificate|null;credentials:unknown;fetcher?:typeof fetch;
  /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
@@ -191,14 +195,25 @@ export function runNextRecognitionPublicationRequest(pool:Pool,userId:string,val
  return runNextStore(pool,userId,value,provider,key,authorize,undefined,transport,execute);
 }
 
+export function runDeterministicRecognitionPublicationRequest(pool:Pool,userId:string,value:unknown,runtime:RecognitionDeterministicRuntime,key:Uint8Array,
+ authorize:NextAuthorize,execute:PublicationExecute):Promise<NextRecognitionPublicationReply>{
+ const transport:RecognitionDispatchRuntime=Object.freeze({certificate:null,credentials:undefined});
+ return runNextStore(pool,userId,value,runtime,key,authorize,undefined,transport,execute);
+}
+
 function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
  authorize:NextAuthorize,execute:NextExecute,transport?:RecognitionDispatchRuntime):Promise<NextReply>;
-function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
+function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider|RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:undefined,transport:RecognitionDispatchRuntime,publicationExecute:PublicationExecute):Promise<NextRecognitionPublicationReply>;
-async function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
+async function runNextStore(pool:Pool,userId:string,value:unknown,authority:AssistantProvider|RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:NextExecute|undefined,transport?:RecognitionDispatchRuntime,
  publicationExecute?:PublicationExecute):Promise<NextReply|NextRecognitionPublicationReply>{
- if(!isAssistantProvider(provider)||provider.pool!==pool)throw new HttpError(503,'AI_UNAVAILABLE');
+ const provider=isAssistantProvider(authority)&&authority.pool===pool?authority:undefined;
+ const deterministic=isRecognitionDeterministicRuntime(authority,pool)?authority:undefined;
+ if(!provider&&(!deterministic||!publicationExecute||!transport||transport.certificate!==null||
+   transport.credentials!==undefined||transport.fetcher!==undefined||Reflect.ownKeys(transport).length!==2))throw new HttpError(503,'AI_UNAVAILABLE');
+ const modelProvider=()=>provider??fail('ASSISTANT_CALL_LIMIT');
+ const binding=deterministic?deterministicRecognitionBinding:provider!.binding;
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const rawText=b.text;
  const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),
@@ -208,7 +223,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const scope={ownerId:userId,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation};
  const recognition=transport?{
   wire:await import('./analyzer-recognition-wire.ts'),dispatch:await import('./analyzer-recognition-dispatch.ts'),
-  http:await import('./assistant-transport.ts'),fetcher:transport.fetcher,credentials:transport.credentials,
+  http:transport.certificate?await import('./assistant-transport.ts'):undefined,fetcher:transport.fetcher,credentials:transport.credentials,
   certificate:structuredClone(transport.certificate),
  }:null;
  // Compare exact authenticated payloads on replay without retaining
@@ -217,9 +232,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const ledgerCalendar=publication?await import('./analyzer-recognition-ledger-window.ts'):undefined;
  const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic);
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
- const selectedEdit=!!publication&&provider.environment==='test'&&transport?.certificate===null&&
+ const selectedEdit=!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
   transport.savingsTargetEditFixtureRequestId===body.id;
  const editLane=selectedEdit?
   (await import('./analyzer-recognition-savings-target-edit-admission.ts')).recognitionSavingsTargetEditAdmission(scope,key):undefined;
@@ -236,12 +251,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const displayPolicy=publicationExecute?await import('./analyzer-recognition-display-policy.ts'):undefined;
  const hashSource=()=>createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
  const selectedAmount=transport?.purchaseAmountFixture?.requestId===body.id;
- if(selectedAmount&&(!publication||provider.environment!=='test'||!provider.policy.projectId.startsWith('test/')||
+ if(selectedAmount&&(!publication||provider?.environment!=='test'||!provider.policy.projectId.startsWith('test/')||
   transport?.certificate!==null||!matchesRecognitionExpenseLoanFixture(transport.purchaseAmountFixture,scope,body.id,hashSource())))
   return fail('AI_REQUEST_CHANGED');
  let amountAdmission:NextRecognitionPublicationContext['purchaseAmountProof'];
  const selectedExpense=transport?.expenseLoanFixture?.requestId===body.id;
- if(selectedExpense&&(!publication||!calendarTrust||provider.environment!=='test'||!provider.policy.projectId.startsWith('test/')||
+ if(selectedExpense&&(!publication||!calendarTrust||provider?.environment!=='test'||!provider.policy.projectId.startsWith('test/')||
   transport?.certificate!==null||!matchesRecognitionExpenseLoanFixture(transport?.expenseLoanFixture,scope,body.id,hashSource())))
   return fail('AI_REQUEST_CHANGED');
  let expenseAdmission:Readonly<{source:RecognitionExtractionSource;proof:NonNullable<ReturnType<typeof bindRecognitionExpenseLoanSource>>}>|undefined;
@@ -321,7 +336,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  };
  const submitted=recognition?createHmac('sha256',key).update('recognition-input/1\0'+
   stableJSON({userId,...body,text:rawText})).digest('hex'):undefined;
- const request={version:nextStoreVersion,body,binding:provider.binding,...(recognition?{
+ const request={version:nextStoreVersion,body,binding,...(recognition?{
   recognition:{protocol:recognition.dispatch.recognitionContract.transportVersion,submitted,
    ...(publication?{publication:recognitionCheckpointVersion}:{}),
    certificate:recognition.wire.recognitionDigest(recognition.certificate)},
@@ -375,7 +390,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   return row?.conversation??null;
  };
  const current=async(db:PoolClient)=>{
-  await authorize(db);const workspace=await prepareFinance(db,userId);
+  await authorize(db);
+  const workspace=await prepareFinance(db,userId);
+  if(deterministic)await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
   const chat=(await db.query<{epoch:string;erasureRevision:string}>(
    'SELECT epoch,erasure_revision::text AS "erasureRevision" FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2 FOR SHARE',
    [userId,body.chatId])).rows[0];
@@ -428,7 +445,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,lane]);
  const retireStaleEdit=async(db:PoolClient,id:string)=>{
   // Never run this cleanup from an ordinary Legacy request/claim.
-  if(!publication||!recognition||provider.environment!=='test')return false;
+  if(!publication||!recognition||provider?.environment!=='test')return false;
   const {retireStaleSavingsTargetEditLocked}=await import('./analyzer-recognition-savings-target-edit-pending.ts');
   return retireStaleSavingsTargetEditLocked(db,scope,id,key,transport?.savingsTargetEditFixtureRequestId===undefined);
  };
@@ -517,7 +534,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       if(!await canReadPlanned(db)||!reader||!fixture)return fail('AI_CHAT_PROTOCOL_CHANGED');
       const {readRecognitionPlannedObligationReplayLocked}=await import('./analyzer-recognition-obligation-list-replay.ts');
       const visible=await readRecognitionPlannedObligationReplayLocked(db,scope,body.id,key,{
-       certificateDigest:recognition!.wire.recognitionDigest(recognition!.certificate),binding:provider.binding as unknown as JsonObject,
+       certificateDigest:recognition!.wire.recognitionDigest(recognition!.certificate),binding:binding as unknown as JsonObject,
        recordedBasis:reader.recognitionBasis,
        restoreCurrent:(connection,owned,head)=>isDeepStrictEqual(owned,scope)?canReadPlanned(connection,head):Promise.resolve(false),
        acceptVerifiedCurrent:proof=>fixture.confirmSyntheticPlannedObligationReplay(transport?.plannedObligationFixture,pool,db,scope,body.id,proof),
@@ -663,7 +680,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const retiredEdit=pendingEdit?await retireStaleEdit(db,pendingEdit.id):false;
    const pendingExpense=pendingRows.length===1&&(!!pendingRows[0]?.expense!==!!pendingRows[0]?.amount)&&!pendingRows[0]!.planned&&!pendingRows[0]!.edit&&!pendingRows[0]!.loanView&&!pendingRows[0]!.sectionEdit&&!pendingRows[0]!.sectionRestore?pendingRows[0]:null;
    let retiredExpense=false;
-   if(pendingExpense&&publication&&provider.environment==='test'&&provider.policy.projectId.startsWith('test/')){
+   if(pendingExpense&&publication&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/')){
     // A follow-up or rollback can clear exactly one owned, inactive,
     // unpaid probe. Never take over, and never unblock around a live or
     // ambiguous owner. Both this and the final admission hold the chat lock.
@@ -928,7 +945,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(recognition&&sourceRetired)fail('AI_STATE_CHANGED');
    try{await checkCurrent(db);}catch(error){retireSource();throw error;}
   };
-  const strong=recognition?undefined:provider.strongForNextRequest?.();
+  const strong=recognition?undefined:modelProvider().strongForNextRequest?.();
   const initial=await within(async db=>{
    await guard(db);
    const run=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
@@ -959,6 +976,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     }
    }
    const checkpoint=await savedContext(db);
+   if(deterministic&&(recovered.calls.length||recovered.route||
+      !await recognitionHasNoCommercialRows(db,userId,body.id)))return fail('AI_COST_RECONCILIATION_REQUIRED');
    if(requiresExpense&&(checkpoint||recovered.calls.length||recovered.route||recovered.result||recovered.conversation||rows.length||
      !await recognitionExpenseLoanHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
    if(requiresEdit&&(recovered.calls.length||recovered.route||recovered.conversation||recovered.result||rows.length))
@@ -1006,7 +1025,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   const receipt=initial.receipt;
   const assertReceipt=()=>{
    if(!validNextReceiptRoute(receipt)||(requiresStrictCalculatorReply||requiresPlanned||requiresExpense)&&receipt.calls.length||recognition&&(receipt.route||receipt.calls.length>1)||
-    receipt.route&&(weakRecoveryRoute(receipt)?provider.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
+    receipt.route&&(weakRecoveryRoute(receipt)?provider?.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
   // Compare the exact existing slots under their row lock before an
@@ -1032,19 +1051,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    assertReceipt();
    const strongIndex=strongDispatchIndex(receipt);
    if(index!==receipt.calls.length||index>=nextReceiptPhases(receipt).length)fail('ASSISTANT_CALL_LIMIT');
-   const policy=index===strongIndex?strong?.policy:provider.policy;
+   const policy=index===strongIndex?strong?.policy:modelProvider().policy;
    if(recognition&&(!activeQuote||index!==0||receipt.calls.length!==0))fail('ASSISTANT_CALL_LIMIT');
    const expectedBound=recognition?activeQuote?.bound:index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
-    inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:provider.model.bound;
+    inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:modelProvider().model.bound;
    if(!policy||!isDeepStrictEqual(bound,expectedBound))return fail('ASSISTANT_MODEL_CHANGED');
-   await reserveAssistantCall(db,userId,body.id,index,fingerprint,bound,claim.row,provider,'cashneuro-analyzer-next/1',policy,true);
+   await reserveAssistantCall(db,userId,body.id,index,fingerprint,bound,claim.row,modelProvider(),'cashneuro-analyzer-next/1',policy,true);
   };
   const journal:AssistantJournal={receipt,persist,
    reserve:(index,bound)=>within(db=>reserve(db,index,bound)),
    async settle(index,usage){const changed=await within(db=>settleAssistantCall(db,userId,body.id,index,usage));if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');},
    async recordDispatch(index,bound,call,deadline){
     if(call.state!=='sent'||call.phase!==nextReceiptPhases(receipt)[index]||call.usage!==undefined||'value' in call)fail('ASSISTANT_JOURNAL_INVALID');
-    await awaitDispatchAdmission(provider.policy.projectId,stopAt=>dispatchTransaction(pool,userId,stopAt,async db=>{
+    await awaitDispatchAdmission(modelProvider().policy.projectId,stopAt=>dispatchTransaction(pool,userId,stopAt,async db=>{
      await reserve(db,index,bound);
      assertDispatchTime(stopAt);
      await writeReceipt(db,{...receipt,calls:[...receipt.calls,call]});
@@ -1127,9 +1146,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     if(requiresSavedView||requiresSectionChainContinuation||requiresPlanned||requiresEdit||requiresExpense)return fail('AI_STATE_CHANGED');
     if(requiresStrictCalculatorReply)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
     if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
-    if(!certificate||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
-     !isDeepStrictEqual(quote.certificate.price,provider.policy.price)||quote.bound.modelVersion!==provider.model.bound.modelVersion||
-     quote.bound.inputTokens>provider.model.bound.inputTokens||quote.bound.outputTokens>provider.model.bound.outputTokens)fail('ASSISTANT_MODEL_CHANGED');
+    if(!certificate||!http||!fetcher||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
+     !isDeepStrictEqual(quote.certificate.price,modelProvider().policy.price)||quote.bound.modelVersion!==modelProvider().model.bound.modelVersion||
+     quote.bound.inputTokens>modelProvider().model.bound.inputTokens||quote.bound.outputTokens>modelProvider().model.bound.outputTokens)return fail('ASSISTANT_MODEL_CHANGED');
     // Keep the existing journal and atomic reservation. No quote is trusted
     // merely because its fields are equal: enforce the issued exact bytes.
     dispatch.recognitionDispatchBody(quote,certificate!);
@@ -1471,6 +1490,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        if(issuedCalculatorContinuation)consumed=target.checkpoint;
       }
       if(performance.now()>=deadline)return fail('ASSISTANT_TURN_DEADLINE');
+      if(deterministic&&(receipt.calls.length||receipt.route||!await recognitionHasNoCommercialRows(db,userId,body.id)))
+       return fail('AI_COST_RECONCILIATION_REQUIRED');
       if(!await sameStoredSlots(db))return fail('AI_STATE_CHANGED');
       const slot=receipt.calls[0];
       // The ambiguous dispatch marker and its hold are authoritative. Never

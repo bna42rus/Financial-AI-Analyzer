@@ -16,15 +16,17 @@ const contracts = Object.freeze({
   'plan.schema.json': '2ac4430b29a3a53baa36753c219a613490328c772cef731c4cf30f78a24801ee',
   'request-byte-policy.json': '6d5c4b0c519281a5a79eed0fcf982624371248f51d09aa6f08b2537bc2125e70',
 });
-// Files which select the HTTP runtime. A changed dispatcher is unreviewed,
-// never implicitly release-ready. Feature work underneath this boundary
-// can continue on later exact SHAs without changing the boot audit.
+// Reviewed route selection only. Ordinary main does not supply Recognition
+// authority; the additional entry point can only compose an opted-in local
+// test/development API and disposable DB. These pins cannot attest feature,
+// model, source or release readiness; all release gates below stay closed.
 const auditedBoot = Object.freeze({
   'apps/api/src/main.ts': 'd8480e73b917b5fce835c0fcc336b27212490c0c602e42af16cc29ad952f3fc3',
-  // Independently reviewed test-only bootstrap: the expense and purchase
-  // fixtures are only passed to the scoped transcript verifier. There is
-  // still no second argument at the production createServer call site.
-  'apps/api/src/server.ts': '0f7c4edeaf6df7dca055ade8d1adaa6ba6902a70b12127f8c3ab90d7324f4dfb',
+  'apps/api/src/server.ts': 'be37a510b462c6ab834741621005afb0199170ab7f256db326cfb6fa87826cf3',
+  'apps/api/src/analyzer-next-config.ts': '87f7d483d261c422f4d536ebeb9ccc25089851da95a28afb3fcf5d7dfea1ea85',
+  'apps/api/src/analyzer-recognition-local-composition.ts': '5d59cc1a5d54990fc459f1346b89a54e52a8c68ed58d050dd3584e6756366998',
+  'apps/api/src/analyzer-recognition-local-policy.ts': '5624a1b86ddc2fbcaf5616f269109466fc4241645ba66707c42496f9ebd799bf',
+  'apps/api/src/analyzer-recognition-deterministic-runtime.ts': '2a918a82f3d0e6b72d2da43cda0e3069a8a933169a49fc19c54071fba8ce282c',
 });
 
 const unsatisfiedAdmissions = Object.freeze([
