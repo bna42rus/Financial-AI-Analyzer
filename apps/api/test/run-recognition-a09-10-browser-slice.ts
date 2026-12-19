@@ -41,7 +41,8 @@ function need(v:unknown,code:string): asserts v{if(!v)fail(code);}
 const repo=fileURLToPath(new URL('../../../',import.meta.url));
 const sha=(v:Buffer)=>createHash('sha256').update(v).digest('hex');
 const originalFixtureSha256='c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1';
-const caseId='empty-goal-advice/goal-price-change-baseline';
+const variantIds=['goal-price-change-baseline','goal-price-change-conversational','goal-price-change-structural','goal-price-change-boundary'] as const;
+type Variant=(typeof variantIds)[number];
 const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
 function target(){
  need(!git('status','--porcelain','--untracked-files=normal'),'CLEAN_TARGET_REQUIRED');
@@ -119,14 +120,15 @@ async function assertRendered(article:Locator,answer:Answer,payload:Payload,priv
  need(privatePins.every(pin=>!dom.includes(pin)),'CUSTOMER_PRIVATE_MARKER');
 }
 
-async function run(cache:string){
+async function run(cache:string,variant:Variant){
+ const caseId='empty-goal-advice/'+variant;
  need(isAbsolute(cache)&&localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL),'LOOPBACK_PRIVATE_FIXTURE_REQUIRED');
  const permissions=await lstat(cache);
  need(await realpath(cache)===cache&&relative(repo,cache).startsWith('..'+sep)&&permissions.isDirectory()&&
   permissions.uid===process.getuid?.()&&(permissions.mode&0o077)===0&&!(await readdir(cache)).length,'PRIVATE_OUTPUT');
  const exact=target(),path=join(repo,'docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json');
  const bytes=await readFile(path);need(await realpath(path)===path&&sha(bytes)===originalFixtureSha256,'PINNED_PUBLIC_SOURCE');
- const fixture=parseAcceptanceFixture(bytes.toString('utf8')),scenario=fixture.scenarios.find(x=>x.id==='goal-price-change-baseline');
+ const fixture=parseAcceptanceFixture(bytes.toString('utf8')),scenario=fixture.scenarios.find(x=>x.id===variant);
  need(fixture.corpus==='public_dev'&&fixture.dataSet==='empty_workspace'&&scenario?.turns.length===2&&
   scenario.turns.every(t=>t.route==='server'&&t.status==='completed'&&t.checks.length===23),'PINNED_PUBLIC_BASELINE');
  const runtimeRelease=(await assistantRuntimeManifest()).sourceSha256;
@@ -372,7 +374,9 @@ async function run(cache:string){
    if(ordinal===1){
     const first=savings(seen[0]!.answer.answer.calculation),second=savings(answer.answer.calculation);
     const {targetRubles:oldTarget,...oldInput}=first.input,{targetRubles:newTarget,...newInput}=second.input;
-    need(oldTarget==='50000'&&newTarget==='60000'&&same(oldInput,newInput)&&same(first.rows,second.rows),'ONLY_TARGET_CHANGED');
+    // The exact old and new targets were independently asserted by each
+    // unmodified frozen fixture. Hold every other input and row invariant.
+    need(oldTarget!==newTarget&&same(oldInput,newInput)&&same(first.rows,second.rows),'ONLY_TARGET_CHANGED');
 
     phase='FOREIGN_ACTOR';
     // Negative only: this actual other active browser session has an allowlisted
@@ -419,7 +423,7 @@ async function run(cache:string){
    (await inspect(actor.id))?.sealSha256===workspace.sealSha256&&(await inspect(other.id))?.sealSha256===foreignWorkspace.sealSha256&&
    turnsSent===2&&!unexpected&&!providerAttempts&&!pageErrors&&!routeError&&checks===46&&same(target(),exact),'EXACT_SLICE_TERMINAL');
   return {version:'cashneuro-public-a09-10-browser-slice/1',target:exact,caseId,originalFixtureSha256,
-   scope:'baseline_two_turns_only',browser:'chromium_desktop_loopback',actualTurns:2,oldChecks:checks,paidCalls:0,
+   scope:variant==='goal-price-change-baseline'?'baseline_two_turns_only':'one_original_variant_two_turns_only',browser:'chromium_desktop_loopback',actualTurns:2,oldChecks:checks,paidCalls:0,
    authorizedCurrentReloads:2,formerAnswerSuppressed:true,otherActiveActorDenied:true,
    deferredChildStoresNoNativeAnswer:true,admission:'BLOCKED',presentation:'NOT_RUN'};
  }catch(error){
@@ -431,9 +435,9 @@ async function run(cache:string){
  }
 }
 try{
- const [cache,...extra]=process.argv.slice(2);
- need(cache&&!extra.length,'USAGE');
- console.log(JSON.stringify(await run(cache),null,2));
+ const [cache,variant='goal-price-change-baseline',...extra]=process.argv.slice(2);
+ need(cache&&!extra.length&&variantIds.some(id=>id===variant),'USAGE');
+ console.log(JSON.stringify(await run(cache,variant as Variant),null,2));
 }catch(error){
  const reason=error instanceof Error&&/^A09_10_BROWSER_[A-Z_]+$/u.test(error.message)?error.message:FAIL_PREFIX+'FAILED';
  console.error(JSON.stringify({version:'cashneuro-public-a09-10-browser-slice/1',admission:'BLOCKED',presentation:'NOT_RUN',reason}));
