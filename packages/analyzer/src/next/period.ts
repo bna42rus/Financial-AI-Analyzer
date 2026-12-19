@@ -4,6 +4,8 @@
 import {dateFact} from '../../../finance-core/src/model.ts';
 import {parseOperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
+import {civilDayWindow,civilDayWindowSurfaces} from '../civil-day-window.ts';
+import type {CivilDayWindowSurface} from '../civil-day-window.ts';
 import {periodLiteral} from '../task-literals.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
@@ -143,7 +145,33 @@ export function monthHalfPeriods(question:string):{first:Required<Period>;second
   return {first:{from,through:firstThrough},second:{from:boundary,through},boundary};
  }catch{return null;}
 }
-function literal(quote:string,date:string,previous:Period,allowBareTypos=true,reference:Period=previous,strict=false):Period{
+function resolveDayWindow(span:CivilDayWindowSurface,date:string,reference:Period):Period{
+ if(!span.valid)fail('TASK_PERIOD_DAY_RANGE_UNSUPPORTED');
+ const relation=span.yearRel??(span.prefixContext?'того же года':null);
+ let year=span.year;
+ if(relation){
+  if(relation==='того же года'){
+   if(!reference.from||!reference.through)fail('TASK_PERIOD_YEAR_CONTEXT_REQUIRED');
+   try{parseOperationsFilter(reference);}catch{fail('TASK_PERIOD_YEAR_CONTEXT_REQUIRED');}
+   if(reference.from.slice(0,4)!==reference.through.slice(0,4))fail('TASK_PERIOD_YEAR_AMBIGUOUS');
+   const previous=Number(reference.from.slice(0,4));
+   if(year!==undefined&&year!==previous)fail('TASK_PERIOD_YEAR_CONFLICT');
+   year=previous;
+  }else{
+   const relative=resolveLexeme('time_relation',relation.split(' ')[0]!,false);
+   if(relative.status!=='known')fail('TASK_PERIOD_YEAR_QUALIFIER_UNSUPPORTED');
+   year=Number(date.slice(0,4))+(relative.key==='previous'?-1:relative.key==='next'?1:0);
+  }
+ }
+ return civilDayWindow(date,span.first,span.last,span.month,year);
+}
+function literal(quote:string,date:string,previous:Period,allowBareTypos=true,reference:Period=previous,strict=false,
+  civilAlreadyScanned=false):Period{
+ if(!civilAlreadyScanned){
+  const text=quote.trim().replace(/[.!?]$/u,'');
+  const civilWindow=civilDayWindowSurfaces(text).find(span=>span.start===0&&span.end===text.length);
+  if(civilWindow)return resolveDayWindow(civilWindow,date,reference);
+ }
  const source=quote.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/[(),]/gu,' ').replace(/\s+/gu,' ').trim();
  let normalized=source.replace(/^(?:за|в)\s+/u,'').replace(/[.?!]$/u,'').trim().replace(/^(\p{L}+)\s*[-–—]\s*(\d{4})$/u,'$1 $2')
   .replace(/^(январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[её]м|ю)(?=\s|$)/u,'$1ь')
@@ -201,12 +229,19 @@ export function periodFacts(question:string,date:string,previous:Period={},refer
  // larger range cannot disappear while matching a convenient smaller token.
  const tokens=[...question.matchAll(/[\p{L}\p{N}]+(?:[-./][\p{L}\p{N}]+)*|[—–]/gu)];
  const bareContext=/^(?:(?:а|теперь|тогда|покажи|выведи)\s+)*(?:(?:за|в)\s+)?[\p{L}]+\.?[?!]*$/iu.test(question.trim());
- const found:{start:number;end:number;period:Period}[]=[];
+ const civilWindows=civilDayWindowSurfaces(question);
+ const quotedWindows=[...question.matchAll(/«[^»\n]*»|["“][^"”\n]*["”]|'[^'\n]*'/gu)].flatMap(m=>
+  civilDayWindowSurfaces(m[0].slice(1,-1)).length?[{start:m.index!,end:m.index!+m[0].length}]:[]);
+ const reserved=[...civilWindows,...quotedWindows];
+ const found:{start:number;end:number;period:Period}[]=civilWindows.map(span=>({...span,period:resolveDayWindow(span,date,reference)}));
  const blocked:{start:number;end:number}[]=[];
  for(let i=0;i<tokens.length;i++)for(let j=i;j<Math.min(tokens.length,i+8);j++){
   const start=tokens[i]!.index!,end=tokens[j]!.index!+tokens[j]![0].length;
   if(end-start>200)break;
-  try{const period=literal(question.slice(start,end),date,previous,bareContext,reference);found.push({start,end,period});}catch(error){if(error instanceof TypeError&&/^TASK_PERIOD_(?:YEAR_|DAY_LIST_|SEASON_)/u.test(error.message))blocked.push({start,end});continue;}
+  // A day window owns both endpoints, month and qualifier. Do not turn
+  // an interior token into different evidence or expand via a second parse.
+  if(reserved.some(span=>start<span.end&&end>span.start))continue;
+  try{const period=literal(question.slice(start,end),date,previous,bareContext,reference,false,true);found.push({start,end,period});}catch(error){if(error instanceof TypeError&&/^TASK_PERIOD_(?:YEAR_|DAY_LIST_|SEASON_)/u.test(error.message))blocked.push({start,end});continue;}
   if(found.length>64)fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
  }
  // An unresolved qualifier must not leave a smaller bare-month interpretation.
@@ -221,7 +256,9 @@ export function periodFacts(question:string,date:string,previous:Period={},refer
  }
  const proven=found.filter(a=>!blocked.some(b=>b.start<=a.start&&b.end>=a.end));
  const maximal=proven.filter(a=>!proven.some(b=>b!==a&&b.start<=a.start&&b.end>=a.end&&(b.start<a.start||b.end>a.end)));
- return maximal.map(f=>({...f,source:question.slice(f.start,f.end)}));
+ const inferred=civilWindows.some(s=>s.year===undefined&&!s.yearRel&&!s.prefixContext);
+ if(inferred&&maximal.some(row=>!same(row.period,maximal[0]!.period)))fail('TASK_PERIOD_YEAR_AMBIGUOUS');
+ return maximal.map(({start,end,period})=>({start,end,period,source:question.slice(start,end)}));
 }
 export function periodExpression(expression:string,question:string,date:string,previous:Period={},reference:Period=previous):Period{
  if(!question||question.length>2000||!expression||expression.length>2000)fail('TASK_PERIOD_UNSUPPORTED');

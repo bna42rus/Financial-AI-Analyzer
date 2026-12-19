@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {periodExpression,seasonSource} from '../src/next/period.ts';
+import {profileCalendar} from '../src/assistant-plan.ts';
+import {periodExpression,periodFacts,seasonSource} from '../src/next/period.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {prepareTask,emptyState} from '../src/next/tasks.ts';
 import {pilotPreparationMatches,pilotCases} from '../src/next/pilot.ts';
@@ -155,4 +156,61 @@ test('ambiguous season surfaces as clarification before reading financial rows',
  assert.equal(result.status,'ambiguous');
  assert.equal('code' in result?result.code:null,'TASK_PERIOD_SEASON_YEAR_REQUIRED');
  assert.equal(session.snapshot().history.length,0);
+});
+
+test('same-month civil ranges are inclusive, preserve both endpoints and use only the authorized local day',()=>{
+ const date='2026-01-05';
+ for(const [text,from,through] of [
+  ['Расходы с 4 по 5 октября включительно.','2025-10-04','2025-10-05'],
+  ['С 1 по 3 октября включительно: сколько потратил?','2025-10-01','2025-10-03'],
+  ['Расходы за 1–3 января','2026-01-01','2026-01-03'],
+  ['За 1 - 3 января','2026-01-01','2026-01-03'],
+  ['С 28 по 29 февраля (2024).','2024-02-28','2024-02-29'],
+  ['С 28 по 29 февраля, 2024.','2024-02-28','2024-02-29'],
+  ['За 29–29 февраля 2024 года','2024-02-29','2024-02-29'],
+  ['Траты с 1 до 3 мая включительно','2025-05-01','2025-05-03'],
+ ] as const){
+  const facts=periodFacts(text,date);assert.equal(facts.length,1,text);
+  assert.deepEqual(facts[0]!.period,interval(from,through),text);
+  assert.equal(facts[0]!.source,text.slice(facts[0]!.start,facts[0]!.end),text);
+  assert.deepEqual(periodExpression(from+'/'+through,text,date),interval(from,through),text);
+ }
+ const clock=new Date('2026-01-01T00:30:00.000Z');
+ const moscow=profileCalendar(clock,'Europe/Moscow'),western=profileCalendar(clock,'America/Los_Angeles');
+ const phrase='Расходы за 1–3 января';
+ assert.deepEqual(periodFacts(phrase,moscow.currentDate)[0]!.period,interval('2026-01-01','2026-01-03'));
+ assert.deepEqual(periodFacts(phrase,western.currentDate)[0]!.period,interval('2025-01-01','2025-01-03'));
+});
+
+test('invalid, unbounded and ambiguous day range evidence never falls back to a named month or the UI period',()=>{
+ const today='2026-12-17';
+ for(const question of ['С 5 по 4 октября','За 0–3 октября','За 1–32 октября','Расходы с 1 по 31 ноября',
+  'За 28–29 февраля 2025','Расходы с 1 по 3 октября 123','Расходы с 1 по 3 октября 0000',
+  'Расходы за 1--3 октября','Расходы за 1−3 октября','Расходы за 1 – – 3 октября',
+  'Расходы за 1– октября','Расходы за 1,5–3 октября','Расходы за 1–3,5 октября',
+  'Расходы за 1–3 «Магазин» октября','Расходы с 1 до 3 октября','Расходы с 1 по 3 октября не включительно',
+ ]) {
+  assert.throws(()=>periodFacts(question,today),/TASK_PERIOD_DAY_RANGE_/,question);
+  assert.throws(()=>periodExpression('2026-10',question,today),/TASK_PERIOD_DAY_RANGE_/,question);
+ }
+ const quoted='Расходы по категории «1–3 октября» за ноябрь 2026';
+ assert.deepEqual(periodFacts(quoted,today).map(f=>f.period),[interval('2026-11-01','2026-11-30')]);
+ assert.throws(()=>periodFacts('Сравни 1–3 октября и 4–5 октября',today),/TASK_PERIOD_YEAR_AMBIGUOUS/);
+ assert.equal(periodFacts('Сравни 1–3 октября 2024 и 4–5 октября 2025',today).length,2);
+ assert.throws(()=>periodExpression('2026-10','За 1–3 октября',today),/TASK_PERIOD_EVIDENCE_MISMATCH/);
+ const intent={...retained.intent,parameters:{...retained.intent.parameters,conditions:[]}};
+ assert.throws(()=>prepareTask(emptyState(scope),{...env,date:today,question:'Сколько расходов за 1–32 октября?'},intent),/TASK_PERIOD_DAY_RANGE_/);
+ const good=prepareTask(emptyState(scope),{...env,date:today,question:'Сколько расходов за 1–3 октября?'},intent);
+ assert.equal(good.status,'ready');
+ if(good.status!=='ready'||good.task.kind!=='read')assert.fail('Expected a bounded read');
+ assert.deepEqual(good.task.node.query.filter,{accountIds:[account],from:'2026-10-01',through:'2026-10-03'});
+});
+test('a previous full month is a completed calendar month, including leap day and a year boundary',()=>{
+ for(const [today,from,through] of [
+  ['2024-03-01','2024-02-01','2024-02-29'],
+  ['2025-03-20','2025-02-01','2025-02-28'],
+  ['2026-01-23','2025-12-01','2025-12-31'],
+ ]) for(const query of ['Мои расходы за прошлый полный месяц.','Расходы за предыдущий полный календарный месяц','Расходы в прошлом полном месяце']) {
+  assert.deepEqual(periodFacts(query,today!).map(f=>f.period),[interval(from!,through!)]);
+ }
 });

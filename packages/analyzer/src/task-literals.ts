@@ -59,7 +59,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     const offset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
     return { from: plusDays(today, -offset - (isPast ? 7 : 0)), through: isPast ? plusDays(today, -offset - 1) : today };
   }
-  if (/^(?:(?:прошлый|предыдущий|прошедший|минувший) (?:календарный )?месяц|(?:календарный )?месяц (?:перед (?:нынешним|текущим)|до (?:нынешнего|текущего)))(?:,? (?:строго )?от (?:его )?первого до (?:его )?последнего числа)?$/u.test(s)) {
+  if (/^(?:(?:прошлый|предыдущий|прошедший|минувший) (?:полный )?(?:календарный )?месяц|(?:прошлом|предыдущем|прошедшем|минувшем) (?:полном )?(?:календарном )?месяце|(?:календарный )?месяц (?:перед (?:нынешним|текущим)|до (?:нынешнего|текущего)))(?:,? (?:строго )?от (?:его )?первого до (?:его )?последнего числа)?$/u.test(s)) {
     const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
     return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
   }

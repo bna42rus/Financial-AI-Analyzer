@@ -7,7 +7,9 @@ type Gate=Parameters<typeof verifyStatementCalendarReceipt>[1];
 type Profile=Gate['profiles'] extends ReadonlyMap<string,infer V>?V:never;
 export type OperatorStatementArchive=Readonly<{archiveVersion:'cashneuro-operator-statement-source/1'}>;
 type Approval=Profile & Readonly<{profileId:string;verifierId:string;sourceBank:string}>;
-const approvals=new WeakMap<OperatorStatementArchive,{profile:Approval;key:Uint8Array}>();
+type SyntheticScope=Readonly<{ownerId:string;generation:string;files:readonly Readonly<{fileId:string;accountId:string}>[]}>;
+const approvals=new WeakMap<OperatorStatementArchive,{profile:Approval;key:Uint8Array;scope?:SyntheticScope}>();
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u;
 const label=/^[a-z][a-z0-9_-]{0,80}$(?![\s\S])/u;
 /** A future reviewed composition root may construct this with an independently
  * vetted verifier+profile pin and its dedicated application receipt-verification
@@ -19,6 +21,19 @@ export function openOperatorStatementArchive(p:Approval,key:Uint8Array):Operator
   !(key instanceof Uint8Array)||key.byteLength!==32)throw new TypeError('STATEMENT_SOURCE_PROFILE_INVALID');
  const handle=Object.freeze({archiveVersion:'cashneuro-operator-statement-source/1' as const});
  approvals.set(handle,{profile:Object.freeze({...p}),key:Uint8Array.from(key)});
+ return handle;
+}
+/** HTTP fixture can only consume a separately pinned artificial operator
+ * proof and the configured single owner, generation, files AND accounts. */
+export function openSyntheticStatementArchiveForHttp(key:Uint8Array,scope:SyntheticScope):OperatorStatementArchive{
+ if(!/^synthetic-source-archive-[a-f0-9]{16}$/u.test(scope.ownerId)||!uuid.test(scope.generation)||
+    !Array.isArray(scope.files)||!scope.files.length||scope.files.length>20||
+    scope.files.some(f=>!uuid.test(f.fileId)||!uuid.test(f.accountId))||new Set(scope.files.map(f=>f.fileId)).size!==scope.files.length)
+  throw new TypeError('STATEMENT_SOURCE_FIXTURE_INVALID');
+ const handle=openOperatorStatementArchive({sourceBank:'tbank',profileId:'synthetic-http-archive',verifierId:'independent-http-example',
+  keyId:'synthetic-http-receipt',hash:'8'.repeat(64),authority:'trusted_declaration_reader',sourceZone:'Europe/Moscow',tzdb:process.versions.tz!},key);
+ approvals.get(handle)!.scope=Object.freeze({ownerId:scope.ownerId,generation:scope.generation,
+  files:Object.freeze(scope.files.map(f=>Object.freeze({fileId:f.fileId,accountId:f.accountId})))});
  return handle;
 }
 export function retireOperatorStatementArchive(h:OperatorStatementArchive){
@@ -35,6 +50,10 @@ export async function readOperatorStatementArchive(h:OperatorStatementArchive,db
  owner:string,generation:string,ids:readonly string[]):Promise<ReadonlyMap<string,PrivateEvidence>> {
  const admission=approvals.get(h),out=new Map<string,PrivateEvidence>();
  if(!admission||!ids.length||ids.length>1000)return out;
+ const scope=admission.scope;
+ if(scope&&(scope.ownerId!==owner||scope.generation!==generation))return out;
+ const requested=scope?ids.filter(id=>scope.files.some(f=>f.fileId===id)):ids;
+ if(!requested.length)return out;
  const p=admission.profile,profiles=new Map([[p.profileId,p]]);
  // The corresponding operator trigger takes the exclusive transaction lock.
  // Never wait behind a mutation: its evidence is unavailable to this read.
@@ -54,9 +73,10 @@ export async function readOperatorStatementArchive(h:OperatorStatementArchive,db
    AND f.bank=$11 AND NOT f.blocked AND f.cancelled_at IS NULL AND b.status IN ('completed','partial')
    AND a.archive_version=1 AND a.verifier_id=$4 AND a.profile_id=$5 AND a.profile_hash=$6 AND a.key_id=$7
    AND a.authority=$8 AND a.source_zone=$9 AND a.tzdb=$10 AND a.basis='operation' LIMIT 1001`,
-   [owner,generation,ids,p.verifierId,p.profileId,p.hash,p.keyId,p.authority,p.sourceZone,p.tzdb,p.sourceBank]);
+   [owner,generation,requested,p.verifierId,p.profileId,p.hash,p.keyId,p.authority,p.sourceZone,p.tzdb,p.sourceBank]);
  if(rows.rows.length>1000||approvals.get(h)!==admission)return out;
  for(const r of rows.rows){
+  if(scope&&!scope.files.some(f=>f.fileId===r.file_id&&f.accountId===r.account_id))continue;
   const declaration=Object.freeze({version:statementCalendarReceiptVersion,ownerId:r.user_id,generation:r.generation,batchId:r.batch_id,
    fileId:r.file_id,accountId:r.account_id,basis:r.basis,from:r.d_from,through:r.d_through,declaredRows:r.declared_rows,
    sourceStateDigest:r.source_state_digest,authority:r.authority,profileId:r.profile_id,profileHash:r.profile_hash,keyId:r.key_id,

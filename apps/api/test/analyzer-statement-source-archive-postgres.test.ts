@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import {randomBytes,randomUUID,createHmac} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {postgresFixture} from './postgres.ts';
 import {prepareFinance,financeView} from '../src/finance.ts';
@@ -8,8 +8,7 @@ import {seedAnalyzerStandardLedger} from '../src/analyzer-standard-ledger.ts';
 import {seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
 import {openOperatorStatementArchive,retireOperatorStatementArchive,readOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
 import {readExactRecognitionCalendarWindow,readRecognitionCalendarSnapshots,recognitionCalendarTrust,verifiesRecognitionLedgerWindows} from '../src/analyzer-recognition-ledger-window.ts';
-import {statementCalendarReceiptVersion,statementSourceRowsDigest} from '../src/analyzer-statement-calendar-proof.ts';
-import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
+import {recordIndependentSyntheticArchive} from './recognition-operator-statement-evidence.ts';
 
 test('a pinned independent synthetic attestation must still match effective SQL rows, both accounts, calendar and current authorization',async()=>{
  const pg=await postgresFixture(),key=randomBytes(32);
@@ -37,22 +36,7 @@ test('a pinned independent synthetic attestation must still match effective SQL 
   assert.equal(recognitionCalendarTrust(),undefined);
   assert.equal(await read(),null);
   const snaps=await within(owner,db=>readRecognitionCalendarSnapshots(db,basis,fixture.files));
-  // Synthetic independent source supplies the one known amount and empty second account,
-  // not a digest blindly copied from the queried DB. The existing app seal is not a bank proof.
-  for(const seed of fixture.seeds){
-   const snapshot=snaps.get(seed.fileId)!;assert.ok(snapshot);assert.equal(snapshot.statement.accountId,seed.accountId);
-   const sourceRowsDigest=statementSourceRowsDigest(seed.rows,seed.accountId);assert.ok(sourceRowsDigest);
-   const d={...snapshot.statement,version:statementCalendarReceiptVersion,profileId:approval.profileId,profileHash:approval.hash,keyId:approval.keyId,
-    authority:approval.authority,sourceZone:zone,tzdb:approval.tzdb,windowStart:'2023-12-31T21:00:00.000Z',
-    windowEndExclusive:'2024-01-31T21:00:00.000Z',closedAt:'2024-01-31T21:00:00.000Z',sourceRowsDigest};
-   const mac=createHmac('sha256',key).update('cashneuro-statement-declared-calendar/2\0').update(canonicalFinancial(d)).digest('hex');
-   await pg.owner.query(`INSERT INTO finance.statement_source_attestation(user_id,generation,batch_id,file_id,account_id,archive_version,
-    verifier_id,verification_digest,profile_id,profile_hash,key_id,authority,basis,from_day,through_day,declared_rows,source_state_digest,
-    source_rows_digest,source_zone,tzdb,window_start,window_end_exclusive,closed_at,receipt_mac)
-    VALUES($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
-    [owner,generation,d.batchId,d.fileId,d.accountId,approval.verifierId,evidence,d.profileId,d.profileHash,d.keyId,d.authority,d.basis,d.from,d.through,
-      d.declaredRows,d.sourceStateDigest,d.sourceRowsDigest,zone,d.tzdb,d.windowStart,d.windowEndExclusive,d.closedAt,mac]);
-  }
+  await recordIndependentSyntheticArchive(pg.owner,{owner,generation},fixture.seeds,snaps,approval,key,evidence);
   const noBank=openOperatorStatementArchive({...approval,sourceBank:'sber'},key);
   assert.equal(await within(owner,db=>readExactRecognitionCalendarWindow(db,basis,range,noBank)),null);
   retireOperatorStatementArchive(noBank);

@@ -26,6 +26,7 @@ export type RecognitionLedgerWindows=readonly Manifest[];
 type SourceRow=Readonly<{ordinal:number;accountId:string;operationDate:unknown;postedDate:unknown;currency:string;amountMinor:string}>;
 type Snapshot=Readonly<{statement:Identity;liveRows:readonly SourceRow[];transactions:readonly string[]}>;
 const fixtures=new WeakMap<object,TestTrust>();
+const archiveFixtures=new WeakMap<AssistantProvider,OperatorStatementArchive>();
 const day=86_400_000;
 const hash=/^[a-f0-9]{64}$(?![\s\S])/u;
 
@@ -42,8 +43,29 @@ export function attachSyntheticRecognitionCalendar(provider:AssistantProvider,au
  const testTrust={read:authority.read,key:Uint8Array.from(authority.key),profiles:new Map(authority.profiles)};
  fixtures.set(provider.pool,Object.freeze(testTrust));
 }
+/** Test project only, exact issued provider, one isolated loopback fixture
+ * database. No config knob, network caller or DTO can install an archive.
+ * The existing stub map is not modified or used as an archive fallback. */
+export async function attachSyntheticRecognitionOperatorArchive(provider:AssistantProvider,key:Uint8Array,
+ scope:Parameters<typeof import('./analyzer-statement-source-archive.ts').openSyntheticStatementArchiveForHttp>[1]){
+ const deny=()=>{throw new TypeError('RECOGNITION_SYNTHETIC_ARCHIVE_CONFIGURATION_DENIED');};
+ if(!isTestProvider(provider)||provider.policy.projectId!=='test/statement-source-archive-http'||
+    archiveFixtures.has(provider)||!scope||!Array.isArray(scope.files)||scope.files.length>20)return deny();
+ const pinned=Object.freeze({ownerId:scope.ownerId,generation:scope.generation,
+  files:Object.freeze(scope.files.map(f=>Object.freeze({fileId:f.fileId,accountId:f.accountId})))});
+ if(!provider.allowed(pinned.ownerId+'@example.test'))return deny();
+ const result=await provider.pool.query("SELECT current_database() AS name,current_user AS role,host(inet_server_addr()) AS addr");
+ const row=result.rows[0];
+ if(!row||row.role!=='finance_api'||row.addr!=='127.0.0.1'||!/^finance_security_test_[a-f0-9]{16}$/u.test(row.name)||
+    archiveFixtures.has(provider))return deny();
+ const archive=await import('./analyzer-statement-source-archive.ts');
+ if(archiveFixtures.has(provider))return deny();
+ const handle=archive.openSyntheticStatementArchiveForHttp(key,pinned);
+ archiveFixtures.set(provider,handle);
+ return Object.freeze({retire(){archive.retireOperatorStatementArchive(handle);}});
+}
 export function recognitionCalendarTrust(provider?:AssistantProvider){
- return isTestProvider(provider)?fixtures.get(provider.pool):undefined;
+ return isTestProvider(provider)?archiveFixtures.get(provider)??fixtures.get(provider.pool):undefined;
 }
 
 function readRange(x:unknown):DayRange|null {
