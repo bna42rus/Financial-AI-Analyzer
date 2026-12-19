@@ -11,6 +11,7 @@ import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionWire,recognitionDigest,freezeRecognitionValue} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 import {matchesRecognitionPublication} from './analyzer-recognition-publication.ts';
+import {recognitionSavedViewReadBlocked} from './analyzer-recognition-saved-view-receipt.ts';
 import type {RecognitionPublicationReceipt} from './analyzer-recognition-publication.ts';
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
 import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
@@ -137,8 +138,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
    resultDigest:recognitionDigest(stored),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
+  const recordedFrame={requestId:row.id,sourceDigest:recordedSourceDigest,basisDigest:recordedBasisDigest};
+  if(recognitionSavedViewReadBlocked(stored.staged,stored.reply.answer.text,recordedFrame))return fail('AI_STATE_CHANGED');
   const hasDependencies=deps.length!==0||statementFiles.length!==0;
-  assertValidSignedSavingsHorizon(stored,{requestId:row.id,sourceDigest:recordedSourceDigest,basisDigest:recordedBasisDigest},
+  assertValidSignedSavingsHorizon(stored,recordedFrame,
    row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
   const requiredWindows=requiredRecognitionLedgerWindows(stored.staged.execution);
   const statementSet=new Set(statementFiles);

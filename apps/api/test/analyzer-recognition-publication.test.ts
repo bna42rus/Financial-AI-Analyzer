@@ -111,7 +111,7 @@ test('unknown purpose, malformed storage and other wrapping key are rejected; is
 
 // The SQL port mirrors already authorized immutable rows, signed afresh with
 // this test's key; no mutation of a real journal or bypass of a DB trigger.
-test('recognized signed C06 /2 markers are checked before either same-ID or transcript interpretation',async()=>{
+test('signed C06 /2 and saved-view markers are checked before same-ID and transcript interpretation',async()=>{
   const {recognitionPublicationReader}=await import('../src/analyzer-recognition-publication-reader.ts');
   const {projectRecognitionTranscript}=await import('../src/analyzer-recognition-transcript-state.ts');
   const {nextStoreVersion,recognitionCheckpointVersion,savingsHorizonClarificationNotice,savingsHorizonClarificationVersion}=await import('../src/analyzer-recognition-read-contract.ts');
@@ -174,13 +174,13 @@ test('recognized signed C06 /2 markers are checked before either same-ID or tran
       throw Error('Unexpected readonly query: '+sql);
     }} as unknown as Parameters<typeof reader.readPublication>[0];
     if(invalid)await assert.rejects(reader.readPublication(db,row),/AI_STATE_CHANGED/);
-    else assert.equal((await reader.readPublication(db,row)).stored.reply.answer.notice?.code,prompt.code);
+    else assert.equal((await reader.readPublication(db,row)).stored.reply.answer.notice?.code,result.reply.answer.notice.code);
     const state={registryVersion:'test',chats:[{id:scope.chatId,chatEpoch:scope.chatEpoch,messages:[{
       id:requestId,question:text,answer:result.reply.answer,actionId:null,createdAt:now,
     }]}]} as unknown as Parameters<typeof projectRecognitionTranscript>[3];
     const snapshot=await projectRecognitionTranscript(db,scope.ownerId,{generation:scope.generation,revision:expected.dataRevision},state,key,true);
     assert.equal(snapshot.chats[0]?.messages[0]?.answer.mode,invalid?'unavailable':'clarification');
-    assert.equal(snapshot.chats[0]?.messages[0]?.answer.notice?.code,invalid?undefined:prompt.code);
+    assert.equal(snapshot.chats[0]?.messages[0]?.answer.notice?.code,invalid?undefined:result.reply.answer.notice.code);
   }
   await check(()=>{},false);
   await check(x=>{x.staged.outcomes[0]!.pendingClarification={...draft.gap,frame:{...draft.gap.frame,sourceDigest:digest('different utterance')}};},true);
@@ -197,4 +197,23 @@ test('recognized signed C06 /2 markers are checked before either same-ID or tran
   await check(()=>{},true,false,'v1');
   await check(()=>{},true,false,'v2');
   await check(()=>{},true,true);
+
+  // The signed envelope is genuine in each case. Use the same non-C06
+  // control before introducing any saved-view marker: the /2 checker must
+  // not be the reason the negative controls are rejected.
+  const {recognitionSavedCashViewPlaceholder,recognitionSavedViewVersion}=await import('../src/analyzer-recognition-saved-view-receipt.ts');
+  const ordinary=(x:Candidate)=>{
+    x.reply.answer.notice.code='ANALYZER_DEPOSIT_TERM_REQUIRED';
+    x.reply.answer.text='Обычное уточнение';
+    Object.assign(x.staged,{outcomes:[{id:'request',status:'clarify',nodes:[]}]});
+  };
+  const output={version:recognitionSavedViewVersion,view:'cash_shortage_days',frame:{requestId,sourceDigest,basisDigest},
+    parent:{version:recognitionCheckpointVersion,head:scope.chatId,mac:digest('native checkpoint')},parentPlanDigest:digest('native plan')};
+  await check(ordinary,false);
+  for(const branch of [{id:'request',status:'view_ready',output},
+    {id:'request',status:'semantic_ready',output:{...output,version:'cashneuro-recognition-saved-view/9'}},
+    {id:'request',status:'view_ready',output:null}]){
+    await check(x=>{ordinary(x);Object.assign(x.staged,{outcomes:[branch]});},true);
+  }
+  await check(x=>{ordinary(x);x.reply.answer.text=recognitionSavedCashViewPlaceholder;},true);
 });
