@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import type {Pool} from 'pg';
-import {applySyntheticPreArchiveErasure,signSyntheticErasureWindow} from './recognition-pre-archive-erasure-fixture.ts';
+import {applySyntheticPreArchiveErasure,assertSyntheticRestoredErasureWriterACL,readSyntheticRestoredEdges,
+ signSyntheticErasureWindow} from './recognition-pre-archive-erasure-fixture.ts';
 import type {SyntheticErasureMark} from './recognition-pre-archive-erasure-fixture.ts';
 
 const fixtureKey=randomBytes(32);
@@ -70,4 +71,38 @@ test('open runtime role or mismatch refuses cleanup; second mark mismatch rolls 
  const valid=fakeTarget({});
  assert.deepEqual(await applySyntheticPreArchiveErasure(valid.target,signed,window,window.archiveSha256,fixtureKey),{applied:2,runtime:'closed'});
  assert.deepEqual(valid.status(),{attemptedDelete:2,released:true,remaining:0,events:['BEGIN','COMMIT']});
+});
+
+test('restored erasure-writer ACL needs a positive read-only catalog witness',async()=>{
+ const catalog=(rows:{valid:boolean}[])=>({async query(sql:string){
+  assert.match(sql,/FROM pg_roles r CROSS JOIN pg_proc p/u);
+  assert.match(sql,/NOT EXISTS\(SELECT FROM pg_auth_members/u);
+  assert.match(sql,/t\.tgfoid=p\.oid/u);
+  return {rows};
+ }}) as unknown as Pick<Pool,'query'>;
+ await assertSyntheticRestoredErasureWriterACL(catalog([{valid:true}]));
+ for(const rows of [[],[{valid:false}]])
+  await assert.rejects(assertSyntheticRestoredErasureWriterACL(catalog(rows)),/SYNTHETIC_RESTORE_ERASURE_WRITER_ACL_CHANGED/u);
+});
+
+test('scoped restored edge evidence keeps exact bounded ids without caching private payloads',async()=>{
+ const id=randomUUID(),file=randomUUID();
+ const source={transactions:[id],statements:[file],cache:['gate']};
+ const evidence=(rows:unknown[])=>({async query(sql:string,params:unknown[]){
+  assert.match(sql,/^SELECT\s+ARRAY/u);
+  assert.match(sql,/FROM finance\.analyzer_dependency/u);
+  assert.match(sql,/FROM finance\.analyzer_statement_dependency/u);
+  assert.match(sql,/FROM finance\.analyzer_task_cache/u);
+  assert.doesNotMatch(sql,/payload|reply|question/u);
+  assert.deepEqual(params,[first.ownerId,first.chatId]);
+  return {rows};
+ }}) as unknown as Pick<Pool,'query'>;
+ const copied=await readSyntheticRestoredEdges(evidence([source]),first.ownerId,first.chatId);
+ assert.deepEqual(copied,source);
+ assert.ok(Object.isFrozen(copied)&&Object.values(copied).every(Object.isFrozen));
+ source.transactions.pop();assert.deepEqual(copied.transactions,[id]);
+ assert.deepEqual(await readSyntheticRestoredEdges(evidence([{transactions:[],statements:[],cache:[]}]),first.ownerId,first.chatId),
+  {transactions:[],statements:[],cache:[]});
+ for(const rows of [[],[{...source,statements:[file,file]}],[{...source,cache:['other']}],[{...source,transactions:Array.from({length:129},()=>randomUUID())}]])
+  await assert.rejects(readSyntheticRestoredEdges(evidence(rows),first.ownerId,first.chatId),/SYNTHETIC_RESTORE_ERASURE_EDGE_EVIDENCE_INVALID/u);
 });

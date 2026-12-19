@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -21,7 +22,8 @@ import { hashPassword, token } from '../src/crypto.ts';
 import { prepareFinance } from '../src/finance.ts';
 import { createServer } from '../src/server.ts';
 import { postgresFixture } from './postgres.ts';
-import { applySyntheticPreArchiveErasure,assertSyntheticPreArchiveClosed,signSyntheticErasureWindow } from './recognition-pre-archive-erasure-fixture.ts';
+import { applySyntheticPreArchiveErasure,assertSyntheticPreArchiveClosed,assertSyntheticRestoredErasureWriterACL,
+ readSyntheticRestoredEdges,signSyntheticErasureWindow } from './recognition-pre-archive-erasure-fixture.ts';
 import type { SyntheticErasureMark } from './recognition-pre-archive-erasure-fixture.ts';
 
 const enabled=process.env.CASHNEURO_PRE_ERASURE_RESTORE_TEST;
@@ -249,6 +251,18 @@ test('private-socket pre-erasure PostgreSQL 18 restore applies only authenticate
    foreignHead=await make(foreignFixture,another,foreignGeneration,question);
    assert.equal((await route(foreignFixture,another,foreignHead)).statusCode,200);
   }finally{await foreignFixture.close();}
+  const candidates=[gone,alsoGone] as const;
+  const edgeSnapshot=(admin:Pool)=>Promise.all(candidates.map(b=>readSyntheticRestoredEdges(admin,owner,b.id)));
+  const beforeEdges=await edgeSnapshot(fixture.owner);
+  const witnessedEdges=(key:keyof (typeof beforeEdges)[number])=>beforeEdges.reduce((count,row)=>count+row[key].length,0);
+  assert.ok(witnessedEdges('transactions')>0,'synthetic transaction lineage must be present before the archive');
+  const assertRestoredEdges=async(admin:Pool)=>{
+   assert.ok(isDeepStrictEqual(await edgeSnapshot(admin),beforeEdges),'restored dependent rows must match the captured synthetic edges');
+  };
+  const assertClearedEdges=async(admin:Pool)=>{
+   assert.ok((await edgeSnapshot(admin)).every(r=>!r.transactions.length&&!r.statements.length&&!r.cache.length),
+    'synthetic dependency and cache rows must be absent after committed erasure');
+  };
   const oldArchive=join(dir,'before-erasure.dump');
   const database=(await fixture.owner.query('SELECT current_database() AS name')).rows[0].name as string;
   assert.match(database,/^finance_security_test_[a-f0-9]{16}$/u);
@@ -258,7 +272,7 @@ test('private-socket pre-erasure PostgreSQL 18 restore applies only authenticate
   // Source-side fixture ledger outside the archive. Marks are emitted only
   // after real committed, full lifetime deletes and cascade confirmation.
   const marks:SyntheticErasureMark[]=[];
-  for(const candidate of [gone,alsoGone]){
+  for(const candidate of candidates){
    const priorErasureRevision=await erasure(fixture.owner,candidate);
    assert.equal(typeof priorErasureRevision,'string');
    assert.equal((await http(sourceHttp,'/finance/analyzer-chat',{id:candidate.chatId,delete:true},cookie)).statusCode,200);
@@ -266,6 +280,7 @@ test('private-socket pre-erasure PostgreSQL 18 restore applies only authenticate
    marks.push({kind:'chat_lifetime_delete',sequence:41+marks.length,ownerId:owner,generation:candidate.generation,
     chatId:candidate.chatId,chatEpoch:candidate.chatEpoch,priorErasureRevision,erasedAt:await clock(fixture.owner)});
   }
+  await assertClearedEdges(fixture.owner);
   const window={archiveSha256:beforeSha,beforeAt,throughAt:await clock(fixture.owner),offset:40,through:42};
   const journal={...window,version:'synthetic-recognition-erasure/1' as const,marks};
   const fixtureJournalKey=randomBytes(32),signed=signSyntheticErasureWindow(journal,fixtureJournalKey);
@@ -294,7 +309,9 @@ test('private-socket pre-erasure PostgreSQL 18 restore applies only authenticate
   await denyRuntime();
   await cli(cliScope,'pg_restore',clientDir,[...switches(old,quarantine),'--exit-on-error','--single-transaction',oldArchive]);
   await denyRuntime();
-  for(const b of [gone,alsoGone])await present(oldAdmin,owner,b);
+  await assertSyntheticRestoredErasureWriterACL(oldAdmin);
+  for(const b of candidates)await present(oldAdmin,owner,b);
+  await assertRestoredEdges(oldAdmin);
   const [first,second]=marks;
   assert.ok(first&&second);
   const apply=(payload:unknown,key=fixtureJournalKey,archiveHash=recheckedArchive)=>applySyntheticPreArchiveErasure(oldAdmin!,payload,window,archiveHash,key);
@@ -311,17 +328,23 @@ test('private-socket pre-erasure PostgreSQL 18 restore applies only authenticate
   // First erase would succeed, but second scope mismatch must roll back both.
   const wrong=signSyntheticErasureWindow({...journal,marks:[first,{...second,chatEpoch:randomUUID()}]},fixtureJournalKey);
   await assert.rejects(apply(wrong),/SYNTHETIC_RESTORE_ERASURE_SCOPE_CHANGED/u);
-  for(const b of [gone,alsoGone])await present(oldAdmin,owner,b);
+  for(const b of candidates)await present(oldAdmin,owner,b);
+  await assertRestoredEdges(oldAdmin);
   await denyRuntime();
   assert.deepEqual(await apply(signed),{applied:2,runtime:'closed'});
-  for(const b of [gone,alsoGone])await deleted(oldAdmin,b);
+  for(const b of candidates)await deleted(oldAdmin,b);
+  await assertClearedEdges(oldAdmin);
   await assert.rejects(apply(signed),/SYNTHETIC_RESTORE_ERASURE_SCOPE_CHANGED/u);
   await present(oldAdmin,owner,ask);
   await present(oldAdmin,foreign,foreignHead);
   assert.deepEqual(await billing(oldAdmin),originalBilling);
   await denyRuntime(); // This does not authorize application boot or replay.
+  await assertSyntheticRestoredErasureWriterACL(oldAdmin);
   await oldAdmin.end();oldAdmin=undefined;await old.stop();
-  t.diagnostic('PRE_ERASURE_SYNTHETIC_CHAT_LIFETIMES_APPLIED_RUNTIME_CLOSED; REAL_JOURNAL_RETENTION_ACCESS_ACCOUNTING_NOT_ATTESTED; PG_VERSIONS='+versions.join('/'));
+  const edgeCoverage=(kind:keyof (typeof beforeEdges)[number])=>witnessedEdges(kind)||'NOT_COVERED';
+  t.diagnostic('PRE_ERASURE_SYNTHETIC_CHAT_LIFETIMES_APPLIED_RUNTIME_CLOSED; REAL_JOURNAL_RETENTION_ACCESS_ACCOUNTING_NOT_ATTESTED; PG_VERSIONS='+versions.join('/')+
+   '; RESTORED_ERASURE_WRITER_ACL_VERIFIED; PREEXISTING_EDGE_COUNTS=transactions:'+edgeCoverage('transactions')+
+   ',statements:'+edgeCoverage('statements')+',cache:'+edgeCoverage('cache'));
 
  }finally{
   await Promise.allSettled([sourceHttp?.close(),fixture?.close(),oldAdmin?.end()]);

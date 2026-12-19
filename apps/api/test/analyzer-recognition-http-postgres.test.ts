@@ -2995,6 +2995,47 @@ test('R38 runs both proven roots around a known gap, without making it a reusabl
   assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(),before);
 });
 
+test('R38 stays local with a certified counterfactual parser and enforces the five-branch limit',async t=>{
+  const revision=await ensureUnfilteredRecognitionScope();
+  const before=await financeHash(), sends=[legacyCalls,mockCalls];
+  const attempts={tokenization:0,sends:0};
+  const verified=await createServer(config,createRecognitionHttpCounterfactualParserProbe({
+    certificate:certificate(),
+    async countTokens(){attempts.tokenization++;throw Error('UNEXPECTED_R38_TOKENIZATION');},
+    async complete(){attempts.sends++;throw Error('UNEXPECTED_R38_MODEL_SEND');},
+  },undefined,rememberStages));
+  t.after(()=>verified.close());
+  const gap='Рассчитай необходимый взнос: цель накопления: 120000 рублей; имеющиеся накопления: 20000 рублей; ставка накоплений: 12% годовых';
+  const percent=(n:number)=>'Посчитай '+n+'% от 100 рублей';
+  const segments=[percent(11),gap,percent(12),depositQuestion,percent(13)];
+  for(const [parts,ready] of [
+    [segments,['part-1','part-3','part-4','part-5']],
+    [[...segments,percent(14)],[]],
+  ] as const){
+    const body={...await request(verified,parts.join('; отдельно: ')),globalRevision:revision};
+    const response=await route(verified,body);
+    assert.equal(response.statusCode,200,response.body);
+    const reply=response.json();
+    assert.equal(reply.result.understandingCalls,0);
+    assert.equal(reply.answer.proposal,undefined);
+    assert.equal(await reservations(body.id),0);
+    assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[body.id]),0);
+    const plan=observedStages.get(body.id)?.find(row=>row.stage==='compiled_plan');
+    if(ready.length){
+      assert.equal(reply.result.status,'partial');
+      assert.deepEqual(plan?.visibleRoots,ready);
+      assert.equal(reply.answer.text.split('\n').length,5);
+    }else{
+      assert.equal(reply.result.planDigest,null);
+      assert.equal(plan,undefined);
+      assert.equal(reply.answer.calculation,undefined);
+    }
+  }
+  assert.deepEqual(attempts,{tokenization:0,sends:0});
+  assert.deepEqual([legacyCalls,mockCalls],sends);
+  assert.equal(await financeHash(),before);
+});
+
 test('safe control diagnostics recognize an exact durable local calculation without exposing private evidence', async () => {
   const query = 'SELECT control.analyzer_diagnostics(1,false) AS projection';
   const project = async (client: Pick<PoolClient,'query'> = pg.control) => (await client.query(query)).rows[0].projection;
