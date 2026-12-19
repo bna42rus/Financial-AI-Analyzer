@@ -1,8 +1,12 @@
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
-import { recognitionNativeCalculator, recognitionNativeCalculatorForExecution, recognitionNativeCalculatorVariant }
+import { recognitionNativeCalculator, recognitionNativeCalculatorForExecution, recognitionNativeCalculatorVariant,
+  recognitionSavingsScheduleFixtureCapability, resolveRecognitionSavingsScheduleFixture }
   from './analyzer-recognition-native-calculators.ts';
+import { proveRecognitionSavingsScheduleSource, verifyRecognitionSavingsScheduleSource }
+  from './analyzer-recognition-savings-schedule-source.ts';
+import type { RecognitionSavingsScheduleSource } from './analyzer-recognition-savings-schedule-source.ts';
 import { sectionFacts } from '../../../packages/analyzer/src/report.ts';
 import type { ReportSection } from '../../../packages/analyzer/src/report.ts';
 import { factDisplay } from '../../../packages/analyzer/src/fact-display.ts';
@@ -63,7 +67,7 @@ type PositiveCreditModes = Extract<ReturnType<typeof bindRecognitionLoanModes>, 
 type LedgerPresentation = NonNullable<ReturnType<typeof verifyRecognitionLedgerPresentation> |
   ReturnType<typeof defaultRecognitionLedgerPresentation>>;
 type Meaning = RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
-  PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes |
+  PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
@@ -97,6 +101,7 @@ type Runtime = Readonly<{
   writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
   writeCashInspectionView?:true;
   plannedObligationFixtureRequestId?:string;
+  savingsScheduleFixtureRequestId?:string;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
 const counterfactualParserProbes = new WeakSet<Runtime>();
@@ -116,7 +121,8 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string}>,
+  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
+    writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string;savingsScheduleFixtureRequestId?:string}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -130,7 +136,8 @@ export function createRecognitionHttpTestRuntime(
     ...(options?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(options?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
     ...(options?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
-    ...(options?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:options.plannedObligationFixtureRequestId}:{}) });
+    ...(options?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:options.plannedObligationFixtureRequestId}:{}),
+    ...(options?.savingsScheduleFixtureRequestId?{savingsScheduleFixtureRequestId:options.savingsScheduleFixtureRequestId}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
@@ -147,7 +154,10 @@ export function createRecognitionHttpCounterfactualParserProbe(
 }
 
 export function validateRecognitionHttpTestRuntime(runtime: Runtime, provider: AssistantProvider) {
-  const { certificate } = runtime;
+  const { certificate, savingsScheduleFixtureRequestId } = runtime;
+  if (savingsScheduleFixtureRequestId && (certificate || runtime.writeCashInspectionView || runtime.allowFreshCalculatorTopic ||
+      runtime.writeSavingsHorizonClarification || runtime.writeLoanRateCadenceClarification || runtime.plannedObligationFixtureRequestId))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if (!testRuntimes.has(runtime) || provider.environment !== 'test' || !provider.policy.projectId.startsWith('test/') ||
       certificate && (certificate.deploymentScope !== 'test' || certificate.provider !== 'cloud' ||
       certificate.endpoint !== completionEndpoints.cloud || !certificate.primaryProfileId || !certificate.revision ||
@@ -249,7 +259,9 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         '. В расчёте календарных дней: '+display.analysis.calendarDays+
         (fact.quality==='partial'?'. Полнота выписок не подтверждена.':'. Сверено по известным счетам.') } };
   }
-  const native = typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
+  const native = proof.mode === 'hypothetical_savings_schedule' && singleton && fact.provenance.owner === 'savings_schedule'
+    ? recognitionSavingsScheduleFixtureCapability()
+    : typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
   const formula = fact.provenance.owner === formulaOwner;
   const certifiedVariant = native ? native.key === descriptor && native.variant === proof.node.variant &&
     native.variant === fact.provenance.variant : formula && proof.node.variant === 'registered' && descriptor !== ledgerKey;
@@ -398,6 +410,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   captureStage?: (value: RecognitionHttpStageObservation) => void) {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const { question: original, requestId } = context.environment;
+  const savingsScheduleFixtureSelected = runtime.savingsScheduleFixtureRequestId === requestId;
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
   let clarification: RecognitionPendingCalculatorClarification | null = null;
@@ -418,6 +431,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
+      (p.mode !== 'hypothetical_savings_schedule' ||
+        savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
@@ -444,10 +459,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     return { sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest, evidence: { authority: source ? 'issued' : 'unavailable' } };
   };
   const ledger = recognitionLedgerExecutionPorts(context, !!captureStage);
-  const calculator = recognitionCalculatorExecutionPorts();
+  const savingsSchedulePort = savingsScheduleFixtureSelected ? resolveRecognitionSavingsScheduleFixture : undefined;
+  const calculator = recognitionCalculatorExecutionPorts(savingsSchedulePort);
   function port(d: RecognitionExecution) {
     if (handledLedger(d.key) && d.owner === 'ledger') return ledger;
-    if (recognitionNativeCalculatorForExecution(d)) return calculator;
+    if (recognitionNativeCalculatorForExecution(d) || savingsSchedulePort?.(d,'registered')) return calculator;
     throw new TypeError('ANALYZER_RECOGNITION_ADAPTER_UNSUPPORTED');
   }
   const localTicket = Object.freeze({});
@@ -486,7 +502,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           modelPermitted:false,budgetAvailable:false,
         }}]};
       }
-      if (source && isIssuedRecognitionExtractionSource(source)) {
+      if (savingsScheduleFixtureSelected) {
+        // This synthetic request does not borrow a pending clarification,
+        // ledger values, model, or any other route on failed source proof.
+        if (context.requiresStrictCalculatorReply) return refused();
+        const schedule = source && proveRecognitionSavingsScheduleSource(source, frame.basis, budget);
+        if (schedule) proofs = [schedule];
+      } else if (source && isIssuedRecognitionExtractionSource(source)) {
         const issuedSource = source;
         const calculatorLeaves = new Map<string,PositiveCalculatorProof>();
         const bindLeaf = (span: Segment) => {
@@ -717,6 +739,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
             descriptor.adapter === 'purchase_analysis' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
+          (proofs.length === 1 && proofs[0]!.mode === 'hypothetical_savings_schedule') && !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&
             descriptor.owner === formulaOwner && !!registeredGraphPorts) &&
         proofs.some(p => isDeepStrictEqual(p.node, node)) &&
@@ -824,6 +847,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           answer={registryVersion,mode:'deterministic',text};
         }
       } else answer=answerFrom(staged,dispatched,proofs);
+      // Fail closed rather than guarantee a replayable partial or secondary
+      // output for this lane. The ordinary store still checks its live CAS.
+      if (savingsScheduleFixtureSelected &&
+          (dispatched || transactions.size || files.size || (proofs.length &&
+           (!sourceProofCurrent() || plan?.bindings.length !== 0 || staged.execution?.status !== 'ok' ||
+            staged.execution.metrics.invocations !== 1 || staged.execution.metrics.materializations !== 0 ||
+            answer.mode !== 'deterministic' || answer.calculation?.kind !== 'savings_schedule')))) return false;
       await runtime.beforePublication?.();
       const committed=await context.commit(staged, answer, [...transactions].sort(), deadline, [...files].sort());
       const rows=staged.execution?.outputs;

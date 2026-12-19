@@ -3,6 +3,7 @@ import { financialMetric } from '../../../packages/analyzer/src/financial-metric
 import { invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionNativeCalculatorVariant } from './analyzer-recognition-native-calculators.ts';
+import type { resolveRecognitionSavingsScheduleFixture } from './analyzer-recognition-native-calculators.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
@@ -59,7 +60,7 @@ function wireValue(value: unknown, budget: RecognitionWorkBudget): JsonValue {
 
 /** Request-local native adapter. Caller still supplies current/claim, C04
  * materialized-input checks, and proof for each specific downstream binding. */
-export function recognitionCalculatorExecutionPorts(): Ports {
+export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typeof resolveRecognitionSavingsScheduleFixture): Ports {
   const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
   return {
@@ -85,7 +86,7 @@ export function recognitionCalculatorExecutionPorts(): Ports {
         for (const key of selected) outputs[key] = { quality: 'unavailable', reason };
         return emit('unavailable');
       };
-      const capability = recognitionNativeCalculatorVariant(execution, node?.variant);
+      const capability = recognitionNativeCalculatorVariant(execution, node?.variant) ?? savingsScheduleFixture?.(execution, node?.variant);
       if (!capability) return unavailable('calculator_variant_not_supported');
       // A modeled regular contribution is a proposed future cash flow of
       // this scenario, not actual money nor a reusable period total. Admit

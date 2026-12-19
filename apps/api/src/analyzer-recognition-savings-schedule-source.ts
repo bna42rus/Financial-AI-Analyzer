@@ -3,6 +3,7 @@ import {calculatorRateBasisPoints,calculatorRublesMinor} from '../../../packages
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionExecutionKey,recognitionLeafSignature,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
+import type {compareRecognitionCoverage} from './analyzer-recognition-coverage.ts';
 import {recognitionCalculatorSlot} from './analyzer-recognition-calculators.ts';
 import {foldRecognitionText,recognitionUnambiguousDecimalSpelling} from './analyzer-recognition-extraction.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -11,7 +12,7 @@ import {proposeRecognitionScalarAt,proposeRecognitionScheduleMonthIndexAt} from 
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
-import type {JsonObject,RecognitionSemantic} from './analyzer-recognition-wire.ts';
+import type {JsonObject,JsonValue,RecognitionSemantic} from './analyzer-recognition-wire.ts';
 
 const leaf=recognitionLeafSignature('savings_schedule'),executionKey=recognitionExecutionKey(leaf),variant='registered';
 const titles=/^(?:(?<verb>рассчитай(?:те)?|посчитай(?:те)?) )?(?<owner>график накоплений|накопления с нерегулярными взносами|накопления с пополнениями) *: */du;
@@ -34,9 +35,10 @@ type CompactAmount=Readonly<{normalizedValue:string;sourceUnit:'RUB';path:readon
 type Row=Readonly<{month:{span:Span;path:readonly (string|number)[];value:string};amount:Literal|CompactAmount;
  compoundEnvelope?:Span}>;
 type Assigned=Readonly<{label:Span;literal:Literal}>;
+type Obligation=Parameters<typeof compareRecognitionCoverage>[0]['obligations'][number];
 export type RecognitionSavingsScheduleSource=Readonly<{
  frame:RecognitionSourceFrame;mode:'hypothetical_savings_schedule';expectedTask:JsonObject;semantic:RecognitionSemantic;
- node:VerifiedRecognitionNode;source:Readonly<{intent:Span;owner:Span;initial:Assigned;rate:Assigned;term:Assigned;
+ node:VerifiedRecognitionNode;obligations:readonly Obligation[];source:Readonly<{intent:Span;owner:Span;initial:Assigned;rate:Assigned;term:Assigned;
   target?:Assigned;additions:{label:Span;timing:'end_of_model_month';rows:readonly Row[]}}>;
 }>;
 const issued=new WeakMap<RecognitionSavingsScheduleSource,RecognitionExtractionSource>();
@@ -163,8 +165,30 @@ export function proveRecognitionSavingsScheduleSource(source:RecognitionExtracti
   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id:'calculator',...leaf,parameters}]}));
   const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant,proof:'true',parameters,requestedOutputs:[recognitionResultKey]};
   const intent=head.indices.groups.verb?physical(...head.indices.groups.verb):owner;
+  const obligations:Obligation[]=[];
+  const add=(path:readonly (string|number)[],normalized:JsonValue,span:Span,role:string,unit:string|null=null,
+    kind:Obligation['atom']['kind']='parameter',normalization?:Literal['normalization'])=>{
+   budget.tick();
+   obligations.push({id:node.id+':'+obligations.length,...span,atom:{branch:node.id,owner:leaf.operation!,kind,path,normalized,
+    role,unit,polarity:'positive',scope:'hypothetical',...(normalization?{normalization}:{})}});
+  };
+  add(['action'],leaf.action,intent,'complete_hypothetical_savings_schedule',null,'intent');
+  add(['subject'],leaf.subject,owner,'typed_subject',null,'subject');
+  add(['operation'],leaf.operation!,owner,'registry_operation',null,'operation');
+  const required=[['savings.initialCapital',initial],['savings.annualRate',rate],['savings.months',term]] as const;
+  const assignments=target?[...required,['savings.target',target] as const]:required;
+  for(const [role,{label,literal}] of assignments){
+   for(const span of [label,literal.spans.value,literal.spans.unit])
+    add(['parameters',role],literal.normalizedValue,span,role,literal.sourceUnit,'parameter',literal.normalization);
+  }
+  add(['parameters','savings.additions'],additions,schedule.label,'end_of_model_month');
+  for(const {month,amount} of rows){
+   add(['parameters',...month.path],month.value,month.span,'savings.additions.month','schedule_month_index');
+   for(const span of [amount.spans.value,amount.spans.unit])
+    add(['parameters',...amount.path],amount.normalizedValue,span,'savings.additions.amount','RUB');
+  }
   const proof:RecognitionSavingsScheduleSource=freezeRecognitionValue({frame:source.frame,mode:'hypothetical_savings_schedule',
-    node,semantic,expectedTask:semantic.tasks[0]!,source:{intent,owner,initial,term,rate,...(target?{target}:{}),
+    node,semantic,expectedTask:semantic.tasks[0]!,obligations,source:{intent,owner,initial,term,rate,...(target?{target}:{}),
      additions:{label:schedule.label,timing:'end_of_model_month',rows}}});
   issued.set(proof,source);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}

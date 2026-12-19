@@ -31,46 +31,69 @@ const definitions = [
     displayOnly: true, renderer: withAssumptions },
 ] as const;
 
-export const recognitionNativeCalculators = (() => {
-  const registry = new Map(recognitionCalculatorDescriptors());
-  return Object.freeze(definitions.map(({ owner, subject, operation, label, displayOnly, renderer }) => {
-    const descriptor = registry.get(owner);
-    const variants = descriptor?.variants.filter(x => x.variant === variant);
-    const registered = variants?.[0];
-    const family = recognitionFamilyForOwner(owner);
-    if (!descriptor || variants?.length !== 1 || !registered || registered.dispatch !== 'calculatorCapabilities' ||
-        registered.input.type !== 'object' ||
-        (family && family.cases.filter(c => c.owner === owner && c.variants.some(v => v.id === variant)).length !== 1))
-      throw new Error('ANALYZER_NATIVE_CALCULATOR_CAPABILITY_MISMATCH');
-    const leaf = Object.freeze(recognitionLeafSignature(owner));
-    const surface = family?.signature ?? leaf;
-    if (leaf.action !== 'compute' || leaf.subject !== subject || leaf.operation !== owner ||
-        surface.action !== 'compute' || surface.subject !== subject || surface.operation !== operation)
-      throw new Error('ANALYZER_NATIVE_CALCULATOR_CAPABILITY_MISMATCH');
-    return Object.freeze({ owner, key: recognitionExecutionKey(leaf), leaf, surface, variant,
-      input: registered.input, outputs: descriptor.outputs, label, displayOnly,
-      render(result: CalculatorResult) {
-        if (result.kind !== owner || result.input.kind !== owner)
-          throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
-        return renderer(result);
-      },
-    });
-  }));
-})();
+type Definition = Readonly<{
+  owner: string; subject: string; operation: string; label: string; displayOnly: boolean;
+  renderer: (result: CalculatorResult) => string;
+}>;
+const registry = new Map(recognitionCalculatorDescriptors());
+function recognitionNativeCapability<T extends Definition>({ owner, subject, operation, label, displayOnly, renderer }: T) {
+  const descriptor = registry.get(owner);
+  const variants = descriptor?.variants.filter(x => x.variant === variant);
+  const registered = variants?.[0];
+  const family = recognitionFamilyForOwner(owner);
+  if (!descriptor || variants?.length !== 1 || !registered || registered.dispatch !== 'calculatorCapabilities' ||
+      registered.input.type !== 'object' ||
+      (family && family.cases.filter(c => c.owner === owner && c.variants.some(v => v.id === variant)).length !== 1))
+    throw new Error('ANALYZER_NATIVE_CALCULATOR_CAPABILITY_MISMATCH');
+  const leaf = Object.freeze(recognitionLeafSignature(owner));
+  const surface = family?.signature ?? leaf;
+  if (leaf.action !== 'compute' || leaf.subject !== subject || leaf.operation !== owner ||
+      surface.action !== 'compute' || surface.subject !== subject || surface.operation !== operation)
+    throw new Error('ANALYZER_NATIVE_CALCULATOR_CAPABILITY_MISMATCH');
+  return Object.freeze({ owner, key: recognitionExecutionKey(leaf), leaf, surface, variant,
+    input: registered.input, outputs: descriptor.outputs, label, displayOnly,
+    render(result: CalculatorResult) {
+      if (result.kind !== owner || result.input.kind !== owner)
+        throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+      return renderer(result);
+    },
+  });
+}
+
+export const recognitionNativeCalculators = Object.freeze(definitions.map(recognitionNativeCapability));
 type NativeCapability = typeof recognitionNativeCalculators[number];
 const byOwner = new Map<string, NativeCapability>(recognitionNativeCalculators.map(x => [x.owner, x]));
 if (byOwner.size !== recognitionNativeCalculators.length) throw new Error('ANALYZER_NATIVE_CALCULATOR_CAPABILITY_DUPLICATE');
 
 export const recognitionNativeCalculator = (owner: string) => byOwner.get(owner);
 
+function matchesExecution(c: Pick<NativeCapability, 'key' | 'leaf'>, d: RecognitionExecution) {
+  return d.adapter === 'calculator' && d.internal === false && d.key === c.key &&
+    d.signature.action === c.leaf.action && d.signature.subject === c.leaf.subject &&
+    d.signature.operation === c.leaf.operation;
+}
+
 export function recognitionNativeCalculatorForExecution(d: RecognitionExecution) {
   const c = recognitionNativeCalculator(d.owner);
-  return c && d.adapter === 'calculator' && d.internal === false && d.key === c.key &&
-    d.signature.action === c.leaf.action && d.signature.subject === c.leaf.subject &&
-    d.signature.operation === c.leaf.operation ? c : undefined;
+  return c && matchesExecution(c, d) ? c : undefined;
 }
 
 export function recognitionNativeCalculatorVariant(d: RecognitionExecution, variant: unknown) {
   const c = recognitionNativeCalculatorForExecution(d);
   return c && c.variant === variant ? c : undefined;
+}
+
+// Not a member of the ordinary capability table. The authenticated synthetic
+// HTTP lane may resolve this singleton only after its whole-source proof.
+const makeSavingsScheduleFixtureCapability = () => recognitionNativeCapability({
+  owner: 'savings_schedule', subject: 'savings', operation: 'savings_schedule', label: 'График накоплений',
+  displayOnly: true, renderer: withAssumptions,
+} as const);
+let scheduleFixture: ReturnType<typeof makeSavingsScheduleFixtureCapability> | undefined;
+export const recognitionSavingsScheduleFixtureCapability = () => scheduleFixture ??= makeSavingsScheduleFixtureCapability();
+
+export function resolveRecognitionSavingsScheduleFixture(d: RecognitionExecution, variant: unknown) {
+  if (d.owner !== 'savings_schedule' || variant !== 'registered') return;
+  const c = recognitionSavingsScheduleFixtureCapability();
+  return d.owner === c.owner && c.variant === variant && matchesExecution(c, d) ? c : undefined;
 }

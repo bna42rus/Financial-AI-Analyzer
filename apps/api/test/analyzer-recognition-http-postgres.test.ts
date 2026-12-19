@@ -2,11 +2,12 @@ import { evaluateChecks, parseAcceptanceFixture } from '../../../scripts/analyze
 import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
 import { strict as assert } from 'node:assert';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
+import type { NextRecognitionPublicationReply } from '../src/analyzer-next-store.ts';
 import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
 import { verifiesRecognitionDisplayMetadata } from '../src/analyzer-recognition-display-policy.ts';
 import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatch.ts';
@@ -1755,6 +1756,97 @@ async function isolatedSavingsHorizonActor(label:string){
     head:async(chatId:string)=>(await pg.owner.query(
       'SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,chatId])).rows[0]?.conversation};
 }
+
+test('A09-10 original opening turns execute one scoped native savings schedule with immutable replay',async t=>{
+  const {user,cookie,privateConfig,reader,issue,send,head}=await isolatedSavingsHorizonActor('native-schedule-source');
+  t.after(()=>reader.close());
+  const fixture=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url));
+  assert.equal(createHash('sha256').update(fixture).digest('hex'),
+    'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1');
+  const scenarios=parseAcceptanceFixture(fixture.toString('utf8')).scenarios.filter(row=>row.id.startsWith('goal-price-change-'));
+  assert.equal(scenarios.length,4);
+  const sends=[legacyCalls,mockCalls],financial=await financeHash(user),rev=(await within(user,db=>financeView(db,user))).revision;
+  const receipt=async(id:string)=>(await pg.owner.query(
+    'SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id])).rows[0]?.receipt;
+  await assert.rejects(createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,undefined,
+    {allowFreshCalculatorTopic:true,savingsScheduleFixtureRequestId:randomUUID()})),
+    /ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/u);
+  let checks=0;
+  for(const [index,scenario] of scenarios.entries()){
+    const first=scenario.turns[0]!,body=await issue(reader,first.text);
+    assert.equal(first.route,'server');
+    let publications=0;
+    const writer=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,async()=>{publications++;},
+      rememberStages,{savingsScheduleFixtureRequestId:body.id}));
+    let answer: NextRecognitionPublicationReply;
+    try{
+      if(index===0){
+        const off=await issue(reader,first.text);
+        const denied=await call(writer,'/finance/analyzer-task',off,cookie,{'x-recognition-mode':'savings_schedule'});
+        assert.equal(denied.statusCode,200,denied.body);
+        assert.equal(denied.json().result.planDigest,null,'neither an arbitrary id nor a header can opt in');
+        assert.equal(denied.json().answer.calculation,undefined);
+        assert.equal(await reservations(off.id),0);
+        const unauthorized=await send(writer,body,foreignCookie);
+        assert.equal(unauthorized.statusCode,403,unauthorized.body);
+        assert.equal(unauthorized.json().answer,undefined);
+        assert.equal(await messages(body.id),0);
+        publications=0;
+      }
+      const response=await send(writer,body);
+      assert.equal(response.statusCode,200,response.body);
+      answer=response.json();
+      assert.equal(publications,1);
+      assert.equal(answer.result.status,'ok');assert.equal(answer.result.replayed,false);
+      assert.equal(answer.result.understandingCalls,0);assert.equal(answer.answer.mode,'deterministic');
+      assert.deepEqual(evaluateChecks(answer,first.checks),[],scenario.id);checks+=first.checks.length;
+      for(const field of ['query','analysis','result','report','proposal','actionId','widget','notice','sources'])
+        assert.equal(Object.hasOwn(answer.answer,field),false,field);
+    }finally{await writer.close();}
+    const stages=observedStages.get(body.id), compiled=stages?.find(row=>row.stage==='compiled_plan');
+    assert.equal(stages?.some(r=>r.stage==='verified_local_semantic'&&r.mode==='hypothetical_savings_schedule'),true);
+    assert.deepEqual(compiled?.plan.outputs,[{ref:'calculator',output:recognitionResultKey}]);
+    assert.deepEqual(compiled?.visibleRoots,['calculator']);assert.deepEqual(compiled?.bindings,[]);
+    assert.equal(compiled?.nodes.length,1);assert.equal(compiled?.nodes[0]?.operation,'savings_schedule');
+    assert.equal(compiled?.sourceDigest,recognitionDigest(first.text));
+    const journal=await receipt(body.id), checkpoint=await head(body.chatId);
+    assert.equal(checkpoint.head,body.id);
+    assert.equal(journal.conversation.publication.mac,checkpoint.mac);
+    assert.deepEqual(journal.calls,[]);
+    const staged=journal.result.staged;
+    assert.deepEqual(staged.execution.metrics,{invocations:1,materializations:0});
+    assert.equal(staged.execution.outputs.length,1);
+    const outputs=staged.execution.outputs[0].outputs;
+    assert.equal(outputs.length,1);assert.equal(outputs[0].key,recognitionResultKey);
+    const fact=outputs[0].fact;
+    assert.equal(fact.quality,'exact');assert.equal(fact.type,'display_result');assert.equal(fact.referenceEligible,false);
+    assert.equal(fact.provenance.variant,'registered');
+    assert.deepEqual(fact.provenance.sourceReceipts,[]);assert.deepEqual(fact.value,answer.answer.calculation);
+    const replay=await send(reader,body);
+    assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().result.replayed,true);assert.equal(replay.json().result.planDigest,answer.result.planDigest);
+    assert.deepEqual(replay.json().answer,answer.answer);assert.equal(stageDeliveries.get(body.id),1);
+    const different=await send(reader,{...body,text:scenario.turns[1]!.text});
+    assert.equal(different.statusCode,409,different.body);assert.equal(different.json().answer,undefined);
+    assert.deepEqual(await receipt(body.id),journal);assert.deepEqual(await head(body.chatId),checkpoint);
+    assert.equal(await messages(body.id),1);assert.equal(await reservations(body.id),0);
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency','analyzer_obligation_dependency'])
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,body.id]),0);
+  }
+  assert.equal(checks,92,'four unchanged opening turns, not the full A09-10 dialogues');
+  const bad=await issue(reader,scenarios[0]!.turns[0]!.text.replace('цель 50000 рублей','цель примерно 50000 рублей'));
+  const strict=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
+    {savingsScheduleFixtureRequestId:bad.id}));
+  try{
+    const reply=await send(strict,bad);
+    assert.equal(reply.statusCode,200,reply.body);
+    assert.equal(reply.json().result.planDigest,null);
+    assert.equal(reply.json().answer.calculation,undefined);assert.equal(await reservations(bad.id),0);
+  }finally{await strict.close();}
+  assert.deepEqual([legacyCalls,mockCalls],sends);
+  assert.equal(await financeHash(user),financial);
+  assert.equal((await within(user,db=>financeView(db,user))).revision,rev);
+});
 
 test('planned-obligation synthetic writer cannot claim, borrow another lane or expose a placeholder while reader is closed',async t=>{
   const actor=await isolatedSavingsHorizonActor('planned-writer-disabled');

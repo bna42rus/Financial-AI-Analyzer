@@ -4,11 +4,16 @@ import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual as same} from 'node:util';
 import test from 'node:test';
 import {evaluateChecks,parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
+import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionExecutionKey,recognitionResultKey} from '../src/analyzer-recognition-catalogue.ts';
 import {invokeRecognitionCalculator} from '../src/analyzer-recognition-calculators.ts';
+import {recognitionCalculatorExecutionPorts} from '../src/analyzer-recognition-calculator-execution.ts';
+import {verifiesRecognitionDisplayMetadata} from '../src/analyzer-recognition-display-policy.ts';
+import {executeRecognitionPlan} from '../src/analyzer-recognition-execute.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {recognitionNativeCalculator} from '../src/analyzer-recognition-native-calculators.ts';
+import {recognitionNativeCalculator,recognitionSavingsScheduleFixtureCapability,resolveRecognitionSavingsScheduleFixture}
+ from '../src/analyzer-recognition-native-calculators.ts';
 import {compileRecognitionPlan,recognitionStepDescriptor} from '../src/analyzer-recognition-plan.ts';
 import {proveRecognitionSavingsScheduleSource as prove,verifyRecognitionSavingsScheduleSource as verify} from '../src/analyzer-recognition-savings-schedule-source.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
@@ -41,7 +46,7 @@ async function graph(text:string){
  // codec; this does not enable or fake the production HTTP adapter.
  const calculation=invokeRecognitionCalculator(key,'registered',step.inputs as JsonObject,budget());
  assert.equal(calculation.kind,'savings_schedule');
- return {source,proof,calculation};
+ return {source,proof,calculation,envelope};
 }
 
 test('unchanged four A09-10 opening turns match all original calculation assertions in a sealed native-only test',async()=>{
@@ -131,4 +136,47 @@ test('an ambiguous compact clock is not sliced, but separated explicit model ind
  const {proof}=await graph(separate);
  assert.equal(proof.source.additions.rows[0]!.amount.normalizedValue,'3000');
  assert.equal(proof.source.additions.rows[0]!.compoundEnvelope,undefined);
+});
+
+
+test('scoped C09 adapter admits only exact non-reference native display and existing C10 display policy',async()=>{
+ const {calculation,envelope,proof,source}=await graph(baseline);
+ const current=async()=>true,reject=async()=>false;
+ const runtime={current,claimExecution:current,verifyResultBinding:reject,materialize:async()=>{throw Error('UNEXPECTED_REF');},
+  validateMaterialized:async(_step:unknown,_d:unknown,sources:readonly unknown[])=>sources.length===0,
+  classifyError:async()=>'global' as const};
+ const execution=await executeRecognitionPlan(envelope,{...runtime,
+  ...recognitionCalculatorExecutionPorts(resolveRecognitionSavingsScheduleFixture)},budget());
+ assert.equal(execution.status,'ok');assert.deepEqual(execution.metrics,{invocations:1,materializations:0});
+ assert.equal(execution.outputs.length,1);assert.equal(execution.outputs[0]!.outputs.length,1);
+ const result=execution.outputs[0]!.outputs[0]!;
+ assert.equal(result.key,recognitionResultKey);assert.equal(result.fact.quality,'exact');
+ assert.equal(result.fact.type,'display_result');assert.equal(result.fact.referenceEligible,false);
+ assert.deepEqual(result.fact.value,calculation);
+ assert.deepEqual(result.fact.provenance.sourceReceipts,[]);
+ const text=recognitionSavingsScheduleFixtureCapability().render(calculation);
+ assert.match(text,/50\s000,00\s*₽/u);
+ const answer={calculation, text, registryVersion,mode:'deterministic' as const};
+ assert.equal(verifiesRecognitionDisplayMetadata(answer,execution),true);
+ assert.equal(verifiesRecognitionDisplayMetadata({...answer,result:{} as never},execution),false);
+ const active=recognitionStepDescriptor(envelope,envelope.plan.steps[0]!);
+ assert.equal(resolveRecognitionSavingsScheduleFixture(active,'anonymous'),undefined);
+ assert.equal(resolveRecognitionSavingsScheduleFixture({...active,owner:'savings_goal'},'registered'),undefined);
+ assert.equal(recognitionNativeCalculator('savings_schedule'),undefined);
+
+ const off=await graph(baseline);
+ const absent=await executeRecognitionPlan(off.envelope,{...runtime,...recognitionCalculatorExecutionPorts()},budget());
+ assert.equal(absent.status,'unavailable');
+ assert.equal(absent.outputs[0]?.outputs[0]?.fact.quality,'unavailable');
+
+ // Use the signed catalogue's candidate scalar to exercise C09 independently:
+ // even a structurally valid synthetic step cannot expose it via this adapter.
+ const node={...proof.node,requestedOutputs:['savings_schedule.ending']};
+ const loaned=await compileRecognitionPlan({...proof.frame,basis,nodes:[node],bindings:[]},{current,verifyBinding:reject,
+  verifyNode:async(n,d,f)=>same(n,node)&&d.key===key&&verify(proof,source,f.basis,proof.expectedTask)},budget());
+ assert.ok(loaned.envelope);
+ const blocked=await executeRecognitionPlan(loaned.envelope,{...runtime,
+  ...recognitionCalculatorExecutionPorts(resolveRecognitionSavingsScheduleFixture)},budget());
+ assert.equal(blocked.status,'unavailable');
+ assert.deepEqual(blocked.outputs[0]?.outputs[0]?.fact,{quality:'unavailable',reason:'calculator_output_not_certified'});
 });
