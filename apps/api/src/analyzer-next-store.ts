@@ -37,6 +37,7 @@ import type {NextReadCacheBasis} from './analyzer-next-read-cache.ts';
 import type {DispatchBound} from '../../../packages/analyzer/src/cost.ts';
 import {awaitDispatchAdmission,dispatchLimits,dispatchTransaction,assertDispatchTime} from './analyzer-dispatch-admission.ts';
 import {prepareFinance} from './finance.ts';
+import {nextPublicationSessionGuard} from './analyzer-next-session-latch.ts';
 import {analyzerTaskContext} from './analyzer-task-store.ts';
 import {analyzerCycle,analyzerQuota} from './analyzer.ts';
 import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
@@ -215,6 +216,7 @@ function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantPr
 async function runNextStore(pool:Pool,userId:string,value:unknown,authority:AssistantProvider|RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:NextExecute|undefined,transport?:RecognitionDispatchRuntime,
  publicationExecute?:PublicationExecute):Promise<NextReply|NextRecognitionPublicationReply>{
+ const finalSession=nextPublicationSessionGuard(authorize,userId);
  const provider=isAssistantProvider(authority)&&authority.pool===pool?authority:undefined;
  const deterministic=isRecognitionDeterministicRuntime(authority,pool)?authority:undefined;
  if(!provider&&(!deterministic||!publicationExecute||!transport||transport.certificate!==null||
@@ -609,6 +611,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // access epoch before returning private data or taking a new lease.
     if(old.expected?.accessRevision!==now.accessRevision||
      !canResumeErasure(old.expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
+    // Every completed-ID return below is disclosure; pending recovery does
+    // not take the final session lock or create a new authorization probe.
+    if(finalSession&&old.state==='completed')await finalSession(db);
     if(markedPlanned){
      if(cancellation)return fail('AI_REQUEST_CANCELLED');
      if(!publication||old.expected.plannedObligationView!=='planned_obligation_list'||old.expected.recognitionScopeVersion!==1||
@@ -1428,6 +1433,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       await guard(db);
       if(!await canReadPlanned(db)||!await sameStoredSlots(db))return fail('AI_STATE_CHANGED');
       const head=await savedContext(db);
+      if(finalSession)await finalSession(db,deadline);
       const prepared=await publishRecognitionPlannedObligationLocked(db,{scope,body,expected,checkpoint:head,recordedAt:claim.row.input.now,
        token,fingerprint,key,witness,basis,staged,deadline});
       if(!fixture?.expectSyntheticPlannedObligationCommit(transport?.plannedObligationFixture,pool,scope,body.id,prepared.checkpoint,fingerprint,token))
@@ -1694,6 +1700,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        // answer must still have a slot. Invalid /2 replies create no rows.
        if(await messageCount(db)>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
       }
+      if(finalSession)await finalSession(db,deadline);
       // Query-shaped compatibility metadata in a Recognition Answer is
       // display-only; it never becomes a persisted legacy context handle.
       await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,NULL,$6)',
@@ -1774,6 +1781,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    await guard(db);
    const persisted=(await db.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]?.receipt;
    if(!isDeepStrictEqual(persisted,receipt))fail('AI_STATE_CHANGED');
+   if(finalSession)await finalSession(db);
    const answer={...execution.answer,generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
    await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,$6,$7)',[userId,body.id,body.chatId,body.text,JSON.stringify(answer),answer.query?JSON.stringify(answer.query):null,JSON.stringify(body)]);
    const dependencies=[...new Set((execution.dependencyIds??[]).map(uuid))];

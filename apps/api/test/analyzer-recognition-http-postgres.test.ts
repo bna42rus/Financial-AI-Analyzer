@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
+import { nextPublicationSessionGuard, withNextPublicationSession } from '../src/analyzer-next-session-latch.ts';
 import type { NextRecognitionPublicationReply } from '../src/analyzer-next-store.ts';
 import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
 import { verifiesRecognitionDisplayMetadata } from '../src/analyzer-recognition-display-policy.ts';
@@ -4782,4 +4783,106 @@ test('deposit capitalization edit rejects a different workspace, multiple roots 
   const damaged=await ask(requested);assert.equal(damaged.statusCode,409,damaged.body);
   assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,requested.id]),0);
  }finally{await foreignServer.close();await server.close();}
+});
+
+
+async function openSessionTestConnection(ownerId:string){
+ const db=await pg.finance.connect();
+ try{
+  await db.query('BEGIN');
+  await db.query("SELECT set_config('app.user_id',$1,true),set_config('lock_timeout','2s',true)",[ownerId]);
+  return db;
+ }catch(error){db.release(true);throw error;}
+}
+async function withSessionTestConnection<T>(ownerId:string,action:(db:PoolClient)=>Promise<T>){
+ const db=await openSessionTestConnection(ownerId);
+ try{const value=await action(db);await db.query('COMMIT');return value;}
+ catch(error){await db.query('ROLLBACK');throw error;}
+ finally{db.release();}
+}
+
+test('final session latch under the normal finance role accepts only a live owned session and allows concurrent shared locks',async ()=>{
+ const user='final-session-latch-direct';
+ await seedHttpActor(user,undefined,true,true);
+ const cookie1=await signIn(user);
+ const session1=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user])).rows[0]!.id;
+ const cookie2=await signIn(user);
+ const session2=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1 AND id<>$2',[user,session1])).rows[0]!.id;
+ assert.notEqual(cookie1,cookie2);
+ const guard=nextPublicationSessionGuard(withNextPublicationSession(async()=>{},user,session1),user)!;
+ const first=await openSessionTestConnection(user);
+ try{
+  await guard(first,performance.now()+5000);
+  // A second authenticated finalizer shares the live latch; completing one
+  // request must not revoke a real session or serialize on a global lock.
+  await withSessionTestConnection(user,db=>guard(db));
+  await first.query('COMMIT');
+ }finally{await first.query('ROLLBACK');first.release();}
+
+ await assert.rejects(withSessionTestConnection('second',db=>guard(db)),{status:401,code:'AUTH_REQUIRED'});
+ const foreignId=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1 LIMIT 1',['second'])).rows[0]!.id;
+ const mismatched=nextPublicationSessionGuard(withNextPublicationSession(async()=>{},user,foreignId),user)!;
+ await assert.rejects(withSessionTestConnection(user,db=>mismatched(db)),{status:401,code:'AUTH_REQUIRED'});
+
+ const busy=await openSessionTestConnection(user);
+ try{
+  // Benign exclusive lock only, no mutation. A terminal guard must decline
+  // rather than wait or switch to another authenticated session.
+  await busy.query('SELECT 1 FROM identity.auth_session WHERE user_id=$1 AND id=$2 FOR UPDATE',[user,session1]);
+  await assert.rejects(withSessionTestConnection(user,db=>guard(db)),{status:409,code:'AI_REQUEST_IN_PROGRESS'});
+ }finally{await busy.query('ROLLBACK');busy.release();}
+ await withSessionTestConnection(user,db=>guard(db));
+
+ const revoked=await call(local,'/security/revoke-session',{sessionId:session1},cookie2);
+ assert.equal(revoked.statusCode,200,revoked.body);
+ await assert.rejects(withSessionTestConnection(user,db=>guard(db)),{status:401,code:'AUTH_REQUIRED'});
+ const surviving=nextPublicationSessionGuard(withNextPublicationSession(async()=>{},user,session2),user)!;
+ await withSessionTestConnection(user,db=>surviving(db));
+ await pg.owner.query("UPDATE identity.auth_session SET expires_at=clock_timestamp()-interval '1 second' WHERE user_id=$1 AND id=$2",[user,session2]);
+ await assert.rejects(withSessionTestConnection(user,db=>surviving(db)),{status:401,code:'AUTH_REQUIRED'});
+});
+
+test('public Next and Recognition terminal finalizers fail closed on a held session lock; fresh authorized calls and replays still work',async t=>{
+ const user='final-session-latch-http',actor=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/final-session-latch'),analyzerNextEmails:[user+'@example.test']};
+ const next=await createServer(realm),recognition=await createServer(realm,createRecognitionHttpTestRuntime());
+ t.after(()=>next.close());t.after(()=>recognition.close());
+ const session=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user])).rows[0]!.id;
+ const before=[legacyCalls,mockCalls];
+ const exclusive=async <T>(action:()=>Promise<T>)=>{
+  const db=await openSessionTestConnection(user);
+  try{
+   // A concurrent benign session update would take the same row lock; do
+   // not mutate expiry, owner or any credential in this test.
+   await db.query('SELECT 1 FROM identity.auth_session WHERE user_id=$1 AND id=$2 FOR UPDATE',[user,session]);
+   return await action();
+  }finally{await db.query('ROLLBACK');db.release();}
+ };
+ const committed:{server:typeof next;body:Awaited<ReturnType<typeof request>>}[]=[];
+ for(const server of [next,recognition]){
+  const body=await request(server,'Посчитай 12% от 100 рублей',cookie,actor.generation);
+  const held=await exclusive(()=>route(server,body,cookie));
+  assert.equal(held.statusCode,409,held.body);assert.ok(!held.json().answer);
+  assert.equal(await messages(body.id),0);assert.equal(await reservations(body.id),0);
+  const ready=await route(server,body,cookie);
+  assert.equal(ready.statusCode,200,ready.body);assert.match(ready.json().answer.text,/12/u);
+  assert.equal(await messages(body.id),1);assert.equal(await reservations(body.id),0);
+  const heldReplay=await exclusive(()=>route(server,body,cookie));
+  assert.equal(heldReplay.statusCode,409,heldReplay.body);assert.ok(!heldReplay.json().answer);
+  const replay=await route(server,body,cookie);
+  assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,ready.json().answer);
+  assert.equal(await messages(body.id),1);
+  committed.push({server,body});
+ }
+ const replacement=await signIn(user);
+ const revoked=await call(local,'/security/revoke-session',{sessionId:session},replacement);
+ assert.equal(revoked.statusCode,200,revoked.body);
+ for(const {server,body} of committed){
+  const denied=await route(server,body,cookie);
+  assert.equal(denied.statusCode,401,denied.body);assert.ok(!denied.json().answer);
+  const own=await route(server,body,replacement);
+  assert.equal(own.statusCode,200,own.body);assert.equal(own.json().result.replayed,true);
+ }
+ assert.deepEqual([legacyCalls,mockCalls],before);
 });

@@ -378,13 +378,16 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           }
           // Release the outer global/auth/workspace transaction before ANY network.
           await db.query('COMMIT');db.release();db=undefined;
-          const authorize=async (connection:PoolClient)=>{
+          const authorizeRequest=async (connection:PoolClient)=>{
             const session=await current(makeAuth(config,connection,seal),request);
             if(!session||!session.user.emailVerified||session.user.id!==s.user.id||session.user.email!==s.user.email||
-               deterministicRuntime&&session.session.id!==s.session.id)throw new HttpError(401,'AUTH_REQUIRED');
+               nextSelected&&session.session.id!==s.session.id)throw new HttpError(401,'AUTH_REQUIRED');
             if(config.assistantProvider&&!(await analyzerAccess(connection,session.user.id,session.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
             if(nextSelected&&!deterministicRuntime&&!nextAccountEnabled(session.user.email,nextEmails,config.analyzerNextAll===true))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
           };
+          const authorize=nextSelected
+            ?(await import('./analyzer-next-session-latch.ts')).withNextPublicationSession(authorizeRequest,s.user.id,s.session.id)
+            :authorizeRequest;
           const result=deterministicRuntime
             ?await recognitionEngine!.executeDeterministicRecognitionHttpRequest(config.pool,s.user.id,request.body,deterministicRuntime,config.wrappingKey,authorize)
             :recognitionEngine
