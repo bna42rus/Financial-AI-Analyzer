@@ -1756,6 +1756,61 @@ async function isolatedSavingsHorizonActor(label:string){
       'SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,chatId])).rows[0]?.conversation};
 }
 
+test('durable C06 loan-rate cadence is signed, local-only, restartable and spent exactly once',async t=>{
+  const actor=await isolatedSavingsHorizonActor('loan-cadence');
+  const {user,privateConfig,reader:local,issue,send,head}=actor;
+  t.after(()=>local.close());
+  const counts={mock:mockCalls,legacy:legacyCalls};const before=await financeHash(user);
+  const original='Кредит 12000 рублей под 20% на 1 год, аннуитетный платёж.';
+  const disabled={...await issue(local,original),globalRevision:0};
+  assert.equal((await send(local,disabled)).json().answer.mode,'unavailable','writer is isolated and off by default');
+  const writer=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,{writeLoanRateCadenceClarification:true}));
+  const ask={...await issue(writer,original),globalRevision:0};
+  try{
+    const response=await send(writer,ask);assert.equal(response.statusCode,200,response.body);
+    assert.deepEqual(response.json().answer.notice,{kind:'clarification',code:'ANALYZER_LOAN_RATE_CADENCE_REQUIRED'});
+    assert.match(response.json().answer.text,/20% — за год или за месяц/u);
+    assert.equal(response.json().result.planDigest,null);assert.equal(response.json().result.understandingCalls,0);
+    assert.equal(response.json().answer.calculation,undefined);
+  }finally{await writer.close();}
+  const questionHead=await head(ask.chatId);assert.equal(questionHead.head,ask.id);
+  const receipt=async(id:string)=>(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id])).rows[0]?.receipt;
+  const signed=await receipt(ask.id),gap=signed.result.staged.outcomes[0]?.pendingClarification;
+  assert.equal(gap.version,'cashneuro-recognition-scalar-cadence-gap/1');assert.equal(gap.rate.value,'20');
+  assert.equal(gap.rate.unit,'percent');assert.equal(gap.rate.cadence,'unknown');assert.deepEqual(signed.calls,[]);
+  assert.equal(gap.draft.parameters['loan.annualRate'],undefined);
+  for(const text of ['20% годовых','Покажи график платежей и процентов','Ставка кредита: 20% в месяц','Ставка кредита: 21% годовых']){
+    const wrong=nextTurn(ask,text),reply=await send(local,wrong);
+    assert.equal(reply.statusCode,409,reply.body);assert.match(reply.body,/ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE/u);
+    assert.deepEqual(await head(ask.chatId),questionHead);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE id=$1',[wrong.id]),0);
+    assert.equal(await messages(wrong.id),0);assert.equal(await reservations(wrong.id),0);
+  }
+  const exact=nextTurn(ask,'Ставка кредита: 20,00% годовых');
+  const interrupted=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,async()=>{
+    throw Error('interrupted synthetic C06 loan cadence before publication');
+  },rememberStages));
+  try{
+    const first=await send(interrupted,exact);assert.equal(first.statusCode,409,first.body);
+    assert.equal(await messages(exact.id),0);assert.deepEqual(await head(ask.chatId),questionHead);
+  }finally{await interrupted.close();}
+  const yes=await send(local,exact);assert.equal(yes.statusCode,200,yes.body);
+  const answer=yes.json().answer;assert.equal(answer.mode,'deterministic');assert.equal(answer.calculation?.kind,'loan');
+  assert.equal(answer.calculation?.input.annualRatePercent,'20');assert.equal(answer.calculation?.rows.length,12);
+  assert.equal(answer.calculation?.rows[0]?.interestMinor,'20000');assert.equal(answer.proposal,undefined);
+  assert.equal(yes.json().result.understandingCalls,0);assert.equal(yes.json().result.replayed,false);
+  const saved=await receipt(exact.id);assert.deepEqual(saved.calls,[]);
+  assert.deepEqual(saved.result.staged.execution.metrics,{invocations:1,materializations:0});
+  assert.equal(saved.result.staged.execution.outputs[0].outputs[0].fact.referenceEligible,false);
+  assert.deepEqual(await receipt(ask.id),signed);assert.equal((await head(ask.chatId)).head,exact.id);
+  const replay=await send(local,exact);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,answer);
+  assert.equal((await send(local,ask)).json().result.replayed,true,'reading old receipt does not reactivate it');
+  assert.equal((await send(local,nextTurn(ask,exact.text))).json().result.planDigest,null);
+  assert.equal(await messages(exact.id),1);assert.equal(await reservations(exact.id),0);
+  assert.deepEqual({mock:mockCalls,legacy:legacyCalls},counts);assert.equal(await financeHash(user),before);
+});
+
 test('durable savings C06 /2 reader remains enabled when the isolated writer is disabled',async t=>{
   const actor=await isolatedSavingsHorizonActor('reader');
   const {user,privateConfig,reader:local,issue,send,head:savedRecognitionHead}=actor;

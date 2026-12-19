@@ -13,7 +13,7 @@ import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHea
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
-  isIssuedRecognitionPendingCalculatorClarification, recognitionCalculatorClarificationPrompt } from './analyzer-recognition-calculator-binding.ts';
+  isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionIsolatedLocalPair, isRecognitionIsolatedLocalPair } from './analyzer-recognition-isolated-local-pair.ts';
 import type { RecognitionIsolatedLocalPair } from './analyzer-recognition-isolated-local-pair.ts';
 import { bindRecognitionMoneyResultPercentage, recognitionMoneyResultPercentagePorts } from './analyzer-recognition-percentage-reference.ts';
@@ -93,6 +93,7 @@ type Runtime = Readonly<{
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
+  writeLoanRateCadenceClarification?:true;
   writeCashInspectionView?:true;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
@@ -113,7 +114,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true;writeCashInspectionView?:true}>,
+  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeCashInspectionView?:true}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -124,6 +125,7 @@ export function createRecognitionHttpTestRuntime(
   };
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(options?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
+    ...(options?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(options?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
@@ -484,7 +486,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         };
         const continuation=await context.readRecognitionCalculatorContinuation();
         if (continuation&&isIssuedRecognitionCalculatorContinuation(continuation,issuedSource.frame)) proofs=[continuation];
-        if(context.requiresSavingsHorizonReply&&!proofs.length)return {...sourceReceipt,partition:'opaque',
+        if(context.requiresStrictCalculatorReply&&!proofs.length)return {...sourceReceipt,partition:'opaque',
           branches:[detectorBranch('request',null,'local',false)]};
         glossary=continuation?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
         const segments = continuation || glossary ? null : independentSegments(issuedSource, budget);
@@ -529,10 +531,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               const calc = context.permitsSavingsHorizonWriter?
                 bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget):
                 bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget);
+              const loanGap=context.permitsLoanRateCadenceWriter&&calc.status==='unresolved'?
+                proveRecognitionLoanRateCadenceSource(issuedSource,frame.basis,budget):null;
               if (calc.status === 'proven') proofs = [calc];
               else if((calc.status==='clarification_pending'||calc.status==='savings_horizon_pending')&&
                 isIssuedRecognitionPendingCalculatorClarification(calc.gap,issuedSource))
                 clarification=calc.gap;
+              else if(loanGap?.status==='loan_rate_cadence_source_proof'&&isIssuedRecognitionPendingCalculatorClarification(loanGap.proof,issuedSource))
+                clarification=loanGap.proof;
               else {
                 const formula = bindRecognitionFormula(issuedSource, frame.basis, budget);
                 if (formula.status === 'proven') {

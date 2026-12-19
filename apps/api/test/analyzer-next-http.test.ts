@@ -1212,6 +1212,41 @@ test('opted-in HTTP reads current operations only after both calls, persists the
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.analyzer_dependency')).rows[0].n,'5');
  for(const input of outgoing){const text=JSON.stringify(input);for(const secret of [account,...operationIds,'first@example.test',b.chatId,b.chatEpoch,b.generation])assert.equal(text.includes(secret),false);}
 });
+test('legacy Next fresh ID after a message erasure never restores the old session, even across restart',async()=>{
+ const b={...await body(),text:'Покажи расходы за сентябрь 2026 по категориям'};
+ const first=await run(b);assert.equal(first.statusCode,200,first.body);
+ assert.equal(first.json().answer.result.totals.expenses,'24690');assert.equal(first.json().result.understandingCalls,0);
+ const retained={...b,id:randomUUID(),text:'А теперь за октябрь 2026'};
+ const follow=await run(retained);assert.equal(follow.statusCode,200,follow.body);
+ assert.equal(follow.json().answer.followUp,true);assert.equal(follow.json().result.understandingCalls,0);
+ const old=await saved(b);assert.ok(old.history.some(task=>task.requestId===b.id));
+ const erased=await within(db=>db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[b.id]));
+ assert.equal(erased.rowCount,1);
+ const chat=(await pg.owner.query("SELECT erasure_revision::text AS rev FROM finance.analyzer_chat WHERE user_id='first' AND id=$1",[b.chatId])).rows[0];
+ assert.equal(chat.rev,'1');
+ const restarted=await createServer({...config,assistantProvider:provider()});
+ try{
+  const blocked=[{...b,id:randomUUID(),text:'А по категориям?'},{...b,id:randomUUID()}];
+  for(const payload of blocked){
+   const response=await run(payload,restarted);assert.equal(response.statusCode,409,response.body);
+   assert.equal(response.json().code,'AI_CHAT_PROTOCOL_CHANGED');assert.equal(response.json().answer,undefined);
+  }
+  for(const [table,column] of [['finance.analyzer_task_request','id'],['finance.analyzer_message','id'],
+   ['finance.assistant_run','request_id'],['commerce.analyzer_request','request_id'],['commerce.ai_cost_reservation','request_id'],
+   ['commerce.analyzer_usage','request_id']]){
+   const rows=await pg.owner.query('SELECT 1 FROM '+table+" WHERE user_id='first' AND "+column+'=ANY($1::uuid[])',[blocked.map(x=>x.id)]);
+   assert.equal(rows.rowCount,0,table);
+  }
+  assert.deepEqual(await saved(b),old,'guard must not clear, re-sign or promote the surviving conversation');
+  const archive=await request('/finance/analyzer-state',{chatId:b.chatId},restarted);assert.equal(archive.statusCode,200,archive.body);
+  const messages=archive.json().chats.find((c:{id:string})=>c.id===b.chatId).messages;
+  assert.deepEqual(messages.map((m:{id:string})=>m.id),[retained.id]);
+  const fresh={...await body(),text:b.text};
+  const clean=await run(fresh,restarted);assert.equal(clean.statusCode,200,clean.body);
+  assert.equal(clean.json().result.understandingCalls,0);assert.equal(clean.json().answer.result.totals.expenses,'24690');
+  assert.equal(calls,0);assert.equal(wireBytes.length,0);
+ }finally{await restarted.close();}
+});
 test('HTTP keeps a pending loan across explanation and renders both schedules, a chosen payment type and an explicit comparison',async()=>{
  const b={...await body(),text:'Кредит 100000 рублей на 24 месяца'};
  outputs=[loan([setLoan('principalRubles','100000','100000 рублей'),setLoan('months',24,'24 месяца')])];

@@ -275,6 +275,78 @@ test('durable replay requires original timezone and access epoch even with curre
 });
 
 
+const legacyReadQuestion='Покажи расходы за сентябрь 2026 по категориям';
+const noLegacyReplayExecution=async():Promise<NextExecution>=>assert.fail('an exact-ID replay never executes a new turn');
+async function legacyRead(b:Awaited<ReturnType<typeof body>>){
+ const {executeNextRequest}=await import('../src/analyzer-next-engine.ts');
+ const reply=await executeNextRequest(pg.finance,'first',b,provider,key,async()=>{});
+ assert.equal(reply.result.understandingCalls,0);assert.equal(reply.result.status,'completed');
+ assert.equal(reply.answer.result?.totals.expenses,'0');
+ return reply;
+}
+test('legacy Next historical replay requires the exact locked global snapshot and original revision',async()=>{
+ const b={...await body(),text:legacyReadQuestion},first=await legacyRead(b),saved=await snapshot(b);
+ const current=await run(b,noLegacyReplayExecution);
+ assert.equal(current.result.replayed,true);assert.equal(current.result.historical,false);assert.deepEqual(current.answer,first.answer);
+ const original=(await pg.owner.query("SELECT snapshot FROM finance.analyzer_globals WHERE user_id='first'")).rows[0].snapshot;
+ // Controlled same-revision torn snapshot is not the scope the receipt saw.
+ await pg.owner.query("UPDATE finance.analyzer_globals SET snapshot=jsonb_set(snapshot,'{filter}',$1::jsonb) WHERE user_id='first'",[JSON.stringify({from:'2026-10-01'})]);
+ await assert.rejects(run(b,noLegacyReplayExecution),e=>(e as any).code==='AI_CONTEXT_CHANGED');
+ await pg.owner.query("UPDATE finance.analyzer_globals SET snapshot=$1,invalidated=true WHERE user_id='first'",[JSON.stringify(original)]);
+ await assert.rejects(run(b,noLegacyReplayExecution),e=>(e as any).code==='AI_CONTEXT_CHANGED');
+ await pg.owner.query("UPDATE finance.analyzer_globals SET invalidated=false WHERE user_id='first'");
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ const historical=await run(b,noLegacyReplayExecution);
+ assert.equal(historical.result.replayed,true);assert.equal(historical.result.historical,true);
+ assert.equal(historical.result.asOfRevision,first.result.asOfRevision);assert.deepEqual(historical.answer,first.answer);
+ // A real user touch is a new revision even when the effective filter stays empty.
+ const global=await within(db=>analyzerTaskContext(db,'first',{generation:b.generation,
+  change:{id:randomUUID(),revision:0,filter:{},touched:['period']}}));
+ assert.equal(global.revision,1);
+ await assert.rejects(run(b,noLegacyReplayExecution),e=>(e as any).code==='AI_CONTEXT_CHANGED');
+ assert.deepEqual(await snapshot(b),saved);assert.equal(await count('finance.analyzer_message'),1);
+ assert.equal(await count('commerce.analyzer_usage'),0);assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+test('legacy Next replay does not restore an erased turn through a surviving receipt',async()=>{
+ const b={...await body(),text:legacyReadQuestion},other={...await body(),text:legacyReadQuestion};
+ const first=await legacyRead(b);await legacyRead(other);
+ const erased=async(chatId:string)=>{
+  const id=randomUUID();
+  await pg.owner.query("INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request) VALUES('first',$1,$2,'synthetic previous turn','{}','{}')",[id,chatId]);
+  return id;
+ };
+ const erase=(db:PoolClient,id:string)=>db.query("DELETE FROM finance.analyzer_message WHERE user_id='first' AND id=$1",[id]);
+ const unrelated=await erased(other.chatId);await within(db=>erase(db,unrelated));
+ assert.deepEqual((await run(b,noLegacyReplayExecution)).answer,first.answer);
+ await assert.rejects(run(other,noLegacyReplayExecution),e=>(e as any).code==='AI_STATE_CHANGED');
+ const earlier=await erased(b.chatId),saved=await snapshot(b);
+ await assert.rejects(within(async db=>{await erase(db,earlier);throw Error('ROLLBACK_LEGACY_ERASURE');}),/ROLLBACK_LEGACY_ERASURE/);
+ assert.equal((await run(b,noLegacyReplayExecution)).result.replayed,true);
+ await within(db=>erase(db,earlier));
+ assert.equal((await pg.owner.query('SELECT id FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',b.id])).rowCount,1);
+ assert.equal((await pg.owner.query("SELECT revision::text FROM finance.workspace WHERE user_id='first'")).rows[0].revision,first.result.asOfRevision);
+ await assert.rejects(run(b,noLegacyReplayExecution),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.deepEqual(await snapshot(b),saved);assert.equal(await count('commerce.analyzer_usage'),0);
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
+test('legacy Next pre-erasure unstamped receipt is not upgraded to historical authority',async()=>{
+ const b={...await body(),text:legacyReadQuestion};
+ await pg.owner.query(`CREATE FUNCTION finance.test_next_unstamped_receipt() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
+   NEW.expected=NEW.expected-'erasureRevision';RETURN NEW;END$$;
+   CREATE TRIGGER test_next_unstamped BEFORE INSERT ON finance.analyzer_task_request
+   FOR EACH ROW EXECUTE FUNCTION finance.test_next_unstamped_receipt()`);
+ try{await legacyRead(b);}
+ finally{await pg.owner.query('DROP TRIGGER test_next_unstamped ON finance.analyzer_task_request; DROP FUNCTION finance.test_next_unstamped_receipt()');}
+ const claim=(await pg.owner.query('SELECT expected FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',['first',b.id])).rows[0];
+ assert.equal(claim.expected.erasureRevision,undefined);
+ assert.equal((await run(b,noLegacyReplayExecution)).result.historical,false);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ await assert.rejects(run(b,noLegacyReplayExecution),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal(await count('commerce.ai_cost_reservation'),0);
+});
+
 test('cancellation is bound to the exact chat lifetime and cannot conceal an already committed answer',async()=>{
  const b=await body(),other=await body();
  await run(b);

@@ -5,9 +5,14 @@ export const recognitionCheckpointVersion='cashneuro-recognition-checkpoint/1';
 export type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
 export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-gap/2';
 export const savingsHorizonClarificationNotice='ANALYZER_SAVINGS_HORIZON_REQUIRED';
+export const loanRateCadenceClarificationVersion='cashneuro-recognition-scalar-cadence-gap/1';
+export const loanRateCadenceClarificationNotice='ANALYZER_LOAN_RATE_CADENCE_REQUIRED';
+export type StrictCalculatorProtocol=typeof savingsHorizonClarificationVersion|typeof loanRateCadenceClarificationVersion;
+export const isStrictCalculatorProtocol=(v:unknown):v is StrictCalculatorProtocol=>
+ v===savingsHorizonClarificationVersion||v===loanRateCadenceClarificationVersion;
 export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
 export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash_shortage_days'||v==='cash_minimum_opening';
-export type Expected={cashInspectionView?:CashInspectionMode;clarificationProtocol?:typeof savingsHorizonClarificationVersion;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export type Expected={cashInspectionView?:CashInspectionMode;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */
 export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {

@@ -28,10 +28,10 @@ import {hasCurrentRecognitionPeriodComparisonPolicy} from './analyzer-recognitio
 import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
 import {requiredRecognitionLedgerWindows,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
-import {isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
-import {matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
+import {matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
@@ -41,12 +41,13 @@ type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:st
 // Called after HMAC verification, before any consumer (including same-ID
 // replay and transcript) treats a signed /2 envelope as a result or makes a
 // legacy nullable target decision. HMAC authenticates storage, not shape.
-function assertValidSignedSavingsHorizon(stored:PublishedResult, frame:Readonly<{requestId:string;sourceDigest:string;basisDigest:string}>,
+function assertValidSignedStrictClarification(stored:PublishedResult, frame:Readonly<{requestId:string;sourceDigest:string;basisDigest:string}>,
  originalLength:number,basis:JsonObject,scopeVersion:Expected['recognitionScopeVersion'],callCount:number,hasDependencies:boolean){
  const {reply,staged}=stored;
  const outcomes=Array.isArray(staged.outcomes)?staged.outcomes:[];
  const notice=reply.answer.notice;
- if(notice?.code!==savingsHorizonClarificationNotice&&!outcomes.some(branch=>branch?.pendingClarification?.version===savingsHorizonClarificationVersion))return;
+ if(notice?.code!==savingsHorizonClarificationNotice&&notice?.code!==loanRateCadenceClarificationNotice&&
+  !outcomes.some(branch=>isStrictCalculatorProtocol(branch?.pendingClarification?.version)))return;
  const branch=outcomes.length===1?outcomes[0]:undefined;
  const pending=branch?.pendingClarification;
  const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());
@@ -57,7 +58,8 @@ function assertValidSignedSavingsHorizon(stored:PublishedResult, frame:Readonly<
   basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||
   reply.answer.generation!==basis.generation||reply.answer.revision!==basis.dataRevision||reply.answer.computedAt!==basis.asOf||
   reply.result.status!=='planless'||reply.result.understandingCalls!==0||reply.answer.mode!=='clarification'||
-  !matchesRecognitionSavingsHorizonClarificationShape(pending,budget,originalLength))return fail('AI_STATE_CHANGED');
+  !(pending.version===loanRateCadenceClarificationVersion?matchesRecognitionLoanRateCadenceShape(pending,budget,originalLength):
+    matchesRecognitionSavingsHorizonClarificationShape(pending,budget,originalLength)))return fail('AI_STATE_CHANGED');
  const {code,text}=recognitionCalculatorClarificationPrompt(pending);
  if(!isDeepStrictEqual(notice,{kind:'clarification',code})||reply.answer.text!==text||Object.keys(reply.answer).some(key=>
   !['registryVersion','mode','notice','text','generation','revision','computedAt'].includes(key)))return fail('AI_STATE_CHANGED');
@@ -98,7 +100,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(expected.cashInspectionView!==undefined&&(!publication||!isCashInspectionMode(expected.cashInspectionView)||
     expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||!expected.checkpointHead||!expected.checkpointMac||
     expected.clarificationTargetDigest!==undefined||expected.clarificationProtocol!==undefined)||expected.recognitionScopeVersion!==undefined&&expected.recognitionScopeVersion!==1||
-   expected.clarificationProtocol!==undefined&&(!publication||expected.clarificationProtocol!==savingsHorizonClarificationVersion||
+   expected.clarificationProtocol!==undefined&&(!publication||!isStrictCalculatorProtocol(expected.clarificationProtocol)||
     !expected.clarificationTargetDigest||!expected.checkpointHead||!expected.checkpointMac))return fail('AI_STATE_CHANGED');
   return freezeRecognitionValue<JsonObject>({
    ...scope,registryVersion:recognitionContract.registryVersion,registryHash:recognitionWire.registryHash,
@@ -179,7 +181,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
      result:{version:recognitionCheckpointVersion,status:'planless',planDigest:null,replayed:false,asOfRevision:row.expected.dataRevision,
       historical:false,understandingCalls:0}})||!exactSavedViewQuota(q))return fail('AI_STATE_CHANGED');
   }
-  assertValidSignedSavingsHorizon(stored,recordedFrame,
+  assertValidSignedStrictClarification(stored,recordedFrame,
    row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
   const requiredWindows=requiredRecognitionLedgerWindows(stored.staged.execution);
   const statementSet=new Set(statementFiles);
@@ -249,8 +251,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    reply.answer.mode!=='clarification'||reply.answer.notice?.kind!=='clarification'||
    !isDeepStrictEqual(pending.frame,{requestId:prior.checkpoint.head,sourceDigest:prior.recordedSourceDigest,basisDigest:prior.recordedBasisDigest}))
    return null;
-  if(pending.version!==savingsHorizonClarificationVersion&&pending.version!=='cashneuro-recognition-scalar-gap/1')return fail('AI_STATE_CHANGED');
-  return {pending,digest:recognitionDigest(pending),checkpoint:prior.checkpoint,originalLength:prior.recordedSourceLength};
+  if(!isStrictCalculatorProtocol(pending.version)&&pending.version!=='cashneuro-recognition-scalar-gap/1')return fail('AI_STATE_CHANGED');
+  return {pending,digest:recognitionDigest(pending),checkpoint:prior.checkpoint,originalLength:prior.recordedSourceLength,originalBasis:prior.recordedBasis};
  };
  const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
   const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
