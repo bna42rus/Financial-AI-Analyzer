@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
+import {evaluateChecks,parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
 import test from 'node:test';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import { createRecognitionHttpTestRuntime } from '../src/analyzer-recognition-engine.ts';
@@ -16,12 +16,41 @@ import { beginLocalRecognitionHttpObservation } from './recognition-independent-
 
 // Loopback-only disposable PG18, test actor and an instrumented local route.
 // A calculator-only compound request needs no statement or transaction fixture.
-test('HTTP executes a frozen typed three-section opening through two verified monetary links; malformed and historical sources fail closed',async()=>{
+test('HTTP executes the frozen typed opening, edit and named report return; malformed or stale scopes fail closed',async t=>{
  const pg=await postgresFixture(),actor='section-chain',email=actor+'@example.test',password='Section receipt synthetic password 91!';
  const origin='https://app.example.test', stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
- let server:Awaited<ReturnType<typeof createServer>>|undefined,calls=0;
+ let server:Awaited<ReturnType<typeof createServer>>|undefined,readerServer:typeof server,calls=0;
+ let beforeCommit:(()=>Promise<void>)|undefined;
+ type PendingDrift=Readonly<{id:string;field:'request'|'expected'|'input'|'anchorExact'|'periodExact'}>&{observed:number};
+ let drift:PendingDrift|undefined;
  try{
   const {owner}=pg;
+  // Fault injection at the runtime client's read boundary only. The database,
+  // authenticated endpoint, signed receipts and immutable claim trigger stay
+  // real. Never mutate an actual claim or turn off a database protection.
+  const probedClients=new WeakSet<object>();
+  pg.finance.on('acquire',client=>{
+   if(probedClients.has(client))return;
+   probedClients.add(client);
+   const query=client.query;
+   Reflect.set(client,'query',(...args:unknown[])=>{
+    const active=drift,stmt=args[0],parameters=args[1];
+    const result=Reflect.apply(query,client,args);
+    if(!active||typeof stmt!=='string'||!stmt.includes('AS "leaseActive" FROM finance.analyzer_task_request')||
+     !Array.isArray(parameters)||parameters[0]!==actor||parameters[1]!==active.id)return result;
+    return Promise.resolve(result).then(res=>{
+     const row=res.rows[0];
+     assert.equal(row.state,'pending');assert.equal(row.leaseActive,true);
+     assert.equal(row.expected.sectionChainRestore,'cashneuro-recognition-section-chain-restore/1');
+     active.observed++;
+     const changed=active.field==='request'?{...row.request,body:{...row.request.body,text:'Синтетическое расхождение'}}:
+      active.field==='expected'?{...row.expected,checkpointMac:'f'.repeat(64)}:
+      active.field==='input'?{...row.input,timezone:'UTC'}:'2001-02-03 04:05:06.987654+00';
+     return {...res,rows:[{...row,[active.field]:changed},...res.rows.slice(1)]};
+    });
+   });
+  });
+
   await owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic section user',$2,true,now(),now())",[actor,email]);
   await owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[actor]);
   await owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[actor+'-account',actor,await hashPassword(password)]);
@@ -35,12 +64,14 @@ test('HTTP executes a frozen typed three-section opening through two verified mo
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   const provider=createTestAssistantProvider(pg.finance,async()=>{calls++;throw Error('forbidden provider');},
    {projectId:'test/section-reference',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'1'});
-  server=await createServer({profile:'finance',pool:pg.finance,baseURL:'https://api.example.test',origin,authSecret:token(),wrappingKey:randomBytes(32),
-   environment:'test',assistantProvider:provider,analyzerNextEmails:[email]},createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
+  const boot={profile:'finance' as const,pool:pg.finance,baseURL:'https://api.example.test',origin,authSecret:token(),wrappingKey:randomBytes(32),
+   environment:'test' as const,assistantProvider:provider,analyzerNextEmails:[email]};
+  server=await createServer(boot,createRecognitionHttpTestRuntime(undefined,async()=>{const fn=beforeCommit;beforeCommit=undefined;await fn?.();},rows=>{
     if(rows.length)stages.set(rows[0]!.requestId,rows);
-   }));
+   },{writeSectionChainEdit:true,writeSectionChainRestore:true}));
+  readerServer=await createServer(boot,createRecognitionHttpTestRuntime());
   let cookie='';
-  const call=(url:string,payload:Record<string,unknown>)=>server!.fastify.inject({method:'POST',url,remoteAddress:'192.0.2.121',payload,
+  const call=(url:string,payload:Record<string,unknown>,target=server)=>target!.fastify.inject({method:'POST',url,remoteAddress:'192.0.2.121',payload,
    headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
   const login=await call('/auth/sign-in/email',{email,password});assert.equal(login.statusCode,200,login.body);
   cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
@@ -66,6 +97,128 @@ test('HTTP executes a frozen typed three-section opening through two verified mo
   assert.equal(actual.evidence.stageJournal.localRouteTrace?.dispatches,0);
   const replay=await call('/finance/analyzer-task',initial);assert.equal(replay.statusCode,200,replay.body);
   assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+  for(const wrong of [
+   'В разделе 2: сумма вклада 200000 рублей','В разделе 1: итог вклада 200000 рублей',
+   'В разделе 1: сумма вклада 200000 долларов','В разделе 1: сумма вклада 200000 рублей и ставка 12% годовых',
+   'В разделе 1: ставка вклада 12%','В разделе 1: сумма вклада 100000 рублей',
+  ]){
+   const b={...initial,id:randomUUID(),text:wrong};
+   const denied=await call('/finance/analyzer-task',b);assert.equal(denied.statusCode,409,denied.body);
+   assert.equal((await owner.query('SELECT count(*)::int AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,b.id])).rows[0].n,0);
+  }
+  const editing={...initial,id:randomUUID(),text:scenario.turns[1]!.text};
+  const observeEdit=await beginLocalRecognitionHttpObservation(owner,actor,editing);
+  const editResponse=await call('/finance/analyzer-task',editing);assert.equal(editResponse.statusCode,200,editResponse.body);
+  const edited=editResponse.json();assert.equal(edited.result.status,'ok');assert.equal(edited.result.understandingCalls,0);
+  const [ed,es,ep]=edited.answer.report.sections.map((x:{calculation:Record<string,unknown>})=>x.calculation);
+  assert.deepEqual(ed.input,{...reply.answer.report.sections[0].calculation.input,principalRubles:'200000'});
+  assert.deepEqual(es.input,{...reply.answer.report.sections[1].calculation.input,initialRubles:'200000'});
+  assert.deepEqual(ep.input,{...reply.answer.report.sections[2].calculation.input,baseRubles:'202000'});
+  assert.equal(ep.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'2020000');
+  assert.equal(edited.answer.proposal,undefined);
+  const editEvidence=await observeEdit(editResponse,stages.get(editing.id));
+  assert.equal(editEvidence.financialBeforeHash,editEvidence.financialAfterHash);
+  assert.deepEqual(editEvidence.evidence.execution?.metrics,{invocations:3,materializations:2});
+  assert.equal(editEvidence.evidence.stageJournal.localRouteTrace?.dispatches,0);
+  for(const edge of editEvidence.evidence.plan!.bindings){
+   const parent=edge.proof.parent as {head:string;version:string;mac:string};
+   assert.equal(parent.version,'cashneuro-recognition-checkpoint/1');assert.equal(parent.head,initial.id);assert.match(parent.mac,/^[a-f0-9]{64}$/u);
+   assert.equal(edge.proof.parentPlanDigest,reply.result.planDigest);
+   assert.equal(edge.proof.sourceDigest,createHash('sha256').update(JSON.stringify(editing.text)).digest('hex'));
+  }
+  const editReplay=await call('/finance/analyzer-task',editing);assert.equal(editReplay.statusCode,200,editReplay.body);
+  assert.equal(editReplay.json().result.replayed,true);assert.deepEqual(editReplay.json().answer,edited.answer);
+  const deniedRepeat=await call('/finance/analyzer-task',{...editing,id:randomUUID(),text:editing.text.replace('200000','300000')});
+  assert.equal(deniedRepeat.statusCode,409,deniedRepeat.body);
+  const other=await open();
+  const foreign=await call('/finance/analyzer-task',{...other,id:randomUUID(),text:editing.text});
+  assert.equal(foreign.statusCode,409,foreign.body);
+  // The documented tN alias names one signed report, never a step ID.
+  const labelRow=(await owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[actor,editing.id])).rows[0].receipt;
+  const label=labelRow.result.sectionReportLabel;
+  assert.deepEqual(Object.keys(label).sort(),['authorizedBy','label','origin','originPlanDigest','version']);
+  assert.equal(label.label,'t1');assert.equal(label.authorizedBy,editing.id);
+  assert.equal(label.origin.head,initial.id);assert.equal(label.originPlanDigest,reply.result.planDigest);
+  assert.equal(Object.hasOwn(edited.answer,'sectionReportLabel'),false);
+  for(const text of ['Вернись к отчёту t2','Вернись к отчёту t9']){
+   const wrong=await call('/finance/analyzer-task',{...editing,id:randomUUID(),text});
+   assert.equal(wrong.statusCode,409,wrong.body);
+  }
+  const activeForReturn=(await owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[actor,initial.chatId])).rows[0].conversation.head;
+  assert.equal(activeForReturn,editing.id);
+  const returning={...initial,id:randomUUID(),text:scenario.turns[2]!.text};
+  await t.test('t3 refuses any drift in the same leased claim before C10 publication',async()=>{
+   for(const field of ['request','expected','input','anchorExact','periodExact'] as const){
+    const probe:PendingDrift={id:returning.id,field,observed:0};
+    beforeCommit=async()=>{drift=probe;};
+    const denied=await call('/finance/analyzer-task',returning).finally(()=>{drift=undefined;});
+    assert.equal(probe.observed,1,field+' was not compared in the final guarded transaction');
+    assert.equal(denied.statusCode,409,field);assert.equal(denied.json().code,'AI_STATE_CHANGED',field);
+    assert.doesNotMatch(denied.body,/1020000|Синтетическое расхождение/u);
+    assert.equal(stages.has(returning.id),false);
+    assert.equal((await owner.query('SELECT count(*)::int AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+     [actor,returning.id])).rows[0].n,0);
+    const child=(await owner.query('SELECT state,reply FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',
+     [actor,returning.id])).rows[0];
+    assert.deepEqual(child,{state:'pending',reply:null});
+    const receipt=(await owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',
+     [actor,returning.id])).rows[0]?.receipt;
+    assert.equal(receipt?.result,undefined);assert.equal(receipt?.conversation,undefined);
+    assert.equal((await owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',
+     [actor,returning.chatId])).rows[0].conversation.head,editing.id);
+   }
+  });
+  // The target did not move: the same unchanged claim can be retried once.
+  const observeReturn=await beginLocalRecognitionHttpObservation(owner,actor,returning);
+  const restoredResponse=await call('/finance/analyzer-task',returning);
+  assert.equal(restoredResponse.statusCode,200,restoredResponse.body);
+  const restored=restoredResponse.json();assert.equal(restored.result.status,'ok');assert.equal(restored.result.understandingCalls,0);
+  assert.equal(restored.result.replayed,false,'an uncommitted attempt is not a replay');
+  assert.deepEqual(restored.answer.report,reply.answer.report);assert.equal(restored.answer.proposal,undefined);
+  // The committed archive itself is unchanged. Check physical Answer
+  // assertions at their original paths; compare its old-workflow numerical
+  // oracle against the independently observed exact C09 fact, not fabricated
+  // legacy result.outcome metadata and not a modified acceptance fixture.
+  for(const [i,response] of [reply,edited,restored].entries()){
+   const checks=scenario.turns[i]!.checks.filter(c=>c.path.startsWith('answer.'));
+   assert.deepEqual(evaluateChecks(response,checks),[],`frozen Answer assertions t${i+1}`);
+  }
+  const evidenceReturn=await observeReturn(restoredResponse,stages.get(returning.id));
+  assert.equal(evidenceReturn.financialBeforeHash,evidenceReturn.financialAfterHash);
+  assert.deepEqual(evidenceReturn.evidence.execution?.metrics,{invocations:3,materializations:2});
+  for(const [i,observed] of [actual,editEvidence,evidenceReturn].entries()){
+   const oracle=scenario.turns[i]!.checks.find(c=>c.id==='dependent-value');assert.ok(oracle);
+   assert.equal(oracle.path,'result.outcome.sections.2.result.metrics.1.value');
+   assert.equal(oracle.op,'eq');
+   const fact=observed.evidence.execution?.outputs.find(x=>x.id==='t3')?.outputs[0]?.fact;
+   assert.equal(fact?.quality,'exact');
+   const native=fact.value as {metrics:{value:string;metricId:string}[]};
+   assert.equal(native.metrics[1]?.metricId,'share');assert.equal(native.metrics[1]?.value,oracle.value);
+  }
+  assert.equal(evidenceReturn.evidence.stageJournal.localRouteTrace?.dispatches,0);
+  for(const edge of evidenceReturn.evidence.plan!.bindings){
+   assert.deepEqual(edge.proof.label,label);
+   assert.equal(edge.proof.sourceDigest,createHash('sha256').update(JSON.stringify(returning.text)).digest('hex'));
+  }
+  const returnReplay=await call('/finance/analyzer-task',returning,readerServer);
+  assert.equal(returnReplay.statusCode,200,returnReplay.body);assert.equal(returnReplay.json().result.replayed,true);
+  assert.deepEqual(returnReplay.json().answer,restored.answer);
+  // The return remains current, but undermining its exact signed origin
+  // denies both replay and transcript. It cannot fall back to stored money.
+  const sourceAnswer=(await owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,initial.id])).rows[0].answer;
+  await owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE user_id=$1 AND id=$2",
+    [actor,initial.id]);
+  try{
+   const broken=await call('/finance/analyzer-task',returning,readerServer);
+   assert.equal(broken.statusCode,409,broken.body);assert.doesNotMatch(broken.body,/1020000|SYNTHETIC_TAMPER/u);
+   const screen=await call('/finance/analyzer-state',{chatId:initial.chatId},readerServer);assert.equal(screen.statusCode,200,screen.body);
+   const message=screen.json().chats.find((c:{id:string})=>c.id===initial.chatId)?.messages.find((m:{id:string})=>m.id===returning.id);
+   assert.equal(message?.recognitionDisplay.kind,'historical_unavailable');assert.equal(message?.answer.report,undefined);
+  }finally{await owner.query('UPDATE finance.analyzer_message SET answer=$3 WHERE user_id=$1 AND id=$2',[actor,initial.id,JSON.stringify(sourceAnswer)]);}
+  const supersededEdit=await call('/finance/analyzer-task',editing,readerServer);assert.equal(supersededEdit.statusCode,409,supersededEdit.body);
+  const repeatReturn=await call('/finance/analyzer-task',{...returning,id:randomUUID()});assert.equal(repeatReturn.statusCode,409,repeatReturn.body);
+  const unnamed=await call('/finance/analyzer-task',{...await open(),id:randomUUID(),text:returning.text});
+  assert.equal(unnamed.statusCode,409,unnamed.body);
   for(const [request,chat] of [[text.replace('раздела 1','раздела 3'),await open()],
    [text.replace('(итог накоплений)','(итог вклада)'),await open()],
    [text.slice(text.indexOf('Процент от суммы')),initial]] as const){
@@ -99,7 +252,32 @@ test('HTTP executes a frozen typed three-section opening through two verified mo
   assert.equal(boundary.statusCode,200,boundary.body);
   const boundaryResult=boundary.json();assert.equal(boundaryResult.result.status,'ok');assert.equal(boundaryResult.result.understandingCalls,0);
   assert.equal(boundaryResult.answer.report.sections[2].calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'100000000000000');
+  const cloned={...await open(),id:randomUUID(),text};
+  const clonedHead=await call('/finance/analyzer-task',cloned);
+  assert.equal(clonedHead.statusCode,200,clonedHead.body);
+  const scopeRealization={...cloned,id:randomUUID(),text:'В разделе 1: срок вклада 2 месяца'};
+  const term=await call('/finance/analyzer-task',scopeRealization);
+  assert.equal(term.statusCode,200,term.body);
+  const termSections=term.json().answer.report.sections;
+  assert.equal(termSections[0].calculation.input.months,2);
+  assert.deepEqual(termSections[1].calculation.input,reply.answer.report.sections[1].calculation.input);
+  assert.deepEqual(termSections[2].calculation.input,reply.answer.report.sections[2].calculation.input);
+
+  const safeDefault={...await open(),id:randomUUID(),text};
+  assert.equal((await call('/finance/analyzer-task',safeDefault,readerServer)).statusCode,200);
+  const disabled=await call('/finance/analyzer-task',{...safeDefault,id:randomUUID(),text:editing.text},readerServer);
+  assert.equal(disabled.statusCode,200,disabled.body);
+  assert.equal(disabled.json().result.planDigest,null);assert.equal(disabled.json().answer.report,undefined);
+
+  const raced={...await open(),id:randomUUID(),text};
+  assert.equal((await call('/finance/analyzer-task',raced)).statusCode,200);
+  beforeCommit=async()=>{await owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE user_id=$1 AND id=$2",[actor,raced.id]);};
+  const delayed={...raced,id:randomUUID(),text:editing.text};
+  const lost=await call('/finance/analyzer-task',delayed);assert.equal(lost.statusCode,409,lost.body);
+  assert.doesNotMatch(lost.body,/2020000|SYNTHETIC_TAMPER/u);
+  assert.equal((await owner.query('SELECT count(*)::int AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,delayed.id])).rows[0].n,0);
+  assert.equal((await owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[actor,raced.chatId])).rows[0].conversation.head,raced.id);
   assert.equal(calls,0);
   assert.equal((await owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[actor])).rows[0].n,0);
- }finally{await server?.close();await pg.close();}
+ }finally{await Promise.all([server?.close(),readerServer?.close()]);await pg.close();}
 });

@@ -10,8 +10,9 @@ import type {RecognitionPlanPorts} from '../src/analyzer-recognition-execute.ts'
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {resolveRecognitionSavingsScheduleFixture} from '../src/analyzer-recognition-native-calculators.ts';
 import {compileRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
-import {proveRecognitionSectionChain} from '../src/analyzer-recognition-section-chain.ts';
+import {extendRecognitionSectionChainEdit,isIssuedRecognitionSectionChain,proveRecognitionSectionChain} from '../src/analyzer-recognition-section-chain.ts';
 import {recognitionSectionChainPorts} from '../src/analyzer-recognition-section-chain-ports.ts';
+import {recognitionCheckpointVersion,recognitionSectionChainEditVersion} from '../src/analyzer-recognition-read-contract.ts';
 import {recognitionWire,recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
 
@@ -142,4 +143,41 @@ test('a tampered out-of-domain receipt cannot launder a global execution failure
   return origin.unavailable?{...origin,receiptDigest:'0'.repeat(64)}:origin;
  }},budget());
  assert.equal(result.status,'technical_block');assert.deepEqual(result.outputs,[]);
+});
+
+test('current section edits rebuild a monetary DAG with one physical parameter and keep signed original scopes separate',async()=>{
+ const pin={version:recognitionCheckpointVersion,head:'06f1d2b7-5859-4efe-a1db-8f02ee5d507c',mac:'b'.repeat(64)} as const;
+ const editBasis={...basis,checkpointHead:pin.head,checkpointMac:pin.mac,sectionChainEdit:recognitionSectionChainEditVersion};
+ const make=(text:string,base:JsonObject,id:string,entities:{name:string;id:string;role:string}[]=[])=>{
+  const frame={requestId:id,basisDigest:recognitionDigest(base),sourceDigest:recognitionDigest(text)};
+  const issued=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities},budget());
+  assert.equal(issued.status,'issued');return issued.source;
+ };
+ const original=make(frozen,basis,pin.head),root=proveRecognitionSectionChain(original,basis,budget());assert.ok(root);
+ const planParent='c'.repeat(64),text='В разделе 1: сумма вклада 200000 рублей';
+ const current=make(text,editBasis,'current');
+ const edit=extendRecognitionSectionChainEdit(current,editBasis,root,pin,planParent,budget());assert.ok(edit);
+ assert.deepEqual(edit.nodes[0]!.parameters,{...root.nodes[0]!.parameters,'deposit.principal':'20000000'});
+ assert.deepEqual(edit.nodes.slice(1),root.nodes.slice(1));
+ assert.equal(edit.obligations.length,3);assert.equal(new Set(edit.obligations.map(x=>x.atom.role)).size,1);
+ for(const [i,link] of edit.links.entries()){
+  assert.equal(link.binding.proof.basisDigest,current.frame.basisDigest);
+  assert.deepEqual(link.binding.proof.original,root.links[i]!.binding.proof);
+  assert.equal(link.binding.proof.parentPlanDigest,planParent);
+ }
+ const ports={...recognitionSectionChainPorts(edit),current:async()=>true,claimExecution:async()=>true,classifyError:async()=>'global' as const};
+ const {envelope}=await compileRecognitionPlan({...current.frame,basis:editBasis,nodes:edit.nodes,bindings:edit.links.map(l=>l.binding)},ports,budget());
+ assert.ok(envelope);assert.equal(getValue(await executeRecognitionPlan(envelope,ports,budget()),'t3'),'2020000');
+ for(const wrong of ['В разделе 2: сумма вклада 200000 рублей','В разделе 1: сумма вклада 200000 долларов',
+  'В разделе 1: ставка вклада 12%','В разделе 1: срок вклада 601 месяц','В разделе 1: сумма вклада 0 рублей']){
+  assert.equal(extendRecognitionSectionChainEdit(make(wrong,editBasis,'x'),editBasis,root,pin,planParent,budget()),null,wrong);
+ }
+ assert.equal(extendRecognitionSectionChainEdit(make(text,editBasis,'scope-collision',[{name:'вклада',id:'account',role:'account'}]),
+  editBasis,root,pin,planParent,budget()),null);
+ assert.equal(extendRecognitionSectionChainEdit(current,editBasis,root,{...pin,mac:'d'.repeat(64)},planParent,budget()),null);
+ assert.equal(extendRecognitionSectionChainEdit(current,editBasis,edit,pin,planParent,budget()),null);
+ assert.equal(isIssuedRecognitionSectionChain(structuredClone(edit)),false);
+ retireRecognitionExtractionSource(original);
+ assert.equal(isIssuedRecognitionSectionChain(edit),false);
+ assert.throws(()=>recognitionSectionChainPorts(edit),/UNISSUED/u);
 });

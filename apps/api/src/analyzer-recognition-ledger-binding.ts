@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { civilDayWindow,civilDayWindowSurfaces } from '../../../packages/analyzer/src/civil-day-window.ts';
 import { profileCalendar } from '../../../packages/analyzer/src/assistant-plan.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -24,7 +25,8 @@ export type RecognitionLedgerSegment = Span & Readonly<{ id: string }>;
 type Metric = 'income' | 'expenses';
 type Period = Readonly<{ start: string; end: string }>;
 type MetricHit = Span & { key: Metric };
-type PeriodRead = Period | Readonly<{ month: number }>;
+type MonthReference = Readonly<{ month: number; days?: Readonly<{first:number;last:number}> }>;
+type PeriodRead = Period | MonthReference;
 type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span; grouping?: Span }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
 type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span }>;
@@ -75,6 +77,9 @@ const hard = {
 const horizontal = /[ \t\u00a0\u202f]/u;
 const wordChar = /[\p{L}\p{M}\p{N}_]/u;
 const continuation = /^[ \t\u00a0\u202f]*а(?![\p{L}\p{M}\p{N}_])/iu;
+// A bare temporal operator can introduce an entire civil-period edit, never
+// an unrelated fresh task or an invitation to use history for another field.
+const civilContinuation = /^[ \t\u00a0\u202f]*теперь(?![\p{L}\p{M}\p{N}_])/iu;
 const terminal = /^[.?!]$/u;
 // Clause ids are explicit Semantic /9 NewTask names, not generated Plan or
 // historic reference aliases. Canonical schema validation also runs in prove().
@@ -179,7 +184,7 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
 function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups',
-  segment?: RecognitionLedgerSegment, detachedQuote?: Span): ParsedTurn {
+  segment?: RecognitionLedgerSegment, detachedQuote?: Span, permitUnqualifiedCivilWindow=false): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [] };
   const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
@@ -241,6 +246,32 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   const groupingAt=(p:number):Span[]=>tokens(p,'enum',categoryGroupingKey)
     .filter(x=>surface(text.slice(x.start,x.end)).replace(/[ \t\u00a0\u202f]+/gu,' ')==='по категориям')
     .map(({start,end})=>({start,end}));
+  // The civil grammar supplies only the named physical field. The initial
+  // C04 token/entity exclusions, metric, whole-turn coverage and local
+  // midnight checks still own admission; no clock override or data lookup.
+  const civilWindows=new Map<number,ParsedPeriod>();
+  const original=text.slice(begin,limit);
+  if(/[0-9]/u.test(original)){
+    budget.tick(original.length);
+    for(const shape of civilDayWindowSurfaces(original)){
+      budget.tick();
+      const needsHeadYear=mode==='edit'&&shape.year===undefined&&(!shape.yearRel||shape.yearRel==='того же года');
+      if(!shape.valid||!shape.exactMonth||shape.prefixContext||shape.yearRel&&!needsHeadYear||
+        shape.year===undefined&&!permitUnqualifiedCivilWindow&&!needsHeadYear)continue;
+      try{
+        // A leap year is used only to reject impossible month/day shapes
+        // before any head is read. It never supplies the installed year.
+        const bounds=civilDayWindow(today,shape.first,shape.last,shape.month,needsHeadYear?2000:shape.year);
+        if(!bounds.from||!bounds.through)throw new CalendarRefusal();
+        civilWindows.set(begin+shape.start,{span:{start:begin+shape.start,end:begin+shape.end},
+          period:needsHeadYear?{month:shape.month,days:{first:shape.first,last:shape.last}}:
+            interval(bounds.from,shiftDays(bounds.through,1))});
+      }catch(error){
+        if(error instanceof CalendarRefusal||error instanceof TypeError&&error.message==='TASK_PERIOD_DAY_RANGE_DATE')continue;
+        throw error;
+      }
+    }
+  }
   function candidates(p: number, prefixGrouping?:Span): ParsedPeriod[] {
     const out: ParsedPeriod[] = [];
     const append = (start: number, end: number, period: PeriodRead) => {
@@ -294,6 +325,20 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
           if (previousNouns[unit.key]?.get(surface(text.slice(unit.start, unit.end))) === agreement)
             append(start, unit.end, previous(today, unit.key));
         }
+        // «полный» selects an already supported completed month, not a
+        // rolling duration; it cannot qualify another period by accident.
+        if(agreement==='m_acc'||agreement==='m_prep'){
+          const afterFull=word(m.end,agreement==='m_acc'?'полный':'полном');
+          if(afterFull!==null){
+            const afterCalendar=word(afterFull,agreement==='m_acc'?'календарный':'календарном');
+            for(const position of afterCalendar===null?[afterFull]:[afterCalendar]){
+              for(const unit of tokens(position,'unit',units)){
+                if(unit.key==='month'&&previousNouns.month?.get(surface(text.slice(unit.start,unit.end)))===agreement)
+                  append(start,unit.end,previous(today,'month'));
+              }
+            }
+          }
+        }
       }
     }
     const from = word(start, 'с') ?? word(start, 'от');
@@ -311,6 +356,8 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
         append(start, tail.end, interval(left.day, inclusive ? inclusiveEnd : right.day));
       }
     }
+    const localWindow=civilWindows.get(start);
+    if(localWindow)append(localWindow.span.start,localWindow.span.end,localWindow.period);
     for (const n of recognitionCivilRangeCandidates(evidence,budget,start,limit)) append(n.start,n.end,n.period);
     return out;
   }
@@ -319,19 +366,28 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   if (mode === 'comparison_period') return { ...empty, periods: candidates(start) };
   if (mode === 'edit') {
     const conjunction = word(start, 'а');
-    if (conjunction === null) return empty;
-    const ends = new Set([conjunction]);
-    for (const edit of tokens(start, 'enum', contextEditKey)) {
+    const direct = conjunction===null?word(start,'теперь'):null;
+    if (conjunction===null&&direct===null) return empty;
+    const ends = new Set([conjunction??direct!]);
+    if(conjunction!==null)for (const edit of tokens(start, 'enum', contextEditKey)) {
       const phrase = surface(text.slice(edit.start, edit.end)).replace(/[ \t\u00a0\u202f]+/gu, ' ');
       if (explicitReadContinuation.has(phrase)) ends.add(edit.end);
     }
-    return { ...empty, edits: [...ends].flatMap(end =>
-      candidates(end).map(({ span, period }) => ({ marker: { start, end }, periodSpan: span, period }))) };
+    return { ...empty, edits: [...ends].flatMap(end => candidates(end)
+      .filter(({span,period})=>direct===null||civilWindows.has(span.start)&&
+        isDeepStrictEqual(civilWindows.get(span.start)?.period,period))
+      .map(({ span, period }) => ({ marker: { start, end }, periodSpan: span, period }))) };
   }
   type Lexical = Evidence['lexical'][number];
-  const initial = byStart.get(start) ?? [];
-  const prefixes = [{ end: start, requiresAmount: false }];
-  for (const action of tokens(start, 'action', computeKey)) {
+  const leading=mode==='standalone'&&!segment?civilWindows.get(start):undefined;
+  const colon=leading?skip(leading.span.end):limit;
+  const prefixPeriod=leading&&text[colon]===':'?leading:undefined;
+  const coreStart=prefixPeriod?skip(colon+1):start;
+  const initial = byStart.get(coreStart) ?? [];
+  const prefixes = [{ end: coreStart, requiresAmount: false }];
+  const personal=mode==='standalone'?word(coreStart,'мои'):null;
+  if(personal!==null)prefixes.push({end:personal,requiresAmount:false});
+  for (const action of tokens(coreStart, 'action', computeKey)) {
     const form = surface(text.slice(action.start, action.end));
     const readCollision = initial.some(x => x.end === action.end && x.kind === 'action' && x.key === 'read');
     const conflict = initial.some(x => x.end >= action.end &&
@@ -345,11 +401,11 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     if (m.kind !== 'metric' || !metrics.has(m.key) ||
         (byStart.get(m.start) ?? []).some(x => x.kind === 'metric' && x.key !== m.key && x.end >= m.end)) return;
     const grouped=mode==='category_groups'?groupingAt(m.end).flatMap(grouping=>candidates(grouping.end,grouping)):[];
-    for (const r of [...candidates(m.end),...grouped]) {
+    for (const r of prefixPeriod?(complete(m.end)?[prefixPeriod]:[]):[...candidates(m.end),...grouped]) {
       budget.tick();
       if (out.length >= 64) throw new RecognitionWorkLimit();
       out.push({ metric: { start: m.start, end: m.end, key: m.key as Metric },
-        core: { start, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}) });
+        core: { start:coreStart, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}) });
     }
   }
   function provesAmount(span: Span) {
@@ -509,7 +565,8 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
       budget.tick();return x.kind==='enum'&&categoryGroupingKey.has(x.key)&&(!segment||x.start>=segment.start&&x.end<=segment.end);
     });
     if(grouped&&periodPolicy==='explicit_or_bound_relative')return unresolved('grouped_operand_not_supported');
-    const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote).standalone
+    const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote,
+      !grouped&&!segment&&!presentationEnvelope&&periodPolicy===undefined).standalone
       .filter(row => (periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator) &&
         (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
@@ -557,7 +614,8 @@ export function readRecognitionLedgerComparisonPeriod(source: RecognitionExtract
 export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtractionSource, basis: JsonObject,
   readHead: () => Promise<RecognitionLedgerHead | null>, budget: RecognitionWorkBudget) {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
-  if (!continuation.test(source.evidence.text)) return unresolved('unproved_ledger_continuation');
+  if (!continuation.test(source.evidence.text)&&!civilContinuation.test(source.evidence.text))
+    return unresolved('unproved_ledger_continuation');
   try {
     const today = currentDay(basis), { edits } = parse(source.evidence, today, budget, 'edit');
     const unique = new Map(edits.map(p => [recognitionDigest(p.period), p]));
@@ -578,7 +636,18 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
       // actually multi-year anchor cannot supply one unambiguous year.
       if (head.period.end <= head.period.start || civil(shiftDays(head.period.end, -1)).getUTCFullYear() !== inheritedYear)
         return unresolved('ambiguous_ledger_continuation_year');
-      installed = monthPeriod(inheritedYear, edit.period.month);
+      if(edit.period.days){
+        const {first,last}=edit.period.days;
+        try{
+          const bounds=civilDayWindow(today,first,last,edit.period.month,inheritedYear);
+          if(!bounds.from||!bounds.through)throw new CalendarRefusal();
+          installed=interval(bounds.from,shiftDays(bounds.through,1));
+        }catch(error){
+          if(error instanceof TypeError&&error.message==='TASK_PERIOD_DAY_RANGE_DATE')
+            return unresolved('invalid_ledger_continuation_day');
+          throw error;
+        }
+      }else installed = monthPeriod(inheritedYear, edit.period.month);
       const rejected = rejectPeriod(installed, today, basis.timezone, budget);
       if (rejected) return unresolved(rejected);
     } else installed = edit.period;

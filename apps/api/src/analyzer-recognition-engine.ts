@@ -112,7 +112,7 @@ type Runtime = Readonly<{
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
   writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
-  writeCashInspectionView?:true;writeLoanScheduleView?:true;
+  writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
   writePlannedObligationFixture?:true;
@@ -140,10 +140,14 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
-    writeCashInspectionView?:true;writeLoanScheduleView?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
+    writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
+    (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
+      Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeLoanScheduleView' in options&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeLoanScheduleView'&&key!=='writeLoanRateCadenceClarification'||
@@ -171,6 +175,8 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(otherOptions?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
+    ...(otherOptions?.writeSectionChainRestore===true?{writeSectionChainRestore:true as const}:{}),
+    ...(otherOptions?.writeSectionChainEdit===true?{writeSectionChainEdit:true as const}:{}),
     ...(otherOptions?.writeLoanScheduleView===true?{writeLoanScheduleView:true as const}:{}),
     ...(otherOptions?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
     ...(otherOptions?.writePlannedObligationFixture===true?{writePlannedObligationFixture:true as const}:{}),
@@ -614,7 +620,21 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           ? bindRecognitionNewTopic(issuedSource,budget):null;
         glossary=continuation||freshTopic||creditHead?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
         const segments=continuation||freshTopic||glossary||creditHead?null:independentSegments(issuedSource,budget);
-        if (continuation) {
+        const activateChain=async(chain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain)=>{
+          const {isIssuedRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');
+          if(chain.source!==issuedSource||!isIssuedRecognitionSectionChain(chain))return refused();
+          sectionChain=chain;sectionChainCurrent=()=>chain.source===source&&isIssuedRecognitionSectionChain(chain);
+          const {recognitionSectionChainPorts}=await import('./analyzer-recognition-section-chain-ports.ts');
+          registeredGraphPorts=recognitionSectionChainPorts(chain);
+          proofs=chain.nodes.map((node,i)=>({status:'proven',mode:'section_chain',frame:chain.source.frame,node,expectedTask:chain.semantic.tasks[i]!,
+            semantic:chain.semantic,obligations:chain.obligations.filter(x=>x.atom.branch===node.id)}));
+        };
+        if (context.requiresSectionChainContinuation) {
+          if((runtime.writeSectionChainEdit!==true&&runtime.writeSectionChainRestore!==true)||continuation||creditHead||freshTopic||glossary||segments)return refused();
+          const chain=await context.readRecognitionSectionChainEdit(issuedSource,frame.basis,budget);
+          if(!chain)return refused();
+          await activateChain(chain);
+        } else if (continuation) {
           if (!proofs.length) return refused();
         } else if (creditHead) {
           const credit=bindRecognitionCreditScopeEdit(issuedSource,frame.basis,creditHead,budget);
@@ -633,15 +653,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         } else if (issuedSource.evidence.syntax.length>=3&&/из\s+раздела/iu.test(issuedSource.evidence.text)) {
           // A graph-shaped source either proves all scoped nodes/edges, or stays unresolved; never render guessed independent totals.
           if (!segments && frame.basis.checkpointHead===null && frame.basis.checkpointMac===null && !context.requiresStrictCalculatorReply) {
-            const {proveRecognitionSectionChain,isIssuedRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');
+            const {proveRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');
             const chain=proveRecognitionSectionChain(issuedSource,frame.basis,budget);
-            if(chain){
-              sectionChain=chain;sectionChainCurrent=()=>chain.source===source&&isIssuedRecognitionSectionChain(chain);
-              const {recognitionSectionChainPorts}=await import('./analyzer-recognition-section-chain-ports.ts');
-              registeredGraphPorts=recognitionSectionChainPorts(chain);
-              proofs=chain.nodes.map((node,i)=>({status:'proven',mode:'section_chain',frame:chain.source.frame,node,expectedTask:chain.semantic.tasks[i]!,
-                semantic:chain.semantic,obligations:chain.obligations.filter(x=>x.atom.branch===node.id)}));
-            }
+            if(chain)await activateChain(chain);
           }
         } else if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted) ||
                    (!segments && hasRecognitionSectionPercentageSurface(issuedSource))) {

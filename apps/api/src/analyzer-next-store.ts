@@ -43,8 +43,10 @@ import type {JsonObject} from './analyzer-recognition-wire.ts';
 import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionFinalSlotBudget} from './analyzer-recognition-capacity.ts';
 import type {RecognitionPendingCalculatorClarification,RecognitionCalculatorClarificationCompletion} from './analyzer-recognition-calculator-binding.ts';
+import {decodeRecognitionSectionReportLabel,sectionReportLabelVersion} from './analyzer-recognition-section-report-label.ts';
+import type {RecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
 import type {RecognitionSavedViewReceipt} from './analyzer-recognition-saved-view-receipt.ts';
-import {isCashInspectionMode,recognitionLoanScheduleView,recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
+import {isCashInspectionMode,recognitionLoanScheduleView,recognitionSavingsTargetEditVersion,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionSavingsTargetEditAdmission} from './analyzer-recognition-savings-target-edit-admission.ts';
 import type {SavedSavingsTargetEdit} from './analyzer-recognition-savings-target-edit-publication.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
@@ -87,6 +89,8 @@ type RecognitionDispatchRuntime = Readonly<{
  writeLoanRateCadenceClarification?:true;
  writeCashInspectionView?:true;
  writeLoanScheduleView?:true;
+ writeSectionChainEdit?:true;
+ writeSectionChainRestore?:true;
  savingsTargetEditFixtureRequestId?:string;
  purchaseAmountFixture?:RecognitionExpenseLoanFixture;
  expenseLoanFixture?:RecognitionExpenseLoanFixture;
@@ -143,6 +147,9 @@ export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:Re
 }
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
  readonly requiresSavedView:boolean;
+ readonly requiresSectionChainContinuation:boolean;
+ readRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,budget:Parameters<BindNames>[2]):
+  Promise<import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null>;
  readonly purchaseAmountProof?:Readonly<{source:RecognitionExtractionSource;proof:import('./analyzer-recognition-purchase-amount.ts').RecognitionPurchaseAmountProof}>;
  readonly expenseLoanFixture?:Readonly<{source:RecognitionExtractionSource;proof:NonNullable<ReturnType<typeof bindRecognitionExpenseLoanSource>>;
   windows():RecognitionLedgerWindows}>;
@@ -160,7 +167,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[],expenseLoanReceipt?:RecognitionExpenseLoanWindowReceipt):Promise<boolean>;
 }>;
 type PublicationExecute=(context:NextRecognitionPublicationContext)=>Promise<void>;
-type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit};
+type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
 
 export function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
  authorize:NextAuthorize,execute:(context:NextStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
@@ -324,12 +331,24 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const lockKey='assistant-run:'+userId+':'+body.id;
  let claimed=false;
  let sourceRetired=false,revokeIssuedHandle:(()=>void)|undefined;
+ let revokeSectionChainParent:(()=>void)|undefined;
+ const selectedSectionEdit=!!publication&&transport?.writeSectionChainEdit===true&&body.text.length<=256&&/^\s*в\s+разделе/iu.test(body.text)&&
+  (await import('./analyzer-recognition-section-chain.ts')).potentialRecognitionSectionChainEdit(body.text);
+ const selectedSectionRestore=!!publication&&transport?.writeSectionChainRestore===true&&body.text.length<=144&&/^\s*(?:вернись|возвращайся|верни)/iu.test(body.text)&&
+  (await import('./analyzer-recognition-section-chain.ts')).potentialRecognitionSectionReportReturn(body.text);
+ const prepareSectionEditAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string,
+  active:RecognitionCheckpoint,prior:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>)=>{
+  const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
+  const proof=a.issued.status==='issued'&&await reader!.readSectionChainEdit(db,active,prior,a.issued.source,a.basis,a.budget,a.catalogSource);
+  if(!proof||a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+  proof.close();admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+ };
  let issuedCreditModeHead:CreditModeHead|undefined,creditModeHeadWasIssued=false;
  const retireCreditModeHead=()=>{if(issuedCreditModeHead)issuedCreditModeHeads.delete(issuedCreditModeHead);issuedCreditModeHead=undefined;};
  let issuedLedgerHead:RecognitionLedgerHead|undefined,ledgerHeadWasIssued=false;
  const retireLedgerHead=()=>{if(issuedLedgerHead)issuedLedgerHeads.delete(issuedLedgerHead);issuedLedgerHead=undefined;};
  const retireSource=()=>{
-  sourceRetired=true;revokeIssuedHandle?.();retireLedgerHead();retireCreditModeHead();
+  sourceRetired=true;revokeIssuedHandle?.();revokeSectionChainParent?.();retireLedgerHead();retireCreditModeHead();
   if(issuedCalculatorContinuation){issuedCalculatorContinuations.delete(issuedCalculatorContinuation);issuedCalculatorContinuation=undefined;}
  };
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
@@ -379,15 +398,21 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  // only pending slot. Never touch a live lease, result, model call, expense
  // or unknown accounting state. This is a terminal update, not deletion.
  const cancelInactiveSavedView=async(db:PoolClient,id:string|null,
-  stale?:{expected:Expected;anchor:string;start:string},loan=false)=>db.query<{id:string}>(`UPDATE finance.analyzer_task_request t
+  stale?:{expected:Expected;anchor:string;start:string},lane:'cash'|'loan'|'section'|'section_restore'='cash')=>db.query<{id:string}>(`UPDATE finance.analyzer_task_request t
   SET state='cancelled',execution_token=NULL,execution_until=NULL WHERE t.user_id=$1 AND t.chat_id=$2 AND t.chat_epoch=$3
    AND t.generation=$4 AND ($5::uuid IS NULL OR t.id=$5) AND t.state='pending' AND t.reply IS NULL
    AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
    AND t.request->>'version'=$6 AND t.request->'recognition'->>'publication'=$7
-   AND CASE WHEN $11::boolean THEN
-    t.expected->>'loanScheduleView'='loan_payment_interest_chart' AND NOT (t.expected ?| array['cashInspectionView',
+   AND CASE WHEN $11::text='section_restore' THEN
+    t.expected->>'sectionChainRestore'='cashneuro-recognition-section-chain-restore/1' AND NOT (t.expected ?| array['cashInspectionView','sectionChainEdit',
+     'loanScheduleView','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','clarificationProtocol','clarificationTargetDigest'])
+   WHEN $11::text='section' THEN
+    t.expected->>'sectionChainEdit'='cashneuro-recognition-section-chain-edit/1' AND NOT (t.expected ?| array['cashInspectionView','sectionChainRestore',
+     'loanScheduleView','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','clarificationProtocol','clarificationTargetDigest'])
+   WHEN $11::text='loan' THEN
+    t.expected->>'loanScheduleView'='loan_payment_interest_chart' AND NOT (t.expected ?| array['cashInspectionView','sectionChainEdit','sectionChainRestore',
      'plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','clarificationProtocol','clarificationTargetDigest'])
-   ELSE t.expected->>'cashInspectionView' IN ('cash_shortage_days','cash_minimum_opening') AND NOT (t.expected ? 'loanScheduleView') END
+   ELSE t.expected->>'cashInspectionView' IN ('cash_shortage_days','cash_minimum_opening') AND NOT (t.expected ?| array['loanScheduleView','sectionChainEdit','sectionChainRestore']) END
    AND ($8::jsonb IS NULL OR NOT (t.expected @> $8::jsonb) OR t.anchor_at IS DISTINCT FROM $9::timestamptz OR t.period_start IS DISTINCT FROM $10::timestamptz)
    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_message m WHERE (m.user_id,m.id)=(t.user_id,t.id))
    AND NOT EXISTS(SELECT 1 FROM finance.assistant_run r WHERE (r.user_id,r.request_id)=(t.user_id,t.id) AND NOT
@@ -400,7 +425,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   [userId,body.chatId,body.chatEpoch,body.generation,id,nextStoreVersion,recognitionCheckpointVersion,
    stale?JSON.stringify({checkpointHead:stale.expected.checkpointHead,checkpointMac:stale.expected.checkpointMac,
     dataRevision:stale.expected.dataRevision,erasureRevision:stale.expected.erasureRevision,accessRevision:stale.expected.accessRevision,
-    globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,loan]);
+    globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,lane]);
  const retireStaleEdit=async(db:PoolClient,id:string)=>{
   // Never run this cleanup from an ordinary Legacy request/claim.
   if(!publication||!recognition||provider.environment!=='test')return false;
@@ -431,6 +456,18 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     // Only an already committed answer can cross a release or catalog
     // change. Pending claims retain the exact dispatch authorization.
     if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
+    const markedSectionEdit=!!old.expected&&Object.hasOwn(old.expected,'sectionChainEdit');
+    const markedSectionRestore=!!old.expected&&Object.hasOwn(old.expected,'sectionChainRestore');
+    if((markedSectionEdit||markedSectionRestore)&&(!publication||markedSectionEdit&&markedSectionRestore||
+      (markedSectionEdit?old.expected.sectionChainEdit!==recognitionSectionChainEditVersion:
+       old.expected.sectionChainRestore!==recognitionSectionChainRestoreVersion)||old.chat_id!==scope.chatId||
+      old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))return fail('AI_REQUEST_CHANGED');
+    if((markedSectionEdit||markedSectionRestore)&&old.state==='pending'&&!(markedSectionEdit?selectedSectionEdit:selectedSectionRestore)){
+     if(old.leaseActive)return fail('AI_REQUEST_IN_PROGRESS');
+     if((await cancelInactiveSavedView(db,body.id,undefined,markedSectionEdit?'section':'section_restore')).rowCount!==1)
+      return fail('AI_STATE_CHANGED');
+     return {isolatedViewCancelled:true as const};
+    }
     const markedEdit=!!old.expected&&Object.hasOwn(old.expected,'savingsTargetEdit');
     if((selectedEdit&&!markedEdit)||markedEdit&&(!publication||old.expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||
        old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
@@ -536,6 +573,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
       await guardGlobal(db,old.expected,old.input.global);
       return {row:old,now};
      }
+     if(verified.expected.sectionChainEdit||verified.expected.sectionChainRestore){
+      if(!isDeepStrictEqual(verified.checkpoint,head)||old.expected.dataRevision!==now.workspace.revision||
+       old.expected.erasureRevision!==now.erasureRevision)return fail('AI_STATE_CHANGED');
+      if(!await reader!.sectionChainPredecessorLive(db,verified))return fail('AI_STATE_CHANGED');
+      await guardGlobal(db,old.expected,old.input.global);
+      return {row:old,now};
+     }
      if(verified.expected.savingsTargetEdit){
       const answer=await reader!.savingsTargetEditAnswer(db,head,verified,now);
       return {row:old,now,editReplay:{...verified.stored.reply,answer,result:{...verified.stored.reply.result,replayed:true}}};
@@ -593,7 +637,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      if(Object.hasOwn(old.expected,'loanScheduleView')){
       if(!publication||old.expected.loanScheduleView!==recognitionLoanScheduleView)return fail('AI_STATE_CHANGED');
       if(!transport?.writeLoanScheduleView){
-       if((await cancelInactiveSavedView(db,body.id,undefined,true)).rowCount!==1)return fail('AI_STATE_CHANGED');
+       if((await cancelInactiveSavedView(db,body.id,undefined,'loan')).rowCount!==1)return fail('AI_STATE_CHANGED');
        return {isolatedViewCancelled:true as const};
       }
      }
@@ -612,12 +656,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    // The ordinary pending lookup also finds the isolated edit lane. Read
    // it before attempting to open a possibly erased or corrupt active head.
-   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;loanView:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
-    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'loanScheduleView' AS "loanView"
+   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
+    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore"
     FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 2`,[userId,body.chatId])).rows;
-   const pendingEdit=pendingRows.length===1&&pendingRows[0]?.edit&&!pendingRows[0].planned&&!pendingRows[0].expense&&!pendingRows[0].amount&&!pendingRows[0].loanView?pendingRows[0]:null;
+   const pendingEdit=pendingRows.length===1&&pendingRows[0]?.edit&&!pendingRows[0].planned&&!pendingRows[0].expense&&!pendingRows[0].amount&&!pendingRows[0].loanView&&!pendingRows[0].sectionEdit&&!pendingRows[0].sectionRestore?pendingRows[0]:null;
    const retiredEdit=pendingEdit?await retireStaleEdit(db,pendingEdit.id):false;
-   const pendingExpense=pendingRows.length===1&&(!!pendingRows[0]?.expense!==!!pendingRows[0]?.amount)&&!pendingRows[0]!.planned&&!pendingRows[0]!.edit&&!pendingRows[0]!.loanView?pendingRows[0]:null;
+   const pendingExpense=pendingRows.length===1&&(!!pendingRows[0]?.expense!==!!pendingRows[0]?.amount)&&!pendingRows[0]!.planned&&!pendingRows[0]!.edit&&!pendingRows[0]!.loanView&&!pendingRows[0]!.sectionEdit&&!pendingRows[0]!.sectionRestore?pendingRows[0]:null;
    let retiredExpense=false;
    if(pendingExpense&&publication&&provider.environment==='test'&&provider.policy.projectId.startsWith('test/')){
     // A follow-up or rollback can clear exactly one owned, inactive,
@@ -703,6 +747,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     if(body.text.includes(':'))
      admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,gap.originalLength,gap.originalBasis,expected,input,cycle.anchorExact,cycle.startExact);
    }
+   if(selectedSectionEdit||selectedSectionRestore){
+    if(!checkpoint||!previous||!recognitionOriginalPreserved||gap||expected.clarificationTargetDigest||expected.clarificationProtocol||
+     expected.plannedObligationView||expected.expenseLoanFixture||expected.purchaseAmountAdapter||expected.savingsTargetEdit)
+     return fail('AI_STATE_CHANGED');
+    if(selectedSectionEdit)expected.sectionChainEdit=recognitionSectionChainEditVersion;
+    else expected.sectionChainRestore=recognitionSectionChainRestoreVersion;
+    await prepareSectionEditAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,checkpoint,previous);
+   }
    if(publication&&transport?.writeLoanScheduleView===true&&recognitionOriginalPreserved&&body.text.length<=256&&
      body.text.toLocaleLowerCase('ru').includes('график')){
     const {potentialRecognitionLoanScheduleView}=await import('./analyzer-recognition-loan-schedule-view-source.ts');
@@ -761,11 +813,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined):undefined;
    const loanPending=pendingRows.length===1&&pendingRows[0]?.loanView?pendingRows[0].id:null;
    const retiredLoan=publication&&loanPending?await cancelInactiveSavedView(db,loanPending,transport?.writeLoanScheduleView?
-    {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,true):undefined;
+    {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,'loan'):undefined;
+   const sectionPending=pendingRows.length===1&&pendingRows[0]?.sectionEdit?pendingRows[0].id:null;
+   const retiredSection=publication&&sectionPending?await cancelInactiveSavedView(db,sectionPending,transport?.writeSectionChainEdit?
+    {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,'section'):undefined;
+   const restorePending=pendingRows.length===1&&pendingRows[0]?.sectionRestore?pendingRows[0].id:null;
+   const retiredRestore=publication&&restorePending?await cancelInactiveSavedView(db,restorePending,transport?.writeSectionChainRestore?
+    {expected,anchor:cycle.anchorExact,start:cycle.startExact}:undefined,'section_restore'):undefined;
    const stale=await db.query<{id:string}>(`UPDATE finance.analyzer_task_request
     SET state='cancelled',execution_token=NULL,execution_until=NULL
     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND state='pending'
-     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','loanScheduleView','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter'])
+     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','loanScheduleView','sectionChainEdit','sectionChainRestore','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter'])
      AND (execution_until IS NULL OR execution_until<=clock_timestamp())
      AND (expected->>'dataRevision' IS DISTINCT FROM $6::text OR expected->>'accessRevision' IS DISTINCT FROM $7::text
       OR expected->>'globalRevision' IS DISTINCT FROM $8::text OR expected->>'timezone' IS DISTINCT FROM $9::text
@@ -781,7 +839,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(stale.rows.length)await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=ANY($2::uuid[]) AND state='received'",[userId,stale.rows.map(r=>r.id)]);
    // The same chat lock guards both checks: only the explicitly retired
    // IDs are removed from the original pending lookup.
-   const retiredIds=new Set([...stale.rows,...(retiredCash?.rows??[]),...(retiredLoan?.rows??[])].map(({id})=>id));
+   const retiredIds=new Set([...stale.rows,...(retiredCash?.rows??[]),...(retiredLoan?.rows??[]),...(retiredSection?.rows??[]),...(retiredRestore?.rows??[])].map(({id})=>id));
    if(retiredEdit&&pendingEdit)retiredIds.add(pendingEdit.id);
    if(retiredExpense&&pendingExpense)retiredIds.add(pendingExpense.id);
    const pending=pendingRows.filter(row=>!retiredIds.has(row.id));
@@ -821,6 +879,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
 
   if(requiresEdit!==selectedEdit||requiresEdit&&!editAdmission)return fail('AI_STATE_CHANGED');
   const requiresPlanned=expected.plannedObligationView==='planned_obligation_list';
+  const requiresSectionChainEdit=expected.sectionChainEdit===recognitionSectionChainEditVersion;
+  const requiresSectionChainRestore=expected.sectionChainRestore===recognitionSectionChainRestoreVersion;
+  const requiresSectionChainContinuation=requiresSectionChainEdit||requiresSectionChainRestore;
+  if(requiresSectionChainEdit!==selectedSectionEdit||requiresSectionChainRestore!==selectedSectionRestore||
+   Object.hasOwn(expected,'sectionChainEdit')&&!requiresSectionChainEdit||Object.hasOwn(expected,'sectionChainRestore')&&!requiresSectionChainRestore||
+   requiresSectionChainEdit&&requiresSectionChainRestore)return fail('AI_STATE_CHANGED');
   const requiresLoanScheduleView=expected.loanScheduleView===recognitionLoanScheduleView;
   const requiresCashInspectionView=isCashInspectionMode(expected.cashInspectionView);
   const requiresSavedView=requiresLoanScheduleView||requiresCashInspectionView;
@@ -831,21 +895,26 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
   const expectedView=expected.loanScheduleView??expected.cashInspectionView;
   const prepareSavedView=requiresLoanScheduleView?reader?.prepareLoanScheduleView:reader?.prepareCashInspection;
   const requiresStrictCalculatorReply=isStrictCalculatorProtocol(expected.clarificationProtocol);
+  const requiresExactClaim=requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation;
   const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
    if(active.execution_token!==token||!active.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
-   if((requiresPlanned||requiresEdit||requiresExpense)&&(active.chat_id!==scope.chatId||active.chat_epoch!==scope.chatEpoch||active.generation!==scope.generation))
+   if(requiresExactClaim&&(active.chat_id!==scope.chatId||active.chat_epoch!==scope.chatEpoch||active.generation!==scope.generation))
     return fail('AI_STATE_CHANGED');
    if(now.workspace.revision!==expected.dataRevision||now.accessRevision!==expected.accessRevision||now.timezone!==expected.timezone||
     !canResumeErasure(expected.erasureRevision,now.erasureRevision)||
     !recognition&&expected.legacyReadSettingsRevision!==undefined&&expected.legacyReadSettingsRevision!==now.workspace.config_revision)
     fail('AI_STATE_CHANGED');
-   if((requiresPlanned||requiresEdit||requiresExpense)&&(!isDeepStrictEqual(active.request,request)||!isDeepStrictEqual(active.expected,expected)||
-    !isDeepStrictEqual(active.input,claim.row.input)))return fail('AI_STATE_CHANGED');
+   // The locked row is the authority for publication, not just the claim
+   // snapshot in memory. An entire continued-report request and its signed
+   // scope (including exact PostgreSQL cycle columns) must remain unchanged.
+   if(requiresExactClaim&&(!isDeepStrictEqual(active.request,request)||!isDeepStrictEqual(active.expected,expected)||
+    !isDeepStrictEqual(active.input,claim.row.input)||requiresSectionChainContinuation&&
+    (active.anchorExact!==claim.row.anchorExact||active.periodExact!==claim.row.periodExact)))return fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
-      active.expected.cashInspectionView!==expected.cashInspectionView||active.expected.loanScheduleView!==expected.loanScheduleView||active.expected.plannedObligationView!==expected.plannedObligationView||
+      active.expected.cashInspectionView!==expected.cashInspectionView||active.expected.loanScheduleView!==expected.loanScheduleView||active.expected.sectionChainEdit!==expected.sectionChainEdit||active.expected.sectionChainRestore!==expected.sectionChainRestore||active.expected.plannedObligationView!==expected.plannedObligationView||
       active.expected.purchaseAmountAdapter!==expected.purchaseAmountAdapter||active.expected.savingsTargetEdit!==expected.savingsTargetEdit||active.expected.expenseLoanFixture!==expected.expenseLoanFixture||
       active.expected.clarificationTargetDigest!==expected.clarificationTargetDigest||
       active.expected.clarificationProtocol!==expected.clarificationProtocol)))fail('AI_CONTEXT_CHANGED');
@@ -894,6 +963,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      !await recognitionExpenseLoanHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
    if(requiresEdit&&(recovered.calls.length||recovered.route||recovered.conversation||recovered.result||rows.length))
     return fail('AI_STATE_CHANGED');
+   if(requiresSectionChainContinuation){
+    if(!checkpoint||recovered.calls.length||recovered.route||recovered.result||recovered.conversation||rows.length)return fail('AI_STATE_CHANGED');
+    if(!admissionSource){
+     const prior=await reader!.readPublicationHead(db,checkpoint);
+     if(!prior)return fail('AI_STATE_CHANGED');
+     await prepareSectionEditAdmission(db,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact,checkpoint,prior);
+    }
+   }
    if(requiresSavedView){
     if(!writesSavedView||!checkpoint||recovered.calls.length||recovered.conversation||recovered.result||
      recovered.route)return fail('AI_STATE_CHANGED');
@@ -1047,7 +1124,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const {dispatch,certificate,http,credentials,fetcher}=recognition;
    return {basis,readRecognitionExtraction:(budget:Parameters<BindNames>[2])=>withExtraction(budget,(_module,_frame,issued)=>issued),
    async dispatchPrimary(quote:RecognitionDispatch){
-    if(requiresSavedView||requiresPlanned||requiresEdit||requiresExpense)return fail('AI_STATE_CHANGED');
+    if(requiresSavedView||requiresSectionChainContinuation||requiresPlanned||requiresEdit||requiresExpense)return fail('AI_STATE_CHANGED');
     if(requiresStrictCalculatorReply)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
     if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
     if(!certificate||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
@@ -1139,6 +1216,23 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     }
     return issuedLedgerHead??null;
    }).catch(error=>{retireLedgerHead();throw error;});
+   let issuedSectionEdit:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|undefined;
+   const reopenSectionEdit=async(db:PoolClient,source:RecognitionExtractionSource,signedBasis:JsonObject,budget:Parameters<BindNames>[2])=>{
+    if(!requiresSectionChainContinuation||sourceRetired||!recognitionOriginalPreserved||issuedSource?.status!=='issued'||
+     source!==issuedSource.source||!isDeepStrictEqual(signedBasis,basis))return null;
+    const active=await savedContext(db);
+    if(!active||active.head!==expected.checkpointHead||active.mac!==expected.checkpointMac)return null;
+    const prior=await reader!.readPublicationHead(db,active);
+    const opened=prior&&await reader!.readSectionChainEdit(db,active,prior,source,basis,budget,admissionSource?.catalogSource);
+    return opened?{...opened,active}:null;
+   };
+   const readRecognitionSectionChainEdit:NextRecognitionPublicationContext['readRecognitionSectionChainEdit']=(source,b,budget)=>
+    contextWithin(async db=>{
+     const fresh=await reopenSectionEdit(db,source,b,budget);
+     if(!fresh)return null;
+     revokeSectionChainParent?.();revokeSectionChainParent=fresh.close;issuedSectionEdit=fresh.chain;
+     return issuedSectionEdit;
+    });
    let issuedSavedView:RecognitionSavedViewReceipt|undefined;
    const reopenSavedView=async(db:PoolClient,source:RecognitionExtractionSource,signedBasis:JsonObject,budget:Parameters<BindNames>[2])=>{
     if(!requiresSavedView||sourceRetired||!writesSavedView||!recognitionOriginalPreserved||
@@ -1191,7 +1285,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     ...(requiresEdit&&editLane&&editAdmission?{savingsTargetEdit:{admission:editAdmission,
      matchesNode:(source:RecognitionExtractionSource,node:VerifiedRecognitionNode)=>!sourceRetired&&!!editAdmission&&
       issuedSource?.status==='issued'&&source===issuedSource.source&&editLane.matchesNode(editAdmission,source,basis,node)}}:{}),
-...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,readRecognitionCreditModeHead,requiresSavedView,readRecognitionSavedView,
+...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,readRecognitionCreditModeHead,requiresSavedView,readRecognitionSavedView,requiresSectionChainContinuation,readRecognitionSectionChainEdit,
     ...(calendarTrust?{async readExactLedgerCalendar(db,range,dataset,declared){
      const result=await ledgerCalendar!.readExactRecognitionCalendarWindow(db,calendarBasis,range,calendarTrust,dataset,declared);
      if(!result)return null;
@@ -1332,12 +1426,35 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
         if(!current||!isDeepStrictEqual(current,issuedCreditModeHead))return fail('AI_STATE_CHANGED');
        }catch(error){retireSource();throw error;}
       }
+      let sectionReportLabel:RecognitionSectionReportLabel|null=null;
       let consumed:RecognitionCheckpoint|undefined,visibleSavedPresentation:Readonly<Pick<Answer,'text'|'calculation'|'presentation'>>|undefined;
       if(requiresEdit){
        const live=editLane&&editAdmission&&issuedSource?.status==='issued'&&
         await editLane.recheckLocked(db,editAdmission,issuedSource.source,basis,recognitionWorkBudget(deadline,()=>performance.now()));
        if(!live||!savedEdit)return fail('AI_STATE_CHANGED');
        consumed=live;
+      }
+      if(requiresSectionChainContinuation){
+       const live=issuedSource?.status==='issued'&&await reopenSectionEdit(db,issuedSource.source,basis,
+        recognitionWorkBudget(deadline,()=>performance.now()));
+       if(!live)return fail('AI_STATE_CHANGED');
+       try{
+        if(!issuedSectionEdit)return fail('AI_STATE_CHANGED');
+        const proven=live.chain;
+        if(!isDeepStrictEqual(proven.nodes,issuedSectionEdit.nodes)||!isDeepStrictEqual(proven.links,issuedSectionEdit.links)||
+         !isDeepStrictEqual(staged.outcomes,proven.nodes.map(n=>({id:n.id,status:'semantic_ready',nodes:[n]})))||
+         !staged.planDigest||!staged.execution||!['ok','partial'].includes(staged.execution.status)||
+         dependencies.length||statementFiles.length||receipt.calls.length||answerInput.mode!=='deterministic'||
+         answerInput.proposal!==undefined||answerInput.report?.version!=='cashneuro-report/1')return fail('AI_STATE_CHANGED');
+        consumed=live.active;
+        if(requiresSectionChainEdit){
+         // The initial exact report is the first persisted result in this
+         // conversation (checked and signed with null prior checkpoint).
+         sectionReportLabel=decodeRecognitionSectionReportLabel({version:sectionReportLabelVersion,label:'t1',authorizedBy:body.id,
+          origin:live.origin,originPlanDigest:live.originPlanDigest},body.id,live.active);
+         if(!sectionReportLabel)return fail('AI_STATE_CHANGED');
+        }
+       }finally{live.close();}
       }
       if(requiresSavedView){
        const source=issuedSource?.status==='issued'&&issuedSource.source;
@@ -1382,7 +1499,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        historical:false,understandingCalls:slot&&!(slot.state==='failed'&&slot.code==='ASSISTANT_TURN_DEADLINE')?1:0,
       }};
       const result:PublishedResult={reply:next,staged:savedEdit?.stage??staged,...(ledgerWindows?{ledgerWindows}:{}),
-       ...(savedEdit?{savingsTargetEdit:savedEdit.receipt}:{}),...(rawExpenseReceipt?{expenseLoanFixture:rawExpenseReceipt}:{})};
+       ...(savedEdit?{savingsTargetEdit:savedEdit.receipt}:{}),...(sectionReportLabel?{sectionReportLabel}:{}),...(rawExpenseReceipt?{expenseLoanFixture:rawExpenseReceipt}:{})};
       const signed=publication.prepareRecognitionPublication({requestId:body.id,requestFingerprint:fingerprint,sourceDigest,scope,basisDigest,
        planDigest:result.staged.planDigest,resultDigest:recognition.wire.recognitionDigest(result),
        dependencyDigest:recognition.wire.recognitionDigest({transactions:dependencies,statementFiles})},key);

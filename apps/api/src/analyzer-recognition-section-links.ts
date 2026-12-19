@@ -5,6 +5,8 @@ import {recognitionCalculatorSlot} from './analyzer-recognition-calculators.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {freezeRecognitionValue} from './analyzer-recognition-wire.ts';
+import type {RecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
+import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionBinding} from './analyzer-recognition-plan.ts';
 
 type Span=Readonly<{start:number;end:number}>;
@@ -68,3 +70,14 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
 }
 export const isIssuedRecognitionSectionLink=(link:Link,source:RecognitionExtractionSource)=>issued.get(link)===source&&isIssuedRecognitionExtractionSource(source);
 export type {Link as RecognitionSectionLink,Section as RecognitionCalculatorSection};
+
+/** Inherited surface positions remain under the parent's source digest. The caller
+ * must first reopen the signed exact parent and prove its complete original DAG. */
+export function inheritRecognitionSectionLink(link:Link,original:RecognitionExtractionSource,current:RecognitionExtractionSource,
+ parent:RecognitionCheckpoint,parentPlanDigest:string,label?:RecognitionSectionReportLabel):Link|null{
+ if(!isIssuedRecognitionSectionLink(link,original)||!isIssuedRecognitionExtractionSource(current)||
+    original.frame.requestId!==parent.head||current.frame.requestId===parent.head)return null;
+ const issuedChild:Link=freezeRecognitionValue({...link,binding:{...link.binding,proof:{version:'current-section-money/1',
+  sourceDigest:current.frame.sourceDigest,basisDigest:current.frame.basisDigest,parent,parentPlanDigest,...(label?{label}:{}),original:link.binding.proof}}});
+ issued.set(issuedChild,current);return issuedChild;
+}

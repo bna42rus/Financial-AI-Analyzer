@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
-import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
+import { readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
 
@@ -324,4 +324,45 @@ test('credit accounting routes share stable caption and signed currency formatti
  assert.match(rendered,/Неопределённые части в экономическом режиме: 4,80 ₽\.$/u);
  assert.doesNotMatch(rendered,/полнота|подтверждено|выписк/iu);
  assert.equal(rendered,renderCreditModeAmounts({payments:12345n,cashflow:80n,economic:210n,difference:-130n,principal:0n,unresolved:480n}));
+});
+
+test('ledger C04 shares complete civil windows, exact day coverage and previous complete month without opening cross-year guesses',()=>{
+ expectPeriod('С 1 по 3 октября включительно: сколько потратил?', 'expenses','2026-10-01','2026-10-04');
+ expectPeriod('Расходы с 4 по 5 октября включительно.','expenses','2026-10-04','2026-10-06');
+ expectPeriod('Расходы за 1–3 окт. 2025','expenses','2025-10-01','2025-10-04');
+ expectPeriod('Расходы за 1–3 октября 2025 года','expenses','2025-10-01','2025-10-04');
+ expectPeriod('Расходы со 2 по 29 февраля 2024 года','expenses','2024-02-02','2024-03-01');
+ expectPeriod('Мои расходы за прошлый полный месяц.','expenses','2026-11-01','2026-12-01');
+ expectPeriod('Траты в прошлом полном календарном месяце','expenses','2026-11-01','2026-12-01');
+ expectPeriod('Мои расходы за предыдущий полный месяц','expenses','2024-02-01','2024-03-01',
+   {...baseline,asOf:'2024-03-01T04:30:00.000Z'});
+ for(const q of ['Расходы за 1–32 октября','Расходы с 1 по 29 февраля 2025','Расходы за 4–1 октября',
+   'Расходы за 0–3 октября','Расходы за 1–3 октября или 4–5 октября','С 1 по 3 октября: выведи траты с карты',
+   'С 1 по 3 октября: не считай расходы','За 1–3 октября: сколько операций?','Расходы за 1—-3 октября',
+   'Расходы за 1–3 октября непонятного года','Расходы за 1–3 октября 2025 и 2026','Расходы за прошлый полный день']){
+  assert.equal(result(q).status,'unresolved',q);
+ }
+ assert.equal(result('Расходы за 1–3 октября',baseline,[{id:'foreign',name:'Октября',role:'account'}]).status,'unresolved');
+ const noYear='1–3 октября',explicit='1–3 октября 2026 года';
+ const scope=(text:string)=>({id:'operand',start:0,end:text.length});
+ assert.equal(readRecognitionLedgerComparisonPeriod(sample(noYear),baseline,scope(noYear),b()).status,'unresolved');
+ assert.equal(readRecognitionLedgerComparisonPeriod(sample(explicit),baseline,scope(explicit),b()).status,'proved_period');
+});
+
+test('whole civil continuation consults only the live issued head; malformed or mixed wording cannot trigger a context read',async()=>{
+ for(const q of ['Теперь с 4 по 5 октября','Теперь с 4 по 5 октября 2025 года',
+   'А теперь пересчитай с 4 по 5 октября того же года','Теперь за 29–29 февраля']){
+  const source=sample(q);let consulted=0;
+  const r=await bindRecognitionLedgerPeriodEdit(source,baseline,async()=>{
+   consulted++;return {metric:'income',period:{start:'2025-01-01',end:'2025-02-01'}};
+  },b());
+  assert.deepEqual(r,{status:'unresolved',reason:'unavailable_ledger_head'},q);assert.equal(consulted,1);
+ }
+ for(const q of ['Теперь с 4 по 5 октября кроме Т-Банка','Теперь с 4 по 3 октября','Теперь с 1 по 31 ноября',
+   'Теперь с 4 по 5 октября до 18:00','Теперь с 4 по 5 октября или ноября','Теперь за октябрь',
+   'Теперь с 4 по 5 октября неизвестного года','А теперь с 4 по 5 октября, затем переведи денежный итог']){
+  const source=sample(q);
+  const r=await bindRecognitionLedgerPeriodEdit(source,baseline,async()=>assert.fail('Must not read the previous publication'),b());
+  assert.equal(r.status,'unresolved',q);
+ }
 });

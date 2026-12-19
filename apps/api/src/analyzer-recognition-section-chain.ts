@@ -1,4 +1,4 @@
-import {calculatorRateBasisPoints} from '../../../packages/analyzer/src/calculators.ts';
+import {calculatorMoneyInputMaximumMinor,calculatorRateBasisPoints} from '../../../packages/analyzer/src/calculators.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {compareRecognitionCoverage} from './analyzer-recognition-coverage.ts';
@@ -7,8 +7,10 @@ import {recognitionExecutionKey,recognitionLeafSignature,recognitionFamilyForOwn
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {proposeRecognitionScalarAt,proposeRecognitionScheduleMonthIndexAt} from './analyzer-recognition-literal.ts';
-import {recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
-import {proveRecognitionSectionLink,isIssuedRecognitionSectionLink} from './analyzer-recognition-section-links.ts';
+import {isRecognitionCheckpoint,recognitionHasUnfilteredLedgerScope,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
+import type {RecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
+import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import {inheritRecognitionSectionLink,proveRecognitionSectionLink,isIssuedRecognitionSectionLink} from './analyzer-recognition-section-links.ts';
 import type {RecognitionSectionLink,RecognitionCalculatorSection} from './analyzer-recognition-section-links.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
@@ -20,8 +22,9 @@ type Owner=RecognitionCalculatorSection['owner'];
 export type RecognitionSectionChain=Readonly<{source:RecognitionExtractionSource;nodes:readonly VerifiedRecognitionNode[];
  links:readonly RecognitionSectionLink[];obligations:readonly Item[];semantic:ReturnType<typeof decodeRecognitionSemantic>}>;
 const issued=new WeakSet<RecognitionSectionChain>();
-export const isIssuedRecognitionSectionChain=(p:RecognitionSectionChain)=>issued.has(p)&&isIssuedRecognitionExtractionSource(p.source)&&
- p.links.every(l=>isIssuedRecognitionSectionLink(l,p.source));
+const editOrigins=new WeakMap<RecognitionSectionChain,RecognitionSectionChain>();
+export const isIssuedRecognitionSectionChain=(p:RecognitionSectionChain):boolean=>issued.has(p)&&isIssuedRecognitionExtractionSource(p.source)&&
+ p.links.every(l=>isIssuedRecognitionSectionLink(l,p.source))&&(!editOrigins.has(p)||isIssuedRecognitionSectionChain(editOrigins.get(p)!));
 const signature=(s:Owner)=>recognitionLeafSignature(s);
 const semanticSignature=(o:Owner)=>recognitionFamilyForOwner(o)?.signature??signature(o);
 const months='savings.months',rate='savings.annualRate',adds='savings.additions',target='savings.target',pr='scenario.percent';
@@ -168,5 +171,97 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   if(compareRecognitionCoverage({original:text,obligations,claims,origins:[],issues:[],hard,grammarComplete:true,model:false,
    readOnlyInterpretation:true,materialAlternative:false},budget).proof!=='true')return null;
   const proof=freezeRecognitionValue({source,nodes,links,obligations,semantic});issued.add(proof);return proof;
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
+
+// An explicit section and a single registered input role (not a requested
+// output or the current user's real deposits). This selector is not a proof.
+const edit=/^\s*(?<selector>в\s+разделе\s+1)\s*:\s*(?<rest>[^\r\n]+)$/diu;
+export const potentialRecognitionSectionChainEdit=(text:string)=>text.length<=256&&/^\s*в\s+разделе\s+[0-9]/iu.test(text);
+type EditField='deposit.principal'|'deposit.annualRate'|'deposit.months';
+const editFields:ReadonlySet<string>=new Set<EditField>(['deposit.principal','deposit.annualRate','deposit.months']);
+
+/** Shape of a new source-faithful C04 graph. Recompute all monetary values
+ * from the same inherited typed nodes/links; the only new literal belongs to
+ * the first deposit. No source-splicing or inherited result values. */
+export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,original:RecognitionSectionChain,
+ parent:RecognitionCheckpoint,parentPlanDigest:string,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
+ try{
+  if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionSectionChain(original)||editOrigins.has(original)||
+   basis.sectionChainEdit!==recognitionSectionChainEditVersion||!recognitionHasUnfilteredLedgerScope(basis)||
+   source.frame.basisDigest!==recognitionDigest(basis)||!isRecognitionCheckpoint(parent)||parent.head!==original.source.frame.requestId||
+   basis.checkpointHead!==parent.head||basis.checkpointMac!==parent.mac||!(/^[a-f0-9]{64}$/u).test(parentPlanDigest)||
+   source.frame.requestId===parent.head||original.nodes[0]?.operation!=='deposit'||original.nodes[0].id!=='t1')return null;
+  const {text,lexical,syntax}=source.evidence;
+  if(text.length>256||syntax.length||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||
+   lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
+  budget.tick(text.length+lexical.length);
+  const match=edit.exec(text);if(!match?.indices?.groups)return null;
+  const [start,end]=match.indices.groups.rest!,[selectorStart,selectorEnd]=match.indices.groups.selector!;
+  const roles=lexical.filter(x=>x.start===start&&x.end<end&&x.kind==='parameter'&&editFields.has(x.key));
+  if(!roles.length)return null;
+  const max=Math.max(...roles.map(x=>x.end)),long=roles.filter(x=>x.end===max);
+  if(long.length!==1)return null;
+  const role=long[0]!, key=role.key as EditField, tail=text.slice(role.end,end);
+  const delim=/^(?:\s*[:=]\s*|\s+)/u.exec(tail);
+  if(!delim||delim[0].length===tail.length)return null;
+  const valueSpan={start:role.end+delim[0].length,end:role.end+tail.trimEnd().length};
+  const literal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:recognitionExecutionKey(signature('deposit')),variant:'registered',
+   mode:'hypothesis',path:[key],...(key==='deposit.months'?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},budget,valueSpan);
+  if(literal.status!=='scalar_proposal'||typeof literal.normalizedValue!=='string')return null;
+  const value=literal.normalizedValue;
+  if(key==='deposit.principal'&&(literal.sourceUnit!=='RUB'||!(/^[1-9][0-9]{0,15}$/u).test(value)||BigInt(value)>calculatorMoneyInputMaximumMinor)||
+     key==='deposit.months'&&(!(/^[1-9][0-9]{0,2}$/u).test(value)||Number(value)>600)||
+     key==='deposit.annualRate'&&literal.sourceUnit!=='percent_per_year')return null;
+  if(key==='deposit.annualRate')calculatorRateBasisPoints(value);
+  const root=original.nodes[0],sourceParameters=root.parameters;
+  if(!sourceParameters||!Object.hasOwn(sourceParameters,key)||sourceParameters[key]===value)return null;
+  const parameters={...sourceParameters,[key]:value};
+  const nodes=[{...root,parameters},...original.nodes.slice(1)];
+  const linked=original.links.map(l=>inheritRecognitionSectionLink(l,original.source,source,parent,parentPlanDigest));
+  if(linked.some(l=>l===null))return null;
+  const links=linked as RecognitionSectionLink[];
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...original.semantic.tasks[0],parameters},...original.semantic.tasks.slice(1)]}));
+  // Do not present inherited source spans as if they were physical portions
+  // of the edit. The DAG's old spans are kept only inside signed edge lineage.
+  const atom={branch:'t1',owner:'deposit',path:['parameters',key],normalized:value,role:key,unit:literal.sourceUnit,
+   kind:'parameter',polarity:'positive',scope:'hypothetical'} as const;
+  const obligations:Item[]=[{id:'chain-edit:selector',start:selectorStart,end:selectorEnd,atom},
+   {id:'chain-edit:role',start:role.start,end:role.end,atom},{id:'chain-edit:value',...valueSpan,atom}];
+  const proof=freezeRecognitionValue({source,nodes,links,semantic,obligations});
+  issued.add(proof);editOrigins.set(proof,original);return proof;
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
+
+
+const restore=/^\s*(?<action>вернись|возвращайся|верни\s+меня)\s+к\s+(?:(?:сохран[её]нному|прежнему|предыдущему)\s+)?(?:составному\s+)?(?:отч[её]ту|плану)\s+(?<label>t[1-9][0-9]{0,3})[.!?]?\s*$/diu;
+export const requestedRecognitionSectionReportLabel=(text:string)=>text.length<=144?restore.exec(text)?.groups?.label?.toLowerCase():undefined;
+export const potentialRecognitionSectionReportReturn=(text:string)=>requestedRecognitionSectionReportLabel(text)!==undefined;
+
+/** Use a label issued only by the signed, currently active edit. It is an
+ * address, never an old result. A new Plan materializes each amount afresh. */
+export function restoreRecognitionSectionChain(source:RecognitionExtractionSource,basis:JsonObject,original:RecognitionSectionChain,
+ active:RecognitionCheckpoint,descriptor:RecognitionSectionReportLabel,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
+ try{
+  if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionSectionChain(original)||editOrigins.has(original)||
+   basis.sectionChainRestore!==recognitionSectionChainRestoreVersion||!recognitionHasUnfilteredLedgerScope(basis)||
+   source.frame.basisDigest!==recognitionDigest(basis)||!isRecognitionCheckpoint(active)||
+   active.head!==descriptor.authorizedBy||active.head!==basis.checkpointHead||active.mac!==basis.checkpointMac||
+   descriptor.origin.head!==original.source.frame.requestId||source.frame.requestId===descriptor.origin.head||
+   source.frame.requestId===active.head)return null;
+  const {text,lexical,syntax}=source.evidence;
+  if(text.length>144||syntax.length||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||
+   lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
+  budget.tick(text.length+lexical.length);
+  const match=restore.exec(text);if(!match?.indices?.groups||match.groups?.label?.toLowerCase()!==descriptor.label)return null;
+  const links=original.links.map(l=>inheritRecognitionSectionLink(l,original.source,source,descriptor.origin,descriptor.originPlanDigest,descriptor));
+  if(links.some(l=>l===null))return null;
+  // Only the actual label occupies the new document; all old role/value
+  // occurrences belong to the independently authenticated source frame.
+  const [start,end]=match.indices.groups.label!;
+  const obligations:Item[]=[{id:'chain-return:label',start,end,atom:{branch:'t1',owner:'deposit',path:['operation'],
+   normalized:descriptor.label,role:'signed_current_report_label',unit:null,kind:'reference',polarity:'positive',scope:'hypothetical'}}];
+  const proof=freezeRecognitionValue({source,nodes:original.nodes,links:links as RecognitionSectionLink[],semantic:original.semantic,obligations});
+  issued.add(proof);editOrigins.set(proof,original);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }

@@ -209,18 +209,18 @@ async function seedEmptyCoverage(from: string, through: string, signed=true) {
   });
 }
 
-async function addIncome(day: string, value: string) {
-  return within('first', async db => {
-    const workspace = await financeView(db, 'first');
+async function addIncome(day: string, value: string, actor='first') {
+  return within(actor, async db => {
+    const workspace = await financeView(db, actor);
     const accountId = workspace.accounts[0]!.id;
     const date = { precision: 'day' as const, date: day };
-    const { transactionId } = await acceptObservation(db, 'first', importEpoch(workspace), randomUUID(), null, {
+    const { transactionId } = await acceptObservation(db, actor, importEpoch(workspace), randomUUID(), null, {
       accountId, operationDate: date, postedDate: date, amountMinor: value, currency: 'RUB',
       merchantText: 'Учебное поступление', description: 'Проверка периода', bankCategory: 'Учебная категория',
       bankRefHmac: null, versions: { parser: 'synthetic-period-edit-1', normalizer: '1', sanitizer: '1' },
     }, 'transfer_in');
-    const current = await financeView(db, 'first');
-    await editFinance(db, 'first', { actionId: randomUUID(), generation: current.generation, revision: current.revision,
+    const current = await financeView(db,actor);
+    await editFinance(db,actor, { actionId: randomUUID(), generation: current.generation, revision: current.revision,
       intent: { kind: 'operation', id: transactionId, patch: { role: 'income', categoryId: null, subcategoryId: null } } });
     return transactionId;
   });
@@ -4362,4 +4362,108 @@ test('typed complete purchase list is current only: same explicit threshold prod
  const changed=await route(strict.srv,strict.b,cookie);assert.equal(changed.statusCode,409,changed.body);
  assert.ok(!(await state(strict.srv,strict.b.chatId)).body.includes('"purchaseList"'));
  assert.deepEqual([legacyCalls,mockCalls],before);
+});
+
+test('recognition civil calendar bounds select only the exact synthetic rows through authenticated HTTP',async()=>{
+ // Earlier security tests intentionally rotate the first actor's generation,
+ // change filters and retire signed results. The fixed ledger here must have
+ // its own authorized workspace, not a bypass or a reset of those protections.
+ const user='civil-calendar-selection',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/civil-calendar-selection')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ const issue=(text:string)=>request(server,text,cookie,owner.generation);
+ const ask=(body:Awaited<ReturnType<typeof request>>)=>route(server,body,cookie);
+ try{
+  const financialBefore=await financeHash(user),before=legacyCalls;
+  for(const [text,from,through,value] of [
+    ['С 1 по 3 октября 2026 включительно: сколько потратил?','2026-10-01','2026-10-03','240000'],
+    ['Расходы за 4–5 окт. 2026 года.','2026-10-04','2026-10-05','60000'],
+  ] as const){
+   const body=await issue(text),observe=await beginLocalRecognitionHttpObservation(pg.owner,user,body);
+   const r=await ask(body);assert.equal(r.statusCode,200,r.body);
+   const {answer,result}=r.json() as NextRecognitionPublicationReply;
+   assert.equal(result.status,'partial');assert.equal(result.understandingCalls,0);
+   assert.deepEqual(answer.query?.filter,{from,through});assert.equal(answer.analysis?.value,value);
+   assert.match(answer.text,/Полнота выписок не подтверждена/u);
+   const snapshot=await observe(r,observedStages.get(body.id));
+   assert.equal(snapshot.financialAfterHash,snapshot.financialBeforeHash);
+   assert.equal(snapshot.evidence.stageJournal.localRouteTrace?.dispatches,0);
+   assert.equal(await reservations(body.id),0);
+  }
+  const invalid=await issue('Расходы за 1–31 ноября 2026');
+  const response=await ask(invalid);assert.equal(response.statusCode,200,response.body);
+  assert.equal(response.json().result.planDigest,null);assert.equal(response.json().answer.query,undefined);
+  assert.equal(await reservations(invalid.id),0);assert.equal(legacyCalls,before);
+  assert.equal(await financeHash(user),financialBefore);
+ }finally{await server.close();}
+});
+
+test('civil period edit binds the signed head year in authenticated HTTP; no other condition, owner or stale head is inherited',async()=>{
+ const user='civil-context-edit',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/civil-context-edit')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ const calls=legacyCalls,turn='Теперь с 4 по 5 октября.';
+ try{
+  const a=await addIncome('2025-10-04','111100',user),z=await addIncome('2025-10-05','22200',user);
+  await addIncome('2025-10-06','999900',user); // excluded: first following day
+  await addIncome('2026-10-04','888800',user); // excluded: today's year isn't the signed head year
+  await addIncome('2025-12-05','30000',user);
+  await addIncome('2024-02-29','70000',user);
+  const before=await financeHash(user);
+  const open=(text:string)=>request(server,text,cookie,owner.generation);
+  const ask=(body:Awaited<ReturnType<typeof request>>)=>route(server,body,cookie);
+  const unavailable=async(body:Awaited<ReturnType<typeof request>>)=>{
+   const r=await ask(body);assert.equal(r.statusCode,200,r.body);
+   assert.equal(r.json().result.planDigest,null,body.text);assert.equal(r.json().answer.mode,'unavailable');
+   assert.equal(await reservations(body.id),0);assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[body.id]),0);
+  };
+  const makeHead=async(text='Доходы за октябрь 2025 года')=>{
+   const body=await open(text);const r=await ask(body);assert.equal(r.statusCode,200,r.body);
+   assert.equal(r.json().result.status,'partial',r.body);return body;
+  };
+  await unavailable(await open(turn));
+  const parent=await makeHead(), child=nextTurn(parent,turn);
+  assert.equal((await route(server,child,foreignCookie)).statusCode,403);
+  const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,child);
+  const response=await ask(child);assert.equal(response.statusCode,200,response.body);
+  const r=response.json() as NextRecognitionPublicationReply;
+  assert.equal(r.result.status,'partial',response.body);assert.equal(r.result.understandingCalls,0);
+  assert.equal(r.answer.query?.metric,'income');
+  assert.deepEqual(r.answer.query?.filter,{from:'2025-10-04',through:'2025-10-05'});
+  assert.equal(r.answer.analysis?.value,'133300');
+  const actual=await observe(response,observedStages.get(child.id));
+  assert.equal(actual.financialAfterHash,actual.financialBeforeHash);
+  assert.equal(actual.evidence.semantic?.stage,'verified_local_semantic');
+  assert.deepEqual(actual.evidence.semantic?.semantic.tasks,[{context:{mode:'edit',ref:'h1',
+   changes:[{op:'set',target:'s1',value:{start:'2025-10-04',end:'2025-10-06'}}]}}]);
+  assert.equal(actual.evidence.stageJournal.localRouteTrace?.dispatches,0);
+  assert.deepEqual(actual.evidence.selectionCoverage?.operationIds,[a,z].sort());
+  assert.equal(await reservations(child.id),0);
+  const replay=await ask(child);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,r.answer);
+
+  const crossing=await makeHead('Доходы с 2025-12-01 по 2026-01-05');
+  await unavailable(nextTurn(crossing,turn));
+  const authorizedExplicit=await makeHead('Доходы с 2025-12-01 по 2026-01-05');
+  const override=await ask(nextTurn(authorizedExplicit,'Теперь с 4 по 5 октября 2025 года.'));
+  assert.equal(override.statusCode,200,override.body);
+  assert.equal(override.json().answer.analysis.value,'133300');
+
+  const leap=await makeHead('Доходы за февраль 2024 года');
+  const leapDay=await ask(nextTurn(leap,'Теперь с 29 по 29 февраля того же года.'));
+  assert.equal(leapDay.statusCode,200,leapDay.body);
+  assert.deepEqual(leapDay.json().answer.query.filter,{from:'2024-02-29',through:'2024-02-29'});
+  await unavailable(nextTurn(await makeHead(),'Теперь с 29 по 29 февраля.'));
+  const mixed=await makeHead();
+  await unavailable(nextTurn(mixed,'Теперь с 4 по 5 октября без переводов.'));
+  await unavailable(nextTurn(mixed,turn)); // unsupported newer turn must shadow the old signed recipe
+
+  const stale=await makeHead();
+  assert.equal(before,await financeHash(user));
+  const changed=await call(server,'/finance/assistant-profile',{timezone:'UTC'},cookie);
+  assert.equal(changed.statusCode,200,changed.body);
+  await unavailable(nextTurn(stale,turn)); // no reuse after a changed authorized calendar
+  assert.equal(legacyCalls,calls);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[user]),0);
+ }finally{await server.close();}
 });
