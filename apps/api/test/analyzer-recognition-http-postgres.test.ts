@@ -1834,6 +1834,25 @@ test('A09-10 original opening turns execute one scoped native savings schedule w
       assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,body.id]),0);
   }
   assert.equal(checks,92,'four unchanged opening turns, not the full A09-10 dialogues');
+  for(const [priorText,pending] of [[shareQuestion,false],['Рассчитай вклад 10000 ₽ на 12 месяцев без капитализации',true]] as const){
+    const first=await issue(reader,priorText),initial=await send(reader,first);
+    assert.equal(initial.statusCode,200,initial.body);
+    assert.equal(initial.json().answer.mode,pending?'clarification':'deterministic');
+    const before=await head(first.chatId),saved=await receipt(first.id);
+    assert.equal(before.head,first.id);
+    if(pending)assert.equal(initial.json().answer.notice?.code,'ANALYZER_DEPOSIT_RATE_REQUIRED');
+    const rejected=nextTurn(first,scenarios[0]!.turns[0]!.text);
+    const openingOnly=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
+      {savingsScheduleFixtureRequestId:rejected.id}));
+    try{
+      const answer=await send(openingOnly,rejected);
+      assert.equal(answer.statusCode,409,answer.body);
+      assert.equal(answer.json().answer,undefined);
+      assert.equal(await messages(rejected.id),0);assert.equal(await reservations(rejected.id),0);
+      assert.equal(stageDeliveries.get(rejected.id),undefined);assert.deepEqual(await head(first.chatId),before);
+      assert.deepEqual(await receipt(first.id),saved);
+    }finally{await openingOnly.close();}
+  }
   const bad=await issue(reader,scenarios[0]!.turns[0]!.text.replace('цель 50000 рублей','цель примерно 50000 рублей'));
   const strict=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
     {savingsScheduleFixtureRequestId:bad.id}));

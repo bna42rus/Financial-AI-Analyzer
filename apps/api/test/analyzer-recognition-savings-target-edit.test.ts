@@ -1,15 +1,25 @@
 import {strict as assert} from 'node:assert';
+import {isDeepStrictEqual as same} from 'node:util';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {evaluateChecks,parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionExecutionKey,recognitionLeafSignature,recognitionResultKey} from '../src/analyzer-recognition-catalogue.ts';
 import {invokeRecognitionCalculator} from '../src/analyzer-recognition-calculators.ts';
+import {recognitionCalculatorExecutionPorts} from '../src/analyzer-recognition-calculator-execution.ts';
+import {executeRecognitionPlan} from '../src/analyzer-recognition-execute.ts';
+import {compileRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
+import {resolveRecognitionSavingsScheduleFixture} from '../src/analyzer-recognition-native-calculators.ts';
+import {proveRecognitionSavingsScheduleSource} from '../src/analyzer-recognition-savings-schedule-source.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {prepareRecognitionPublication} from '../src/analyzer-recognition-publication.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
+import {recognitionSavingsTargetEditAdmission} from '../src/analyzer-recognition-savings-target-edit-admission.ts';
 import {nextStoreVersion,recognitionCheckpointVersion} from '../src/analyzer-recognition-read-contract.ts';
-import {isPreparedRecognitionSavingsTargetEdit,prepareRecognitionSavingsTargetEdit as prepare,proveRecognitionSavingsTargetEditSource as prove}
+import {isPreparedRecognitionSavingsTargetEdit,prepareRecognitionSavingsTargetEdit as prepare,proveRecognitionSavingsTargetEditSource as prove,
+ recognitionSavingsTargetEditVersion}
  from '../src/analyzer-recognition-savings-target-edit.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
@@ -39,10 +49,12 @@ function issued(text:string,basis:JsonObject,requestId=childId,entities:{name:st
  const result=issueRecognitionExtractionSource(frame,text,{basisDigest,complete:true,entities},allowance());
  assert.equal(result.status,'issued',text);return result.source;
 }
-async function recognizedParent(params:JsonObject=parameters,badMac=false){
+async function recognizedParent(params:JsonObject=parameters,badMac=false,originalText=previousText){
+ const persistedRequest={...request,body:{...request.body,text:originalText}};
+ const persistedRow={...row,request:persistedRequest};
  // Assemble a signed in-memory parent envelope from the actual registered
  // native calculator. This is not a claim that its initial HTTP writer exists.
- const basis=reader.recognitionBasis(row,true),basisDigest=recognitionDigest(basis),sourceDigest=recognitionDigest(previousText);
+ const basis=reader.recognitionBasis(persistedRow,true),basisDigest=recognitionDigest(basis),sourceDigest=recognitionDigest(originalText);
  const node={id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:params,requestedOutputs:[output]};
  const step={id:node.id,action:node.action,operation:executionKey,inputs:params};
  const planDigest=recognitionDigest({steps:[step],outputs:[{ref:node.id,output}]});
@@ -55,23 +67,47 @@ async function recognizedParent(params:JsonObject=parameters,badMac=false){
  const answer={registryVersion,mode:'deterministic',text:'Отдельный сохранённый результат.',calculation:value,generation:scope.generation,revision:'7',computedAt:previousTime};
  const reply={id:priorId,answer,quota:{},result:{version:recognitionCheckpointVersion,status:'ok',planDigest,
   replayed:false,asOfRevision:'7',historical:false,understandingCalls:0}};
- const result={reply,staged},requestFingerprint=hex(nextStoreVersion+'\0'+stableJSON(request));
+ const result={reply,staged},requestFingerprint=hex(nextStoreVersion+'\0'+stableJSON(persistedRequest));
  const publication=prepareRecognitionPublication({requestId:priorId,requestFingerprint,sourceDigest,scope,basisDigest,planDigest,
   resultDigest:recognitionDigest(result),dependencyDigest:recognitionDigest({transactions:[],statementFiles:[]})},key);
  const signed=badMac?{...publication,mac:'b'.repeat(64)}:publication;
  const checkpoint={version:recognitionCheckpointVersion,head:priorId,mac:signed.mac} as const;
- const db={async query(sql:string){
-  if(sql.includes('FROM finance.analyzer_task_request'))return {rows:[{...row,reply}]};
-  if(sql.includes('FROM finance.analyzer_message'))return {rows:[{chat_id:scope.chatId,question:previousText,answer,request:request.body,context:null,action_id:null}]};
-  if(sql.includes('FROM finance.assistant_run'))return {rows:[{workflow:nextStoreVersion,receipt:{fingerprint:requestFingerprint,calls:[],
-    result,conversation:{publication:signed,checkpoint}}}]};
+ const data={
+  live:{conversation:checkpoint,dataRevision:'7',accessRevision:'5',erasureRevision:'2',timezone:'Europe/Moscow',
+   globalRevision:'0',invalidated:false,globalSnapshot:global},
+  cycle:{anchorExact:previousTime,startExact:previousTime},
+  row:{...persistedRow,reply,expected:{...row.expected}},parentExists:true,
+  message:{chat_id:scope.chatId,question:originalText,answer,request:persistedRequest.body,context:null,action_id:null},
+  journal:{workflow:nextStoreVersion,receipt:{fingerprint:requestFingerprint,calls:[],
+    result,conversation:{publication:signed,checkpoint}}},
+ };
+ const reads:string[]=[];
+ const db={async query(sql:string,args:unknown[]){
+  reads.push(sql);
+  if(sql.includes('FROM finance.assistant_conversation a')){
+   assert.match(sql,/a\.chat_epoch=\$3.*c\.epoch=\$3/u);
+   assert.match(sql,/w\.generation=\$4 AND g\.generation=\$4 FOR SHARE OF a,c,g/u);
+   return {rows:same(args,[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation])?[data.live]:[]};
+  }
+  if(sql.includes('FROM commerce.access_cycle')){
+   assert.deepEqual(args,[scope.ownerId]);return {rows:[data.cycle]};
+  }
+  if(sql.includes('FROM finance.analyzer_task_request')){
+   assert.deepEqual(args,[scope.ownerId,priorId]);return {rows:data.parentExists?[data.row]:[]};
+  }
+  if(sql.includes('FROM finance.analyzer_message')){
+   assert.deepEqual(args,[scope.ownerId,priorId]);return {rows:[data.message]};
+  }
+  if(sql.includes('FROM finance.assistant_run')){
+   assert.deepEqual(args,[scope.ownerId,priorId]);return {rows:[data.journal]};
+  }
   if(sql.includes('FROM finance.analyzer_statement_dependency')||sql.includes('FROM finance.analyzer_dependency'))return {rows:[]};
   throw Error('Unexpected readonly query: '+sql);
  }} as unknown as Parameters<typeof reader.readPublicationHead>[0];
  const prior=await reader.readPublicationHead(db,checkpoint);
  assert.ok(prior);
- const next=reader.recognitionBasis({...row,expected:{...originalExpected,checkpointHead:priorId,checkpointMac:checkpoint.mac},input:{now:childTime,global}},true);
- return {prior,checkpoint,next};
+ const next=reader.recognitionBasis({...persistedRow,expected:{...originalExpected,checkpointHead:priorId,checkpointMac:checkpoint.mac},input:{now:childTime,global}},true);
+ return {prior,checkpoint,next,db,data,reads};
 }
 
 test('whole issued target edit binds a RUB scalar using independent natural constructions and original UTF-16 spans',async()=>{
@@ -178,4 +214,122 @@ test('missing, foreign, stale, re-signed wrong-shape, partial or tampered parent
  assert.ok(unsetProof);
  assert.equal(prepare(unsetProof,unsetSource,unset.next,unset.checkpoint,unset.prior,allowance()),null);
  await assert.rejects(recognizedParent(parameters,true),/AI_STATE_CHANGED/);
+});
+
+
+test('locked admission selects a single active signed original, emits one exact target delta, and rechecks without recalculating it',async()=>{
+ const {checkpoint,next,db,reads}=await recognizedParent();
+ const lane=recognitionSavingsTargetEditAdmission(scope,key),basis={...next,savingsTargetEdit:recognitionSavingsTargetEditVersion};
+ const text='Теперь цель 60 000 рублей',source=issued(text,basis);
+ const admitted=await lane.admitLocked(db,source,basis,allowance());assert.ok(admitted);
+ assert.deepEqual(admitted.descriptor.parent,checkpoint);
+ assert.equal(admitted.target.path[0],'savings.target');
+ assert.equal(text.slice(admitted.target.spans.value.start,admitted.target.spans.value.end),'60 000');
+ assert.deepEqual(admitted.node.parameters,{...parameters,'savings.target':'6000000'});
+ assert.deepEqual(admitted.node.requestedOutputs,[recognitionResultKey]);
+ assert.equal(admitted.node.variant,'registered');assert.equal(admitted.node.proof,'true');
+ assert.deepEqual(Object.keys(admitted.descriptor).sort(),['frame','parent','parentPlanDigest','version']);
+ assert.equal(lane.matchesNode(admitted,source,basis,structuredClone(admitted.node)),true,'compiler clones the exact node');
+ assert.equal(lane.matchesNode(admitted,source,basis,{...admitted.node,requestedOutputs:['savings_schedule.ending']}),false);
+ assert.equal(lane.matchesNode(admitted,source,basis,{...admitted.node,parameters:{...admitted.node.parameters,'savings.months':'6'}}),false);
+ assert.equal(lane.matchesNode(admitted,issued(text,basis),basis,admitted.node),false);
+ assert.equal(await lane.recheckLocked(db,structuredClone(admitted),source,basis,allowance()),null);
+ assert.equal(await recognitionSavingsTargetEditAdmission(scope,key).recheckLocked(db,admitted,source,basis,allowance()),null);
+ assert.deepEqual(await lane.recheckLocked(db,admitted,source,basis,allowance(2)),checkpoint,
+  'the end fence only checks stored authenticated evidence, not the earlier financial calculation');
+ assert.ok(reads.every(sql=>/^(?:SELECT|WITH cycle)/u.test(sql.trim())));
+ retireRecognitionExtractionSource(source);
+ assert.equal(await lane.recheckLocked(db,admitted,source,basis,allowance()),null);
+});
+
+test('wrong source, scope, certificate or marker and missing or changed authority do not open a former parent',async()=>{
+ const {checkpoint,next,db,data,reads}=await recognizedParent();
+ const lane=recognitionSavingsTargetEditAdmission(scope,key),basis={...next,savingsTargetEdit:recognitionSavingsTargetEditVersion};
+ const text='Теперь цель 60000 рублей',source=issued(text,basis);
+ const reject=async(b:JsonObject,s=issued(text,b))=>{
+  const before=reads.length;
+  assert.equal(await lane.admitLocked(db,s,b,allowance()),null);
+  assert.ok(reads.slice(before).every(sql=>!sql.includes('FROM finance.analyzer_task_request')),'cannot open historical/private row');
+ };
+ await reject(next);
+ await reject({...basis,savingsTargetEdit:'unknown'});
+ await reject({...basis,certificate:'d'.repeat(64)});
+ for(const [field,v] of [['ownerId','other'],['chatId',id(22)],['chatEpoch',id(23)],['generation',id(24)]] as const)
+  await reject({...basis,[field]:v});
+ await reject(basis,issued('Теперь цель 60000 рублей и срок 6 месяцев',basis));
+ await reject(basis,issued('Теперь цель 60000 долларов',basis));
+ await reject(basis,structuredClone(source));
+ await reject(basis,issued(text,basis,priorId));
+ const admitted=await lane.admitLocked(db,source,basis,allowance());assert.ok(admitted);
+ for(const [field,to] of [['conversation',{...checkpoint,head:id(6)}],['conversation',{...checkpoint,mac:'b'.repeat(64)}],
+  ['conversation',{version:'cashneuro-recognition-head-retired/1'}],['conversation',null],
+  ['dataRevision','8'],['accessRevision','6'],['erasureRevision','3'],['globalRevision','1'],
+  ['globalSnapshot',{...global,touched:{scope:1}}],['invalidated',true],['timezone','Etc/UTC']] as const){
+  const before=structuredClone(data.live);
+  Reflect.set(data.live,field,to);
+  await reject(basis);assert.equal(await lane.recheckLocked(db,admitted,source,basis,allowance()),null,field);
+  Object.assign(data.live,before);
+ }
+ const before={...data.cycle};
+ data.cycle.startExact='2026-12-20T13:00:00.000Z';
+ await reject(basis);assert.equal(await lane.recheckLocked(db,admitted,source,basis,allowance()),null);
+ Object.assign(data.cycle,before);
+ assert.deepEqual(await lane.recheckLocked(db,admitted,source,basis,allowance()),checkpoint);
+});
+
+test('both locked phases require authentic stored bytes and reject a marked parent even before the reader knows that marker',async()=>{
+ const {checkpoint,next,db,data}=await recognizedParent();
+ const lane=recognitionSavingsTargetEditAdmission(scope,key),basis={...next,savingsTargetEdit:recognitionSavingsTargetEditVersion};
+ const source=issued('Измени сумму цели на 62000 рублей',basis);
+ const original=await lane.admitLocked(db,source,basis,allowance());assert.ok(original);
+ const reject=async()=>{
+  assert.equal(await lane.admitLocked(db,source,basis,allowance()),null);
+  assert.equal(await lane.recheckLocked(db,original,source,basis,allowance()),null);
+ };
+ data.parentExists=false;await reject();data.parentExists=true;
+ const {question}=data.message;
+ data.message.question='Иное исходное сообщение';await reject();data.message.question=question;
+ const {text}=data.message.answer;
+ // Test-local in-memory copies conflict with authenticated published bytes.
+ data.message.answer={...data.message.answer,text:'Неподтверждённый текст'};
+ await reject();data.message.answer={...data.message.answer,text};
+ const {publication}=data.journal.receipt.conversation;
+ data.journal.receipt.conversation.publication={...publication,sourceDigest:'f'.repeat(64)};
+ await reject();data.journal.receipt.conversation.publication=publication;
+ Reflect.set(data.row.expected,'savingsTargetEdit',recognitionSavingsTargetEditVersion);
+ await reject();Reflect.deleteProperty(data.row.expected,'savingsTargetEdit');
+ assert.deepEqual(await lane.recheckLocked(db,original,source,basis,allowance()),checkpoint);
+});
+
+
+test('four unchanged A09-10 second-turn target literals fit the common sealed native output, without claiming an HTTP result',async()=>{
+ const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1');
+ const cases=parseAcceptanceFixture(raw.toString('utf8')).scenarios.filter(row=>row.id.startsWith('goal-price-change-'));
+ assert.equal(cases.length,4);let checked=0;
+ for(const scenario of cases){
+  const first=scenario.turns[0]!,second=scenario.turns[1]!,parentBasis=reader.recognitionBasis(row,true);
+  const original=proveRecognitionSavingsScheduleSource(issued(first.text,parentBasis,priorId),parentBasis,allowance());
+  assert.ok(original?.node.parameters);
+  const {next,db,checkpoint}=await recognizedParent(original.node.parameters,false,first.text);
+  const lane=recognitionSavingsTargetEditAdmission(scope,key),basis={...next,savingsTargetEdit:recognitionSavingsTargetEditVersion};
+  const source=issued(second.text,basis),admitted=await lane.admitLocked(db,source,basis,allowance());assert.ok(admitted,scenario.id);
+  const current=async()=>true,reject=async()=>false,compiled=await compileRecognitionPlan({...source.frame,basis,nodes:[admitted.node],bindings:[]},
+   {current,verifyBinding:reject,verifyNode:async(node,descriptor,frame)=>descriptor.key===executionKey&&
+     frame.basisDigest===source.frame.basisDigest&&frame.sourceDigest===source.frame.sourceDigest&&
+     lane.matchesNode(admitted,source,frame.basis,node)},allowance());
+  const plan=compiled.envelope;assert.ok(plan);
+  const result=await executeRecognitionPlan(plan,{...recognitionCalculatorExecutionPorts(resolveRecognitionSavingsScheduleFixture),
+   current,claimExecution:current,verifyResultBinding:reject,materialize:async()=>{throw Error('UNEXPECTED_REF');},
+   validateMaterialized:async(_step,_d,sources)=>sources.length===0,classifyError:async()=>'global'},allowance());
+  assert.equal(result.status,'ok');assert.deepEqual(result.metrics,{invocations:1,materializations:0});
+  assert.equal(result.outputs[0]?.outputs.length,1);
+  const fact=result.outputs[0]?.outputs[0]?.fact;
+  assert.equal(fact?.quality,'exact');assert.equal(fact.referenceEligible,false);
+  const checks=second.checks.filter(row=>row.path.startsWith('answer.calculation.'));
+  assert.equal(checks.length,22);checked+=checks.length;
+  assert.deepEqual(evaluateChecks({answer:{calculation:fact.value}},checks),[],scenario.id);
+  assert.deepEqual(await lane.recheckLocked(db,admitted,source,basis,allowance(2)),checkpoint);
+ }
+ assert.equal(checked,88);
 });

@@ -512,7 +512,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       if (savingsScheduleFixtureSelected) {
         // This synthetic request does not borrow a pending clarification,
         // ledger values, model, or any other route on failed source proof.
-        if (context.requiresStrictCalculatorReply) return refused();
+        if (context.requiresStrictCalculatorReply || frame.basis.checkpointHead!==null || frame.basis.checkpointMac!==null ||
+          frame.basis.clarificationTargetDigest!==undefined || frame.basis.clarificationProtocol!==undefined) return refused();
         const schedule = source && proveRecognitionSavingsScheduleSource(source, frame.basis, budget);
         if (schedule) proofs = [schedule];
       } else if (source && isIssuedRecognitionExtractionSource(source)) {

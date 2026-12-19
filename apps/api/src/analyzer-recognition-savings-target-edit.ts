@@ -17,7 +17,7 @@ import type {JsonObject} from './analyzer-recognition-wire.ts';
 
 const owner='savings_schedule',variant='registered',target='savings.target';
 const leaf=recognitionLeafSignature(owner),executionKey=recognitionExecutionKey(leaf);
-const descriptorVersion='cashneuro-recognition-savings-target-edit/1';
+export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
 type Span=Readonly<{start:number;end:number}>;
 type Prior=NonNullable<Awaited<ReturnType<ReturnType<typeof recognitionPublicationReader>['readPublicationHead']>>>;
 const object=(value:unknown):value is JsonObject=>!!value&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype;
@@ -85,7 +85,11 @@ const scopeFields=['ownerId','chatId','chatEpoch','generation','dataRevision','a
 const basisFields=[...scopeFields,'checkpointHead','checkpointMac','asOf'];
 function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,basis:JsonObject){
  const recorded=prior.recordedBasis,e=prior.expected;
- return isRecognitionCheckpoint(active)&&same(active,prior.checkpoint)&&exact(basis,basisFields)&&exact(recorded,basisFields)&&
+ const currentFields=basis.savingsTargetEdit===recognitionSavingsTargetEditVersion?[...basisFields,'savingsTargetEdit']:basisFields;
+ // The marked basis is valid only on the current end of this one-hop edge.
+ // An existing target edit is never reinterpreted as the original schedule.
+ return isRecognitionCheckpoint(active)&&same(active,prior.checkpoint)&&exact(basis,currentFields)&&exact(recorded,basisFields)&&
+  !Object.hasOwn(e,'savingsTargetEdit')&&
   basis.checkpointHead===active.head&&basis.checkpointMac===active.mac&&e.recognitionScopeVersion===1&&
   prior.hasDependencies===false&&prior.transactionDependencyDigest===recognitionDigest([])&&prior.callState===undefined&&
   prior.currentLedgerWindowPolicy===true&&prior.currentPeriodComparisonPolicy===true&&scopeFields.every(k=>recorded[k]===basis[k])&&
@@ -100,7 +104,7 @@ function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,basis:JsonObj
   pinnedRegistry(basis)&&recognitionDigest(recorded)===prior.recordedBasisDigest;
 }
 
-export type RecognitionSavingsTargetEditDescriptor=Readonly<{version:typeof descriptorVersion;frame:RecognitionSourceFrame;parent:RecognitionCheckpoint;parentPlanDigest:string}>;
+export type RecognitionSavingsTargetEditDescriptor=Readonly<{version:typeof recognitionSavingsTargetEditVersion;frame:RecognitionSourceFrame;parent:RecognitionCheckpoint;parentPlanDigest:string}>;
 export type PreparedRecognitionSavingsTargetEdit=Readonly<{descriptor:RecognitionSavingsTargetEditDescriptor;parameters:JsonObject}>;
 const issuedPrepared=new WeakMap<PreparedRecognitionSavingsTargetEdit,RecognitionExtractionSource>();
 /** Interpreter only: the trusted caller supplies the authorized active head
@@ -156,7 +160,7 @@ export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsTarg
   // rather than run the unchanged earlier calculation a second time.
   if(!same(invokeRecognitionCalculator(executionKey,variant,p,budget),calculation)||!isIssuedRecognitionExtractionSource(source))return null;
   const parameters=structuredClone({...p,[target]:proof.amountMinor});
-  const prepared=freezeRecognitionValue({descriptor:{version:descriptorVersion,frame:source.frame,parent:{...active},
+  const prepared=freezeRecognitionValue({descriptor:{version:recognitionSavingsTargetEditVersion,frame:source.frame,parent:{...active},
     parentPlanDigest:planDigest},parameters} satisfies PreparedRecognitionSavingsTargetEdit);
   issuedPrepared.set(prepared,source);return prepared;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
