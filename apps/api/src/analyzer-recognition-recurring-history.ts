@@ -19,24 +19,24 @@ import { operationsDataset } from './operations.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 
-const id='historical-recurring';
+export const historicalRecurringNodeId='historical-recurring';
+const id=historicalRecurringNodeId;
 const signature={action:'compute',subject:'report',operation:'sum'} as const;
 const key=recognitionExecutionKey(signature);
-const locator='ledger.recurring_history_observed/1';
+export const historicalRecurringLocator='ledger.recurring_history_observed/1';
 const digest=/^[a-f0-9]{64}$/u;
 type Ports=Pick<NextRecognitionStoreContext,'basis'|'within'|'readRecognitionExtraction'>&
   Pick<RecognitionPlanPorts,'current'|'claimExecution'>;
-type Leaf=Readonly<{source:RecognitionExtractionSource;recipe:HistoricalRecurringRecipe;node:VerifiedRecognitionNode}>;
+export type HistoricalRecurringGrant=Readonly<{source:RecognitionExtractionSource;recipe:HistoricalRecurringRecipe;node:VerifiedRecognitionNode}>;
 type StepReceipt=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Contribution=Readonly<{row:OperationRow;minor:bigint}>;
 type Lineage=Readonly<{id:string;revision:string;observation:string;file:string|null;edgeDigest:string}>;
-type Origin=Readonly<{id:string;revision:string;observation:string;currency:string;nativeCurrency:string|null;sourceMinor:string;
+type Origin=Readonly<{id:string;revision:string;observation:string;currency:string;nativeCurrency:string|null;sourceMinor:string;nativeMinor:string|null;
   forward:string|null;row:string|null;reverse:string|null;rowStatus:string|null;file:string|null;blocked:boolean|null;
   fileCancelled:boolean|null;batch:string|null;batchCancelled:boolean|null;batchStatus:string|null;batchGeneration:string|null}>;
 const deny=async()=>false;
 
-function proof(scope:Ports,source:RecognitionExtractionSource,budget:RecognitionWorkBudget):Leaf|null{
-  const {basis}=scope;
+export function bindHistoricalRecurringGrant(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):HistoricalRecurringGrant|null{
   // No legacy global/erasure shortcut for this opt-in read. The store lane
   // must already have pinned the complete authorization and current chat frame.
   if(basis.globalScope!=='unfiltered'||typeof basis.globalSnapshotDigest!=='string'||
@@ -70,8 +70,8 @@ function proof(scope:Ports,source:RecognitionExtractionSource,budget:Recognition
   })),issues:[],origins:[],hard:{schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',
     dependencies:'pass',presentation:'pass',effects:'pass'},grammarComplete:true,model:false,readOnlyInterpretation:true,materialAlternative:false},budget);
   if(proof.proof!=='true')return null;
-  return {source,recipe,node:freezeRecognitionValue({...signature,id,visible:true,proof:'true',parameters,conditions,
-    requestedOutputs:[recognitionResultKey]})};
+  return Object.freeze({source,recipe,node:freezeRecognitionValue<VerifiedRecognitionNode>({...signature,id,visible:true,proof:'true',parameters,conditions,
+    requestedOutputs:[recognitionResultKey]})});
 }
 
 const maxContributors=512;
@@ -80,10 +80,13 @@ const maxContributors=512;
 // reinterpreted as a manual origin. First pass deliberately refuses merged or
 // multi-observation paths until a full canonical ancestry proof is available.
 const originsSql=`SELECT t.id,t.revision::text,o.id AS observation,o.amount_minor AS "sourceMinor",o.currency,
- o.operation_currency AS "nativeCurrency",o.import_row_id AS forward,r.id AS "row",r.observation_id AS "reverse",r.status AS "rowStatus",
+ o.operation_currency AS "nativeCurrency",o.operation_amount_minor AS "nativeMinor",o.import_row_id AS forward,r.id AS "row",r.observation_id AS "reverse",r.status AS "rowStatus",
  f.id AS file,f.blocked,CASE WHEN f.id IS NOT NULL THEN f.cancelled_at IS NOT NULL END AS "fileCancelled",
  b.id AS batch,CASE WHEN b.id IS NOT NULL THEN b.cancelled_at IS NOT NULL END AS "batchCancelled",
- b.status AS "batchStatus",b.generation AS "batchGeneration"
+ b.status AS "batchStatus",b.generation AS "batchGeneration",
+ o.operation_date AS "sourceDate",o.posted_date AS "postedDate",o.source_kind AS "kind",o.merchant_text AS "sourceMerchant",
+ f.file_hmac AS "fileEvidence",b.request_digest AS "batchEvidence",r.ordinal AS "rowOrdinal",
+ t.corrections - 'description' AS corrections,t.semantics,t.decomposition,t.analytics_override AS override
  FROM finance.transaction t JOIN finance.source_observation o
    ON (o.user_id,o.id,o.transaction_id)=(t.user_id,t.source_observation_id,t.id)
  LEFT JOIN finance.ingestion_row r ON r.user_id=t.user_id AND (r.id=o.import_row_id OR r.observation_id=o.id)
@@ -107,29 +110,93 @@ async function attestOrigins(db:PoolClient,recipe:HistoricalRecurringRecipe,got:
        part.amountMinor!==row.amountMinor||BigInt(part.amountMinor)!==-entry.minor)return {reason:'history_terminal_ancestry_unproved'} as const;
     values.set(row.id,entry);
   }
+  return readOrigins(db,recipe,[...values.keys()],budget,values);
+}
+
+async function readOrigins(db:PoolClient,recipe:HistoricalRecurringRecipe,ids:readonly string[],budget:RecognitionWorkBudget,
+ values?:ReadonlyMap<string,Contribution>){
+  if(!ids.length||ids.length>maxContributors)return {reason:'history_terminal_limit'} as const;
   const {ownerId,generation}=recipe.scope;
-  const origins=(await db.query<Origin>(originsSql,[ownerId,[...values.keys()]])).rows;
-  if(origins.length!==values.size)return {reason:'history_origin_unproved'} as const;
+  const set=new Set(ids);
+  if(set.size!==ids.length)return {reason:'history_origin_unproved'} as const;
+  const origins=(await db.query<Origin>(originsSql,[ownerId,ids])).rows;
+  if(origins.length!==set.size)return {reason:'history_origin_unproved'} as const;
   const lineage:Lineage[]=[],seen=new Set<string>(),observations=new Set<string>();
   for(const item of origins){
     budget.tick();
-    const contribution=values.get(item.id);
-    if(!contribution||seen.has(item.id)||observations.has(item.observation)||!item.observation||!pgRevision(item.revision))
+    const contribution=values?.get(item.id);
+    if(!set.has(item.id)||values&&!contribution||seen.has(item.id)||observations.has(item.observation)||!item.observation||!pgRevision(item.revision))
       return {reason:'history_origin_unproved'} as const;
-    if(item.currency!=='RUB'||item.nativeCurrency!==null&&item.nativeCurrency!=='RUB')
+    if(item.currency!=='RUB'||item.nativeCurrency===null&&item.nativeMinor!==null||
+       item.nativeCurrency!==null&&(item.nativeCurrency!=='RUB'||item.nativeMinor!==item.sourceMinor))
       return {reason:'history_denomination_unproved'} as const;
-    if(item.sourceMinor!==contribution.row.amountMinor)return {reason:'history_terminal_ancestry_unproved'} as const;
+    if(contribution&&item.sourceMinor!==contribution.row.amountMinor)return {reason:'history_terminal_ancestry_unproved'} as const;
     const manual=[item.forward,item.row,item.reverse,item.rowStatus,item.file,item.blocked,item.fileCancelled,
-      item.batch,item.batchCancelled,item.batchStatus,item.batchGeneration].every(v=>v===null)&&!contribution.row.imports?.length;
+      item.batch,item.batchCancelled,item.batchStatus,item.batchGeneration].every(v=>v===null)&&!contribution?.row.imports?.length;
     const imported=!!item.forward&&item.forward===item.row&&item.reverse===item.observation&&item.rowStatus==='imported'&&
       !!item.file&&item.blocked===false&&item.fileCancelled===false&&!!item.batch&&item.batchCancelled===false&&
       ['completed','partial'].includes(item.batchStatus??'')&&item.batchGeneration===generation&&
-      contribution.row.imports?.length===1&&contribution.row.imports[0]!.fileId===item.file&&contribution.row.imports[0]!.batchId===item.batch;
+      (!contribution||contribution.row.imports?.length===1&&contribution.row.imports[0]!.fileId===item.file&&contribution.row.imports[0]!.batchId===item.batch);
     if(!manual&&!imported)return {reason:'history_origin_unproved'} as const;
     lineage.push({id:item.id,revision:item.revision,observation:item.observation,file:item.file,edgeDigest:recognitionDigest({...item})});
     seen.add(item.id);observations.add(item.observation);
   }
   return {lineage};
+}
+
+type Observed=Readonly<{value:JsonObject;transactions:readonly string[];statements:readonly string[];lineageDigest:string}>;
+const observations=new WeakMap<Observed,HistoricalRecurringGrant>();
+export const historicalRecurringGrantCurrent=(grant:HistoricalRecurringGrant,basis:JsonObject)=>
+  isCurrentHistoricalRecurringRecipe(grant.recipe,grant.source)&&grant.source.frame.basisDigest===recognitionDigest(basis);
+export const ownsHistoricalRecurringObservation=(observed:Observed,grant:HistoricalRecurringGrant)=>observations.get(observed)===grant;
+
+export async function readHistoricalRecurringObservation(db:PoolClient,grant:HistoricalRecurringGrant,work:RecognitionWorkBudget):Promise<Observed|{reason:string}>{
+  const {recipe,source}=grant;
+  const live=()=>isCurrentHistoricalRecurringRecipe(recipe,source);
+  if(!live())return {reason:'history_source_stale'};
+  const actor=(await db.query<{actor:string|null}>("SELECT current_setting('app.user_id',true) AS actor")).rows[0]?.actor;
+  if(actor!==recipe.scope.ownerId)return {reason:'history_snapshot_mismatch'};
+  const dataset=await operationsDataset(db,recipe.scope.ownerId);
+  if(dataset.state.generation!==recipe.scope.generation||dataset.state.revision!==recipe.scope.dataRevision)
+    return {reason:'history_snapshot_mismatch'};
+  const contributors:Contribution[]=[];
+  const result=projectObservedRecurringHistory(recipe,{scope:recipe.scope,catalog:dataset.state,rows:dataset.operations,
+    unresolvedRepeatIds:dataset.state.duplicateCandidates.flatMap(x=>[x.leftId,x.rightId])},work,
+    (row,minor)=>contributors.push({row,minor}));
+  if(result.status!=='observed_history_projection')return {reason:result.reason};
+  const attested=await attestOrigins(db,recipe,contributors,work);
+  if('reason'in attested)return {reason:attested.reason!};
+  if(!live())return {reason:'history_source_stale'};
+  const value:JsonObject={query:structuredClone(result.query) as unknown as JsonObject,
+    analysis:structuredClone(result.analysis) as unknown as JsonObject,meaning:result.meaning,coverage:'observed_only'};
+  const observed=freezeRecognitionValue({value,transactions:attested.lineage.map(l=>l.id).sort(),
+    statements:[...new Set(attested.lineage.flatMap(l=>l.file?[l.file]:[]))].sort(),
+    lineageDigest:recognitionDigest(attested.lineage)});
+  observations.set(observed,grant);
+  return observed;
+}
+
+export type HistoricalRecurringObservation=Observed;
+export async function verifiesCurrentHistoricalRecurringOrigins(db:PoolClient,grant:HistoricalRecurringGrant,
+  transactions:readonly string[],statements:readonly string[],lineageDigest:string,budget:RecognitionWorkBudget){
+  if(!isCurrentHistoricalRecurringRecipe(grant.recipe,grant.source))return false;
+  const check=await readOrigins(db,grant.recipe,transactions,budget);
+  if('reason'in check)return false;
+  return isCurrentHistoricalRecurringRecipe(grant.recipe,grant.source)&&
+    same(check.lineage.map(l=>l.id).sort(),transactions)&&
+    same([...new Set(check.lineage.flatMap(l=>l.file?[l.file]:[]))].sort(),statements)&&
+    recognitionDigest(check.lineage)===lineageDigest;
+}
+
+export function historicalRecurringReceipt(observed:Observed,plan:SealedRecognitionPlan):StepReceipt {
+  const grant=observations.get(observed);
+  if(!grant||!isCurrentHistoricalRecurringRecipe(grant.recipe,grant.source)||plan.nodes.length!==1||!same(plan.nodes[0],grant.node)||
+    plan.bindings.length||plan.requestId!==grant.source.frame.requestId||plan.sourceDigest!==grant.source.frame.sourceDigest||
+    plan.basisDigest!==grant.source.frame.basisDigest)throw new TypeError('HISTORY_UNSEALED_INPUT');
+  return {stepId:id,executionKey:key,basisDigest:plan.basisDigest,status:'partial',outputs:{[recognitionResultKey]:{
+    quality:'partial',value:observed.value,type:'display_result',role:'display',referenceEligible:false,
+    provenance:{locator:historicalRecurringLocator,source:'observed_ledger_only',unit:'RUB',basisDigest:plan.basisDigest,
+      planDigest:plan.planDigest,sourceDigest:plan.sourceDigest,lineageDigest:observed.lineageDigest}}}};
 }
 
 /** Unwired C04 → sealed C09 entry. Only the existing trusted store may supply
@@ -140,7 +207,7 @@ export async function executeHistoricalRecurringRead(scope:Ports,budget:Recognit
   try{
     const issued=await scope.readRecognitionExtraction(budget);
     if(issued.status!=='issued')return unavailable('history_source_unproved');
-    const leaf=proof(scope,issued.source,budget);
+    const leaf=bindHistoricalRecurringGrant(issued.source,scope.basis,budget);
     if(!leaf)return unavailable('history_source_unproved');
     const {source,recipe,node}=leaf;
     const {requestId,sourceDigest,basisDigest}=source.frame;
@@ -174,28 +241,11 @@ export async function executeHistoricalRecurringRead(scope:Ports,budget:Recognit
           // The already issued original is scoped by the store's within()
           // guard. Re-entering readRecognitionExtraction here would nest
           // its guarded transaction and wait on the same workspace lease.
-          const actor=(await db.query<{actor:string|null}>("SELECT current_setting('app.user_id',true) AS actor")).rows[0]?.actor;
-          if(actor!==recipe.scope.ownerId)return block('history_snapshot_mismatch');
-          const dataset=await operationsDataset(db,recipe.scope.ownerId);
-          if(dataset.state.generation!==recipe.scope.generation||dataset.state.revision!==recipe.scope.dataRevision)
-            return block('history_snapshot_mismatch');
-          const contributors:Contribution[]=[];
-          const result=projectObservedRecurringHistory(recipe,{scope:recipe.scope,catalog:dataset.state,rows:dataset.operations,
-            unresolvedRepeatIds:dataset.state.duplicateCandidates.flatMap(x=>[x.leftId,x.rightId])},work,
-            (row,minor)=>contributors.push({row,minor}));
-          if(result.status!=='observed_history_projection')return block(result.reason);
-          const attested=await attestOrigins(db,recipe,contributors,work);
-          if('reason'in attested)return block(attested.reason!);
+          const observed=await readHistoricalRecurringObservation(db,leaf,work);
           if(!active())return block('history_source_stale');
-          publishedLineageDigest=recognitionDigest(attested.lineage);
-          // Project only display-safe fields. No raw UUID, observed name from
-          // another owner, source text or statement-completeness assertion.
-          const value:JsonObject={query:structuredClone(result.query) as unknown as JsonObject,
-            analysis:structuredClone(result.analysis) as unknown as JsonObject,meaning:result.meaning,coverage:'observed_only'};
-          return {...base,status:'partial' as const,outputs:{[recognitionResultKey]:{quality:'partial' as const,
-            value,type:'display_result',role:'display',referenceEligible:false,
-            provenance:{locator,source:'observed_ledger_only',unit:'RUB',basisDigest,planDigest:plan.planDigest,
-              sourceDigest,lineageDigest:publishedLineageDigest}}}};
+          if('reason'in observed)return block(observed.reason);
+          publishedLineageDigest=observed.lineageDigest;
+          return historicalRecurringReceipt(observed,plan);
         });
         return receipt;
       },

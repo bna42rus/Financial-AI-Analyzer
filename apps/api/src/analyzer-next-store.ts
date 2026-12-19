@@ -1,5 +1,5 @@
-import {purchaseAmountAdapterVersion,expenseCategoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
-import {cancelInactiveRecognitionExpenseLoan,matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
+import {purchaseAmountAdapterVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
+import {cancelInactiveRecognitionExpenseLoan,recognitionExpenseLoanFixtureScope,matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
  recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {bindRecognitionExpenseLoanSource} from './analyzer-recognition-expense-loan-source.ts';
@@ -163,6 +163,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readonly requiresSectionChainContinuation:boolean;
  readRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,budget:Parameters<BindNames>[2]):
   Promise<import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null>;
+ readonly recurringHistoryProof?:import('./analyzer-recognition-recurring-history-publication.ts').HistoricalRecurringAdmission;
  readonly expenseCategoryProof?:import('./analyzer-recognition-expense-category-publication.ts').ExpenseCategoryGrant;
  readonly purchaseAmountProof?:Readonly<{source:RecognitionExtractionSource;proof:import('./analyzer-recognition-purchase-amount.ts').RecognitionPurchaseAmountProof}>;
  readonly expenseLoanFixture?:Readonly<{source:RecognitionExtractionSource;proof:NonNullable<ReturnType<typeof bindRecognitionExpenseLoanSource>>;
@@ -211,13 +212,42 @@ export function runDeterministicRecognitionPublicationRequest(pool:Pool,userId:s
  return runNextStore(pool,userId,value,runtime,key,authorize,undefined,transport,execute);
 }
 
+/** Explicit direct synthetic C10 proof; no subscriber, default route, HTTP
+ * option, model or staging setting uses it. Scope MUST be a synthetic fixture. */
+export async function runSyntheticRecurringHistoryPublication(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
+ authorize:NextAuthorize,fixture:RecognitionExpenseLoanFixture,before?:()=>Promise<void>,maxReplayAgeMs?:number):Promise<NextRecognitionPublicationReply>{
+ if(!/^synthetic-recurrence-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(userId)||!isAssistantProvider(provider)||
+   provider.pool!==pool||provider.environment!=='test'||!provider.policy.projectId.startsWith('test/'))
+   return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const pinned=recognitionExpenseLoanFixtureScope(fixture);
+ const cfg=(pool as Pool&{options?:{host?:string;database?:string;connectionString?:unknown;stream?:unknown;Client?:unknown}}).options;
+ if(!pinned||cfg?.host!=='127.0.0.1'||!/^finance_security_test_[0-9a-f]{16}$/u.test(cfg.database??'')||
+    cfg.connectionString!==undefined||cfg.stream!==undefined||cfg.Client!==undefined)return fail('AI_CHAT_PROTOCOL_CHANGED');
+ // This direct test seam must not unwrap or downgrade a bound HTTP session.
+ if(nextPublicationSessionGuard(authorize,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const originalAuthorize=authorize;
+ authorize=async db=>{
+  await originalAuthorize(db);
+  const local=(await db.query("SELECT current_database() AS database, current_user AS role, host(inet_server_addr()) AS server, host(inet_client_addr()) AS client")).rows[0];
+  if(local?.database!==cfg.database||local?.role!=='finance_api'||local.server!=='127.0.0.1'||local.client!=='127.0.0.1')
+   return fail('AI_CHAT_PROTOCOL_CHANGED');
+ };
+ const {publishHistoricalRecurringFixture,recurringHistoryRetentionMs}=await import('./analyzer-recognition-recurring-history-publication.ts');
+ // The direct fixture may shorten its replay window to exercise the exact
+ // terminal PG clock. It cannot replace that clock or extend the normal cap.
+ if(maxReplayAgeMs!==undefined&&(!Number.isSafeInteger(maxReplayAgeMs)||maxReplayAgeMs<1||maxReplayAgeMs>recurringHistoryRetentionMs))
+  return fail('AI_CHAT_PROTOCOL_CHANGED');
+ return runNextStore(pool,userId,value,provider,key,authorize,undefined,{certificate:null,credentials:undefined},context=>
+  publishHistoricalRecurringFixture(context,before),pinned,maxReplayAgeMs);
+}
+
 function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
  authorize:NextAuthorize,execute:NextExecute,transport?:RecognitionDispatchRuntime):Promise<NextReply>;
 function runNextStore(pool:Pool,userId:string,value:unknown,provider:AssistantProvider|RecognitionDeterministicRuntime,key:Uint8Array,
- authorize:NextAuthorize,execute:undefined,transport:RecognitionDispatchRuntime,publicationExecute:PublicationExecute):Promise<NextRecognitionPublicationReply>;
+ authorize:NextAuthorize,execute:undefined,transport:RecognitionDispatchRuntime,publicationExecute:PublicationExecute,recurringFixture?:RecognitionExpenseLoanFixture,recurringReplayMaxAgeMs?:number):Promise<NextRecognitionPublicationReply>;
 async function runNextStore(pool:Pool,userId:string,value:unknown,authority:AssistantProvider|RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:NextExecute|undefined,transport?:RecognitionDispatchRuntime,
- publicationExecute?:PublicationExecute):Promise<NextReply|NextRecognitionPublicationReply>{
+ publicationExecute?:PublicationExecute,recurringFixture?:RecognitionExpenseLoanFixture,recurringReplayMaxAgeMs?:number):Promise<NextReply|NextRecognitionPublicationReply>{
  const finalSession=nextPublicationSessionGuard(authorize,userId);
  const provider=isAssistantProvider(authority)&&authority.pool===pool?authority:undefined;
  const deterministic=isRecognitionDeterministicRuntime(authority,pool)?authority:undefined;
@@ -247,7 +277,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
   provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
  const selectedDepositEdit=depositModule?.potentialRecognitionDepositEdit(body.text)===true;
@@ -268,6 +298,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
  const displayPolicy=publicationExecute?await import('./analyzer-recognition-display-policy.ts'):undefined;
  const hashSource=()=>createHash('sha256').update(JSON.stringify(body.text)).digest('hex');
+ const recurring=recurringFixture?await import('./analyzer-recognition-recurring-history.ts'):undefined;
+ const recurringPublication=recurringFixture?await import('./analyzer-recognition-recurring-history-publication.ts'):undefined;
+ if(recurringFixture&&(!publication||!matchesRecognitionExpenseLoanFixture(recurringFixture,scope,body.id,hashSource())))
+  return fail('AI_REQUEST_CHANGED');
+ let recurringAdmission:NextRecognitionPublicationContext['recurringHistoryProof'];
  const selectedAmount=transport?.purchaseAmountFixture?.requestId===body.id;
  if(selectedAmount&&(!publication||provider?.environment!=='test'||!provider.policy.projectId.startsWith('test/')||
   transport?.certificate!==null||!matchesRecognitionExpenseLoanFixture(transport.purchaseAmountFixture,scope,body.id,hashSource())))
@@ -495,6 +530,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    AND t.generation=$4 AND ($5::uuid IS NULL OR t.id=$5) AND t.state='pending' AND t.reply IS NULL
    AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
    AND t.request->>'version'=$6 AND t.request->'recognition'->>'publication'=$7
+   AND NOT (t.expected ? 'recurringHistoryAdapter')
    AND CASE WHEN $11::text='section_restore' THEN
     t.expected->>'sectionChainRestore'='cashneuro-recognition-section-chain-restore/1' AND NOT (t.expected ?| array['cashInspectionView','sectionChainEdit',
      'loanScheduleView','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter','clarificationProtocol','clarificationTargetDigest'])
@@ -536,6 +572,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(depositModule?.ambiguousRecognitionDepositEditQuestion(body.text))
     return fail('ANALYZER_DEPOSIT_CONTINUATION_AMBIGUOUS');
    const old=(await own(db)).rows[0];
+   // Exact marker presence is a fence, including null, unknown versions and
+   // mixed lane stamps. Check before any lane interprets or mutates this ID.
+   const markedRecurring=!!old?.expected&&Object.hasOwn(old.expected,'recurringHistoryAdapter');
+   if(old&&(markedRecurring||recurringFixture)){
+    if(!markedRecurring||old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation)
+     return fail('AI_REQUEST_CHANGED');
+    if(!publication||!recurringFixture||!recurringPublication?.validSyntheticRecurringExpected(old.expected))
+     return fail('AI_CHAT_PROTOCOL_CHANGED');
+   }
    if(selectedPlanned&&!old&&(!await canReadPlanned(db)||transport?.writePlannedObligationFixture!==true))
     return fail('ANALYZER_PLANNED_OBLIGATION_READER_UNAVAILABLE');
    // Check the cancellation's chat lifetime, not just its global request ID.
@@ -578,6 +623,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       selectedDepositEdit&&!markedDepositEdit)return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedLoanTerms=!!old.expected&&(Object.hasOwn(old.expected,'loanTermsVersion')||Object.hasOwn(old.expected,'loanTermsTargetDigest'));
     if(markedLoanTerms&&(!writesLoanTerms||old.expected.loanTermsVersion!==loanTermsGapVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
+    if(markedRecurring){
+     // Only the exact checked synthetic fixture can retire its own expired
+     // claim. Ordinary traffic can't cancel, resume, replay or reclassify it.
+     if(old.state==='pending'){
+      if(old.leaseActive)return fail('AI_REQUEST_IN_PROGRESS');
+      if(!recognition||!await cancelInactiveRecognitionExpenseLoan(db,scope,old,nextStoreVersion,recognitionCheckpointVersion,
+        recognition.dispatch.recognitionContract.transportVersion,key,'recurringHistoryAdapter'))return fail('AI_STATE_CHANGED');
+      return {isolatedViewCancelled:true as const};
+     }
+     if(cancellation)return fail('AI_REQUEST_CANCELLED');
+    }
     const markedCategory=!!old.expected&&Object.hasOwn(old.expected,'expenseCategoryAdapter');
     if(selectedCategory&&!markedCategory||markedCategory&&(!publication||old.expected.expenseCategoryAdapter!==expenseCategoryAdapterVersion||
       old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))return fail('AI_REQUEST_CHANGED');
@@ -704,6 +760,20 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       await guardGlobal(db,e,old.input.global);
       return {row:old,now};
      }
+     if(verified.expected.recurringHistoryAdapter){
+      const e=verified.expected;
+      if(!isDeepStrictEqual(verified.checkpoint,head)||e.dataRevision!==now.workspace.revision||
+       e.erasureRevision!==now.erasureRevision||e.accessRevision!==now.accessRevision||e.timezone!==now.timezone)return fail('AI_STATE_CHANGED');
+      if(!verified.recurringAnswer||!recurringPublication)return fail('AI_STATE_CHANGED');
+      // The reader's early time check only bounds expensive catalog/origin
+      // work. Sample the authorized transaction's clock again after every
+      // awaited replay proof, immediately before releasing the signed view.
+      const terminal=(await db.query<{now:Date}>('SELECT clock_timestamp() AS now')).rows[0]?.now;
+      if(!terminal||!recurringPublication.recurringHistoryWithinReplayWindow(Date.parse(verified.recordedAt),+terminal,recurringReplayMaxAgeMs))
+       return fail('AI_STATE_CHANGED');
+      const base=old.reply as NextRecognitionPublicationReply;
+      return {row:old,now,recurringReplay:{...base,answer:verified.recurringAnswer,result:{...base.result,replayed:true}}};
+     }
      if(verified.expected.expenseCategoryAdapter){
       const e=verified.expected;
       if(!isDeepStrictEqual(head,verified.checkpoint)||e.dataRevision!==now.workspace.revision||e.erasureRevision!==now.erasureRevision||
@@ -800,9 +870,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    // The ordinary pending lookup also finds the isolated edit lane. Read
    // it before attempting to open a possibly erased or corrupt active head.
-   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;category:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean;depositEdit:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
-    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'expenseCategoryAdapter' AS category,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore",expected ? 'depositEdit' AS "depositEdit"
+   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;category:boolean;recurring:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean;depositEdit:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
+    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'expenseCategoryAdapter' AS category,expected ? 'recurringHistoryAdapter' AS recurring,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore",expected ? 'depositEdit' AS "depositEdit"
     FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 2`,[userId,body.chatId])).rows;
+   if(pendingRows.some(row=>row.recurring))return fail('AI_REQUEST_IN_PROGRESS');
    const solePending=pendingRows.length===1?pendingRows[0]:undefined;
    // An unrelated fresh POST is only a wakeup for this already owned stale
    // claim. Retire before trying to open a lost head, and do not execute the
@@ -879,6 +950,20 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }else if(writesLoanTerms&&!checkpoint&&count===0){
     expected.loanTermsVersion=loanTermsGapVersion;
     if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact))delete expected.loanTermsVersion;
+   }
+   if(recurringFixture){
+    if(checkpoint||count!==0||gap||!recurring||!recurringPublication||!recognitionOriginalPreserved||
+     !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_CHAT_PROTOCOL_CHANGED');
+    expected.recurringHistoryAdapter=recurringHistoryAdapterVersion;
+    if(!recurringPublication.validSyntheticRecurringExpected(expected))return fail('AI_CHAT_PROTOCOL_CHANGED');
+    const a=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
+    if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+    const grant=recurring.bindHistoricalRecurringGrant(a.issued.source,a.basis,a.budget);
+    if(!grant)return fail('AI_STATE_CHANGED');
+    const observed=await recurring.readHistoricalRecurringObservation(db,grant,a.budget);
+    if('reason'in observed||!recurringPublication.historicalRecurringBody(observed.value,grant))return fail('DEPENDENCY_UNAVAILABLE');
+    recurringAdmission={grant,observed};
+    admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
    }
    if(selectedCategory){
     if(checkpoint||count!==0||gap||!recognitionOriginalPreserved)return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -1006,7 +1091,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const stale=await db.query<{id:string}>(`UPDATE finance.analyzer_task_request
     SET state='cancelled',execution_token=NULL,execution_until=NULL
     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND state='pending'
-     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','loanScheduleView','sectionChainEdit','sectionChainRestore','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter','depositEdit'])
+     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','loanScheduleView','sectionChainEdit','sectionChainRestore','plannedObligationView','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter','recurringHistoryAdapter','depositEdit'])
      AND (execution_until IS NULL OR execution_until<=clock_timestamp())
      AND (expected->>'dataRevision' IS DISTINCT FROM $6::text OR expected->>'accessRevision' IS DISTINCT FROM $7::text
       OR expected->>'globalRevision' IS DISTINCT FROM $8::text OR expected->>'timezone' IS DISTINCT FROM $9::text
@@ -1028,7 +1113,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const pending=pendingRows.filter(row=>!retiredIds.has(row.id));
    if(pending.length){
     const row=pending[0];
-    if(pending.length!==1||!row?.planned||row.edit||row.expense||row.amount||row.category||row.depositEdit)return fail('AI_REQUEST_IN_PROGRESS');
+    if(pending.length!==1||!row?.planned||row.edit||row.expense||row.amount||row.category||row.recurring||row.depositEdit)return fail('AI_REQUEST_IN_PROGRESS');
     const {cancelInactiveRecognitionPlannedObligationLocked}=await import('./analyzer-recognition-obligation-list-pending.ts');
     const closed=await cancelInactiveRecognitionPlannedObligationLocked(db,scope,{retain:await retainedPlannedRequest(db),current:{
      expected,global:input.global,anchor:cycle.anchorExact,start:cycle.startExact}});
@@ -1042,6 +1127,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if('retiredEditDenied' in claim&&claim.retiredEditDenied)return fail(claim.retiredEditDenied);
   if('plannedReplay' in claim&&claim.plannedReplay)return claim.plannedReplay;
   if('editReplay' in claim&&claim.editReplay)return claim.editReplay;
+  if('recurringReplay' in claim&&claim.recurringReplay)return claim.recurringReplay;
   if(claim.row.state==='completed'){
    if(claim.savedViewReplay)return claim.savedViewReplay;
    if(publication){
@@ -1056,6 +1142,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   claimed=true;
   const expected=claim.row.expected as Expected;
   const requiresEdit=expected.savingsTargetEdit===recognitionSavingsTargetEditVersion;
+  if((expected.recurringHistoryAdapter===recurringHistoryAdapterVersion)!==!!recurringFixture||recurringFixture&&!recurringAdmission)return fail('AI_STATE_CHANGED');
   if((expected.expenseCategoryAdapter===expenseCategoryAdapterVersion)!==selectedCategory||selectedCategory&&!categoryAdmission)return fail('AI_STATE_CHANGED');
   if((expected.purchaseAmountAdapter===purchaseAmountAdapterVersion)!==selectedAmount||selectedAmount&&!amountAdmission)return fail('AI_STATE_CHANGED');
   const requiresExpense=expected.expenseLoanFixture===recognitionExpenseLoanWindowVersion;
@@ -1082,7 +1169,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const requiresStrictCalculatorReply=isStrictCalculatorProtocol(expected.clarificationProtocol);
   const requiresDepositEdit=expected.depositEdit===recognitionDepositEditVersion;
   if(Object.hasOwn(expected,'depositEdit')&&(!requiresDepositEdit||!selectedDepositEdit))return fail('AI_CHAT_PROTOCOL_CHANGED');
-  const requiresExactClaim=requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory;
+  const requiresExactClaim=requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||!!recurringFixture;
   const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
@@ -1097,7 +1184,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // snapshot in memory. An entire continued-report request and its signed
    // scope (including exact PostgreSQL cycle columns) must remain unchanged.
    if(requiresExactClaim&&(!isDeepStrictEqual(active.request,request)||!isDeepStrictEqual(active.expected,expected)||
-    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory)&&
+    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||recurringFixture)&&
     (active.anchorExact!==claim.row.anchorExact||active.periodExact!==claim.row.periodExact)))return fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
@@ -1488,7 +1575,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      return true;
     },
    }:undefined;
-   await publicationExecute({...primary,...(selectedCategory&&categoryAdmission?{expenseCategoryProof:categoryAdmission}:{}),...(selectedAmount&&amountAdmission?{purchaseAmountProof:amountAdmission}:{}),...(requiresExpense&&expenseAdmission?{expenseLoanFixture:{...expenseAdmission,
+   await publicationExecute({...primary,...(recurringAdmission?{recurringHistoryProof:recurringAdmission}:{}),...(selectedCategory&&categoryAdmission?{expenseCategoryProof:categoryAdmission}:{}),...(selectedAmount&&amountAdmission?{purchaseAmountProof:amountAdmission}:{}),...(requiresExpense&&expenseAdmission?{expenseLoanFixture:{...expenseAdmission,
     windows:()=>Object.freeze([...ledgerWindowReads.values()])}}:{}),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},
     environment:structuredClone(environment),within:contextWithin,
     ...(requiresEdit&&editLane&&editAdmission?{savingsTargetEdit:{admission:editAdmission,
@@ -1539,6 +1626,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      if(selectedCategory&&(!categoryAdmission||!categoryModule||receipt.calls.length||receipt.route||
        !categoryModule.expenseCategoryGrantCurrent(categoryAdmission,basis)||!categoryModule.verifiesRecognitionExpenseCategoryDependencies(staged,dependencies,statementFiles,basis)||
        !isDeepStrictEqual(answerInput,categoryModule.recognitionExpenseCategoryAnswer(staged,categoryAdmission))))return fail('NEXT_RESULT_INVALID');
+     if(recurringFixture&&(!recurringAdmission||!recurringPublication||receipt.calls.length||receipt.route||
+       !isDeepStrictEqual(dependencies,recurringAdmission.observed.transactions)||
+       !isDeepStrictEqual(statementFiles,recurringAdmission.observed.statements)||
+       !isDeepStrictEqual(answerInput,recurringPublication.historicalRecurringDisplay(staged,recurringAdmission.grant,recurringAdmission.observed)?.answer)))
+       return fail('NEXT_RESULT_INVALID');
      const requiredWindows=expenseRange?[expenseRange]:ledgerCalendar!.requiredRecognitionLedgerWindows(staged.execution);
      if(!requiredWindows)return fail('NEXT_RESULT_INVALID');
      const exactWindows=requiredWindows.map(r=>ledgerWindowReads.get(ledgerCalendar!.recognitionLedgerWindowKey(r)));
@@ -1624,12 +1716,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      }
      const legacyPreservePending=!!expected.clarificationTargetDigest&&!pending&&!staged.planDigest&&!issuedCalculatorContinuation;
      const preservePending=legacyPreservePending||loanTermsC10?.kind==='currency';
-     const answer={...(savedEdit?savedEdit.answer:answerInput),...(legacyPreservePending?{
+     const answer={...(savedEdit?savedEdit.answer:answerInput),...(recurringFixture&&recurringPublication?{text:recurringPublication.recurringHistoryPlaceholder}:{}),...(legacyPreservePending?{
       text:'Ответ не удалось связать с предыдущим уточнением. Укажите значение с той же подписью и единицей, что в вопросе.',
       notice:{kind:'error' as const,code:'ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE'},
      }:{}),generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now};
      reply=await dispatchTransaction(pool,userId,deadline,async db=>{
       await guard(db);
+      if(recurringFixture&&(!recurring||!recurringAdmission||issuedSource?.status!=='issued'||
+       recurringAdmission.grant.source!==issuedSource.source||!recurring.historicalRecurringGrantCurrent(recurringAdmission.grant,basis)||
+       !await recognitionHasNoCommercialRows(db,userId,body.id)||!await recurring.verifiesCurrentHistoricalRecurringOrigins(db,recurringAdmission.grant,
+        dependencies,statementFiles,recurringAdmission.observed.lineageDigest,recognitionWorkBudget(deadline,()=>performance.now()))))
+        return fail('DEPENDENCY_UNAVAILABLE');
       if(selectedCategory&&(!categoryModule||!categoryAdmission||issuedSource?.status!=='issued'||categoryAdmission.source!==issuedSource.source||
         !categoryModule.expenseCategoryGrantCurrent(categoryAdmission,basis)||!await categoryModule.activeRecognitionExpenseCategory(db,userId,categoryAdmission)||
         !await recognitionHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
@@ -1759,7 +1856,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       const executionStatus=(staged.execution?.status??'planless') as NextRecognitionPublicationReply['result']['status'];
       const status=executionStatus==='ok'&&staged.outcomes.some(o=>o.status!=='semantic_ready'&&o.status!=='interpreted_needs_compilation')
        ?'partial':executionStatus;
-      if(!requiresLoanTermsC10&&!requiresDepositEdit)await finalizeUsage(db,slot?.state==='received'&&(status==='ok'||status==='partial'));
+      if(!requiresLoanTermsC10&&!requiresDepositEdit&&!recurringFixture)await finalizeUsage(db,slot?.state==='received'&&(status==='ok'||status==='partial'));
       const next:NextRecognitionPublicationReply={id:body.id,answer,quota:await analyzerQuota(db,userId,true),result:{
        version:recognitionCheckpointVersion,status:savedEdit?'planless':status,planDigest:savedEdit?null:staged.planDigest,replayed:false,asOfRevision:expected.dataRevision,
        historical:false,understandingCalls:slot&&!(slot.state==='failed'&&slot.code==='ASSISTANT_TURN_DEADLINE')?1:0,
@@ -1799,7 +1896,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        result:{...next.result,status,planDigest:staged.planDigest}}:
        // The transaction/receipt/message above always use the fixed placeholder.
        // Release the freshly authenticated parent display only in this reply.
-       visibleSavedPresentation?{...next,answer:{...answer,...visibleSavedPresentation}}:next;
+       visibleSavedPresentation?{...next,answer:{...answer,...visibleSavedPresentation}}:
+        recurringFixture?{...next,answer:{...answer,text:answerInput.text}}:next;
      });
      return true;
     },

@@ -1,5 +1,5 @@
 import {recognitionHasNoCommercialRows as recognitionExpenseLoanHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
-import {purchaseAmountAdapterVersion,expenseCategoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
+import {purchaseAmountAdapterVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import type { PoolClient } from 'pg';
 import { uuid } from '../../../packages/finance-core/src/model.ts';
 import { stableJSON } from './finance-history.ts';
@@ -33,7 +33,7 @@ export {recognitionExpenseLoanHasNoCommercialRows};
  * reuse an ambiguous/corrupt journal, result or prior focus. */
 export async function cancelInactiveRecognitionExpenseLoan(db:PoolClient,scope:Pick<RecognitionExpenseLoanFixture,
   'ownerId'|'chatId'|'chatEpoch'|'generation'>,row:{id:string;request:unknown},workflow:string,publication:string,
-  protocol:string,key:Uint8Array,lane:'expenseLoanFixture'|'purchaseAmountAdapter'|'expenseCategoryAdapter'='expenseLoanFixture'):Promise<boolean>{
+  protocol:string,key:Uint8Array,lane:'expenseLoanFixture'|'purchaseAmountAdapter'|'expenseCategoryAdapter'|'recurringHistoryAdapter'='expenseLoanFixture'):Promise<boolean>{
   const plain=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype;
   const request=row.request;
   if(!plain(request)||!plain(request.body)||!plain(request.recognition)||!plain(request.binding)||Object.keys(request).length!==4||
@@ -65,7 +65,7 @@ export async function cancelInactiveRecognitionExpenseLoan(db:PoolClient,scope:P
     AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_request r WHERE (r.user_id,r.request_id)=(t.user_id,t.id))
     AND NOT EXISTS(SELECT 1 FROM commerce.ai_cost_reservation r WHERE (r.user_id,r.request_id)=(t.user_id,t.id))
     AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_usage r WHERE (r.user_id,r.request_id)=(t.user_id,t.id))`,
-   [scope.ownerId,row.id,scope.chatId,scope.chatEpoch,scope.generation,lane==='expenseLoanFixture'?recognitionExpenseLoanWindowVersion:lane==='purchaseAmountAdapter'?purchaseAmountAdapterVersion:expenseCategoryAdapterVersion,workflow,publication,
-    JSON.stringify({fingerprint,calls:[]}),JSON.stringify(row.request),recognitionDigest(null),lane,['expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter'].filter(k=>k!==lane)]);
+   [scope.ownerId,row.id,scope.chatId,scope.chatEpoch,scope.generation,lane==='expenseLoanFixture'?recognitionExpenseLoanWindowVersion:lane==='purchaseAmountAdapter'?purchaseAmountAdapterVersion:lane==='expenseCategoryAdapter'?expenseCategoryAdapterVersion:recurringHistoryAdapterVersion,workflow,publication,
+    JSON.stringify({fingerprint,calls:[]}),JSON.stringify(row.request),recognitionDigest(null),lane,['expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter','recurringHistoryAdapter'].filter(k=>k!==lane)]);
   return removed.rowCount===1;
 }

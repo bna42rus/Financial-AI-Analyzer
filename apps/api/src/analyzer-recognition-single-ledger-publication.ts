@@ -14,7 +14,8 @@ import type {Answer} from '../../../packages/analyzer/src/types.ts';
  * back, dispatch a model, connect another node or materialize a Ref. */
 export async function publishRecognitionSingleLedger(context:NextRecognitionPublicationContext,deadline:number,
  source:RecognitionExtractionSource,node:VerifiedRecognitionNode,live:()=>boolean,
- ledger:ReturnType<typeof recognitionLedgerExecutionPorts>,project:(stage:Parameters<NextRecognitionPublicationContext['commit']>[0])=>Answer|null,
+ ledger:Pick<ReturnType<typeof recognitionLedgerExecutionPorts>,
+  'invoke'|'verifyResult'|'verifyOutput'|'readVerifiedRootLineages'>,project:(stage:Parameters<NextRecognitionPublicationContext['commit']>[0])=>Answer|null,
  before?:()=>Promise<void>){
  const ticket=Object.freeze({});
  const refused=async():Promise<never>=>{throw new TypeError('RECOGNITION_SINGLE_LEDGER_UNAVAILABLE');};

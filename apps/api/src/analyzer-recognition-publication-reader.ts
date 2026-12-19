@@ -1,6 +1,6 @@
 import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
-import {purchaseAmountAdapterVersion,recognitionDepositEditVersion,expenseCategoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
+import {purchaseAmountAdapterVersion,recognitionDepositEditVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import {matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
  recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
@@ -114,7 +114,7 @@ export function snapshotProof(raw:unknown,revision:number) {
 
 /** Reads only. Both callers must be inside an authorized transaction with
  * the workspace lock already held. No lease, model, quota or focus writes. */
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -127,6 +127,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  if(Object.hasOwn(expected,'recurringHistoryAdapter')&&(!publication||!recurringFixture||
+   expected.recurringHistoryAdapter!==recurringHistoryAdapterVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'depositEdit')&&(!publication||!depositEditEnabled||expected.depositEdit!==recognitionDepositEditVersion||
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||!expected.checkpointHead||!expected.checkpointMac||
    row.request.recognition.certificate!==recognitionDigest(null)||
@@ -183,6 +185,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(expected.depositEdit?{depositEdit:expected.depositEdit}:{}),
    ...(expected.loanScheduleView?{loanScheduleView:expected.loanScheduleView}:{}),
    ...(expected.savingsTargetEdit?{savingsTargetEdit:expected.savingsTargetEdit}:{}),
+   ...(expected.recurringHistoryAdapter?{recurringHistoryAdapter:expected.recurringHistoryAdapter}:{}),
    ...(expected.expenseCategoryAdapter?{expenseCategoryAdapter:expected.expenseCategoryAdapter}:{}),
    ...(expected.purchaseAmountAdapter?{purchaseAmountAdapter:expected.purchaseAmountAdapter}:{}),
    ...(expected.expenseLoanFixture?{expenseLoanFixture:expected.expenseLoanFixture}:{}),
@@ -323,6 +326,40 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    const cycle=await analyzerCycle(db,userId);
    if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
   }
+  // The recurring view never participates in ordinary transcript reads,
+  // generalized history, or later graph links. The direct exact fixture is
+  // required, even for an authenticated checkpoint.
+  const hasRecurring=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='historical-recurring'))||
+   !!stored.staged.execution?.outputs.some(root=>root.outputs.some(o=>o.fact.quality!=='unavailable'&&
+    o.fact.provenance.locator==='ledger.recurring_history_observed/1'));
+  if(hasRecurring!==Object.hasOwn(row.expected,'recurringHistoryAdapter'))return fail('AI_STATE_CHANGED');
+  let recurringAnswer:Answer|undefined;
+  if(hasRecurring){
+   const m=await import('./analyzer-recognition-recurring-history-publication.ts');
+   if(!matchesRecognitionExpenseLoanFixture(recurringFixture,scope,row.id,recordedSourceDigest)||
+    !m.validSyntheticRecurringExpected(row.expected)||!deps.length||checked.calls.length||checked.route||stored.ledgerWindows||
+    Object.keys(stored).length!==2||stored.reply.result.historical||stored.reply.result.understandingCalls!==0||
+    stored.reply.result.status!=='partial'||recordedBasis.certificate!==recognitionDigest(null)||
+    !await recognitionHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
+   await guardGlobal(db,row.expected,row.input.global);
+   const cycle=await analyzerCycle(db,userId);
+   if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
+   const now=(await db.query<{now:Date}>('SELECT clock_timestamp() AS now')).rows[0]?.now;
+   const recorded=Date.parse(row.input.now);
+   if(!now||!m.recurringHistoryWithinReplayWindow(recorded,+now))return fail('AI_STATE_CHANGED');
+   const recurring=await import('./analyzer-recognition-recurring-history.ts');
+   const b=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+   const refreshed=issueRecognitionCatalogSource(recordedFrame,row.request.body.text,await yandexCatalogWithNameEvidence(db,userId),b);
+   if(refreshed.status!=='issued')return fail('AI_STATE_CHANGED');
+   try{
+    const grant=recurring.bindHistoricalRecurringGrant(refreshed.source,recordedBasis,b);
+    const inverse=grant&&m.historicalRecurringDisplay(stored.staged,grant);
+    if(!grant||!inverse||!await recurring.verifiesCurrentHistoricalRecurringOrigins(db,grant,deps,[...statementFiles].sort(),inverse.lineageDigest,b)||
+     !isDeepStrictEqual(stored.reply.answer,{...inverse.answer,text:m.recurringHistoryPlaceholder,generation:scope.generation,
+      revision:row.expected.dataRevision,computedAt:row.input.now}))return fail('AI_STATE_CHANGED');
+    recurringAnswer={...stored.reply.answer,text:inverse.answer.text};
+   }finally{retireRecognitionExtractionSource(refreshed.source);}
+  }
   const hasCategory=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-expense-category'))||
     !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&(o.fact.provenance.locator==='ledger.expense_category_observation/1'||o.fact.provenance.locator==='ledger.expense_category_observation/2')));
   if(hasCategory!==Object.hasOwn(row.expected,'expenseCategoryAdapter'))return fail('AI_STATE_CHANGED');
@@ -400,7 +437,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
   const verified={checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,
-   recordedSourceLength:row.request.body.text.length,recordedBasis,expected:row.expected,currentLedgerWindowPolicy,sectionReportLabel,
+   recordedSourceLength:row.request.body.text.length,recordedBasis,expected:row.expected,currentLedgerWindowPolicy,sectionReportLabel,recurringAnswer,
    recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies,
    transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
@@ -422,7 +459,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // and scoped dependencies in their own current transaction. Both showing
  // old text and reusing a recipe require the same exact visible ledger root.
  const ledgerRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>):RecognitionLedgerHead|null=>{
-  if(prior.expected.purchaseAmountAdapter||prior.expected.expenseCategoryAdapter)return null;
+  if(prior.expected.purchaseAmountAdapter||prior.expected.expenseCategoryAdapter||prior.expected.recurringHistoryAdapter)return null;
   const {staged,reply}=prior.stored;
   const execution=staged.execution;
   const status=execution?.status;
@@ -483,7 +520,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   // start a new chat. It does not disclose or authenticate a result.
   if(forNewRequest&&head.chat_id===scope.chatId&&head.chat_epoch===scope.chatEpoch&&head.generation===scope.generation&&
    head.state==='completed'&&head.request?.body?.id===checkpoint.head&&head.request.recognition?.publication===recognitionCheckpointVersion&&
-   (head.expected?.expenseCategoryAdapter===expenseCategoryAdapterVersion||head.expected?.purchaseAmountAdapter===purchaseAmountAdapterVersion||head.expected?.expenseLoanFixture===recognitionExpenseLoanWindowVersion||
+   (head.expected?.recurringHistoryAdapter===recurringHistoryAdapterVersion||head.expected?.expenseCategoryAdapter===expenseCategoryAdapterVersion||head.expected?.purchaseAmountAdapter===purchaseAmountAdapterVersion||head.expected?.expenseLoanFixture===recognitionExpenseLoanWindowVersion||
     head.expected?.plannedObligationView===recognitionPlannedObligationIntent&&head.reply?.answer?.text===recognitionPlannedObligationPlaceholder))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   const result=await readPublication(db,head);
@@ -673,7 +710,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // Only the active already verified head can yield detached historical text.
  const historicalDisplay=async(db:PoolClient,headId:string,verified:Awaited<ReturnType<typeof readPublication>>,
   now:{workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string})=>{
-  if(verified.expected.depositEdit||verified.expected.expenseCategoryAdapter||verified.expected.purchaseAmountAdapter||verified.expected.expenseLoanFixture||headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
+  if(verified.expected.depositEdit||verified.expected.recurringHistoryAdapter||verified.expected.expenseCategoryAdapter||verified.expected.purchaseAmountAdapter||verified.expected.expenseLoanFixture||headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
    verified.expected.timezone!==now.timezone||verified.expected.accessRevision!==now.accessRevision||
    !pgRevision(verified.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(verified.expected.dataRevision)>=BigInt(now.workspace.revision)||
    !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||
