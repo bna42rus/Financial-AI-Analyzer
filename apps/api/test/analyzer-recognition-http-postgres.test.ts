@@ -767,6 +767,45 @@ test('authenticated original R18 spacing binds the exact amount and rejects norm
   assert.equal(await reservations(requestBody.id),0);
 });
 
+test('authenticated R22/R23 exact abbreviated RUB scales use the existing zero-model calculation path', async t => {
+  const user='r22-abbreviated-money',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+  const open=(email:string)=>createServer({...config,analyzerNextEmails:[email]},
+    createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  const server=await open(user+'@example.test'),foreignServer=await open('second@example.test');
+  t.after(()=>Promise.all([server.close(),foreignServer.close()]).then(()=>undefined));
+  const actor={user,cookie,generation:owner.generation,server};
+  const baseline=[legacyCalls,mockCalls];
+  for(const [text,kind,role,amount,expected] of [
+    ['Посчитай 10% от два с половиной тыс. рублей','percentage','scenario.base','250000',/250,00 ₽/u],
+    ['Депозит 1,25 млн руб. на 2 месяца под 0% годовых без капитализации','deposit','deposit.principal','125000000',/1\s250\s000,00 ₽/u],
+  ] as const){
+    const {requestBody,reply,artifacts}=await checkedLocal(text,0,actor);
+    assert.equal(reply.result.status,'ok');assert.equal(reply.answer.calculation.kind,kind);
+    assert.match(reply.answer.text,expected);
+    const proved=artifacts.evidence.semantic!.sourceProofs[0]!.node.parameters;
+    assert.equal(proved?.[role],amount);
+    assert.deepEqual(artifacts.evidence.semantic!.semantic.tasks[0]!.parameters,proved);
+    assert.equal(artifacts.evidence.execution!.metrics.invocations,1);
+    assert.equal(artifacts.evidence.execution!.metrics.materializations,0);
+    const replay=await route(server,requestBody,cookie);
+    assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+    const altered=await route(server,{...requestBody,text:text.replace(kind==='percentage'?'тыс.':'млн',kind==='percentage'?'тысяч':'миллиона')},cookie);
+    assert.equal(altered.statusCode,409,altered.body);assert.equal(altered.json().code,'AI_REQUEST_CHANGED');
+    const foreign=await route(foreignServer,{...requestBody,generation:foreignGeneration},foreignCookie);
+    assert.equal(foreign.statusCode,409,foreign.body);assert.equal(foreign.json().code,'AI_STATE_CHANGED');
+    assert.equal(foreign.json().answer,undefined);
+    assert.equal(stageDeliveries.get(requestBody.id),1);
+  }
+  for(const money of ['2 тысячи тыс. рублей','2,5 млн','2,5 тыс. долларов','0,000001 тыс. рублей','2,5 тыс. рублей в день']){
+    const body=await request(server,'Посчитай 10% от '+money,cookie,owner.generation);
+    const denied=await route(server,body,cookie);assert.equal(denied.statusCode,200,denied.body);
+    assert.equal(denied.json().result.planDigest,null);assert.equal(denied.json().answer.calculation,undefined);
+    assert.equal(denied.json().result.understandingCalls,0);assert.equal(await reservations(body.id),0);
+  }
+  assert.deepEqual([legacyCalls,mockCalls],baseline);
+});
+
 test('authenticated B316 converts an exact fractional year without rounding a non-integer month', async () => {
   const revision=await ensureUnfilteredRecognitionScope();
   const text='Кредит 120000 рублей под 0% на 1,5 года, аннуитетный платёж.';

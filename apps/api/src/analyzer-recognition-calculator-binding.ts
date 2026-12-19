@@ -12,9 +12,9 @@ import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
-import { proposeRecognitionLiteral, proposeRecognitionScalarAt } from './analyzer-recognition-literal.ts';
+import { proposeRecognitionLiteral, proposeRecognitionScalarAt, recognitionAbbreviatedMoneySuffixes } from './analyzer-recognition-literal.ts';
 import type { RecognitionUnqualifiedLoanRate } from './analyzer-recognition-literal.ts';
-import { exactDecimalYearTermPolicy } from './analyzer-recognition-literal-normalization.ts';
+import { abbreviatedMoneyScalePolicy, exactDecimalYearTermPolicy } from './analyzer-recognition-literal-normalization.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
 import {bindRecognitionNewTopic,isIssuedRecognitionNewTopic} from './analyzer-recognition-new-topic.ts';
@@ -260,11 +260,14 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
         const next=trim(t,u.end,end).start;
         if(next>u.end)for(const l of lex)if(l.kind==='unit'&&l.key==='percent_per_year'&&l.start===next&&l.end<=end)endpoints.add(l.end);
       }
+      if(!under&&units.some(u=>u.key.startsWith('scale_')))
+        for(const suffix of recognitionAbbreviatedMoneySuffixes(source,us,budget))
+          if(suffix.unit.end<=end)endpoints.add(suffix.unit.end);
       const keys=under?[rate]:forTerm?(seen.size?[months]:[months,monetary]):[monetary];
       const choices:Assignment[]=[];
       for(const key of keys)for(const stop of endpoints){
         const r={start:at,end:stop};
-        const proposal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[key],mode:'hypothesis',normalizationScope:'complete_nominal_fixed_product'},budget,r,
+        const proposal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[key],mode:'hypothesis',normalizationScope:'complete_nominal_fixed_product',allowAbbreviatedMoneyScale:true},budget,r,
           gaps&&owner==='loan'&&under&&key===loanAnnualRate?unknown=>choices.push(pendingLoanRate({start,end:start+3},r,unknown)):undefined);
         if(proposal.status!=='scalar_proposal')continue;
         choices.push({key,normalized:proposal.normalizedValue,native:proposal.legacyValue,sourceUnit:proposal.sourceUnit,normalization:proposal.normalization,
@@ -452,9 +455,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       owner='percentage';head={start:left.start,end:right.end};
       const meta=owners.get(owner)!;
       for(const [key,r] of [['scenario.percent',left],['scenario.base',right]] as const) {
-        const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[key],mode:'hypothesis'},budget,r);
+        const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[key],mode:'hypothesis',allowAbbreviatedMoneyScale:true},budget,r);
         if(val.status!=='scalar_proposal')return unresolved(val.reason);
-        bound.push({key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,roleSpan:val.spans.unit,valueSpan:r});
+        bound.push({key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,normalization:val.normalization,roleSpan:val.spans.unit,valueSpan:r});
       }
     }
     const meta=owners.get(owner)!;
@@ -508,7 +511,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           }
         }else{
           const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[m.key],
-            mode:'hypothesis',normalizationScope:goals.has(owner)?'complete_nominal_fixed_product':'registered_calendar_term',
+            mode:'hypothesis',allowAbbreviatedMoneyScale:true,normalizationScope:goals.has(owner)?'complete_nominal_fixed_product':'registered_calendar_term',
             ...(owner===goalTerm&&m.key==='savings.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs,
             observeLoanRateGap&&!segment&&owner==='loan'&&m.key===loanAnnualRate&&
             !lex.some(x=>x.kind==='unit'&&(x.key==='percent_per_year'||x.key==='percent_per_month')&&overlap(m,x))?
@@ -534,6 +537,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     }
     if(categoryShadow&&!bound.some(x=>x.dischargesCategoryShadow))return unresolved('ambiguous_source');
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
+    if(missing.length&&bound.some(x=>x.normalization===abbreviatedMoneyScalePolicy))
+      return unresolved('scaled_money_requires_complete_calculator');
     const gapKey=missing[0]?.[0], loanRate=unqualifiedRates.length===1?unqualifiedRates[0]:undefined;
     const designLoanCadence=!!observeLoanRateGap&&!segment&&owner==='loan'&&!!loanRate&&
       missing.length===1&&gapKey===loanAnnualRate&&bound.length===loanKnown.size&&bound.every(x=>loanKnown.has(x.key));

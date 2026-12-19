@@ -5,7 +5,7 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
-import { registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
+import { abbreviatedMoneyScalePolicy, registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
 import type { RecognitionLiteralNormalizationScope } from './analyzer-recognition-literal-normalization.ts';
 import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
 
@@ -25,6 +25,8 @@ type Destination = Readonly<{
   // For a registered monthly contribution, the adjacent original role label
   // may explicitly carry cadence while the amount carries only its currency.
   cadenceRoleSpan?: Span;
+  // Complete basic calculator source only; never applied to a legacy C06 draft.
+  allowAbbreviatedMoneyScale?: true;
   // C06-only: strip redundant decimal zeroes on an exact annual reply.
   confirmKnownLoanAnnualRate?: true;
 }>;
@@ -61,6 +63,61 @@ const trim = (text: string, a: number, b: number) => {
   while (a < b && horizontal.test(text[b - 1]!)) b--;
   return span(a, b);
 };
+
+const abbreviatedScales = new Map([
+  ['scale_thousand', { form: /^тыс\.?$/iu, places: 3 }],
+  ['scale_million', { form: /^млн\.?$/iu, places: 6 }],
+  ['scale_billion', { form: /^млрд\.?$/iu, places: 9 }],
+]);
+
+/** R22 leaves the formal abbreviated scale to the v4 unit index. Accept
+ * exactly one such token immediately before a single explicit ruble unit.
+ * Extents come from issued v4 evidence, not from rescanning numbers. */
+export function recognitionAbbreviatedMoneySuffixes(source:RecognitionExtractionSource,unitStart:number,
+  budget:RecognitionWorkBudget){
+  const suffixes: { scale:Span; unit:Span; sourceUnit:string; places:number }[]=[];
+  if(!isIssuedRecognitionExtractionSource(source))return suffixes;
+  const {text,lexical}=source.evidence;
+  const starts=new Map<number,{scale:Span;places:number}[]>();
+  for(const l of lexical){
+    budget.tick();
+    if(l.start!==unitStart||l.kind!=='unit'||l.quoted)continue;
+    const desc=abbreviatedScales.get(l.key), raw=text.slice(l.start,l.end);
+    if(!desc?.form.test(raw))continue;
+    let at=l.end;
+    while(at<text.length&&horizontal.test(text[at]!)){budget.tick();at++;}
+    if(at===l.end)continue;
+    if(!starts.has(at))starts.set(at,[]);
+    starts.get(at)!.push({scale:span(l.start,l.end),places:desc.places});
+  }
+  if(!starts.size)return suffixes;
+  // A shorter alias of RUB or its cadence may not crop a longer token at
+  // the same start, including when part of that token lies outside RHS.
+  const longest=new Map<number,{end:number;keys:Set<string>}>();
+  for(const l of lexical){
+    budget.tick();
+    if(l.kind!=='unit'||l.quoted||!starts.has(l.start)||(l.key!=='RUB'&&!recurringUnits.has(l.key)))continue;
+    const previous=longest.get(l.start);
+    if(!previous||l.end>previous.end)longest.set(l.start,{end:l.end,keys:new Set([l.key])});
+    else if(l.end===previous.end)previous.keys.add(l.key);
+  }
+  for(const [at,scales] of starts){
+    const currency=longest.get(at);
+    if(!currency||currency.keys.size!==1)continue;
+    for(const scale of scales)suffixes.push({...scale,unit:span(at,currency.end),sourceUnit:[...currency.keys][0]!});
+  }
+  return suffixes;
+}
+
+function scaleExactRubles(value:string,places:number):string|null{
+  const parts=/^((?:0|[1-9][0-9]*))(?:\.([0-9]+))?$(?![\s\S])/u.exec(value);
+  if(!parts)return null;
+  const fraction=parts[2]??'', remainder=fraction.slice(places).replace(/0+$/u,'');
+  if(remainder.length>2)return null; // No fractional kopeck; never round.
+  const rubles=(parts[1]!+fraction.slice(0,places).padEnd(places,'0')).replace(/^0+(?=[0-9])/u,'');
+  // Apply the same range/sign boundary and minor-unit conversion as a bare RUB amount.
+  return calculatorRublesMinor(rubles+(remainder?'.'+remainder:''));
+}
 
 function ownsGoalMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Span,unit:Span,budget:RecognitionWorkBudget){
   const {text,syntax,lexical}=source.evidence;
@@ -157,11 +214,20 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
-    const unit = trim(text, n.end, rhs.end), units = new Set<string>();
+    const key=destination.path[indexedAmount?2:0] as string;
+    const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget);
+    if (!registered || registered.slot.role !== key) return unresolved('slot_or_unit');
+    const {slot}=registered;
+    let unit = trim(text, n.end, rhs.end);
+    const units = new Set<string>();
+    let hasScaleToken=false;
     for (const lex of evidence.lexical) {
       budget.tick();
       if (lex.kind === 'entity' && overlap(lex, rhs)) return unresolved('entity_alternative');
-      if (!lex.quoted && lex.kind === 'unit' && lex.start === unit.start && lex.end === unit.end) units.add(lex.key);
+      if (!lex.quoted && lex.kind === 'unit' && lex.start === unit.start) {
+        if(lex.end===unit.end)units.add(lex.key);
+        if(destination.allowAbbreviatedMoneyScale&&abbreviatedScales.has(lex.key))hasScaleToken=true;
+      }
     }
     // The source dictionary independently supplies both units for “10% годовых”.
     // Accept that exact composition only; never cast an unqualified percent as annual.
@@ -175,10 +241,18 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
             x.start === tail.start && x.end === tail.end)) units.add('percent_per_year');
       }
     }
-    const key=destination.path[indexedAmount?2:0] as string;
-    const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget);
-    if (!registered || registered.slot.role !== key || units.size !== 1) return unresolved('slot_or_unit');
-    const { slot } = registered, sourceUnit = [...units][0]!;
+    let scaled:ReturnType<typeof recognitionAbbreviatedMoneySuffixes>[number]|undefined;
+    if(!units.size&&hasScaleToken&&destination.variant==='registered'&&
+       slot.type==='money'&&slot.unit==='RUB'&&!n.consumedScale){
+      const suffixes=recognitionAbbreviatedMoneySuffixes(source,unit.start,budget).filter(x=>x.unit.end===rhs.end);
+      if(suffixes.length===1){
+        scaled=suffixes[0]!;
+        unit=scaled.unit;
+        units.add(scaled.sourceUnit);
+      }
+    }
+    if(units.size!==1)return unresolved('slot_or_unit');
+    const sourceUnit = [...units][0]!;
     const normalization = destination.normalizationScope && sourceUnit !== slot.unit ?
       registeredRecognitionLiteralNormalization({executionKey:destination.executionKey,variant:destination.variant,
         role:key,slot,sourceUnit,decimal:n.value,consumedScale:n.consumedScale,scope:destination.normalizationScope}) : null;
@@ -200,21 +274,25 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       if(calculatorRateBasisPoints(value)>0n)noteUnqualifiedLoanRate(freezeRecognitionValue({value,unit:'percent',cadence:'unknown',
         spans:{value:span(n.start,n.end),unit}}));
     }
-    const cadenceFromLabel=slot.type==='money'&&slot.cadence==='month'&&sourceUnit==='RUB'&&
+    const cadenceFromLabel=!scaled&&slot.type==='money'&&slot.cadence==='month'&&sourceUnit==='RUB'&&
       key==='savings.monthlyAddition'&&destination.executionKey==='exec:compute:savings:goal_term'&&destination.variant==='registered'&&
       destination.cadenceRoleSpan&&ownsGoalMonthlyCadence(source,destination.cadenceRoleSpan,rhs,unit,budget);
     if (slot.type === 'money') {
       if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' && !cadenceFromLabel :
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
     } else if (sourceUnit !== slot.unit && !normalization) return unresolved('unit_mismatch');
-    const normalized = slot.type === 'money' ? calculatorRublesMinor(n.value) : normalization?.canonical ??
+    const normalized = slot.type === 'money'
+      ? (scaled ? scaleExactRubles(n.value,scaled.places) : calculatorRublesMinor(n.value))
+      : normalization?.canonical ??
       (destination.confirmKnownLoanAnnualRate&&loanRate&&sourceUnit==='percent_per_year'&&!n.consumedScale?canonicalDecimal(n.value):n.value);
+    if(normalized===null)return unresolved('invalid_value');
     const decoded = registered.decode(normalized);
     return freezeRecognitionValue({ status: 'scalar_proposal' as const, frame: { requestId: frame.requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest },
       executionKey: destination.executionKey, variant: destination.variant, path: [...destination.path], role: key,
       normalizedValue: normalized, legacyValue: decoded, sourceUnit, slotUnit: slot.unit, cadence: slot.cadence ?? null,
-      ...(normalization ? {normalization:normalization.normalization} : cadenceFromLabel ? {normalization:goalCadenceTag} : {}),
-      consumedScale: n.consumedScale, spans: { value: span(n.start, n.end), unit } });
+      ...(normalization ? {normalization:normalization.normalization} : scaled ? {normalization:abbreviatedMoneyScalePolicy} :
+        cadenceFromLabel ? {normalization:goalCadenceTag} : {}),
+      consumedScale: n.consumedScale||!!scaled, spans: { value: span(n.start, n.end), ...(scaled?{scale:scaled.scale}:{}), unit } });
   } catch (error) {
     if (error instanceof RecognitionWorkLimit) return unresolved('work_limit');
     if (error instanceof TypeError && ['CALCULATOR_INPUT_INVALID', 'ANALYZER_CALCULATOR_CODEC_INVALID'].includes(error.message))

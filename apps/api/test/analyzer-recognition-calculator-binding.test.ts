@@ -1,7 +1,9 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
+import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
+import { proposeRecognitionScalarAt } from '../src/analyzer-recognition-literal.ts';
+import { abbreviatedMoneyScalePolicy } from '../src/analyzer-recognition-literal-normalization.ts';
 import { projectRecognition } from '../src/analyzer-recognition-catalogue.ts';
 import { partitionRecognitionReply } from '../src/analyzer-recognition-cases.ts';
 import { compareRecognitionCoverage } from '../src/analyzer-recognition-coverage.ts';
@@ -42,6 +44,60 @@ test('lexical variants, parameter order, explicit enums, word scales, comma deci
   assert.equal(x.status,'proven',JSON.stringify(x));assert.equal(x.node.parameters!['deposit.annualRate'],'12.5');
   assert.equal(x.node.parameters!['deposit.capitalization'],true);assert.equal(x.node.parameters!['deposit.monthlyAddition'],'10000');
   const z=val(loan.replace('аннуитет','дифференцированные платежи'));assert.equal(z.status,'proven');assert.equal(z.node.parameters!['loan.payment'],'differentiated');
+});
+test('R22/R23 calculator money roles prove one formal v4 scale and an explicit RUB unit exactly',()=>{
+  for(const [text,role,amount,currency] of [
+    ['Посчитай 10% от 2,35 тыс. рублей','scenario.base','235000','RUB'],
+    ['Подсчитай десять процентов от два с половиной МЛН ₽','scenario.base','250000000','RUB'],
+    ['Рассчитай процент от суммы: база расчета: 0,00101 тыс рублей; доля: 10 процентов','scenario.base','101','RUB'],
+    ['Депозит 1,25 млн руб. на 2 месяца под 5% годовых без капитализации','deposit.principal','125000000','RUB'],
+    ['Вклад 1 млрд рублей на 2 месяца под 5% годовых без капитализации','deposit.principal','100000000000','RUB'],
+    ['Подсчитай депозит: срок: 3 месяца; капитализация: ежемесячная капитализация; ставка: 12,5 процентов годовых; первоначальная сумма: 1000 рублей; ежемесячное пополнение: 1,5 тыс. рублей в месяц','deposit.monthlyAddition','150000','money_per_month'],
+  ] as const){
+    const p=val(text);assert.equal(p.status,'proven',text);
+    assert.equal(p.node.parameters![role],amount);
+    const claims=p.obligations.filter(row=>row.atom.path[1]===role);
+    assert.equal(claims.length,2);
+    assert.ok(claims.every(row=>row.atom.unit===currency&&row.atom.normalization===abbreviatedMoneyScalePolicy));
+    assert.ok(claims.some(row=>row.id.endsWith(':value')&&/(?:тыс|млн|млрд)/iu.test(text.slice(row.start,row.end))));
+    assert.equal(verifyRecognitionCalculatorCandidate(p,p.expectedTask,b()),true);
+    assert.equal(verifyRecognitionCalculatorCandidate(p,{...p.expectedTask,parameters:{...p.node.parameters,[role]:'104'}},b()),false);
+  }
+  const exact=val('Посчитай 10% от 0,00001 тыс. ₽');
+  assert.equal(exact.status,'proven');assert.equal(exact.node.parameters!['scenario.base'],'1');
+  const unscaled=val('Посчитай 10% от 2,35 тысячи рублей');
+  assert.equal(unscaled.status,'proven');assert.equal(unscaled.node.parameters!['scenario.base'],'235000');
+  assert.ok(unscaled.obligations.every(row=>!row.atom.normalization)); // old R22 provenance unchanged.
+});
+test('R22/R23 scale requires a complete exact and unshadowed source, never a partial C06 draft',()=>{
+  const texts=[
+    'Посчитай 10% от 2 тысячи тыс. рублей','Посчитай 10% от 2 тыс. млн. рублей','Посчитай 10% от 2 тыс. 50 рублей',
+    'Посчитай 10% от 2,35 тыс.','Посчитай 10% от 2,35 тыс. долларов','Посчитай 10% от «2,35 тыс. рублей»',
+    'Посчитай 10% от 2,35 тыс. рублей в месяц','Посчитай 10% от 2,35 тыс. рублей в год',
+    'Посчитай 10% от 0,000001 тыс. ₽','Посчитай 10% от 1000000000 млрд. ₽',
+    'Посчитай 10% от 1e6 тыс. ₽','Посчитай 10% от 2² тыс. ₽','Посчитай 10% от 12 34 тыс. ₽',
+    'Посчитай 10% от 2.35 тыс. ₽','Посчитай 10% от 12–15 тыс. ₽','Посчитай 2 тыс. % от 2000 рублей',
+    'Депозит 1,25 млн рублей в месяц на 2 месяца под 5% годовых без капитализации',
+    'Депозит 1,25 млн рублей на 2 тыс. месяца под 5% годовых без капитализации',
+  ];
+  for(const text of texts)assert.equal(val(text).status,'unresolved',text);
+  const named=source('Посчитай 10% от 2,35 тыс. рублей',[{id:'one',name:'2,35 тыс. рублей',role:'account'}]);
+  assert.equal(bindRecognitionCalculatorQuery(named,basis,b()).status,'unresolved');
+  const missing='Рассчитай вклад: сумма вклада: 1,25 млн рублей; срок вклада: 12 месяцев; капитализация: без капитализации';
+  assert.equal(bindRecognitionCalculatorOrClarification(source(missing),basis,b()).status,'unresolved');
+  const text='2,35 тыс. руб.',issued=source(text);
+  const dst={frame:issued.frame,mode:'hypothesis',executionKey:'exec:compute:financial_concept:percentage',variant:'registered',
+    path:['scenario.base'],allowAbbreviatedMoneyScale:true} as const;
+  // A requested shorter RHS never acquires the currency or drops a proved longer alias.
+  const exact=proposeRecognitionScalarAt(issued,dst,b(),{start:0,end:text.length});
+  assert.equal(exact.status,'scalar_proposal');
+  assert.equal(exact.normalizedValue,'235000');assert.equal(exact.consumedScale,true);
+  assert.deepEqual(exact.spans,{value:{start:0,end:4},scale:{start:5,end:9},unit:{start:10,end:14}});
+  assert.equal(proposeRecognitionScalarAt(issued,dst,b(),{start:2,end:text.length}).status,'unresolved');
+  assert.equal(proposeRecognitionScalarAt(structuredClone(issued),dst,b(),{start:0,end:text.length}).status,'unresolved');
+  for(const end of [0,5,8,text.length-1])assert.equal(proposeRecognitionScalarAt(issued,dst,b(),{start:0,end}).status,'unresolved');
+  const actual=source('2,35 тыс. рублей в месяц'),rubEnd='2,35 тыс. рублей'.length;
+  assert.equal(proposeRecognitionScalarAt(actual,{...dst,frame:actual.frame},b(),{start:0,end:rubEnd}).status,'unresolved');
 });
 test('unknown, contradictory, stale, incomplete and effect-bearing requests do not receive a verified plan',()=>{
   for(const text of [loan.replace('сумма кредита','ставка вклада'),loan.replace('12000 рублей','0 рублей'),

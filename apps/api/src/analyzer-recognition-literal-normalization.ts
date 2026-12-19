@@ -3,7 +3,8 @@ import type { RegistrySlot } from './analyzer-recognition-slots.ts';
 /** Explicit lossless policies for registered, already-owned hypothetical
  * product roles. These never retag the source unit or infer a missing value. */
 export const exactDecimalYearTermPolicy='exact_decimal_year_term_to_months_v1' as const;
-export type RecognitionLiteralNormalization='whole_year_term_to_months'|typeof exactDecimalYearTermPolicy|'explicit_zero_fixed_loan_rate_invariant'|
+export const abbreviatedMoneyScalePolicy='explicit_single_money_scale_v1' as const;
+export type RecognitionLiteralNormalization='whole_year_term_to_months'|typeof exactDecimalYearTermPolicy|typeof abbreviatedMoneyScalePolicy|'explicit_zero_fixed_loan_rate_invariant'|
  'explicit_zero_fixed_savings_goal_rate_invariant'|'explicit_zero_goal_term_rate_invariant'|'explicit_zero_savings_schedule_rate_invariant'|
  'explicit_goal_month_cadence_from_role_label';
 export type RecognitionLiteralNormalizationScope='registered_calendar_term'|'complete_nominal_fixed_product';
