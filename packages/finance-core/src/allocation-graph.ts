@@ -1,5 +1,8 @@
 import type {Link} from './model.ts';
 
+/** Only these link families subtract a generated part at the target. */
+export const transformsAllocationTarget=(kind:Link['kind'])=>kind==='own_transfer'||kind==='debt_repayment';
+
 export function allocationParents(link:Link):string[]{return [...new Set([link.sourceAllocationId,link.targetAllocationId].filter((id):id is string=>!!id))];}
 
 /** Iterative dependency order: no call-stack limit or input-order winner. */

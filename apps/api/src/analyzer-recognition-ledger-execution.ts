@@ -1,6 +1,7 @@
 import type { ObserveMetricContributors, ObservePurchaseContributors, PurchaseMetricRow } from '../../../packages/analyzer/src/analysis.ts';
 import { metricContributorDigest } from './analyzer-recognition-metric-selection.ts';
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
+import type { ExpenseCategoryGrant } from './analyzer-recognition-expense-category-publication.ts';
 import type { PurchaseAmountGrant } from './analyzer-recognition-purchase-amount-execution.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { readCapability } from '../../../packages/analyzer/src/registry.ts';
@@ -99,7 +100,7 @@ function ledgerWindow(start:unknown,end:unknown){
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
 export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences: RecognitionExtractionSource | false = false,
-  purchaseGrant?:()=>PurchaseAmountGrant|null): Ports {
+  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryGrant): Ports {
   const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -187,6 +188,27 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       };
       const unavailable = (reason: string) => emit('unavailable',
         Object.fromEntries([...selected].map(key => [key, { quality: 'unavailable', reason }])));
+      if(expenseCategoryGrant||Object.hasOwn(basis,'expenseCategoryAdapter')){
+        const adapter=await import('./analyzer-recognition-expense-category-publication.ts');
+        const category=expenseCategoryGrant;
+        if(!category||inherited||certifyExactReferences||purchaseGrant||execution.key!==sumKey||sources.length||
+           selected.size!==1||!selected.has(recognitionResultKey)||category.source!==extracted.source||
+           !adapter.expenseCategoryGrantCurrent(category,basis)||!isDeepStrictEqual(plan.nodes,[category.node])||plan.bindings.length||
+           !isDeepStrictEqual(plan.visibleRoots,[stepId]))return unavailable(adapter.expenseCategoryUnavailable);
+        const {readRecognitionExpenseCategory}=await import('./analyzer-recognition-expense-category-read.ts');
+        const observed=await readRecognitionExpenseCategory(context,budget,category);
+        if(observed.status!=='observed'||!adapter.expenseCategoryGrantCurrent(category,basis)||observed.display.label!==category.scope.category.name)
+          return unavailable(adapter.expenseCategoryUnavailable);
+        const {label,count,totalMinor}=observed.display;
+        const provenance={locator:adapter.expenseCategoryLocator,owner:'ledger',flow:'expense_category_observation',unit:'RUB',quality:'observed',
+          period:category.period,queryDigest:observed.queryDigest,scopeDigest:recognitionDigest(category.node.conditions!.rows!),basisDigest,
+          planDigest:plan.planDigest,registryHash:plan.registryHash,dependencyDigest:recognitionDigest(observed.dependencies),
+          fileDigest:recognitionDigest(observed.statementFiles),contributorDigest:recognitionDigest(observed.contributors),stepId};
+        // No current category-scoped independent coverage type exists. Even
+        // a duly reconciled unfiltered statement cannot promote this output.
+        return emit('partial',{[recognitionResultKey]:{quality:'partial',type:'display_result',role:'display',referenceEligible:false,
+          value:{label,count,totalMinor},provenance}},observed.dependencies,observed.statementFiles);
+      }
       const daily = execution.key === dailyLedgerExecutionKey;
       const grouped=execution.key===sumKey&&step.inputs[categoryLedgerGrouping]==='category';
       const shared=(input:JsonObject)=>queryFor(input,inherited);

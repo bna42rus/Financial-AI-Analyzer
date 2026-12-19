@@ -4270,6 +4270,183 @@ function seedSinglePurchaseMonth(user:string,authority:ReturnType<typeof synthet
  return within(user,db=>seedSyntheticPurchaseMonth(db,user,authority,month,signed));
 }
 
+test('recognized expense category publishes a signed current-only observation without borrowing exact statement coverage',async t=>{
+ const user='expense-category-finalizer',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/expense-category-c10'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const known=await seedSinglePurchaseMonth(user,authority,'01','all');
+ const cat=randomUUID(),empty=randomUUID(),label='Керамика для дома',emptyLabel='Фотоплёнка';
+ await within(user,async db=>{
+  await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense'),($1,$4,$5,'expense')",[user,cat,label,empty,emptyLabel]);
+  const w=await financeView(db,user);
+  await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+   intent:{kind:'operation',id:known.transactionId,patch:{role:'expense',categoryId:cat,subcategoryId:null}}});
+ });
+ const question=(name:string)=>`Сумма расходов за январь 2024 в категории «${name}»?`;
+ const fixture=async (body:Awaited<ReturnType<typeof request>>,before?:()=>Promise<void>,cfg=realm)=>{
+  const runtime=createRecognitionHttpTestRuntime(undefined,before,undefined,{expenseCategoryFixture:{ownerId:user,
+   chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)}});
+  const server=await createServer(cfg,runtime);t.after(()=>server.close());return server;
+ };
+ // A neutral unlocked probe cannot recognize the scoped recipe or disclose the amount.
+ const ordinary=await request(off,question(label),cookie,actor.generation);
+ const offReply=await route(off,ordinary,cookie);assert.equal(offReply.statusCode,200,offReply.body);
+ assert.equal(offReply.json().answer.mode,'unavailable');
+ const body=await request(off,question(label),cookie,actor.generation),on=await fixture(body);
+ const foreign=await fixture(body,undefined,{...realm,analyzerNextEmails:['second@example.test']});
+ const wrong=await route(foreign,body,foreignCookie);assert.equal(wrong.statusCode,409,wrong.body);
+ const changedText=await route(on,{...body,text:question(emptyLabel)},cookie);assert.equal(changedText.statusCode,409,changedText.body);
+ const before=[legacyCalls,mockCalls];
+ const result=await route(on,body,cookie);assert.equal(result.statusCode,200,result.body);
+ const r=result.json();assert.equal(r.result.status,'partial');assert.equal(r.result.understandingCalls,0);
+ assert.match(r.answer.text,/Расходы в категории «Керамика для дома».+1\s?200,01 ₽.+Полнота выписок не подтверждена/u);
+ assert.deepEqual(Object.keys(r.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+ for(const never of [cat,empty,known.transactionId,...known.files,'Приватный синтетический продавец','Синтетическое содержимое выписки'])
+  assert.equal(result.body.includes(never),false);
+ const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,body.id])).rows[0].receipt;
+ assert.deepEqual(saved.calls,[]);assert.ok(saved.conversation.publication.mac);assert.equal(saved.result.ledgerWindows,undefined);
+ const f=saved.result.staged.execution.outputs[0].outputs[0].fact;
+ assert.equal(f.quality,'partial');assert.equal(f.referenceEligible,false);assert.equal(f.provenance.locator,'ledger.expense_category_observation/2');
+ assert.equal(f.provenance.dependencyDigest,recognitionDigest([known.transactionId]));
+ assert.deepEqual((await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,body.id])).rows,[{id:known.transactionId}]);
+ assert.deepEqual((await pg.owner.query('SELECT file_id AS id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',[user,body.id])).rows,
+  known.files.filter(id=>id!==known.emptyFile).map(id=>({id})));
+ const replay=await route(on,body,cookie);assert.equal(replay.statusCode,200,replay.body);assert.deepEqual(replay.json().answer,r.answer);
+ assert.equal(replay.json().result.replayed,true);
+ const state=await call(off,'/finance/analyzer-state',{chatId:body.chatId},cookie);
+ assert.equal(state.statusCode,200,state.body);
+ assert.equal(state.json().chats.find((c:{id:string})=>c.id===body.chatId)?.messages[0]?.recognitionDisplay.kind,'historical_unavailable');
+ assert.equal((await route(off,body,cookie)).statusCode,409);
+ assert.equal((await route(on,nextTurn(body,'А за март?'),cookie)).statusCode,409);
+ const zero=await request(off,question(emptyLabel),cookie,actor.generation),zeroOn=await fixture(zero);
+ const noMoney=await route(zeroOn,zero,cookie);assert.equal(noMoney.statusCode,200,noMoney.body);
+ assert.equal(noMoney.json().result.status,'unavailable');assert.doesNotMatch(noMoney.json().answer.text,/\d|₽/u);
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[zero.id]),0);
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE message_id=$1',[zero.id]),0);
+ const wrongName=await request(off,question(cat),cookie,actor.generation),bad=await fixture(wrongName);
+ const denied=await route(bad,wrongName,cookie);assert.equal(denied.statusCode,409,denied.body);assert.equal(await messages(wrongName.id),0);
+ const revocable=await request(off,question(label),cookie,actor.generation);
+ const stale=await fixture(revocable,async()=>{
+  // While sealed computation is staged, revoke the right to publish by
+  // changing actual booked data (a supported write increments revision).
+  await within(user,async db=>{
+   const w=await financeView(db,user);
+   await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+    intent:{kind:'operation',id:known.transactionId,patch:{role:'expense',categoryId:empty,subcategoryId:null}}});
+  });
+ });
+ const discarded=await route(stale,revocable,cookie);assert.equal(discarded.statusCode,409,discarded.body);
+ assert.equal(await messages(revocable.id),0);assert.equal((await route(on,body,cookie)).statusCode,409);
+ // A new valid answer for the changed category has genuine import lineage.
+ const after=await request(off,question(emptyLabel),cookie,actor.generation),newOn=await fixture(after);
+ const fresh=await route(newOn,after,cookie);assert.equal(fresh.statusCode,200,fresh.body);assert.equal(fresh.json().result.status,'partial');
+ const rev=await within(user,db=>financeView(db,user)),actionId=randomUUID();
+ const preview=await call(off,'/finance/preview',{actionId,generation:rev.generation,revision:rev.revision,
+  intent:{kind:'cancel_import',batchId:known.batch,fileId:known.files.find(id=>id!==known.emptyFile)}},cookie);
+ assert.equal(preview.statusCode,200,preview.body);
+ const cancelled=await call(off,'/finance/commit',{actionId},cookie);assert.equal(cancelled.statusCode,200,cancelled.body);
+ assert.equal(await messages(after.id),0);assert.equal((await route(newOn,after,cookie)).statusCode,409);
+ for(const q of [body,zero,wrongName,revocable,after]){assert.equal(await reservations(q.id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[q.id]),0);}
+ assert.deepEqual([legacyCalls,mockCalls],before);
+});
+
+test('category observation tracks only metric contributors: erasing an excluded imported row preserves the chat',async t=>{
+ const user='expense-category-minimal-erasure',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/expense-category-erasure'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const a=await seedSinglePurchaseMonth(user,authority,'01','all');
+ const cat=randomUUID(),label='Гончарные материалы',batchB=randomUUID(),fileB=randomUUID();
+ const b=await within(user,async db=>{
+  await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense')",[user,cat,label]);
+  let w=await financeView(db,user);
+  await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+   intent:{kind:'operation',id:a.transactionId,patch:{role:'expense',categoryId:cat,subcategoryId:null}}});
+  w=await financeView(db,user);
+  const operationDate={precision:'day' as const,date:'2024-01-21'};
+  const {transactionId}=await acceptObservation(db,user,importEpoch(w),randomUUID(),null,{
+   accountId:w.accounts[0]!.id,operationDate,postedDate:operationDate,amountMinor:'-9901',currency:'RUB',
+   merchantText:'Учебный исключённый импорт',description:'Синтетический',bankCategory:'Материалы',bankRefHmac:null,
+   versions:{parser:'synthetic-expense-category-lineage',normalizer:'1',sanitizer:'1'},
+  },'purchase');
+  w=await financeView(db,user);
+  await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+   intent:{kind:'operation',id:transactionId,patch:{role:'expense',categoryId:cat,subcategoryId:null,analyticsOverride:'exclude'}}});
+  const observation=(await db.query('SELECT source_observation_id AS id FROM finance.transaction WHERE user_id=$1 AND id=$2',[user,transactionId])).rows[0];
+  await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('b',64),'{}','completed')",
+   [user,batchB,w.generation,randomUUID()]);
+  await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked)
+   VALUES($1,$2,$3,1,'tbank',$4,1,false)`,[user,fileB,batchB,fileB.replace(/-/gu,'').repeat(2)]);
+  await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+   VALUES($1,$2,$3,1,'imported','existing',$4,'bank_account',repeat('c',64),'debit')`,[user,randomUUID(),fileB,observation.id]);
+  // Rejected relation is real stored graph history. It cannot attach B even
+  // if a caller began from the right contributing operation IDs.
+  const linkId=randomUUID();
+  await db.query(`INSERT INTO finance.link(user_id,id,source_id,target_id,kind,amount_minor,status,confidence,created_by)
+   VALUES($1,$2,$3,$4,'reversal',1,'rejected',100,'user')`,[user,linkId,transactionId,a.transactionId]);
+  const current=await financeView(db,user);
+  assert.equal(current.links.find(l=>l.id===linkId)?.active,false);
+  const excluded=current.operations.find(o=>o.id===transactionId);
+  assert.equal(excluded?.parts[0]?.categoryId,cat);assert.equal(excluded?.parts[0]?.included,false);
+  return transactionId;
+ });
+ // The lightweight synthetic seed creates the row → observation edge;
+ // materialize its reciprocal import-origin edge as fixture owner, exactly
+ // as the normal importer records immutable provenance at insertion.
+ const bound=await pg.owner.query(`UPDATE finance.source_observation o SET import_row_id=r.id FROM finance.ingestion_row r
+  WHERE o.user_id=$1 AND r.user_id=o.user_id AND r.observation_id=o.id AND o.transaction_id=ANY($2::uuid[]) AND o.import_row_id IS NULL`,
+  [user,[a.transactionId,b]]);
+ assert.equal(bound.rowCount,2);
+ const question=`Расходы за январь 2024 в категории «${label}»?`;
+ const fixture=async(generation:string)=>{
+  const body=await request(off,question,cookie,generation);
+  const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,undefined,{expenseCategoryFixture:{ownerId:user,
+   chatId:body.chatId,chatEpoch:body.chatEpoch,generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)}}));
+  t.after(()=>server.close());return {server,body};
+ };
+ const aFile=a.files.find(id=>id!==a.emptyFile)!;
+ const check=async (g:string)=>{
+  const {server,body}=await fixture(g),r=await route(server,body,cookie);
+  assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'partial');assert.match(r.json().answer.text,/1\s?200,01 ₽/u);
+  assert.deepEqual((await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,body.id])).rows,[{id:a.transactionId}]);
+  assert.deepEqual((await pg.owner.query('SELECT file_id AS id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',[user,body.id])).rows,[{id:aFile}]);
+  return {server,body,response:r.json()};
+ };
+ const cancel=async(batchId:string,fileId:string,chatCount:number)=>{
+  const w=await within(user,db=>financeView(db,user)),actionId=randomUUID();
+  const p=await call(off,'/finance/preview',{actionId,generation:w.generation,revision:w.revision,intent:{kind:'cancel_import',batchId,fileId}},cookie);
+  assert.equal(p.statusCode,200,p.body);assert.equal(p.json().impact.details.counts.operations,1);
+  assert.equal(p.json().impact.details.counts.analyzerChats,chatCount);
+  const r=await call(off,'/finance/commit',{actionId},cookie);assert.equal(r.statusCode,200,r.body);
+  const next=await within(user,db=>financeView(db,user));assert.notEqual(next.generation,w.generation);return next.generation;
+ };
+ const first=await check(actor.generation);
+ const g=await cancel(batchB,fileB,0);
+ assert.equal((await pg.owner.query('SELECT cancelled_at IS NOT NULL AS gone FROM finance.ingestion_file WHERE user_id=$1 AND id=$2',[user,fileB])).rows[0].gone,true);
+ assert.equal(await count('SELECT count(*) AS n FROM finance.transaction WHERE user_id=$1 AND id=$2',[user,b]),0);
+ assert.equal(await messages(first.body.id),1,'exclusion and an inactive relation are not an erasure dependency');
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[user,first.body.chatId]),1);
+ assert.deepEqual((await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,first.body.id])).rows,[{id:a.transactionId}]);
+ assert.deepEqual((await pg.owner.query('SELECT file_id AS id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',[user,first.body.id])).rows,[{id:aFile}]);
+ // The old request and its runtime journal are routinely removed by the
+ // workspace generation trigger. This is not deletion of its result/chat.
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,first.body.id]),0);
+ const available=await call(off,'/finance/analyzer-state',{chatId:first.body.chatId},cookie);
+ assert.equal(available.statusCode,200,available.body);
+ const old=available.json().chats.find((c:{id:string})=>c.id===first.body.chatId)?.messages.find((m:{id:string})=>m.id===first.body.id);
+ assert.equal(old?.recognitionDisplay.kind,'historical_unavailable');
+ assert.equal((await route(first.server,first.body,cookie)).statusCode,409,'ordinary generation fencing still denies obsolete current replay');
+ const current=await check(g);
+ assert.equal(current.response.answer.text,first.response.answer.text,'unchanged metric on a fresh current request');
+ await cancel(a.batch,aFile,2);
+ assert.equal(await count('SELECT count(*) AS n FROM finance.transaction WHERE user_id=$1 AND id=$2',[user,a.transactionId]),0);
+ for(const row of [first,current]){
+  assert.equal(await messages(row.body.id),0);assert.equal(await reservations(row.body.id),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.assistant_run WHERE request_id=$1',[row.body.id]),0);
+ }
+});
+
 test('one scoped purchase amount aggregate filters a whole RUB purchase, signs the window and refuses stale, foreign or unproved reads',async t=>{
  const user='purchase-amount-aggregate',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
  const realm={...config,assistantProvider:fixtureProvider('test/purchase-amount-http'),analyzerNextEmails:[user+'@example.test']};

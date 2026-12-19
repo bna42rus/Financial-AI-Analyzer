@@ -1,6 +1,6 @@
 import {assertComponentSum,parsePersistedMinor,sumMinor} from './money.ts';
 import {effective,operationDay} from './model.ts';
-import {allocationOrder,allocationParents} from './allocation-graph.ts';
+import {allocationOrder,allocationParents,transformsAllocationTarget} from './allocation-graph.ts';
 import {effectiveFinancialRole} from './financial-evidence.ts';
 import {calendarKnown} from './bank-calendar.ts';
 import {assessInstallmentContract} from './installment-contract.ts';
@@ -69,7 +69,7 @@ export function reconcile(graph:Graph):{operations:Projection[];links:LinkOutcom
  const baseEndpoint=(opId:string,id:string|null)=>{const list=nodes.get(opId);return id?list?.find(n=>n.componentId===id):list?.length===1&&list[0]!.componentId===null?list[0]:undefined;};
  const endpoint=(opId:string,component:string|null,allocation:string|null|undefined)=>allocation?generated.get(allocation)?.get(opId):baseEndpoint(opId,component);
  const neutral=(link:Link)=>['own_transfer','debt_repayment','credit_card_repayment'].includes(link.kind);
- const transformsTarget=(link:Link)=>['own_transfer','debt_repayment'].includes(link.kind);
+ const transformsTarget=(link:Link)=>transformsAllocationTarget(link.kind);
  const ordered=allocationOrder(graph.links);
  for(const id of ordered.cyclic)invalid.set(id,'CYCLIC_DEPENDENCY');
  for(const link of ordered.order){

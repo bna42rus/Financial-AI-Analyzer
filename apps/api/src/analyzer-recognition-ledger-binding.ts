@@ -15,6 +15,8 @@ import { isIssuedRecognitionPresentationEnvelope } from './analyzer-recognition-
 import type { RecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
+import { isIssuedRecognitionExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
+import type { ExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
@@ -631,6 +633,23 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   } catch (error) {
     return unresolved(reason(error));
   }
+}
+
+/** Reuse the standalone civil calendar parser on original coordinates.
+ * Only an independently issued single category suffix may detach a quote;
+ * this yields a period, not an ordinary all-accounts read capability. */
+export function readRecognitionExpenseCategoryPeriod(source:RecognitionExtractionSource,basis:JsonObject,
+  scope:ExpenseCategoryScope,budget:RecognitionWorkBudget):Period|null{
+  if(!currentLedgerBasis(source,basis)||!isIssuedRecognitionExpenseCategoryScope(scope,source,basis))return null;
+  try{
+    const today=currentDay(basis);
+    const candidates=parse(source.evidence,today,budget,'standalone',{...scope.core,id:'expense-category'},scope.quote).standalone
+      .filter((p):p is Parsed&{period:Period}=>p.metric.key==='expenses'&&!p.dailyDenominator&&!p.grouping&&!('month' in p.period));
+    const unique=new Map(candidates.map(x=>[recognitionDigest(x.period),x.period]));
+    if(unique.size!==1)return null;
+    const period=unique.values().next().value!;
+    return rejectPeriod(period,today,basis.timezone,budget)?null:freezeRecognitionValue(period);
+  }catch(error){reason(error);return null;}
 }
 
 /** Exact second comparison operand: a single registered/relative source

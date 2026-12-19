@@ -122,6 +122,7 @@ type Runtime = Readonly<{
   savingsScheduleFixtureRequestId?:string;
   savingsTargetEditFixtureRequestId?:string;
   purchaseAmountFixture?:RecognitionExpenseLoanFixture;
+  expenseCategoryFixture?:RecognitionExpenseLoanFixture;
   expenseLoanFixture?:RecognitionExpenseLoanFixture;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
@@ -144,7 +145,7 @@ export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;allowFreshCalculatorTopic?:true;
     writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
-    writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture}>,
+    writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
@@ -161,6 +162,10 @@ export function createRecognitionHttpTestRuntime(
   if(options&&'writeLoanScheduleView' in options&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeLoanScheduleView'&&key!=='writeLoanRateCadenceClarification'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  const categoryOption=options&&Object.getOwnPropertyDescriptor(options,'expenseCategoryFixture');
+  const expenseCategoryFixture=categoryOption&&Object.hasOwn(categoryOption,'value')?recognitionExpenseLoanFixtureScope(categoryOption.value):undefined;
+  if(options&&'expenseCategoryFixture' in options&&(!expenseCategoryFixture||!!mock||Reflect.ownKeys(options).length!==1))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   const amountOption=options&&Object.getOwnPropertyDescriptor(options,'purchaseAmountFixture');
   const purchaseAmountFixture=amountOption&&Object.hasOwn(amountOption,'value')?recognitionExpenseLoanFixtureScope(amountOption.value):undefined;
@@ -179,7 +184,7 @@ export function createRecognitionHttpTestRuntime(
     if (!certificate || !complete || String(target) !== certificate.endpoint || typeof options?.body !== 'string') return refused();
     return complete(options.body);
   };
-  const otherOptions=expenseLoanFixture||purchaseAmountFixture?undefined:options;
+  const otherOptions=expenseLoanFixture||purchaseAmountFixture||expenseCategoryFixture?undefined:options;
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(otherOptions?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
     ...(otherOptions?.writeDepositCapitalizationEdit===true?{writeDepositCapitalizationEdit:true as const}:{}),
@@ -195,7 +200,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:otherOptions.plannedObligationFixtureRequestId}:{}),
     ...(otherOptions?.savingsScheduleFixtureRequestId?{savingsScheduleFixtureRequestId:otherOptions.savingsScheduleFixtureRequestId}:{}),
     ...(otherOptions?.savingsTargetEditFixtureRequestId?{savingsTargetEditFixtureRequestId:otherOptions.savingsTargetEditFixtureRequestId}:{}),
-    ...(purchaseAmountFixture?{purchaseAmountFixture}:{}),...(expenseLoanFixture?{expenseLoanFixture}:{}) });
+    ...(expenseCategoryFixture?{expenseCategoryFixture}:{}),...(purchaseAmountFixture?{purchaseAmountFixture}:{}),...(expenseLoanFixture?{expenseLoanFixture}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
@@ -479,6 +484,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionLoanTermsHttp}=await import('./analyzer-recognition-loan-terms-http.ts');
     return executeRecognitionLoanTermsHttp(context,deadline,runtime.beforePublication);
+  }
+  if(context.expenseCategoryProof||runtime.expenseCategoryFixture?.requestId===requestId){
+    const grant=context.expenseCategoryProof;
+    if(!grant||runtime.expenseCategoryFixture?.requestId!==requestId||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
+    const {expenseCategoryGrantCurrent,recognitionExpenseCategoryAnswer}=await import('./analyzer-recognition-expense-category-publication.ts');
+    const {publishRecognitionSingleLedger}=await import('./analyzer-recognition-single-ledger-publication.ts');
+    return publishRecognitionSingleLedger(context,deadline,grant.source,grant.node,()=>expenseCategoryGrantCurrent(grant,context.basis),
+      recognitionLedgerExecutionPorts(context,false,false,undefined,grant),s=>recognitionExpenseCategoryAnswer(s,grant),runtime.beforePublication);
   }
   if(context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId===requestId){
     if(!context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId!==requestId||runtime.certificate!==null)

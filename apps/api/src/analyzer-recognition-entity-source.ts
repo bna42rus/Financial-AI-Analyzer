@@ -83,6 +83,19 @@ export function isRecognitionCatalogExpenseLabel(source:RecognitionExtractionSou
   return source.evidence.lexical.includes(occurrence);
 }
 
+/** Exact owned expense root candidate for a quoted category filter. The
+ * caller must still prove the role/grammar and recheck the current category
+ * at execution; this cannot grant a finance read or select a parent by text. */
+export function isRecognitionCatalogExpenseRoot(source: RecognitionExtractionSource,
+  occurrence: RecognitionExtractionSource['evidence']['lexical'][number], budget: RecognitionWorkBudget) {
+  if (!isIssuedRecognitionExtractionSource(source) || occurrence.kind !== 'entity' ||
+      occurrence.key !== 'category' || !occurrence.quoted || !occurrence.entityRef) return false;
+  const row=authorizedNames.get(source)?.get('category')?.get(occurrence.entityRef);
+  if (!row?.exactName || row.parentId || row.financeRole!=='expense') return false;
+  budget.tick(source.evidence.lexical.length);
+  return source.evidence.lexical.includes(occurrence);
+}
+
 /** Source-side witness for a registered role followed by an exact quoted
  * canonical name. Not a task, positive filter, or permit. The authorization
  * and source fences must still hold when an ID is materialized by C04. */
