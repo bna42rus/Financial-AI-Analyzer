@@ -97,6 +97,7 @@ async function run(args:string[]){
     // task otherwise writes analyzer_globals on the first measured turn.
     // These are explicit authenticated setup calls before the DB observer;
     // analyzer_globals and analyzer_global_change remain protected per turn.
+    // An untouched exact neutral acknowledgement records only the change ID.
     const emptyRecord=(value:unknown)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===0;
     const load=await call('/finance/analyzer-context',{generation:workspace.generation},public10aSignInAddress,cookie);
     const initial=load.statusCode===200?load.json():null;
@@ -106,7 +107,7 @@ async function run(args:string[]){
       id:randomUUID(),revision:initial.revision,filter:{},touched:[],
     }},public10aSignInAddress,cookie);
     const acknowledged=sync.statusCode===200?sync.json():null;
-    if(!acknowledged||acknowledged.revision!==initial.revision+1||!emptyRecord(acknowledged.filter)||
+    if(!acknowledged||acknowledged.revision!==initial.revision||!emptyRecord(acknowledged.filter)||
       !emptyRecord(acknowledged.touched)||attempts!==0||(await inspect())?.sealSha256!==workspace.sealSha256)
       throw Error('PUBLIC_10A_NEUTRAL_CONTEXT_REQUIRED');
     const globalRevision:number=acknowledged.revision;
