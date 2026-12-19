@@ -24,14 +24,10 @@ const witnesses=new WeakMap<RecognitionPlannedObligationWitness,Readonly<{
 }>>();
 const used=new WeakSet<RecognitionPlannedObligationWitness>();
 
-/** Synthetic C10 admission seam. A trusted caller holds the session and the
- * existing locked access/workspace transaction; the reader checks that pin
- * under RLS. The C04 recipe is compiled and checked, never executed, restored
- * or returned. Only the issuer-bound descriptor reaches the coordinator.
- * Comparison evidence is private to the C10 caller until its final fence.
- * This function has no persistence or HTTP edge. */
-export async function prepareRecognitionPlannedObligationViewLocked(db:PoolClient,scope:Readonly<TaskScope>,
- source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+/** Shared C04 recipe identity. This issues no read witness, returns no Plan
+ * and never invokes an execution port. Both fresh and active replay require
+ * the same exact source-bound compiler, not a copied recipe digest. */
+export async function compileRecognitionPlannedObligationRecipe(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
  if(!plannedObligationOnlyBasis(basis))return null;
  const proof=proveRecognitionPlannedObligationSource(source,basis,budget);
  if(!proof)return null;
@@ -52,17 +48,24 @@ export async function prepareRecognitionPlannedObligationViewLocked(db:PoolClien
   if(!plan||plan.bindings.length||plan.blocked.length||plan.pruned.length||!same(plan.visibleRoots,[proof.node.id])||
    !same(plan.plan,expected)||recognitionStepDescriptor(plan,plan.plan.steps[0]!).adapter!=='registry'||
    plan.planDigest!==recognitionDigest(expected))return null;
-  const preRead=await readRecognitionPlannedObligationListLocked(db,scope,proof,source,basis,budget);
-  if(!preRead||!await current(source.frame))return null;
-  const witness=decodeRecognitionPlannedObligationReceipt({version:recognitionPlannedObligationReceiptVersion,
-   frame:source.frame,recipeDigest:plan.planDigest},source.frame);
-  if(!witness)return null;
-  witnesses.set(witness,{source,proof,comparison:preRead.lineage});
-  // Deliberately do not retain the display, labels, amounts or a read token
-  // in either product. This exact comparison object is transient private C10
-  // evidence, not the descriptor or an authority to omit the final reread.
-  return Object.freeze({witness,comparison:preRead.lineage});
+  return Object.freeze({proof,recipeDigest:plan.planDigest});
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
+
+/** Synthetic C10 admission seam. Existing authenticated workspace lock and
+ * an exact source-bound recipe are required. No financial values are retained
+ * on either the private witness or the comparison (apart from its digest). */
+export async function prepareRecognitionPlannedObligationViewLocked(db:PoolClient,scope:Readonly<TaskScope>,
+ source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ const compiled=await compileRecognitionPlannedObligationRecipe(source,basis,budget);
+ if(!compiled)return null;
+ const preRead=await readRecognitionPlannedObligationListLocked(db,scope,compiled.proof,source,basis,budget);
+ if(!preRead||!verifyRecognitionPlannedObligationSource(compiled.proof,source,basis))return null;
+ const witness=decodeRecognitionPlannedObligationReceipt({version:recognitionPlannedObligationReceiptVersion,
+  frame:source.frame,recipeDigest:compiled.recipeDigest},source.frame);
+ if(!witness)return null;
+ witnesses.set(witness,{source,proof:compiled.proof,comparison:preRead.lineage});
+ return Object.freeze({witness,comparison:preRead.lineage});
 }
 
 export function isRecognitionPlannedObligationWitness(value:unknown,frame:RecognitionSourceFrame):value is RecognitionPlannedObligationWitness{

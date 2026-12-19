@@ -68,6 +68,9 @@ export function dependentCompositionSignal(question:string,limit=5):boolean{
  return independentReportClauses(question,limit)?.slice(1).some(compositionReference)??false;
 }
 
+/** A temporal discourse particle by itself does not abandon the prior task. */
+export const nowDiscourseParticle='теперь';
+
 /** Explicit abandonment is never inferred from a bare value. */
 const freshTaskPrefix=/^(?:(?:без ии)[.!?;,:]\s*)?(?:(?:начнем )?новый (?:вопрос|расчет|отчет)|новая (?:тема|задача)|отдельная задача)\s*[:,]\s*(?=\S)/iu;
 export function explicitNewCompositionTask(question:string):boolean{

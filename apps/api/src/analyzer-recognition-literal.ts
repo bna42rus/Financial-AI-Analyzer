@@ -89,6 +89,54 @@ function ownsGoalMonthlyCadence(source:RecognitionExtractionSource,label:Span,rh
     savingsGoalLexical.fields.monthlyAdditionRubles;
 }
 
+const scheduleKey='exec:compute:savings:savings_schedule';
+const indexedSchedulePath=(position:number,member:'savings.additions.month'|'savings.additions.amount')=>
+ ['savings.additions',position,member] as const;
+const schedulePosition=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<120;
+function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs:Span,budget:RecognitionWorkBudget){
+  if (evidence.syntax.some(x => overlap(x, rhs))) return unresolved('not_one_assignment');
+  const scalars: (Span & { value: string; consumedScale: boolean })[] = [];
+  for (const n of evidence.wordNumbers) {
+    budget.tick();
+    if (!overlap(n, rhs)) continue;
+    if (!inside(n, rhs) || n.quoted || n.formatAmbiguous || n.kind !== 'word_number') return unresolved('ambiguous_literal');
+    scalars.push({ start: n.start, end: n.end, value: n.value, consumedScale: n.consumedScale });
+  }
+  for (const n of evidence.numbers) {
+    budget.tick();
+    if (!overlap(n, rhs)) continue;
+    if (!inside(n, rhs) || (n.wordNumberSpan && !inside(n.wordNumberSpan, rhs))) return unresolved('ambiguous_literal');
+    if (n.wordNumberSpan) continue;
+    const d = n.alternatives[0];
+    if (n.quoted || n.alternatives.length !== 1 || d?.kind !== 'decimal' || d.value === undefined)
+      return unresolved('ambiguous_literal');
+    scalars.push({ start: n.start, end: n.end, value: d.value, consumedScale: false });
+  }
+  const n=scalars[0];
+  return scalars.length===1&&n&&n.start===rhs.start?{status:'one' as const,n}:unresolved('incomplete_value');
+}
+
+/** The owning schedule grammar proves the physical header and each colon.
+ * The month number itself doesn't contain a unit. Refuse anything except an
+ * original positive decimal index (no signs, scale, unit or ordinal guess). */
+export function proposeRecognitionScheduleMonthIndexAt(source:RecognitionExtractionSource,position:number,
+  budget:RecognitionWorkBudget,rhs:Span){
+  if(!isIssuedRecognitionExtractionSource(source)||!schedulePosition(position)||!bounded(rhs,source.evidence.text))return null;
+  try{
+    budget.tick(rhs.end-rhs.start);
+    const scalar=singleIssuedScalar(source.evidence,rhs,budget);
+    const original=source.evidence.text.slice(rhs.start,rhs.end);
+    if(scalar.status!=='one'||scalar.n.end!==rhs.end||scalar.n.value!==original||scalar.n.consumedScale||
+      !/^[1-9][0-9]{0,2}$/u.test(original))return null;
+    const path=indexedSchedulePath(position,'savings.additions.month'),registered=recognitionCalculatorSlot(scheduleKey,'registered',path,budget);
+    if(registered?.slot.unit!=='schedule_month_index'||registered.slot.role!==path[2])return null;
+    return freezeRecognitionValue({path,v:original,month:registered.decode(original) as number,span:{...rhs}});
+  }catch(error){
+    if(error instanceof RecognitionWorkLimit||error instanceof TypeError&&error.message==='ANALYZER_CALCULATOR_CODEC_INVALID')return null;
+    throw error;
+  }
+}
+
 /** A numeric value plus an explicit source unit for an already proved role.
  * Reads only the request's original extraction, never tokenizes a substring.
  * Does not prove a destination label, branch, intent or authority to execute. */
@@ -98,31 +146,17 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   if (!isIssuedRecognitionExtractionSource(source)) return unresolved('unissued_source');
   const { frame, evidence } = source;
   const { text } = evidence;
-  if (destination.mode !== 'hypothesis' || destination.path.length !== 1 || typeof destination.path[0] !== 'string' ||
+  const indexedAmount=destination.executionKey===scheduleKey&&destination.variant==='registered'&&destination.path.length===3&&
+    destination.path[0]==='savings.additions'&&schedulePosition(destination.path[1])&&destination.path[2]==='savings.additions.amount';
+  if (destination.mode !== 'hypothesis' || !indexedAmount&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
   try {
     budget.tick(rhs.end - rhs.start);
-    if (evidence.syntax.some(x => overlap(x, rhs))) return unresolved('not_one_assignment');
-    const scalars: (Span & { value: string; consumedScale: boolean })[] = [];
-    for (const n of evidence.wordNumbers) {
-      budget.tick();
-      if (!overlap(n, rhs)) continue;
-      if (!inside(n, rhs) || n.quoted || n.formatAmbiguous || n.kind !== 'word_number') return unresolved('ambiguous_literal');
-      scalars.push({ start: n.start, end: n.end, value: n.value, consumedScale: n.consumedScale });
-    }
-    for (const n of evidence.numbers) {
-      budget.tick();
-      if (!overlap(n, rhs)) continue;
-      if (!inside(n, rhs) || (n.wordNumberSpan && !inside(n.wordNumberSpan, rhs))) return unresolved('ambiguous_literal');
-      if (n.wordNumberSpan) continue;
-      const d = n.alternatives[0];
-      if (n.quoted || n.alternatives.length !== 1 || d?.kind !== 'decimal' || d.value === undefined)
-        return unresolved('ambiguous_literal');
-      scalars.push({ start: n.start, end: n.end, value: d.value, consumedScale: false });
-    }
-    const n = scalars[0];
-    if (scalars.length !== 1 || !n || n.start !== rhs.start || n.end >= rhs.end) return unresolved('incomplete_value');
+    const candidate=singleIssuedScalar(evidence,rhs,budget);
+    if(candidate.status!=='one')return candidate;
+    const {n}=candidate;
+    if(n.end>=rhs.end)return unresolved('incomplete_value');
     const unit = trim(text, n.end, rhs.end), units = new Set<string>();
     for (const lex of evidence.lexical) {
       budget.tick();
@@ -141,7 +175,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
             x.start === tail.start && x.end === tail.end)) units.add('percent_per_year');
       }
     }
-    const key = destination.path[0];
+    const key=destination.path[indexedAmount?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget);
     if (!registered || registered.slot.role !== key || units.size !== 1) return unresolved('slot_or_unit');
     const { slot } = registered, sourceUnit = [...units][0]!;
@@ -150,7 +184,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
         role:key,slot,sourceUnit,decimal:n.value,consumedScale:n.consumedScale,scope:destination.normalizationScope}) : null;
     if(normalization?.normalization==='explicit_zero_fixed_loan_rate_invariant'||
        normalization?.normalization==='explicit_zero_fixed_savings_goal_rate_invariant'||
-       normalization?.normalization==='explicit_zero_goal_term_rate_invariant'){
+       normalization?.normalization==='explicit_zero_goal_term_rate_invariant'||
+       normalization?.normalization==='explicit_zero_savings_schedule_rate_invariant'){
       // An explicit cadence belongs to the entire literal, even if a caller
       // offered the shorter bare-percent prefix while testing role boundaries.
       if(hasRateCadence(source,unit,budget))return unresolved('explicit_rate_unit_outside_span');
@@ -176,7 +211,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       (destination.confirmKnownLoanAnnualRate&&loanRate&&sourceUnit==='percent_per_year'&&!n.consumedScale?canonicalDecimal(n.value):n.value);
     const decoded = registered.decode(normalized);
     return freezeRecognitionValue({ status: 'scalar_proposal' as const, frame: { requestId: frame.requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest },
-      executionKey: destination.executionKey, variant: destination.variant, path: [key], role: key,
+      executionKey: destination.executionKey, variant: destination.variant, path: [...destination.path], role: key,
       normalizedValue: normalized, legacyValue: decoded, sourceUnit, slotUnit: slot.unit, cadence: slot.cadence ?? null,
       ...(normalization ? {normalization:normalization.normalization} : cadenceFromLabel ? {normalization:goalCadenceTag} : {}),
       consumedScale: n.consumedScale, spans: { value: span(n.start, n.end), unit } });
@@ -195,7 +230,7 @@ export function proposeRecognitionLiteral(source: RecognitionExtractionSource,
   if (!isIssuedRecognitionExtractionSource(source)) return unresolved('unissued_source');
   const { text, syntax, lexical } = source.evidence;
   const colon = text.indexOf(':');
-  if (colon < 1 || colon !== text.lastIndexOf(':') || syntax.length) return unresolved('not_one_assignment');
+  if (colon < 1 || colon !== text.lastIndexOf(':') || syntax.length || destination.path.length!==1) return unresolved('not_one_assignment');
   try {
     budget.tick(text.length);
     const label = trim(text, 0, colon), rhs = trim(text, colon + 1, text.length);

@@ -17,6 +17,8 @@ import type { RecognitionUnqualifiedLoanRate } from './analyzer-recognition-lite
 import { exactDecimalYearTermPolicy } from './analyzer-recognition-literal-normalization.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
+import {bindRecognitionNewTopic,isIssuedRecognitionNewTopic} from './analyzer-recognition-new-topic.ts';
+import type {RecognitionNewTopic} from './analyzer-recognition-new-topic.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 
@@ -333,10 +335,12 @@ function admitCalculatorSource(source:RecognitionExtractionSource,semantic:Recog
  * original source is partitioned. This does not read accounts or perform actions. */
 function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment,
   missingMode:'none'|'deposit-v1'|'savings-horizon-source'|'savings-horizon-writer'|'savings-horizon-branch'='none',
-  observeLoanRateGap?: (proof:RecognitionLoanRateCadenceSourceProof) => void) {
+  observeLoanRateGap?: (proof:RecognitionLoanRateCadenceSourceProof) => void,newTopic?:RecognitionNewTopic) {
   if(!isIssuedRecognitionExtractionSource(source) || source.frame.basisDigest!==recognitionDigest(basis) ||
      basis.registryVersion!==recognitionWire.registry.version || basis.registryHash!==recognitionWire.registryHash ||
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
+  if(newTopic&&(!isIssuedRecognitionNewTopic(newTopic,source)||!segment||segment.start!==newTopic.body.start||
+     segment.end!==newTopic.body.end||missingMode!=='none'||observeLoanRateGap))return unresolved('unproved_new_topic');
   try {
     const {evidence:e}=source,t=e.text;
     if(!observeLoanRateGap && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
@@ -389,7 +393,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner))&&
+    if(!newTopic&&!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner))&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[];
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[];
@@ -509,12 +513,15 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       return unresolved('missing_calculator_role');
     const parameters=Object.fromEntries(bound.map(x=>[x.key,x.normalized]));
     const native=Object.fromEntries(bound.map(x=>[meta.roles.get(x.key)!.members[0]!.name,x.native]));
-    const task={...meta.surface,...(segment?{id:extent.id}:{}),parameters},semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
+    const task={...meta.surface,...(segment&&!newTopic?{id:extent.id}:{}),parameters},semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
     const obligations:Obligation[]=[];
     const add=(id:string,kind:Atom['kind'],path:string[],value:JsonValue,role:string,unit:string|null,s:Span,normalization?:Atom['normalization'])=>{
       obligations.push({id:extent.id+':'+id,atom:{branch:extent.id,owner,kind,path,normalized:value,role,unit,...(normalization?{normalization}:{}),polarity:'positive',scope:'hypothetical'},start:s.start,end:s.end});
     };
     add('intent','intent',['action'],meta.surface.action,first||goalQuestion?'arithmetic_calculation':goals.has(owner)?'complete_hypothetical_goal':'complete_hypothetical_product',null,first??goalQuestion??head);
+    // The closed reset marker plus the complete hypothetical suffix prove
+    // a separate discourse occurrence; it never becomes a Semantic field.
+    if(newTopic)add('new-topic','intent',['action'],meta.surface.action,'explicit_new_task',null,newTopic.prefix);
     add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,head);
     add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,head);
     for(const x of bound){
@@ -601,6 +608,16 @@ export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSourc
   const bound=bindCalculatorSource(source,basis,budget,segment);
   return bound.status==='clarification_pending'||bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?
     unresolved('missing_calculator_role'):bound;
+}
+/** Isolated fresh-task proof. The C04 caller can opt in, but this adapter
+ * has no prior context and does not change routing or clear a chat. */
+export function bindRecognitionCalculatorNewTopic(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||basis.cashInspectionView!==undefined)
+  return unresolved('active_calculator_context');
+ const topic=bindRecognitionNewTopic(source,budget);
+ if(!topic)return unresolved('unproved_new_topic');
+ const result=bindCalculatorSource(source,basis,budget,{...topic.body,id:'calculator'},'none',undefined,topic);
+ return result.status==='proven'?result:unresolved('unproved_new_topic_calculator');
 }
 export function bindRecognitionCalculatorOrClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget) {
   const bound=bindCalculatorSource(source,basis,budget,undefined,'deposit-v1');

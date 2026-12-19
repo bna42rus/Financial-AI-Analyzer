@@ -3014,14 +3014,18 @@ test('R38 publishes a proved native calculation beside a separately typed missin
   assert.equal(await financeHash(),before);
 });
 
-test('R38 runs both proven roots around a known gap, without making it a reusable question',async()=>{
-  const revision=await ensureUnfilteredRecognitionScope();
-  const before=await financeHash(), sends=[legacyCalls,mockCalls];
+test('R38 runs both proven roots around a known gap, without making it a reusable question',async t=>{
+  // The shared actor intentionally exercises the ordinary capped product.
+  // Independent permutation cases use a separate authenticated owner.
+  const a=await cashViewActor('r38-native-roots'),server=await a.open(false);
+  t.after(()=>server.close());
+  const revision=0;
+  const before=await financeHash(a.user), sends=[legacyCalls,mockCalls];
   const percent='Посчитай 12% от 100 рублей';
   const savings='Рассчитай необходимый взнос: цель накопления: 120000 рублей; имеющиеся накопления: 20000 рублей; ставка накоплений: 12% годовых';
   const join=(parts: readonly string[])=>parts.join('; отдельно: ');
   for(const parts of [[savings,percent,depositQuestion],[percent,savings,depositQuestion],[depositQuestion,percent,savings]]){
-    const body={...await request(local,join(parts)),globalRevision:revision},response=await route(local,body);
+    const body={...await request(server,join(parts),a.cookie,a.generation),globalRevision:revision},response=await route(server,body,a.cookie);
     assert.equal(response.statusCode,200,response.body);
     const reply=response.json(),ids=parts.map((_,i)=>'part-'+(i+1)),ready=ids.filter((_,i)=>parts[i]!==savings);
     assert.equal(reply.result.status,'partial');assert.equal(reply.result.understandingCalls,0);
@@ -3044,26 +3048,26 @@ test('R38 runs both proven roots around a known gap, without making it a reusabl
     for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
       assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE message_id=$1',[body.id]),0);
     assert.equal(await reservations(body.id),0);assert.equal(await messages(body.id),1);
-    const replay=await route(local,body);
+    const replay=await route(server,body,a.cookie);
     assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
     assert.deepEqual(replay.json().answer,reply.answer);assert.equal(stageDeliveries.get(body.id),1);
   }
   for(const text of [join([percent,savings,'Не знаю что сделать']),join([percent,savings,depositQuestion+' и перечисли деньги']),
     [percent,savings,depositQuestion].join('; затем: '),join([percent,savings,depositQuestion+' только если хватит суммы'])]){
-    const body={...await request(local,text),globalRevision:revision},response=await route(local,body);
+    const body={...await request(server,text,a.cookie,a.generation),globalRevision:revision},response=await route(server,body,a.cookie);
     assert.equal(response.statusCode,200,response.body);
     assert.equal(response.json().result.planDigest,null,text);
     assert.equal(response.json().answer.calculation,undefined);
     assert.equal(response.json().answer.proposal,undefined);assert.equal(await reservations(body.id),0);
   }
-  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(),before);
+  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(a.user),before);
 });
 
 test('R38 stays local with a certified counterfactual parser and enforces the five-branch limit',async t=>{
-  const revision=await ensureUnfilteredRecognitionScope();
-  const before=await financeHash(), sends=[legacyCalls,mockCalls];
+  const a=await cashViewActor('r38-boundary'),revision=0;
+  const before=await financeHash(a.user), sends=[legacyCalls,mockCalls];
   const attempts={tokenization:0,sends:0};
-  const verified=await createServer(config,createRecognitionHttpCounterfactualParserProbe({
+  const verified=await createServer({...config,analyzerNextEmails:[a.user+'@example.test']},createRecognitionHttpCounterfactualParserProbe({
     certificate:certificate(),
     async countTokens(){attempts.tokenization++;throw Error('UNEXPECTED_R38_TOKENIZATION');},
     async complete(){attempts.sends++;throw Error('UNEXPECTED_R38_MODEL_SEND');},
@@ -3076,8 +3080,8 @@ test('R38 stays local with a certified counterfactual parser and enforces the fi
     [segments,['part-1','part-3','part-4','part-5']],
     [[...segments,percent(14)],[]],
   ] as const){
-    const body={...await request(verified,parts.join('; отдельно: ')),globalRevision:revision};
-    const response=await route(verified,body);
+    const body={...await request(verified,parts.join('; отдельно: '),a.cookie,a.generation),globalRevision:revision};
+    const response=await route(verified,body,a.cookie);
     assert.equal(response.statusCode,200,response.body);
     const reply=response.json();
     assert.equal(reply.result.understandingCalls,0);
@@ -3097,7 +3101,7 @@ test('R38 stays local with a certified counterfactual parser and enforces the fi
   }
   assert.deepEqual(attempts,{tokenization:0,sends:0});
   assert.deepEqual([legacyCalls,mockCalls],sends);
-  assert.equal(await financeHash(),before);
+  assert.equal(await financeHash(a.user),before);
 });
 
 test('safe control diagnostics recognize an exact durable local calculation without exposing private evidence', async () => {

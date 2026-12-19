@@ -10,7 +10,7 @@ import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter,exactTemporalRead} from './read-filters.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
+import {explicitNewTaskBody,freshTaskParsingState,nowDiscourseParticle} from './independent-composition.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {readScopeWithoutPeriod} from './source-intent.ts';
 
@@ -497,6 +497,7 @@ function simpleActive(state:State):ReadTask|undefined{
 }
 /** Cheap, complete clauses only. Remain on the reviewed path for anything
  * with an unrecognized condition, ambiguous binding, or unsupported period. */
+const explicitReportShift=new RegExp('^(?:(?:а )?'+nowDiscourseParticle+'|вместо этого)[,:]?\\s+(?:просто\\s+)?(.+)$','iu');
 export function localReportIntent(env:Environment,state:State):ReadIntent|Extract<Intent,{action:'report'|'compare'}>|null{
  const fresh=explicitNewTaskBody(env.question);
  if(fresh!==null){
@@ -508,7 +509,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  // report; a bare period or filter after the marker is still a follow-up.
  // Reparse only a complete read against isolated task state. Never strip
  // an unknown trailing condition or guess the old task's metric.
- const shift=/^(?:(?:а )?теперь|вместо этого)[,:]?\s+(?:просто\s+)?(.+)$/iu.exec(env.question.trim());
+ const shift=explicitReportShift.exec(env.question.trim());
  if(shift&&/^(?:(?:покажи|посчитай|выведи|подбей)\s+)?(?:мои\s+|общие\s+)?(?:расходы|траты|доходы)(?:\s|$)/iu.test(shift[1]!)){
   const next=localReportIntent({...env,question:shift[1]!},freshTaskParsingState(state));
   if(next?.action==='read'&&next.binding.mode==='new'&&next.parameters.metric!==null)return next;

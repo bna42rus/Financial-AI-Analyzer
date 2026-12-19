@@ -144,6 +144,16 @@ function alternatives(raw: string): Alternative[] {
   return result;
 }
 
+/** Classify the spelling only, not its source extent or role. The shared
+ * extraction already owns every maximal numeric fragment. A caller of
+ * this helper must either use the whole issued fragment or separately
+ * prove a registered, unambiguous parse covering the entire compound.
+ * Never scan an arbitrary suffix as a new independent scalar. */
+export function recognitionUnambiguousDecimalSpelling(raw:string):string|null{
+  const result=alternatives(raw);
+  return result.length===1&&result[0]?.kind==='decimal'?result[0].value??null:null;
+}
+
 function readNumberEnvelopes(text:string,budget:RecognitionWorkBudget,quoted:(s:Span)=>boolean):NumberEvidence[] {
   const numbers:NumberEvidence[]=[];
   for (let at = 0; at < text.length;) {
