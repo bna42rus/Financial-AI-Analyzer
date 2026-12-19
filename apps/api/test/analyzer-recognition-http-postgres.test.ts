@@ -858,6 +858,189 @@ test('authenticated explicit cash schedule matches the pinned public initial tur
   assert.deepEqual([legacyCalls,mockCalls],sends);
 });
 
+// Signed receipts are evidence of a past publication, not authority to return a
+// financial figure now. Exercise the real read paths under a real synthetic session.
+async function cashViewActor(label:string){
+  const user='cash-view-'+label,{generation}=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+  const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const open=(write:boolean,beforePublication?:()=>Promise<void>)=>createServer(ownConfig,
+    createRecognitionHttpTestRuntime(undefined,beforePublication,rememberStages,write?{writeCashInspectionView:true}:undefined));
+  const head=async(chatId:string)=>(await pg.owner.query(
+    'SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,chatId])).rows[0]?.conversation;
+  const stateOf=async(id:string)=>(await pg.owner.query(
+    'SELECT state FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,id])).rows[0]?.state;
+  return {user,generation,cookie,open,head,stateOf};
+}
+
+test('authenticated saved cash views re-open the native parent and never persist a duplicate amount',async t=>{
+  const a=await cashViewActor('read'),server=await a.open(true),reader=await a.open(false);
+  t.after(()=>Promise.all([server.close(),reader.close()]).then(()=>undefined));
+  const {user,cookie}=a,actor={...a,server},sends=[legacyCalls,mockCalls],financial=await financeHash(user);
+  const cases=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url),'utf8'))
+    .scenarios.filter(row=>row.id.startsWith('cash-plan-and-shortage-'));
+  // These are the frozen second-turn texts, not a claim that the full legacy
+  // calculation schema or the ambiguous frozen third-turn question is implemented.
+  const oracle:Record<string,string|null>={
+    'cash-plan-and-shortage-baseline':'2026-12-10: −1 000,00 ₽',
+    'cash-plan-and-shortage-conversational':'2026-12-12: −1 000,00 ₽',
+    'cash-plan-and-shortage-structural':'2026-12-13: −1 500,00 ₽',
+    'cash-plan-and-shortage-boundary':null,
+  };
+  assert.deepEqual(cases.map(c=>c.id).sort(),Object.keys(oracle).sort());
+  type Body=Awaited<ReturnType<typeof request>>;
+  async function shown(view:Body){
+    const res=await call(reader,'/finance/analyzer-state',{chatId:view.chatId},cookie);
+    assert.equal(res.statusCode,200,res.body);
+    const message=res.json().chats.find((row:{id:string})=>row.id===view.chatId)?.messages.find((m:{id:string})=>m.id===view.id);
+    assert.ok(message,view.id);return message;
+  }
+  async function blocked(view:Body){
+    const res=await route(reader,view,cookie);assert.equal(res.statusCode,409,res.body);
+    const historical=await shown(view);assert.equal(historical.recognitionDisplay.kind,'historical_unavailable');
+    assert.doesNotMatch(historical.answer.text,/₽|2026-12-|сохранённого кассового сценария/u);
+  }
+  async function checkedView(view:Body,native:Body,digest:string,kind:'cash_shortage_days'|'cash_minimum_opening'){
+    const post=await route(server,view,cookie);assert.equal(post.statusCode,200,post.body);
+    const {answer,result}=post.json();
+    assert.equal(result.status,'planless');assert.equal(result.planDigest,null);assert.equal(result.replayed,false);
+    assert.equal(result.understandingCalls,0);assert.equal(answer.mode,'deterministic');
+    assert.match(answer.text,/не сведения о реальных счетах/u);
+    for(const field of ['calculation','query','analysis','proposal','widget','result','report'])assert.equal(answer[field],undefined,field);
+    const row=(await pg.owner.query(`SELECT t.reply,t.expected,m.answer,j.receipt,a.conversation
+      FROM finance.analyzer_task_request t JOIN finance.analyzer_message m ON (t.user_id,t.id)=(m.user_id,m.id)
+      JOIN finance.assistant_run j ON (t.user_id,t.id)=(j.user_id,j.request_id)
+      JOIN finance.assistant_conversation a ON (t.user_id,t.chat_id)=(a.user_id,a.chat_id)
+      WHERE t.user_id=$1 AND t.id=$2`,[user,view.id])).rows[0];
+    assert.ok(row);assert.equal(row.conversation.head,view.id);assert.equal(row.expected.cashInspectionView,kind);
+    assert.deepEqual(row.answer,row.reply.answer);assert.deepEqual(row.receipt.result.reply,row.reply);
+    assert.equal(row.answer.text,'Просмотр сохранённого кассового сценария.');
+    const {staged}=row.receipt.result;assert.equal(staged.execution,null);assert.equal(staged.planDigest,null);
+    assert.deepEqual(row.receipt.calls,[]);assert.equal(staged.outcomes.length,1);
+    const [branch]=staged.outcomes;assert.equal(branch.status,'view_ready');
+    const descriptor=branch.output;
+    assert.deepEqual(Object.keys(descriptor).sort(),['version','view','frame','parent','parentPlanDigest'].sort());
+    assert.equal(descriptor.version,'cashneuro-recognition-saved-view/1');assert.equal(descriptor.view,kind);
+    assert.equal(descriptor.parent.head,native.id);assert.equal(descriptor.parentPlanDigest,digest);
+    assert.equal(descriptor.frame.requestId,view.id);
+    // Inspect the secondary publication, never the original, which rightly owns its amounts.
+    assert.doesNotMatch(JSON.stringify(row),/₽|2026-12-(?:10|12|13):|closingMinor|shortageDays|minimumOpeningMinor|additionalReserveMinor/u);
+    const replay=await route(reader,view,cookie);assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,answer);
+    const current=await shown(view);assert.equal(current.recognitionDisplay.kind,'current_verified');assert.deepEqual(current.answer,answer);
+    assert.equal((await route(reader,view,foreignCookie)).statusCode,403);
+    assert.equal((await call(reader,'/finance/analyzer-state',{chatId:view.chatId},foreignCookie)).statusCode,404);
+    assert.equal(await messages(view.id),1);assert.equal(await reservations(view.id),0);assert.equal(observedStages.has(view.id),false);
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,view.id]),0);
+    return answer.text as string;
+  }
+  let stale:Body|undefined;
+  for(const entry of cases){
+    const {requestBody:parent,reply}=await checkedLocal(entry.turns[0]!.text,0,actor);
+    const follow=nextTurn(parent,entry.turns[1]!.text);
+    const text=(await checkedView(follow,parent,reply.result.planDigest,'cash_shortage_days')).replace(/\s+/gu,' ');
+    const expected=oracle[entry.id];
+    // Exactly the negative day/close pairs, not all events or an invented shortfall.
+    assert.deepEqual(text.match(/\d{4}-\d{2}-\d{2}: [−-]?[\d ]+,\d{2} ₽/gu)??[],expected?[expected]:[]);
+    if(!expected)assert.match(text,/дефицита нет/u);
+    if(entry.id.endsWith('-baseline')){
+      const minimum=nextTurn(follow,'Сколько денег нужно на начало этого кассового плана?');
+      assert.match(await checkedView(minimum,parent,reply.result.planDigest,'cash_minimum_opening'),/6\s000,00 ₽/u);
+      await blocked(follow);
+      const deleted=await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,parent.id]);
+      assert.equal(deleted.rowCount,1);await blocked(minimum);
+    }else if(entry.id.endsWith('-conversational')){
+      const replacement=nextTurn(follow,shareQuestion),other=await route(server,replacement,cookie);
+      assert.equal(other.statusCode,200,other.body);assert.equal(other.json().answer.calculation.kind,'percentage');
+      await blocked(follow);
+      const wrongParent=nextTurn(replacement,follow.text),rejected=await route(server,wrongParent,cookie);
+      assert.equal(rejected.statusCode,409,rejected.body);assert.equal(await a.stateOf(wrongParent.id),undefined);
+      assert.equal(await messages(wrongParent.id),0);assert.equal(await reservations(wrongParent.id),0);
+      assert.equal((await a.head(parent.chatId)).head,replacement.id);
+    }else if(entry.id.endsWith('-boundary'))stale=follow;
+  }
+  assert.ok(stale);
+  const changed=await call(server,'/finance/analyzer-context',{generation:a.generation,
+    change:{id:randomUUID(),revision:0,filter:{},touched:['period']}},cookie);
+  assert.equal(changed.statusCode,200,changed.body);await blocked(stale);
+  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),financial);
+});
+
+test('interrupted saved cash view resumes once; disabling its writer releases only the abandoned claim',async t=>{
+  const a=await cashViewActor('recovery'),{user,cookie}=a,sends=[legacyCalls,mockCalls],financial=await financeHash(user);
+  let stop=false,interruptions=0;
+  const server=await a.open(true),off=await a.open(false),interrupted=await a.open(true,async()=>{
+    if(stop){stop=false;interruptions++;throw Error('Synthetic loss immediately before cash view C10');}
+  });
+  t.after(()=>Promise.all([server.close(),off.close(),interrupted.close()]).then(()=>undefined));
+  const actor={...a,server},ask='В какие дни может не хватить денег на известные платежи';
+  const manual='Кассовый план: начальная сумма 5000 рублей; начиная с 2026-12-10; по дату 2026-12-20; события 2026-12-10 расход 6000 рублей';
+  const orphan=await request(server,ask,cookie,a.generation);
+  const refused=await route(server,orphan,cookie);assert.equal(refused.statusCode,409,refused.body);
+  assert.equal(await a.stateOf(orphan.id),undefined);assert.equal(await messages(orphan.id),0);assert.equal(await reservations(orphan.id),0);
+  for(const path of ['resume','rollback','rollback-new'] as const){
+    const {requestBody:parent}=await checkedLocal(manual,0,actor),before=await a.head(parent.chatId),child=nextTurn(parent,ask);
+    stop=true;const stopped=await route(interrupted,child,cookie);assert.equal(stopped.statusCode,409,stopped.body);
+    assert.equal(stop,false,'an interrupted C10, not early admission denial');
+    assert.equal(await a.stateOf(child.id),'pending');assert.deepEqual(await a.head(parent.chatId),before);
+    assert.equal(await messages(child.id),0);assert.equal(await reservations(child.id),0);
+    if(path==='resume'){
+      const yes=await route(server,child,cookie);assert.equal(yes.statusCode,200,yes.body);
+      assert.equal(yes.json().result.status,'planless');assert.equal(yes.json().result.understandingCalls,0);
+      assert.match(yes.json().answer.text,/2026-12-10/u);
+      const replay=await route(off,child,cookie);assert.equal(replay.statusCode,200,replay.body);
+      assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,yes.json().answer);
+      assert.equal(await a.stateOf(child.id),'completed');assert.equal(await messages(child.id),1);
+      assert.equal((await a.head(parent.chatId)).head,child.id);
+    }else{
+      if(path==='rollback'){
+        const denied=await route(off,child,cookie);assert.equal(denied.statusCode,409,denied.body);
+        assert.match(denied.body,/AI_REQUEST_CANCELLED/u);assert.deepEqual(await a.head(parent.chatId),before);
+        assert.equal(await a.stateOf(child.id),'cancelled');
+      }
+      const replacement=nextTurn(parent,shareQuestion),ordinary=await route(off,replacement,cookie);
+      assert.equal(ordinary.statusCode,200,ordinary.body);assert.equal(ordinary.json().answer.calculation.kind,'percentage');
+      assert.equal((await a.head(parent.chatId)).head,replacement.id);
+      assert.equal(await a.stateOf(child.id),'cancelled');assert.equal(await messages(child.id),0);
+      assert.equal(await reservations(replacement.id),0);
+    }
+    assert.equal(await reservations(child.id),0);
+  }
+  // Writer rollback while the original still owns a live lease is not failure
+  // recovery. A concurrent ordinary request must neither cancel it nor steal focus.
+  const leasedParent=(await checkedLocal(manual,0,actor)).requestBody;
+  const leasedChild=nextTurn(leasedParent,ask),competing=nextTurn(leasedParent,shareQuestion);
+  const gate=()=>{let resolve!:()=>void;const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve};};
+  const started=gate(),release=gate();
+  const paused=await a.open(true,async()=>{started.resolve();await release.promise;});
+  t.after(()=>paused.close());
+  const running=Promise.resolve(route(paused,leasedChild,cookie));
+  try{
+    await Promise.race([started.promise,running.then(response=>{throw Error('Cash C10 not reached: '+response.body);})]);
+    for(const body of [leasedChild,competing]){
+      const busy=await route(off,body,cookie);assert.equal(busy.statusCode,409,busy.body);
+      assert.match(busy.body,/AI_REQUEST_IN_PROGRESS/u);assert.equal(await messages(body.id),0);assert.equal(await reservations(body.id),0);
+    }
+    assert.equal(await a.stateOf(competing.id),undefined);assert.equal(await a.stateOf(leasedChild.id),'pending');
+    assert.equal((await a.head(leasedParent.chatId)).head,leasedParent.id);
+  }finally{release.resolve();await running;}
+  const committed=await running;assert.equal(committed.statusCode,200,committed.body);
+  assert.equal((await a.head(leasedParent.chatId)).head,leasedChild.id);assert.equal(await messages(leasedChild.id),1);
+
+  // Successful admission is not enough: remove only this synthetic parent's
+  // authoritative message after resolution but immediately before publication.
+  const erased=(await checkedLocal(manual,0,actor)).requestBody,erasedChild=nextTurn(erased,ask);
+  let removed=0;
+  const lost=await a.open(true,async()=>{
+    removed+=(await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,erased.id])).rowCount??0;
+  });
+  t.after(()=>lost.close());
+  const aborted=await route(lost,erasedChild,cookie);assert.equal(aborted.statusCode,409,aborted.body);
+  assert.equal(removed,1);assert.equal((await a.head(erased.chatId)).head,erased.id);
+  assert.equal(await messages(erasedChild.id),0);assert.equal(await reservations(erasedChild.id),0);
+  assert.equal(interruptions,3);assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),financial);
+});
+
 test('server evidence covers each truly independent native/ledger root in source order; partial is not exact', async () => {
   for (const swap of [false, true]) {
     const { requestBody, reply, artifacts } = await checkedLocal((swap ? [ledgerMonth, shareQuestion] : [shareQuestion, ledgerMonth]).join(swap ? '; независимо друг от друга: ' : parallel));

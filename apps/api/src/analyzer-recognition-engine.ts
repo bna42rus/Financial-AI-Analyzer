@@ -25,6 +25,9 @@ import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recogn
 import { recognitionContract } from './analyzer-recognition-dispatch.ts';
 import type { RecognitionCertificate } from './analyzer-recognition-dispatch.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import { decodeRecognitionSavedViewReceipt, inspectRecognitionSavedViewStaging, recognitionSavedCashViewPlaceholder }
+  from './analyzer-recognition-saved-view-receipt.ts';
+import type { RecognitionSavedViewReceipt } from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
 import { categoryLedgerCoverageNote, recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
@@ -90,6 +93,7 @@ type Runtime = Readonly<{
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
+  writeCashInspectionView?:true;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
 const counterfactualParserProbes = new WeakSet<Runtime>();
@@ -109,7 +113,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true}>,
+  options?: Readonly<{writeSavingsHorizonClarification?:true;writeCashInspectionView?:true}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -119,7 +123,8 @@ export function createRecognitionHttpTestRuntime(
     return complete(options.body);
   };
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
-    ...(options?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}) });
+    ...(options?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
+    ...(options?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}) });
   testRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
@@ -402,6 +407,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let glossaryPorts: ReturnType<typeof recognitionGlossaryPorts> | null = null;
   let ledgerHead: RecognitionLedgerHead | null = null;
   let isolatedPair: RecognitionIsolatedLocalPair | null = null;
+  let cashInspection: RecognitionSavedViewReceipt | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
     (!isolatedPair || isRecognitionIsolatedLocalPair(isolatedPair,source)) &&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
@@ -453,6 +459,21 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     extract: requireSource,
     bind: async (sourceReceipt, frame, budget) => {
+      if (context.requiresCashInspectionView) {
+        // An admitted saved inspection is a different C10 operation. Never
+        // degrade it to a new calculation, an unrelated reply or model routing.
+        if (runtime.writeCashInspectionView!==true || !source || !isIssuedRecognitionExtractionSource(source) ||
+          source.frame.requestId!==frame.requestId || source.frame.sourceDigest!==frame.sourceDigest ||
+          source.frame.basisDigest!==frame.basisDigest) return refused();
+        const raw=await context.readRecognitionCashInspectionView(source,frame.basis,budget);
+        const receipt=decodeRecognitionSavedViewReceipt(raw,source.frame);
+        if(!receipt || (receipt.view!=='cash_shortage_days' && receipt.view!=='cash_minimum_opening'))return refused();
+        cashInspection=receipt;
+        return {...sourceReceipt,partition:'exact_partition',branches:[{id:'request',mode:'view',nodes:[],facts:{
+          origin:'local',access:'allowed',schemaOK:true,proof:'true',sourceIntact:true,effect:false,
+          modelPermitted:false,budgetAvailable:false,
+        }}]};
+      }
       if (source && isIssuedRecognitionExtractionSource(source)) {
         const issuedSource = source;
         const bindLeaf = (span?: Segment) => {
@@ -639,7 +660,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         fullCoverage: true, localPreserved: true, branches: [detectorBranch('request', mockProof, 'model', true)] };
     },
     resolveData: refused,
-    resolveViewsAndCommands: refused,
+    resolveViewsAndCommands: async (branches,_source,frame) => {
+      const row=branches.length===1?branches[0]:undefined;
+      const receipt=cashInspection;
+      if(!context.requiresCashInspectionView || !source || !isIssuedRecognitionExtractionSource(source) ||
+        !receipt || !decodeRecognitionSavedViewReceipt(receipt,frame) || row?.id!=='request' || row.mode!=='view' ||
+        row.nodes.length || dispatched || proofs.length || plan) return refused();
+      return [{id:'request',status:'view_ready',output:receipt}];
+    },
     graph: async outcomes => {
       if(isolatedPair){
         if(!sourceProofCurrent()||!matchesPairOutcomes(isolatedPair,outcomes))return refused();
@@ -705,6 +733,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     }),
     commit: async (ticket, staged, stillCurrent) => {
       if (ticket !== localTicket || staged.planDigest !== (plan?.planDigest ?? null) || !await stillCurrent()) return false;
+      if(context.requiresCashInspectionView){
+        if(!cashInspection || !source || !isIssuedRecognitionExtractionSource(source) || plan || dispatched || proofs.length)return false;
+        const view=inspectRecognitionSavedViewStaging(staged,source.frame);
+        if(view.status!=='marked_view'||!isDeepStrictEqual(view.receipt,cashInspection))return false;
+        await runtime.beforePublication?.();
+        return context.commit(staged,{registryVersion,mode:'deterministic',text:recognitionSavedCashViewPlaceholder},[],deadline,[]);
+      }
       const transactions = new Set<string>(), files = new Set<string>(), ledgerRows: RootOutput[] = [];
       for (const row of staged.execution?.outputs ?? []) {
         const p = proofs.find(p => p.node.id === row.id);

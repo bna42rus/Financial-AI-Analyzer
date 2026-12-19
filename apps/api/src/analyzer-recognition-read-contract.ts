@@ -5,7 +5,9 @@ export const recognitionCheckpointVersion='cashneuro-recognition-checkpoint/1';
 export type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
 export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-gap/2';
 export const savingsHorizonClarificationNotice='ANALYZER_SAVINGS_HORIZON_REQUIRED';
-export type Expected={clarificationProtocol?:typeof savingsHorizonClarificationVersion;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
+export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash_shortage_days'||v==='cash_minimum_opening';
+export type Expected={cashInspectionView?:CashInspectionMode;clarificationProtocol?:typeof savingsHorizonClarificationVersion;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */
 export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {
