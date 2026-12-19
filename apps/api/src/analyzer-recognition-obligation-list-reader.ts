@@ -1,10 +1,12 @@
 import type { PoolClient } from 'pg';
+import { uuid } from '../../../packages/finance-core/src/model.ts';
 import type { TaskScope } from '../../../packages/analyzer/src/task-context.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { plannedObligationLockedOwnerSql } from './analyzer-recognition-obligation-list-edges.ts';
 import { verifyRecognitionPlannedObligationSource } from './analyzer-recognition-obligation-list-source.ts';
 import type { RecognitionPlannedObligationSource } from './analyzer-recognition-obligation-list-source.ts';
+import type { PlannedObligationBookRead } from './analyzer-recognition-obligation-list-lineage.ts';
 import { materializeRecognitionPlannedObligationList } from './analyzer-recognition-obligation-list-lineage.ts';
 import { snapshotProof as recognitionGlobalSnapshotProof } from './analyzer-recognition-publication-reader.ts';
 import { pgRevision } from './analyzer-recognition-read-contract.ts';
@@ -22,7 +24,7 @@ import { HttpError } from './types.ts';
 const pinnedScope=`
  SELECT w.generation,w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",
    chat.epoch AS "chatEpoch",chat.erasure_revision::text AS "erasureRevision",p.timezone,
-   g.generation AS "globalGeneration",g.revision::text AS "globalRevision",g.snapshot,g.invalidated
+   g.generation AS "globalGeneration",g.revision::text AS "globalRevision",g.snapshot,g.invalidated,clock_timestamp() AS "observedAt"
  FROM finance.workspace w
  JOIN identity.auth_user u ON u.id=w.user_id
  JOIN identity.security_state s ON s.user_id=w.user_id
@@ -37,21 +39,19 @@ const pinnedScope=`
        ELSE s.indefinite OR s.access_end>clock_timestamp() END`;
 
 type Stamps={generation:string;dataRevision:string;accessRevision:string;chatEpoch:string;erasureRevision:string;timezone:string;
-  globalGeneration:string;globalRevision:string;snapshot:unknown;invalidated:boolean};
+  globalGeneration:string;globalRevision:string;snapshot:unknown;invalidated:boolean;observedAt:unknown};
 
-/** Ephemeral selected terms and private lineage ONLY, not a C09 receipt,
- * financial reference, HTTP result, storage/replay permission or alternate
- * authorization entry point. The trusted caller keeps the same transaction
- * open and performs the usual final current check. Until C10 has verified
- * obligation dependencies and their deletion/restore rules, do not persist
- * or return these terms from the user-facing interface. */
-export async function readRecognitionPlannedObligationListLocked(db:PoolClient,scope:Readonly<TaskScope>,
-  proof:RecognitionPlannedObligationSource,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
-  if(!verifyRecognitionPlannedObligationSource(proof,source,basis)||basis.globalScope!=='unfiltered'||
-    scope.ownerId!==basis.ownerId||scope.chatId!==basis.chatId||scope.chatEpoch!==basis.chatEpoch||scope.generation!==basis.generation||
-    !pgRevision(basis.dataRevision)||!pgRevision(basis.accessRevision)||!pgRevision(basis.erasureRevision))return null;
+/** Common bounded input. Same-transaction tenant and existing lock checks
+ * precede the single schedule-table read. Nothing here issues display rights. */
+export async function readRecognitionPlannedObligationBookLocked(db:PoolClient,scope:Readonly<TaskScope>,
+  basis:JsonObject,budget:RecognitionWorkBudget):Promise<Readonly<{read:PlannedObligationBookRead;observedAt:unknown}>|null>{
+  if(basis.globalScope!=='unfiltered'||scope.ownerId!==basis.ownerId||scope.chatId!==basis.chatId||
+    scope.chatEpoch!==basis.chatEpoch||scope.generation!==basis.generation||!pgRevision(basis.dataRevision)||
+    !pgRevision(basis.accessRevision)||!pgRevision(basis.erasureRevision))return null;
   try{
     budget.tick();
+    if(typeof scope.ownerId!=='string'||!scope.ownerId||scope.ownerId.length>256||/[\x00-\x1f\x7f]/u.test(scope.ownerId)||
+      uuid(scope.chatId)!==scope.chatId||uuid(scope.chatEpoch)!==scope.chatEpoch||uuid(scope.generation)!==scope.generation)return null;
     const {rows}=await db.query<Stamps>(pinnedScope,[scope.ownerId,scope.chatId]);
     const current=rows.length===1?rows[0]:undefined;
     if(!current||current.invalidated!==false||current.generation!==scope.generation||current.globalGeneration!==scope.generation||
@@ -62,11 +62,25 @@ export async function readRecognitionPlannedObligationListLocked(db:PoolClient,s
     const global=recognitionGlobalSnapshotProof(current.snapshot,globalRevision);
     if(global.globalScope!=='unfiltered'||global.globalSnapshotDigest!==basis.globalSnapshotDigest)return null;
     const book=await obligationBook(db,scope.ownerId,current.generation,true);
-    return materializeRecognitionPlannedObligationList(proof,source,basis,{complete:true,book,pin:{...scope,globalRevision,
-      globalSnapshotDigest:global.globalSnapshotDigest,dataRevision:current.dataRevision,accessRevision:current.accessRevision,
-      erasureRevision:current.erasureRevision,timezone:current.timezone}},budget);
+    if(book.entries.length>120)return null;
+    return {read:{complete:true,book,pin:{...scope,globalRevision,globalSnapshotDigest:global.globalSnapshotDigest,
+      dataRevision:current.dataRevision,accessRevision:current.accessRevision,erasureRevision:current.erasureRevision,timezone:current.timezone}},
+      observedAt:current.observedAt};
   }catch(error){
     if(error instanceof RecognitionWorkLimit||error instanceof TypeError||error instanceof HttpError&&error.code==='AI_CONTEXT_CHANGED')return null;
     throw error;
   }
+}
+
+/** Ephemeral selected terms and private lineage ONLY, not a C09 receipt,
+ * financial reference, HTTP result, storage/replay permission or alternate
+ * authorization entry point. The trusted caller keeps the same transaction
+ * open and performs the usual final current check. Until C10 has verified
+ * obligation dependencies and their deletion/restore rules, do not persist
+ * or return these terms from the user-facing interface. */
+export async function readRecognitionPlannedObligationListLocked(db:PoolClient,scope:Readonly<TaskScope>,
+  proof:RecognitionPlannedObligationSource,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+  if(!verifyRecognitionPlannedObligationSource(proof,source,basis))return null;
+  const snapshot=await readRecognitionPlannedObligationBookLocked(db,scope,basis,budget);
+  return snapshot?materializeRecognitionPlannedObligationList(proof,source,basis,snapshot.read,budget):null;
 }

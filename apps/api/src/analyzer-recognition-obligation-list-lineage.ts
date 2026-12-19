@@ -41,21 +41,28 @@ function pinMatches(read:PlannedObligationBookRead,basis:JsonObject){
   try{new Intl.DateTimeFormat('ru-RU',{timeZone:p.timezone});}catch{return false;}
   return pinKeys.every(key=>Object.hasOwn(basis,key)&&p[key]===basis[key]);
 }
+/** One checked schedule book for saved-term projections. No payment or
+ * history channel can be inferred from these entries. */
+export function validateRecognitionPlannedObligationBook(read:PlannedObligationBookRead,basis:JsonObject,budget:RecognitionWorkBudget){
+  if(!pinMatches(read,basis)||!Array.isArray(read.book.entries)||read.book.entries.length>120)return null;
+  const ids=new Set<string>(),labels=new Set<string>(),entries:Obligation[]=[];
+  for(const row of read.book.entries){
+    budget.tick();
+    if(!ownFields(row,['id','revision','enabled','entry'])||!uuidExact(row.id)||ids.has(row.id)||
+       !validRevision(row.revision)||typeof row.enabled!=='boolean')return null;
+    const entry=parseObligationEntry(row.entry),key=obligationLabelKey(entry.label);
+    if(entry.firstDate.startsWith('0000-')||entry.endDate?.startsWith('0000-')||!key||labels.has(key))return null;
+    ids.add(row.id);labels.add(key);entries.push({id:row.id,revision:row.revision,enabled:row.enabled,entry});
+  }
+  return entries;
+}
 export function materializeRecognitionPlannedObligationList(proof:RecognitionPlannedObligationSource,source:RecognitionExtractionSource,basis:JsonObject,
   read:PlannedObligationBookRead,budget:RecognitionWorkBudget){
   if(!verifyRecognitionPlannedObligationSource(proof,source,basis))return null;
   try{
     budget.tick();
-    if(!pinMatches(read,basis)||!Array.isArray(read.book.entries)||read.book.entries.length>120)return null;
-    const ids=new Set<string>(),labels=new Set<string>(),entries:Obligation[]=[];
-    for(const row of read.book.entries){
-      budget.tick();
-      if(!ownFields(row,['id','revision','enabled','entry'])||!uuidExact(row.id)||ids.has(row.id)||
-         !validRevision(row.revision)||typeof row.enabled!=='boolean')return null;
-      const entry=parseObligationEntry(row.entry),key=obligationLabelKey(entry.label);
-      if(entry.firstDate.startsWith('0000-')||entry.endDate?.startsWith('0000-')||!key||labels.has(key))return null;
-      ids.add(row.id);labels.add(key);entries.push({id:row.id,revision:row.revision,enabled:row.enabled,entry});
-    }
+    const entries=validateRecognitionPlannedObligationBook(read,basis,budget);
+    if(!entries)return null;
     const {scope,names,settlementMode}=proof.selection;
     // Shared selector verifies exact normalized unique labels. No default to
     // all and no hit on a guessed ID, near label or failed exclusion. Paused
