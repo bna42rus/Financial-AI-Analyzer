@@ -4,6 +4,7 @@ import {reconcile} from '../../../packages/finance-core/src/graph.ts';
 import {metricAmount,metricMatches} from '../../../packages/finance-core/src/metrics.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
 import type {Account,BankDate,Graph,Operation,Semantics} from '../../../packages/finance-core/src/model.ts';
+import {recognitionObservedPrefixMaxDays} from './analyzer-recognition-read-contract.ts';
 
 type Scope=Readonly<{
  ownerId:string;generation:string;dataRevision:string;configRevision:string;accessRevision:string;
@@ -40,7 +41,7 @@ export function proveRecognitionObservedPrefixWindow(scope:Readonly<{timezone:st
  try{
   if(!validDay(scope.from)||!validDay(pgDay)||!validInstant(scope.asOf))return null;
   const wall=wallClock(scope.timezone),asOf=Date.parse(scope.asOf),until=wall(asOf)?.slice(0,10);
-  if(until!==pgDay||scope.from>pgDay||(Date.parse(pgDay)-Date.parse(scope.from))/dayMs>=3660)return null;
+  if(until!==pgDay||scope.from>pgDay||(Date.parse(pgDay)-Date.parse(scope.from))/dayMs>=recognitionObservedPrefixMaxDays)return null;
   const midnight=scope.from+'T00:00:00',nominal=Date.parse(midnight+'Z'),offsets=new Set<number>();
   for(let h=-36;h<=36;h+=3){
    const at=nominal+h*3_600_000,local=wall(at);

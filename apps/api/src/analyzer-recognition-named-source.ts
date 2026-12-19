@@ -32,6 +32,7 @@ export function splitNamedSource(text:string,span:Span,delimiter:string,max:numb
   result.push(last);return result;
 }
 
+type NamedStructure<K extends string>={operation:Span;intent:Span;fields:Map<K,{label:Span;rhs:Span}>};
 const maxNamedSource=1000;
 const header=/^(?:(посчитай|рассчитай) )?([^:]+): */du;
 /** One title and a bounded set of exact, non-repeating, semicolon-delimited
@@ -39,13 +40,15 @@ const header=/^(?:(посчитай|рассчитай) )?([^:]+): */du;
  * Nested slots get their own local delimiters only inside the chosen field. */
 export function readRecognitionNamedSource<K extends string>(
   source:Source,titles:readonly string[],labels:Readonly<Record<K,string>>,budget:RecognitionWorkBudget,
+  permitsEntityShadows?:(structure:NamedStructure<K>)=>boolean,
 ) {
   if(!isIssuedRecognitionExtractionSource(source))return null;
   const {text,lexical,syntax}=source.evidence;
   const colon=text.indexOf(':');
   if(text.length>maxNamedSource||colon<1||colon>70)return null;
   budget.tick(text.length+lexical.length);
-  if(syntax.length||lexical.some(x=>x.kind==='entity'))return null;
+  const hasEntities=lexical.some(x=>x.kind==='entity');
+  if(syntax.length||hasEntities&&!permitsEntityShadows)return null;
   const {value,spans}=foldRecognitionText(text);
   const title=header.exec(value);
   if(!title||!titles.includes(title[2]!.trim()))return null;
@@ -73,7 +76,8 @@ export function readRecognitionNamedSource<K extends string>(
     if(rhs>=clause.end)return null;
     fields.set(key,{label:sourceSpan(clause.start,stop),rhs:sourceSpan(rhs,clause.end)});
   }
-  return {operation,intent,fields};
+  const result={operation,intent,fields};
+  return hasEntities&&permitsEntityShadows?.(result)!==true?null:result;
 }
 
 /** The ISO date is the whole span of a registered date role, including when

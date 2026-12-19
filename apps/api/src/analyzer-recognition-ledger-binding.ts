@@ -14,13 +14,15 @@ import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import type { RecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import { isIssuedRecognitionCatalogSource } from './analyzer-recognition-entity-source.ts';
+import { pgRevision, recognitionObservedPrefixMaxDays } from './analyzer-recognition-read-contract.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { isIssuedRecognitionExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
 import type { ExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
-import { recognitionUnsignedWordCardinal } from './analyzer-recognition-word-numbers.ts';
+import { recognitionUnsignedWordCardinal, recognitionUnsignedCalendarDayCardinal } from './analyzer-recognition-word-numbers.ts';
 
 type Evidence = RecognitionExtractionSource['evidence'];
 type Span = Readonly<{ start: number; end: number }>;
@@ -33,7 +35,9 @@ type PeriodRead = Period | MonthReference;
 type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span; grouping?: Span }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
 type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span }>;
-type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods: ParsedPeriod[] }>;
+type ObservedPeriod = Readonly<{kind:'today'|'this_week'}>|Readonly<{kind:'last_days';days:number}>;
+type ParsedObserved = Readonly<{metric:MetricHit; core:Span; period:ObservedPeriod; periodSpan:Span}>;
+type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods: ParsedPeriod[]; observed:ParsedObserved[] }>;
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
@@ -191,10 +195,10 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
 /** All tokens come from the already issued v4 evidence. Only closed grammatical
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
-function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups',
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed',
   segment?: RecognitionLedgerSegment, detachedQuote?: Span, permitUnqualifiedCivilWindow=false): ParsedTurn {
   const { text } = evidence;
-  const empty = { standalone: [], edits: [], periods: [] };
+  const empty = { standalone: [], edits: [], periods: [], observed: [] };
   const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
   // This leaf does not certify quoting/group scope. In particular a pair of
   // delimiters outside the selected span can give the whole span another meaning.
@@ -269,7 +273,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   // midnight checks still own admission; no clock override or data lookup.
   const civilWindows=new Map<number,ParsedPeriod>();
   const original=text.slice(begin,limit);
-  if(/[0-9]/u.test(original)){
+  if(mode!=='observed'&&/[0-9]/u.test(original)){
     budget.tick(original.length);
     for(const shape of civilDayWindowSurfaces(original)){
       budget.tick();
@@ -289,6 +293,46 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
         throw error;
       }
     }
+  }
+  // The civil prefix is a separate typed calendar role, never an ordinary
+  // date-only interval whose end secretly means a clock instant.
+  function observedCandidates(p:number){
+    const begin=skip(p),at=word(begin,'за')??begin;
+    const found:{span:Span;period:ObservedPeriod}[]=[];
+    const append=(end:number,period:ObservedPeriod)=>{
+      budget.tick();
+      if(complete(end))found.push({span:{start:begin,end},period});
+    };
+    const form=(m:Span)=>surface(text.slice(m.start,m.end));
+    for(const t of tokens(at,'marker',todayKey))if(form(t)==='сегодня')append(t.end,{kind:'today'});
+    for(const marker of tokens(at,'marker',observedCurrentKey)){
+      if(!['эту','текущую'].includes(form(marker)))continue;
+      for(const unit of tokens(word(marker.end,'календарную')??marker.end,'unit',weekKey))
+        if(form(unit)==='неделю')append(unit.end,{kind:'this_week'});
+    }
+    for(const marker of tokens(at,'marker',observedLastKeys)){
+      const markerForm=form(marker);
+      if(markerForm!=='последние'&&markerForm!=='последний')continue;
+      const start=skip(marker.end),spelled=wordCounts.get(start),digits=number(start);
+      const alternatives=digits?.alternatives;
+      const count=spelled?recognitionUnsignedCalendarDayCardinal(spelled):
+        digits&&/^(?:[1-9][0-9]{0,3}|[1-9][ \u00a0\u202f][0-9]{3})$/u.test(digits.raw)&&
+        alternatives?.length===1&&alternatives[0]?.kind==='decimal'?Number(alternatives[0].value):null;
+      const end=spelled?.end??digits?.end;
+      if(count===null||!Number.isSafeInteger(count)||count<1||count>recognitionObservedPrefixMaxDays||
+         end===undefined||!horizontal.test(text[end]??'')||markerForm==='последний'&&count!==1)continue;
+      const few=[2,3,4].includes(count%10)&&!(count%100>=12&&count%100<=14),one=count%10===1&&count%100!==11;
+      const noun=one?'день':few?'дня':'дней';
+      const label=word(end,markerForm==='последний'?'календарный':'календарных');
+      for(const unit of tokens(label??end,'unit',dayKey)){
+        if(form(unit)!==noun)continue;
+        append(unit.end,{kind:'last_days',days:count});
+        const comma=skip(unit.end),including=word(text[comma]===','?comma+1:unit.end,'включая');
+        if(including!==null)for(const t of tokens(including,'marker',todayKey))
+          if(form(t)==='сегодня')append(t.end,{kind:'last_days',days:count});
+      }
+    }
+    return found;
   }
   function candidates(p: number, prefixGrouping?:Span): ParsedPeriod[] {
     const out: ParsedPeriod[] = [];
@@ -440,11 +484,21 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     if (!conflict && (readCollision || arithmeticRequests.has(form)))
       prefixes.push({ end: action.end, requiresAmount: readCollision&&mode!=='category_groups' });
   }
-  const out: Parsed[] = [];
+  const out: Parsed[] = [],observed:ParsedObserved[]=[];
   function consumeMetric(m: Lexical) {
     budget.tick();
     if (m.kind !== 'metric' || !metrics.has(m.key) ||
         (byStart.get(m.start) ?? []).some(x => x.kind === 'metric' && x.key !== m.key && x.end >= m.end)) return;
+    if(mode==='observed'){
+      if(m.key!=='expenses')return;
+      for(const candidate of observedCandidates(m.end)){
+        budget.tick();
+        if(observed.length>=64)throw new RecognitionWorkLimit();
+        observed.push({metric:{start:m.start,end:m.end,key:'expenses'},core:{start:coreStart,end:m.end},
+          period:candidate.period,periodSpan:candidate.span});
+      }
+      return;
+    }
     const grouped=mode==='category_groups'?groupingAt(m.end).flatMap(grouping=>candidates(grouping.end,grouping)):[];
     for (const r of prefixPeriod?(complete(m.end)?[prefixPeriod]:[]):[...candidates(m.end),...grouped]) {
       budget.tick();
@@ -489,13 +543,18 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       out.push({ metric:d.metric, core:d.core, dailyDenominator:d.denominator, period:p.period, periodSpan:p.span });
     }
   }
-  return { ...empty, standalone: out };
+  return { ...empty, standalone: out, observed };
 }
 const categoryGroupingKey=new Set(['analysis.grouping.category']);
 const yearKey = new Set(['year']);
 const yearLabels = new Set(['год', 'года', 'году', 'г.']);
 const relativeMarkers = new Set(['previous', 'yesterday']);
 const monthKey=new Set(['month']);
+const todayKey=new Set(['today']);
+const weekKey=new Set(['week']);
+const dayKey=new Set(['day']);
+const observedCurrentKey=new Set(['current']);
+const observedLastKeys=new Set(['last_n','ordinal']);
 const completeMonthCountMarkers=new Set(['last_n','previous']);
 const completedMonthParticiples=[['закончившийся','закончившихся'],['прошедший','прошедших'],
   ['завершившийся','завершившихся'],['закрытый','закрытых']] as const;
@@ -542,6 +601,48 @@ function currentLedgerBasis(source: RecognitionExtractionSource, basis: JsonObje
 function currentDay(basis: CalendarBasis) {
   dateFact({ precision: 'instant', instant: basis.asOf });
   return profileCalendar(new Date(basis.asOf), basis.timezone).currentDate;
+}
+export const recognitionObservedExpenseSourceVersion='cashneuro-recognition-observed-expense-source/1' as const;
+export type RecognitionObservedExpenseSource=Readonly<{
+  status:'proved_source';version:typeof recognitionObservedExpenseSourceVersion;frame:RecognitionSourceFrame;
+  metric:'expenses';operation:'sum';scope:typeof scope;period:ObservedPeriod;
+  calendar:Readonly<{from:string;through:string;asOf:string;timezone:string;upper:'instant_inclusive'}>;
+  spans:Readonly<{core:Span;metric:Span;period:Span}>;
+}>;
+const observedProofSources=new WeakMap<RecognitionObservedExpenseSource,RecognitionExtractionSource>();
+function observedBasis(source:RecognitionExtractionSource,basis:JsonObject):basis is CalendarBasis{
+  return isIssuedRecognitionCatalogSource(source)&&currentLedgerBasis(source,basis)&&
+    basis.globalScope==='unfiltered'&&typeof basis.globalSnapshotDigest==='string'&&
+    basis.checkpointMac===null&&basis.checkpointHead===null&&pgRevision(basis.erasureRevision)&&
+    pgRevision(basis.accessRevision)&&pgRevision(basis.dataRevision)&&
+    [basis.ownerId,basis.generation,basis.chatId,basis.chatEpoch].every(x=>typeof x==='string'&&x.length>0);
+}
+/** Dormant C04 only. Prove an entire original amount/period request from the
+ * issued catalog source and immutable basis. The basis A is source context,
+ * not a database cutoff granted by this proof. No Plan/Ref/output is issued. */
+export function bindRecognitionObservedExpenseSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+  if(!observedBasis(source,basis))return unresolved('unavailable_observed_expense_basis');
+  try{
+    const today=currentDay(basis);
+    if(new Date(basis.asOf).toISOString()!==basis.asOf)return unresolved('invalid_ledger_calendar');
+    const matches=parse(source.evidence,today,budget,'observed').observed;
+    const unique=new Map(matches.map(p=>[recognitionDigest(p),p]));
+    if(unique.size!==1)return unresolved(unique.size?'ambiguous_observed_expense_source':'unproved_observed_expense_source');
+    const p=unique.values().next().value!;
+    const offset=p.period.kind==='last_days'?p.period.days-1:
+      p.period.kind==='this_week'?(civil(today).getUTCDay()+6)%7:0;
+    const from=shiftDays(today,-offset);
+    if(!boundaryUnique(from,basis.timezone,budget))return unresolved('ambiguous_ledger_calendar_boundary');
+    const proof:RecognitionObservedExpenseSource=freezeRecognitionValue({status:'proved_source',
+      version:recognitionObservedExpenseSourceVersion,frame:source.frame,metric:'expenses',operation:'sum',scope,period:p.period,
+      calendar:{from,through:today,asOf:basis.asOf,timezone:basis.timezone,upper:'instant_inclusive'},
+      spans:{core:p.core,metric:{start:p.metric.start,end:p.metric.end},period:p.periodSpan}});
+    observedProofSources.set(proof,source);
+    return proof;
+  }catch(error){return unresolved(reason(error));}
+}
+export function isIssuedRecognitionObservedExpenseSource(proof:RecognitionObservedExpenseSource,source:RecognitionExtractionSource,basis:JsonObject){
+  return observedProofSources.get(proof)===source&&proof.frame===source.frame&&observedBasis(source,basis);
 }
 function monthPeriod(year: number, month: number): Period {
   const from = first(year, month);

@@ -21,7 +21,8 @@ import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHea
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
-  bindRecognitionCalculatorNewTopic, isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt } from './analyzer-recognition-calculator-binding.ts';
+  bindRecognitionCalculatorNewTopic, isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt,
+  admitRecognitionDepositIntentCandidate,isLiveRecognitionDepositIntentOffer,proveRecognitionDepositIntentOffer,recognitionDepositIntentProjectionCandidate } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionIsolatedLocalBranches, bindRecognitionLocalCalculatorExtent, isRecognitionIsolatedLocalBranches, recognitionLocalDisplayGroupLimit } from './analyzer-recognition-isolated-local-branches.ts';
 import type { RecognitionIsolatedLocalBranches } from './analyzer-recognition-isolated-local-branches.ts';
 import { bindRecognitionNewTopic } from './analyzer-recognition-new-topic.ts';
@@ -93,6 +94,7 @@ export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
   stage:'verified_metric_selection'; selection:RecognitionMetricSelection
 }> | Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
   { stage: 'verified_model_glossary'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
+  { stage: 'verified_model_deposit_intent'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_presentation'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionSemantic; taskId: string; sourceProof: ObservedSourceProof } |
   { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']; sourceProof: ObservedSourceProof } |
@@ -127,6 +129,10 @@ type Runtime = Readonly<{
 }>;
 const testRuntimes = new WeakSet<Runtime>();
 const counterfactualParserProbes = new WeakSet<object>();
+const depositIntentTestProfile='synthetic-deposit-intent/1';
+type DepositIntentTestScope=Readonly<{ownerId:string;requestId:string}>;
+const depositIntentTestScopes=new WeakMap<object,DepositIntentTestScope>();
+
 const stageObservers = new WeakMap<Runtime, StageObserver>();
 const deliveredStageBundles = new WeakSet<readonly RecognitionHttpStageObservation[]>();
 
@@ -216,8 +222,29 @@ export function createRecognitionHttpCounterfactualParserProbe(
   return runtime;
 }
 
+/** Explicit named one-request mock, with neither a runtime flag nor a
+ * route available in ordinary/deterministic/server startup configuration. */
+export function createRecognitionHttpDepositIntentFixture(scope:DepositIntentTestScope,mock:MockParser,
+ beforePublication?:()=>Promise<void>,observeStages?:StageObserver):Runtime {
+  const ownerId=scope&&Object.getOwnPropertyDescriptor(scope,'ownerId')?.value;
+  const requestId=scope&&Object.getOwnPropertyDescriptor(scope,'requestId')?.value;
+  if(!scope||Object.getPrototypeOf(scope)!==Object.prototype||Reflect.ownKeys(scope).length!==2||
+    typeof ownerId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/u.test(ownerId)||
+    typeof requestId!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(requestId)||
+    mock?.certificate?.primaryProfileId!==depositIntentTestProfile)
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  const runtime=createRecognitionHttpTestRuntime(mock,beforePublication,observeStages);
+  depositIntentTestScopes.set(runtime,Object.freeze({ownerId,requestId}));
+  return runtime;
+}
+
 export function validateRecognitionHttpTestRuntime(runtime: Runtime, provider: AssistantProvider) {
   const { certificate, savingsScheduleFixtureRequestId, savingsTargetEditFixtureRequestId } = runtime;
+  const depositIntentFixture=depositIntentTestScopes.has(runtime);
+  if(depositIntentFixture!==(certificate?.primaryProfileId===depositIntentTestProfile)||
+    depositIntentFixture&&!provider.policy.projectId.startsWith('test/recognition-deposit-intent/'))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+
   if ((savingsScheduleFixtureRequestId || savingsTargetEditFixtureRequestId) &&
       (savingsScheduleFixtureRequestId && savingsTargetEditFixtureRequestId ||
        certificate || runtime.writeCashInspectionView || runtime.allowFreshCalculatorTopic ||
@@ -243,7 +270,7 @@ export function matchesRecognitionHttpBasis(basis: Readonly<JsonObject>, certifi
   return Object.entries(required).every(([key, value]) => Object.hasOwn(basis, key) && basis[key] === value);
 }
 
-// Only an independently eligible closed core may reach a model for style.
+// Only independently admitted source coverage may offer an interpretation.
 function interpretationBranch(action:'compute'|'explain', proof?: Pick<Meaning,'node'>): Branch {
   const verified=!!proof && proof.node.proof==='model_only';
   return { id:'request', facts:{ origin:verified?'model':'local', access:'allowed', proof:verified?'model_only':'unknown',
@@ -340,7 +367,11 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
     // Verified at native invoke/verifyResult/verifyOutput. This is not a
     // provider-supplied object and is never rehydrated from an arbitrary JSON.
     const calculation = fact.value as unknown as CalculatorResult;
-    if (native) return { label: native.label, answer: { registryVersion, mode, calculation, text: native.render(calculation) } };
+    if (native) {
+      const interpretation=native.owner==='deposit'&&proof.node.proof==='model_only'
+        ?'Понял вопрос как расчёт остатка вклада к концу срока. ':'';
+      return { label: native.label, answer: { registryVersion, mode, calculation, text: interpretation+native.render(calculation) } };
+    }
     // Formula's separate adapter already authenticated text from the same
     // exact rational result. Do not recalculate it a second time to render.
     const text = fact.provenance.renderedText;
@@ -480,10 +511,17 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test') {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const { question: original, requestId } = context.environment;
+  const depositIntentFixture=depositIntentTestScopes.get(runtime);
+  const depositIntentSelected=depositIntentFixture?.requestId===requestId;
+  if(depositIntentSelected&&(deploymentScope!=='test'||!runtime.certificate||
+    depositIntentFixture.ownerId!==context.environment.scope.ownerId))
+    throw new HttpError(409,'AI_STATE_CHANGED');
+  const beforePublication=depositIntentFixture&&!depositIntentSelected?undefined:runtime.beforePublication;
+
   if(context.loanTermsC10){
     if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionLoanTermsHttp}=await import('./analyzer-recognition-loan-terms-http.ts');
-    return executeRecognitionLoanTermsHttp(context,deadline,runtime.beforePublication);
+    return executeRecognitionLoanTermsHttp(context,deadline,beforePublication);
   }
   if(context.expenseCategoryProof||runtime.expenseCategoryFixture?.requestId===requestId){
     const grant=context.expenseCategoryProof;
@@ -491,19 +529,19 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     const {expenseCategoryGrantCurrent,recognitionExpenseCategoryAnswer}=await import('./analyzer-recognition-expense-category-publication.ts');
     const {publishRecognitionSingleLedger}=await import('./analyzer-recognition-single-ledger-publication.ts');
     return publishRecognitionSingleLedger(context,deadline,grant.source,grant.node,()=>expenseCategoryGrantCurrent(grant,context.basis),
-      recognitionLedgerExecutionPorts(context,false,false,undefined,grant),s=>recognitionExpenseCategoryAnswer(s,grant),runtime.beforePublication);
+      recognitionLedgerExecutionPorts(context,false,false,undefined,grant),s=>recognitionExpenseCategoryAnswer(s,grant),beforePublication);
   }
   if(context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId===requestId){
     if(!context.purchaseAmountProof||runtime.purchaseAmountFixture?.requestId!==requestId||runtime.certificate!==null)
       throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionPurchaseAmount}=await import('./analyzer-recognition-purchase-amount-http.ts');
-    return executeRecognitionPurchaseAmount(context,deadline,runtime.beforePublication);
+    return executeRecognitionPurchaseAmount(context,deadline,beforePublication);
   }
   if(context.expenseLoanFixture||runtime.expenseLoanFixture?.requestId===requestId){
     if(!context.expenseLoanFixture||runtime.expenseLoanFixture?.requestId!==requestId||runtime.certificate!==null)
       throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionExpenseLoanFixture}=await import('./analyzer-recognition-expense-loan-http.ts');
-    return executeRecognitionExpenseLoanFixture(context,deadline,runtime.beforePublication);
+    return executeRecognitionExpenseLoanFixture(context,deadline,beforePublication);
   }
 
   const depositEdit=context.depositEdit;
@@ -526,6 +564,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   // independently proved whole-source ledger query as before.
   let mockProof: PositiveLedgerProof | null = null;
   let presentation: ReturnType<typeof bindRecognitionLedgerPresentation> = null;
+  let depositIntent:ReturnType<typeof proveRecognitionDepositIntentOffer>=null;
+  const liveDepositIntent=()=>!!source&&!!depositIntent&&isLiveRecognitionDepositIntentOffer(depositIntent,source);
+
   let glossary: ReturnType<typeof bindRecognitionGlossary> = null;
   let glossaryPorts: ReturnType<typeof recognitionGlossaryPorts> | null = null;
   let ledgerHead: RecognitionLedgerHead | null = null;
@@ -553,7 +594,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     });
   let plan: SealedRecognitionPlan | undefined;
   let claimed = false, dispatched = false;
-  const { certificate } = runtime;
+  const certificate=depositIntentFixture&&!depositIntentSelected?null:runtime.certificate;
   const current = async (): Promise<boolean> => {
     try { return await context.within(async () => performance.now() < deadline); }
     catch { return false; }
@@ -579,7 +620,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     ...(context.plannedObligationView?{plannedObligationView:{resolveAdmitted:context.plannedObligationView.resolveAdmitted,
       publish:async(ticket,staged,placeholder,live,publicationDeadline)=>{
         if(ticket!==localTicket||runtime.plannedObligationFixtureRequestId!==requestId||plan||dispatched)return false;
-        await runtime.beforePublication?.();
+        await beforePublication?.();
         return context.plannedObligationView!.publish(ticket,staged,placeholder,live,publicationDeadline);
       }}}:{}),
     ...(captureStage ? { observeTrace: (trace: RecognitionCoordinatorTrace, frame: ObservationScope) =>
@@ -636,7 +677,15 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           modelPermitted:false,budgetAvailable:false,
         }}]};
       }
-      if (savingsScheduleFixtureSelected) {
+      if(depositIntentSelected){
+        // No fallback to a different calculator, ledger, style or history.
+        if(context.requiresStrictCalculatorReply||frame.basis.checkpointHead!==null||
+          frame.basis.checkpointMac!==null||frame.basis.clarificationTargetDigest!==undefined||
+          frame.basis.clarificationProtocol!==undefined||!source||!isIssuedRecognitionExtractionSource(source))return refused();
+        const local=bindRecognitionCalculatorQuery(source,frame.basis,budget);
+        if(local.status==='proven'&&local.node.operation==='deposit')proofs=[local];
+        else if(local.status==='unresolved')depositIntent=proveRecognitionDepositIntentOffer(source,frame.basis,budget);
+      }else if (savingsScheduleFixtureSelected) {
         // This synthetic request does not borrow a pending clarification,
         // ledger values, model, or any other route on failed source proof.
         if (context.requiresStrictCalculatorReply || frame.basis.checkpointHead!==null || frame.basis.checkpointMac!==null ||
@@ -802,7 +851,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           'blocked' in group ? {id:group.id,nodes:[],facts:{origin:'local',access:'allowed',schemaOK:true,
             sourceIntact:true,proof:'unknown',modelPermitted:false}} : detectorBranch(group.id,group.ready,'local',false))};
       }
-      const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'?'compute':null;
+      const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'||liveDepositIntent()?'compute':null;
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
         branches: first ? proofs.map(p => detectorBranch(branchId(p), p, 'local', !!mockProof)) : natural
           ? [interpretationBranch(natural)] : [detectorBranch('request', null, 'local', false)] };
@@ -812,8 +861,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       const currentPresentation=!!presentation && !!source && presentation.envelope.detail==='interpret' &&
         recognitionLedgerPresentationLive(presentation,source);
       const currentGlossary=!!glossary&&!!source&&glossary.route==='interpret'&&isLiveRecognitionGlossaryOffer(glossary,source);
-      const eligible = needs.length===1 && needs[0]?.id==='request' && (!!mockProof || currentPresentation || currentGlossary);
-      return { candidates:[currentGlossary?recognitionGlossaryProjectionCandidate:'family:ledger'], complete:eligible, canValidate:eligible,
+      const deposit=liveDepositIntent();
+      const eligible = needs.length===1 && needs[0]?.id==='request' && (!!mockProof || currentPresentation || currentGlossary||deposit);
+      return { candidates:[deposit?recognitionDepositIntentProjectionCandidate:currentGlossary?recognitionGlossaryProjectionCandidate:'family:ledger'],
+        complete:eligible, canValidate:eligible,
         fullSource:!!source, context:currentGlossary?[recognitionGlossaryProjection(glossary!)]:
           currentPresentation?[recognitionLedgerPresentationProjection(presentation!)]:[],requiredFeatures:[] };
     },
@@ -833,18 +884,29 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     dispatch: async (quote, ticket) => {
       const currentGlossary=!!glossary&&!!source&&glossary.route==='interpret'&&isLiveRecognitionGlossaryOffer(glossary,source);
-      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && !currentGlossary && (!presentation || !source ||
+      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && !currentGlossary && !liveDepositIntent() && (!presentation || !source ||
           presentation.envelope.detail!=='interpret' || !recognitionLedgerPresentationLive(presentation,source)))) return refused();
       dispatched=true;
       return context.dispatchPrimary(quote);
     },
-    sourceCase: () => null,
+    sourceCase: () => liveDepositIntent()?'deposit':null,
     verifyCandidate: async (decoded, projection, needs, _source, _local, frame, budget) => {
       const row = decoded.rows[0];
       if (!source || !isIssuedRecognitionExtractionSource(source) || needs.length!==1 || needs[0]?.id!=='request' ||
           projection.requestId!==source.frame.requestId || projection.sourceDigest!==source.frame.sourceDigest ||
-          projection.basisDigest!==source.frame.basisDigest || decoded.rows.length!==1 || decoded.frame.issues?.length ||
-          decoded.blocked.length || row?.status!=='leaf') return refused();
+          projection.basisDigest!==source.frame.basisDigest) return refused();
+      if(depositIntentSelected){
+        if(!depositIntent||!dispatched||proofs.length)return refused();
+        const interpreted=admitRecognitionDepositIntentCandidate(depositIntent,decoded,projection,source,frame.basis,budget);
+        if(!interpreted||interpreted.node.proof!=='model_only')return refused();
+        proofs=[interpreted];
+        captureStage?.({stage:'verified_model_deposit_intent',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
+          basisDigest:frame.basisDigest,semantic:interpreted.semantic,sourceProof:observedSourceProof(interpreted),
+          sourceProofs:[observedSourceProof(interpreted)]});
+        return {sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest,partition:'exact_partition',
+          fullCoverage:true,localPreserved:true,branches:[interpretationBranch('compute',interpreted)]};
+      }
+      if(decoded.rows.length!==1||decoded.frame.issues?.length||decoded.blocked.length||row?.status!=='leaf')return refused();
       if(glossary&&!mockProof&&glossary.route==='interpret') {
         if(!isDeepStrictEqual(projection.leafCandidates,[recognitionGlossaryProjectionCandidate]))return refused();
         const definition=verifyRecognitionGlossary(glossary,source,row.task,budget);
@@ -951,7 +1013,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(!savedView || !source || !isIssuedRecognitionExtractionSource(source) || plan || dispatched || proofs.length)return false;
         const view=inspectRecognitionSavedViewStaging(staged,source.frame);
         if(view.status!=='marked_view'||!isDeepStrictEqual(view.receipt,savedView))return false;
-        await runtime.beforePublication?.();
+        await beforePublication?.();
         return context.commit(staged,{registryVersion,mode:'deterministic',text:recognitionSavedViewPlaceholder(savedView.view)},[],deadline,[]);
       }
       const transactions = new Set<string>(), files = new Set<string>(), ledgerRows: RootOutput[] = [];
@@ -1019,7 +1081,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
            (!sourceProofCurrent() || plan?.bindings.length !== 0 || staged.execution?.status !== 'ok' ||
             staged.execution.metrics.invocations !== 1 || staged.execution.metrics.materializations !== 0 ||
             answer.mode !== 'deterministic' || answer.calculation?.kind !== 'savings_schedule')))) return false;
-      await runtime.beforePublication?.();
+      await beforePublication?.();
       const committed=await context.commit(staged, answer, [...transactions].sort(), deadline, [...files].sort());
       const rows=staged.execution?.outputs;
       if(committed&&captureStage&&plan&&!dispatched&&rows?.length===1&&rows[0]!.outputs.length===1) {
@@ -1062,6 +1124,14 @@ export function executeRecognitionHttpRequest(
   key: StoreArgs[4], authorize: StoreArgs[5], runtime: Runtime,
 ) {
   validateRecognitionHttpTestRuntime(runtime, provider);
+  const depositScope=depositIntentTestScopes.get(runtime);
+  if(depositScope&&depositScope.ownerId!==userId&&value&&typeof value==='object'){
+    const id=Object.getOwnPropertyDescriptor(value,'id')?.value;
+    // The store canonicalizes UUID case. Reject this scoped synthetic ID
+    // before acquiring a lease or writing a foreign journal, not just at bind.
+    if(typeof id==='string'&&id.length===36&&id.toLowerCase()===depositScope.requestId)
+      throw new HttpError(403,'FORBIDDEN');
+  }
   const deadline = performance.now() + 45000;
   const observer = stageObservers.get(runtime);
   if (!observer) return runNextRecognitionPublicationRequest(pool, userId, value, provider, key, authorize, runtime,

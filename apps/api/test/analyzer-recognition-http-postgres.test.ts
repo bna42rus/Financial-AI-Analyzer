@@ -12,7 +12,7 @@ import type { NextRecognitionPublicationReply } from '../src/analyzer-next-store
 import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
 import { verifiesRecognitionDisplayMetadata } from '../src/analyzer-recognition-display-policy.ts';
 import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatch.ts';
-import { createRecognitionHttpCounterfactualParserProbe, createRecognitionHttpTestRuntime, isDeliveredRecognitionHttpStages, matchesRecognitionHttpBasis } from '../src/analyzer-recognition-engine.ts';
+import { createRecognitionHttpCounterfactualParserProbe, createRecognitionHttpDepositIntentFixture, createRecognitionHttpTestRuntime, isDeliveredRecognitionHttpStages, matchesRecognitionHttpBasis } from '../src/analyzer-recognition-engine.ts';
 import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
 import { completionEndpoints } from '../src/benchmark-transport.ts';
@@ -2963,6 +2963,232 @@ test('natural style dispatch cannot publish on stale basis or resend uncertain d
   } finally {await server.close();}
 });
 
+const depositIntentTerms='Вклад: сумма 100000 рублей; ставка 12% годовых; срок 12 месяцев; капитализация нет';
+const depositIntentQuestion=depositIntentTerms+'. Что получится к концу срока?';
+const depositIntentWire={action:'compute',subject:'deposit',operation:'deposit_projection',
+ parameters:{'deposit.principal':'100000 рублей','deposit.annualRate':'12% годовых',
+  'deposit.months':'12 месяцев','deposit.capitalization':'нет'}};
+async function depositIntentTestActor(scenario:string){
+ const user='deposit-intent-http-'+scenario, actor=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/recognition-deposit-intent/'+scenario),
+  analyzerNextEmails:[user+'@example.test']};
+ return {user,cookie,realm,generation:actor.generation};
+}
+type DepositIntentActor=Awaited<ReturnType<typeof depositIntentTestActor>>;
+type DepositIntentBody=Awaited<ReturnType<typeof request>>;
+function depositIntentHttpFixture(actor:DepositIntentActor,body:DepositIntentBody,output:unknown,
+ options:{beforePublication?:()=>Promise<void>;onSend?:()=>Promise<void>}={}){
+ const sends:string[]=[],quotes={n:0};
+ const card={...certificate(),primaryProfileId:'synthetic-deposit-intent/1',revision:'deposit-http-mock/1'};
+ const transport={
+  certificate:card,
+  async countTokens(_body:string,wireDigest:string,active:RecognitionCertificate){
+   quotes.n++;
+   return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact' as const};
+  },
+  async complete(raw:string){
+   sends.push(raw);
+   const transport=JSON.parse(raw),projected=JSON.parse(transport.messages[1].content);
+   assert.equal(transport.n,1);
+   assert.deepEqual(Object.keys(projected).sort(),['context','original','registry']);
+   assert.equal(projected.original,body.text);
+   assert.deepEqual(projected.context,[]);
+   assert.deepEqual(Object.keys(projected.registry.signatures),['calc:deposit_projection']);
+   assert.deepEqual(projected.registry.index.computeBySubject,{deposit:['deposit_projection']});
+   const reserved=await pg.owner.query('SELECT user_id,state FROM commerce.ai_cost_reservation WHERE request_id=$1',[body.id]);
+   assert.deepEqual(reserved.rows,[{user_id:actor.user,state:'reserved'}]);
+   assert.equal(await messages(body.id),0);
+   await options.onSend?.();
+   // An in-process response consumes no provider tokens. The real commercial
+   // state machine still reserves and settles; no positive mock bill is retained.
+   return Response.json({model:card.model,choices:[{finish_reason:'stop',
+    message:{role:'assistant',content:JSON.stringify(output)}}],
+    usage:{prompt_tokens:0,completion_tokens:0,total_tokens:0}});
+  },
+ };
+ const runtime=createRecognitionHttpDepositIntentFixture({ownerId:actor.user,requestId:body.id},transport,
+  options.beforePublication,rememberStages);
+ return {runtime,sends,quotes,transport};
+}
+const depositIntentHold=async(id:string)=>(await pg.owner.query(
+ 'SELECT state,settled_atoms::text,reported_input_tokens,reported_output_tokens FROM commerce.ai_cost_reservation WHERE request_id=$1',[id])).rows;
+const depositIntentNoLineage=async(id:string)=>{
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[id]),0);
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE message_id=$1',[id]),0);
+};
+
+test('synthetic deposit intent HTTP: exact local zero sends, eligible intent once, authenticated replay zero new sends',async t=>{
+ const actor=await depositIntentTestActor('positive'), before=await financeHash(actor.user),legacy=legacyCalls;
+ const rt=(q:string)=>request(local,q,actor.cookie,actor.generation);
+ const direct=await rt('Рассчитай '+depositIntentTerms+'.');
+ let publicationHooks=0;
+ const zero=depositIntentHttpFixture(actor,direct,{tasks:[depositIntentWire]},
+  {beforePublication:async()=>{publicationHooks++;}});
+ await assert.rejects(createServer({...actor.realm,assistantProvider:config.assistantProvider},zero.runtime),
+  /ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/u);
+ await assert.rejects(createServer(actor.realm,createRecognitionHttpTestRuntime(zero.transport)),
+  /ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/u);
+ const localRuntime=await createServer(actor.realm,zero.runtime);t.after(()=>localRuntime.close());
+ const one=await route(localRuntime,direct,actor.cookie);
+ assert.equal(one.statusCode,200,one.body);
+ const localReply=one.json() as NextRecognitionPublicationReply;
+ assert.equal(localReply.answer.mode,'deterministic');
+ assert.equal(localReply.result.understandingCalls,0);
+ assert.equal(zero.sends.length,0);assert.equal(zero.quotes.n,0);assert.equal(await reservations(direct.id),0);
+ await depositIntentNoLineage(direct.id);
+
+ const dormant=await rt(depositIntentQuestion);
+ const noGate=await route(localRuntime,dormant,actor.cookie);
+ assert.equal(noGate.statusCode,200,noGate.body);
+ assert.equal(noGate.json().answer.mode,'unavailable');
+ assert.equal(noGate.json().result.planDigest,null);
+ const unselectedLocal=await route(localRuntime,await rt(direct.text),actor.cookie);
+ assert.equal(unselectedLocal.statusCode,200,unselectedLocal.body);
+ assert.deepEqual(unselectedLocal.json().answer.calculation,localReply.answer.calculation);
+ assert.equal(publicationHooks,1,'only the selected request may use the fixture hook');
+ assert.equal(zero.sends.length,0);assert.equal(zero.quotes.n,0);
+
+ const natural=await rt(depositIntentQuestion), oneMock=depositIntentHttpFixture(actor,natural,{tasks:[depositIntentWire]});
+ const server=await createServer(actor.realm,oneMock.runtime);t.after(()=>server.close());
+ const foreignServer=await createServer({...actor.realm,analyzerNextEmails:['second@example.test']},oneMock.runtime);
+ t.after(()=>foreignServer.close());
+ const denied=await route(foreignServer,natural,foreignCookie);
+ assert.notEqual(denied.statusCode,200,denied.body);assert.ok(!denied.json().answer);
+ const foreignCurrent=await within('second',db=>financeView(db,'second'));
+ const foreignOwn=await request(foreignServer,depositIntentQuestion,foreignCookie,foreignCurrent.generation);
+ for(const id of [natural.id,natural.id.toUpperCase()]){
+  const wrongScope=await call(foreignServer,'/finance/analyzer-task',{...foreignOwn,id},foreignCookie);
+  assert.equal(wrongScope.statusCode,403,wrongScope.body);assert.ok(!wrongScope.json().answer);
+ }
+ const candidateIds=['second',natural.id];
+ assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',candidateIds),0);
+ assert.equal(await count('SELECT count(*) AS n FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',candidateIds),0);
+ assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2',candidateIds),0);
+ assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',candidateIds),0);
+ assert.equal(await messages(natural.id),0);
+ assert.equal(oneMock.sends.length,0);assert.equal(await reservations(natural.id),0);
+ const accepted=await route(server,natural,actor.cookie);
+ assert.equal(accepted.statusCode,200,accepted.body);
+ const {answer,result}=accepted.json() as NextRecognitionPublicationReply;
+ assert.equal(answer.mode,'ai');assert.equal(result.status,'ok');assert.equal(result.understandingCalls,1);
+ assert.match(answer.text,/^Понял вопрос как расчёт остатка вклада к концу срока\. /u);
+ const calc=answer.calculation;
+ assert.ok(calc?.kind==='deposit');
+ assert.equal(calc.endingMinor,'11200000');assert.equal(calc.interestMinor,'1200000');
+ assert.deepEqual(calc,localReply.answer.calculation);
+ assert.equal(answer.sources,undefined);assert.equal(answer.proposal,undefined);assert.equal(answer.widget,undefined);
+ const bundle=observedStages.get(natural.id);
+ assert.ok(bundle&&isDeliveredRecognitionHttpStages(bundle));
+ assert.deepEqual(bundle.map(s=>s.stage),['verified_model_deposit_intent','compiled_plan','coordinator_trace']);
+ const verified=bundle.find(x=>x.stage==='verified_model_deposit_intent'),plan=bundle.find(x=>x.stage==='compiled_plan');
+ assert.equal(verified?.sourceProof.node.proof,'model_only');
+ assert.deepEqual(verified?.sourceProof.expectedTask.parameters,{'deposit.principal':'10000000',
+  'deposit.annualRate':'12','deposit.months':'12','deposit.capitalization':false});
+ assert.deepEqual(plan?.bindings,[]);assert.deepEqual(plan?.visibleRoots,['calculator']);
+ assert.deepEqual(plan?.plan.outputs,[{ref:'calculator',output:recognitionResultKey}]);
+ assert.equal(plan?.planDigest,result.planDigest);
+ assert.equal(bundle.find(x=>x.stage==='coordinator_trace')?.trace.stages.filter(s=>s.stage==='dispatch_port_entered').length,1);
+ const control=await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[actor.user,natural.id]);
+ const staged=control.rows[0].receipt.result.staged;
+ assert.equal(staged.outcomes[0]?.status,'interpreted_needs_compilation');
+ assert.equal(staged.execution.outputs[0]?.outputs[0]?.fact.referenceEligible,false);
+ assert.deepEqual(staged.execution.metrics,{invocations:1,materializations:0});
+ assert.deepEqual(await depositIntentHold(natural.id),[{state:'settled',settled_atoms:'0',reported_input_tokens:0,reported_output_tokens:0}]);
+ assert.deepEqual((await pg.owner.query('SELECT input_tokens,output_tokens FROM commerce.analyzer_usage WHERE request_id=$1',[natural.id])).rows,
+  [{input_tokens:0,output_tokens:0}]);
+ await depositIntentNoLineage(natural.id);
+
+ const replay=await route(server,natural,actor.cookie);
+ assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
+ assert.deepEqual(replay.json().answer,answer);
+ const changed=await route(server,{...natural,text:natural.text.replace('12 месяцев','24 месяца')},actor.cookie);
+ assert.notEqual(changed.statusCode,200,changed.body);assert.ok(!changed.json().answer);
+ const foreignReplay=await route(foreignServer,natural,foreignCookie);
+ assert.notEqual(foreignReplay.statusCode,200,foreignReplay.body);assert.ok(!foreignReplay.json().answer);
+ assert.equal(await messages(natural.id),1);assert.equal(stageDeliveries.get(natural.id),1);
+ assert.equal(oneMock.sends.length,1);assert.equal(oneMock.quotes.n,1);
+ assert.equal(legacyCalls,legacy);assert.equal(await financeHash(actor.user),before);
+});
+
+test('synthetic deposit intent HTTP: malformed or different candidate publishes no calculation or paid usage',async t=>{
+ const actor=await depositIntentTestActor('rejected'),before=await financeHash(actor.user),legacy=legacyCalls;
+ for(const output of [
+  {tasks:[{...depositIntentWire,parameters:{...depositIntentWire.parameters,'deposit.months':'24 месяца'}}]},
+  {tasks:[{action:'compute',subject:'loan',operation:'loan_projection',parameters:depositIntentWire.parameters}]},
+  {tasks:[{...depositIntentWire,parameters:{...depositIntentWire.parameters,'deposit.principal':{ref:'other',output:'report.total'}}}]},
+ ]){
+  const body=await request(local,depositIntentQuestion,actor.cookie,actor.generation);
+  const fixture=depositIntentHttpFixture(actor,body,output);
+  const server=await createServer(actor.realm,fixture.runtime);t.after(()=>server.close());
+  const rejected=await route(server,body,actor.cookie);
+  assert.equal(rejected.statusCode,200,rejected.body);
+  const {answer,result}=rejected.json() as NextRecognitionPublicationReply;
+  assert.equal(answer.mode,'unavailable');assert.equal(answer.calculation,undefined);
+  assert.equal(result.status,'planless');assert.equal(result.planDigest,null);assert.equal(result.understandingCalls,1);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[body.id]),0);
+  assert.equal(observedStages.has(body.id),false);
+  assert.deepEqual(await depositIntentHold(body.id),[{state:'settled',settled_atoms:'0',reported_input_tokens:0,reported_output_tokens:0}]);
+  await depositIntentNoLineage(body.id);
+  const replay=await route(server,body,actor.cookie);
+  assert.deepEqual(replay.json().answer,answer);assert.equal(replay.json().result.replayed,true);
+  assert.equal(fixture.sends.length,1);assert.equal(fixture.quotes.n,1);
+ }
+ for(const source of [
+  depositIntentQuestion.replace('12% годовых','12% в месяц'),
+  depositIntentTerms+'?; Что получится к концу срока?',
+  depositIntentQuestion.replace('12% годовых;','12% годовых?;'),
+ ]){
+  const body=await request(local,source,actor.cookie,actor.generation);
+  const fixture=depositIntentHttpFixture(actor,body,{tasks:[depositIntentWire]});
+  const server=await createServer(actor.realm,fixture.runtime);t.after(()=>server.close());
+  const noOffer=await route(server,body,actor.cookie);
+  assert.equal(noOffer.statusCode,200,noOffer.body);
+  assert.equal(noOffer.json().answer.mode,'unavailable');assert.equal(noOffer.json().answer.calculation,undefined);
+  assert.equal(noOffer.json().result.planDigest,null);assert.equal(noOffer.json().result.understandingCalls,0);
+  assert.equal(fixture.sends.length,0);assert.equal(fixture.quotes.n,0);assert.equal(await reservations(body.id),0);
+ }
+ assert.equal(legacyCalls,legacy);assert.equal(await financeHash(actor.user),before);
+});
+
+test('synthetic deposit intent HTTP: uncertain delivery is not retried and C10 refuses a revoked final session',async t=>{
+ const lost=await depositIntentTestActor('unknown'),before=await financeHash(lost.user),legacy=legacyCalls;
+ const uncertain=await request(local,depositIntentQuestion,lost.cookie,lost.generation);
+ const broken=depositIntentHttpFixture(lost,uncertain,{tasks:[depositIntentWire]},
+  {onSend:async()=>{throw new Error('test lost delivery after the guarded send');}});
+ const quarantined=await createServer(lost.realm,broken.runtime);t.after(()=>quarantined.close());
+ for(let i=0;i<2;i++){
+  const result=await route(quarantined,uncertain,lost.cookie);
+  assert.equal(result.statusCode,409,result.body);
+  assert.match(result.body,/ASSISTANT_DELIVERY_UNKNOWN/u);assert.ok(!result.json().answer);
+  assert.equal(await messages(uncertain.id),0);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[uncertain.id]),0);
+  assert.equal(broken.sends.length,1);
+ }
+ assert.deepEqual(await depositIntentHold(uncertain.id),[{state:'unknown',settled_atoms:null,reported_input_tokens:null,reported_output_tokens:null}]);
+ assert.equal(observedStages.has(uncertain.id),false);assert.equal(await financeHash(lost.user),before);
+
+ const actor=await depositIntentTestActor('session-revoked'),stable=await financeHash(actor.user),body=await request(local,depositIntentQuestion,actor.cookie,actor.generation);
+ const session=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[actor.user])).rows[0]!.id,
+  replacement=await signIn(actor.user);
+ let fences=0;
+ const successful=depositIntentHttpFixture(actor,body,{tasks:[depositIntentWire]},{
+  async beforePublication(){
+   fences++;
+   const revoked=await call(local,'/security/revoke-session',{sessionId:session},replacement);
+   assert.equal(revoked.statusCode,200,revoked.body);
+  },
+ });
+ const server=await createServer(actor.realm,successful.runtime);t.after(()=>server.close());
+ const denied=await route(server,body,actor.cookie);
+ assert.notEqual(denied.statusCode,200,denied.body);assert.ok(!denied.json().answer);
+ assert.equal(fences,1);assert.equal(successful.sends.length,1);
+ assert.equal(await messages(body.id),0);assert.equal(observedStages.has(body.id),false);
+ assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[body.id]),0);
+ assert.deepEqual(await depositIntentHold(body.id),[{state:'settled',settled_atoms:'0',reported_input_tokens:0,reported_output_tokens:0}]);
+ await depositIntentNoLineage(body.id);
+ assert.equal(legacyCalls,legacy);assert.equal(await financeHash(actor.user),stable);
+});
+
 test('public glossary route executes original one-term definitions locally on an empty workspace',async()=>{
   const actorId='glossary-empty', seeded=await seedHttpActor(actorId,undefined,true,true);
   const cookie=await signIn(actorId);
@@ -5176,4 +5402,50 @@ test('stale deposit pending retirement retains live and recoverable work and nev
   const ordinary=await ask(regular);assert.equal(ordinary.statusCode,200,ordinary.body);
   assert.equal(ordinary.json().answer.calculation.kind,'percentage');
  }finally{release.open();await inFlight?.catch(()=>undefined);await writer.close();}
+});
+
+test('B058/B059 authenticated hypothetical replacement cost scenarios are exact display-only, replayable and never act on the ledger',async t=>{
+  const user='budget-substitution-proof',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+  const isolated={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(isolated,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  const ordinary=await createServer(isolated);
+  t.after(()=>Promise.all([server.close(),ordinary.close()]).then(()=>undefined));
+  const actor={user,cookie,generation:owner.generation,server},before=await financeHash(user),sends=[legacyCalls,mockCalls];
+  const fromLocal=[
+    ['Если заменять 2 доставок в неделю в течение 26 недель, один заказ стоит 1200 рублей, замена обойдётся в 300 рублей, сколько сэкономлю?',
+      'delivery_savings','4680000'],
+    ['Экономия на доставке: недель 12; доставок в неделю 1; стоимость замены 650 рублей; стоимость доставки 500 рублей',
+      'delivery_savings','-180000'],
+    ['Сейчас на такси уходит 8000 рублей в месяц, проездной стоит 2000 рублей в месяц, на оставшиеся поездки на такси уйдёт 1000 рублей в месяц, сколько я сэкономлю за 12 месяцев?',
+      'transit_savings','6000000'],
+    ['Такси или проездной: проездной в месяц 0 рублей; срок 1 месяц; такси в месяц 0 рублей; оставшееся такси в месяц 0 рублей',
+      'transit_savings','0'],
+  ] as const;
+  for(const [text,kind,saving] of fromLocal){
+    const {requestBody,reply,artifacts}=await checkedLocal(text,0,actor);
+    assert.equal(reply.result.status,'ok');assert.equal(reply.answer.calculation.kind,kind);
+    assert.equal(reply.answer.calculation.metrics.find((m:{metricId:string})=>m.metricId==='saving').value,saving);
+    assert.equal(reply.answer.proposal,undefined);assert.equal(reply.answer.query,undefined);
+    const fact=artifacts.evidence.execution!.outputs[0]?.outputs[0]?.fact;
+    assert.ok(fact?.quality==='exact');assert.equal(fact.type,'display_result');assert.equal(fact.referenceEligible,false);
+    assert.deepEqual(fact.provenance.sourceReceipts,[]);
+    assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:1,materializations:0});
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency']){
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,requestBody.id]),0);
+    }
+    const replay=await route(server,requestBody,cookie);assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+    assert.equal(stageDeliveries.get(requestBody.id),1);
+  }
+  for(const text of [fromLocal[2][0].replace('1000 рублей в месяц','по моей выписке'),
+    fromLocal[0][0].replace('300 рублей','30 долларов'),fromLocal[1][0]+'; создай бюджет']){
+    const body=await request(server,text,cookie,actor.generation),deny=await route(server,body,cookie);
+    assert.equal(deny.statusCode,200,deny.body);assert.equal(deny.json().result.planDigest,null,text);
+    assert.equal(deny.json().answer.calculation,undefined);assert.equal(deny.json().answer.proposal,undefined);
+    assert.equal(await reservations(body.id),0);
+  }
+  const old=await request(ordinary,fromLocal[3][0],cookie,actor.generation),oldReply=await route(ordinary,old,cookie);
+  assert.equal(oldReply.statusCode,200,oldReply.body);assert.equal(oldReply.json().answer.calculation.kind,'transit_savings');
+  assert.equal(observedStages.has(old.id),false);
+  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),before);
 });

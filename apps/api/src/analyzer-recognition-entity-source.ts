@@ -57,6 +57,11 @@ export function issueRecognitionCatalogSource(frame: RecognitionSourceFrame, ori
   }
 }
 
+/** Complete server-held catalog evidence, not a financial read or lease grant. */
+export function isIssuedRecognitionCatalogSource(source:RecognitionExtractionSource):boolean{
+  return isIssuedRecognitionExtractionSource(source)&&authorizedNames.has(source);
+}
+
 /** Only a property of the catalog occurrence, not an authorization or a
  * binding. The scope-specific binder must independently discharge the
  * occurrence using grammar and may not transfer its ID into a Plan. */

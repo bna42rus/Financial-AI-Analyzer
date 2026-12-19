@@ -104,7 +104,8 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
             isDeepStrictEqual(sectionScope.witness.links.map(l=>l.binding),plan.bindings) && sectionScope.permit(step,sources,plan,selected)===true)) return unavailable('calculator_output_not_certified');
       const prepaymentLoan=execution.owner==='loan'&&(Object.hasOwn(step.inputs,'loan.prepayments')||
         object(sealedStep.inputs)&&Object.hasOwn(sealedStep.inputs,'loan.prepayments'));
-      if((prepaymentLoan||execution.owner==='portfolio_cashflow')&&(sources.length||selected.size!==1||!selected.has(recognitionResultKey)||
+      const exactSubstitution=execution.owner==='delivery_savings'||execution.owner==='transit_savings';
+      if((prepaymentLoan||execution.owner==='portfolio_cashflow'||exactSubstitution)&&(sources.length||selected.size!==1||!selected.has(recognitionResultKey)||
          !isDeepStrictEqual(step.inputs,sealedStep.inputs)))return unavailable('calculator_output_not_certified');
       if (execution.owner === 'goal_term' && step.inputs['savings.target'] === '0')
         return unavailable('calculator_nonpositive_goal_term_target');

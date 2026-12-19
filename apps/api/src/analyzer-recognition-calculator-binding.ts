@@ -1,3 +1,5 @@
+import type {partitionRecognitionReply} from './analyzer-recognition-cases.ts';
+import type {RecognitionProjection} from './analyzer-recognition-catalogue.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {proveRecognitionHypotheticalTaxSource} from './analyzer-recognition-tax-by-rules-source.ts';
 import { loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
@@ -8,10 +10,11 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import {loanPrepaymentListKey,proveRecognitionLoanPrepaymentsField} from './analyzer-recognition-loan-prepayments.ts';
 import { recognitionNativeCalculator, recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { proveExplicitBondCashflowSource } from './analyzer-recognition-bond-source.ts';
+import { proveRecognitionSubstitutionSource } from './analyzer-recognition-substitution-source.ts';
 import { proveExplicitPortfolioCashflowSource } from './analyzer-recognition-portfolio-source.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
 import { recognitionCalculatorSlot, validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
-import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { recognitionResultKey,verifyRecognitionProjection } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isRecognitionCatalogExpenseLabel, isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
@@ -31,6 +34,9 @@ type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
 type Span = Readonly<{ start: number; end: number }>;
 type Segment = Span & Readonly<{id: string}>;
+type DepositIntentDraftCapture=Readonly<{capture:(value:DepositIntentDraft)=>void}>;
+type DepositIntentDraft=Readonly<{semantic:RecognitionSemantic;parameters:JsonObject;obligations:readonly Obligation[]}>;
+
 type Proven = Readonly<{status:'proven'; mode:'standalone'; frame:RecognitionSourceFrame; expectedTask:JsonObject;
   semantic:RecognitionSemantic; node:VerifiedRecognitionNode; obligations:readonly Obligation[]}>;
 const issued = new WeakMap<Proven,RecognitionExtractionSource>();
@@ -455,10 +461,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
   missingMode:'none'|'deposit-v1'|'savings-horizon-source'|'savings-horizon-writer'|'savings-horizon-branch'='none',
   observeLoanRateGap?: (proof:RecognitionLoanRateCadenceSourceProof) => void,newTopic?:RecognitionNewTopic,
   observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void,
-  observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void) {
+  observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void,depositIntentDraft?:DepositIntentDraftCapture) {
   if(!isIssuedRecognitionExtractionSource(source) || source.frame.basisDigest!==recognitionDigest(basis) ||
      basis.registryVersion!==recognitionWire.registry.version || basis.registryHash!==recognitionWire.registryHash ||
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
+  if(depositIntentDraft&&(!segment||segment.id!=='calculator'||missingMode!=='none'||newTopic||observeLoanRateGap||
+     observePrincipalRef||observeLoanTermsDraft))return unresolved('unproved_deposit_intent_descriptor');
   if(newTopic&&(!isIssuedRecognitionNewTopic(newTopic,source)||!segment||segment.start!==newTopic.body.start||
      segment.end!==newTopic.body.end||missingMode!=='none'||observeLoanRateGap))return unresolved('unproved_new_topic');
   try {
@@ -474,6 +482,24 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         return admitCalculatorSource(source,semantic,node,tax.obligations,budget)??unresolved('calculator_coverage_unknown');
       }
       if(!newTopic){
+        const substitution=proveRecognitionSubstitutionSource(source,budget);
+        if(substitution){
+          const {owner,parameters}=substitution;
+          const {leaf,surface,variant}=owners.get(owner)!;
+          const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters}]}));
+          const obligations:Obligation[]=[];
+          const add=(kind:Atom['kind'],path:Atom['path'],value:JsonValue,role:string,unit:string|null,span:Span,normalization?:Atom['normalization'])=>{
+            obligations.push({id:`calculator:substitution:${obligations.length}`,atom:{branch:'calculator',owner,kind,path,
+              normalized:value,role,unit,polarity:'positive',scope:'hypothetical',...(normalization?{normalization}:{})},...span});
+          };
+          add('intent',['action'],surface.action,'complete_hypothetical_cost_substitution',null,substitution.intent);
+          add('subject',['subject'],surface.subject,'typed_subject',null,substitution.operation);
+          add('operation',['operation'],surface.operation!,'registry_operation',null,substitution.operation);
+          for(const claim of substitution.claims)add('parameter',['parameters',claim.role],claim.value,claim.role,claim.unit,claim.span,claim.normalization);
+          const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant,proof:'true',parameters,
+            requestedOutputs:[recognitionResultKey]};
+          return admitCalculatorSource(source,semantic,node,obligations,budget)??unresolved('calculator_coverage_unknown');
+        }
         const bond=bindExplicitInvestmentCashflow(source,budget,'bond_cashflow');if(bond)return bond;
         const portfolio=bindExplicitInvestmentCashflow(source,budget,'portfolio_cashflow');if(portfolio)return portfolio;
       }
@@ -498,6 +524,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const lex=e.lexical.filter(x=>!x.quoted&&x.start>=body.start&&x.end<=body.end);
     const first=lex.find(x=>x.start===body.start&&x.kind==='action'&&x.key==='compute'&&arithmetic.has(fold(t.slice(x.start,x.end))));
     const after=first?trim(t,first.end,body.end):body;
+    if(depositIntentDraft&&first)return unresolved('exact_arithmetic_should_be_local');
     if(first&&after.start===first.end)return unresolved('unseparated_calculator_intent');
     const goalMetric=owners.get(savingsGoal)?.surface.operation;
     const goalOwner=(x:Lex)=>x.kind==='operation'&&goals.has(x.key)?x.key:
@@ -537,7 +564,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||x.owner===insuranceOwner)&&
+    if(!newTopic&&!first&&(segment&&!depositIntentDraft||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||x.owner===insuranceOwner)&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[];
@@ -570,10 +597,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         bound.push({key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,normalization:val.normalization,roleSpan:val.spans.unit,valueSpan:r});
       }
     }
+    if(depositIntentDraft&&(owner!=='deposit'||named.size!==1||!/^\s*:/u.test(t.slice(head.end,after.end))))
+      return unresolved('unproved_named_deposit_terms');
     const meta=owners.get(owner)!;
     // Abbreviated roles have authority only within a complete standalone
     // registered product title and colon, not as defaults or context edits.
-    const shortProductFields=meta.variant==='registered'&&!segment&&named.size===1&&
+    const shortProductFields=meta.variant==='registered'&&(!segment||!!depositIntentDraft)&&named.size===1&&
       /^\s*:/u.test(t.slice(head.end,after.end))?(owner==='loan'?namedLoanAliases:
         owner==='deposit'?namedDepositAliases:null):null;
     const shortLoanFields=owner==='loan'&&shortProductFields!==null;
@@ -762,12 +791,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       parameters[loanPrepaymentListKey]=prepayments.rows.map(row=>row.encoded);
       native.prepayments=prepayments.rows.map(row=>row.native);
     }
-    const task={...meta.surface,...(segment&&!newTopic?{id:extent.id}:{}),parameters},semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
+    const task={...meta.surface,...(segment&&!newTopic&&!depositIntentDraft?{id:extent.id}:{}),parameters},semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
     const obligations:Obligation[]=[];
     const add=(id:string,kind:Atom['kind'],path:(string|number)[],value:JsonValue,role:string,unit:string|null,s:Span,normalization?:Atom['normalization'])=>{
       obligations.push({id:extent.id+':'+id,atom:{branch:extent.id,owner,kind,path,normalized:value,role,unit,...(normalization?{normalization}:{}),polarity:'positive',scope:'hypothetical'},start:s.start,end:s.end});
     };
-    add('intent','intent',['action'],meta.surface.action,first||goalQuestion?'arithmetic_calculation':goals.has(owner)?'complete_hypothetical_goal':'complete_hypothetical_product',null,first??goalQuestion??head);
+    if(!depositIntentDraft)add('intent','intent',['action'],meta.surface.action,first||goalQuestion?'arithmetic_calculation':goals.has(owner)?'complete_hypothetical_goal':'complete_hypothetical_product',null,first??goalQuestion??head);
     // The closed reset marker plus the complete hypothetical suffix prove
     // a separate discourse occurrence; it never becomes a Semantic field.
     if(newTopic)add('new-topic','intent',['action'],meta.surface.action,'explicit_new_task',null,newTopic.prefix);
@@ -881,6 +910,14 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // The branch above cannot produce an execution node or call this parser.
     if(owner===goalTerm&&parameters['savings.target']==='0')return unresolved('nonpositive_goal_term_target');
     parseCalculatorInput({kind:owner,...native});
+    if(depositIntentDraft){
+      if(meta.variant!=='registered'||bound.some(x=>x.key==='deposit.annualRate'&&x.sourceUnit!=='percent_per_year'||
+         x.key==='deposit.principal'&&x.sourceUnit!=='RUB'||x.key==='deposit.monthlyAddition'&&
+         !['RUB','money_per_month'].includes(x.sourceUnit??''))||
+         !verifyCalculatorSourceClaims(semantic.tasks[0]!,obligations,source,budget))return unresolved('unproved_deposit_intent_roles');
+      depositIntentDraft.capture(freezeRecognitionValue({semantic,parameters,obligations}));
+      return unresolved('deposit_intent_requires_interpretation');
+    }
     const node:VerifiedRecognitionNode={id:extent.id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters,
       ...(owner==='investment_change'||owner===insuranceOwner||prepayments?{requestedOutputs:[recognitionResultKey]}:{})};
     return admitCalculatorSource(source,semantic,node,obligations,budget)??unresolved('calculator_coverage_unknown');
@@ -909,6 +946,98 @@ export function proveRecognitionLoanTermsDraftSource(source:RecognitionExtractio
   let proof:RecognitionLoanTermsDraftSource|undefined;
   bindCalculatorSource(source,basis,budget,undefined,'none',undefined,undefined,undefined,x=>{proof=x;});
   return proof;
+}
+
+export const recognitionDepositIntentProjectionCandidate='calc:deposit';
+export type RecognitionDepositIntentOffer=Readonly<{
+ version:'cashneuro-deposit-intent-offer/1';frame:RecognitionSourceFrame;question:Span;
+ kind:'deposit_ending_interpretation';
+}>;
+const depositIntentOffers=new WeakMap<RecognitionDepositIntentOffer,{source:RecognitionExtractionSource;draft:DepositIntentDraft}>();
+const depositSourcesAlreadyOffered=new WeakSet<RecognitionExtractionSource>();
+// Deliberately nondeterministic financial intent, not unknown amounts. These
+// are closed outcome-question operators rather than fixtures: neither
+// «результат» nor «что получится» chooses a financial metric on its own.
+const depositOutcomeQuestion=/^(?:и )?(?:(?:что (?:же )?(?:получится|выйдет|будет)|како(?:й|в) (?:же )?(?:(?:будет|получится|выйдет) )?(?:итог|результат)|како(?:й|в) (?:итог|результат) (?:будет|получится|выйдет)))(?: (?:к концу срока|в конце срока|по окончании срока|в итоге|в результате))?\?$/u;
+
+/** Source-only offer. Never issues an executable node before a registered
+ * model interpretation, never cuts/replaces the original model input. */
+export function proveRecognitionDepositIntentOffer(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionExtractionSource(source)||depositSourcesAlreadyOffered.has(source)||source.frame.basisDigest!==recognitionDigest(basis)||
+    ['checkpointHead','checkpointMac'].some(k=>basis[k]!==null)||
+    Object.keys(basis).some(k=>k.startsWith('clarification')||['cashInspectionView','loanScheduleView','depositEdit','plannedObligationView'].includes(k)))return null;
+ const {text,lexical,syntax,incomplete}=source.evidence;
+ if(text.length>2000||syntax.length||incomplete.length||/[\p{Cc}\p{Cf}]/u.test(text))return null;
+ try{
+  budget.tick(text.length+lexical.length);
+  if(lexical.some(x=>x.quoted||x.kind==='entity'))return null;
+  const extent=trim(text,0,text.length);
+  const candidates=[...text.slice(0,extent.end).matchAll(/[.;][ \u00a0\u202f]+/gu)].flatMap(m=>{
+   const question={start:m.index!+m[0].length,end:extent.end};
+   if(!depositOutcomeQuestion.test(labelFold(text.slice(question.start,question.end))))return [];
+   // If a dotted unit owns the stop, include it in the source field; this
+   // remains one raw utterance with exactly one question and no other task.
+   const end=m.index!+Number(text[m.index!]==='.'&&lexical.some(x=>x.kind==='unit'&&x.end===m.index!+1));
+   return [{extent:trim(text,extent.start,end),question}];
+  });
+  if(candidates.length!==1)return null;
+  const pick=candidates[0]!;
+  // The financial premise must be stated, not asked about. The ordinary
+  // standalone calculator can strip terminal punctuation, but in this
+  // separated extent that would silently resolve a pending term for the user.
+  if(/[?¿՞؟⁇⁈⁉？]/u.test(text.slice(pick.extent.start,pick.extent.end)))return null;
+  let draft:DepositIntentDraft|undefined;
+  bindCalculatorSource(source,basis,budget,{...pick.extent,id:'calculator'},'none',undefined,undefined,undefined,undefined,
+    {capture:value=>{draft=value;}});
+  if(!draft)return null;
+  const offer:RecognitionDepositIntentOffer=freezeRecognitionValue({version:'cashneuro-deposit-intent-offer/1',frame:source.frame,
+    question:pick.question,kind:'deposit_ending_interpretation'});
+  depositIntentOffers.set(offer,{source,draft});
+  depositSourcesAlreadyOffered.add(source);
+  return offer;
+ }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+
+export const isLiveRecognitionDepositIntentOffer=(offer:RecognitionDepositIntentOffer,source:RecognitionExtractionSource)=>
+ depositIntentOffers.get(offer)?.source===source&&isIssuedRecognitionExtractionSource(source);
+
+/** Verify and consume the sole offered interpretation against its retained,
+ * independently decoded deposit fields. Registry partition, exact candidate
+ * signature, no extra task/conditions/output controls, and original literal
+ * roles are all checked. This method never treats model output as money. */
+export function admitRecognitionDepositIntentCandidate(offer:RecognitionDepositIntentOffer,decoded:ReturnType<typeof partitionRecognitionReply>,
+ projection:RecognitionProjection,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ const original=depositIntentOffers.get(offer);
+ if(!original||original.source!==source||!isIssuedRecognitionExtractionSource(source)||
+    offer.frame.basisDigest!==recognitionDigest(basis))return null;
+ depositIntentOffers.delete(offer);
+ try{
+  verifyRecognitionProjection(projection,{...offer.frame,contextDigest:recognitionDigest([])});
+  if(!isDeepStrictEqual(projection.leafCandidates,[recognitionDepositIntentProjectionCandidate])||
+     !isDeepStrictEqual(projection.allowedCases,{'calc:deposit_projection':['deposit']}))return null;
+  const row=decoded.rows[0],wire=decoded.frame.tasks[0],meta=owners.get('deposit')!;
+  if(Object.keys(decoded.frame).length!==1||decoded.frame.tasks.length!==1||decoded.rows.length!==1||
+     decoded.blocked.length||decoded.candidateTasks.length!==1||!isDeepStrictEqual(decoded.candidateTasks[0],row?.task)||
+     row?.status!=='candidate'||row.owner!=='deposit'||!wire||
+     (wire.id!==undefined&&wire.id!=='calculator')||row.id!==(wire.id??'@0')||
+     wire.action!=='compute'||wire.subject!=='deposit'||wire.operation!=='deposit_projection'||
+     !exactKeys(wire,[...(wire.id===undefined?[]:['id']),'action','subject','operation','parameters'])||
+     !jsonRecord(wire.parameters)||!isDeepStrictEqual(row.task,{...wire,...meta.leaf}))return null;
+  const {draft}=original,parameters=draft.parameters;
+  if(!exactKeys(wire.parameters,Object.keys(parameters)))return null;
+  for(const key of Object.keys(parameters)){
+   budget.tick();
+   const value=wire.parameters[key],literal=draft.obligations.find(o=>o.id==='calculator:'+key+':value');
+   if(!literal||(!isDeepStrictEqual(value,parameters[key])&&value!==source.evidence.text.slice(literal.start,literal.end)))return null;
+  }
+  // Physical money inputs are proved independently. The selected speech act
+  // remains an interpretation and may not acquire deterministic ancestry.
+  const node:VerifiedRecognitionNode={id:'calculator',...meta.leaf,visible:true,variant:meta.variant,proof:'model_only',parameters,
+    requestedOutputs:[recognitionResultKey]};
+  return admitCalculatorSource(source,draft.semantic,node,[...draft.obligations,{id:'calculator:interpreted_ending',
+    ...offer.question,atom:{branch:'calculator',owner:'deposit',kind:'intent',path:['action'],normalized:'compute',
+      role:'interpreted_same_deposit_ending',unit:null,polarity:'positive',scope:'hypothetical'}}],budget);
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
 
 /** Existing complete-user-query API remains unchanged for all callers.

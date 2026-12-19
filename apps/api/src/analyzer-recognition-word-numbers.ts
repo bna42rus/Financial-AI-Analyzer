@@ -47,6 +47,19 @@ export function recognitionUnsignedWordCardinal(evidence:WordNumberEvidence):num
   return words.every(word=>cardinal.has(word))?Number(evidence.value):null;
 }
 
+/** R22 role for day counts. Expanded written thousands are cardinal counts;
+ * shorthand, money magnitudes, scales other than a literal thousand, mixed
+ * number shapes and fractions do not become counts even when integral. */
+export function recognitionUnsignedCalendarDayCardinal(evidence:WordNumberEvidence):number|null{
+  const small=recognitionUnsignedWordCardinal(evidence);
+  if(small!==null)return small;
+  if(evidence.kind!=='word_number'||evidence.quoted||evidence.formatAmbiguous||!evidence.consumedScale||
+     evidence.raw.length>128||!/^\d{4}$/u.test(evidence.value))return null;
+  const words=evidence.raw.toLowerCase().replaceAll('ё','е').split(/[ \u00a0\u202f]+/u);
+  const thousand=(word:string)=>/^(?:тысяча|тысячи|тысячу|тысяч)$/u.test(word);
+  return words.filter(thousand).length===1&&words.every(word=>cardinal.has(word)||thousand(word))?Number(evidence.value):null;
+}
+
 type Decimal = { coefficient: bigint; places: number };
 const decimal = (coefficient: bigint, places = 0): Decimal => ({ coefficient, places });
 const atomicScale = new Map([['полтысячи', decimal(500n)], ['полмиллиона', decimal(500000n)], ['полмиллиарда', decimal(500000000n)]]);
