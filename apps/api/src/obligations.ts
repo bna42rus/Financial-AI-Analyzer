@@ -91,7 +91,7 @@ function day(value:unknown){const d=dateFact({precision:'day',date:value});if(d.
 function distance(a:string,b:string){return Math.abs(Date.parse(a)-Date.parse(b))/86400000;}
 async function bump(db:PoolClient,userId:string){await db.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',[userId]);}
 export type StoredSettlement={id:string;obligation_id:string;due_date:string;actual_date:string;amount_minor:string;entry_hash:string;operation_hash:string};
-async function storedSettlements(db:PoolClient,userId:string,selected:readonly Obligation[],from:string,through:string){
+export async function storedSettlements(db:PoolClient,userId:string,selected:readonly Obligation[],from:string,through:string){
  if(through<from||distance(from,through)>=1096)return invalid();
  const rows=(await db.query<StoredSettlement>('SELECT id,obligation_id,due_date::text,actual_date::text,amount_minor,entry_hash,operation_hash FROM finance.obligation_settlement WHERE user_id=$1 AND obligation_id=ANY($2::uuid[]) AND (due_date BETWEEN $3::date AND $4::date OR actual_date BETWEEN $3::date AND $4::date) ORDER BY due_date,id LIMIT 4001',[userId,selected.map(s=>s.id),from,through])).rows;
  if(rows.length>4000)return invalid();return rows;

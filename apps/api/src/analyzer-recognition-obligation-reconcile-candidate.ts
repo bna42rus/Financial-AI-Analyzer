@@ -13,9 +13,11 @@ import type { StoredSettlement } from './obligations.ts';
 import { pgRevision } from './analyzer-recognition-read-contract.ts';
 import { freezeRecognitionValue,recognitionDigest } from './analyzer-recognition-wire.ts';
 
-type Pin=Readonly<TaskScope & {dataRevision:string;accessRevision:string;erasureRevision:string;globalRevision:number;
+export type RecognitionObligationReconcilePin=Readonly<TaskScope & {dataRevision:string;accessRevision:string;erasureRevision:string;globalRevision:number;
  globalScope:'unfiltered';globalSnapshotDigest:string;timezone:string;asOf:string}>;
-type Window=Readonly<{from:string;through:string}>;
+export type RecognitionObligationReconcileWindow=Readonly<{from:string;through:string}>;
+type Pin=RecognitionObligationReconcilePin;
+type Window=RecognitionObligationReconcileWindow;
 type FileEdge=Readonly<{ownerId:string;observationId:string;rowId:string;fileId:string;batchId:string;
  rowStatus:'imported';fileBlocked:false;fileCancelledAt:null;batchStatus:'completed'|'partial'}>;
 type OperationEdge=Readonly<{ownerId:string;transactionId:string;revision:string;
@@ -89,6 +91,22 @@ function exactSources(ownerId:string,edge:OperationEdge,budget:RecognitionWorkBu
  return s.edges;
 }
 
+export function exactRecognitionReconcileRequest(pin:Pin,window:Window,selection:RegistrySelection){
+ return inspectPin(pin)&&exact(window,['from','through'])&&day(window.from)&&day(window.through)&&window.through>=window.from&&
+  (ms(window.through)-ms(window.from))/dayMs+1<=1096&&exact(selection,['scope','names','settlementMode'])&&selection.settlementMode==='actual'&&
+  ['all','include','exclude'].includes(selection.scope)&&orderedArray(selection.names,120)&&
+  selection.names.every(n=>typeof n==='string'&&n.length>0&&n.length<=80&&!!obligationLabelKey(n));
+}
+export function selectRecognitionReconcileTerms(book:ObligationBook,pin:Pin,selection:RegistrySelection,budget:RecognitionWorkBudget){
+ const entries=exactBook(book,pin,budget);if(!entries)return null;
+ budget.tick(entries.length*(selection.names.length+1));
+ const selected=selectRegistry({revision:pin.dataRevision,entries,settlements:[]},selection,false);
+ const own=new Map(selected.map(r=>[r.id,r]));
+ const termEdges=entries.flatMap(r=>own.has(r.id)||selection.scope==='exclude'?[{id:r.id,revision:r.revision,
+  role:own.has(r.id)?'display':'selector_witness'}]:[]).sort((a,b)=>a.id.localeCompare(b.id));
+ return {selected,own,termEdges};
+}
+
 /** Bounded pure structural/financial fixture, not a C04 proof, C09 issuer,
  * capability, result Ref, DB lookup or permission to expose data. A caller
  * can fabricate a complete-looking candidate; no production consumer exists.
@@ -98,19 +116,11 @@ export function evaluateRecognitionObligationReconcileCandidate(
  current:Pin,window:Window,selection:RegistrySelection,candidate:RecognitionObligationReconcileCandidate,budget:RecognitionWorkBudget){
  try{
   budget.tick();
-  if(!inspectPin(current)||!exact(candidate,['pin','book','settlements'])||!same(candidate.pin,current)||
-   !exact(window,['from','through'])||!day(window.from)||!day(window.through)||window.through<window.from||
-   (ms(window.through)-ms(window.from))/dayMs+1>1096||
-   !exact(selection,['scope','names','settlementMode'])||selection.settlementMode!=='actual'||
-   !['all','include','exclude'].includes(selection.scope)||!orderedArray(selection.names,120)||
-   selection.names.some(n=>typeof n!=='string'||!n.length||n.length>80||!obligationLabelKey(n))||
-   !orderedArray(candidate.settlements,4000))return null;
-  const entries=exactBook(candidate.book,current,budget);if(!entries)return null;
-  budget.tick(entries.length*(selection.names.length+1));
-  const selected=selectRegistry({revision:current.dataRevision,entries,settlements:[]},selection,false);
-  const own=new Map(selected.map(r=>[r.id,r]));
-  const termEdges=entries.flatMap(r=>own.has(r.id)||selection.scope==='exclude'?[{id:r.id,revision:r.revision,
-   role:own.has(r.id)?'display':'selector_witness'}]:[]).sort((a,b)=>a.id.localeCompare(b.id));
+  if(!exactRecognitionReconcileRequest(current,window,selection)||!exact(candidate,['pin','book','settlements'])||
+   !same(candidate.pin,current)||!orderedArray(candidate.settlements,4000))return null;
+  const terms=selectRecognitionReconcileTerms(candidate.book,current,selection,budget);
+  if(!terms)return null;
+  const {selected,own,termEdges}=terms;
   const today=calendarDay(new Date(current.asOf),current.timezone);
   const seen=new Set<string>(),futureOrOutside=new Set<string>(),operations:OperationRow[]=[],stored:StoredSettlement[]=[];
   const settlementEdges:{identity:ReturnType<typeof identity>;recordDigest:string;canonicalId:string|null;effective:'exact'|'proved_absent';operationIds:string[]}[]=[];
