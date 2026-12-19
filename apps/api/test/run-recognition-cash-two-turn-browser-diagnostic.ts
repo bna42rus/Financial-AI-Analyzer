@@ -1,5 +1,7 @@
 /** Authenticated loopback desktop diagnostic of the first two frozen cash turns.
- * Not the public 10A CLI, a T8 attestation, a production capability, or 10B. */
+ * Optional --three-turn=<variant> also verifies the owner-selected manual
+ * continuation, without converting deferred display into completed execution.
+ * No mode is a public 10A CLI run, T8 attestation, production capability or 10B. */
 import {execFileSync} from 'node:child_process';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -40,8 +42,17 @@ function need(v:unknown,code:string): asserts v{if(!v)fail(code);}
 const repo=fileURLToPath(new URL('../../../',import.meta.url));
 const sha=(v:Buffer)=>createHash('sha256').update(v).digest('hex');
 const originalFixtureSha256='716013dffac2ad177760fcf2ae29319a4dbc2b47800bbbe7b4c772107bae6db9';
-const variant='cash-plan-and-shortage-baseline';
-const reportVersion='cashneuro-public-cash-two-turn-browser-diagnostic/1';
+// Independent displayed-money oracles in rubles, not values extracted from
+// the response under test. These are four synthetic fixtures, never routing rules.
+const oracles={
+ baseline:{shortage:/2026-12-10: −1\s000,00 ₽/u,minimum:'6 000,00 ₽'},
+ conversational:{shortage:/2026-12-12: −1\s000,00 ₽/u,minimum:'11 000,00 ₽'},
+ structural:{shortage:/2026-12-13: −1\s500,00 ₽/u,minimum:'9 500,00 ₽'},
+ boundary:{shortage:/На конец каждого указанного дня дефицита нет/u,minimum:'1 000,00 ₽'},
+} as const;
+type Variant=keyof typeof oracles;
+const selected=process.argv[3],extended=selected!==undefined;
+const reportVersion=extended?'cashneuro-manual-cash-three-turn-browser-diagnostic/1':'cashneuro-public-cash-two-turn-browser-diagnostic/1';
 const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
 function target(){
  need(!git('status','--porcelain','--untracked-files=normal'),'CLEAN_TARGET_REQUIRED');
@@ -79,7 +90,7 @@ function native(answer:Answer){
 }
 const noStore=(headers:Record<string,string>)=>/\bno-store\b/u.test(headers['cache-control']??'');
 const amountCopy=/₽|2026-12-10:|closingMinor|minimumOpeningMinor|additionalReserveMinor|initialRubles|cashneuro-scenario/u;
-async function assertRendered(article:Locator,answer:Answer,payload:Payload,privatePins:readonly string[],ordinal:number){
+async function assertRendered(article:Locator,answer:Answer,payload:Payload,privatePins:readonly string[],ordinal:number,variant:Variant){
  await expect(article.getByText(payload.text,{exact:true})).toHaveCount(1);
  await verifyNativeRendered(article,native(answer),privatePins[0]!,'desktop');
  await expect(article.getByRole('button')).toHaveCount(0);
@@ -87,13 +98,24 @@ async function assertRendered(article:Locator,answer:Answer,payload:Payload,priv
  need(privatePins.every(pin=>!dom.includes(pin))&&!dom.includes(recognitionSavedCashViewPlaceholder),'DOM_PRIVATE_BOUNDARY');
  if(ordinal===1){
   await expect(article.getByText(/не сведения о реальных счетах/u)).toBeVisible();
-  const prose=article.getByText(/2026-12-10: −1\s000,00 ₽/u);
+  const prose=article.getByText(oracles[variant].shortage);
   await expect(prose).toHaveCount(1);await expect(prose).toBeVisible();
+ }
+ if(ordinal===2){
+  // The number must appear in the answer to *this question*, not merely
+  // inside the original parent's expandable table or a previous chat item.
+  need(answer.text.startsWith('По введённому плану '),'MANUAL_SCOPE_FIRST');
+  const lead=article.getByText(/^По введённому плану /u);
+  await expect(lead).toHaveCount(1);await expect(lead).toBeVisible();
+  const sentence=((await lead.textContent())??'').split(/[.!?]/u,1)[0]!.replace(/\s/gu,' ');
+  const figures=sentence.match(/(?:\d{1,3}(?: \d{3})+|\d+)(?:,\d{2})? ₽/gu)??[];
+  need(same(figures,[oracles[variant].minimum])&&/на (?:старте|начало)/u.test(sentence),'EXACT_MANUAL_OPENING_NOT_SHORTFALL');
+  await expect(article.getByText(/не сведения о реальных счетах/u)).toBeVisible();
  }
 }
 
-async function run(cache:string){
- const caseId='empty-finance-deep-variants/'+variant;
+async function run(cache:string,suffix:Variant){
+ const variant='cash-plan-and-shortage-'+suffix,caseId='empty-finance-deep-variants/'+variant;
  need(isAbsolute(cache)&&localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL),'LOOPBACK_PRIVATE_FIXTURE_REQUIRED');
  const permissions=await lstat(cache);
  need(await realpath(cache)===cache&&relative(repo,cache).startsWith('..'+sep)&&permissions.isDirectory()&&
@@ -103,7 +125,7 @@ async function run(cache:string){
  const fixture=parseAcceptanceFixture(bytes.toString('utf8')),scenario=fixture.scenarios.find(x=>x.id===variant);
  need(fixture.corpus==='public_dev'&&fixture.dataSet==='empty_workspace'&&scenario?.turns.length===3&&
   scenario.turns.every(t=>t.route==='server'&&t.status==='completed'&&t.checks.length===8),'PINNED_PUBLIC_BASELINE');
- const originalTurns=scenario.turns.slice(0,2);
+ const originalTurns=extended?scenario.turns:scenario.turns.slice(0,2);
  const runtimeRelease=(await assistantRuntimeManifest()).sourceSha256;
  const pg=await postgresFixture(),close:(()=>Promise<unknown>)[]=[()=>pg.close()];
  const fixtureActor=():Credentials=>{
@@ -132,7 +154,7 @@ async function run(cache:string){
   phase='BIND';
   type App=Awaited<ReturnType<typeof createServer>>;
   let reader:App|undefined, writer:App|undefined, activeWriter=false, foreignProbe:App|undefined;
-  // Actual Node HTTP streams go directly into Fastify's router. Only the unchanged second fresh UI submission reaches the isolated
+  // Actual Node HTTP streams go directly into Fastify's router. Only authorized fresh follow-up submissions reach the isolated
   // optional writer. Everything else uses read-only/default admission; no
   // intercepted request, response or authentication is replaced.
   const listener=createListener((req,res)=>{
@@ -227,7 +249,7 @@ async function run(cache:string){
     need(expected&&ordinal===seen.length&&!activeWriter&&!forwarded,'UNEXPECTED_FRESH_REQUEST');
     const payload=readPayload(route.request().postDataJSON(),expected.text,workspace!.generation);
     need((ordinal===0||payload.chatId===seen[0]!.payload.chatId&&payload.chatEpoch===seen[0]!.payload.chatEpoch&&
-     payload.id!==seen[0]!.payload.id),'SAME_OWNED_CHAT');
+     !seen.some(prior=>prior.payload.id===payload.id)),'SAME_OWNED_CHAT');
     const live=(await pg.owner.query('SELECT revision,snapshot,invalidated FROM finance.analyzer_globals WHERE user_id=$1 AND generation=$2',
      [actor.id,payload.generation])).rows[0];
     const sync=syncs[ordinal],initialRevision=ordinal===0?payload.globalRevision:seen[0]!.payload.globalRevision;
@@ -240,7 +262,7 @@ async function run(cache:string){
      (ordinal===0||payload.globalRevision===initialRevision),'NEUTRAL_REVISION_STABLE');
     need(same(await sync.json(),snapshot)&&live&&!live.invalidated&&Number(live.revision)===payload.globalRevision&&
      same(live.snapshot,snapshot),'ORIGINAL_NEUTRAL_SCOPE');
-    forwarded=payload;activeWriter=ordinal===1;
+    forwarded=payload;activeWriter=ordinal>0;
     await route.continue();
    }catch(error){
     routeError=error instanceof Error&&error.message.startsWith(FAIL_PREFIX)?error.message:FAIL_PREFIX+'BROWSER_REQUEST';
@@ -276,11 +298,12 @@ async function run(cache:string){
       same(verified.stored.reply,answer)&&verified.stored.staged.execution?.status==='ok','OPENING_SIGNED_NATIVE');
     }else{
      const first=seen[0]!,stored=verified.stored,staging=stored.staged;
-     const descriptor={version:recognitionSavedViewVersion,view:'cash_shortage_days',
+     const predecessor=seen[ordinal-1]!,view=ordinal===1?'cash_shortage_days':'cash_minimum_opening';
+     const descriptor={version:recognitionSavedViewVersion,view,
       frame:{requestId:payload.id,sourceDigest:verified.recordedSourceDigest,basisDigest:verified.recordedBasisDigest},
       parent:first.pin,parentPlanDigest:first.answer.result.planDigest};
-     need(verified.expected.cashInspectionView==='cash_shortage_days'&&verified.expected.checkpointHead===first.pin.head&&
-      verified.expected.checkpointMac===first.pin.mac&&same(staging,{outcomes:[{id:'request',status:'view_ready',output:descriptor}],
+     need(verified.expected.cashInspectionView===view&&verified.expected.checkpointHead===predecessor.pin.head&&
+      verified.expected.checkpointMac===predecessor.pin.mac&&same(staging,{outcomes:[{id:'request',status:'view_ready',output:descriptor}],
        execution:null,planDigest:null})&&stored.reply.result.status==='planless'&&stored.reply.result.planDigest===null&&
       stored.reply.answer.text===recognitionSavedCashViewPlaceholder&&
       same(Object.keys(stored.reply.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text'])&&
@@ -320,19 +343,20 @@ async function run(cache:string){
       !Object.hasOwn(item.answer,'calculation')&&item.answer.text!==recognitionSavedCashViewPlaceholder,'NO_OLD_DISPLAY_FALLBACK');
     }
     await expect(messages).toHaveCount(ordinal+1);
-    if(ordinal===1){
-     await expect(messages.first().getByRole('status')).toContainText('Сохранённый расчёт недоступен');
-     await expect(messages.first().getByRole('table')).toHaveCount(0);
-     await expect(messages.first().getByRole('img')).toHaveCount(0);
-     await expect(messages.first().getByRole('button')).toHaveCount(0);
+    for(let i=0;i<ordinal;i++){
+     const old=messages.nth(i);
+     await expect(old.getByRole('status')).toContainText('Сохранённый расчёт недоступен');
+     await expect(old.getByRole('table')).toHaveCount(0);
+     await expect(old.getByRole('img')).toHaveCount(0);
+     await expect(old.getByRole('button')).toHaveCount(0);
     }
-    await assertRendered(messages.nth(ordinal),current.answer.answer,current.payload,privatePins(current),ordinal);
+    await assertRendered(messages.nth(ordinal),current.answer.answer,current.payload,privatePins(current),ordinal,suffix);
    }finally{page.off('framenavigated',onFrame);page.off('request',onRequest);}
   }
 
   let checks=0;
   for(const [ordinal,expected]of originalTurns.entries()){
-   phase=ordinal===0?'OPENING':'SHORTAGE_VIEW';
+   phase=ordinal===0?'OPENING':ordinal===1?'SHORTAGE_VIEW':'MINIMUM_OPENING_VIEW';
    const received=page.waitForResponse(isReply(api,'/finance/analyzer-task'),{timeout:12_000});
    await box.fill(expected.text);await page.getByRole('button',{name:'Отправить вопрос',exact:true}).click();
    const http=await received.catch(()=>{if(routeError)throw Error(routeError);return fail('REAL_TASK_RESPONSE');});
@@ -346,11 +370,11 @@ async function run(cache:string){
    const pin=await inspectTurn(payload,answer,ordinal);
    const current={payload,answer,pin};seen.push(current);
    await expect(messages).toHaveCount(ordinal+1);
-   await assertRendered(messages.nth(ordinal),answer.answer,payload,privatePins(current),ordinal);
+   await assertRendered(messages.nth(ordinal),answer.answer,payload,privatePins(current),ordinal,suffix);
    phase='RELOAD';await reload(ordinal);
   }
   await page.unroute(api+'/finance/analyzer-task');
-  const current=seen[1]!;
+  const last=originalTurns.length-1,current=seen[last]!;
   phase='READER_ONLY_REPLAY';
   const replay=await page.evaluate(async({api,payload})=>{
    const r=await fetch(api+'/finance/analyzer-task',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},
@@ -374,7 +398,7 @@ async function run(cache:string){
     noTaskAnswer:!!taskBody&&!Object.hasOwn(taskBody,'answer'),noStateAnswer:!!stateBody&&!Object.hasOwn(stateBody,'chats')};
   },{api,payload:current.payload,email:other.email}).finally(()=>{foreignProbe=undefined;});
   need(same(rejected,{active:true,state:404,retry:409,noTaskAnswer:true,noStateAnswer:true}),'FOREIGN_ACTIVE_SCOPE');
-  need(same(await inspectTurn(current.payload,current.answer,1),current.pin),'REPLAYS_KEEP_CURRENT_CHILD_BYTE_FREE');
+  need(same(await inspectTurn(current.payload,current.answer,last),current.pin),'REPLAYS_KEEP_CURRENT_CHILD_BYTE_FREE');
 
   phase='TERMINAL';
   const scoped=await pg.owner.query(`SELECT
@@ -387,10 +411,14 @@ async function run(cache:string){
    (SELECT count(*)::int FROM commerce.analyzer_usage WHERE user_id=ANY($3::text[])) AS usage,
    (SELECT count(*)::int FROM finance.analyzer_obligation_dependency WHERE user_id=ANY($3::text[])) AS obligation_edges`,
    [actor.id,other.id,[actor.id,other.id]]);
-  need(same(scoped.rows[0],{owner_completed:2,foreign_requests:0,owner_messages:2,owner_runs:2,requests:0,reservations:0,usage:0,obligation_edges:0})&&
+  need(same(scoped.rows[0],{owner_completed:originalTurns.length,foreign_requests:0,owner_messages:originalTurns.length,owner_runs:originalTurns.length,requests:0,reservations:0,usage:0,obligation_edges:0})&&
    (await inspect(actor.id))?.sealSha256===workspace.sealSha256&&(await inspect(other.id))?.sealSha256===foreignWorkspace.sealSha256&&
-   turnsSent===2&&!outsideCalls&&!providerAttempts&&!pageErrors&&!routeError&&openingDeliveries===1&&deliveredView===0&&checks===16&&
+   turnsSent===originalTurns.length&&!outsideCalls&&!providerAttempts&&!pageErrors&&!routeError&&openingDeliveries===1&&deliveredView===0&&checks===8*originalTurns.length&&
    same(target(),exact),'EXACT_DIAGNOSTIC_TERMINAL');
+  if(extended)return {version:reportVersion,target:exact,caseId,originalFixtureSha256,scope:'single_original_manual_cash_dialogue',
+   browser:'chromium_desktop_loopback',actualTurns:3,oldChecks:checks,paidCalls:0,authorizedCurrentReloads:3,
+   explicitlyLabeledManualMinimum:true,readerOnlyReplay:true,formerAnswersSuppressed:true,otherActiveActorDenied:true,
+   derivedChildrenStoreNoNativeAnswer:true,followUpExecution:'planless_verified_projection_only',admission:'BLOCKED',presentation:'NOT_RUN'};
   return {version:reportVersion,target:exact,caseId,originalFixtureSha256,scope:'baseline_first_two_turns_only',browser:'chromium_desktop_loopback',
    actualTurns:2,oldChecks:checks,paidCalls:0,authorizedCurrentReloads:2,readerOnlyReplay:true,formerAnswerSuppressed:true,
    otherActiveActorDenied:true,derivedChildStoresNoNativeAnswer:true,followUps:[{turn:3,status:'NOT_RUN'}],admission:'BLOCKED',presentation:'NOT_RUN'};
@@ -404,9 +432,10 @@ async function run(cache:string){
  }
 }
 try{
- const [cache,...extra]=process.argv.slice(2);
- need(cache&&!extra.length,'USAGE');
- console.log(JSON.stringify(await run(cache),null,2));
+ const [cache,flag,...extra]=process.argv.slice(2),match=flag?.match(/^--three-turn=(baseline|conversational|structural|boundary)$/u);
+ need(cache&&!extra.length&&(!extended||!!match),'USAGE');
+ const suffix=(match?.[1]??'baseline') as Variant;
+ console.log(JSON.stringify(await run(cache,suffix),null,2));
 }catch(error){
  const reason=error instanceof Error&&/^CASH_TWO_TURN_BROWSER_[A-Z_]+$/u.test(error.message)?error.message:FAIL_PREFIX+'FAILED';
  console.error(JSON.stringify({version:reportVersion,admission:'BLOCKED',presentation:'NOT_RUN',reason}));

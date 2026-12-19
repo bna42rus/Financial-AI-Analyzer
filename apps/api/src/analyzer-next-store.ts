@@ -655,7 +655,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    }
    if(!selectedPlanned&&publication&&transport?.writeCashInspectionView===true){
     const {potentialRecognitionCashInspectionSource}=await import('./analyzer-recognition-cash-scenario-inspection.ts');
-    const candidate=potentialRecognitionCashInspectionSource(body.text);
+    // Only the *current verified* subject, not merely a nonempty chat, is a
+    // reason to interpret an unqualified reserve as a manual continuation.
+    // These scalar markers select admission, never authorize reading a value.
+    // For a stale native/view candidate keep the full rejecting proof below;
+    // never scan backwards to an older calculation.
+    const manualTopic=!!previous&&(isCashInspectionMode(previous.expected.cashInspectionView)||
+     previous.stored.reply.answer.calculation?.kind==='cash_schedule');
+    const candidate=potentialRecognitionCashInspectionSource(body.text,manualTopic);
     if(candidate){
      if(!checkpoint||!previous||expected.clarificationTargetDigest||expected.clarificationProtocol)return fail('AI_STATE_CHANGED');
      expected.cashInspectionView=candidate;

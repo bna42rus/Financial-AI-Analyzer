@@ -388,7 +388,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(view!==basis.cashInspectionView)return null;
   const projected=projectRecognitionCashInspection(proof,{forFrame:source.frame,...target},budget);
   if(!projected)return null;
-  const presentation:Readonly<Pick<Answer,'text'|'calculation'>>=projected.view==='shortage_days'?
+  const presentation:Readonly<Pick<Answer,'text'|'calculation'>>=projected.calculation?
    Object.freeze({text:projected.text,calculation:projected.calculation}):Object.freeze({text:projected.text});
   // Only the data-free receipt is publishable. The presentation is transient
   // and is rebuilt under the same active-source and live-scope fences.

@@ -40,7 +40,7 @@ async function native(text:string){
   assert.deepEqual(result.metrics,{invocations:1,materializations:0});return structuredClone({parameters:p.node.parameters!,calculation:fact.value as JsonObject});
 }
 
-test('all four pinned parents project dated shortages plus exactly the native display; the ambiguous account question never proves a view',async()=>{
+test('all four pinned parents project their shortages and contextual reserve from the exact declared manual schedule',async()=>{
   assert.equal(createHash('sha1').update('blob '+file.length+'\0').update(file).digest('hex'),'7dd0c47c377aabea13f40746f0255f3c96cc2b7a');
   const expected=[['2026-12-10','-100000','600000'],['2026-12-12','-100000','1100000'],['2026-12-13','-150000','950000'],[null,null,'100000']];
   assert.equal(scenarios.length,4);
@@ -53,7 +53,12 @@ test('all four pinned parents project dated shortages plus exactly the native di
     assert.match(v.text,/на конец|На конец/u);assert.match(v.text,/Внутридневной порядок/u);assert.match(v.text,/не сведения о реальных счетах/u);
     const m=proof(minimumText),r=projectRecognitionCashInspection(m,{forFrame:m.frame,...saved},budget());
     assert.ok(r&&r.view==='minimum_opening');assert.equal(r.minimumOpeningMinor,minimum);assert.match(r.text,/на начало/u);assert.equal(Object.hasOwn(r,'calculation'),false);
-    assert.equal(potentialRecognitionCashInspectionSource(s.turns[2]!.text),null);assert.equal(proveRecognitionCashInspectionSource(source(s.turns[2]!.text),budget()),null);
+    const continuation=s.turns[2]!.text,needed=proof(continuation);
+    assert.equal(potentialRecognitionCashInspectionSource(continuation,true),'cash_minimum_opening');
+    const proposed=projectRecognitionCashInspection(needed,{forFrame:needed.frame,...saved},budget());
+    assert.ok(proposed&&proposed.view==='minimum_opening'&&proposed.calculation);
+    assert.equal(proposed.minimumOpeningMinor,minimum);assert.match(proposed.text,/^По введённому плану на старте нужно/u);
+    assert.deepEqual(proposed.calculation,saved.calculation);assert.notStrictEqual(proposed.calculation,saved.calculation);
   }
 });
 test('anchored grammatical parts bind physical UTF-16 extents; no substring, extra scope, entity collision, hidden operation or rehydration',()=>{
@@ -61,9 +66,20 @@ test('anchored grammatical parts bind physical UTF-16 extents; no substring, ext
   assert.deepEqual(p.parts.map(g=>raw.slice(g.start,g.end)),['А','в какие даты','не хватает денег','В ЭТОМ СЦЕНАРИИ']);
   for(const t of ['Когда не хватит денег на заданные платежи?','Покажи даты дефицита по указанному кассовому плану'])assert.equal(proof(t).view,'shortage_days');
   for(const t of ['Какой минимальный остаток нужен на начало указанного сценария','Какая минимальная сумма нужна в начале предыдущего плана?'])assert.equal(proof(t).view,'minimum_opening');
-  for(const t of [second+' и спиши его',second+' до зарплаты','«'+second+'»',second+'\n',second+' на моем счете',minimumText.replace('этого кассового плана','реального вклада'),
+  const contextual='Какую сумму надо оставить на счёте с учётом предстоящих платежей?';
+  for(const t of [contextual,'С учётом заданных платежей какой минимальный остаток нужно оставить на счете?'])
+    assert.equal(proof(t).view,'minimum_opening');
+  const reordered='С учётом ближайших обязательств, какую сумму надо оставить на счёте?';
+  assert.deepEqual(proof(reordered).parts.map(x=>reordered.slice(x.start,x.end)),['С учётом ближайших обязательств','какую сумму надо оставить','на счёте']);
+  assert.equal(potentialRecognitionCashInspectionSource(reordered,false),null);
+  const original=proof(contextual);assert.deepEqual(original.parts.map(x=>contextual.slice(x.start,x.end)),
+    ['Какую сумму надо оставить','на счёте','с учётом предстоящих платежей']);
+  assert.equal(proveRecognitionCashInspectionSource(source(contextual,basis,[{name:'платежей',id:'collision',role:'account'}]),budget()),null);
+  for(const t of [contextual.replace('на счёте','на моём реальном счёте'),contextual.replace('предстоящих','сохранённых'),
+    contextual.replace('оставить','перевести'),contextual.replace('предстоящих','банковских'),contextual.replace('на счёте','на счёте Альфа'),
+    contextual+' и проверь мой баланс',contextual.replace('предстоящих платежей','непогашенных обязательств'),second+' и спиши его',second+' до зарплаты','«'+second+'»',second+'\n',second+' на моем счете',minimumText.replace('этого кассового плана','реального вклада'),
     'Сколько дополнительно нужно внести в план?','Покажи дефицит к 2026-12-21',second.replace('платежи','обязательства'),second.replace('дни','дни\u200b'),second.replace('дни','дни (даты)')]){
-    assert.equal(potentialRecognitionCashInspectionSource(t),null,t);assert.equal(proveRecognitionCashInspectionSource(source(t),budget()),null,t);
+    assert.equal(potentialRecognitionCashInspectionSource(t,true),null,t);assert.equal(proveRecognitionCashInspectionSource(source(t),budget()),null,t);
   }
   assert.equal(proveRecognitionCashInspectionSource(structuredClone(s),budget()),null);
   assert.equal(proveRecognitionCashInspectionSource(source(second,basis,[{name:'платежи',id:'collision',role:'account'}]),budget()),null);

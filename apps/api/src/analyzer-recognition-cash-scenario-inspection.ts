@@ -26,14 +26,24 @@ const onPayments='(?<payments>на (?:известные|заданные|ука
 const inPlan='(?<plan>(?:в (?:этом|указанном|заданном|предыдущем) (?:кассовом плане|сценарии)|по (?:этому|указанному|заданному|предыдущему) (?:кассовому плану|сценарию)))';
 const planGen='(?<plan>(?:этого|указанного|заданного|предыдущего) (?:кассового плана|плана|сценария))';
 const start='(?<start>на начало|в начале)';
+// The account term here has no determiner or entity. It is the generic place
+// to hold the reserve, not authority to read a real account. Only a source-
+// bound active manual calculation may resolve it; covered payment nouns likewise
+// select just the already-entered events. Real/named/bank/saved/mixed scopes
+// have no production. Keep independently matched roles and their source spans.
+const reserveQuestion='(?<minimum>(?:сколько(?: денег| средств)?|какую сумму) (?:нужно|надо|необходимо) (?:держать|оставить)|какой (?:минимальный )?остаток (?:нужно|необходимо) (?:держать|оставить))';
+const heldAt='(?<location>на счете)';
+const upcoming='(?<events>с учетом (?:ближайших|предстоящих|заданных|указанных) (?:обязательств|платежей))';
 const patterns:readonly (readonly [View,RegExp])[]=[
   ['shortage_days',new RegExp(`^(?:(?<follow>а) )?${day} ${lack} ${onPayments}(?: ${inPlan})?[?.!]?$`,'du')],
   ['shortage_days',new RegExp(`^(?:(?<follow>а) )?${day} ${lack} ${inPlan}[?.!]?$`,'du')],
   ['shortage_days',new RegExp(`^(?<action>покажи(?:те)?|назови(?:те)?) (?<date>дни|даты) (?<shortage>дефицита) ${inPlan}[?.!]?$`,'du')],
+  ...[`${reserveQuestion} ${heldAt},? ${upcoming}`,`${upcoming},? ${reserveQuestion} ${heldAt}`].map(parts=>
+    ['minimum_opening',new RegExp(`^(?:(?<follow>а) )?${parts}[?.!]?$`,'du')] as const),
   ['minimum_opening',new RegExp(`^(?:(?<follow>а) )?(?<minimum>сколько (?:денег|средств) (?:нужно|необходимо)|какой минимальный остаток (?:нужен|необходим)|какая минимальная сумма (?:нужна|необходима)) ${start} ${planGen}[?.!]?$`,'du')],
 ];
 function parse(text:string){
-  if(typeof text!=='string'||text.length<1||text.length>320||/[^А-Яа-яЁё \t\u00a0\u202f.?!]/u.test(text))return null;
+  if(typeof text!=='string'||text.length<1||text.length>320||/[^А-Яа-яЁё \t\u00a0\u202f.,?!]/u.test(text))return null;
   const {value,spans}=foldRecognitionText(text);
   for(const [view,expression] of patterns){
     const match=expression.exec(value);
@@ -47,8 +57,11 @@ function parse(text:string){
   return null;
 }
 /** Cheap candidate only, never a request mode, financial fact or grant. */
-export function potentialRecognitionCashInspectionSource(text:string){
+export function potentialRecognitionCashInspectionSource(text:string,hasManualTopic:boolean){
   const found=parse(text);
+  // A new conversation or a different active subject can ask about real money.
+  // A generic reserve question without a manual context is not a stale request.
+  if(!hasManualTopic&&found?.parts.some(part=>part.role==='location'))return null;
   return found?.view==='shortage_days'?'cash_shortage_days':found?.view==='minimum_opening'?'cash_minimum_opening':null;
 }
 export function proveRecognitionCashInspectionSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
@@ -93,7 +106,11 @@ const conditional='Внутридневной порядок поступлен�
 /** A bounded consistency check over the exact manual inputs, then a projection
  * of authenticated display fields. No DB, calculators, model, date inference,
  * mutation or real account/obligation lookup. Retain declared zero-net days. */
-export function projectRecognitionCashInspection(proof:RecognitionCashInspectionSource,target:RecognitionCashInspectionTarget,budget:RecognitionWorkBudget){
+type NativeCashDisplay=ScenarioResult & {kind:'cash_schedule'};
+type CashInspectionProjection=
+ | Readonly<{view:'shortage_days';shortageDays:readonly {date:string;closingMinor:string}[];text:string;calculation:NativeCashDisplay}>
+ | Readonly<{view:'minimum_opening';minimumOpeningMinor:string;text:string;calculation?:NativeCashDisplay}>;
+export function projectRecognitionCashInspection(proof:RecognitionCashInspectionSource,target:RecognitionCashInspectionTarget,budget:RecognitionWorkBudget):CashInspectionProjection|null{
   const source=issued.get(proof);
   if(!source||!isIssuedRecognitionExtractionSource(source)||!exact(target,['forFrame','parameters','calculation']))return null;
   const f=target.forFrame;
@@ -138,14 +155,15 @@ export function projectRecognitionCashInspection(proof:RecognitionCashInspection
     }
     if(c.assumptions[0]!== (shortageDays[0]?'Первый дефицит на конец дня — '+shortageDays[0].date+'.':'На конец каждого указанного дня средств достаточно.')||c.assumptions[1]!==conditional)return null;
     const note='Это только введённый кассовый план, не сведения о реальных счетах или обязательствах. '+conditional;
+    const nativeDisplay=()=>freezeRecognitionValue(structuredClone(target.calculation)) as unknown as NativeCashDisplay;
+    if(proof.view==='minimum_opening'&&proof.parts.some(part=>part.role==='location'))return freezeRecognitionValue({
+      view:proof.view,minimumOpeningMinor:String(minimumOpening),calculation:nativeDisplay(),text:
+      `По введённому плану на старте нужно ${factDisplay(String(minimumOpening),'money')}, чтобы остаток на конец каждого указанного дня не был отрицательным. ${note}`});
     if(proof.view==='minimum_opening')return freezeRecognitionValue({view:proof.view,minimumOpeningMinor:String(minimumOpening),text:
       `Минимальный остаток на начало этого плана: ${factDisplay(String(minimumOpening),'money')}. Этой начальной суммы достаточно для неотрицательного остатка на конец каждого указанного дня. ${note}`});
     const headline=shortageDays.length?'Дефицит на конец указанных дней (остаток): '+
       shortageDays.map(d=>`${d.date}: ${factDisplay(d.closingMinor,'money')}`).join('; ')+'.':'На конец каждого указанного дня дефицита нет.';
-    // The verified native values are already the whole parent display. Only
-    // the shortage inspection may carry that read-only presentation; the
-    // current C10 caller must never use it as a new calculation or retain it.
-    const calculation=freezeRecognitionValue(structuredClone(target.calculation)) as unknown as ScenarioResult & {kind:'cash_schedule'};
-    return freezeRecognitionValue({view:proof.view,shortageDays,text:headline+' '+note,calculation});
+    // Never use this transient copied parent presentation as a new calculation.
+    return freezeRecognitionValue({view:proof.view,shortageDays,text:headline+' '+note,calculation:nativeDisplay()});
   }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }

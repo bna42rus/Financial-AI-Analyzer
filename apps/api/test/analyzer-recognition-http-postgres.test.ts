@@ -918,8 +918,7 @@ test('authenticated saved cash views re-open the native parent and never persist
   const {user,cookie}=a,actor={...a,server},sends=[legacyCalls,mockCalls],financial=await financeHash(user);
   const cases=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url),'utf8'))
     .scenarios.filter(row=>row.id.startsWith('cash-plan-and-shortage-'));
-  // These are the frozen second-turn texts and exact unchanged assertions.
-  // The explicitly ambiguous account/obligation third turn remains unproved.
+  // Frozen original texts and exact visible assertions. A verified projection is not a second execution.
   const oracle:Record<string,string|null>={
     'cash-plan-and-shortage-baseline':'2026-12-10: −1 000,00 ₽',
     'cash-plan-and-shortage-conversational':'2026-12-12: −1 000,00 ₽',
@@ -940,14 +939,14 @@ test('authenticated saved cash views re-open the native parent and never persist
     assert.equal(Object.hasOwn(historical.answer,'calculation'),false);
     assert.doesNotMatch(historical.answer.text,/₽|2026-12-|сохранённого кассового сценария/u);
   }
-  async function checkedView(view:Body,native:Body,digest:string,kind:'cash_shortage_days'|'cash_minimum_opening'){
+  async function checkedView(view:Body,native:Body,digest:string,kind:'cash_shortage_days'|'cash_minimum_opening',rich=kind==='cash_shortage_days'){
     const post=await route(server,view,cookie);assert.equal(post.statusCode,200,post.body);
     const {answer,result}=post.json();
     assert.equal(result.status,'planless');assert.equal(result.planDigest,null);assert.equal(result.replayed,false);
     assert.equal(result.understandingCalls,0);assert.equal(answer.mode,'deterministic');
     assert.match(answer.text,/не сведения о реальных счетах/u);
     for(const field of ['query','analysis','proposal','widget','result','report','presentation','sources'])assert.equal(answer[field],undefined,field);
-    assert.equal(Object.hasOwn(answer,'calculation'),kind==='cash_shortage_days');
+    assert.equal(Object.hasOwn(answer,'calculation'),rich);
     const row=(await pg.owner.query(`SELECT t.reply,t.expected,m.answer,j.receipt,a.conversation
       FROM finance.analyzer_task_request t JOIN finance.analyzer_message m ON (t.user_id,t.id)=(m.user_id,m.id)
       JOIN finance.assistant_run j ON (t.user_id,t.id)=(j.user_id,j.request_id)
@@ -978,6 +977,15 @@ test('authenticated saved cash views re-open the native parent and never persist
       assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,view.id]),0);
     return post.json();
   }
+  // The generic wording is also legitimate as a new question. No signed
+  // parent means no assumed manual amount and no spurious stale-chat 409.
+  const unbound=await request(server,cases[0]!.turns[2]!.text,cookie,a.generation);
+  const unboundPost=await route(server,unbound,cookie);assert.equal(unboundPost.statusCode,200,unboundPost.body);
+  const unboundReply=unboundPost.json();
+  assert.ok(['unavailable','clarification'].includes(unboundReply.answer.mode));
+  assert.equal(unboundReply.answer.calculation,undefined);assert.doesNotMatch(unboundReply.answer.text,/₽/u);
+  const openingAmount:Record<string,string>={'cash-plan-and-shortage-baseline':'6 000,00','cash-plan-and-shortage-conversational':'11 000,00',
+    'cash-plan-and-shortage-structural':'9 500,00','cash-plan-and-shortage-boundary':'1 000,00'};
   let stale:Body|undefined;
   for(const entry of cases){
     const {requestBody:parent,reply}=await checkedLocal(entry.turns[0]!.text,0,actor);
@@ -990,29 +998,43 @@ test('authenticated saved cash views re-open the native parent and never persist
     // Exactly the negative day/close pairs, not all events or an invented shortfall.
     assert.deepEqual(text.match(/\d{4}-\d{2}-\d{2}: [−-]?[\d ]+,\d{2} ₽/gu)??[],expected?[expected]:[]);
     if(!expected)assert.match(text,/дефицита нет/u);
+    const reserve=nextTurn(follow,entry.turns[2]!.text);
+    const held=await checkedView(reserve,parent,reply.result.planDigest,'cash_minimum_opening',true);
+    assert.equal(held.answer.text.replace(/\s+/gu,' ').split(', чтобы')[0],'По введённому плану на старте нужно '+openingAmount[entry.id]+' ₽',entry.id);
+    assert.deepEqual(held.answer.calculation,reply.answer.calculation,entry.id);
+    assert.deepEqual(evaluateChecks(held,entry.turns[2]!.checks),[],entry.id);await blocked(follow);
     if(entry.id.endsWith('-baseline')){
-      const minimum=nextTurn(follow,'Сколько денег нужно на начало этого кассового плана?');
+      const minimum=nextTurn(reserve,'Сколько денег нужно на начало этого кассового плана?');
       assert.match((await checkedView(minimum,parent,reply.result.planDigest,'cash_minimum_opening')).answer.text,/6\s000,00 ₽/u);
       await blocked(follow);
       const deleted=await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,parent.id]);
       assert.equal(deleted.rowCount,1);await blocked(minimum);
+      const lost=nextTurn(minimum,reserve.text),lostPost=await route(server,lost,cookie);
+      assert.equal(lostPost.statusCode,409,lostPost.body);assert.equal(await messages(lost.id),0);assert.equal(await reservations(lost.id),0);
     }else if(entry.id.endsWith('-conversational')){
-      const replacement=nextTurn(follow,shareQuestion),other=await route(server,replacement,cookie);
+      const replacement=nextTurn(reserve,shareQuestion),other=await route(server,replacement,cookie);
       assert.equal(other.statusCode,200,other.body);assert.equal(other.json().answer.calculation.kind,'percentage');
       await blocked(follow);
+      // Explicitly manual presentation with the wrong parent still rejects.
       const wrongParent=nextTurn(replacement,follow.text),rejected=await route(server,wrongParent,cookie);
       assert.equal(rejected.statusCode,409,rejected.body);assert.equal(await a.stateOf(wrongParent.id),undefined);
       assert.equal(await messages(wrongParent.id),0);assert.equal(await reservations(wrongParent.id),0);
       assert.equal((await a.head(parent.chatId)).head,replacement.id);
+      // The percentage is a new, authentic topic. The bare account question
+      // must not scan backwards to the old plan, nor present an obsolete-chat error.
+      const different=nextTurn(replacement,reserve.text),standalone=await route(server,different,cookie);
+      assert.equal(standalone.statusCode,200,standalone.body);const cashless=standalone.json();
+      assert.ok(['clarification','unavailable'].includes(cashless.answer.mode));assert.equal(cashless.answer.calculation,undefined);
+      assert.doesNotMatch(cashless.answer.text,/₽|По введённому плану/u);assert.equal(cashless.result.understandingCalls,0);
     }else if(entry.id.endsWith('-structural')){
-      const ambiguous=nextTurn(follow,entry.turns[2]!.text),response=await route(server,ambiguous,cookie);
+      const ambiguous=nextTurn(reserve,'Сколько нужно держать на моём реальном счёте с учётом сохранённых обязательств?'),response=await route(server,ambiguous,cookie);
       assert.equal(response.statusCode,200,response.body);
       const unresolved=response.json();assert.equal(unresolved.answer.mode,'unavailable');
       assert.equal(unresolved.result.planDigest,null);assert.equal(unresolved.result.understandingCalls,0);
       for(const field of ['calculation','query','report','analysis','proposal'])assert.equal(unresolved.answer[field],undefined,field);
       assert.doesNotMatch(unresolved.answer.text,/₽|2026-12-/u);assert.equal(await reservations(ambiguous.id),0);
       await blocked(follow);
-    }else if(entry.id.endsWith('-boundary'))stale=follow;
+    }else if(entry.id.endsWith('-boundary'))stale=reserve;
   }
   assert.ok(stale);
   const changed=await call(server,'/finance/analyzer-context',{generation:a.generation,

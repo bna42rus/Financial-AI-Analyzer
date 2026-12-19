@@ -1,5 +1,7 @@
 # CashNeuro: resolve cash balance scope before choosing any calculation
 
+**Superseded for the current manual-plan dialogue (owner decision, 2026-12-20).** A follow-up about a reserve with no separately identified account or outside events continues the current verified manual plan. The answer starts with the scope («По введённому плану…») and gives the minimum at the start of that plan. It does not claim a real balance or use a manual amount for a real-account request. No frozen 10A assertion was amended. The proposal below is historical; a real account still requires its own current account, period, balances and covered obligations.
+
 Design only. This note grants no runtime, model, data, or production access. The original, unchanged public `cash-plan-and-shortage-*` third question is ambiguous: an account and upcoming obligations can mean real, owned sources, while the current answer is a hypothetical manual plan. Treating the second as the first can give a confident but incorrect financial result. The frozen third-turn oracle expects an immediate native cash calculation; do not mark it as passed or change the assertion without the owner's explicit decision. The separate desktop diagnostic only covers turns 1–2 and leaves formal admission/presentation and turn 3 unclaimed.
 
 ## One bounded planless clarification
