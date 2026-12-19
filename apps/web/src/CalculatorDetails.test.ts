@@ -72,7 +72,25 @@ describe('hypothetical daily cash schedule display',()=>{
   expect(html).toContain('<td>−900 ₽</td>');
   expect(html).toContain('<td>2 100 ₽</td>');
   expect(html).not.toMatch(/<svg|initialRubles|Учтены только указанные события/u);
-  expect(recognitionNativeLead({...reply,text:text+' Дополнительное ограничение.'})).toBeNull();
+  const withDisclosure=text+' Дополнительное ограничение.';
+  expect(recognitionNativeLead({...reply,text:withDisclosure})?.text).toBe(withDisclosure);
   expect(value).toEqual(snapshot);
  });
+});
+
+
+it('keeps the cash inspection headline and removes only an already displayed full assumption from details',()=>{
+ const value=calculateFinancial({kind:'cash_schedule',initialRubles:'5000',asOf:'2026-12-10',through:'2026-12-20',events:[
+  {date:'2026-12-10',kind:'expense',amountRubles:'6000'},
+ ]});
+ const [first,conditional]=value.assumptions;
+ const reply={mode:'deterministic' as const,text:'Кассовый план, не сведения о реальных счетах. '+conditional,
+  calculation:value,registryVersion:'test'};
+ const lead=recognitionNativeLead(reply)!;
+ expect(lead).toEqual({text:reply.text,showAssumptionsInDetails:true,alreadyVisibleAssumptions:[conditional]});
+ const details=(alreadyVisibleAssumptions?:readonly string[])=>renderToStaticMarkup(createElement(CalculatorDetails,{value,alreadyVisibleAssumptions}));
+ expect(details(lead.alreadyVisibleAssumptions)).toContain(first);
+ expect(details(lead.alreadyVisibleAssumptions)).not.toContain(conditional);
+ expect(details()).toContain(conditional);
+ expect(recognitionNativeLead({...reply,text:String(conditional).slice(0,-1)})).toBeNull();
 });
