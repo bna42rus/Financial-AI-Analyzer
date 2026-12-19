@@ -154,6 +154,14 @@ type Slot = Readonly<{key:string; normalized:JsonValue; native:JsonValue; source
 type Lex=RecognitionExtractionSource['evidence']['lexical'][number];
 const loanAnnualRate='loan.annualRate' as const;
 const loanPrincipal='loan.principal' as const;
+// Shorthand is a local grammar of an explicitly titled loan, not a global
+// dictionary alias. Resolve it through the active scalar/enum slot below.
+const namedLoanAliases:ReadonlyMap<string,Readonly<{name:string;label:string;type:string;unit?:string}>>=new Map([
+ [loanPrincipal,{name:'principalRubles',label:'сумма',type:'money',unit:'RUB'}],
+ [loanAnnualRate,{name:'annualRatePercent',label:'ставка',type:'percentage',unit:'percent_per_year'}],
+ ['loan.months',{name:'months',label:'срок',type:'integer',unit:'month'}],
+ ['loan.payment',{name:'payment',label:'схема',type:'enum'}],
+] as const);
 const loanPrincipalCompanions=new Set([loanAnnualRate,'loan.months','loan.payment']);
 type NamedLoanPrincipalRef=Readonly<{role:Span;output:Span;connector?:Span}>;
 export type RecognitionLoanPrincipalRefSource=Readonly<{
@@ -461,6 +469,11 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       }
     }
     const meta=owners.get(owner)!;
+    // The title and its colon delimit a whole standalone registered loan.
+    // Do not widen unlabeled nominal phrases, mixed branches/Refs, or title
+    // recovery from context. RHS proof/duplicates still take the same path.
+    const shortLoanFields=owner==='loan'&&meta.variant==='registered'&&!segment&&named.size===1&&
+      /^\s*:/u.test(t.slice(head.end,after.end));
     for(const f of fields){
       budget.tick(lex.length+1);
       const explicit=t.slice(f.start,f.end).indexOf(':');
@@ -474,13 +487,24 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         }
         return (label?x.end===label.end:ws.test(t[x.end]!))?[x]:[];
       });
-      if(goals.has(owner)){
+      const namedGoal=goals.has(owner);
+      if(namedGoal||shortLoanFields){
         // Native named compatibility labels have authority only inside this
-        // independently fixed goal. Map through its active registry layout.
+        // independently fixed owner. Use its active singleton role layout.
         for(const [key,role] of meta.roles){
-          const nativeName=role.members[0]?.name;
-          if(role.indexed||role.members.length!==1||!nativeName||!Object.hasOwn(savingsGoalLexical.fields,nativeName))continue;
-          const alias=savingsGoalLexical.fields[nativeName as keyof typeof savingsGoalLexical.fields];
+          const entry=role.members[0];
+          if(role.indexed||role.members.length!==1||!entry)continue;
+          const nativeName=entry.name;
+          let alias:string;
+          if(namedGoal){
+            if(!Object.hasOwn(savingsGoalLexical.fields,nativeName))continue;
+            alias=savingsGoalLexical.fields[nativeName as keyof typeof savingsGoalLexical.fields];
+          }else{
+            const field=namedLoanAliases.get(key);
+            if(!field||field.name!==nativeName||entry.schema.role!==key||entry.schema.type!==field.type||
+              ('unit'in field&&entry.schema.unit!==field.unit))continue;
+            alias=field.label;
+          }
           const end=label?(labelFold(t.slice(label.start,label.end))===alias?label.end:undefined):
             ownedAliasEnd(t,f.start,f.end,alias);
           if(end!==undefined&&end<f.end&&!matches.some(x=>x.key===key&&x.start===f.start&&x.end===end))

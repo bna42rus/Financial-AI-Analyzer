@@ -14,6 +14,25 @@ describe('calculator presentation',()=>{
   expect(content).toContain('Ежемесячные платежи: основной долг и проценты');expect(content).toContain('612 ₽');expect(content).toContain('606 ₽');expect(content).toContain('18 ₽');expect(content).toContain('1 218 ₽');
   expect(content).not.toContain('Остаток долга по месяцам');expect(content).not.toContain('Версия');expect(content).not.toContain('Экономия');expect(content).not.toContain('Не использовано');expect(content).not.toContain('Досрочно');expect(html).toContain('role="img"');
  });
+ it('uses one real categorical bar only for an explicitly charted single payment, while retaining the schedule table',()=>{
+  const value=calculateFinancial({...input,principalRubles:'1000',months:1});
+  const html=renderToStaticMarkup(createElement(CalculatorDetails,{value,showSinglePeriodLoanChart:true}));
+  expect(html).toMatch(/aria-label="1-й месяц. Весь платёж — 1\s010 ₽. Основной долг — 1\s000 ₽. Проценты — 10 ₽/u);
+  expect(html.match(/<rect\b/gu)).toHaveLength(2);
+  expect(html).not.toMatch(/<path|[N]aN|Infinity|2-й месяц|первый месяц,|последний\./u);
+  expect(html).toMatch(/<tr><td>1<\/td><td>1\s010 ₽<\/td><td>1\s000 ₽<\/td><td>10 ₽<\/td><td>0 ₽<\/td><\/tr>/u);
+  expect(renderToStaticMarkup(createElement(CalculatorDetails,{value}))).not.toContain('role="img"');
+  expect(renderToStaticMarkup(createElement(CalculatorDetails,{value,showChart:false,showSinglePeriodLoanChart:true}))).not.toContain('role="img"');
+  const shortDeposit=calculateFinancial({kind:'deposit',principalRubles:'1000',annualRatePercent:'12',months:1,capitalization:true});
+  expect(renderToStaticMarkup(createElement(CalculatorDetails,{value:shortDeposit,showSinglePeriodLoanChart:true}))).not.toContain('role="img"');
+ });
+ it('shows explicit zero interest as zero, not as a second visible colored segment',()=>{
+  const value=calculateFinancial({...input,principalRubles:'1000',annualRatePercent:'0',months:1});
+  const html=renderToStaticMarkup(createElement(CalculatorDetails,{value,showSinglePeriodLoanChart:true}));
+  expect(html).toMatch(/aria-label="1-й месяц. Весь платёж — 1\s000 ₽. Основной долг — 1\s000 ₽. Проценты — 0 ₽/u);
+  expect(html.match(/<rect\b/gu)).toHaveLength(1);
+  expect(html).not.toContain('stroke-dasharray');
+ });
  it('keeps prepayment amounts and a genuine zero saving visible when the scenario actually includes prepayment',()=>{
   const value=calculateFinancial({...input,annualRatePercent:'0',prepayments:[{month:1,amountRubles:'600',strategy:'reduce_term'}]}),content=text(renderToStaticMarkup(createElement(CalculatorDetails,{value})));
   expect(content).toContain('Экономия процентов');expect(content).toContain('Досрочно');

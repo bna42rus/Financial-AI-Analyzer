@@ -128,6 +128,12 @@ export function isIssuedRecognitionLedgerHead(witness:unknown,frame:RecognitionS
  const issued=issuedLedgerHeads.get(witness);
  return !!issued&&issued.requestId===frame.requestId&&issued.sourceDigest===frame.sourceDigest&&issued.basisDigest===frame.basisDigest;
 }
+type CreditModeHead=import('./analyzer-recognition-loan-modes.ts').CreditModeHead;
+const issuedCreditModeHeads=new WeakMap<object,RecognitionSourceFrame>();
+export function isIssuedRecognitionCreditModeHead(witness:CreditModeHead,frame:RecognitionSourceFrame){
+ const issued=issuedCreditModeHeads.get(witness);
+ return !!issued&&issued.requestId===frame.requestId&&issued.sourceDigest===frame.sourceDigest&&issued.basisDigest===frame.basisDigest;
+}
 const issuedCalculatorContinuations=new WeakMap<object,RecognitionSourceFrame>();
 export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:RecognitionSourceFrame):
  value is RecognitionCalculatorClarificationCompletion {
@@ -150,6 +156,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readonly permitsSavingsHorizonWriter:boolean;
  readonly permitsLoanRateCadenceWriter:boolean;
  readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
+ readRecognitionCreditModeHead():Promise<CreditModeHead|null>;
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[],expenseLoanReceipt?:RecognitionExpenseLoanWindowReceipt):Promise<boolean>;
 }>;
 type PublicationExecute=(context:NextRecognitionPublicationContext)=>Promise<void>;
@@ -317,10 +324,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const lockKey='assistant-run:'+userId+':'+body.id;
  let claimed=false;
  let sourceRetired=false,revokeIssuedHandle:(()=>void)|undefined;
+ let issuedCreditModeHead:CreditModeHead|undefined,creditModeHeadWasIssued=false;
+ const retireCreditModeHead=()=>{if(issuedCreditModeHead)issuedCreditModeHeads.delete(issuedCreditModeHead);issuedCreditModeHead=undefined;};
  let issuedLedgerHead:RecognitionLedgerHead|undefined,ledgerHeadWasIssued=false;
  const retireLedgerHead=()=>{if(issuedLedgerHead)issuedLedgerHeads.delete(issuedLedgerHead);issuedLedgerHead=undefined;};
  const retireSource=()=>{
-  sourceRetired=true;revokeIssuedHandle?.();retireLedgerHead();
+  sourceRetired=true;revokeIssuedHandle?.();retireLedgerHead();retireCreditModeHead();
   if(issuedCalculatorContinuation){issuedCalculatorContinuations.delete(issuedCalculatorContinuation);issuedCalculatorContinuation=undefined;}
  };
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
@@ -1078,7 +1087,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    let reply:NextRecognitionPublicationReply|undefined,attempted=false;
    // Admission and C10 must agree on the same live authenticated recipe.
    // Re-reading only the receipt/HMAC would miss lost source authority.
-   const currentRecognitionLedgerRecipe=async(db:PoolClient)=>{
+   const currentRecognitionRecipeHead=async(db:PoolClient)=>{
     if(sourceRetired||!recognitionOriginalPreserved||!basis||basis.globalSnapshotDigest===undefined||
      !recognitionHasUnfilteredLedgerScope(basis))return null;
     const checkpoint=await savedContext(db);
@@ -1091,6 +1100,30 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      prior.expected.accessRevision!==expected.accessRevision||
      prior.expected.timezone!==expected.timezone||!Number.isFinite(Date.parse(prior.recordedAt))||
      Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return null;
+    return prior;
+   };
+   const currentRecognitionCreditModeRecipe=async(db:PoolClient)=>{
+    const prior=await currentRecognitionRecipeHead(db);
+    if(!prior||prior.callState||!prior.hasDependencies||prior.expected.dataRevision!==expected.dataRevision||
+      prior.recordedBasis.certificate!==recognition.wire.recognitionDigest(null)||
+      prior.stored.reply.result.status!=='partial'||prior.stored.reply.result.understandingCalls!==0||
+      prior.stored.reply.answer.mode!=='deterministic')return null;
+    const {creditModeHeadFromPublication}=await import('./analyzer-recognition-loan-modes.ts');
+    return creditModeHeadFromPublication(prior.stored.staged,prior.recordedBasisDigest,prior.expected.dataRevision,
+      prior.expected.accessRevision,prior.transactionDependencyDigest,prior.stored.reply.answer.text);
+   };
+   const readRecognitionCreditModeHead=()=>contextWithin(async db=>{
+    const candidate=await currentRecognitionCreditModeRecipe(db);
+    if(!candidate){retireCreditModeHead();return null;}
+    if(!isDeepStrictEqual(candidate,issuedCreditModeHead)){
+     retireCreditModeHead();issuedCreditModeHead=candidate;creditModeHeadWasIssued=true;
+     issuedCreditModeHeads.set(candidate,Object.freeze({requestId:body.id,sourceDigest,basisDigest}));
+    }
+    return issuedCreditModeHead??null;
+   }).catch(error=>{retireCreditModeHead();throw error;});
+   const currentRecognitionLedgerRecipe=async(db:PoolClient)=>{
+    const prior=await currentRecognitionRecipeHead(db);
+    if(!prior)return null;
     // No earlier head or previous value is substituted. Even a partial
     // approved recipe requires fresh financial computation on the new turn.
     return reader!.ledgerRecipeFromPublication(prior);
@@ -1158,7 +1191,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     ...(requiresEdit&&editLane&&editAdmission?{savingsTargetEdit:{admission:editAdmission,
      matchesNode:(source:RecognitionExtractionSource,node:VerifiedRecognitionNode)=>!sourceRetired&&!!editAdmission&&
       issuedSource?.status==='issued'&&source===issuedSource.source&&editLane.matchesNode(editAdmission,source,basis,node)}}:{}),
-...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,requiresSavedView,readRecognitionSavedView,
+...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,readRecognitionCreditModeHead,requiresSavedView,readRecognitionSavedView,
     ...(calendarTrust?{async readExactLedgerCalendar(db,range,dataset,declared){
      const result=await ledgerCalendar!.readExactRecognitionCalendarWindow(db,calendarBasis,range,calendarTrust,dataset,declared);
      if(!result)return null;
@@ -1290,6 +1323,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
        try{
         const current=await currentRecognitionLedgerRecipe(db);
         if(!current||!isDeepStrictEqual(current,issuedLedgerHead))return fail('AI_STATE_CHANGED');
+       }catch(error){retireSource();throw error;}
+      }
+      if(creditModeHeadWasIssued&&!issuedCreditModeHead&&staged.planDigest!==null)return fail('AI_STATE_CHANGED');
+      if(issuedCreditModeHead){
+       try{
+        const current=await currentRecognitionCreditModeRecipe(db);
+        if(!current||!isDeepStrictEqual(current,issuedCreditModeHead))return fail('AI_STATE_CHANGED');
        }catch(error){retireSource();throw error;}
       }
       let consumed:RecognitionCheckpoint|undefined,visibleSavedPresentation:Readonly<Pick<Answer,'text'|'calculation'|'presentation'>>|undefined;

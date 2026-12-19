@@ -2,9 +2,42 @@ import type {CalculatorResult} from '../../../packages/analyzer/src/calculators'
 import {formatMoney} from './demo/overview';
 import styles from './ServerAnalyzer.module.css';
 
+type Loan=Extract<CalculatorResult,{kind:'loan'}>;
+const chartMinor=/^(?:0|[1-9][0-9]{0,15})$(?![\s\S])/u;
+const chartMax=BigInt(Number.MAX_SAFE_INTEGER);
+
+// A single payment is a category, not a series: draw one stack at its true
+// proportions without a second point, extrapolation or a fabricated segment.
+function SingleLoanPayment({value}:{value:Loan}){
+ const row=value.rows[0];
+ if(value.months!==1||!row||row.month!==1||row.extraMinor!=='0'||row.unusedExtraMinor!=='0'||
+    ![row.principalMinor,row.interestMinor,row.paymentMinor].every(n=>typeof n==='string'&&chartMinor.test(n)))return null;
+ const principal=BigInt(row.principalMinor),interest=BigInt(row.interestMinor),payment=BigInt(row.paymentMinor);
+ if(principal<=0n||principal+interest!==payment||payment>chartMax)return null;
+ const height=108,bottom=132,principalHeight=height*(Number(principal)/Number(payment));
+ const interestHeight=height*(Number(interest)/Number(payment)),principalTop=bottom-principalHeight;
+ const title='Платёж за один месяц: основной долг и проценты',month='1-й месяц';
+ const total=formatMoney(row.paymentMinor),debt=formatMoney(row.principalMinor),fee=formatMoney(row.interestMinor);
+ return <figure className={`${styles.calculatorChart} ${styles.singleLoanChart}`}>
+  <figcaption>{title}</figcaption>
+  <svg viewBox="0 0 220 160" role="img"
+   aria-label={`${month}. Весь платёж — ${total}. Основной долг — ${debt}. Проценты — ${fee}. Точные суммы доступны в таблице.`}>
+   <rect x="76" y={principalTop} width="68" height={principalHeight} className={styles.chartPrincipal}/>
+   {interest>0n&&<rect x="76" y={bottom-height} width="68" height={interestHeight} className={styles.chartInterest}/>}
+   <text x="110" y="16" textAnchor="middle">{total}</text>
+   <text x="110" y="152" textAnchor="middle">{month}</text>
+  </svg>
+  <div className={styles.chartLegend}>
+   <span><i className={styles.legendPrincipal}/>Основной долг: {debt}</span>
+   <span>{interest>0n&&<i className={styles.legendInterest}/>}Проценты: {fee}</span>
+  </div>
+ </figure>;
+}
+
 /** Coordinates alone use Number; labels and arithmetic retain exact kopecks. */
-export function CalculatorChart({value}:{value:CalculatorResult}){
- if(value.kind==='real_return'||value.rows.length<2)return null;
+export function CalculatorChart({value,showSinglePeriodLoanChart=false}:{value:CalculatorResult;showSinglePeriodLoanChart?:boolean}){
+ if(value.kind==='real_return')return null;
+ if(value.rows.length<2)return value.kind==='loan'&&value.rows.length===1&&showSinglePeriodLoanChart?<SingleLoanPayment value={value}/>:null;
  const loan=value.kind==='loan',rows=value.rows;
  const series=rows.map(r=>({month:r.month,total:loan&&'paymentMinor'in r?(BigInt(r.paymentMinor)+BigInt(r.extraMinor)).toString():r.closingMinor,principal:'principalMinor'in r?r.principalMinor:'0',interest:'interestMinor'in r?r.interestMinor:'0',extra:'extraMinor'in r?r.extraMinor:'0'}));
  if(series.some(p=>Object.values(p).some(n=>typeof n==='string'&&(BigInt(n)>BigInt(Number.MAX_SAFE_INTEGER)||BigInt(n)<0n))))return null;

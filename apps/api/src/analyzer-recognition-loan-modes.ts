@@ -1,12 +1,16 @@
 import { isDeepStrictEqual } from 'node:util';
+import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
+import {purchaseClearEvidence} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {isIssuedRecognitionCreditModeHead} from './analyzer-next-store.ts';
 import { connectedDependencies } from '../../../packages/analyzer/src/dependencies.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { operationDay } from '../../../packages/finance-core/src/model.ts';
+import { dateFact,operationDay } from '../../../packages/finance-core/src/model.ts';
 import { compareCreditModeFacts,projectCreditModes,renderCreditModeAmounts } from './analyzer-credit-mode-facts.ts';
 import { recognitionExecutionDescriptors,recognitionExecutionKey,recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
-import type { NextRecognitionPublicationContext } from './analyzer-next-store.ts';
+import type { NextRecognitionPublicationContext,NextRecognitionStaged } from './analyzer-next-store.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource,RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { readRecognitionLedgerComparisonPeriod } from './analyzer-recognition-ledger-binding.ts';
@@ -22,7 +26,7 @@ type Span=Readonly<{start:number;end:number}>;
 type Period=Readonly<{start:string;end:string}>;
 type Obligation=Coverage['obligations'][number];
 type Proof=Readonly<{status:'proven';mode:'loan_modes';frame:RecognitionSourceFrame;expectedTask:JsonObject;
-  node:VerifiedRecognitionNode;semantic:RecognitionSemantic;obligations:readonly Obligation[];period:Period}>;
+  node:VerifiedRecognitionNode;semantic:RecognitionSemantic;obligations:readonly Obligation[];period:Period;bankId?:string}>;
 const known=new WeakMap<Proof,RecognitionExtractionSource>();
 const signature={action:'compute',subject:'report',operation:'loan_modes'} as const;
 export const creditModeExecutionKey=recognitionExecutionKey(signature);
@@ -151,6 +155,61 @@ type StepResult=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Output=Readonly<{key:string;fact:StepResult['outputs'][string]}>;
 type Frame=Parameters<Parameters<typeof compileRecognitionPlan>[1]['verifyNode']>[2];
 type ProjectionContext=Pick<NextRecognitionPublicationContext,'basis'|'within'>;
+export type CreditModeHead=Readonly<{period:Period;literal:string}>;
+const closedPeriod=(value:unknown):value is Period=>{
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==2)return false;
+ const {start,end}=value as Period;
+ if(typeof start!=='string'||typeof end!=='string'||end<=start||start<'0001-01-01')return false;
+ try{dateFact({precision:'day',date:start});dateFact({precision:'day',date:end});return true;}catch{return false;}
+};
+const bankLabels={tbank:'Т-Банк',sber:'Сбербанк',ozon:'Ozon Банк'} as const;
+const knownBank=(value:unknown):value is keyof typeof bankLabels=>typeof value==='string'&&Object.hasOwn(bankLabels,value);
+const scopeConditions=(period:Period,bankId?:string)=>{
+ const window={field:'period',op:'eq',value:period};
+ return {rows:bankId?{and:[window,{field:'bank',op:'eq',value:bankId}]}:window};
+};
+/** Only a standalone bank narrowing/removal. Reuse shared read vocabulary,
+ * and accept no unconsumed clauses, bank product, mutation or implicit default. */
+export function recognitionCreditScopeEdit(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+ const {text,lexical,syntax}=source.evidence;
+ if(!isIssuedRecognitionExtractionSource(source)||text.length>180||syntax.length||lexical.some(x=>x.quoted||x.kind==='entity'))return null;
+ budget.tick(text.length+lexical.length+1);
+ const unpunctuated=fold(text.trim()).replace(/[.?!]$/u,'').trimEnd();
+ const phrase=unpunctuated.replace(/^(?:а(?:[ \t]+теперь)?|теперь)[ \t]+/u,'').replace(/[ \t\u00a0\u202f]+/gu,' ');
+ if(purchaseClearEvidence({field:'bank',op:'clear',quote:phrase}))return {op:'clear' as const};
+ const m=/^(?:только )?по ([\p{L} -]{1,60})$/u.exec(phrase);
+ const bankId=m&&literalReadFilter('bank',m[1]!)?.bankId;
+ return knownBank(bankId)?{op:'set' as const,bankId}:null;
+}
+/** Reuse the authenticated recipe, not its monetary values. The normalized
+ * operation-date window is now physically part of the one sealed read node. */
+export function bindRecognitionCreditScopeEdit(source:RecognitionExtractionSource,basis:JsonObject,head:CreditModeHead,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionCreditModeHead(head,source.frame)||source.frame.basisDigest!==recognitionDigest(basis)||
+    !recognitionHasUnfilteredLedgerScope(basis))return refuse('unavailable_credit_parent');
+ const edit=recognitionCreditScopeEdit(source,budget);
+ if(!edit||!closedPeriod(head.period))return refuse('unproved_credit_scope_change');
+ const bankId=edit.op==='set'?edit.bankId:undefined;
+ const parameters={[periodKey]:[head.literal],[targetKey]:'compare'};
+ const conditions=scopeConditions(head.period,bankId);
+ const task={...signature,parameters,conditions};
+ try{
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]})),decoded=semantic.tasks[0]!;
+  if(!isDeepStrictEqual(task,decoded))return refuse('invalid_credit_modes_semantic');
+  // The only new source obligation is the bank edit. The authenticated
+  // parent supplies the comparison and period; it supplies no amount.
+  const obligation:Obligation={id:'credit-bank-scope',start:0,end:source.evidence.text.length,
+   atom:{branch:rootId,owner,kind:'condition',path:['conditions','rows'],normalized:conditions.rows,role:'bank_scope',
+    unit:null,polarity:'positive',scope}};
+  const proof:Proof=freezeRecognitionValue({status:'proven',mode:'loan_modes',frame:source.frame,node:{id:rootId,...signature,
+   parameters,conditions,visible:true,proof:'true',requestedOutputs:[recognitionResultKey]},semantic,expectedTask:decoded,
+   obligations:[obligation],period:head.period,...(bankId?{bankId}:{})});
+  known.set(proof,source);return proof;
+ }catch(error){
+  if(error instanceof RecognitionWorkLimit)return refuse('work_limit');
+  if(error instanceof TypeError&&error.message==='ANALYZER_SEMANTIC_SCHEMA_INVALID')return refuse('invalid_credit_modes_semantic');
+  throw error;
+ }
+}
 const blocked=()=>{throw new TypeError('ANALYZER_CREDIT_SCENARIO_PROOF_REQUIRED');};
 /** Proof and receipts are request-local. Output is observed scenario
  * arithmetic, not an actual setting or a proof of complete import coverage. */
@@ -195,18 +254,20 @@ export function recognitionCreditModePorts(witness:Proof,context:ProjectionConte
     return withOperationsDatasetGraph(db,ownerId,(dataset,graph)=>{
      budget.tick(dataset.operations.length+graph.operations.length+graph.components.length+graph.links.length+2);
      if(dataset.state.generation!==generation||dataset.state.revision!==dataRevision)return blocked();
+     const bankAccounts=witness.bankId?new Set(dataset.state.accounts.filter(a=>a.bankId===witness.bankId).map(a=>a.id)):null;
+     if(bankAccounts&&!bankAccounts.size)return unavailable('loan_mode_bank_not_in_workspace');
      // Reject membership disagreement before projecting. The existing
      // classifier uses source civil dates, not arbitrary assumed offsets.
      for(const row of dataset.operations){
       budget.tick();
-      if(row.classification.kind.value!=='loan_payment'||row.date.precision!=='instant')continue;
+      if(row.classification.kind.value!=='loan_payment'||row.date.precision!=='instant'||bankAccounts&&!bankAccounts.has(row.accountId))continue;
       const at=new Date(row.date.instant);
       if(+at<fromMs-day||+at>=endMs+day)continue;
       const local=format.format(at), source=operationDay(row.date);
       if(row.date.sourceOffsetMinutes==null||!/^\d{4}-\d{2}-\d{2}$/u.test(local)||inside(local)!==inside(source))
        return unavailable('loan_mode_calendar_basis_not_supported');
      }
-     const result=compareCreditModeFacts(projectCreditModes(graph,dataset.operations),dataset.state,range);
+     const result=compareCreditModeFacts(projectCreditModes(graph,dataset.operations),dataset.state,{...range,...(witness.bankId?{bankId:witness.bankId}:{})});
      budget.tick(result.dependencies.length+1);
      if(result.payments<=0n||!result.paymentCount)return unavailable('loan_mode_unverified_zero_payments');
      const ids=connectedDependencies(result.dependencies,dataset.links),deps=new Set(ids),files=new Set<string>();
@@ -221,7 +282,7 @@ export function recognitionCreditModePorts(witness:Proof,context:ProjectionConte
      return emit({quality:'partial',type:'display_result',role:'display',value,referenceEligible:false,
       provenance:{locator,owner,scope,unit:'RUB',basisDigest:plan.basisDigest,planDigest:plan.planDigest,
        registryHash:plan.registryHash,inputDigest:recognitionDigest(step),dataRevision,accessRevision,period:witness.period,
-       dependencyDigest:recognitionDigest([...ids].sort()),coverage:'observed_source_dates_only'}},[...ids].sort(),[...files].sort());
+       dependencyDigest:recognitionDigest([...ids].sort()),coverage:'observed_source_dates_only',...(witness.bankId?{bankId:witness.bankId}:{})}},[...ids].sort(),[...files].sort());
     });
    });
   },
@@ -242,18 +303,48 @@ export function recognitionCreditModePorts(witness:Proof,context:ProjectionConte
  };
 }
 export function creditModeDisplay(output:Output,witness:Proof):string|null{
- const source=known.get(witness), f=output.fact;
- if(!source||!isIssuedRecognitionExtractionSource(source)||output.key!==recognitionResultKey||
+ const source=known.get(witness);
+ if(!source||!isIssuedRecognitionExtractionSource(source))return null;
+ return creditModeResultText(output,witness.period,witness.frame.basisDigest,witness.bankId);
+}
+function creditModeResultText(output:Output,period:Period,basisDigest:string,bankId?:string){
+ const f=output.fact;
+ if(output.key!==recognitionResultKey||
    f.quality!=='partial'||f.type!=='display_result'||f.role!=='display'||f.referenceEligible||!object(f.value)||
    Object.keys(f.value).length!==9||f.provenance.locator!==locator||f.provenance.owner!==owner||
    f.provenance.scope!==scope||f.provenance.unit!=='RUB'||f.provenance.coverage!=='observed_source_dates_only'||
-   f.provenance.basisDigest!==witness.frame.basisDigest||!isDeepStrictEqual(f.provenance.period,witness.period))return null;
+   f.provenance.basisDigest!==basisDigest||f.provenance.bankId!==bankId||!isDeepStrictEqual(f.provenance.period,period))return null;
  const {from,through,payments,cashflow,economic,difference,principal,unresolved,paymentCount}=f.value;
- const end=new Date(Date.parse(witness.period.end)-86_400_000).toISOString().slice(0,10);
- if(from!==witness.period.start||through!==end||!money(payments)||BigInt(payments)<=0n||!money(cashflow)||!money(economic)||
+ const end=new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10);
+ if(from!==period.start||through!==end||!money(payments)||BigInt(payments)<=0n||!money(cashflow)||!money(economic)||
     !money(principal)||!money(unresolved)||!money(difference)||String(BigInt(cashflow)-BigInt(economic))!==difference||
     typeof paymentCount!=='number'||!Number.isSafeInteger(paymentCount)||paymentCount<1)return null;
  return renderCreditModeAmounts({payments,cashflow,economic,difference,principal,unresolved})+
+  (knownBank(bankId)?' Банк: '+bankLabels[bankId]+'.':'')+
   ' Период по датам сохранённых операций: '+from+' — '+through+'. Для сравнения режим каждого счёта заменён только в расчёте; ручные назначения сохранены. '+
   'Настройки и операции не изменены. Полнота выписок не подтверждена; неизвестный состав платежей не восстановлен.';
+}
+
+/** Inverse of the successful, non-actionable display. Called only after the
+ * store authenticates and rechecks the immediate publication and lineage.
+ * Does not mint an executable handle or transfer any amount. */
+export function creditModeHeadFromPublication(staged:NextRecognitionStaged,recordedBasisDigest:string,
+ dataRevision:string,accessRevision:string,dependencyDigest:string,text:string):CreditModeHead|null{
+ const {execution,outcomes,planDigest}=staged;
+ if(!execution||execution.status!=='partial'||!planDigest||outcomes.length!==1||execution.outputs.length!==1||
+    !isDeepStrictEqual(execution.nodeStates,[[rootId,'partial']]))return null;
+ const branch=outcomes[0],root=execution.outputs[0];
+ const n=branch?.nodes?.length===1?branch.nodes[0]:undefined;
+ const output=root?.status==='partial'&&root.id===rootId&&root.outputs.length===1?root.outputs[0]:undefined;
+ if(!n||branch?.status!=='semantic_ready'||!output||output.fact.quality!=='partial')return null;
+ const p=output.fact.provenance,period=p.period,bank=p.bankId;
+ if(!closedPeriod(period)||p.planDigest!==planDigest||p.dependencyDigest!==dependencyDigest||
+   p.dataRevision!==dataRevision||p.accessRevision!==accessRevision||
+   (bank!==undefined&&!knownBank(bank)))return null;
+ const literal=n.parameters?.[periodKey];
+ if(!Array.isArray(literal)||literal.length!==1||typeof literal[0]!=='string'||!literal[0].length||literal[0].length>256||
+   !isDeepStrictEqual(n,{id:rootId,...signature,parameters:{[periodKey]:literal,[targetKey]:'compare'},
+    ...(n.conditions?{conditions:scopeConditions(period,bank)}:{}),visible:true,proof:'true',requestedOutputs:[recognitionResultKey]})||
+   bank!==undefined&&!n.conditions||creditModeResultText(output,period,recordedBasisDigest,bank)!==text)return null;
+ return freezeRecognitionValue({period,literal:literal[0]});
 }

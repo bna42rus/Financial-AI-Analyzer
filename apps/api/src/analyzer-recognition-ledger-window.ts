@@ -11,6 +11,7 @@ import {statementSourceRowsDigest,verifyStatementCalendarReceipt} from './analyz
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
+import type {OperatorStatementArchive} from './analyzer-statement-source-archive.ts';
 import type {NextRecognitionStaged} from './analyzer-next-store.ts';
 
 type Dataset=Awaited<ReturnType<typeof operationsDataset>>;
@@ -19,6 +20,7 @@ type Gate=Parameters<typeof verifyStatementCalendarReceipt>[1];
 type Identity=Gate['statement'];
 type WindowBasis=Readonly<{ownerId:string;generation:string;timezone:string;asOf:string}>;
 type TestTrust=Readonly<{read(fileId:string):unknown;key:Gate['key'];profiles:Gate['profiles']}>;
+type WindowTrust=TestTrust|OperatorStatementArchive;
 type Manifest=Readonly<DayRange & {digest:string;fileIds:readonly string[]}>;
 export type RecognitionLedgerWindows=readonly Manifest[];
 type SourceRow=Readonly<{ordinal:number;accountId:string;operationDate:unknown;postedDate:unknown;currency:string;amountMinor:string}>;
@@ -134,19 +136,46 @@ export async function readRecognitionCalendarSnapshots(db:PoolClient,basis:Pick<
  return result;
 }
 
+// The synthetic test lane previously accepted preloaded data from its own guarded
+// coordinator. A newly enrolled source never accepts caller-shaped coverage or
+// a prefabricated dataset; replay can reuse one internally read, authorized dataset.
+async function mayReadOperatorScope(db:PoolClient,owner:string,h:OperatorStatementArchive){
+ const a=await import('./analyzer-statement-source-archive.ts');
+ return a.isOperatorStatementArchive(h)&&(await db.query(`SELECT 1 WHERE current_user='finance_api'
+  AND current_setting('app.user_id',true)=$1 AND current_setting('transaction_isolation')='read committed'
+  AND has_table_privilege(to_regclass('finance.statement_source_attestation'),'SELECT')`,[owner])).rowCount===1;
+}
 export async function readExactRecognitionCalendarWindow(
- db:PoolClient,basis:WindowBasis,range:DayRange,trust:TestTrust|undefined,dataset?:Dataset,declared?:Reconciliation,
+ db:PoolClient,basis:WindowBasis,range:DayRange,trust:WindowTrust|undefined,dataset?:Dataset,declared?:Reconciliation,
 ):Promise<Readonly<{assessment:StatementCoverageAssessment;manifest:Manifest}>|null>{
  if(!trust)return null;
+ if('archiveVersion' in trust){
+  if(!await mayReadOperatorScope(db,basis.ownerId,trust))return null;
+  return readLockedWindow(db,basis,range,trust);
+ }
+ return readLockedWindow(db,basis,range,trust,dataset,declared);
+}
+
+async function readLockedWindow(db:PoolClient,basis:WindowBasis,range:DayRange,trust:WindowTrust,dataset?:Dataset,declared?:Reconciliation){
  dataset??=await operationsDataset(db,basis.ownerId);
  if(dataset.state.generation!==basis.generation)return null;
  declared??=await readStatementCoverageWithLineage(db,basis.ownerId,dataset,range);
  if(assessStatementCoverage(declared.coverage,range).status!=='reconciled')return null;
- const certificates=new Map<string,unknown>();
- for(const i of declared.intervals){
-  if(!i.reconciled||i.balanceConflict)continue;
-  const value=trust.read(i.fileId);
-  if(value!==undefined)certificates.set(i.fileId,value);
+ const certificates=new Map<string,Readonly<{digest:string;verify(gate:Omit<Gate,'key'|'profiles'>):boolean}>>();
+ const candidates=declared.intervals.filter(i=>i.reconciled&&!i.balanceConflict);
+ // The ordinary runtime never loads or queries the private archive. An operator
+ // handle is process-local, not an environment field, DTO or provider setting.
+ if('archiveVersion' in trust){
+  const archive=await import('./analyzer-statement-source-archive.ts');
+  if(!archive.isOperatorStatementArchive(trust))return null;
+  for(const [id,e] of await archive.readOperatorStatementArchive(trust,db,basis.ownerId,basis.generation,candidates.map(i=>i.fileId)))
+   certificates.set(id,e);
+ }else{
+  for(const i of candidates){
+   const value=trust.read(i.fileId);
+   if(value!==undefined)certificates.set(i.fileId,{get digest(){return recognitionDigest(value as JsonObject);},
+    verify:gate=>verifyStatementCalendarReceipt(value,{...gate,key:trust.key,profiles:trust.profiles}).status==='matched'});
+  }
  }
  if(!certificates.size)return null;
  const live=await readRecognitionCalendarSnapshots(db,basis,[...certificates.keys()]);
@@ -155,8 +184,7 @@ export async function readExactRecognitionCalendarWindow(
   const current=live.get(i.fileId);
   if(!current||i.accountId!==current.statement.accountId||i.from!==current.statement.from||i.through!==current.statement.through||
    new Set(current.transactions).size!==current.liveRows.length)return false;
-  if(verifyStatementCalendarReceipt(certificates.get(i.fileId),{...current,key:trust.key,profiles:trust.profiles,
-   queryBasis:'operation',queryZone:basis.timezone,queryAsOf:basis.asOf}).status!=='matched')return false;
+  if(!certificates.get(i.fileId)?.verify({...current,queryBasis:'operation',queryZone:basis.timezone,queryAsOf:basis.asOf}))return false;
   // A correct original source row does not certify a manually corrected or
   // merged effective row. Classification/financial graph transformations
   // still run in the ledger; source money/account/date must match first.
@@ -172,7 +200,7 @@ export async function readExactRecognitionCalendarWindow(
  if(assessment.status!=='reconciled')return null;
  const fileIds=exact.map(i=>i.fileId).sort();
  const digest=recognitionDigest({policy:'recognition-ledger-window/1',range,ownerId:basis.ownerId,generation:basis.generation,
-  zone:basis.timezone,certificates:fileIds.map(fileId=>({fileId,evidence:recognitionDigest(certificates.get(fileId) as JsonObject),
+  zone:basis.timezone,certificates:fileIds.map(fileId=>({fileId,evidence:certificates.get(fileId)!.digest,
    liveDigest:live.get(fileId)!.statement.sourceStateDigest}))});
  return {assessment,manifest:Object.freeze({...range,digest,fileIds:Object.freeze(fileIds)})};
 }
@@ -180,15 +208,17 @@ export async function readExactRecognitionCalendarWindow(
 /** All required visible ledger windows, including both hidden comparison
  * operands. The immutable journal pins their exact source evidence set. */
 export async function verifiesRecognitionLedgerWindows(db:PoolClient,basis:WindowBasis,
- required:readonly DayRange[]|null,manifests:unknown,trust:TestTrust|undefined,alreadyLockedDataset?:Dataset):Promise<boolean>{
+ required:readonly DayRange[]|null,manifests:unknown,trust:WindowTrust|undefined,alreadyLockedDataset?:Dataset):Promise<boolean>{
  if(!required)return false;
  if(!required.length)return manifests===undefined;
  if(!trust||!Array.isArray(manifests)||manifests.length!==required.length)return false;
- const dataset=alreadyLockedDataset??await operationsDataset(db,basis.ownerId);
+ const operator='archiveVersion' in trust;
+ if(operator&&!await mayReadOperatorScope(db,basis.ownerId,trust))return false;
+ const dataset=(!operator&&alreadyLockedDataset)||await operationsDataset(db,basis.ownerId);
  for(const [index,range] of required.entries()){
   const m=manifests[index] as Manifest|undefined;
   if(!m||m.from!==range.from||m.through!==range.through||!hash.test(m.digest)||!Array.isArray(m.fileIds))return false;
-  const fresh=await readExactRecognitionCalendarWindow(db,basis,range,trust,dataset);
+  const fresh=await readLockedWindow(db,basis,range,trust,dataset);
   if(!fresh||!isDeepStrictEqual(fresh.manifest,m))return false;
  }
  return true;

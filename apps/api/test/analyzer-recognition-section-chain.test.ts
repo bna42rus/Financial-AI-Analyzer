@@ -1,0 +1,145 @@
+import {strict as assert} from 'node:assert';
+import {readFileSync} from 'node:fs';
+import {isDeepStrictEqual as same} from 'node:util';
+import test from 'node:test';
+import {parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {recognitionCalculatorExecutionPorts} from '../src/analyzer-recognition-calculator-execution.ts';
+import {boundAmountOutsideDomain,executeRecognitionPlan} from '../src/analyzer-recognition-execute.ts';
+import type {RecognitionPlanPorts} from '../src/analyzer-recognition-execute.ts';
+import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
+import {resolveRecognitionSavingsScheduleFixture} from '../src/analyzer-recognition-native-calculators.ts';
+import {compileRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
+import {proveRecognitionSectionChain} from '../src/analyzer-recognition-section-chain.ts';
+import {recognitionSectionChainPorts} from '../src/analyzer-recognition-section-chain-ports.ts';
+import {recognitionWire,recognitionDigest} from '../src/analyzer-recognition-wire.ts';
+import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
+
+const budget=(n=65536)=>recognitionWorkBudget(1000,()=>0,n);
+const file=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8');
+const frozen=parseAcceptanceFixture(file).scenarios.find(s=>s.id==='typed-dependent-graph')!.turns[0]!.text;
+const basis={registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash,globalRevision:0,
+ globalScope:'unfiltered',globalSnapshotDigest:'a'.repeat(64),accessRevision:'access',dataRevision:'data'};
+const issue=(text:string,entities:{name:string;id:string;role:string}[]=[])=>{
+ const frame={requestId:'same-turn-synthetic',basisDigest:recognitionDigest(basis),sourceDigest:recognitionDigest(text)};
+ const s=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities},budget());assert.equal(s.status,'issued');
+ return s.source;
+};
+async function graph(text:string){
+ const source=issue(text),proof=proveRecognitionSectionChain(source,basis,budget());assert.ok(proof,text);
+ const run={...recognitionSectionChainPorts(proof),current:async()=>true,claimExecution:async()=>true,classifyError:async()=>'global' as const};
+ const input={...source.frame,basis,nodes:proof.nodes,bindings:proof.links.map(l=>l.binding)};
+ const {envelope}=await compileRecognitionPlan(input,run,budget());assert.ok(envelope);return {source,proof,run,input,plan:envelope};
+}
+const getValue=(result:Awaited<ReturnType<typeof executeRecognitionPlan>>,id:string)=>{
+ const f=result.outputs.find(row=>row.id===id)!.outputs[0]!.fact;assert.equal(f.quality,'exact');
+ const value=f.value as JsonObject;return (value.metrics as JsonObject[]).find(m=>m.metricId==='share')!.value;
+};
+test('frozen graph opening proves roles and two native materializations; fork and reordered fields do not assume immediate predecessor',async()=>{
+ const root=frozen.slice(0,frozen.indexOf('.')),saved=frozen.slice(frozen.indexOf('.')+1,frozen.indexOf('Процент от суммы')).trim();
+ const percent='Процент от суммы: процент 2,5%, сумма из раздела 1 (итог вклада)';
+ const examples:[string,string,string][]=[[frozen,'t3','1020000'],[root+'. '+saved+' '+percent+'. Процент от суммы: процент 10%, сумма из раздела 2 (итог накоплений).','t4','1020000'],
+  [frozen.replace(root,'Рассчитай вклад: сумма вклада: 10000 рублей; ставка вклада: 12 процентов годовых; срок вклада: 12 месяцев; капитализация: без капитализации')
+   .replace('итог вклада','начисленные проценты'),'t3','32000'],
+  [frozen.replace('2000 рублей','1500,50 ₽').replace('процент 10%','процент 2,5%'),'t3','253751']];
+ for(const [text,step,expected] of examples){
+  const g=await graph(text);assert.ok(g.proof.obligations.length>12);
+  assert.equal(g.proof.semantic.tasks[0]!.operation,'deposit_projection','expose family, not a private leaf');
+  const out=await executeRecognitionPlan(g.plan,g.run,budget());assert.equal(out.status,'ok');assert.equal(getValue(out,step),expected);
+  assert.deepEqual(out.metrics,{invocations:g.proof.nodes.length,materializations:g.proof.links.length});
+  if(step==='t4')assert.equal(getValue(out,'t3'),'250000');
+  retireRecognitionExtractionSource(g.source);
+ }
+});
+test('unproved, incompatible or unrelated financial text cannot become independent calculations by removing its reference',()=>{
+ const bad=[
+  ['из раздела 1','из раздела 0'],['из раздела 1','из раздела 2'],['из раздела 1','из раздела 3'],['из раздела 2','из раздела 8'],
+  ['из раздела 2','из раздела 02'],['из раздела 2','из вчерашнего раздела 2'],['итог вклада','итог накоплений'],
+  ['итог накоплений','итог вклада'],['итог накоплений','накоплений'],['итог вклада','итог вклада или начисленные проценты'],
+  ['начальная сумма из','ежемесячный платёж из'],['(итог накоплений)','(«итог накоплений»)'],['процент 10%','процент 10%, процент 20%'],
+  ['сумма из раздела 2','сумма из раздела 2 и раздела 1'],['ставка 0%','ставка 12%'],['под 0%','под 12%'],['ставка 0%','ставка 0% в месяц'],
+  ['1: 2000 рублей','13: 2000 рублей'],['1: 2000 рублей','1: 2000 рублей / 1: 400 рублей'],['1: 2000 рублей','1: 2000 долларов'],
+  ['в конце месяца','в начале месяца'],['100000 рублей','100000 долларов'],['процент 10%','процент 10% переведи на счёт'],
+  ['График накоплений:','Не вычисляй график накоплений:'],['из раздела 2 (итог накоплений)','из счёта или из раздела 2 (итог накоплений)'],
+ ];
+ for(const [from,to] of bad){const text=frozen.replace(from!,to!);assert.notEqual(text,frozen);assert.equal(proveRecognitionSectionChain(issue(text),basis,budget()),null,text);}
+ const collided=issue(frozen,[{id:'foreign-account',role:'account',name:'итог накоплений'}]);
+ assert.equal(proveRecognitionSectionChain(collided,basis,budget()),null);
+ const src=issue(frozen);assert.equal(proveRecognitionSectionChain(src,{...basis,accessRevision:'other'},budget()),null);
+ assert.equal(proveRecognitionSectionChain(src,basis,budget(3)),null);retireRecognitionExtractionSource(src);
+ assert.equal(proveRecognitionSectionChain(src,basis,budget()),null);
+});
+test('materialization rejects changed/detached money, roles, sources, parent lineage, stale frame and copied proof',async()=>{
+ const g=await graph(frozen);assert.throws(()=>recognitionSectionChainPorts(structuredClone(g.proof)),/UNISSUED/u);
+ const first=g.proof.links[0]!.binding;
+ await assert.rejects(compileRecognitionPlan({...g.input,bindings:[{...first,proof:{...first.proof,sourceSection:2}},g.input.bindings[1]!]},g.run,budget()));
+ const tested=new Set<string>();
+ const out=await executeRecognitionPlan(g.plan,{...g.run,
+  verifyResultBinding:async(...args:Parameters<RecognitionPlanPorts['verifyResultBinding']>)=>{
+   const [e,r,d,p,w]=args;
+   for(const fake of [{...r,value:'13'},{...r,referenceEligible:false},{...r,output:'savings_schedule.interest'},
+    {...r,provenance:{...r.provenance,sourceReceipts:['forged']}},{...r,provenance:{...r.provenance,owner:'foreign'}},
+    {...r,basisDigest:'b'.repeat(64)},{...r,provenance:{...r.provenance,unit:'USD'}}]){
+    assert.equal(await g.run.verifyResultBinding(e,fake,d,p,w),false);
+    await assert.rejects(g.run.materialize(e,fake,d,p,w),/UNPROVED/u);
+   }
+   for(const fake of [{...e,path:['inputs','another']},{...e,producer:e.consumer}]){
+    assert.equal(await g.run.verifyResultBinding(fake,r,d,p,w),false);
+   }
+   tested.add(e.producer);
+   if(e.producer==='t2')assert.equal((r.provenance.sourceReceipts as unknown[]).length,1);
+   return g.run.verifyResultBinding(...args);
+  },
+  validateMaterialized:async(...args:Parameters<RecognitionPlanPorts['validateMaterialized']>)=>{
+   const [s,d,inputs,p,w]=args;
+   if(s.id==='t2')assert.equal(await g.run.validateMaterialized({...s,inputs:{...(s.inputs as JsonObject),'savings.initialCapital':'1'}},d,inputs,p,w),false);
+   return g.run.validateMaterialized(...args);
+  },
+ },budget());
+ assert.equal(out.status,'ok');assert.deepEqual([...tested],['t1','t2']);
+ const stale=await graph(frozen);retireRecognitionExtractionSource(stale.source);
+ const stopped=await executeRecognitionPlan(stale.plan,stale.run,budget());assert.notEqual(stopped.status,'ok');assert.equal(stopped.metrics.invocations,0);
+});
+test('denied savings fact blocks only its descendants; independently proved sibling still produces exactly its own amount',async()=>{
+ const text=frozen+' Процент от суммы: сумма из раздела 1 (итог вклада), процент 2%.';
+ const g=await graph(text);
+ // The baseline native adapter is display-only for schedules: no request-local permit.
+ const ordinary=recognitionCalculatorExecutionPorts(resolveRecognitionSavingsScheduleFixture);
+ const run={...g.run,invoke:(...args:Parameters<RecognitionPlanPorts['invoke']>)=>(args[1].owner==='savings_schedule'?ordinary:g.run).invoke(...args),
+  verifyResult:(...args:Parameters<RecognitionPlanPorts['verifyResult']>)=>(args[2].owner==='savings_schedule'?ordinary:g.run).verifyResult(...args)};
+ const result=await executeRecognitionPlan(g.plan,run,budget());
+ assert.equal(result.status,'partial');assert.ok(same(result.nodeStates,[['t1','ok'],['t2','unavailable'],['t3','dependency_unavailable'],['t4','ok']]));
+ assert.equal(getValue(result,'t4'),'200000');
+});
+
+test('verified results above the native money input limit block only descendants, including values too wide for the slot codec',async()=>{
+ const huge=frozen.replace('100000 рублей','10000000000000 рублей');
+ const fork=' Процент от суммы: сумма из раздела 1 (итог вклада), процент 2%.';
+ const boundary=await graph(huge.replace('2000 рублей','0 рублей')+fork);
+ const exact=await executeRecognitionPlan(boundary.plan,boundary.run,budget());
+ assert.equal(exact.status,'ok');assert.equal(getValue(exact,'t3'),'100000000000000');assert.equal(getValue(exact,'t4'),'20000000000000');
+ const graphWithOverCap=await graph(huge+fork);
+ const over=await executeRecognitionPlan(graphWithOverCap.plan,graphWithOverCap.run,budget());
+ assert.equal(over.status,'partial');
+ assert.deepEqual(over.nodeStates,[['t1','ok'],['t2','ok'],['t3',boundAmountOutsideDomain],['t4','ok']]);
+ assert.equal(over.outputs[1]!.outputs[0]!.fact.quality,'exact');
+ assert.deepEqual(over.outputs[2]!.outputs[0]!.fact,{quality:'unavailable',reason:boundAmountOutsideDomain});
+ assert.equal(getValue(over,'t4'),'20000000000000');assert.deepEqual(over.metrics,{invocations:3,materializations:2});
+ const wide=await graph(huge.replace('под 0% на 12 месяцев','под 1000% годовых на 240 месяцев')+
+  fork.replace('итог вклада','сумма собственных взносов'));
+ const wideOutput=await executeRecognitionPlan(wide.plan,wide.run,budget());
+ assert.equal(wideOutput.status,'partial');
+ assert.deepEqual(wideOutput.nodeStates,[['t1','ok'],['t2',boundAmountOutsideDomain],['t3','dependency_unavailable'],['t4','ok']]);
+ const first=wideOutput.outputs[0]!.outputs[0]!.fact;assert.equal(first.quality,'exact');
+ assert.ok(String((first.value as JsonObject).endingMinor).length>66);
+ assert.equal(getValue(wideOutput,'t4'),'20000000000000');assert.deepEqual(wideOutput.metrics,{invocations:2,materializations:1});
+});
+test('a tampered out-of-domain receipt cannot launder a global execution failure into unavailability',async()=>{
+ const huge=frozen.replace('100000 рублей','10000000000000 рублей');
+ const g=await graph(huge);
+ const result=await executeRecognitionPlan(g.plan,{...g.run,async materialize(...args){
+  const origin=await g.run.materialize(...args);
+  return origin.unavailable?{...origin,receiptDigest:'0'.repeat(64)}:origin;
+ }},budget());
+ assert.equal(result.status,'technical_block');assert.deepEqual(result.outputs,[]);
+});

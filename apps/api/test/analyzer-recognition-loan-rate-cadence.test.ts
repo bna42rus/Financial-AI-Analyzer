@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { bindRecognitionCalculatorQuery, bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorWithSavingsHorizon,
@@ -113,4 +114,81 @@ test('a separately issued reply must preserve the initial scope, policy and cale
  assert.equal(candidate(source(loan,'parent',missing),missing,b()).status,'unresolved');
  const alternative={...next,contextVersion:'changed-protocol'};
  assert.equal(confirm(p.proof,origin,source(text,'next',alternative),alternative,b()).status,'invalid_reply');
+});
+
+test('all four original graph openings bind short loan labels but keep nonzero bare rates out of execution',()=>{
+ const fixture=JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url),'utf8')) as
+  {scenarios:{id:string;turns:{text:string}[]}[]};
+ const openings=fixture.scenarios.filter(x=>x.id.startsWith('loan-monthly-graph-'));
+ const expected=[
+  ['20','100000000','60','annuity'],['17','15000000','18','differentiated'],
+  ['12','12000000','24','annuity'],['12','100000','1','differentiated'],
+ ] as const;
+ assert.equal(openings.length,expected.length);
+ for(const [i,row] of openings.entries()){
+  const text=row.turns[0]!.text,[rate,principal,months,payment]=expected[i]!,original=source(text,row.id);
+  const out=candidate(original,basis,b());
+  assert.equal(out.status,'loan_rate_cadence_source_proof',row.id);
+  assert.deepEqual(out.proof.draft.parameters,{'loan.principal':principal,'loan.months':months,'loan.payment':payment});
+  assert.equal(out.proof.rate.value,rate);
+  assert.equal(out.proof.rate.cadence,'unknown');
+  assert.equal(text.slice(out.proof.rate.spans.role.start,out.proof.rate.spans.role.end),'ставка');
+  assert.deepEqual(out.proof.obligations.filter(x=>x.id.endsWith(':role')).map(x=>text.slice(x.start,x.end)).sort(),['срок','сумма','схема']);
+  assert.equal(bindRecognitionCalculatorQuery(original,basis,b()).status,'unresolved');
+  assert.equal(bindRecognitionCalculatorOrClarification(original,basis,b()).status,'unresolved');
+  const corrected=text.replace(rate+'%',rate+'% годовых');
+  assert.equal(candidate(source(corrected),basis,b()).status,'unresolved');
+  const verified=bindRecognitionCalculatorQuery(source(corrected),basis,b());
+  assert.equal(verified.status,'proven',corrected);
+  assert.deepEqual(verified.node.parameters,{'loan.principal':principal,'loan.annualRate':rate,'loan.months':months,'loan.payment':payment});
+  const reply=source('Ставка кредита: '+rate+'% годовых',row.id+'-confirm');
+  assert.equal(confirm(out.proof,original,reply,basis,b()).status,'loan_rate_cadence_confirmed');
+ }
+});
+
+test('named-loan aliases stay tied to the explicit loan header and reject conflicts and wrong dimensions',()=>{
+ const named='Кредит: сумма 1000 рублей; ставка 12%; срок 1 месяц; схема дифференцированная';
+ const annual=(text:string)=>text.replace('12%','12% годовых');
+ for(const text of [
+  named.replace('Кредит: ',''),
+  named.replace('Кредит: ','Задача: '),
+  named.replace('Кредит: ','Вклад: '),
+  named.replace('Кредит: ','Кредитная карта: '),
+  named.replace('Кредит: ','Не кредит: '),
+  named.replace('Кредит: ','Оформи кредит: '),
+  named.replace('Кредит:','Кредит;'),
+  named.replace('сумма 1000 рублей','сумма вклада 1000 рублей'),
+  named.replace('ставка 12%','ставка вклада 12%'),
+  named.replace('срок 1 месяц','срок вклада 1 месяц'),
+  named.replace('сумма 1000 рублей','сумма 1000 евро'),
+  named.replace('сумма 1000 рублей','сумма 1000'),
+  named.replace('срок 1 месяц','срок 1 день'),
+  named.replace('срок 1 месяц','срок 601 месяц'),
+  named.replace('схема дифференцированная','схема равные платежи'),
+  named.replace('схема дифференцированная','схема ежемесячная'),
+  named.replace('ставка 12%','сумма 12%'),
+  named.replace('ставка 12%','"ставка" 12%'),
+  named.replace('сумма 1000 рублей','сумма 1000 рублей; сумма кредита 2000 рублей'),
+  named.replace('срок 1 месяц','срок 1 месяц; срок кредита 2 месяца'),
+  named.replace('ставка 12%','ставка 12%; ставка кредита 12%'),
+  named.replace('схема дифференцированная','схема дифференцированная; тип платежей аннуитет'),
+  named+'; Вклад: сумма 1000 рублей',
+  named+'; перечисли деньги',
+ ]){
+  assert.equal(candidate(source(text),basis,b()).status,'unresolved',text);
+  assert.equal(bindRecognitionCalculatorQuery(source(annual(text)),basis,b()).status,'unresolved',annual(text));
+ }
+ const split=source(annual(named));
+ assert.equal(bindRecognitionCalculatorQuery(split,basis,b(),{start:0,end:split.evidence.text.length,id:'split-loan'}).status,'unresolved');
+ const collision=source(named,'entity-heading',basis,[{name:'ставка',id:'synthetic-account',role:'account'}]);
+ assert.equal(candidate(collision,basis,b()).status,'unresolved');
+ assert.equal(candidate(source(named.replace('12%','12% в месяц')),basis,b()).status,'unresolved');
+ const bareZero=source(named.replace('12%','0%'));
+ assert.equal(candidate(bareZero,basis,b()).status,'unresolved','zero does not open a positive-rate cadence clarification');
+ assert.equal(bindRecognitionCalculatorQuery(bareZero,basis,b()).status,'unresolved','named grammar does not expand the nominal-only zero rule');
+ const explicitZero=source(named.replace('12%','0% годовых'));
+ assert.equal(bindRecognitionCalculatorQuery(explicitZero,basis,b()).status,'proven');
+ const alternate=source('Кредит: срок 23 месяца; схема аннуитетная; ставка 7,5% годовых; сумма 83400 рублей');
+ const bound=bindRecognitionCalculatorQuery(alternate,basis,b());
+ assert.equal(bound.status,'proven',JSON.stringify(bound));
 });

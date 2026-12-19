@@ -75,7 +75,10 @@ function hundredths(text:string):bigint{
  const m=/^((?:0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:[ \u00a0\u202f][0-9]{3})+))(?:[.,]([0-9]{1,2}))?$/.exec(text);
  if(!m)return fail();return BigInt(m[1]!.replace(/[ \u00a0\u202f]/g,''))*100n+BigInt((m[2]??'').padEnd(2,'0'));
 }
-const amount=(s:string,positive=false)=>{const n=hundredths(s);if(n>1_000_000_000_000_000n||positive&&n===0n)fail();return n;};
+/** Upper bound for nonnegative RUB input in the native calculator. This
+ * does not bound an output balance after accrual or additional deposits. */
+export const calculatorMoneyInputMaximumMinor=1_000_000_000_000_000n;
+const amount=(s:string,positive=false)=>{const n=hundredths(s);if(n>calculatorMoneyInputMaximumMinor||positive&&n===0n)fail();return n;};
 const rate=(s:string)=>{const n=hundredths(s);if(n>100_000n)fail();return n;};
 const signedPercent=(s:string)=>{const n=(s.startsWith('-')?-1n:1n)*hundredths(s.replace(/^-/u,''));if(n< -10_000n||n>100_000n)fail();return n;};
 /** Same scalar domain checked by the registered native input parser. The

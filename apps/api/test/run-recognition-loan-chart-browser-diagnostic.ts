@@ -31,7 +31,17 @@ import {recognitionSavedLoanViewPlaceholder} from '../src/analyzer-recognition-s
 
 const host='127.0.0.1',prefix='LOAN_CHART_BROWSER_';
 const original='Рассчитай кредит: сумма кредита: 1200 рублей; ставка кредита: 12 процентов годовых; срок кредита: 2 месяца; тип платежей: дифференцированные';
+const single='Кредит 1000 рублей под 12% на 1 месяц, дифференцированный платёж.';
+const singleZero='Кредит 1000 рублей под 0% на 1 месяц, дифференцированный платёж.';
+const cadence='Ставка кредита: 12% годовых';
 const chartRequest='Покажи график платежей и процентов';
+const selected=process.argv[2]??'--multi';
+const loans={
+ '--multi':{question:original,confirm:false,single:false,bps:1200,interest:'1800',payment:'121800'},
+ '--single-cadence':{question:single,confirm:true,single:true,bps:1200,interest:'1000',payment:'101000'},
+ '--single-zero':{question:singleZero,confirm:false,single:true,bps:0,interest:'0',payment:'100000'},
+} as const;
+type Profile=(typeof loans)[keyof typeof loans];
 const repo=fileURLToPath(new URL('../../../',import.meta.url));
 const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim();
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u;
@@ -56,8 +66,35 @@ async function login(page:Page,front:string,api:string,actor:ReturnType<typeof c
  need((await pending).status()===200,'REAL_SIGN_IN');
  await page.getByRole('navigation',{name:'Разделы сайта',exact:true}).waitFor();
 }
-async function assertChart(article:Locator,answer:NextRecognitionPublicationReply,parentDigest:string){
+async function assertChart(article:Locator,answer:NextRecognitionPublicationReply,parentDigest:string,profile:Profile){
  const c=answer.answer.calculation;
+ if(profile.single){
+  need(c?.kind==='loan'&&c.principalMinor==='100000'&&c.regularPaymentMinor===profile.payment&&
+   c.interestMinor===profile.interest&&c.totalPaidMinor===profile.payment&&same(c.rows,[{month:1,openingMinor:'100000',
+    principalMinor:'100000',paymentMinor:profile.payment,annualRateBps:profile.bps,interestMinor:profile.interest,
+    extraMinor:'0',unusedExtraMinor:'0',closingMinor:'0'}]),'SINGLE_PERIOD_INDEPENDENT_KOPECK_ORACLE');
+  const expected=profile.confirm?{total:'1 010 ₽',interest:'10 ₽'}:{total:'1 000 ₽',interest:'0 ₽'};
+  await expect(article).toHaveCount(1);await expect(article).toBeVisible();
+  expect((await article.textContent()??'').includes(parentDigest)).toBe(false);
+  const img=article.getByRole('img',{name:/^1-й месяц\./u});await expect(img).toBeVisible();
+  const accessible=((await img.getAttribute('aria-label'))??'').replace(/\s/gu,' ');
+  need(accessible===`1-й месяц. Весь платёж — ${expected.total}. Основной долг — 1 000 ₽. Проценты — ${expected.interest}. Точные суммы доступны в таблице.`,
+   'SINGLE_PERIOD_ACCESSIBLE_TOTAL_AND_PARTS');
+  const areas=await img.locator('rect').evaluateAll(nodes=>nodes.map(node=>['x','width','y','height'].map(k=>Number(node.getAttribute(k)))));
+  // Exact ratios are independent of money formats. The rectangle's 108px
+  // drawing range must represent the proportions 1000:10 or 1000:0.
+  const oracle=profile.confirm?[[76,68,132-108*100/101,108*100/101],[76,68,24,108/101]]:[[76,68,24,108]];
+  need(areas.length===oracle.length&&areas.every((rect,i)=>rect.every((n,j)=>Math.abs(n-oracle[i]![j]!)<1e-10)),
+   'ONE_STACK_REAL_COMPONENTS_ONLY');
+  await expect(img.locator('path')).toHaveCount(0);await expect(img.getByText('2-й месяц')).toHaveCount(0);
+  await expect(img.getByText(expected.total,{exact:true})).toBeVisible();
+  const summary=article.locator('summary');await summary.focus();await expect(summary).toBeFocused();await summary.press('Enter');
+  const table=article.getByRole('region',{name:'Расчётный график кредита',exact:true});await expect(table).toBeVisible();
+  await expect(table.getByRole('row')).toHaveCount(2);
+  await expect(table.getByRole('row').nth(1).getByRole('cell')).toHaveText(['1',expected.total,'1 000 ₽',expected.interest,'0 ₽']);
+  await expect(article.getByRole('button')).toHaveCount(0);await expect(article.getByRole('link')).toHaveCount(0);
+  return;
+ }
  need(c?.kind==='loan'&&c.principalMinor==='120000'&&c.regularPaymentMinor==='61200'&&c.interestMinor==='1800'&&c.totalPaidMinor==='121800'&&
   same(c.rows.map(({month,openingMinor,principalMinor,interestMinor,paymentMinor,closingMinor})=>[month,openingMinor,principalMinor,interestMinor,paymentMinor,closingMinor]),
    [[1,'120000','60000','1200','61200','60000'],[2,'60000','60000','600','60600','0']]),'INDEPENDENT_KOPECK_ORACLE');
@@ -76,6 +113,8 @@ function publicView(v:NextRecognitionPublicationReply['answer']){
   JSON.stringify(v).includes(recognitionSavedLoanViewPlaceholder)===false;
 }
 async function run(){
+ need(Object.hasOwn(loans,selected)&&process.argv.slice(2).length<=1,'DIAGNOSTIC_VARIANT');
+ const profile=loans[selected as keyof typeof loans];
  const dbURL=new URL(process.env.SECURITY_TEST_DATABASE_URL??'http://invalid.local');
  need(['postgres:','postgresql:'].includes(dbURL.protocol)&&dbURL.hostname===host&&dbURL.pathname==='/postgres'&&
   /^56[0-9]{3}$/u.test(dbURL.port)&&!dbURL.search&&!dbURL.hash,'DISPOSABLE_LOOPBACK_DATABASE_ONLY');
@@ -132,7 +171,7 @@ async function run(){
    cleanup.unshift(()=>app.close());await app.fastify.ready();return app;
   };
   off=await ready(createRecognitionHttpTestRuntime());
-  on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeLoanScheduleView:true}));
+  on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeLoanScheduleView:true,...(profile.confirm?{writeLoanRateCadenceClarification:true as const}:{})}));
   phase='CHROMIUM';
   const exe=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   need(!exe||isAbsolute(exe),'CHROMIUM_PATH');
@@ -143,7 +182,7 @@ async function run(){
   const newPage=async()=>{
    const c=await browser.newContext({...desktop,locale:'ru-RU',timezoneId:'Europe/Moscow',serviceWorkers:'block'});
    await c.route('**/*',r=>[api,front.origin].includes(new URL(r.request().url()).origin)?r.fallback():r.abort());
-   const page=await c.newPage();page.setDefaultTimeout(15_000);page.on('pageerror',()=>{pageErrors++;});return page;
+   const page=await c.newPage();page.setDefaultTimeout(30_000);page.on('pageerror',()=>{pageErrors++;});return page;
   };
   phase='LOGIN_AND_CLEAR_GLOBALS';
   const page=await newPage(),outsider=await newPage();
@@ -163,23 +202,37 @@ async function run(){
    if(req.method()==='POST'&&u.pathname==='/finance/analyzer-task')taskPosts++;
    if(['/finance/analyzer-query','/finance/analyzer-answer-rows','/finance/analyzer-propose','/finance/preview','/finance/commit'].includes(u.pathname))unsafeActions++;
   });
-  const submit=async(text:string)=>{
-   const task=page.waitForResponse(replyAt(api,'/finance/analyzer-task'));
-   await page.getByLabel('Ваш финансовый вопрос',{exact:true}).fill(text);
-   await page.getByRole('button',{name:'Отправить вопрос',exact:true}).click();
-   const http=await task,payload=bind(http.request().postDataJSON(),workspace.generation,text);
+  const submit=async(text:string,mode='deterministic')=>{
+   const input=page.getByLabel('Ваш финансовый вопрос',{exact:true});
+   const send=page.getByRole('button',{name:'Отправить вопрос',exact:true});
+   await input.fill(text);await expect(input).toHaveValue(text);await expect(send).toBeEnabled();
+   const [http]=await Promise.all([page.waitForResponse(replyAt(api,'/finance/analyzer-task')),send.click()]);
+   const payload=bind(http.request().postDataJSON(),workspace.generation,text);
    const answer=await http.json() as NextRecognitionPublicationReply;
    need(http.status()===200&&noStore(await http.allHeaders())&&answer.id===payload.id&&answer.result.understandingCalls===0&&
-    !answer.result.replayed&&!answer.result.historical&&answer.answer.mode==='deterministic','AUTHENTIC_NATIVE_RESPONSE');
+    !answer.result.replayed&&!answer.result.historical&&answer.answer.mode===mode,'AUTHENTIC_NATIVE_RESPONSE');
    return {payload,answer};
   };
   phase='ACTUAL_NATIVE_LOAN';
-  const parent=await submit(original),parentDigest=parent.answer.result.planDigest;
+  const first=await submit(profile.question,profile.confirm?'clarification':'deterministic');
+  if(profile.confirm){
+   need(first.answer.answer.notice?.code==='ANALYZER_LOAN_RATE_CADENCE_REQUIRED'&&!first.answer.answer.calculation,'C06_REQUIRED_WITHOUT_DEFAULT');
+   await expect(messages.nth(0)).toContainText('12% — за год или за месяц');
+   await expect(messages.nth(0).getByRole('img')).toHaveCount(0);
+  }
+  const parent=profile.confirm?await submit(cadence):first,parentDigest=parent.answer.result.planDigest;
   need(parent.answer.result.status==='ok'&&parentDigest&&parent.answer.answer.calculation?.kind==='loan','NATIVE_PARENT');
-  await expect(messages).toHaveCount(1);
+  const n=profile.confirm?2:1;
+  await expect(messages).toHaveCount(n);
+  // A question placeholder already occupies an article while C06 is still
+  // settling; do not start a follow-up until the real parent result is present.
+  await expect(messages.nth(n-1).getByRole('definition').filter({hasText:profile.confirm?'10 ₽':
+   profile.single?'1 000 ₽':'612 ₽'}).first()).toBeVisible();
+  await expect(page.locator('[data-pending-question]')).toHaveCount(0);
+  if(profile.single)await expect(messages.nth(n-1).getByRole('img')).toHaveCount(0);
   phase='ORIGINAL_VIEW_UTTERANCE';
   const child=await submit(chartRequest),b=child.payload;
-  need(taskPosts===2&&b.id!==parent.payload.id&&b.chatId===parent.payload.chatId&&b.chatEpoch===parent.payload.chatEpoch&&
+  need(taskPosts===n+1&&b.id!==parent.payload.id&&b.chatId===parent.payload.chatId&&b.chatEpoch===parent.payload.chatEpoch&&
    b.globalRevision===parent.payload.globalRevision&&child.answer.result.status==='planless'&&child.answer.result.planDigest===null&&
    same(child.answer.answer.presentation,{format:'chart',detail:'normal'})&&same(child.answer.answer.calculation,parent.answer.answer.calculation)&&
    publicView(child.answer.answer),'ACTUAL_UNCHANGED_CHART');
@@ -212,7 +265,7 @@ async function run(){
    return previous.answer as NextRecognitionPublicationReply['answer'];
   });
   phase='EXACT_SERIES_IN_ACTUAL_UI';
-  await expect(messages).toHaveCount(2);await assertChart(messages.nth(1),child.answer,parentDigest);
+  await expect(messages).toHaveCount(n+1);await assertChart(messages.nth(n),child.answer,parentDigest,profile);
   const reload=async()=>{
    const before=await page.evaluate(()=>performance.timeOrigin);
    const next=page.waitForResponse(replyAt(api,'/finance/analyzer-state'));
@@ -226,7 +279,7 @@ async function run(){
   phase='READ_ONLY_RELOAD';
   const firstReload=await reload();
   need(firstReload.recognitionDisplay?.kind==='current_verified'&&same(firstReload.answer,child.answer.answer)&&publicView(firstReload.answer),'EXACT_FRESH_REPLAY');
-  await assertChart(messages.nth(1),child.answer,parentDigest);
+  await assertChart(messages.nth(n),child.answer,parentDigest,profile);
   const retry=async(p:Page,payload:Payload)=>{
    return p.evaluate(async({api,payload})=>{
     const r=await fetch(api+'/finance/analyzer-task',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
@@ -260,8 +313,8 @@ async function run(){
    redacted.recognitionDisplay?.kind==='historical_unavailable'&&!redacted.answer.calculation&&
    !JSON.stringify(redacted.answer).includes(recognitionSavedLoanViewPlaceholder),'NO_PROJECTION_FROM_BAD_PARENT');
   phase='REVOKED_PARENT_DOM';
-  await expect(messages.nth(1).getByRole('img')).toHaveCount(0);
-  await expect(messages.nth(1)).toContainText('Сохранённый расчёт недоступен');
+  await expect(messages.nth(n).getByRole('img')).toHaveCount(0);
+  await expect(messages.nth(n)).toContainText('Сохранённый расчёт недоступен');
   // Restore exactly the original synthetic message so the stale-head probe
   // is a separate negative, not another instance of parent corruption.
   phase='RESTORE_ORIGINAL_SYNTHETIC_PROOF';
@@ -275,15 +328,15 @@ async function run(){
   const stale=await retry(page,b),old=await reload();
   need(stale.status===409&&!Object.hasOwn(stale.body,'answer')&&
    old.recognitionDisplay?.kind==='historical_unavailable'&&!old.answer.calculation,'OLDER_CHART_IS_NOT_REPLAYABLE');
-  await expect(messages.nth(1).getByRole('img')).toHaveCount(0);
+  await expect(messages.nth(n).getByRole('img')).toHaveCount(0);
   const paid=(await pg.owner.query(`SELECT
    (SELECT count(*)::int FROM commerce.analyzer_usage WHERE user_id=$1) AS usage,
    (SELECT count(*)::int FROM commerce.ai_cost_reservation WHERE user_id=$1) AS reservations`,[actor.id])).rows[0];
-  need(Number(taskPosts)===5&&providerAttempts===0&&unsafeActions===0&&pageErrors===0&&same(paid,{usage:0,reservations:0}),'NO_PROVIDER_ACTION_OR_RUNTIME_ERRORS');
-  return {version:'cashneuro-loan-chart-browser-diagnostic/1',scope:'synthetic_loopback_desktop_only',commit,tree,status:'passed',
-   checks:['real_auth','unchanged_chart_utterance','exact_complete_loan_rows','payment_principal_interest_svg_series',
+  need(Number(taskPosts)===n+4&&providerAttempts===0&&unsafeActions===0&&pageErrors===0&&same(paid,{usage:0,reservations:0}),'NO_PROVIDER_ACTION_OR_RUNTIME_ERRORS');
+  return {version:'cashneuro-loan-chart-browser-diagnostic/1',scope:'synthetic_loopback_desktop_only',profile:selected,commit,tree,status:'passed',
+   checks:['real_auth','unchanged_chart_utterance','exact_complete_loan_rows',profile.single?'single_real_payment_column':'payment_principal_interest_svg_series',
     'signed_redacted_child_without_financial_copy','reader_only_no_store_reload','foreign_active_user_denied','revoked_parent_denied','stale_head_denied'],
-   browser:'chromium',providerAttempts,formal10A:false,formal10B:false,noDeployment:true};
+   explicitRateClarification:profile.confirm,browser:'chromium',providerAttempts,formal10A:false,formal10B:false,noDeployment:true};
  }catch(error){
   if(error instanceof Error&&error.message.startsWith(prefix))throw error;
   const sqlCode=(error as {code?:unknown}|null)?.code;

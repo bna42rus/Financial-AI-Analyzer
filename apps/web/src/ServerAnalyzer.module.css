@@ -67,6 +67,8 @@
 .reportSection {padding-top:.5rem;margin-top:1.2rem;border-top:1px solid var(--color-border);min-width:0}.derivedValue {font-size:calc(28px * var(--text-scale,1))!important;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
 .calculatorMore {display:block;margin-top:1rem}
+.singleLoanChart svg {max-width:16rem}
+.singleLoanChart svg rect {stroke:none}
 .chartPrincipal {fill:var(--color-primary);fill-opacity:.28;stroke:var(--color-primary);stroke-width:1}
 .chartInterest {fill:#e9a23b;fill-opacity:.55;stroke:#b77816;stroke-dasharray:4 3;stroke-width:1}
 .chartExtra {fill:#42a68a;fill-opacity:.45;stroke:#23836a;stroke-width:1}

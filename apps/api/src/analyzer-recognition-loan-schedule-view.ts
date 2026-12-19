@@ -29,7 +29,7 @@ function checkedSchedule(parameters:JsonObject,c:unknown,key:string,variant:stri
   c.version!==calculatorVersion||c.kind!=='loan'||!exact(c.input,['kind','principalRubles','annualRatePercent','months','payment'])||
   c.interestSavedMinor!=='0'||c.monthsSaved!==0||!Array.isArray(c.unappliedPrepayments)||c.unappliedPrepayments.length||
   !Array.isArray(c.assumptions)||c.assumptions.length!==2||!c.assumptions.every(a=>typeof a==='string'&&a.length>0&&a.length<=1000)||
-  !Array.isArray(c.rows)||c.rows.length<2||c.rows.length>600||c.months!==c.rows.length)return null;
+  !Array.isArray(c.rows)||c.rows.length<1||c.rows.length>600||c.months!==c.rows.length)return null;
  const i=c.input, [principal,rate,months]=roles.slice(0,3).map(role=>recognitionCalculatorSlot(key,variant,[role],budget)?.decode(parameters[role]!));
  const payment=parameters['loan.payment'];
  if(i.kind!=='loan'||typeof principal!=='string'||typeof rate!=='string'||typeof months!=='number'||months<c.rows.length||months>600||

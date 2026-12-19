@@ -1,0 +1,70 @@
+import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {recognitionExecutionKey,recognitionLeafSignature} from './analyzer-recognition-catalogue.ts';
+import {recognitionCalculatorSlot} from './analyzer-recognition-calculators.ts';
+import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import {freezeRecognitionValue} from './analyzer-recognition-wire.ts';
+import type {RecognitionBinding} from './analyzer-recognition-plan.ts';
+
+type Span=Readonly<{start:number;end:number}>;
+type Section=Span&Readonly<{owner:'deposit'|'savings_schedule'|'percentage'}>;
+type Output=Readonly<{owner:Section['owner'];wire:string;semantic:string;locator:string;flow:'stock'|'period_total'}>;
+const outputs:readonly Output[]=[
+ {owner:'deposit',semantic:'deposit.ending',wire:'deposit.ending',locator:'endingMinor',flow:'stock'},
+ {owner:'deposit',semantic:'deposit.interest',wire:'deposit.interest',locator:'interestMinor',flow:'period_total'},
+ {owner:'deposit',semantic:'deposit.contributed',wire:'deposit.contributed',locator:'contributedMinor',flow:'period_total'},
+ {owner:'savings_schedule',semantic:'savings.ending',wire:'savings_schedule.ending',locator:'metric:ending',flow:'stock'},
+];
+// Only complete role cells of a specified hypothetical calculator. These are
+// not global synonyms for sums, actual balances, income, or future flows.
+const destinations={
+ savings_schedule:{role:'savings.initialCapital',labels:['начальная сумма','начальный капитал','имеющиеся накопления','уже накоплено'],flow:'stock'},
+ percentage:{role:'scenario.base',labels:['сумма','базовая сумма','исходная сумма'],flow:'once_amount'},
+} as const;
+type Link=Readonly<{binding:RecognitionBinding;output:Output;destination:'savings.initialCapital'|'scenario.base';
+ occurrence:Span;consumerIndex:number;producerIndex:number;flow:'stock'|'once_amount'}>;
+const issued=new WeakMap<Link,RecognitionExtractionSource>();
+const fold=(s:string)=>s.toLocaleLowerCase('ru').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
+const trim=(text:string,start:number,end:number)=>{while(start<end&&/\s/u.test(text[start]!))start++;while(end>start&&/\s/u.test(text[end-1]!))end--;return {start,end};};
+
+/** Given the physical sections of ONE current request, verify a complete
+ * reference field, its named producer output and typed destination. This proves
+ * one dependency, not the existence, completeness or authority of any node. */
+export function proveRecognitionSectionLink(source:RecognitionExtractionSource,sections:readonly Section[],
+ consumerIndex:number,cell:Span,budget:RecognitionWorkBudget):Link|null{
+ try{
+  if(!isIssuedRecognitionExtractionSource(source)||sections.length<2||sections.length>8||!Number.isInteger(consumerIndex)||
+   consumerIndex<1||consumerIndex>=sections.length)return null;
+  const {text,lexical,syntax}=source.evidence;
+  budget.tick(text.length+2*lexical.length+syntax.length+sections.length);
+  if(sections.some((s,i)=>!Number.isSafeInteger(s.start)||!Number.isSafeInteger(s.end)||s.start<0||s.end>text.length||
+    s.start>=s.end||i>0&&sections[i-1]!.end>=s.start))return null;
+  const consumer=sections[consumerIndex]!;
+  if(consumer.owner==='deposit'||!Number.isSafeInteger(cell.start)||!Number.isSafeInteger(cell.end)||
+     cell.start<consumer.start||cell.end>consumer.end||cell.start>=cell.end)return null;
+  const raw=text.slice(cell.start,cell.end);
+  const m=/^\s*(?<label>[\p{L}]+(?:\s+[\p{L}]+)*?)\s*(?::|=|\s)\s*(?<selector>из\s+раздела\s+(?<index>[1-8]))\s*\(\s*(?<output>[^()]+?)\s*\)\s*$/diu.exec(raw);
+  if(!m?.indices?.groups)return null;
+  const part=(key:string)=>{const [a,b]=m.indices!.groups![key]!;return {start:cell.start+a,end:cell.start+b};};
+  const producerIndex=Number(m.groups!.index)-1;if(producerIndex>=consumerIndex)return null;
+  const sourceOwner=sections[producerIndex]!.owner,destination=destinations[consumer.owner];
+  if(!(destination.labels as readonly string[]).includes(fold(m.groups!.label!)))return null;
+  const out=part('output'),keys=new Set(lexical.filter(x=>x.kind==='output'&&x.start===out.start&&x.end===out.end&&!x.quoted).map(x=>x.key));
+  const candidates=outputs.filter(x=>x.owner===sourceOwner&&keys.has(x.semantic));if(candidates.length!==1)return null;
+  const covered=syntax.filter(x=>x.start<cell.end&&x.end>cell.start);
+  if(covered.length!==2||covered[0]!.kind!=='group_open'||covered[1]!.kind!=='group_close'||
+    text.slice(covered[0]!.start,covered[0]!.end)!=='('||text.slice(covered[1]!.start,covered[1]!.end)!==')')return null;
+  if(lexical.some(x=>(x.kind==='entity'||x.entityRef!==undefined)&&x.start<cell.end&&x.end>cell.start))return null;
+  const role=destination.role,slot=recognitionCalculatorSlot(recognitionExecutionKey(recognitionLeafSignature(consumer.owner)),'registered',[role],budget)?.slot;
+  if(slot?.role!==role||slot.type!=='money'||slot.unit!=='RUB')return null;
+  const output=candidates[0]!,occurrence=trim(text,cell.start,cell.end);
+  const link:Link=freezeRecognitionValue({binding:{producer:'t'+(producerIndex+1),consumer:'t'+(consumerIndex+1),
+   output:output.wire,path:['inputs',role],proof:{version:'same-turn-section-money/1',sourceDigest:source.frame.sourceDigest,
+    basisDigest:source.frame.basisDigest,sourceSection:producerIndex+1,sourceOutput:out,selector:part('selector'),
+    destinationLabel:part('label'),unit:'RUB',flow:output.flow}},output,destination:role,flow:destination.flow,producerIndex,consumerIndex,occurrence});
+  issued.set(link,source);return link;
+ }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+export const isIssuedRecognitionSectionLink=(link:Link,source:RecognitionExtractionSource)=>issued.get(link)===source&&isIssuedRecognitionExtractionSource(source);
+export type {Link as RecognitionSectionLink,Section as RecognitionCalculatorSection};

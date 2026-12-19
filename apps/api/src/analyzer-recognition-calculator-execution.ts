@@ -28,7 +28,7 @@ const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined &&
 function scalar(owner: string, result: Native, name: string, mapping: Mapping) {
   const binding = mapping.binding;
   if (!binding || (binding.unit !== 'money' && binding.unit !== 'count')) return;
-  if (owner === 'percentage' && name === 'share' && mapping.metric?.unit === 'money') {
+  if (((owner === 'percentage' && name === 'share') || (owner === 'savings_schedule' && name === 'ending')) && mapping.metric?.unit === 'money') {
     const value = financialMetric(result, name, 'money');
     if (value !== null) return { value, locator: 'metric:' + name, unit: 'RUB', encoding: 'minor_integer_string' };
     return;
@@ -60,7 +60,10 @@ function wireValue(value: unknown, budget: RecognitionWorkBudget): JsonValue {
 
 /** Request-local native adapter. Caller still supplies current/claim, C04
  * materialized-input checks, and proof for each specific downstream binding. */
-export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typeof resolveRecognitionSavingsScheduleFixture): Ports {
+type SectionSchedulePermit=(step:Parameters<RecognitionPlanPorts['invoke']>[0],sources:Parameters<RecognitionPlanPorts['invoke']>[2],
+  plan:SealedRecognitionPlan,selected:ReadonlySet<string>)=>boolean;
+export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typeof resolveRecognitionSavingsScheduleFixture,
+  sectionScope?: Readonly<{witness:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain;permit:SectionSchedulePermit}>): Ports {
   const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
   return {
@@ -92,7 +95,13 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       // this scenario, not actual money nor a reusable period total. Admit
       // only the native display of this bounded standalone recipe.
       if (capability.displayOnly &&
-          (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey))) return unavailable('calculator_output_not_certified');
+          (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey)) &&
+          !(execution.owner==='savings_schedule' && sources.length===1 && selected.has(recognitionResultKey) &&
+            selected.size<=2 && [...selected].every(k=>k===recognitionResultKey || k==='savings_schedule.ending') &&
+            sectionScope && (await import('./analyzer-recognition-section-chain.ts')).isIssuedRecognitionSectionChain(sectionScope.witness) &&
+            sectionScope.witness.source.frame.requestId===plan.requestId && sectionScope.witness.source.frame.basisDigest===plan.basisDigest &&
+            sectionScope.witness.source.frame.sourceDigest===plan.sourceDigest && isDeepStrictEqual(sectionScope.witness.nodes,plan.nodes) &&
+            isDeepStrictEqual(sectionScope.witness.links.map(l=>l.binding),plan.bindings) && sectionScope.permit(step,sources,plan,selected)===true)) return unavailable('calculator_output_not_certified');
       if (execution.owner === 'goal_term' && step.inputs['savings.target'] === '0')
         return unavailable('calculator_nonpositive_goal_term_target');
       let native:ReturnType<typeof invokeRecognitionCalculator>;

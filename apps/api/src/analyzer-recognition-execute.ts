@@ -25,6 +25,10 @@ type StepResult = Readonly<{
   outputs: Readonly<Record<string, Fact>>;
 }>;
 type Source = Readonly<{ binding: RecognitionBinding; receipt: BoundValue }>;
+export const boundAmountOutsideDomain = 'calculator_bound_amount_outside_domain';
+type Materialized = Readonly<{ basisDigest: string; receiptDigest: string } & (
+  { value: JsonValue; unavailable?: never } | { value?: never; unavailable: typeof boundAmountOutsideDomain }
+)>;
 type OutputDescriptor = RecognitionExecution['outputs'][number];
 export type RecognitionPlanPorts = Readonly<{
   // Owns the existing durable request lease and checks data/access/clock.
@@ -33,7 +37,7 @@ export type RecognitionPlanPorts = Readonly<{
   verifyResultBinding: (binding: RecognitionBinding, receipt: BoundValue, execution: RecognitionExecution,
     plan: SealedRecognitionPlan, budget: RecognitionWorkBudget) => Promise<boolean>;
   materialize: (binding: RecognitionBinding, receipt: BoundValue, execution: RecognitionExecution,
-    plan: SealedRecognitionPlan, budget: RecognitionWorkBudget) => Promise<{ value: JsonValue; basisDigest: string; receiptDigest: string }>;
+    plan: SealedRecognitionPlan, budget: RecognitionWorkBudget) => Promise<Materialized>;
   validateMaterialized: (step: JsonObject, execution: RecognitionExecution, sources: readonly Source[],
     plan: SealedRecognitionPlan, budget: RecognitionWorkBudget) => Promise<boolean>;
   invoke: (step: JsonObject, execution: RecognitionExecution, sources: readonly Source[],
@@ -107,8 +111,19 @@ export async function executeRecognitionPlan(plan: SealedRecognitionPlan, ports:
       try {
         need(await ports.verifyResultBinding(binding, source, execution, plan, budget), 'ANALYZER_GRAPH_BINDING_REJECTED');
         const materialized = await ports.materialize(binding, source, execution, plan, budget);
-        need(own(materialized, 'value') && materialized.basisDigest === plan.basisDigest &&
-          materialized.receiptDigest === recognitionDigest(source), 'ANALYZER_GRAPH_MATERIALIZATION_RECEIPT');
+        need(materialized.basisDigest === plan.basisDigest && materialized.receiptDigest === recognitionDigest(source),
+          'ANALYZER_GRAPH_MATERIALIZATION_RECEIPT');
+        if (own(materialized, 'unavailable')) {
+          // Explicitly certified finite input-domain miss, not an exception
+          // from a failed proof or native invocation; leave siblings intact.
+          need(!own(materialized, 'value') && Object.keys(materialized).length === 3 &&
+            materialized.unavailable === boundAmountOutsideDomain &&
+            execution.adapter === 'calculator' && binding.path[0] === 'inputs' &&
+            source.type === 'money' && source.provenance.unit === 'RUB', 'ANALYZER_GRAPH_MATERIALIZATION_RECEIPT');
+          denied = materialized.unavailable;
+          break;
+        }
+        need(own(materialized, 'value') && materialized.value !== undefined, 'ANALYZER_GRAPH_MATERIALIZATION_RECEIPT');
         if (binding.path[0] === 'variables') assertRecognitionDomain(materialized.value, budget);
         putValue(material, binding.path, materialized.value);
         sources.push({ binding, receipt: source });

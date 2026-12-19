@@ -46,10 +46,12 @@ import type { RecognitionGlossaryProof } from './analyzer-recognition-glossary.t
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 import { dailyLedgerExecutionKey, recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
-import { bindRecognitionLoanModes,creditModeDisplay,creditModeExecutionKey,recognitionCreditModePorts } from './analyzer-recognition-loan-modes.ts';
+import { bindRecognitionCreditScopeEdit,bindRecognitionLoanModes,creditModeDisplay,creditModeExecutionKey,
+  recognitionCreditModePorts,recognitionCreditScopeEdit } from './analyzer-recognition-loan-modes.ts';
 import { bindRecognitionLedgerComparison, recognitionLedgerComparisonKey, recognitionLedgerComparisonOutput,
   recognitionLedgerComparisonPorts, recognitionLedgerComparisonText } from './analyzer-recognition-ledger-comparison.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
+import { boundAmountOutsideDomain } from './analyzer-recognition-execute.ts';
 import { coordinateRecognitionTurn } from './analyzer-recognition-turn.ts';
 import type { RecognitionCoordinatorPorts, RecognitionCoordinatorTrace } from './analyzer-recognition-turn.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
@@ -79,8 +81,8 @@ type SavingsTargetEditMeaning = Readonly<{
 }>;
 type Meaning = SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
-  (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'same_turn_reference' | 'ledger_comparison' });
-type RegisteredGraphPorts = ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
+  (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
+type RegisteredGraphPorts = ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
@@ -261,6 +263,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         handledLedger(descriptor) ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
         proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
           'Результата нет: формула делит на ноль.' :
+        proof.mode === 'section_chain' && fact?.reason === boundAmountOutsideDomain ?
+          'Связанный расчёт не выполнен: сумма из предыдущего раздела превышает допустимый предел калькулятора.' :
         proof.node.operation === 'goal_term' && fact?.reason === 'calculator_goal_not_reached' ?
           'При этих условиях цель не достигается за расчётный горизонт.' :
         proof.node.operation === 'cash_schedule' && fact?.reason === 'calculator_cash_event_outside_period' ?
@@ -301,7 +305,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         '. В расчёте календарных дней: '+display.analysis.calendarDays+
         (fact.quality==='partial'?'. Полнота выписок не подтверждена.':'. Сверено по известным счетам.') } };
   }
-  const native = (proof.mode === 'hypothetical_savings_schedule' || proof.mode === 'savings_target_edit') && singleton && fact.provenance.owner === 'savings_schedule'
+  const native = ((proof.mode === 'hypothetical_savings_schedule' || proof.mode === 'savings_target_edit') && singleton || proof.mode==='section_chain'&&!singleton) && fact.provenance.owner === 'savings_schedule'
     ? recognitionSavingsScheduleFixtureCapability()
     : typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
   const formula = fact.provenance.owner === formulaOwner;
@@ -470,8 +474,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
   let clarification: RecognitionPendingCalculatorClarification | null = null;
+  let sectionChain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null=null;
+  let sectionChainCurrent:(()=>boolean)|null=null;
   let reference: PositiveReference | null = null;
   let comparison: PositiveComparison | null = null;
+  let creditHead:Awaited<ReturnType<NextRecognitionPublicationContext['readRecognitionCreditModeHead']>>=null;
   let creditPorts: ReturnType<typeof recognitionCreditModePorts> | null = null;
   let registeredGraphPorts: RegisteredGraphPorts | null = null;
   // The explicitly counterfactual parser fixture applies only to the same
@@ -484,6 +491,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let isolatedBranches: RecognitionIsolatedLocalBranches | null = null;
   let savedView: RecognitionSavedViewReceipt | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
+    (!sectionChain || !!sectionChainCurrent?.()) &&
     (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
@@ -600,12 +608,18 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if (continuation&&isIssuedRecognitionCalculatorContinuation(continuation,issuedSource.frame)) proofs=[continuation];
         if(context.requiresStrictCalculatorReply&&!proofs.length)return {...sourceReceipt,partition:'opaque',
           branches:[detectorBranch('request',null,'local',false)]};
-        const freshTopic=!continuation&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
+        creditHead=!continuation&&certificate===null&&frame.basis.checkpointHead&&recognitionCreditScopeEdit(issuedSource,budget)?
+          await context.readRecognitionCreditModeHead():null;
+        const freshTopic=!continuation&&!creditHead&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
           ? bindRecognitionNewTopic(issuedSource,budget):null;
-        glossary=continuation||freshTopic?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
-        const segments=continuation||freshTopic||glossary?null:independentSegments(issuedSource,budget);
+        glossary=continuation||freshTopic||creditHead?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
+        const segments=continuation||freshTopic||glossary||creditHead?null:independentSegments(issuedSource,budget);
         if (continuation) {
           if (!proofs.length) return refused();
+        } else if (creditHead) {
+          const credit=bindRecognitionCreditScopeEdit(issuedSource,frame.basis,creditHead,budget);
+          if(credit.status!=='proven')return refused();
+          proofs=[credit];creditPorts=recognitionCreditModePorts(credit,context);registeredGraphPorts=creditPorts;
         } else if (freshTopic) {
           // A proved new topic never inherits prior money, dispatches a model or opens a clarification.
           const calc=bindRecognitionCalculatorNewTopic(issuedSource,frame.basis,budget,freshTopic);
@@ -615,6 +629,19 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             const definition=verifyRecognitionGlossary(glossary,issuedSource,null,budget);
             if(!definition)return refused();
             proofs=[definition];glossaryPorts=recognitionGlossaryPorts(definition);registeredGraphPorts=glossaryPorts;
+          }
+        } else if (issuedSource.evidence.syntax.length>=3&&/из\s+раздела/iu.test(issuedSource.evidence.text)) {
+          // A graph-shaped source either proves all scoped nodes/edges, or stays unresolved; never render guessed independent totals.
+          if (!segments && frame.basis.checkpointHead===null && frame.basis.checkpointMac===null && !context.requiresStrictCalculatorReply) {
+            const {proveRecognitionSectionChain,isIssuedRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');
+            const chain=proveRecognitionSectionChain(issuedSource,frame.basis,budget);
+            if(chain){
+              sectionChain=chain;sectionChainCurrent=()=>chain.source===source&&isIssuedRecognitionSectionChain(chain);
+              const {recognitionSectionChainPorts}=await import('./analyzer-recognition-section-chain-ports.ts');
+              registeredGraphPorts=recognitionSectionChainPorts(chain);
+              proofs=chain.nodes.map((node,i)=>({status:'proven',mode:'section_chain',frame:chain.source.frame,node,expectedTask:chain.semantic.tasks[i]!,
+                semantic:chain.semantic,obligations:chain.obligations.filter(x=>x.atom.branch===node.id)}));
+            }
           }
         } else if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted) ||
                    (!segments && hasRecognitionSectionPercentageSurface(issuedSource))) {
@@ -804,7 +831,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         return branch?.status === (p.node.proof==='model_only'?'interpreted_needs_compilation':'semantic_ready') &&
           isDeepStrictEqual(branch.nodes, [p.node]);
       })) return refused();
-      return { nodes: proofs.map(p => p.node), bindings: comparison?.bindings ?? (reference ? [reference.binding] : []) };
+      return { nodes: proofs.map(p => p.node), bindings: sectionChain?.links.map(l=>l.binding) ?? comparison?.bindings ?? (reference ? [reference.binding] : []) };
     },
     planProof: {
       current,
@@ -817,6 +844,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
             descriptor.adapter === 'purchase_analysis' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
+          !!sectionChain && !!resolveRecognitionSavingsScheduleFixture(descriptor,node.variant) ||
           (proofs.length === 1 && (proofs[0]!.mode === 'hypothetical_savings_schedule' || proofs[0]!.mode === 'savings_target_edit')) &&
             !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&

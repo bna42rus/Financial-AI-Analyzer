@@ -92,6 +92,8 @@ with zipfile.ZipFile(io.BytesIO(content)) as outer, zipfile.ZipFile(io.BytesIO(e
         result[name]=value
     for name, maximum, digest in [
         ('public-candidate-corpus.json',500000,'94ccd2cc79370b88289fce0a1e77af30daced1206df527b5a443adce7f268319'),
+        ('candidate-datasets.json',16000,'7cf38884f4e751c6f0ec6ac3cace9984312ccf8a4de3e9b3c17f4bcfee6693b2'),
+        ('candidate-fact-map.json',65536,'27f9f3fab4fd0173c9c2a93be11037ab73c9b0b731fdcada26920d8d6ae7b5f5'),
         ('reference/acceptance_contract.py',16000,'401f4a6a12a3d7506d75a54aebd182eaef2df29229939874e522d98aa28d97ae'),
         ('architecture/semantic.schema.json',65536,'1a061e00c5ff5334468d113b7e6dd35d6ba52251df09dbf4f3e6362ce2da8df0'),
         ('architecture/plan.schema.json',65536,'2ac4430b29a3a53baa36753c219a613490328c772cef731c4cf30f78a24801ee')]:

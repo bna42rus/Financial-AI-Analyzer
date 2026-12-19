@@ -220,6 +220,41 @@ test('an authenticated native loan yields one transient chart only at its curren
   assert.equal(staleCadence.statusCode,409,staleCadence.body);
   const redacted=await getChart();assert.equal(redacted.recognitionDisplay.kind,'historical_unavailable');
   assert.equal(Object.hasOwn(redacted.answer,'calculation'),false);
+  // A10-04 one-row arithmetic boundary using supported role-bound wording.
+  // This is a focused backend regression, not a run of the frozen dialogue.
+  for(const [annualRate,interest,payment] of [['12','1000','101000'],['0','0','100000']] as const){
+   const b={...await open(),id:randomUUID(),
+    text:`Кредит 1000 рублей под ${annualRate}% на 1 месяц, дифференцированный платёж.`};
+   let initial=await call('/finance/analyzer-task',b);
+   assert.equal(initial.statusCode,200,initial.body);
+   if(annualRate!=='0'){
+    assert.equal(initial.json().answer.notice?.code,'ANALYZER_LOAN_RATE_CADENCE_REQUIRED',initial.body);
+    initial=await call('/finance/analyzer-task',{...b,id:randomUUID(),text:'Ставка кредита: 12% годовых'});
+    assert.equal(initial.statusCode,200,initial.body);
+   }
+   const calculation=initial.json().answer.calculation;
+   assert.equal(calculation?.kind,'loan',initial.body);
+   assert.deepEqual(calculation.rows,[{month:1,openingMinor:'100000',annualRateBps:Number(annualRate)*100,
+    interestMinor:interest,principalMinor:'100000',paymentMinor:payment,extraMinor:'0',unusedExtraMinor:'0',closingMinor:'0'}]);
+   const request={...b,id:randomUUID(),text:'Покажи график платежей и процентов'};
+   const result=await call('/finance/analyzer-task',request);
+   assert.equal(result.statusCode,200,result.body);
+   const quoted=result.json();
+   assert.deepEqual(quoted.answer.calculation,calculation);
+   assert.deepEqual(quoted.answer.presentation,{format:'chart',detail:'normal'});
+   assert.deepEqual([quoted.result.status,quoted.result.planDigest,quoted.result.understandingCalls,quoted.result.historical],
+    ['planless',null,0,false]);
+   const replay=await call('/finance/analyzer-task',request,readerServer);
+   assert.equal(replay.statusCode,200,replay.body);
+   assert.deepEqual(replay.json().answer,quoted.answer);
+   const state=await call('/finance/analyzer-state',{chatId:b.chatId},readerServer);assert.equal(state.statusCode,200,state.body);
+   const m=state.json().chats.find((c:{id:string})=>c.id===b.chatId)?.messages.find((m:{id:string})=>m.id===request.id);
+   assert.equal(m?.recognitionDisplay.kind,'current_verified');
+   assert.deepEqual(m.answer,quoted.answer);
+   const saved=(await owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,request.id])).rows[0];
+   assert.equal(saved.answer.text,recognitionSavedLoanViewPlaceholder);
+   assert.equal(Object.hasOwn(saved.answer,'calculation'),false);
+  }
   assert.equal(calls,0);
   assert.equal((await owner.query('SELECT count(*)::int AS n FROM commerce.analyzer_usage WHERE user_id=$1',[actor])).rows[0].n,0);
   assert.equal((await owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[actor])).rows[0].n,0);

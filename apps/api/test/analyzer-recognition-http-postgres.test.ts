@@ -2410,6 +2410,63 @@ test('durable C06 loan-rate cadence is signed, local-only, restartable and spent
   assert.deepEqual({mock:mockCalls,legacy:legacyCalls},counts);assert.equal(await financeHash(user),before);
 });
 
+// This diagnostic inserts explicitly confirmed annual cadence between the
+// two frozen source utterances. Check original numeric oracles independently,
+// but do not grant the untouched two-turn corpus or generic acceptance.
+test('four frozen graph openings ask for cadence before signed completed loan and same native chart',async t=>{
+  const {user,privateConfig,reader,issue,send}=await isolatedSavingsHorizonActor('named-loan-charts');
+  t.after(()=>reader.close());
+  const writer=await createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
+    {writeLoanRateCadenceClarification:true,writeLoanScheduleView:true}));
+  t.after(()=>writer.close());
+  const fixture=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url));
+  assert.equal(createHash('sha256').update(fixture).digest('hex'),
+    '716013dffac2ad177760fcf2ae29319a4dbc2b47800bbbe7b4c772107bae6db9');
+  const scenarios=parseAcceptanceFixture(fixture.toString('utf8')).scenarios.filter(x=>x.id.startsWith('loan-monthly-graph-'));
+  const annualRates=['20','17','12','12'];
+  assert.equal(scenarios.length,annualRates.length);
+  const before=await financeHash(user),providers=[legacyCalls,mockCalls];
+  const receipt=async(id:string)=>(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id])).rows[0]?.receipt;
+  for(const [i,scenario] of scenarios.entries()){
+    const [opening,view]=scenario.turns,rate=annualRates[i]!;
+    assert.ok(opening&&view&&scenario.turns.length===2);
+    const ask=await issue(writer,opening.text),question=await send(writer,ask);
+    assert.equal(question.statusCode,200,question.body);
+    const pending=question.json();
+    assert.equal(pending.answer.mode,'clarification');assert.equal(pending.answer.notice?.code,'ANALYZER_LOAN_RATE_CADENCE_REQUIRED');
+    assert.equal(pending.answer.calculation,undefined);
+    assert.deepEqual([pending.result.understandingCalls,pending.result.planDigest],[0,null]);
+    const gap=await receipt(ask.id);
+    assert.equal(gap.result.staged.execution,null);assert.deepEqual(gap.calls,[]);
+    const required=gap.result.staged.outcomes[0]?.pendingClarification;
+    assert.equal(required.rate.value,rate);assert.equal(required.rate.cadence,'unknown');
+    assert.equal(Object.hasOwn(required.draft.parameters,'loan.annualRate'),false);
+    const wrong=await send(reader,nextTurn(ask,'Ставка кредита: '+rate+'% в месяц'));
+    assert.equal(wrong.statusCode,409,wrong.body);
+    const explicit=nextTurn(ask,'Ставка кредита: '+rate+'% годовых'),confirmed=await send(reader,explicit);
+    assert.equal(confirmed.statusCode,200,confirmed.body);
+    const current=confirmed.json();
+    assert.equal(current.answer.calculation?.input.annualRatePercent,rate);
+    assert.deepEqual(evaluateChecks(current,opening.checks),[],scenario.id);
+    const calculation=await receipt(explicit.id);
+    assert.deepEqual(calculation.calls,[]);
+    assert.deepEqual(calculation.result.staged.execution.metrics,{invocations:1,materializations:0});
+    const chart=nextTurn(explicit,view.text),projected=await send(writer,chart);
+    assert.equal(projected.statusCode,200,projected.body);
+    const savedView=projected.json();
+    assert.deepEqual([savedView.result.understandingCalls,savedView.result.planDigest,savedView.result.status],[0,null,'planless']);
+    assert.deepEqual(evaluateChecks(savedView,view.checks),[],scenario.id);
+    assert.deepEqual(savedView.answer.calculation,current.answer.calculation);
+    const storedView=await receipt(chart.id);
+    assert.deepEqual(storedView.calls,[]);assert.equal(storedView.result.staged.execution,null);
+    assert.equal(Object.hasOwn(storedView.result.reply.answer,'calculation'),false);
+    const reload=await send(reader,chart);assert.equal(reload.statusCode,200,reload.body);
+    assert.deepEqual(reload.json().answer,savedView.answer);
+  }
+  assert.deepEqual([legacyCalls,mockCalls],providers);
+  assert.equal(await financeHash(user),before);
+});
+
 test('durable savings C06 /2 reader remains enabled when the isolated writer is disabled',async t=>{
   const actor=await isolatedSavingsHorizonActor('reader');
   const {user,privateConfig,reader:local,issue,send,head:savedRecognitionHead}=actor;
@@ -3327,12 +3384,52 @@ test('authenticated credit accounting scenarios use the same observed book and l
   assert.deepEqual(sealed?.bindings,[]);
   const replay=await route(server,body,actor);assert.equal(replay.statusCode,200,replay.body);
   assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,answer);
+  const book=await within(user,db=>financeView(db,user));
+  const selectBank=nextTurn(body,'А только по Т-Банку');
+  const bank=await route(server,selectBank,actor);assert.equal(bank.statusCode,200,bank.body);
+  const a=bank.json();assert.equal(a.result.status,'partial');assert.equal(a.result.understandingCalls,0);
+  assert.match(a.answer.text,/Кредитные платежи в выбранной области: 20\s000,00 ₽/u);
+  assert.match(a.answer.text,/денежном режиме: 20\s000,00 ₽/u);
+  assert.match(a.answer.text,/экономическом режиме: 5\s000,00 ₽/u);
+  assert.match(a.answer.text,/Банк: Т-Банк\./u);
+  assert.match(a.answer.text,/Разница расходов: 15\s000,00 ₽/u);
+  const bankDeps=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,selectBank.id])).rows.map(r=>r.transaction_id);
+  assert.equal(bankDeps.length,1);assert.ok([...ids.values()].includes(bankDeps[0]));
+  const back=nextTurn(selectBank,'По всем банкам');
+  const all=await route(server,back,actor);assert.equal(all.statusCode,200,all.body);
+  assert.equal(all.json().result.status,'partial');assert.deepEqual(all.json().answer.text,answer.text);
+  assert.notEqual(a.result.planDigest,all.json().result.planDigest);
+  const alternative=nextTurn(back,'А теперь только по Сбербанку?');
+  const sibling=await route(server,alternative,actor);assert.equal(sibling.statusCode,200,sibling.body);
+  assert.equal(sibling.json().result.status,'partial');
+  assert.match(sibling.json().answer.text,/Кредитные платежи в выбранной области: 20\s000,00 ₽/u);
+  const otherDeps=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,alternative.id])).rows.map(r=>r.transaction_id);
+  assert.equal(otherDeps.length,1);assert.notDeepEqual(otherDeps,bankDeps);
+  const unscoped=await request(server,'По всем банкам',actor);unscoped.generation=book.generation;
+  const noParent=await route(server,unscoped,actor);assert.equal(noParent.statusCode,200,noParent.body);
+  assert.equal(noParent.json().result.planDigest,null);
+  const boundary=await request(server,'Сравни кредитные платежи в кассовом и экономическом режимах за сентябрь 2026',actor);
+  const unproved=await route(server,{...boundary,generation:book.generation},actor);
+  assert.equal(unproved.statusCode,200,unproved.body);assert.equal(unproved.json().result.status,'unavailable');
+  assert.doesNotMatch(unproved.json().answer.text,/0,00 ₽/u);
+  for(const id of [selectBank.id,back.id,alternative.id,boundary.id])assert.equal(await reservations(id),0);
   const live=await within(user,db=>financeView(db,user));
   assert.equal(live.loanMode,state.loanMode);assert.equal(live.revision,state.revision);
   assert.deepEqual(live.accounts,state.accounts);assert.deepEqual(live.operations,state.operations);
-  const invalid=nextTurn(body,'Сравни денежный и экономический режимы учёта кредита за октябрь 2026 и измени общую настройку');
+  const invalid=nextTurn(alternative,'Сравни денежный и экономический режимы учёта кредита за октябрь 2026 и измени общую настройку');
   const denied=await route(server,invalid,actor);assert.equal(denied.statusCode,200,denied.body);
   assert.equal(denied.json().result.planDigest,null);assert.equal(denied.json().answer.proposal,undefined);
+  const isolated=await request(server,text,actor);
+  const freshBody={...isolated,generation:book.generation};
+  const ownedHead=await route(server,freshBody,actor);assert.equal(ownedHead.statusCode,200,ownedHead.body);
+  const foreignBank=nextTurn(freshBody,'Только по Озон Банку');
+  const notOwned=await route(server,foreignBank,actor);assert.equal(notOwned.statusCode,200,notOwned.body);
+  assert.equal(notOwned.json().result.status,'unavailable');
+  assert.doesNotMatch(notOwned.json().answer.text,/Кредитные платежи в выбранной области:|0,00 ₽/u);
+  const unavailableHead=await route(server,nextTurn(foreignBank,'По всем банкам'),actor);
+  assert.equal(unavailableHead.statusCode,200,unavailableHead.body);
+  assert.equal(unavailableHead.json().result.planDigest,null,'an unavailable immediate head cannot reopen an older good calculation');
+
  }finally{await server.close();}
 });
 
