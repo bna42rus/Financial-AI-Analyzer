@@ -1,9 +1,13 @@
 import { strict as assert } from 'node:assert';
+import { createHmac } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { recognitionCalculatorExecutionPorts } from '../src/analyzer-recognition-calculator-execution.ts';
 import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
+import { createRecognitionHttpTestRuntime } from '../src/analyzer-recognition-engine.ts';
+import { cancelInactiveRecognitionExpenseLoan } from '../src/analyzer-recognition-expense-loan-fixture.ts';
+import { stableJSON } from '../src/finance-history.ts';
 import { prepareRecognitionExpenseLoanComposition } from '../src/analyzer-recognition-expense-loan-composition.ts';
 import { bindRecognitionExpenseLoanSource, recognitionExpenseLoanSourcePlanProof } from '../src/analyzer-recognition-expense-loan-source.ts';
 import { recognitionExpenseLoanDependencyDigest, recognitionExpenseLoanWindowVersion,
@@ -155,4 +159,28 @@ test('same-frame extraction cannot adopt a different graph or keep its original 
   assert.equal(await slice.execution.claimExecution(envelope),false);
   assert.equal(await slice.execution.current(envelope),false);
   assert.equal(prepareRecognitionExpenseLoanComposition(reissued,bound,ledger,lifecycle),null);
+});
+
+test('test writer accepts only a plain isolated option; stale retirement authenticates the original owned body first',async()=>{
+  const scope={ownerId:'fixture-owner',chatId:'61bcdc79-7729-45cb-9f38-ad5404dabf65',
+    chatEpoch:'51649e61-8fa5-41ff-bf28-cf9ff49dc118',generation:'2d9bf31f-930b-498c-8117-720a0c9eb60a'};
+  const fixture={...scope,requestId,sourceDigest:frame.sourceDigest};
+  const inherited=Object.assign(Object.create({writeCashInspectionView:true}),{expenseLoanFixture:fixture});
+  assert.throws(()=>createRecognitionHttpTestRuntime(undefined,undefined,undefined,inherited),/TEST_CONFIGURATION_DENIED/u);
+  const own=createRecognitionHttpTestRuntime(undefined,undefined,undefined,{expenseLoanFixture:fixture});
+  assert.deepEqual(own.expenseLoanFixture,fixture);
+  assert.equal(own.writeCashInspectionView,undefined);
+  const body={id:requestId,chatId:scope.chatId,chatEpoch:scope.chatEpoch,generation:scope.generation,globalRevision:0,text:original};
+  const key=new Uint8Array(32).fill(7),workflow='dry-workflow',publication='dry-publication',protocol='dry-protocol';
+  const submitted=createHmac('sha256',key).update('recognition-input/1\0'+stableJSON({userId:scope.ownerId,...body})).digest('hex');
+  const request={version:workflow,body,binding:{},recognition:{protocol,publication,submitted,certificate:recognitionDigest(null)}};
+  let queries=0;
+  // This is a query-count stub, not a declaration of successful recovery.
+  const db={async query(){queries++;return {rowCount:0};}} as unknown as Parameters<typeof cancelInactiveRecognitionExpenseLoan>[0];
+  const check=(r:unknown)=>cancelInactiveRecognitionExpenseLoan(db,scope,{id:requestId,request:r},workflow,publication,protocol,key);
+  assert.equal(await check({...request,body:{...body,text:original+' слово'}}),false);
+  assert.equal(await check({...request,recognition:{...request.recognition,submitted:'0'.repeat(64)}}),false);
+  assert.equal(queries,0);
+  assert.equal(await check(request),false);
+  assert.equal(queries,1);
 });

@@ -1,5 +1,8 @@
 import { isDeepStrictEqual as same } from 'node:util';
-import { calculatorRublesMinor, calculatorVersion } from '../../../packages/analyzer/src/calculators.ts';
+import { calculatorRublesMinor, calculatorText, calculatorVersion } from '../../../packages/analyzer/src/calculators.ts';
+import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
+import type { Answer } from '../../../packages/analyzer/src/types.ts';
+import { registryVersion } from '../../../packages/analyzer/src/registry.ts';
 import { dateFact, uuid } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -14,7 +17,8 @@ import { recognitionExpenseLoanContributorDigest } from './analyzer-recognition-
 import { operationsDataset } from './operations.ts';
 import type { NextRecognitionStaged } from './analyzer-next-store.ts';
 
-export const recognitionExpenseLoanWindowVersion = 'cashneuro-recognition-expense-loan-window/1';
+import { recognitionExpenseLoanWindowVersion } from './analyzer-recognition-expense-loan-fixture.ts';
+export { recognitionExpenseLoanWindowVersion };
 const loan = recognitionLeafSignature('loan'), loanKey = recognitionExecutionKey(loan);
 const ledger = { action:'compute', subject:'report', operation:'sum' } as const, ledgerKey = recognitionExecutionKey(ledger);
 const source = 't1', consumer = 't2', output = 'report.total', principal = 'loan.principal';
@@ -138,4 +142,13 @@ export async function verifiesRecognitionExpenseLoanHiddenWindow(
   const live=await verifiesRecognitionLedgerWindows(db,basis,[range],manifests,trust,dataset);
   budget.tick();
   return live;
+}
+
+/** Presentation of the independently verified native t2 only. The caller
+ * must require the hidden-window shape and authenticate/currently recheck it. */
+export function recognitionExpenseLoanAnswer(staged:Stage):Answer|null{
+  const fact=staged.execution?.outputs[0]?.outputs[0]?.fact;
+  if(fact?.quality!=='exact'||fact.provenance.owner!=='loan'||!object(fact.value)||fact.value.kind!=='loan')return null;
+  const calculation=fact.value as unknown as CalculatorResult;
+  return {registryVersion,mode:'deterministic',calculation,text:calculatorText(calculation)};
 }

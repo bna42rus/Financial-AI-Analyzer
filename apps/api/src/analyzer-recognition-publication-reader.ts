@@ -1,3 +1,7 @@
+import {matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
+ recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
+import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
+import type {RecognitionExpenseLoanWindowReceipt} from './analyzer-recognition-expense-loan-window.ts';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
@@ -48,7 +52,7 @@ import {inspectRecognitionPlannedObligationStaging,recognitionPlannedObligationI
 export function recognitionPlannedObligationPublicationReady():boolean { return false; }
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
-type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;savingsTargetEdit?:SavedSavingsTargetEdit};
+type PublishedResult={reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit};
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
 
 // Called after HMAC verification, before any consumer (including same-ID
@@ -102,7 +106,7 @@ export function snapshotProof(raw:unknown,revision:number) {
 
 /** Reads only. Both callers must be inside an authorized transaction with
  * the workspace lock already held. No lease, model, quota or focus writes. */
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4]){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -111,6 +115,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  if(Object.hasOwn(expected,'expenseLoanFixture')&&(!publication||expected.expenseLoanFixture!==recognitionExpenseLoanWindowVersion||
+   expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||expected.checkpointHead!==null||expected.checkpointMac!==null||
+   ['savingsTargetEdit','plannedObligationView','cashInspectionView','clarificationTargetDigest','clarificationProtocol'].some(k=>Object.hasOwn(expected,k))))
+   return fail('AI_STATE_CHANGED');
   if(Object.hasOwn(expected,'savingsTargetEdit')&&(!publication||expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||!expected.checkpointHead||!expected.checkpointMac||
    Object.hasOwn(expected,'plannedObligationView')||Object.hasOwn(expected,'cashInspectionView')||
@@ -131,6 +139,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(expected.plannedObligationView?{plannedObligationView:expected.plannedObligationView}:{}),
    ...(expected.cashInspectionView?{cashInspectionView:expected.cashInspectionView}:{}),
    ...(expected.savingsTargetEdit?{savingsTargetEdit:expected.savingsTargetEdit}:{}),
+   ...(expected.expenseLoanFixture?{expenseLoanFixture:expected.expenseLoanFixture}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
    ...(publication&&expected.clarificationProtocol?{clarificationProtocol:expected.clarificationProtocol}:{}),
    ...(publication&&expected.recognitionScopeVersion===1?snapshotProof(row.input.global,expected.globalRevision):{}),
@@ -222,11 +231,39 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   assertValidSignedStrictClarification(stored,recordedFrame,
    row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
-  const requiredWindows=requiredRecognitionLedgerWindows(stored.staged.execution);
+  const requiresExpense=Object.hasOwn(row.expected,'expenseLoanFixture');
+  if(requiresExpense!==Object.hasOwn(stored,'expenseLoanFixture'))return fail('AI_STATE_CHANGED');
+  let authorizedExpense=false;
+  if(requiresExpense){
+   if(row.expected.expenseLoanFixture!==recognitionExpenseLoanWindowVersion||marked.status!=='not_view'||savedEdit||
+    recordedBasis.certificate!==recognitionDigest(null)||recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
+    checked.calls.length||Object.keys(stored).length!==4||Object.keys(checked).length!==4||Object.keys(authenticated).length!==2||
+    !stored.expenseLoanFixture||!exactSavedViewQuota(stored.reply.quota)||
+    !matchesRecognitionExpenseLoanFixture(expenseFixture,scope,row.id,recordedSourceDigest)||
+    !await recognitionExpenseLoanHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
+   await guardGlobal(db,row.expected,row.input.global);
+   const cycle=await analyzerCycle(db,userId);
+   if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
+   const expense=await import('./analyzer-recognition-expense-loan-window.ts');
+   const inverse=expense.recognitionExpenseLoanAnswer(stored.staged);
+   if(!inverse||!isDeepStrictEqual(stored.reply.answer,{...inverse,generation:scope.generation,
+    revision:row.expected.dataRevision,computedAt:row.input.now})||!isDeepStrictEqual(stored.reply.result,
+     {version:recognitionCheckpointVersion,status:'ok',planDigest:stored.staged.planDigest,replayed:false,
+      asOfRevision:row.expected.dataRevision,historical:false,understandingCalls:0}))return fail('AI_STATE_CHANGED');
+   try{
+    authorizedExpense=await expense.verifiesRecognitionExpenseLoanHiddenWindow(db,
+     {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now,dataRevision:row.expected.dataRevision},
+     stored.staged,recordedFrame,stored.expenseLoanFixture,stored.ledgerWindows,deps,statementFiles,calendarTrust,
+     recognitionWorkBudget(performance.now()+5000,()=>performance.now()));
+   }catch(error){if(error instanceof RecognitionWorkLimit)return fail('AI_STATE_CHANGED');throw error;}
+   if(!authorizedExpense)return fail('AI_STATE_CHANGED');
+  }
+  const requiredWindows=requiresExpense?null:requiredRecognitionLedgerWindows(stored.staged.execution);
   const statementSet=new Set(statementFiles);
   const windows=stored.ledgerWindows;
   const scopedWindows=windows===undefined||Array.isArray(windows)&&windows.every(m=>m&&Array.isArray(m.fileIds)&&m.fileIds.every((id:unknown)=>typeof id==='string'&&statementSet.has(id)));
-  const currentLedgerWindowPolicy=scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
+  const currentLedgerWindowPolicy=requiresExpense?authorizedExpense:
+   scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
   const verified={checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,
@@ -302,7 +339,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   // start a new chat. It does not disclose or authenticate a result.
   if(forNewRequest&&head.chat_id===scope.chatId&&head.chat_epoch===scope.chatEpoch&&head.generation===scope.generation&&
    head.state==='completed'&&head.request?.body?.id===checkpoint.head&&head.request.recognition?.publication===recognitionCheckpointVersion&&
-   head.expected?.plannedObligationView===recognitionPlannedObligationIntent&&head.reply?.answer?.text===recognitionPlannedObligationPlaceholder)
+   (head.expected?.expenseLoanFixture===recognitionExpenseLoanWindowVersion||
+    head.expected?.plannedObligationView===recognitionPlannedObligationIntent&&head.reply?.answer?.text===recognitionPlannedObligationPlaceholder))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   const result=await readPublication(db,head);
   return isDeepStrictEqual(result.checkpoint,checkpoint)?result:null;
@@ -394,7 +432,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // Only the active already verified head can yield detached historical text.
  const historicalDisplay=async(db:PoolClient,headId:string,verified:Awaited<ReturnType<typeof readPublication>>,
   now:{workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string})=>{
-  if(headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
+  if(verified.expected.expenseLoanFixture||headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
    verified.expected.timezone!==now.timezone||verified.expected.accessRevision!==now.accessRevision||
    !pgRevision(verified.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(verified.expected.dataRevision)>=BigInt(now.workspace.revision)||
    !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||

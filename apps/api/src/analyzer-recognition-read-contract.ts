@@ -1,3 +1,4 @@
+import type {recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
 import {uuid} from '../../../packages/finance-core/src/model.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 export const nextStoreVersion='cashneuro-next-store/1';
@@ -13,7 +14,7 @@ export const isStrictCalculatorProtocol=(v:unknown):v is StrictCalculatorProtoco
 export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
 export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash_shortage_days'||v==='cash_minimum_opening';
 export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
-export type Expected={savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export type Expected={expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */
 export function recognitionHasUnfilteredLedgerScope(basis:JsonObject):boolean {

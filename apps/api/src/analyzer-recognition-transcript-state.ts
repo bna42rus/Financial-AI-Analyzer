@@ -1,3 +1,4 @@
+import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {PoolClient} from 'pg';
 import type {AnalyzerState,Answer,Message} from '../../../packages/analyzer/src/types.ts';
 import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
@@ -19,7 +20,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
  * At most one existing active head can be verified; never scan receipts or
  * return unchecked saved recognition values, including at the same revision. */
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
- db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,
+ db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -60,7 +61,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
   const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
   const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider));
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){

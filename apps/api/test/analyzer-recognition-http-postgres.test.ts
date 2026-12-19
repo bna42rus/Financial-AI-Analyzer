@@ -3784,3 +3784,182 @@ test('retired Recognition head keeps mixed transcript private even after the sco
   assert.equal(ok.statusCode,200,ok.body);assert.equal(ok.json().result.status,'ok');
   assert.deepEqual([legacyCalls,mockCalls],sends);
 });
+
+test('one scoped synthetic expense-to-loan request publishes exact hidden lineage, and denies missing or revoked authority at C10 and read',async t=>{
+  const user='causal-expense-loan-fixture',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const localConfig={...config,assistantProvider:fixtureProvider('test/recognition-causal-expense-loan'),
+    analyzerNextEmails:[user+'@example.test']};
+  const foreignRealm={...localConfig,analyzerNextEmails:['second@example.test']};
+  const authority=syntheticRecognitionCalendar(localConfig.assistantProvider!);
+  const readerOff=await createServer(localConfig,createRecognitionHttpTestRuntime());
+  t.after(()=>readerOff.close());
+  const idsFor=async(table:'analyzer_dependency'|'analyzer_statement_dependency',id:string)=>{
+    const column=table==='analyzer_dependency'?'transaction_id':'file_id';
+    return (await pg.owner.query(`SELECT ${column} AS id FROM finance.${table} WHERE user_id=$1 AND message_id=$2 ORDER BY ${column}`,
+      [user,id])).rows.map(r=>r.id as string);
+  };
+  const nothing=async(id:string)=>{
+    assert.equal(await messages(id),0);
+    for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+      assert.equal(await count(`SELECT count(*) AS n FROM commerce.${table} WHERE user_id=$1 AND request_id=$2`,[user,id]),0);
+  };
+  const shown=async(server:Awaited<ReturnType<typeof createServer>>,chatId:string)=>{
+    const state=await call(server,'/finance/analyzer-state',{chatId},cookie);
+    assert.equal(state.statusCode,200,state.body);
+    return state.json().chats.find((row:{id:string})=>row.id===chatId)?.messages[0];
+  };
+  async function seedMonth(month:'01'|'03'|'05',signed:'one'|'all'){
+    const from='2024-'+month+'-01',through='2024-'+month+'-31';
+    return within(user,async db=>{
+      const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
+      const date={precision:'day' as const,date:'2024-'+month+'-15'},minor='-120001';
+      const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{
+        accountId,operationDate:date,postedDate:date,amountMinor:minor,currency:'RUB',merchantText:'Приватный синтетический продавец',
+        description:'Синтетическое содержимое выписки',bankCategory:'Учебные расходы',bankRefHmac:null,
+        versions:{parser:'synthetic-expense-loan-1',normalizer:'1',sanitizer:'1'},
+      },'purchase');
+      const now=await financeView(db,user);
+      await editFinance(db,user,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
+        intent:{kind:'operation',id:transactionId,patch:{role:'expense',categoryId:null,subcategoryId:null}}});
+      const physical=(await db.query("SELECT source_observation_id FROM finance.transaction WHERE user_id=$1 AND id=$2",
+        [user,transactionId])).rows[0];
+      assert.ok(physical?.source_observation_id);
+      await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",
+        [user,batch,workspace.generation,randomUUID()]);
+      const files:string[]=[];
+      const seeds:Parameters<typeof authority.record>[3][number][]=[];
+      for(const [index,account] of workspace.accounts.entries()){
+        const file=randomUUID(),used=account.id===accountId;
+        files.push(file);
+        await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+          statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+          VALUES($1,$2,$3,$4,'tbank',$5,$6,false,$7,$8,'operation',$6,true,$9)`,
+          [user,file,batch,index+1,file.replace(/-/gu,'').repeat(2),Number(used),from,through,used?null:account.id]);
+        if(used)await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+          VALUES($1,$2,$3,1,'imported','existing',$4,'bank_account',repeat('d',64),'debit')`,
+          [user,randomUUID(),file,physical.source_observation_id]);
+        if(signed==='all'||used)seeds.push({fileId:file,accountId:account.id,from,through,
+          rows:used?[{ordinal:1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:minor}]:[]});
+      }
+      assert.equal(workspace.accounts.length,2);
+      await authority.record(db,user,workspace.generation,seeds);
+      return {files:files.sort(),transactionId,from,through};
+    });
+  }
+  const text=(ru:string)=>'Рассчитай сумму расходов за '+ru+' 2024 года; затем рассчитай кредит: сумма кредита: итог отчёта; '+
+    'ставка кредита: 0% годовых; срок кредита: 1 месяц; тип платежей: аннуитет; только итог';
+  const create=(body:Awaited<ReturnType<typeof request>>,beforePublication?:()=>Promise<void>,serverConfig=localConfig)=>createServer(serverConfig,
+    createRecognitionHttpTestRuntime(undefined,beforePublication,undefined,{expenseLoanFixture:{
+      ownerId:user,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text),
+    }}));
+  const exact=await seedMonth('01','all');
+  const incomplete=await seedMonth('03','one');
+  const closing=await seedMonth('05','all');
+  const financialBefore=await financeHash(user),providerBefore=[legacyCalls,mockCalls];
+  const scope={ownerId:user,chatId:randomUUID(),chatEpoch:randomUUID(),generation:actor.generation,
+    requestId:randomUUID(),sourceDigest:recognitionDigest(text('январь'))};
+  assert.throws(()=>createRecognitionHttpTestRuntime(undefined,undefined,undefined,
+    {expenseLoanFixture:scope,writeCashInspectionView:true}),/ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/u);
+  assert.throws(()=>createRecognitionHttpTestRuntime({certificate:certificate(),
+    complete:async()=>{throw new Error('no provider');},countTokens:async()=>{throw new Error('no tokens');}},
+    undefined,undefined,{expenseLoanFixture:scope}),/ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/u);
+  const partial=await request(readerOff,text('март'),cookie,actor.generation);
+  const reject=await create(partial);
+  try{
+    const reply=await route(reject,partial,cookie);
+    assert.equal(reply.statusCode,409,reply.body);
+    await nothing(partial.id);
+    assert.match((await route(reject,partial,cookie)).body,/AI_REQUEST_CANCELLED/u);
+  }finally{await reject.close();}
+  assert.deepEqual(await idsFor('analyzer_statement_dependency',partial.id),[]);
+  assert.equal(incomplete.files.length,2);
+
+  const body=await request(readerOff,text('январь'),cookie,actor.generation);
+  const fixture=await create(body);t.after(()=>fixture.close());
+  const foreignServer=await create(body,undefined,foreignRealm);
+  try{
+    const foreign=await route(foreignServer,body,foreignCookie);
+    assert.equal(foreign.statusCode,409,foreign.body);
+    assert.match(foreign.body,/AI_REQUEST_CHANGED/u);
+  }finally{await foreignServer.close();}
+  await nothing(body.id);
+  const wrongChat=await request(readerOff,body.text,cookie,actor.generation);
+  assert.equal((await route(fixture,{...wrongChat,id:body.id},cookie)).statusCode,409);
+  await nothing(body.id);
+  const reply=await route(fixture,body,cookie);
+  assert.equal(reply.statusCode,200,reply.body);
+  const published=reply.json();
+  assert.equal(published.result.status,'ok');assert.equal(published.result.understandingCalls,0);
+  assert.equal(published.answer.calculation.kind,'loan');assert.equal(published.answer.calculation.principalMinor,'120001');
+  assert.equal(published.answer.calculation.totalPaidMinor,'120001');
+  assert.doesNotMatch(reply.body,/Приватный синтетический продавец|Синтетическое содержимое выписки|report.total|statementFiles/u);
+  assert.deepEqual(await idsFor('analyzer_dependency',body.id),[exact.transactionId]);
+  assert.deepEqual(await idsFor('analyzer_statement_dependency',body.id),exact.files);
+  const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,body.id])).rows[0].receipt;
+  assert.deepEqual(saved.calls,[]);
+  assert.deepEqual(saved.result.ledgerWindows.map((m:{from:string;through:string;fileIds:string[]})=>[m.from,m.through,m.fileIds]),
+    [[exact.from,exact.through,exact.files]]);
+  assert.deepEqual(saved.result.staged.execution.outputs.map((r:{id:string})=>r.id),['t2']);
+  assert.deepEqual(Object.keys(saved.result.expenseLoanFixture).sort(),
+    ['basisDigest','contributorDigest','dependencyDigest','manifestDigest','planDigest','requestId','sourceDigest','sourceReceiptDigest','version']);
+  const replay=await route(fixture,body,cookie);
+  assert.equal(replay.statusCode,200,replay.body);
+  assert.deepEqual(replay.json(),{...published,result:{...published.result,replayed:true}});
+  assert.equal((await shown(fixture,body.chatId)).recognitionDisplay.kind,'current_verified');
+  assert.equal((await route(readerOff,body,cookie)).statusCode,409);
+  assert.equal((await shown(readerOff,body.chatId)).recognitionDisplay.kind,'historical_unavailable');
+
+  await within(user,db=>db.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('corrupt'::text)) WHERE user_id=$1 AND id=$2",
+    [user,body.id]));
+  assert.equal((await route(fixture,body,cookie)).statusCode,409);
+  assert.equal((await shown(fixture,body.chatId)).recognitionDisplay.kind,'historical_unavailable');
+  await within(user,db=>db.query('UPDATE finance.analyzer_message SET answer=$3::jsonb WHERE user_id=$1 AND id=$2',
+    [user,body.id,JSON.stringify(published.answer)]));
+  // A directly erased signed dependency must fail even while the exact
+  // certificate and workspace revision survive. Restore this synthetic link
+  // only to test independent calendar revocation below.
+  await pg.owner.query('DELETE FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 AND transaction_id=$3',
+    [user,body.id,exact.transactionId]);
+  assert.equal((await route(fixture,body,cookie)).statusCode,409);
+  assert.equal((await shown(fixture,body.chatId)).recognitionDisplay.kind,'historical_unavailable');
+  await pg.owner.query('INSERT INTO finance.analyzer_dependency(user_id,message_id,transaction_id) VALUES($1,$2,$3)',
+    [user,body.id,exact.transactionId]);
+  authority.forget(exact.files[0]!);
+  assert.equal((await route(fixture,body,cookie)).statusCode,409);
+  assert.equal((await shown(fixture,body.chatId)).recognitionDisplay.kind,'historical_unavailable');
+
+  const pending=await request(readerOff,text('май'),cookie,actor.generation);
+  let reached=0;
+  let admit!:()=>void, finish!:()=>void;
+  const gate=new Promise<void>(resolve=>{admit=resolve;}), hold=new Promise<void>(resolve=>{finish=resolve;});
+  const revoked=await create(pending,async()=>{reached++;admit();await hold;authority.forget(closing.files[0]!);});
+  try{
+    const denied=route(revoked,pending,cookie);
+    await Promise.race([gate,denied.then(response=>assert.fail('never reached signed C10: '+response.body))]);
+    const unrelated=nextTurn(pending,'Рассчитай 10% от 1000 рублей');
+    try{
+      const busy=await route(readerOff,unrelated,cookie);
+      assert.equal(busy.statusCode,409,busy.body);
+      assert.match(busy.body,/AI_REQUEST_IN_PROGRESS/u);
+      await nothing(unrelated.id);
+    }finally{finish();}
+    const result=await denied;
+    assert.equal(reached,1,'must revoke after real ledger/native execution, before the final locked publication');
+    assert.equal(result.statusCode,409,result.body);
+    await nothing(pending.id);
+    const ordinary=await route(readerOff,unrelated,cookie);
+    assert.equal(ordinary.statusCode,200,ordinary.body);
+    assert.equal(ordinary.json().answer.calculation?.kind,'percentage');
+    assert.match((await route(revoked,pending,cookie)).body,/AI_REQUEST_CANCELLED/u);
+    assert.equal(reached,1);
+  }finally{finish();await revoked.close();}
+  assert.deepEqual(await idsFor('analyzer_dependency',pending.id),[]);
+  assert.deepEqual(await idsFor('analyzer_statement_dependency',pending.id),[]);
+  for(const id of [body.id,partial.id,pending.id]){
+    assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_request WHERE request_id=$1',[id]),0);
+    assert.equal(await reservations(id),0);
+    assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[id]),0);
+  }
+  assert.deepEqual([legacyCalls,mockCalls],providerBefore);
+  assert.equal(await financeHash(user),financialBefore);
+});
