@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import type { PoolClient } from 'pg';
+import type { Pool,PoolClient } from 'pg';
 import { registryVersion } from '../../../packages/analyzer/src/registry.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { stableJSON } from '../src/finance-history.ts';
@@ -10,11 +10,13 @@ import { issueRecognitionExtractionSource } from '../src/analyzer-recognition-ex
 import { compileRecognitionPlannedObligationRecipe } from '../src/analyzer-recognition-obligation-list-bridge.ts';
 import { readRecognitionPlannedObligationEdgesLocked } from '../src/analyzer-recognition-obligation-list-edges.ts';
 import { readRecognitionPlannedObligationReplayLocked } from '../src/analyzer-recognition-obligation-list-replay.ts';
-import type { PlannedObligationReplayPolicy } from '../src/analyzer-recognition-obligation-list-replay.ts';
+import type { PlannedObligationReplayPolicy,VerifiedRecognitionPlannedObligationReplay } from '../src/analyzer-recognition-obligation-list-replay.ts';
+import { acknowledgeSyntheticPlannedObligationCommit,confirmSyntheticPlannedObligationReplay,createSyntheticPlannedObligationFixture,
+ expectSyntheticPlannedObligationCommit,verifySyntheticPlannedObligationCapability } from '../src/analyzer-recognition-obligation-list-synthetic-capability.ts';
 import { plannedRecognitionObligationDependencyEvidence,recognitionPlannedObligationIntent,recognitionPlannedObligationPlaceholder,
  recognitionPlannedObligationReady,recognitionPlannedObligationReceiptVersion } from '../src/analyzer-recognition-obligation-list-receipt.ts';
 import { prepareRecognitionPublication } from '../src/analyzer-recognition-publication.ts';
-import { snapshotProof } from '../src/analyzer-recognition-publication-reader.ts';
+import { recognitionPublicationReader,snapshotProof } from '../src/analyzer-recognition-publication-reader.ts';
 import { nextStoreVersion,recognitionCheckpointVersion } from '../src/analyzer-recognition-read-contract.ts';
 import { recognitionDigest,recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
@@ -24,6 +26,8 @@ const scope={ownerId:'synthetic-planned-reader',chatId:id(10),chatEpoch:id(11),g
 const anchor='2026-12-01 00:00:00+00', asOf='2026-12-19T13:00:00.000Z';
 const global={revision:0,filter:{},touched:{}}, input={now:asOf,date:'2026-12-19',timezone:'Europe/Moscow',global};
 const amounts={id:oid,revision:'2',enabled:false,entry:{label:'Аренда',kind:'mandatory',certainty:'conditional',amountRubles:'120.25',firstDate:'2026-12-01',repeat:'once'}};
+const socket='/tmp/disposable-sim/socket',database='finance_security_test_1234567890abcdef';
+const stamp={database,oid:'22',started:'2026-12-19 17:00:00+00',socket};
 const key=Buffer.alloc(32,19), certificate='a'.repeat(64), binding={provider:'synthetic'};
 const original='Покажи сохранённые обязательства', b=()=>recognitionWorkBudget(1000,()=>0);
 const quota={available:false,limit:null,used:0,remaining:null,periodStart:null,resetAt:null,warning:null};
@@ -57,18 +61,27 @@ async function fixture(options:{recipe?:string;role?:string;history?:boolean;pre
  const dependencies=plannedRecognitionObligationDependencyEvidence(ownEdges);assert.ok(dependencies);
  const publication=prepareRecognitionPublication({...frame,requestFingerprint:createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex'),scope,
    planDigest:null,resultDigest:recognitionDigest(result),dependencyDigest:recognitionDigest(dependencies)},key);
- const checkpoint={version:recognitionCheckpointVersion,head:requestId,mac:publication.mac};
+ const checkpoint={version:recognitionCheckpointVersion,head:requestId,mac:publication.mac} as const;
  return {id:requestId,anchorExact:anchor,periodExact:anchor,conversation:checkpoint,request:structuredClone(request),expected:{...candidateExpected},input:structuredClone(input),reply,
    messageRequest:structuredClone(body),messageAnswer:{...answer},question:original,receipt:{fingerprint:publication.requestFingerprint,calls:[],result,
      conversation:{checkpoint,publication}},currentGlobal:structuredClone(global),erasureRevision:expected.erasureRevision,
    accessRevision:expected.accessRevision,dataRevision:expected.dataRevision,globalRevision:'0',timezone:expected.timezone,ownEdges};
 }
-function dbFixture(row:Awaited<ReturnType<typeof fixture>>,opts:{actualRev?:string;generation?:string;noHead?:boolean}={}){
+function dbFixture(row:Awaited<ReturnType<typeof fixture>>,opts:{actualRev?:string;generation?:string;noHead?:boolean;tombstoned?:boolean;liveLease?:boolean}={}){
  const seen:string[]=[];
  const db={async query(sql:string,params?:unknown[]){
-  seen.push(sql);if(!params?.length||params[0]!==scope.ownerId)assert.fail('wrong fixture actor');
-  if(sql.startsWith('SELECT a.conversation FROM'))return {rows:opts.noHead?[]:[{conversation:row.conversation}]};
-  if(sql.includes('FROM finance.assistant_conversation a'))return {rows:[row]};
+  seen.push(sql);
+  if(sql.includes('pg_postmaster_start_time()'))return {rows:[stamp]};
+  if(!params?.length||params[0]!==scope.ownerId)assert.fail('wrong fixture actor');
+  if(sql.startsWith('SELECT a.conversation FROM')){
+   assert.match(sql,/NOT EXISTS\(SELECT 1 FROM finance\.analyzer_task_cancel/u);
+   return {rows:opts.noHead||opts.tombstoned?[]:[{conversation:row.conversation}]};
+  }
+  if(sql.includes('FROM finance.assistant_conversation a')){
+   assert.match(sql,/t\.state='completed' AND t\.execution_token IS NULL AND t\.execution_until IS NULL/u);
+   assert.match(sql,/NOT EXISTS\(SELECT 1 FROM finance\.analyzer_task_cancel/u);
+   return {rows:opts.liveLease?[]:[row]};
+  }
   if(sql.includes('FROM finance.analyzer_obligation_dependency d'))return {rows:row.ownEdges.map(e=>({...e,generation:opts.generation??scope.generation}))};
   if(sql.includes('FOR SHARE OF o'))return {rows:[{id:oid,revision:opts.actualRev??'2'}]};
   if(sql.includes('WITH cycle AS'))return {rows:[{anchorExact:anchor,startExact:anchor}]};
@@ -81,7 +94,7 @@ function dbFixture(row:Awaited<ReturnType<typeof fixture>>,opts:{actualRev?:stri
  }} as unknown as PoolClient;
  return {db,seen};
 }
-const policy=(restoreCurrent:PlannedObligationReplayPolicy['restoreCurrent']=async()=>true)=>({certificateDigest:certificate,binding,recordedBasis,restoreCurrent});
+const policy=(restoreCurrent:PlannedObligationReplayPolicy['restoreCurrent']=async()=>true):PlannedObligationReplayPolicy=>({certificateDigest:certificate,binding,recordedBasis,restoreCurrent});
 const read=(db:PoolClient,p=policy())=>readRecognitionPlannedObligationReplayLocked(db,scope,requestId,key,p,b());
 
 test('current-only positive: both original predecessor shapes authenticate and fresh recipe/book reconstructs text exactly once',async()=>{
@@ -123,4 +136,43 @@ test('actual-edge seam distinguishes locked empty from denied scope and checks e
  assert.deepEqual(await readRecognitionPlannedObligationEdgesLocked(synthetic([empty]),scope.ownerId,requestId,scope.generation),[]);
  assert.equal(await readRecognitionPlannedObligationEdgesLocked(synthetic([]),scope.ownerId,requestId,scope.generation),null);
  assert.equal(await readRecognitionPlannedObligationEdgesLocked(synthetic([{...edges[0],generation:id(54)}]),scope.ownerId,requestId,scope.generation),null);
+});
+
+test('lost COMMIT acknowledgement is promoted only by the still-current, durable, verified replay',async()=>{
+ const row=await fixture(),good=dbFixture(row),pool={query:good.db.query} as unknown as Pool;
+ const f=await createSyntheticPlannedObligationFixture(pool,socket,database);assert.ok(f);
+ const cap=f.seal(scope,requestId);assert.ok(cap);
+ const token=id(90),fingerprint=row.receipt.fingerprint;
+ const check=(db:PoolClient,head?:typeof row.conversation)=>verifySyntheticPlannedObligationCapability(cap,pool,db,scope,requestId,head);
+ assert.equal(await check(good.db,row.conversation),false);
+ assert.equal(expectSyntheticPlannedObligationCommit(cap,pool,scope,requestId,row.conversation,fingerprint,token),true);
+ // Simulated lost acknowledgement: intentionally never call acknowledge.
+ let captured:VerifiedRecognitionPlannedObligationReplay|undefined,verified=0;
+ const attempt=(db:PoolClient)=>read(db,{...policy((conn,actor,head)=>{
+  assert.deepEqual(actor,scope);return check(conn,head);
+ }),async acceptVerifiedCurrent(proof){
+  verified++;captured=proof;
+  return confirmSyntheticPlannedObligationReplay(cap,pool,db,scope,requestId,proof);
+ }});
+ for(const bad of [{liveLease:true},{tombstoned:true},{noHead:true},{actualRev:'3'}])
+  assert.equal(await attempt(dbFixture(row,bad).db),null);
+ const changed={...row,receipt:{...row.receipt,fingerprint:'0'.repeat(64)}};
+ assert.equal(await attempt(dbFixture(changed).db),null);
+ assert.equal(verified,0,'no early candidate/head check may confirm');
+ const visible=await attempt(good.db);assert.ok(visible);assert.equal(verified,1);assert.ok(captured);
+ assert.equal(await confirmSyntheticPlannedObligationReplay(cap,pool,good.db,scope,requestId,captured),false,'proof borrowed after lock scope');
+ assert.equal(acknowledgeSyntheticPlannedObligationCommit(cap,pool,scope,requestId,row.conversation,token),false,'only verified replay already confirmed it');
+ assert.equal(expectSyntheticPlannedObligationCommit(cap,pool,scope,requestId,row.conversation,fingerprint,id(91)),false);
+});
+
+test('a new request uses the active row already loaded by the regular C10 reader for new-chat denial',async()=>{
+ const row=await fixture();let count=0;
+ const db={async query(sql:string,params:unknown[]){
+  count++;assert.match(sql,/FROM finance\.analyzer_task_request/u);
+  assert.deepEqual(params,[scope.ownerId,requestId]);
+  return {rows:[{...row,chat_id:scope.chatId,chat_epoch:scope.chatEpoch,generation:scope.generation,state:'completed'}]};
+ }} as unknown as PoolClient;
+ const reader=recognitionPublicationReader(scope,key);
+ await assert.rejects(reader.readPublicationHead(db,row.conversation,true),{code:'AI_CHAT_PROTOCOL_CHANGED'});
+ assert.equal(count,1);
 });

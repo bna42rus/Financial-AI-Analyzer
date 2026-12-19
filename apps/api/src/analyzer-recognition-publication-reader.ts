@@ -272,10 +272,16 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!isStrictCalculatorProtocol(pending.version)&&pending.version!=='cashneuro-recognition-scalar-gap/1')return fail('AI_STATE_CHANGED');
   return {pending,digest:recognitionDigest(pending),checkpoint:prior.checkpoint,originalLength:prior.recordedSourceLength,originalBasis:prior.recordedBasis};
  };
- const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint)=>{
+ const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint,forNewRequest=false)=>{
   const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
    FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[userId,checkpoint.head])).rows[0];
   if(!head)return null;
+  // The already loaded active row is enough to tell a new request to
+  // start a new chat. It does not disclose or authenticate a result.
+  if(forNewRequest&&head.chat_id===scope.chatId&&head.chat_epoch===scope.chatEpoch&&head.generation===scope.generation&&
+   head.state==='completed'&&head.request?.body?.id===checkpoint.head&&head.request.recognition?.publication===recognitionCheckpointVersion&&
+   head.expected?.plannedObligationView===recognitionPlannedObligationIntent&&head.reply?.answer?.text===recognitionPlannedObligationPlaceholder)
+   return fail('AI_CHAT_PROTOCOL_CHANGED');
   const result=await readPublication(db,head);
   return isDeepStrictEqual(result.checkpoint,checkpoint)?result:null;
  };

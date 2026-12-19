@@ -93,7 +93,11 @@ export async function postgresFixture(options: { name?: 'finance_staging'; priva
   const mfPassword=randomBytes(32).toString('hex'),mcPassword=randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE mail_finance LOGIN PASSWORD '${mfPassword}'`);await owner.query(`ALTER ROLE mail_control LOGIN PASSWORD '${mcPassword}'`);
   const mailFinance=new Pool({...connection,user:'mail_finance',password:mfPassword}),mailControl=new Pool({...connection,user:'mail_control',password:mcPassword});
-  return { owner, finance, control,mailFinance,mailControl, async close() {
+  const obligationFixture=socket?await (await import('../src/analyzer-recognition-obligation-list-synthetic-capability.ts'))
+    .createSyntheticPlannedObligationFixture(finance,socket.directory,name):null;
+  return { owner, finance, control,mailFinance,mailControl,
+   sealSyntheticPlannedObligationFixture:obligationFixture?.seal, async close() {
+    obligationFixture?.retire();
     await Promise.all([finance.end(), control.end(),mailFinance.end(),mailControl.end(), owner.end()]);
     await operator.query(`DROP DATABASE ${name}`); await operator.query('DROP ROLE finance_api, control_api, mail_finance, mail_control, analyzer_erasure_writer'); await operator.end();
   } };

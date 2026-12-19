@@ -5,6 +5,8 @@ import type { PoolClient } from 'pg';
 import { prepareFinance } from '../src/finance.ts';
 import { obligationChange } from '../src/obligations.ts';
 import { readRecognitionPlannedObligationEdgesLocked } from '../src/analyzer-recognition-obligation-list-edges.ts';
+import { cancelInactiveRecognitionPlannedObligationLocked } from '../src/analyzer-recognition-obligation-list-pending.ts';
+import { recognitionContract } from '../src/analyzer-recognition-dispatch.ts';
 import { prepareRecognitionPublication } from '../src/analyzer-recognition-publication.ts';
 import { plannedRecognitionObligationDependencyEvidence,recognitionPlannedObligationIntent,recognitionPlannedObligationPlaceholder,
   recognitionPlannedObligationReady,recognitionPlannedObligationReceiptVersion } from '../src/analyzer-recognition-obligation-list-receipt.ts';
@@ -301,4 +303,39 @@ test('source edit locks first; waiting real C10 attach refuses stale excluded wi
     assert.deepEqual(await evidence(user,230),independent);assert.deepEqual(await focus(sc),head);
     assert.deepEqual(await paidCopies(user,231),noPaidCopies);assert.deepEqual(await paidCopies(user,230),paid);
   }finally{try{await closeRaceSide(writer);}finally{await closeRaceSide(publisher);}}
+});
+
+test('actual planned expiry SQL retires only an owned, clean inactive claim and never settles a cost row',async()=>{
+  const own=scope(owner,19), clean=id(201), live=id(202), withUsage=id(203), separate=scope(owner,18);
+  const oldOther=id(204), f='2'.repeat(64), anchor='2026-12-19 13:00:00+00';
+  const base={checkpointMac:null,checkpointHead:null,erasureRevision:'0',globalRevision:0,dataRevision:'0',accessRevision:'0',timezone:'Europe/Moscow'};
+  const ctx={expected:base,global,anchor,start:anchor};
+  const insert=async(db:PoolClient,sc:Scope,requestId:string,expired:boolean)=>{
+    const body={id:requestId,text:'Покажи сохранённые обязательства',chatId:sc.chatId,chatEpoch:sc.chatEpoch,generation:sc.generation};
+    const request={version:requestVersion,body,recognition:{publication:checkpointVersion,protocol:recognitionContract.transportVersion}};
+    await db.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,request,input,expected,
+      anchor_at,period_start,execution_token,execution_until) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$2,
+      clock_timestamp()+CASE WHEN $10 THEN interval '-1 minute' ELSE interval '1 minute' END)`,
+      [sc.ownerId,requestId,sc.chatId,sc.chatEpoch,sc.generation,request,{now:when,global},
+      {...base,recognitionScopeVersion:1,plannedObligationView:recognitionPlannedObligationIntent},anchor,expired]);
+    await db.query('INSERT INTO finance.assistant_run(user_id,request_id,workflow,receipt) VALUES($1,$2,$3,$4)',
+      [sc.ownerId,requestId,requestVersion,{fingerprint:f,calls:[]}]);
+  };
+  await within(owner,async db=>{
+    await insert(db,own,clean,true);await insert(db,own,live,false);await insert(db,own,withUsage,true);await insert(db,separate,oldOther,true);
+  });
+  await pg.owner.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,model,input_tokens,output_tokens,usage_state)
+    VALUES($1,$2,'plan',$3,'received','synthetic-expiry-must-not-touch',12,4,'reported')`,[owner,withUsage,f]);
+  const usage=()=>pg.owner.query('SELECT to_jsonb(r) AS v FROM commerce.analyzer_request r WHERE (r.user_id,r.request_id)=($1,$2)',[owner,withUsage]).then(q=>q.rows[0]!.v);
+  const before=await usage();
+  assert.deepEqual(await within(owner,db=>cancelInactiveRecognitionPlannedObligationLocked(db,own,{id:clean,fingerprint:'3'.repeat(64)})),[]);
+  assert.deepEqual(await within(owner,db=>cancelInactiveRecognitionPlannedObligationLocked(db,own,{retain:clean,current:ctx})),[]);
+  assert.deepEqual(await within(owner,db=>cancelInactiveRecognitionPlannedObligationLocked(db,own,{retain:null,current:ctx})),[clean]);
+  assert.deepEqual(await within(owner,db=>cancelInactiveRecognitionPlannedObligationLocked(db,own,{retain:null,current:ctx})),[]);
+  const rows=(await pg.owner.query(`SELECT t.id,t.state,t.execution_token,(c.request_id IS NOT NULL) AS tombstone
+    FROM finance.analyzer_task_request t LEFT JOIN finance.analyzer_task_cancel c ON (c.user_id,c.request_id)=(t.user_id,t.id)
+    WHERE t.user_id=$1 AND t.id=ANY($2::uuid[]) ORDER BY t.id`,[owner,[clean,live,withUsage,oldOther]])).rows;
+  assert.deepEqual(rows,[{id:clean,state:'cancelled',execution_token:null,tombstone:true},
+    ...[live,withUsage,oldOther].map(id=>({id,state:'pending',execution_token:id,tombstone:false}))]);
+  assert.deepEqual(await usage(),before);
 });

@@ -44,7 +44,17 @@ export type PlannedObligationReplayPolicy=Readonly<{
  binding:Readonly<JsonObject>;
  recordedBasis(row:PlannedObligationRecordedBasisRow,publication:true):Readonly<JsonObject>;
  restoreCurrent(db:PoolClient,scope:Readonly<TaskScope>,checkpoint:RecognitionCheckpoint):Promise<boolean>;
+ // For the synthetic lost-ack path only: promotion may use the opaque
+ // proof only while this verified, locked replay is still in progress.
+ acceptVerifiedCurrent?(proof:VerifiedRecognitionPlannedObligationReplay):Promise<boolean>;
 }>;
+
+export type VerifiedRecognitionPlannedObligationReplay=Readonly<{head:RecognitionCheckpoint;requestFingerprint:string}>;
+const verifiedReplay=new WeakMap<VerifiedRecognitionPlannedObligationReplay,{db:PoolClient;scope:Readonly<TaskScope>}>();
+export function isVerifiedRecognitionPlannedObligationReplay(value:VerifiedRecognitionPlannedObligationReplay,
+ db:PoolClient,scope:Readonly<TaskScope>){
+ const active=verifiedReplay.get(value);return active?.db===db&&same(active.scope,scope);
+}
 
 type CurrentRow={conversation:unknown;request:unknown;expected:unknown;input:unknown;anchorExact:string;periodExact:string;
  reply:unknown;messageRequest:unknown;messageAnswer:unknown;question:string;receipt:unknown;currentGlobal:unknown;
@@ -121,6 +131,7 @@ const innerCurrent=`SELECT a.conversation,t.request,t.expected,t.input,t.anchor_
   AND CASE WHEN entitlement.user_id IS NOT NULL THEN entitlement.indefinite OR entitlement.access_end>clock_timestamp()
     ELSE s.indefinite OR s.access_end>clock_timestamp() END
   AND w.marketplace_catalog_initialized AND w.bank_events_repaired AND w.classifier_dictionary_initialized
+  AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel x WHERE (x.user_id,x.request_id)=(t.user_id,t.id))
   AND NOT EXISTS(SELECT 1 FROM finance.analyzer_dependency x WHERE (x.user_id,x.message_id)=(m.user_id,m.id))
   AND NOT EXISTS(SELECT 1 FROM finance.analyzer_statement_dependency x WHERE (x.user_id,x.message_id)=(m.user_id,m.id))
   AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_request x WHERE (x.user_id,x.request_id)=(t.user_id,t.id))
@@ -143,7 +154,8 @@ export async function readRecognitionPlannedObligationReplayLocked(db:PoolClient
   const params=[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,requestId];
   const head=await db.query<{conversation:unknown}>(`SELECT a.conversation FROM finance.assistant_conversation a
     WHERE (${plannedObligationLockedOwnerSql}) AND (a.user_id,a.chat_id,a.chat_epoch,a.generation)=($1,$2::uuid,$3::uuid,$4::uuid)
-      AND a.conversation->>'version'='cashneuro-recognition-checkpoint/1' AND a.conversation->>'head'=$5 FOR SHARE OF a`,params);
+      AND a.conversation->>'version'='cashneuro-recognition-checkpoint/1' AND a.conversation->>'head'=$5
+      AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel x WHERE x.user_id=$1 AND x.request_id=$5::uuid) FOR SHARE OF a`,params);
   const active=head.rows.length===1?head.rows[0]?.conversation:undefined;
   // No original question, descriptor, edges or financial source are read
   // from a denied/recovered boundary; the only initial lookup is the head.
@@ -168,7 +180,7 @@ export async function readRecognitionPlannedObligationReplayLocked(db:PoolClient
   budget.tick();
   const edges=await readRecognitionPlannedObligationEdgesLocked(db,scope.ownerId,requestId,scope.generation);
   const dependencies=edges&&plannedRecognitionObligationDependencyEvidence(edges);
-  if(!edges||!dependencies||!matchesRecognitionPublication(receipt.conversation.publication,{...frame,requestFingerprint:fingerprint,
+  if(!edges?.some(e=>e.role==='display')||!dependencies||!matchesRecognitionPublication(receipt.conversation.publication,{...frame,requestFingerprint:fingerprint,
     scope,planDigest:null,resultDigest:recognitionDigest(receipt.result),dependencyDigest:recognitionDigest(dependencies)},wrappingKey)||
     (receipt.conversation.publication as {mac:unknown}).mac!==pin.checkpoint.mac||!await lockRecognitionPlannedObligationEdgeSources(db,scope.ownerId,edges))return null;
   budget.tick();
@@ -180,9 +192,16 @@ export async function readRecognitionPlannedObligationReplayLocked(db:PoolClient
    const compiled=await compileRecognitionPlannedObligationRecipe(source.source,pin.basis,budget);
    if(!compiled||compiled.recipeDigest!==view.receipt.recipeDigest)return null;
    const fresh=await readRecognitionPlannedObligationListLocked(db,scope,compiled.proof,source.source,pin.basis,budget);
-   if(!fresh||!same(fresh.lineage.edges,edges)||await policy.restoreCurrent(db,scope,pin.checkpoint)!==true)return null;
+   if(!fresh?.display.rows.length||!same(fresh.lineage.edges,edges)||await policy.restoreCurrent(db,scope,pin.checkpoint)!==true)return null;
    budget.tick();
-   return Object.freeze({...storedAnswer,text:renderRecognitionPlannedObligationList(fresh.display)});
+   const answer=Object.freeze({...storedAnswer,text:renderRecognitionPlannedObligationList(fresh.display)});
+   if(policy.acceptVerifiedCurrent){
+    const proof=Object.freeze({head:Object.freeze({...pin.checkpoint}),requestFingerprint:fingerprint});
+    verifiedReplay.set(proof,{db,scope:Object.freeze({...scope})});
+    try{if(await policy.acceptVerifiedCurrent(proof)!==true)return null;}
+    finally{verifiedReplay.delete(proof);}
+   }
+   return answer;
   }finally{retireRecognitionExtractionSource(source.source);}
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError||error instanceof HttpError&&error.status===409)return null;throw error;}
 }

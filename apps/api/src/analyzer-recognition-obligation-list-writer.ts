@@ -78,9 +78,10 @@ export async function publishRecognitionPlannedObligationLocked(db:PoolClient,op
    VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,JSON.stringify(head)]);
  if(moved.rowCount!==1)return fail();
  const done=await db.query(`UPDATE finance.analyzer_task_request SET state='completed',reply=$3,execution_token=NULL,execution_until=NULL
-   WHERE user_id=$1 AND id=$2 AND state='pending' AND execution_token=$4 AND execution_until>clock_timestamp()`,
-  [scope.ownerId,body.id,JSON.stringify(reply),token]);
+   WHERE (user_id,id,chat_id,chat_epoch,generation)=($1,$2,$5,$6,$7)
+    AND state='pending' AND execution_token=$4 AND execution_until>clock_timestamp()`,
+  [scope.ownerId,body.id,JSON.stringify(reply),token,scope.chatId,scope.chatEpoch,scope.generation]);
  if(done.rowCount!==1||performance.now()>=deadline)return fail();
  await db.query('UPDATE finance.analyzer_chat SET modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[scope.ownerId,scope.chatId]);
- return {reply,display:fresh.display};
+ return {reply,display:fresh.display,checkpoint:head};
 }

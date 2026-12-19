@@ -54,6 +54,7 @@ import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, r
 import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import { completionEndpoints } from './benchmark-transport.ts';
 import { HttpError } from './types.ts';
+import type { SyntheticPlannedObligationCapability } from './analyzer-recognition-obligation-list-synthetic-capability.ts';
 
 type StoreArgs = Parameters<typeof runNextRecognitionPublicationRequest>;
 type Staged = Parameters<RecognitionCoordinatorPorts<object>['commit']>[1];
@@ -101,6 +102,8 @@ type Runtime = Readonly<{
   writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
   writeCashInspectionView?:true;
   plannedObligationFixtureRequestId?:string;
+  plannedObligationFixture?:SyntheticPlannedObligationCapability;
+  writePlannedObligationFixture?:true;
   savingsScheduleFixtureRequestId?:string;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
@@ -122,7 +125,8 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;allowFreshCalculatorTopic?:true;
-    writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string;savingsScheduleFixtureRequestId?:string}>,
+    writeCashInspectionView?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
+    writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string}>,
 ): Runtime {
   const certificate = mock ? freezeRecognitionValue(structuredClone(mock.certificate)) : null;
   const complete = mock?.complete;
@@ -136,6 +140,8 @@ export function createRecognitionHttpTestRuntime(
     ...(options?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(options?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
     ...(options?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
+    ...(options?.writePlannedObligationFixture===true?{writePlannedObligationFixture:true as const}:{}),
+    ...(options?.plannedObligationFixture?{plannedObligationFixture:options.plannedObligationFixture}:{}),
     ...(options?.plannedObligationFixtureRequestId?{plannedObligationFixtureRequestId:options.plannedObligationFixtureRequestId}:{}),
     ...(options?.savingsScheduleFixtureRequestId?{savingsScheduleFixtureRequestId:options.savingsScheduleFixtureRequestId}:{}) });
   testRuntimes.add(runtime);
@@ -156,7 +162,8 @@ export function createRecognitionHttpCounterfactualParserProbe(
 export function validateRecognitionHttpTestRuntime(runtime: Runtime, provider: AssistantProvider) {
   const { certificate, savingsScheduleFixtureRequestId } = runtime;
   if (savingsScheduleFixtureRequestId && (certificate || runtime.writeCashInspectionView || runtime.allowFreshCalculatorTopic ||
-      runtime.writeSavingsHorizonClarification || runtime.writeLoanRateCadenceClarification || runtime.plannedObligationFixtureRequestId))
+      runtime.writeSavingsHorizonClarification || runtime.writeLoanRateCadenceClarification || runtime.plannedObligationFixtureRequestId ||
+      runtime.plannedObligationFixture || runtime.writePlannedObligationFixture))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if (!testRuntimes.has(runtime) || provider.environment !== 'test' || !provider.policy.projectId.startsWith('test/') ||
       certificate && (certificate.deploymentScope !== 'test' || certificate.provider !== 'cloud' ||

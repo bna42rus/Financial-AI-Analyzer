@@ -41,6 +41,7 @@ import type {RecognitionSavedViewReceipt} from './analyzer-recognition-saved-vie
 import {isCashInspectionMode} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionCoordinatorPorts,RecognitionPlannedObligationC10} from './analyzer-recognition-turn.ts';
+import type {SyntheticPlannedObligationCapability} from './analyzer-recognition-obligation-list-synthetic-capability.ts';
 import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 
@@ -77,6 +78,8 @@ type RecognitionDispatchRuntime = Readonly<{
  writeLoanRateCadenceClarification?:true;
  writeCashInspectionView?:true;
  plannedObligationFixtureRequestId?:string;
+ plannedObligationFixture?:SyntheticPlannedObligationCapability;
+ writePlannedObligationFixture?:true;
 }>;
 type LedgerCalendarModule=typeof import('./analyzer-recognition-ledger-window.ts');
 type ExactLedgerWindowRead=LedgerCalendarModule['readExactRecognitionCalendarWindow'];
@@ -185,6 +188,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust);
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
  const plannedBridge=selectedPlanned?await import('./analyzer-recognition-obligation-list-bridge.ts'):undefined;
+ const fixture=selectedPlanned?await import('./analyzer-recognition-obligation-list-synthetic-capability.ts'):undefined;
+ const canReadPlanned=async(db:PoolClient,head?:RecognitionCheckpoint)=>!!readerModule?.recognitionPlannedObligationPublicationReady()&&
+  !!fixture&&await fixture.verifySyntheticPlannedObligationCapability(transport?.plannedObligationFixture,pool,db,scope,body.id,head);
+ const retainedPlannedRequest=async(db:PoolClient)=>readerModule?.recognitionPlannedObligationPublicationReady()?
+  (await import('./analyzer-recognition-obligation-list-synthetic-capability.ts')).activeSyntheticPlannedObligationRequest(pool,db,scope):null;
  const cashViews=publicationExecute?await import('./analyzer-recognition-saved-view-receipt.ts'):undefined;
  const statements=publicationExecute?await import('./analyzer-recognition-statement-dependencies.ts'):undefined;
  const coordinator=publicationExecute?await import('./analyzer-recognition-turn.ts'):undefined;
@@ -213,6 +221,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    revokeIssuedHandle=()=>extraction.retireRecognitionExtractionSource(issued.source);
   }
   return {frame,issued,catalogSource,basis,budget,capacity};
+ };
+ const preparePlannedAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string)=>{
+  if(!plannedBridge||!pgRevision(expected.erasureRevision)||!recognitionOriginalPreserved)return fail('AI_STATE_CHANGED');
+  const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
+  if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+  plannedAdmission=await plannedBridge.prepareRecognitionPlannedObligationViewLocked(db,scope,a.issued.source,a.basis,a.budget);
+  if(!plannedAdmission?.comparison.edges.some(e=>e.role==='display'))return fail('AI_STATE_CHANGED');
+  admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
  const bindAdmittedCalculatorReply=async(db:PoolClient,gap:RecognitionPendingCalculatorClarification,originalLength:number,originalBasis:JsonObject,expected:Expected,
   input:{now:string;global?:unknown},anchorExact:string,periodExact:string):Promise<AdmissionSource>=>{
@@ -320,15 +336,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(!locked)fail('AI_REQUEST_IN_PROGRESS');
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['analyzer-chat:'+userId+':'+body.chatId]);
    const now=await current(db),old=(await own(db)).rows[0];
-   if(selectedPlanned&&!readerModule?.recognitionPlannedObligationPublicationReady())return fail('ANALYZER_PLANNED_OBLIGATION_READER_UNAVAILABLE');
-   if(old?.expected&&Object.hasOwn(old.expected,'plannedObligationView'))return fail('AI_STATE_CHANGED');
-   if(selectedPlanned&&old)return fail('AI_STATE_CHANGED');
+   if(selectedPlanned&&!old&&(!await canReadPlanned(db)||transport?.writePlannedObligationFixture!==true))
+    return fail('ANALYZER_PLANNED_OBLIGATION_READER_UNAVAILABLE');
    // Check the cancellation's chat lifetime, not just its global request ID.
    // Legacy late cancellations may already have a tombstone: a committed
    // reply remains authoritative, subject to all original access fences.
    const cancellation=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
    if(cancellation&&old?.state!=='completed')fail(cancellation.chat_id===body.chatId&&cancellation.chat_epoch===body.chatEpoch?'AI_REQUEST_CANCELLED':'AI_REQUEST_CHANGED');
    if(old){
+    const markedPlanned=!!old.expected&&Object.hasOwn(old.expected,'plannedObligationView');
+    if((selectedPlanned||markedPlanned)&&(old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
+     return fail('AI_REQUEST_CHANGED');
     if(old.request.version!==nextStoreVersion||stableJSON(old.request.body)!==stableJSON(body)||
      old.request.recognition?.protocol!==request.recognition?.protocol||
      old.request.recognition?.publication!==request.recognition?.publication||
@@ -342,6 +360,58 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     // access epoch before returning private data or taking a new lease.
     if(old.expected?.accessRevision!==now.accessRevision||
      !canResumeErasure(old.expected.erasureRevision,now.erasureRevision))fail('AI_STATE_CHANGED');
+    if(markedPlanned){
+     if(cancellation)return fail('AI_REQUEST_CANCELLED');
+     if(!publication||old.expected.plannedObligationView!=='planned_obligation_list'||old.expected.recognitionScopeVersion!==1||
+      Object.hasOwn(old.expected,'cashInspectionView')||Object.hasOwn(old.expected,'clarificationProtocol')||
+      Object.hasOwn(old.expected,'clarificationTargetDigest'))return fail('AI_CHAT_PROTOCOL_CHANGED');
+     if(old.state==='completed'){
+      if(!await canReadPlanned(db)||!reader||!fixture)return fail('AI_CHAT_PROTOCOL_CHANGED');
+      const {readRecognitionPlannedObligationReplayLocked}=await import('./analyzer-recognition-obligation-list-replay.ts');
+      const visible=await readRecognitionPlannedObligationReplayLocked(db,scope,body.id,key,{
+       certificateDigest:recognition!.wire.recognitionDigest(recognition!.certificate),binding:provider.binding as unknown as JsonObject,
+       recordedBasis:reader.recognitionBasis,
+       restoreCurrent:(connection,owned,head)=>isDeepStrictEqual(owned,scope)?canReadPlanned(connection,head):Promise.resolve(false),
+       acceptVerifiedCurrent:proof=>fixture.confirmSyntheticPlannedObligationReplay(transport?.plannedObligationFixture,pool,db,scope,body.id,proof),
+      },recognitionWorkBudget(performance.now()+5000,()=>performance.now()));
+      if(!visible)return fail('AI_CHAT_PROTOCOL_CHANGED');
+      return {row:old,now,plannedReplay:{id:body.id,answer:visible,quota:old.reply.quota,result:{...old.reply.result,replayed:true}} satisfies NextRecognitionPublicationReply};
+     }
+     if(old.state!=='pending')return fail('AI_STATE_CHANGED');
+     if(old.leaseActive)return fail('AI_REQUEST_IN_PROGRESS');
+     const exactFixture=await canReadPlanned(db);
+     if(!exactFixture||transport?.writePlannedObligationFixture!==true){
+      if(!exactFixture&&await retainedPlannedRequest(db)===body.id)return fail('AI_CHAT_PROTOCOL_CHANGED');
+      const {cancelInactiveRecognitionPlannedObligationLocked}=await import('./analyzer-recognition-obligation-list-pending.ts');
+      const closed=await cancelInactiveRecognitionPlannedObligationLocked(db,scope,{id:body.id,fingerprint});
+      if(closed.length!==1||closed[0]!==body.id)return fail('AI_STATE_CHANGED');
+      return {cashViewCancelled:true as const};
+     }
+     const clean=(await db.query(`SELECT NOT EXISTS(SELECT 1 FROM finance.analyzer_message WHERE user_id=$1 AND id=$2)
+      AND NOT EXISTS(SELECT 1 FROM finance.analyzer_obligation_dependency WHERE user_id=$1 AND message_id=$2)
+      AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2)
+      AND NOT EXISTS(SELECT 1 FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2)
+      AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2)
+      AND NOT EXISTS(SELECT 1 FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2
+        AND (workflow IS DISTINCT FROM $3 OR receipt IS DISTINCT FROM $4::jsonb))
+      AND NOT EXISTS(SELECT 1 FROM finance.assistant_conversation a WHERE a.user_id=$1 AND a.chat_id=$5
+        AND a.conversation->>'head'=$2::text) AS clean`,
+      [userId,body.id,nextStoreVersion,JSON.stringify({fingerprint,calls:[]}),scope.chatId])).rows[0];
+     if(clean?.clean!==true)return fail('AI_STATE_CHANGED');
+     if(old.expected.dataRevision!==now.workspace.revision||old.expected.erasureRevision!==now.erasureRevision)return fail('AI_STATE_CHANGED');
+     await guardGlobal(db,old.expected,old.input.global);
+     const oldHead=await savedContext(db),oldCycle=await analyzerCycle(db,userId);
+     if((oldHead?.head??null)!==old.expected.checkpointHead||(oldHead?.mac??null)!==old.expected.checkpointMac||
+      !oldCycle||oldCycle.anchorExact!==old.anchorExact||oldCycle.startExact!==old.periodExact)return fail('AI_STATE_CHANGED');
+     await preparePlannedAdmission(db,old.expected,old.input,old.anchorExact,old.periodExact);
+     const resumed=await db.query(`UPDATE finance.analyzer_task_request SET execution_token=$3,execution_until=clock_timestamp()+make_interval(secs=>$4)
+      WHERE (user_id,id,chat_id,chat_epoch,generation)=($1,$2,$5,$6,$7)
+       AND state='pending' AND reply IS NULL AND (execution_until IS NULL OR execution_until<=clock_timestamp())`,
+      [userId,body.id,token,dispatchLimits.holdSeconds,scope.chatId,scope.chatEpoch,scope.generation]);
+     if(resumed.rowCount!==1)return fail('AI_STATE_CHANGED');
+     return {row:old,now};
+    }
+    if(selectedPlanned)return fail('AI_CHAT_PROTOCOL_CHANGED');
     if(!publication)await guardGlobal(db,old.expected,old.input.global);
     if(old.state==='completed'&&publication){
      const verified=await reader!.readPublication(db,old);
@@ -415,7 +485,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    if(global.revision!==body.globalRevision||(await db.query('SELECT invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0].invalidated)fail('AI_CONTEXT_CHANGED');
    const checkpoint=await savedContext(db),count=await messageCount(db);
    if(count>=maxStoredMessages)fail('MESSAGE_LIMIT');if(!checkpoint&&count)fail('AI_CHAT_PROTOCOL_CHANGED');
-   const previous=checkpoint&&publication?await reader!.readPublicationHead(db,checkpoint):null;
+   const previous=checkpoint&&publication?await reader!.readPublicationHead(db,checkpoint,true):null;
    if(checkpoint&&publication&&!previous)fail('AI_STATE_CHANGED');
    if(checkpoint&&!publication)restoreNextSessionForStore(scope,checkpoint,key,body.generation);
    const at=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
@@ -430,13 +500,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
     recognitionHasUnfilteredLedgerScope(previous.recordedBasis);
    if(selectedPlanned){
-    if(gap||!plannedBridge||!pgRevision(expected.erasureRevision)||!recognitionOriginalPreserved)return fail('AI_STATE_CHANGED');
+    if(gap)return fail('AI_CHAT_PROTOCOL_CHANGED');
     expected.plannedObligationView='planned_obligation_list';
-    const a=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
-    if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
-    plannedAdmission=await plannedBridge.prepareRecognitionPlannedObligationViewLocked(db,scope,a.issued.source,a.basis,a.budget);
-    if(!plannedAdmission?.comparison.edges.some(e=>e.role==='display'))return fail('AI_STATE_CHANGED');
-    admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+    await preparePlannedAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
    }
    if(gap&&isStrictCalculatorProtocol(gap.pending.version)){
     // Reject a revoked target before it can fall through to ordinary topic
@@ -490,7 +556,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const stale=await db.query<{id:string}>(`UPDATE finance.analyzer_task_request
     SET state='cancelled',execution_token=NULL,execution_until=NULL
     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND state='pending'
-     AND request->>'version'=$5 AND NOT (expected ? 'cashInspectionView') AND (execution_until IS NULL OR execution_until<=clock_timestamp())
+     AND request->>'version'=$5 AND NOT (expected ?| array['cashInspectionView','plannedObligationView'])
+     AND (execution_until IS NULL OR execution_until<=clock_timestamp())
      AND (expected->>'dataRevision' IS DISTINCT FROM $6::text OR expected->>'accessRevision' IS DISTINCT FROM $7::text
       OR expected->>'globalRevision' IS DISTINCT FROM $8::text OR expected->>'timezone' IS DISTINCT FROM $9::text
       OR expected->>'checkpointMac' IS DISTINCT FROM $10::text
@@ -503,12 +570,24 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      String(expected.globalRevision),expected.timezone,expected.checkpointMac,cycle.anchorExact,cycle.startExact,expected.erasureRevision,
      publication?null:JSON.stringify(input.global),expected.legacyReadSettingsRevision??null]);
    if(stale.rows.length)await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=ANY($2::uuid[]) AND state='received'",[userId,stale.rows.map(r=>r.id)]);
-   if((await db.query("SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending'",[userId,body.chatId])).rowCount)fail('AI_REQUEST_IN_PROGRESS');
+   // Use the ordinary pending lookup to detect the isolated planned lane.
+   // No extra SQL or Recognition loading for the common no-pending case.
+   const pending=(await db.query<{id:string;planned:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned
+    FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 2`,[userId,body.chatId])).rows;
+   if(pending.length){
+    const row=pending[0];
+    if(pending.length!==1||!row?.planned)return fail('AI_REQUEST_IN_PROGRESS');
+    const {cancelInactiveRecognitionPlannedObligationLocked}=await import('./analyzer-recognition-obligation-list-pending.ts');
+    const closed=await cancelInactiveRecognitionPlannedObligationLocked(db,scope,{retain:await retainedPlannedRequest(db),current:{
+     expected,global:input.global,anchor:cycle.anchorExact,start:cycle.startExact}});
+    if(closed.length!==1||closed[0]!==row.id)return fail('AI_REQUEST_IN_PROGRESS');
+   }
    const row=(await db.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,request,input,expected,anchor_at,period_start,execution_token,execution_until)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+make_interval(secs=>$12)) RETURNING *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"`,[userId,body.id,body.chatId,body.chatEpoch,body.generation,JSON.stringify(request),JSON.stringify(input),JSON.stringify(expected),cycle.anchorExact,cycle.startExact,token,dispatchLimits.holdSeconds])).rows[0];
    return {row,now};
   });
   if('cashViewCancelled' in claim)return fail('AI_REQUEST_CANCELLED');
+  if('plannedReplay' in claim&&claim.plannedReplay)return claim.plannedReplay;
   if(claim.row.state==='completed'){
    if(claim.cashReplay)return claim.cashReplay;
    if(publication){
@@ -529,6 +608,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
    if(active.execution_token!==token||!active.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
+   if(requiresPlanned&&(active.chat_id!==scope.chatId||active.chat_epoch!==scope.chatEpoch||active.generation!==scope.generation))
+    return fail('AI_STATE_CHANGED');
    if(now.workspace.revision!==expected.dataRevision||now.accessRevision!==expected.accessRevision||now.timezone!==expected.timezone||
     !canResumeErasure(expected.erasureRevision,now.erasureRevision)||
     !recognition&&expected.legacyReadSettingsRevision!==undefined&&expected.legacyReadSettingsRevision!==now.workspace.config_revision)
@@ -832,11 +913,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
      // Same turn deadline and lease guard, with no second wall-clock allowance.
      const committed=await dispatchTransaction(pool,userId,deadline,async db=>{
       await guard(db);
-      if(!await sameStoredSlots(db))return fail('AI_STATE_CHANGED');
+      if(!await canReadPlanned(db)||!await sameStoredSlots(db))return fail('AI_STATE_CHANGED');
       const head=await savedContext(db);
-      return publishRecognitionPlannedObligationLocked(db,{scope,body,expected,checkpoint:head,recordedAt:claim.row.input.now,
+      const prepared=await publishRecognitionPlannedObligationLocked(db,{scope,body,expected,checkpoint:head,recordedAt:claim.row.input.now,
        token,fingerprint,key,witness,basis,staged,deadline});
+      if(!fixture?.expectSyntheticPlannedObligationCommit(transport?.plannedObligationFixture,pool,scope,body.id,prepared.checkpoint,fingerprint,token))
+       return fail('AI_STATE_CHANGED');
+      return prepared;
      });
+     if(!fixture?.acknowledgeSyntheticPlannedObligationCommit(transport?.plannedObligationFixture,pool,scope,body.id,committed.checkpoint,token))
+      return fail('AI_CHAT_PROTOCOL_CHANGED');
      const {renderRecognitionPlannedObligationList}=await import('./analyzer-recognition-obligation-list-display.ts');
      // No renderer output exists before COMMIT or enters FINANCE storage.
      reply={...committed.reply,answer:{...committed.reply.answer,text:renderRecognitionPlannedObligationList(committed.display)}};
@@ -1070,7 +1156,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,provider:Assis
  }finally{
   retireSource();
   if(claimed)await within(db=>db.query(`UPDATE finance.analyzer_task_request
-   SET execution_token=NULL,execution_until=NULL WHERE user_id=$1 AND id=$2 AND execution_token=$3`,
-   [userId,body.id,token])).catch(()=>{/* The lease expires if cleanup cannot use the DB. */});
+   SET execution_token=NULL,execution_until=NULL
+   WHERE (user_id,id,execution_token,chat_id,chat_epoch,generation)=($1,$2,$3,$4,$5,$6)`,
+   [userId,body.id,token,scope.chatId,scope.chatEpoch,scope.generation])).catch(()=>{/* The lease expires if cleanup cannot use the DB. */});
  }
 }
