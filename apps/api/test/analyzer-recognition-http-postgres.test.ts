@@ -4558,3 +4558,101 @@ test('named deposit short roles use the native calculation without guessing nonz
   assert.equal(await count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[user]),0);
  }finally{await server.close();}
 });
+
+test('named deposit monthly contribution executes the same signed native HTTP calculation',async()=>{
+ const user='named-deposit-contribution',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/named-deposit-contribution')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ const issue=(text:string)=>request(server,text,cookie,owner.generation);
+ const base='Вклад: ставка 12% годовых; срок 2 месяца; сумма 10000 рублей; капитализация: ежемесячная';
+ const addition='; ежемесячное пополнение 200 рублей';
+ try{
+  const before=await financeHash(user),previous=legacyCalls;
+  for(const [text,interest,ending,rows] of [
+   [base+addition,'20300','1060300',[
+    {month:1,openingMinor:'1000000',interestMinor:'10000',additionMinor:'20000',closingMinor:'1030000'},
+    {month:2,openingMinor:'1030000',interestMinor:'10300',additionMinor:'20000',closingMinor:'1060300'},
+   ]],
+   [base.replace('ежемесячная','нет')+'; пополнение вклада в месяц: 200 рублей','20200','1060200',[
+    {month:1,openingMinor:'1000000',interestMinor:'10000',additionMinor:'20000',closingMinor:'1020000'},
+    {month:2,openingMinor:'1020000',interestMinor:'10200',additionMinor:'20000',closingMinor:'1040000'},
+   ]],
+  ] as const){
+   const body=await issue(text);
+   const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,body);
+   const response=await route(server,body,cookie);assert.equal(response.statusCode,200,response.body);
+   const reply=response.json(),c=reply.answer.calculation;
+   assert.equal(reply.result.status,'ok');assert.equal(reply.result.understandingCalls,0);
+   assert.equal(c.kind,'deposit');assert.equal(c.input.monthlyAdditionRubles,'200');
+   assert.equal(c.contributedMinor,'1040000');assert.equal(c.interestMinor,interest);assert.equal(c.endingMinor,ending);
+   assert.deepEqual(c.rows,rows);assert.equal(reply.answer.proposal,undefined);
+   const observed=await observe(response,observedStages.get(body.id));
+   assert.equal(observed.evidence.stageJournal.localRouteTrace?.dispatches,0);
+   assert.equal(await reservations(body.id),0);
+   const again=await route(server,body,cookie);assert.equal(again.statusCode,200,again.body);
+   assert.equal(again.json().result.replayed,true);assert.deepEqual(again.json().answer.calculation,c);
+  }
+  for(const text of [base.replace('12% годовых','12%')+addition,
+    base.replace('ежемесячная','да')+addition,base+addition+' в год']){
+   const response=await route(server,await issue(text),cookie);assert.equal(response.statusCode,200,response.body);
+   assert.equal(response.json().result.planDigest,null);assert.equal(response.json().answer.calculation,undefined);
+  }
+  assert.equal(await financeHash(user),before);assert.equal(legacyCalls,previous);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[user]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_request WHERE user_id=$1',[user]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE user_id=$1',[user]),0);
+ }finally{await server.close();}
+});
+
+test('authenticated bond calculator keeps explicit annual and per-paper literals distinct from unstated facts',async()=>{
+ const user='native-bond-qualifiers',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/native-bond-qualifiers')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ try{
+  const financialBefore=await financeHash(user),before=legacyCalls;
+  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'));
+  const original=fixture.scenarios.find(x=>x.id==='bond-cashflows')!.turns[0]!.text;
+  const explicit=original.replace('НКД при покупке 20 рублей','НКД при покупке 20 рублей на бумагу')
+    .replace('НКД при выходе 15 рублей','НКД при выходе 15 рублей на одну бумагу')
+    .replace('сравниваемый вклад 10%','сравниваемый вклад 10% годовых');
+  let first:unknown;
+  for(const [scenario,text,works] of [['original',original,true],['explicit',explicit,true],
+    ['whole-package',explicit.replace('20 рублей на бумагу','20 рублей за весь пакет'),false],
+    ['monthly-rate',explicit.replace('10% годовых','10% ежемесячно'),false],
+  ] as const){
+    const body=await request(server,text,cookie,owner.generation);
+    const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,body);
+    const response=await route(server,body,cookie);assert.equal(response.statusCode,200,response.body);
+    const actual=await observe(response,observedStages.get(body.id));
+    const reply=response.json();
+    const journal=actual.evidence.stageJournal;
+    assert.equal(reply.result.understandingCalls,0,scenario);
+    assert.equal(reply.answer.proposal,undefined,scenario);
+    assert.equal(journal.requestState,'completed',scenario);
+    assert.equal(journal.observedCallReceipts,0,scenario);
+    assert.equal(journal.observedReservations,0,scenario);
+    assert.equal(await reservations(body.id),0,scenario);
+    if(works){
+      assert.equal(journal.localRouteTrace?.dispatches,0,scenario);
+      assert.equal(journal.localRouteTrace?.localProof,true,scenario);
+      assert.equal(reply.result.status,'ok',scenario);
+      assert.equal(reply.answer.calculation.kind,'bond_cashflow');
+      assert.equal(reply.answer.calculation.metrics[10].value,'39000');
+      assert.equal(reply.answer.calculation.days.length,3);
+      if(!first)first=reply.answer.calculation;
+      else assert.deepEqual(reply.answer.calculation,first);
+    }else{
+      assert.equal(reply.result.status,'planless',scenario);
+      assert.equal(reply.answer.mode,'unavailable',scenario);
+      assert.equal(reply.answer.calculation,undefined,scenario);
+      assert.equal(reply.result.planDigest,null,scenario);
+      assert.equal(journal.publication.planDigest,null,scenario);
+      assert.equal(journal.localRouteTrace,undefined,scenario);
+      assert.equal(actual.evidence.plan,undefined,scenario);
+      assert.equal(actual.evidence.execution,undefined,scenario);
+    }
+  }
+  assert.equal(legacyCalls,before);
+  assert.equal(await financeHash(user),financialBefore);
+ }finally{await server.close();}
+});

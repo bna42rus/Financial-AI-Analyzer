@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText } from '../../../packages/analyzer/src/calculators.ts';
+import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { validateHypotheticalTaxRules } from '../../../packages/analyzer/src/planning-calculators.ts';
 import { calculateExpressionWithText } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
@@ -186,6 +186,15 @@ export function validateRecognitionHypotheticalTaxInputs(parameters:JsonObject,b
  const {raw}=decodeRecognitionCalculator(taxRulesExecutionKey,'registered',parameters,budget);
  validateHypotheticalTaxRules(raw,calculatorRublesMinor);
 }
+
+/** C04 input validation only. The registered codec and native input validator
+ * reject invalid financial conditions; neither result nor a Plan is created. */
+export function validateRecognitionStandaloneCalculatorInput(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget) {
+  const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
+  if(decoded.variant.calculate!==calculateFinancial)return invalid();
+  parseCalculatorInput(decoded.raw);
+}
+
 /** Call on a C04-verified leaf after exact typed reference materialization. */
 export function invokeRecognitionCalculator(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget){
   const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);

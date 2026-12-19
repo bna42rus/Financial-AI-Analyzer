@@ -31,6 +31,8 @@ const definitions = [
     displayOnly: true, renderer: withAssumptions },
   { owner: 'insurance_case', subject: 'insurance', operation: 'insurance_case', label: 'Страховой сценарий',
     displayOnly: true, renderer: withAssumptions },
+  { owner: 'bond_cashflow', subject: 'bond', operation: 'bond_cashflow', label: 'Денежные потоки облигаций',
+    displayOnly: true, renderer: withAssumptions },
   { owner: 'cash_schedule', subject: 'cashflow', operation: 'cash_schedule', label: 'Кассовый план',
     displayOnly: true, renderer: withAssumptions },
   { owner: 'tax_by_rules', subject: 'tax', operation: 'tax_by_rules', label: 'Налог по заданным правилам',

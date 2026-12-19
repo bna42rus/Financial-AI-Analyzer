@@ -6,7 +6,7 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
-import { abbreviatedMoneyScalePolicy, registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
+import { abbreviatedMoneyScalePolicy, depositMonthlyCadenceFromRolePolicy, registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
 import type { RecognitionLiteralNormalizationScope } from './analyzer-recognition-literal-normalization.ts';
 import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
 
@@ -35,6 +35,14 @@ const horizontal = /[ \t\u00a0\u202f]/u;
 const span = (start: number, end: number): Span => ({ start, end });
 const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
 const goalCadenceTag='explicit_goal_month_cadence_from_role_label' as const;
+// Both deposit aliases are registered in the pinned dictionary. This policy
+// additionally requires one of the explicit monthly spellings: a later
+// unqualified synonym in that dictionary must not infer monthly cadence.
+const monthlyDepositLabels=new Set(['пополнение вклада в месяц','ежемесячное пополнение']);
+const monthlyCadencePolicies={
+  'exec:compute:savings:goal_term':{role:'savings.monthlyAddition',normalization:goalCadenceTag},
+  'exec:compute:deposit:deposit':{role:'deposit.monthlyAddition',normalization:depositMonthlyCadenceFromRolePolicy},
+} as const;
 const recurringUnits=new Set(['money_per_day','money_per_week','money_per_month','money_per_year']);
 const hasRateCadence=(source:RecognitionExtractionSource,unit:Span,budget:RecognitionWorkBudget)=>{
   const {text,lexical}=source.evidence;
@@ -120,7 +128,8 @@ function scaleExactRubles(value:string,places:number,convert:(decimal:string)=>s
   return convert(rubles+(remainder?'.'+remainder:''));
 }
 
-function ownsGoalMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Span,unit:Span,budget:RecognitionWorkBudget){
+function ownsMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Span,unit:Span,
+  role:'savings.monthlyAddition'|'deposit.monthlyAddition',budget:RecognitionWorkBudget){
   const {text,syntax,lexical}=source.evidence;
   if(!bounded(label,text)||label.end>rhs.start)return false;
   let left=label.start;
@@ -137,14 +146,17 @@ function ownsGoalMonthlyCadence(source:RecognitionExtractionSource,label:Span,rh
     budget.tick();
     if(l.kind==='entity'&&overlap(l,assigned))return false;
     if(l.quoted)continue;
-    if(l.kind==='parameter'&&l.key==='savings.monthlyAddition'&&l.start===label.start&&l.end===label.end)explicitlyMonthly=true;
+    if(l.kind==='parameter'&&l.key===role&&l.start===label.start&&l.end===label.end)explicitlyMonthly=true;
     // Do not crop explicit rate/currency cadence when a caller proposes a
     // shorter value span. Full RHS parsing still checks the exact literal.
     if(l.kind==='unit'&&recurringUnits.has(l.key)&&
        (l.start===unit.start&&l.end>unit.end||l.start===next))return false;
   }
-  return explicitlyMonthly||text.slice(label.start,label.end).toLocaleLowerCase('ru').replace(/\s+/gu,' ')===
-    savingsGoalLexical.fields.monthlyAdditionRubles;
+  const phrase=text.slice(label.start,label.end).toLocaleLowerCase('ru').replace(/\s+/gu,' ');
+  if(role==='deposit.monthlyAddition')
+    return explicitlyMonthly&&monthlyDepositLabels.has(phrase)&&
+      (next===text.length||/[;,\r\n.?!]/u.test(text[next]!));
+  return explicitlyMonthly||phrase===savingsGoalLexical.fields.monthlyAdditionRubles;
 }
 
 const scheduleKey='exec:compute:savings:savings_schedule';
@@ -320,9 +332,11 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       if(calculatorRateBasisPoints(value)>0n)noteUnqualifiedLoanRate(freezeRecognitionValue({value,unit:'percent',cadence:'unknown',
         spans:{value:span(n.start,n.end),unit}}));
     }
+    const cadencePolicy=Object.hasOwn(monthlyCadencePolicies,destination.executionKey)?
+      monthlyCadencePolicies[destination.executionKey as keyof typeof monthlyCadencePolicies]:undefined;
     const cadenceFromLabel=!scaled&&slot.type==='money'&&slot.cadence==='month'&&sourceUnit==='RUB'&&
-      key==='savings.monthlyAddition'&&destination.executionKey==='exec:compute:savings:goal_term'&&destination.variant==='registered'&&
-      destination.cadenceRoleSpan&&ownsGoalMonthlyCadence(source,destination.cadenceRoleSpan,rhs,unit,budget);
+      cadencePolicy?.role===key&&slot.role===key&&destination.variant==='registered'&&destination.cadenceRoleSpan&&
+      ownsMonthlyCadence(source,destination.cadenceRoleSpan,rhs,unit,cadencePolicy.role,budget)?cadencePolicy.normalization:null;
     if (slot.type === 'money') {
       if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' && !cadenceFromLabel :
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
@@ -338,7 +352,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       executionKey: destination.executionKey, variant: destination.variant, path: [...destination.path], role: key,
       normalizedValue: normalized, legacyValue: decoded, sourceUnit, slotUnit: slot.unit, cadence: slot.cadence ?? null,
       ...(normalization ? {normalization:normalization.normalization} : scaled ? {normalization:abbreviatedMoneyScalePolicy} :
-        cadenceFromLabel ? {normalization:goalCadenceTag} : {}),
+        cadenceFromLabel ? {normalization:cadenceFromLabel} : {}),
       consumedScale: n.consumedScale||!!scaled, spans: { value: span(n.start, n.end), ...(scaled?{scale:scaled.scale}:{}), unit } });
   } catch (error) {
     if (error instanceof RecognitionWorkLimit) return unresolved('work_limit');

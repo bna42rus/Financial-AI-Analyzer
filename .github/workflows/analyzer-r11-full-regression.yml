@@ -80,6 +80,7 @@ jobs:
           python3 -B scripts/test-diagnose-analyzer-cost-staging.py
           node scripts/analyzer-v2-coverage.mjs --r11-manifest > "$RUNNER_TEMP/r11-acceptance-manifest.json"
           node --test scripts/analyzer-acceptance-readiness.test.mjs scripts/analyzer-independent-observation.test.mjs scripts/check-recognition-release-preflight.test.mjs scripts/run-recognition-public-10a.test.mjs
+          node --test scripts/check-recognition-10b-public-prelaunch.test.mjs scripts/run-recognition-public-saved-views.test.mjs scripts/recognition-recovery/private-dispatch-preopen.test.mjs scripts/recognition-recovery/private-erasure-preopen.test.mjs
           pnpm --filter @finance/api exec node --import tsx --test ../../scripts/analyzer-recognition-release-coverage.test.mjs ../../scripts/check-recognition-10a-inventory.test.mjs ../../scripts/check-recognition-10a-evidence.test.mjs
           node scripts/analyzer-acceptance-readiness.mjs --report > "$RUNNER_TEMP/r11-acceptance-readiness.json"
           node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); console.log(JSON.stringify({status:r.status,blockers:r.blockers,missingTaskSlots:r.missingTaskSlots.length,dialogueGaps:r.dialogueGaps.length,standardMissing:r.standardMissing,standardDialogueMissing:r.standardDialogueMissing,openMissing:r.openMissing,independent:r.independent},null,2));' "$RUNNER_TEMP/r11-acceptance-readiness.json"
@@ -136,6 +137,15 @@ jobs:
             # not grade 10A/10B or expose private raw observation bundles.
             pnpm --filter @finance/api exec node --import tsx ../../scripts/analyzer-recognition-release-coverage.mjs --run
             pnpm --filter @finance/api exec node --import tsx --test test/analyzer-recognition-section-percentage-postgres.test.ts
+            # Real synthetic switchover, current/replay, and nested calculator
+            # checks are separate from archive acceptance and physical restore.
+            pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
+              test/analyzer-recognition-deterministic-postgres.test.ts \
+              test/analyzer-recognition-section-chain-postgres.test.ts \
+              test/analyzer-recognition-loan-terms-postgres.test.ts \
+              test/analyzer-recognition-tax-by-rules-postgres.test.ts \
+              test/analyzer-recognition-insurance-http-postgres.test.ts \
+              test/recognition-private-dispatch-row-postgres.test.mjs
           else
             pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 "test/${TEST_SUITE}.test.ts" | tee "$RUNNER_TEMP/r11-http.log"
           fi

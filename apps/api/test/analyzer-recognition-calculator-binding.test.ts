@@ -5,7 +5,7 @@ import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuer
 import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
 import { readFileSync } from 'node:fs';
 import { proposeRecognitionScalarAt } from '../src/analyzer-recognition-literal.ts';
-import { abbreviatedMoneyScalePolicy } from '../src/analyzer-recognition-literal-normalization.ts';
+import { abbreviatedMoneyScalePolicy, depositMonthlyCadenceFromRolePolicy } from '../src/analyzer-recognition-literal-normalization.ts';
 import { projectRecognition } from '../src/analyzer-recognition-catalogue.ts';
 import { partitionRecognitionReply } from '../src/analyzer-recognition-cases.ts';
 import { compareRecognitionCoverage } from '../src/analyzer-recognition-coverage.ts';
@@ -449,4 +449,59 @@ test('duplicate, out-of-term, ambiguous amount and incomplete credit inputs neve
   earlyFixture.replace('срок 12 месяцев; ',''),
   earlyFixture.replace('сумма 12000 рублей; ',''),
  ])assert.equal(val(bad).status,'unresolved',bad);
+});
+
+test('registered named deposit proves a RUB amount and its explicit monthly role independently',()=>{
+ const base='Вклад: ставка 12% годовых; срок 2 месяца; сумма 10000 рублей; капитализация: ежемесячная';
+ for(const [label,amount,minor,unit,normalization] of [
+  ['ежемесячное пополнение','200 рублей','20000','RUB',depositMonthlyCadenceFromRolePolicy],
+  ['пополнение вклада в месяц','0 рублей','0','RUB',depositMonthlyCadenceFromRolePolicy],
+  ['ежемесячное пополнение','200 рублей в месяц','20000','money_per_month',undefined],
+ ] as const){
+  const text=base+'; '+label+': '+amount;
+  const result=val(text);
+  assert.equal(result.status,'proven',JSON.stringify(result));
+  assert.equal(result.node.parameters?.['deposit.monthlyAddition'],minor);
+  const claims=result.obligations.filter(x=>x.atom.path[1]==='deposit.monthlyAddition');
+  assert.deepEqual(claims.map(x=>text.slice(x.start,x.end)),[label,amount]);
+  assert.ok(claims.every(x=>x.atom.owner==='deposit'&&x.atom.unit===unit&&x.atom.normalization===normalization));
+  assert.equal(verifyRecognitionCalculatorCandidate(result,result.expectedTask,b()),true);
+  assert.equal(verifyRecognitionCalculatorCandidate(result,{...result.expectedTask,
+    parameters:{...result.node.parameters,'deposit.monthlyAddition':'0'}},b()),minor==='0');
+ }
+ const monthly='; ежемесячное пополнение 200 рублей';
+ for(const text of [
+   base+monthly.replace('ежемесячное пополнение','пополнение'),
+   base+monthly.replace('200 рублей','200 долларов'),
+   base+monthly.replace('200 рублей','200'),
+   base+monthly.replace('200 рублей','200 рублей в год'),
+   base+monthly.replace('200 рублей','200 рублей в день'),
+   base+monthly.replace('200 рублей','200 рублей нерегулярно'),
+   base+monthly.replace('200 рублей','«200 рублей»'),
+   base+monthly.replace('200 рублей','200 или 300 рублей'),
+   base+monthly+'; пополнение вклада в месяц: 100 рублей',
+   base.replace('12% годовых','12%')+monthly,
+   base.replace('ежемесячная','да')+monthly,
+   base.replace('Вклад:','Переведи на вклад:')+monthly,
+ ]){
+   assert.equal(val(text).status,'unresolved',text);
+ }
+ // The standalone scoped binder must not use a shadowing financial entity
+ // as a contribution label and does not widen the historical C06 draft.
+ const shadow=source(base+monthly,[{id:'one',name:'ежемесячное пополнение',role:'account'}]);
+ assert.equal(bindRecognitionCalculatorQuery(shadow,basis,b()).status,'unresolved');
+ const incomplete='Рассчитай '+base.replace('ставка 12% годовых; ','')+monthly;
+ assert.equal(bindRecognitionCalculatorOrClarification(source(incomplete),basis,b()).status,'unresolved');
+ const clause='Рассчитай '+base+monthly;
+ const partial=clause+'; и ещё другая задача';
+ assert.equal(bindRecognitionCalculatorQuery(source(partial),basis,b(),{start:0,end:clause.length,id:'t1'}).status,
+   'unresolved');
+ // Inspecting a truncated RHS cannot conceal its explicitly conflicting
+ // cadence, even before the whole-source binder checks coverage.
+ const bad=base+monthly+' в год', issued=source(bad);
+ const start=bad.indexOf('ежемесячное пополнение'), value=bad.indexOf('200 рублей',start);
+ assert.equal(proposeRecognitionScalarAt(issued,{frame:issued.frame,mode:'hypothesis',
+  executionKey:'exec:compute:deposit:deposit',variant:'registered',path:['deposit.monthlyAddition'],
+  cadenceRoleSpan:{start,end:start+'ежемесячное пополнение'.length}},b(),
+  {start:value,end:value+'200 рублей'.length}).status,'unresolved');
 });

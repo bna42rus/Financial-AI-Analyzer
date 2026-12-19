@@ -6,9 +6,10 @@ import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {loanPrepaymentListKey,proveRecognitionLoanPrepaymentsField} from './analyzer-recognition-loan-prepayments.ts';
-import { recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
+import { recognitionNativeCalculator, recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
+import { proveExplicitBondCashflowSource } from './analyzer-recognition-bond-source.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
-import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
+import { recognitionCalculatorSlot, validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isRecognitionCatalogExpenseLabel, isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
@@ -409,6 +410,30 @@ function bindExplicitCashSchedule(source:RecognitionExtractionSource,budget:Reco
   return admitCalculatorSource(source,semantic,node,obligations,budget);
 }
 
+/** Full independent scenario only. This branch cannot emit scalar
+ * clarification, history context, graph links, or registry reference outputs. */
+function bindExplicitBondCashflow(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):Proven|null {
+  const capability=recognitionNativeCalculator('bond_cashflow')!,owner=capability.owner,id='calculator';
+  const shape=proveExplicitBondCashflowSource(source,capability.input,budget);
+  if(!shape)return null;
+  const {parameters}=shape;
+  validateRecognitionStandaloneCalculatorInput(capability.key,capability.variant,parameters,budget);
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...capability.surface,parameters:shape.semanticParameters}]}));
+  const obligations:Obligation[]=[];
+  const add=(kind:Atom['kind'],path:Atom['path'],value:JsonValue,role:string,unit:string|null,span:Span)=>{
+    obligations.push({id:id+':bond:'+obligations.length,
+      atom:{branch:id,owner,kind,path,normalized:value,role,unit,polarity:'positive',scope:'hypothetical'},
+      start:span.start,end:span.end});
+  };
+  add('intent',['action'],capability.surface.action,'complete_hypothetical_bond_cashflow',null,shape.intent);
+  add('subject',['subject'],capability.surface.subject,'typed_subject',null,shape.operation);
+  add('operation',['operation'],capability.surface.operation!,'registry_operation',null,shape.operation);
+  for(const claim of shape.claims)add('parameter',claim.path,claim.value,claim.role,claim.unit,claim.span);
+  const node:VerifiedRecognitionNode={id,...capability.leaf,visible:true,variant:capability.variant,proof:'true',parameters,
+    requestedOutputs:[recognitionResultKey]};
+  return admitCalculatorSource(source,semantic,node,obligations,budget);
+}
+
 function admitCalculatorSource(source:RecognitionExtractionSource,semantic:RecognitionSemantic,node:VerifiedRecognitionNode,
   obligations:readonly Obligation[],budget:RecognitionWorkBudget):Proven|null {
   const p:Proven=freezeRecognitionValue({status:'proven',mode:'standalone',frame:source.frame,expectedTask:semantic.tasks[0]!,semantic,node,obligations});
@@ -445,6 +470,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           parameters:tax.parameters,requestedOutputs:[recognitionResultKey]};
         return admitCalculatorSource(source,semantic,node,tax.obligations,budget)??unresolved('calculator_coverage_unknown');
       }
+      if(!newTopic){const bond=bindExplicitBondCashflow(source,budget);if(bond)return bond;}
     }
     const extent=segment??{start:0,end:t.length,id:'calculator'};
     if(!Number.isSafeInteger(extent.start)||!Number.isSafeInteger(extent.end)||extent.start<0||extent.end>t.length||
@@ -659,7 +685,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             mode:'hypothesis',allowAbbreviatedMoneyScale:true,// Exact zero is cadence-invariant in the existing fixed loan rule.
             // A bare nonzero rate or an incomplete prepayment loan still fails.
             normalizationScope:goals.has(owner)||prepayments&&m.key===loanAnnualRate?'complete_nominal_fixed_product':'registered_calendar_term',
-            ...(owner===goalTerm&&m.key==='savings.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs,
+            ...(owner===goalTerm&&m.key==='savings.monthlyAddition'||
+              owner==='deposit'&&shortProductFields&&m.key==='deposit.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs,
             observeLoanRateGap&&!segment&&owner==='loan'&&m.key===loanAnnualRate&&
             !lex.some(x=>x.kind==='unit'&&(x.key==='percent_per_year'||x.key==='percent_per_month')&&overlap(m,x))?
               unknown=>options.push(pendingLoanRate(m,rhs,unknown)):undefined);
