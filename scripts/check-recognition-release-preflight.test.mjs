@@ -40,8 +40,9 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
   const git=(...args)=>execFileSync('git',args,{cwd:base,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
   try{
     await cp(new URL('./check-recognition-release-preflight.mjs',import.meta.url),join(base,'scripts','preflight.mjs'),{recursive:true});
+    for (const file of boot) await cp(new URL('../'+file,import.meta.url),join(base,file),{recursive:true});
     git('init','-q');
-    git('add','--','scripts/preflight.mjs');
+    git('add','--','scripts/preflight.mjs',...boot);
     git('-c','user.name=Synthetic','-c','user.email=synthetic@example.test','commit','-qm','Synthetic source pin');
     const checkout=git('rev-parse','HEAD');
     const preflight=(...extra)=>spawnSync(process.execPath,['scripts/preflight.mjs','--sha',checkout,...extra],{cwd:base,encoding:'utf8'});
@@ -51,6 +52,9 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
     assert.equal(info.git.revision,checkout);
     assert.equal(info.git.clean,true);
     assert.ok(info.blockers.includes('APPROVED_PACKAGE_NOT_PROVIDED'));
+    assert.deepEqual(info.bootPins,pins(boot));
+    assert.ok(info.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
+    assert.equal(info.deploymentAuthorized,false);
     assert.equal(git('status','--porcelain'),'');
     const untracked=join(base,'private-fixture.bin');
     await writeFile(untracked,'synthetic non-package content');
@@ -61,5 +65,17 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
     assert.equal(blocked.git.clean,false);
     assert.ok(blocked.blockers.includes('APPROVED_PACKAGE_HASH_MISMATCH'));
     assert.equal(git('rev-parse','HEAD'),checkout);
+    const server=join(base,boot[1]);
+    await writeFile(server,'// synthetic unreviewed boot');
+    const changed=preflight();
+    assert.equal(changed.status,2,changed.stderr);
+    const changedBoot=JSON.parse(changed.stdout);
+    assert.ok(changedBoot.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
+    assert.ok(!changedBoot.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
+    assert.equal(changedBoot.deploymentAuthorized,false);
+    await rm(server);
+    const missing=preflight();
+    assert.equal(missing.status,2,missing.stderr);
+    assert.ok(JSON.parse(missing.stdout).blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
   }finally{await rm(base,{recursive:true,force:true});}
 });

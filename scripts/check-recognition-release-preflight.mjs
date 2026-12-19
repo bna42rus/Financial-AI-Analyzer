@@ -21,7 +21,9 @@ const contracts = Object.freeze({
 // can continue on later exact SHAs without changing the boot audit.
 const auditedBoot = Object.freeze({
   'apps/api/src/main.ts': 'd8480e73b917b5fce835c0fcc336b27212490c0c602e42af16cc29ad952f3fc3',
-  'apps/api/src/server.ts': '8c749f807807587e7eb63ec1d442a7f89d29f1560e7fd38903c38396207e1ac8',
+  // Independently reviewed test-only bootstrap: pinned expense fixture is
+  // supplied only to the scoped transcript verifier (source 352b4d93).
+  'apps/api/src/server.ts': '312e17977dada3fcaf75f90f7f5dbf5a1b5120ffcda400a7e95f0b2bef3db287',
 });
 
 const unsatisfiedAdmissions = Object.freeze([
