@@ -3882,10 +3882,12 @@ test('one scoped synthetic expense-to-loan request publishes exact hidden lineag
       await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",
         [user,batch,workspace.generation,randomUUID()]);
       const files:string[]=[];
+      let emptyFile:string|undefined;
       const seeds:Parameters<typeof authority.record>[3][number][]=[];
       for(const [index,account] of workspace.accounts.entries()){
         const file=randomUUID(),used=account.id===accountId;
         files.push(file);
+        if(!used)emptyFile=file;
         await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
           statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
           VALUES($1,$2,$3,$4,'tbank',$5,$6,false,$7,$8,'operation',$6,true,$9)`,
@@ -3897,8 +3899,9 @@ test('one scoped synthetic expense-to-loan request publishes exact hidden lineag
           rows:used?[{ordinal:1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:minor}]:[]});
       }
       assert.equal(workspace.accounts.length,2);
+      assert.ok(emptyFile);
       await authority.record(db,user,workspace.generation,seeds);
-      return {files:files.sort(),transactionId,from,through};
+      return {files:files.sort(),transactionId,batch,emptyFile,seeds,from,through};
     });
   }
   const text=(ru:string)=>'Рассчитай сумму расходов за '+ru+' 2024 года; затем рассчитай кредит: сумма кредита: итог отчёта; '+
@@ -4017,4 +4020,129 @@ test('one scoped synthetic expense-to-loan request publishes exact hidden lineag
   }
   assert.deepEqual([legacyCalls,mockCalls],providerBefore);
   assert.equal(await financeHash(user),financialBefore);
+
+  // The earlier denial was specifically a revoked certificate, not a stale
+  // request. Reconfirm the identical independent synthetic source membership.
+  await within(user,db=>authority.record(db,user,actor.generation,exact.seeds));
+  assert.equal((await route(fixture,body,cookie)).statusCode,200);
+
+  const publication=async(id:string)=>(await pg.owner.query(
+    `SELECT t.expected,t.reply,r.receipt FROM finance.analyzer_task_request t JOIN finance.assistant_run r
+      ON (r.user_id,r.request_id)=(t.user_id,t.id) WHERE t.user_id=$1 AND t.id=$2`,[user,id])).rows[0];
+  const freshGlobal=await publication(body.id);
+  assert.ok(freshGlobal);
+  const reviseGlobal=async(revision:number,filter:Record<string,string>)=>{
+    const changed=await call(readerOff,'/finance/analyzer-context',{generation:actor.generation,
+      change:{id:randomUUID(),revision,filter,touched:['period']}},cookie);
+    assert.equal(changed.statusCode,200,changed.body);
+    assert.equal(changed.json().revision,revision+1);
+    return revision+1;
+  };
+  const filtered=await reviseGlobal(body.globalRevision,{from:'2024-01-02',through:'2024-01-30'});
+  const globalStale=await route(fixture,body,cookie);
+  assert.equal(globalStale.statusCode,409,globalStale.body);
+  assert.equal(globalStale.json().code,'AI_CONTEXT_CHANGED');
+  assert.equal(globalStale.json().answer,undefined);
+  assert.equal((await shown(fixture,body.chatId)).recognitionDisplay.kind,'historical_unavailable');
+  assert.deepEqual(await publication(body.id),freshGlobal,'a filter touch must not change the stored signed receipt');
+  assert.equal((await within(user,db=>financeView(db,user))).revision,freshGlobal.expected.dataRevision);
+  assert.deepEqual(await idsFor('analyzer_statement_dependency',body.id),exact.files);
+  assert.equal(await financeHash(user),financialBefore);
+
+  const neutral=await reviseGlobal(filtered,{});
+  const dataBody={...await request(readerOff,body.text,cookie,actor.generation),globalRevision:neutral};
+  const dataFixture=await create(dataBody);t.after(()=>dataFixture.close());
+  const beforeEdit=await route(dataFixture,dataBody,cookie);
+  assert.equal(beforeEdit.statusCode,200,beforeEdit.body);
+  assert.equal(beforeEdit.json().answer.calculation.principalMinor,'120001');
+  const recorded=await publication(dataBody.id);
+  const beforeRevision=await within(user,db=>financeView(db,user));
+  // An unrelated May comment changes the authenticated workspace revision,
+  // not the January expense, its two statement files or its C10 receipt.
+  const touch=await call(readerOff,'/finance/edit',{actionId:randomUUID(),generation:beforeRevision.generation,
+    revision:beforeRevision.revision,intent:{kind:'operation',id:closing.transactionId,patch:{comment:'Синтетическое изменение другой операции'}}},cookie);
+  assert.equal(touch.statusCode,200,touch.body);
+  assert.notEqual((await within(user,db=>financeView(db,user))).revision,beforeRevision.revision);
+  const dataStale=await route(dataFixture,dataBody,cookie);
+  assert.equal(dataStale.statusCode,409,dataStale.body);
+  assert.equal(dataStale.json().code,'AI_STATE_CHANGED');
+  assert.equal(dataStale.json().answer,undefined);
+  assert.equal((await shown(dataFixture,dataBody.chatId)).recognitionDisplay.kind,'historical_unavailable');
+  assert.deepEqual(await publication(dataBody.id),recorded,'stale read does not alter signed storage');
+  assert.deepEqual(await idsFor('analyzer_dependency',dataBody.id),[exact.transactionId]);
+  assert.deepEqual(await idsFor('analyzer_statement_dependency',dataBody.id),exact.files);
+
+  // A fresh third receipt depends on the same pair of statements. Cancel the
+  // signed empty file via the normal user preview/commit, not an operator
+  // DELETE of a dependency. The non-empty statement and expense must survive.
+  const eraseBody={...await request(readerOff,body.text,cookie,actor.generation),globalRevision:neutral};
+  const eraseFixture=await create(eraseBody);t.after(()=>eraseFixture.close());
+  const eraseReady=await route(eraseFixture,eraseBody,cookie);
+  assert.equal(eraseReady.statusCode,200,eraseReady.body);
+  assert.equal(eraseReady.json().answer.calculation.principalMinor,'120001');
+  assert.deepEqual(await idsFor('analyzer_statement_dependency',eraseBody.id),exact.files);
+  const foreignLegacy=await createServer(foreignRealm);
+  t.after(()=>foreignLegacy.close());
+  const independent=async(server:Awaited<ReturnType<typeof createServer>>,auth:string,ownerGeneration:string)=>{
+    const older=await request(server,'Мои расходы',auth,ownerGeneration);
+    const filter={from:'2026-11-01',through:'2026-11-30'};
+    const answer=await call(server,'/finance/analyzer-query',{id:older.id,chatId:older.chatId,text:older.text,filter},auth);
+    assert.equal(answer.statusCode,200,answer.body);
+    assert.equal(answer.json().answer.mode,'deterministic',answer.body);
+    assert.deepEqual(answer.json().answer.query.filter,filter);
+    return older;
+  };
+  const ownedIndependent=await independent(readerOff,cookie,actor.generation);
+  const foreignIndependent=await independent(foreignLegacy,foreignCookie,foreignGeneration);
+  const history=async()=>{
+    const {rows}=await pg.owner.query(`SELECT c.user_id,to_jsonb(c) AS chat,to_jsonb(m) AS message,
+      (SELECT jsonb_agg(d.transaction_id ORDER BY d.transaction_id) FROM finance.analyzer_dependency d
+       WHERE (d.user_id,d.message_id)=(m.user_id,m.id)) AS dependencies
+      FROM finance.analyzer_chat c JOIN finance.analyzer_message m ON (m.user_id,m.chat_id)=(c.user_id,c.id)
+      WHERE (m.user_id,m.id) IN (($1,$2::uuid),('second',$3::uuid)) ORDER BY c.user_id`,
+      [user,ownedIndependent.id,foreignIndependent.id]);
+    assert.equal(rows.length,2,'both independent history rows exist');
+    assert.ok(rows.every(row=>Array.isArray(row.dependencies)&&row.dependencies.length>0),'both have independent operation lineage');
+    return recognitionDigest(rows);
+  };
+  const accounting=async()=>recognitionDigest((await pg.owner.query(`SELECT
+    (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.user_id,r.request_id,r.step) FROM commerce.analyzer_request r WHERE user_id IN ($1,'second')) AS requests,
+    (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.user_id,r.request_id,r.step) FROM commerce.ai_cost_reservation r WHERE user_id IN ($1,'second')) AS holds,
+    (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.user_id,r.request_id) FROM commerce.analyzer_usage r WHERE user_id IN ($1,'second')) AS usage,
+    (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id) FROM commerce.access_cycle c WHERE user_id IN ($1,'second')) AS cycle`,[user])).rows);
+  const [historyBefore,accountingBefore,ownedLedger,foreignLedger]=await Promise.all([history(),accounting(),financeHash(user),financeHash('second')]);
+  const rev=await within(user,db=>financeView(db,user)),actionId=randomUUID();
+  const preview=await call(readerOff,'/finance/preview',{actionId,generation:rev.generation,revision:rev.revision,
+    intent:{kind:'cancel_import',batchId:exact.batch,fileId:exact.emptyFile}},cookie);
+  assert.equal(preview.statusCode,200,preview.body);
+  const counts=preview.json().impact.details.counts;
+  assert.equal(counts.files,1);
+  assert.equal(counts.operations,0);
+  assert.equal(counts.analyzerChats,3,'only the three signed January calculations depended on the cancelled file');
+  const removed=await call(readerOff,'/finance/commit',{actionId},cookie);
+  assert.equal(removed.statusCode,200,removed.body);
+  const files=(await pg.owner.query('SELECT id,cancelled_at IS NOT NULL AS cancelled FROM finance.ingestion_file WHERE user_id=$1 AND batch_id=$2 ORDER BY id',
+    [user,exact.batch])).rows;
+  assert.deepEqual(files,exact.files.map(id=>({id,cancelled:id===exact.emptyFile})));
+  assert.equal(await count('SELECT count(*) AS n FROM finance.transaction WHERE user_id=$1 AND id=$2',[user,exact.transactionId]),1);
+  for(const old of [body,dataBody,eraseBody]){
+    for(const table of ['analyzer_task_request','analyzer_message'])
+      assert.equal(await count(`SELECT count(*) AS n FROM finance.${table} WHERE user_id=$1 AND id=$2`,[user,old.id]),0,table);
+    assert.equal(await count('SELECT count(*) AS n FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,old.id]),0);
+    for(const table of ['analyzer_chat','assistant_conversation']){
+      const column=table==='analyzer_chat'?'id':'chat_id';
+      assert.equal(await count(`SELECT count(*) AS n FROM finance.${table} WHERE user_id=$1 AND ${column}=$2`,[user,old.chatId]),0,table);
+    }
+    assert.deepEqual(await idsFor('analyzer_dependency',old.id),[]);
+    assert.deepEqual(await idsFor('analyzer_statement_dependency',old.id),[]);
+  }
+  assert.equal((await route(eraseFixture,eraseBody,cookie)).statusCode,409);
+  const missingTranscript=await call(eraseFixture,'/finance/analyzer-state',{chatId:eraseBody.chatId},cookie);
+  assert.equal(missingTranscript.statusCode,404,missingTranscript.body);
+  assert.deepEqual(missingTranscript.json(),{code:'NOT_FOUND'});
+  assert.equal(await history(),historyBefore,'unrelated owned and foreign conversations survive unchanged');
+  assert.equal(await accounting(),accountingBefore,'generation rotation and source erasure do not change provider accounting');
+  assert.equal(await financeHash(user),ownedLedger,'cancelling the empty file never changes the financial ledger');
+  assert.equal(await financeHash('second'),foreignLedger);
+  assert.deepEqual([legacyCalls,mockCalls],providerBefore);
 });
