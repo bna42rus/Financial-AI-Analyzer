@@ -4,6 +4,11 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { prepareFinance } from '../src/finance.ts';
 import { operationsDataset } from '../src/operations.ts';
+import { executeHistoricalRecurringRead } from '../src/analyzer-recognition-recurring-history.ts';
+import type { SealedRecognitionPlan } from '../src/analyzer-recognition-plan.ts';
+import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
+import { snapshotProof } from '../src/analyzer-recognition-publication-reader.ts';
+
 import { inspectAcceptanceSeal } from '../src/analyzer-acceptance-seal.ts';
 import { prepareStandardAcceptance } from '../src/analyzer-acceptance-provision.ts';
 import { postgresFixture } from './postgres.ts';
@@ -77,7 +82,7 @@ test('one descriptive bucket: terminal portions counted once; stale/foreign/dubi
   const after={...r,id:id(88),date:{precision:'day' as const,date:'2026-12-01'}};
   const refund={...r,id:id(89),parts:[{...r.parts[0]!,amountMinor:'500',id:id(90)}]};
   const snapshot={scope:standard,catalog,rows:[a,r,after,refund],unresolvedRepeatIds:[]};
-  const result=evaluate(recipe,snapshot,b());assert.equal(result.status,'observed_history_prototype');
+  const result=evaluate(recipe,snapshot,b());assert.equal(result.status,'observed_history_projection');
   assert.deepEqual(result.analysis,{value:'4000',count:2,recurring:[{merchant:'Учебный магазин',count:2,totalMinor:'4000'}]});
   assert.equal(result.referenceEligible,false);assert.equal(result.effect,'none');
   for(const x of [{...snapshot,rows:[a,a,r]},{...snapshot,scope:{...standard,ownerId:'foreign'}},
@@ -92,7 +97,7 @@ test('one descriptive bucket: terminal portions counted once; stale/foreign/dubi
   assert.equal(evaluate(recipe,snapshot,b()).status,'unavailable');
 });
 
-test('disposable PostgreSQL: four unchanged completed first turns on the standard ledger seal (prototype only)',{
+test('disposable PostgreSQL: four unchanged completed first turns on the standard ledger seal (unwired proof)',{
   skip:!process.env.SECURITY_TEST_DATABASE_URL,
 },async()=>{
   const pg=await postgresFixture(), ownerId='synthetic-recurrence-'+randomUUID();
@@ -119,12 +124,109 @@ test('disposable PostgreSQL: four unchanged completed first turns on the standar
       if(t.text.includes('декабря'))continue;
       const {recipe}=admitted(t.text,{...basis,...scope});
       const answer=evaluate(recipe,snapshot,b());
-      assert.equal(answer.status,'observed_history_prototype',JSON.stringify(answer));
+      assert.equal(answer.status,'observed_history_projection',JSON.stringify(answer));
       assert.deepEqual(evaluateChecks({answer},t.checks),[]);
       checked+=t.checks.length;
     }
     assert.equal(checked,108);
+    let sealedChecked=0;
+    const strict={...basis,...scope,chatId:id(93),chatEpoch:id(94),accessRevision:'0',erasureRevision:'0',
+      ...snapshotProof({revision:0,filter:{},touched:{}},0),checkpointHead:null,checkpointMac:null};
+    const run=async(text:string,currentBasis=strict,allowClaim=true)=> {
+      const source=issue(text,currentBasis);
+      let wasClaimed=false, reads=0;
+      const result=await executeHistoricalRecurringRead({
+        basis:currentBasis,readRecognitionExtraction:async()=>({status:'issued',source}),
+        current:async(plan:SealedRecognitionPlan)=>plan.requestId===source.frame.requestId&&
+         plan.basisDigest===recognitionDigest(currentBasis)&&plan.sourceDigest===recognitionDigest(text),
+        claimExecution:async()=>{
+          if(!allowClaim||wasClaimed)return false;
+          wasClaimed=true;return true;
+        },
+        within:async fn=>{
+          reads++;
+          if(!wasClaimed||reads!==1)throw Error('UNEXPECTED_SECOND_HISTORY_READ');
+          return fn(db);
+        },
+      },b());
+      return {result,reads,wasClaimed};
+    };
+    for(const s of fixture.scenarios){
+      const t=s.turns[0]!,observed=await run(t.text), result=observed.result;
+      if(t.text.includes('декабря')){
+        assert.equal(result.status,'unavailable');
+        assert.equal(observed.reads,0);assert.equal(observed.wasClaimed,false);continue;
+      }
+      assert.equal(result.status,'staged_observed_history',JSON.stringify(result));assert.equal(observed.reads,1);
+      assert.equal(result.execution.status,'partial');assert.deepEqual(result.execution.metrics,{invocations:1,materializations:0});
+      const [root]=result.execution.outputs;
+      assert.deepEqual(root?.outputs.map(o=>o.key),[recognitionResultKey]);
+      const fact=root?.outputs[0]?.fact;
+      assert.equal(fact?.quality,'partial');assert.equal(fact.referenceEligible,false);
+      assert.equal(fact.provenance.source,'observed_ledger_only');assert.match(String(fact.provenance.lineageDigest),/^[a-f0-9]{64}$/u);
+      assert.deepEqual(evaluateChecks({answer:fact.value},t.checks),[]);
+      sealedChecked+=t.checks.length;
+    }
+    assert.equal(sealedChecked,108);
+    const foreign=await run(question,{...strict,ownerId:'another-synthetic-owner'});
+    assert.deepEqual(foreign.result,{status:'unavailable',reason:'history_snapshot_mismatch'});
+    assert.equal(foreign.reads,1);
+    const unclaimed=await run(question,strict,false);assert.equal(unclaimed.result.status,'unavailable');
+    assert.equal(unclaimed.reads,0);
+    const stale=await run(question,{...strict,dataRevision:String(BigInt(strict.dataRevision)+1n)});
+    assert.deepEqual(stale.result,{status:'unavailable',reason:'history_snapshot_mismatch'});
     assert.deepEqual(await inspectAcceptanceSeal(db,ownerId,sourceSha,seal),before);
+    await db.query('ROLLBACK');
+
+    // Alter only a synthetic contributing observation as the database fixture
+    // owner after the original seal checks. This is not a user mutation or
+    // proof that foreign original currency is interchangeable with RUB.
+    const actorDb=await pg.owner.connect();
+    try{
+      await actorDb.query('BEGIN');
+      const changed=await actorDb.query(
+        "UPDATE finance.source_observation SET operation_amount_minor=123,operation_currency='USD' WHERE user_id=$1 AND merchant_text='Магазин A' AND amount_minor='-240000'",
+        [ownerId],
+      );
+      assert.equal(changed.rowCount,1);
+      await actorDb.query('COMMIT');
+    }finally{actorDb.release();}
+    await db.query('BEGIN READ ONLY');
+    await db.query("SELECT set_config('app.user_id',$1,true)",[ownerId]);
+    const currency=await run(question);
+    assert.deepEqual(currency.result,{status:'unavailable',reason:'history_denomination_unproved'});
+    await db.query('ROLLBACK');
+
+    // Proven bidirectional import origin; a reverse-only link has the same
+    // canonical operation but must not be relabelled as a manual observation.
+    const batch=randomUUID(),file=randomUUID(),row=randomUUID(),hmac='6'.repeat(64);
+    const edgeDb=await pg.owner.connect();
+    let observation:string;
+    try{
+      await edgeDb.query('BEGIN');
+      const restored=await edgeDb.query<{id:string}>(
+        "UPDATE finance.source_observation SET operation_amount_minor=NULL,operation_currency=NULL,import_row_id=$2 WHERE user_id=$1 AND merchant_text='Магазин A' AND amount_minor='-240000' RETURNING id",
+        [ownerId,row],
+      );
+      assert.equal(restored.rowCount,1);observation=restored.rows[0]!.id;
+      await edgeDb.query(`INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status)
+        SELECT user_id,$2,generation,key_version,$3,'{}','completed' FROM finance.workspace WHERE user_id=$1`,[ownerId,batch,hmac]);
+      await edgeDb.query("INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked) VALUES($1,$2,$3,1,'tbank',$4,1,false)",
+        [ownerId,file,batch,hmac]);
+      await edgeDb.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+        VALUES($1,$2,$3,1,'imported','existing',$4,'bank_account',$5,'debit')`,[ownerId,row,file,observation,hmac]);
+      await edgeDb.query('COMMIT');
+    }finally{edgeDb.release();}
+    await db.query('BEGIN READ ONLY');
+    await db.query("SELECT set_config('app.user_id',$1,true)",[ownerId]);
+    const imported=await run(question);
+    assert.equal(imported.result.status,'staged_observed_history',JSON.stringify(imported.result));
+    await db.query('ROLLBACK');
+    await pg.owner.query('UPDATE finance.source_observation SET import_row_id=NULL WHERE user_id=$1 AND id=$2',[ownerId,observation]);
+    await db.query('BEGIN READ ONLY');
+    await db.query("SELECT set_config('app.user_id',$1,true)",[ownerId]);
+    const broken=await run(question);
+    assert.deepEqual(broken.result,{status:'unavailable',reason:'history_origin_unproved'});
     await db.query('ROLLBACK');
   }finally{db.release();await pg.close();}
 });
