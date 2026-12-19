@@ -26,7 +26,7 @@ const digest = (value: JsonValue | undefined): value is string => typeof value =
 type Reference = Parameters<RecognitionPlanPorts['verifyResultBinding']>[1];
 type Slice = Pick<RecognitionPlanPorts, 'verifyResultBinding' | 'materialize' | 'validateMaterialized'> & {
   readAncestry(reference: Reference, budget: RecognitionWorkBudget): Promise<Readonly<{
-    producer: string; consumer: string; basisDigest: string; planDigest: string; sourceReceiptDigest: string; manifestDigest: string;
+    producer: string; consumer: string; basisDigest: string; planDigest: string; sourceReceiptDigest: string; manifestDigest: string; contributorDigest: string;
     transactions: readonly string[]; statements: readonly string[]; ledgerWindow: Readonly<{ from: string; through: string }>;
   }> | null>;
 };
@@ -74,7 +74,7 @@ export function prepareRecognitionExpenseLoanMaterialization(
   const issuer = recognitionExactLedgerReferenceIssuer(ledger);
   const live = () => isIssuedRecognitionExtractionSource(source) && source.frame.requestId === plan.requestId &&
     source.frame.sourceDigest === plan.sourceDigest && source.frame.basisDigest === plan.basisDigest;
-  if (!issuer || !live() || plan.bindings.length !== 1 || plan.plan.steps.length !== 2 || plan.nodes.length !== 2 ||
+  if (!issuer?.owns(source) || !live() || plan.bindings.length !== 1 || plan.plan.steps.length !== 2 || plan.nodes.length !== 2 ||
       plan.blocked.length || plan.pruned.length) return null;
   const [producer, consumer] = plan.plan.steps;
   const edge = plan.bindings[0]!;
@@ -154,7 +154,7 @@ export function prepareRecognitionExpenseLoanMaterialization(
       // Metadata only; C10 must still verify the consumer's independently
       // issued native receipt, then bind these dependencies at publication.
       return Object.freeze({ producer: edge.producer, consumer: edge.consumer, basisDigest: plan.basisDigest,
-        planDigest: plan.planDigest, sourceReceiptDigest, manifestDigest: ancestry.manifestDigest, transactions: ancestry.transactions, statements: ancestry.statements,
+        planDigest: plan.planDigest, sourceReceiptDigest, manifestDigest: ancestry.manifestDigest, contributorDigest:ancestry.contributorDigest, transactions: ancestry.transactions, statements: ancestry.statements,
         ledgerWindow: Object.freeze({ from: interval.from, through: interval.through }) });
     },
   };

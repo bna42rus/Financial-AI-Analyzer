@@ -16,6 +16,8 @@ import { categoryLedgerDisplayLocator,categoryLedgerGrouping,categoryRecognition
 import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQuery,
   proveRecognitionDailyCalendarDays, verifiedDailyMeanDisplay } from './analyzer-recognition-ledger-daily.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import { recognitionExpenseLoanContributorDigest } from './analyzer-recognition-expense-loan-lineage.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
@@ -37,10 +39,10 @@ const sumKey = recognitionExecutionKey({ action: 'compute', subject: 'report', o
 const allowedInput = new Set(['analysis.metric', 'analysis.statistic', 'analysis.grouping', 'analysis.comparison', 'rows']);
 const totalKey = 'report.total';
 type ExactCalendar = NonNullable<Awaited<ReturnType<NonNullable<Context['readExactLedgerCalendar']>>>>;
-type Dataset = Awaited<ReturnType<typeof operationsDataset>>;
 type ExactReferenceEvidence = Readonly<ExactCalendar & { contributorDigest: string }>;
-type ExactLineage = Readonly<Pick<RootLineage, 'transactions' | 'statements'> & { manifestDigest: string }>;
+type ExactLineage = Readonly<Pick<RootLineage, 'transactions' | 'statements'> & { manifestDigest: string; contributorDigest: string }>;
 type ExactReferenceIssuer = Readonly<{
+  owns(source: RecognitionExtractionSource): boolean;
   matches(plan: SealedRecognitionPlan, reference: Reference): boolean;
   currentLineage(plan: SealedRecognitionPlan, reference: Reference, budget: RecognitionWorkBudget): Promise<ExactLineage | null>;
 }>;
@@ -61,25 +63,6 @@ export async function reconfirmRecognitionLedgerReferenceEvidence(
   const current = await read();
   return !!current && current.assessment.status === 'reconciled' && current.manifest.fileIds.length > 0 &&
     isDeepStrictEqual(expected, current);
-}
-
-function contributorLineage(dataset: Dataset, ids: readonly string[], budget: RecognitionWorkBudget) {
-  budget.tick(ids.length + dataset.operations.length + 1);
-  const remaining = new Set(ids);
-  if (!remaining.size || remaining.size !== ids.length) return null;
-  const rows: JsonValue[][] = [];
-  for (const operation of dataset.operations) {
-    if (!remaining.delete(operation.id)) continue;
-    const imports = operation.imports ?? [];
-    budget.tick(1 + imports.length * Math.max(1, Math.ceil(Math.log2(imports.length))));
-    // Hash only financial-source identity and the covered operation dates
-    // and amount, never labels, bank descriptions or a reusable value copy.
-    const trace = imports.map(r => [r.fileId, r.batchId]).sort(([a, x], [b, y]) => a!.localeCompare(b!) || x!.localeCompare(y!));
-    rows.push([operation.id, operation.accountId, operation.date, operation.postedDate ?? null, operation.amountMinor, trace]);
-  }
-  if (remaining.size) return null;
-  budget.tick(rows.length * Math.max(1, Math.ceil(Math.log2(rows.length))));
-  return recognitionDigest(rows.sort(([a], [b]) => String(a).localeCompare(String(b))));
 }
 
 const integer = /^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u;
@@ -112,7 +95,7 @@ function queryFor(input: JsonObject, inherited: boolean) {
 /** A local ledger leaf for a claimed recognition turn. Access, cancellation,
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
-export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences = false): Ports {
+export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences: RecognitionExtractionSource | false = false): Ports {
   const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -183,6 +166,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       }
       const extracted = await readRecognitionExtraction(budget);
       if (extracted.status !== 'issued' || !isIssuedRecognitionExtractionSource(extracted.source) ||
+          referenceWindows && extracted.source !== certifyExactReferences ||
           extracted.source.frame.requestId !== plan.requestId || extracted.source.frame.sourceDigest !== plan.sourceDigest ||
           extracted.source.frame.basisDigest !== plan.basisDigest) throw new TypeError('ANALYZER_LEDGER_SOURCE_MISMATCH');
       const selected = new Set([...plan.plan.outputs.filter(row => row.ref === stepId).map(row => row.output),
@@ -288,8 +272,8 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         const exact = !!certified && coverage.status === 'reconciled';
         if (!exact && (value === '0' || dailyDisplay?.analysis.value === '0')) return unavailable('ledger_unverified_zero');
         const quality = exact ? 'exact' : 'partial';
-        const contributorDigest = referenceWindows && certified && exact && selected.size === 1 && selected.has(totalKey)
-          ? contributorLineage(dataset, dependencyIds, budget) : null;
+        const contributorDigest = referenceWindows && certified && exact && query.metric==='expenses' && selected.size === 1 && selected.has(totalKey)
+          ? recognitionExpenseLoanContributorDigest(dataset, range, dependencyIds, budget) : null;
         const exactWindow = certified && contributorDigest && certified.manifest.fileIds.length > 0
           ? freezeRecognitionValue({ range, evidence: { ...certified, contributorDigest } }) : undefined;
         const queryDigest = recognitionDigest(query);
@@ -352,9 +336,10 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
     },
     verifyIndependentOutput: async () => false,
   };
-  if (referenceWindows && exactLineage && readExactLedgerCalendar) {
+  if (referenceWindows && exactLineage && readExactLedgerCalendar && certifyExactReferences) {
     const evidence = (plan: SealedRecognitionPlan, reference: Reference) => {
-      if (plan.basisDigest !== basisDigest || reference.basisDigest !== basisDigest || reference.output !== totalKey) return null;
+      if (!isIssuedRecognitionExtractionSource(certifyExactReferences) || plan.basisDigest !== basisDigest ||
+          reference.basisDigest !== basisDigest || reference.output !== totalKey) return null;
       const record = issued.get(plan)?.get(reference.producer);
       const actual = record?.receipt.outputs[totalKey], window = record && referenceWindows.get(record.receipt);
       const lineage = record && exactLineage.get(record.receipt);
@@ -364,6 +349,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       return isDeepStrictEqual(fact, actual) ? { lineage, window, receipt: record.receipt } : null;
     };
     const issuer: ExactReferenceIssuer = {
+      owns: source => source === certifyExactReferences && isIssuedRecognitionExtractionSource(source),
       matches: (plan, reference) => evidence(plan, reference) !== null,
       async currentLineage(plan, reference, budget) {
         const original = evidence(plan, reference);
@@ -379,14 +365,14 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             budget.tick();
             const updated = await operationsDataset(db, ownerId);
             if (updated.state.generation !== generation || updated.state.revision !== dataRevision) return null;
-            const source = contributorLineage(updated, original.lineage.transactions, budget);
+            const source = recognitionExpenseLoanContributorDigest(updated,range,original.lineage.transactions,budget);
             if (!source || source !== captured.contributorDigest) return null;
             const declared = await readStatementCoverageWithLineage(db, ownerId, updated, range);
             const certified = await readExactLedgerCalendar(db, range, updated, declared);
             return certified ? { ...certified, contributorDigest: source } : null;
           });
           return current && sameReceipt() ? Object.freeze({ transactions: original.lineage.transactions,
-            statements: original.lineage.statements, manifestDigest: captured.manifest.digest }) : null;
+            statements: original.lineage.statements, manifestDigest: captured.manifest.digest, contributorDigest:captured.contributorDigest }) : null;
         });
       },
     };

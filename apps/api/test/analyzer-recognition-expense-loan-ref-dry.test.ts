@@ -175,8 +175,8 @@ test('C09 accepts no copied issuer, unsealed plan, expired source or lookalike c
     within: async (): Promise<never> => { privateReads++; throw new Error('test must not access the database'); },
     readRecognitionExtraction: async () => ({ status: 'issued' as const, source }),
   };
-  assert.equal(recognitionExactLedgerReferenceIssuer(recognitionLedgerExecutionPorts(context, false, true)), null, 'no real calendar seam');
-  const ledger = recognitionLedgerExecutionPorts({ ...context, readExactLedgerCalendar: async () => null }, false, true);
+  assert.equal(recognitionExactLedgerReferenceIssuer(recognitionLedgerExecutionPorts(context, false, source)), null, 'no real calendar seam');
+  const ledger = recognitionLedgerExecutionPorts({ ...context, readExactLedgerCalendar: async () => null }, false, source);
   const issuer = recognitionExactLedgerReferenceIssuer(ledger);
   assert.ok(issuer);
   const closed = recognitionLedgerExecutionPorts(context);
@@ -248,7 +248,7 @@ test('fresh issuer evidence forbids a revoked statement or changed same-ID manif
 });
 
 test('opt-in ledger claims each sealed producer before its first await; an overlapping invocation cannot replace its record', async () => {
-  const { input, proof } = dryGraph();
+  const { input, proof, source } = dryGraph();
   const { envelope } = await compileRecognitionPlan(input, proof, budget());
   assert.ok(envelope);
   const step = envelope.plan.steps[0]!, descriptor = recognitionStepDescriptor(envelope, step);
@@ -262,7 +262,7 @@ test('opt-in ledger claims each sealed producer before its first await; an overl
     within: async (): Promise<never> => { privateReads++; throw new Error('test must not access the database'); },
     readExactLedgerCalendar: async () => null,
   };
-  const enabled = recognitionLedgerExecutionPorts(context, false, true);
+  const enabled = recognitionLedgerExecutionPorts(context, false, source);
   const first = enabled.invoke(step, descriptor, [], envelope, budget());
   await assert.rejects(enabled.invoke(step, descriptor, [], envelope, budget()), /ANALYZER_LEDGER_EXACT_REFERENCE_ALREADY_INVOKED/u);
   assert.equal(extractionChecks, 1);

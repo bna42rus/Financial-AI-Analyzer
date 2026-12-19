@@ -9,6 +9,7 @@ import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
 import {operationsDataset} from './operations.ts';
 import {statementSourceRowsDigest,verifyStatementCalendarReceipt} from './analyzer-statement-calendar-proof.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
+import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 import type {NextRecognitionStaged} from './analyzer-next-store.ts';
 
@@ -64,6 +65,10 @@ export function requiredRecognitionLedgerWindows(execution:NextRecognitionStaged
   if(fact.quality!=='exact')continue;
   const p=fact.provenance;
   let periods:readonly unknown[];
+  // Native sourced loans have a hidden ledger predecessor; the generic
+  // visible-only path must never classify that as zero required windows.
+  // An explicit private causal publication branch must verify it instead.
+  if(key===recognitionResultKey&&p?.owner==='loan'&&(!Array.isArray(p.sourceReceipts)||p.sourceReceipts.length))return null;
   if(key==='comparison.delta'){
    if(!Array.isArray(p?.periods)||p.periods.length!==2)return null;
    periods=p.periods;
@@ -175,11 +180,11 @@ export async function readExactRecognitionCalendarWindow(
 /** All required visible ledger windows, including both hidden comparison
  * operands. The immutable journal pins their exact source evidence set. */
 export async function verifiesRecognitionLedgerWindows(db:PoolClient,basis:WindowBasis,
- required:readonly DayRange[]|null,manifests:unknown,trust:TestTrust|undefined):Promise<boolean>{
+ required:readonly DayRange[]|null,manifests:unknown,trust:TestTrust|undefined,alreadyLockedDataset?:Dataset):Promise<boolean>{
  if(!required)return false;
  if(!required.length)return manifests===undefined;
  if(!trust||!Array.isArray(manifests)||manifests.length!==required.length)return false;
- const dataset=await operationsDataset(db,basis.ownerId);
+ const dataset=alreadyLockedDataset??await operationsDataset(db,basis.ownerId);
  for(const [index,range] of required.entries()){
   const m=manifests[index] as Manifest|undefined;
   if(!m||m.from!==range.from||m.through!==range.through||!hash.test(m.digest)||!Array.isArray(m.fileIds))return false;

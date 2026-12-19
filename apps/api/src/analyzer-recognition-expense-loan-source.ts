@@ -120,6 +120,12 @@ export function bindRecognitionExpenseLoanSource(source:RecognitionExtractionSou
   }
 }
 
+/** A new extraction with matching frame bytes cannot adopt a graph
+ * proved using a different authorized catalogue or keep it alive after retirement. */
+export function isRecognitionExpenseLoanSourceProof(proof:Proof,source:RecognitionExtractionSource):boolean{
+  return issued.get(proof)?.source===source&&isIssuedRecognitionExtractionSource(source);
+}
+
 /** Only an issued C04 graph can supply these two proofs. Caller must still
  * bind current to the existing lease/source fence and use the exact C09. */
 export function recognitionExpenseLoanSourcePlanProof(proof:Proof):Pick<PlanProof,'verifyNode'|'verifyBinding'>|null{
