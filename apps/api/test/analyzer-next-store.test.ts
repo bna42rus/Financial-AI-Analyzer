@@ -308,6 +308,31 @@ test('legacy Next historical replay requires the exact locked global snapshot an
  assert.equal(await count('commerce.analyzer_usage'),0);assert.equal(await count('commerce.ai_cost_reservation'),0);
 });
 
+test('acknowledging untouched globals preserves the signed revision and idempotent CAS semantics',async()=>{
+ const b=await body(),read=()=>within(db=>analyzerTaskContext(db,'first',{generation:b.generation}));
+ const write=(id:string,revision:number,filter:Record<string,unknown>,touched:string[])=>
+  within(db=>analyzerTaskContext(db,'first',{generation:b.generation,change:{id,revision,filter,touched}}));
+ const first=await read(),id=randomUUID(),conditions=['period','bank','accounts','categories','search'];
+ assert.deepEqual(first,{revision:0,filter:{},touched:{}});
+ const stamped=await write(randomUUID(),first.revision,{},conditions);
+ assert.deepEqual(stamped,{revision:1,filter:{},touched:{period:1,bank:1,accounts:1,categories:1,search:1}});
+ assert.deepEqual(await write(id,stamped.revision,{},[]),stamped);
+ assert.deepEqual(await write(id,stamped.revision,{},[]),stamped);
+ assert.deepEqual(await read(),stamped);
+ await assert.rejects(write(id,1,{},['period']),e=>(e as {code?:string}).code==='ACTION_REUSED');
+ await assert.rejects(write(randomUUID(),0,{},[]),e=>(e as {code?:string}).code==='AI_CONTEXT_CHANGED');
+ await pg.owner.query("UPDATE finance.analyzer_globals SET invalidated=true WHERE user_id='first'");
+ await assert.rejects(write(id,1,{},[]),e=>(e as {code?:string}).code==='AI_CONTEXT_CHANGED');
+ const fresh=await write(randomUUID(),1,{},[]);
+ assert.deepEqual(fresh,{...stamped,revision:2});
+ assert.equal((await pg.owner.query("SELECT invalidated FROM finance.analyzer_globals WHERE user_id='first'")).rows[0].invalidated,false);
+ const manual=await write(randomUUID(),2,{},['period']);
+ assert.deepEqual(manual,{...stamped,revision:3,touched:{...stamped.touched,period:3}});
+ await assert.rejects(write(id,1,{},[]),e=>(e as {code?:string}).code==='AI_CONTEXT_CHANGED');
+ const crossTab=await write(randomUUID(),3,{from:'2026-10-01'},[]);
+ assert.deepEqual(crossTab,{revision:4,filter:{from:'2026-10-01'},touched:{...stamped.touched,period:4}});
+});
+
 test('legacy Next replay does not restore an erased turn through a surviving receipt',async()=>{
  const b={...await body(),text:legacyReadQuestion},other={...await body(),text:legacyReadQuestion};
  const first=await legacyRead(b);await legacyRead(other);

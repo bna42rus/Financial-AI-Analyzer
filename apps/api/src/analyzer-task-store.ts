@@ -20,19 +20,22 @@ import { HttpError } from './types.ts';
 type Authorize = (db: PoolClient) => Promise<void>;
 const conditions = Object.keys(conditionFields) as Condition[];
 const integer = (v: unknown) => { if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw new TypeError('TASK_REVISION_INVALID'); return v; };
-async function globals(db: PoolClient, userId: string, generation: string): Promise<GlobalSnapshot> {
+async function lockedGlobals(db: PoolClient, userId: string, generation: string): Promise<{snapshot:GlobalSnapshot;rawSnapshot:unknown;invalidated:boolean}> {
   const initial = { revision: 0, filter: {}, touched: {} };
   await db.query('INSERT INTO finance.analyzer_globals(user_id,generation,snapshot,revision) VALUES($1,$2,$3,0) ON CONFLICT DO NOTHING', [userId, generation, JSON.stringify(initial)]);
   const row = (await db.query('SELECT * FROM finance.analyzer_globals WHERE user_id=$1 FOR UPDATE', [userId])).rows[0];
   if (row.generation !== generation) throw new HttpError(409, 'AI_STATE_CHANGED');
-  return globalSnapshot(row.snapshot);
+  return {snapshot:globalSnapshot(row.snapshot),rawSnapshot:row.snapshot,invalidated:row.invalidated};
+}
+async function globals(db: PoolClient, userId: string, generation: string): Promise<GlobalSnapshot> {
+  return (await lockedGlobals(db,userId,generation)).snapshot;
 }
 /** The caller holds the short prepareFinance workspace lock. Clients submit
  * touched group names, never revisions/stamps of their own choosing. */
 export async function analyzerTaskContext(db: PoolClient, userId: string, value: unknown) {
   const r = object(value, ['generation', 'change']), generation = uuid(r.generation), workspace = await prepareFinance(db, userId);
   if (workspace.generation !== generation) throw new HttpError(409, 'FINANCE_CHANGED');
-  const current = await globals(db, userId, generation);
+  const {snapshot:current,rawSnapshot,invalidated} = await lockedGlobals(db, userId, generation);
   if (r.change === undefined) return current;
   const c = object(r.change, ['id', 'revision', 'filter', 'touched']), id = uuid(c.id), expected = integer(c.revision);
   if (!Array.isArray(c.touched) || c.touched.length > conditions.length || new Set(c.touched).size !== c.touched.length) throw new TypeError('TASK_TOUCH_INVALID');
@@ -42,11 +45,18 @@ export async function analyzerTaskContext(db: PoolClient, userId: string, value:
   const prior = (await db.query('SELECT request,snapshot FROM finance.analyzer_global_change WHERE user_id=$1 AND id=$2', [userId, id])).rows[0];
   if (prior) {
     if (stableJSON(prior.request) !== stableJSON(request)) throw new HttpError(409, 'ACTION_REUSED');
-    if (current.revision !== prior.snapshot.revision) throw new HttpError(409, 'AI_CONTEXT_CHANGED');
+    if (invalidated || current.revision !== prior.snapshot.revision) throw new HttpError(409, 'AI_CONTEXT_CHANGED');
     return globalSnapshot(prior.snapshot);
   }
   if (current.revision !== expected || current.revision >= Number.MAX_SAFE_INTEGER) throw new HttpError(409, 'AI_CONTEXT_CHANGED');
   await assertReferences(db, userId, filter);
+  // A reloaded client acknowledges its visible filters with no touch. Preserve
+  // signed current results only when the exact filter is still valid and equal.
+  // Remember the change ID even for a no-op, so lost ACK/reuse remain fenced.
+  if (invalidated === false && touched.length === 0 && stableJSON(filter) === stableJSON(current.filter) && stableJSON(rawSnapshot) === stableJSON(current)) {
+    await db.query('INSERT INTO finance.analyzer_global_change(user_id,id,request,snapshot) VALUES($1,$2,$3,$4)', [userId, id, JSON.stringify(request), JSON.stringify(current)]);
+    return current;
+  }
   const revision = current.revision + 1, stamps = { ...current.touched };
   // Server also derives actual differences: omitted touch hints cannot hide a
   // changed condition; a touch with the same final value remains observable.
