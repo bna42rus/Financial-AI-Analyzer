@@ -52,9 +52,22 @@ export function nativeScenarioInputLabel(kind:ScenarioResult['kind'],field:strin
 
 const goalBudgetCapitalization='Проценты капитализируются ежемесячно до взноса в конце месяца.';
 const verifiedGoalBudgetSourceConvention='Чистый доход, расходы и отдельные обязательства одинаковы каждый месяц. Новый взнос на цель не входит в исходные расходы.';
-export function nativeScenarioAssumptionLines(r:Pick<ScenarioResult,'kind'|'assumptions'>,verifiedGoalBudget=false){
- return r.kind==='goal_budget_gap'?[...new Set([...r.assumptions,goalBudgetCapitalization,
-  ...(verifiedGoalBudget?[verifiedGoalBudgetSourceConvention]:[])])]:r.assumptions;
+// The signed version-one scenario may carry this generic scheduler line.
+// Specialize its display only for the closed scalar percentage input; other
+// recorded lines may be genuine warnings and must remain visible unchanged.
+const inheritedScenarioTiming='Сценарий по введённым условиям не меняет операции и обязательства. Равные месяцы, годовая ставка / 12, округление до копейки.';
+const scalarPercentageConditions='Сумма × процент / 100. Результат округлён до копейки. Операции и обязательства не меняются.';
+export function nativeScenarioAssumptionLines(r:Pick<ScenarioResult,'version'|'kind'|'input'|'assumptions'>,verifiedGoalBudget=false){
+ if(r.kind==='goal_budget_gap')return [...new Set([...r.assumptions,goalBudgetCapitalization,
+  ...(verifiedGoalBudget?[verifiedGoalBudgetSourceConvention]:[])])];
+ const input=r.input;
+ if(r.version==='cashneuro-scenario/1'&&r.kind==='percentage'&&input?.kind==='percentage'&&
+    Object.getPrototypeOf(input)===Object.prototype&&Reflect.ownKeys(input).length===3&&
+    ['kind','baseRubles','percent'].every(key=>Object.hasOwn(input,key))&&
+    typeof input.baseRubles==='string'&&typeof input.percent==='string'){
+  return r.assumptions.map(line=>line===inheritedScenarioTiming?scalarPercentageConditions:line);
+ }
+ return r.assumptions;
 }
 
 export function nativeScenarioMetricsText(r:Readonly<{title:string;metrics:readonly ScenarioMetric[]}>,

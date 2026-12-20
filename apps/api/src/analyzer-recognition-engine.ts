@@ -2,9 +2,10 @@ import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refr
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
 import {isRecognitionResultExplanationView} from './analyzer-recognition-read-contract.ts';
-import {bindRecognitionMatchedMonth,isIssuedRecognitionMatchedMonth,potentialRecognitionMatchedMonth,recognitionMatchedMonthAnswer,
- recognitionMatchedMonthGuide,readMatchedMonthInput,matchedMonthId,type MatchedMonthProof} from './analyzer-recognition-matched-month.ts';
-import {recognitionMatchedMonthPorts} from './analyzer-recognition-matched-month-execution.ts';
+import {bindRecognitionExplicitRelativePeriod,bindRecognitionMatchedMonth,isIssuedRecognitionCertifiedCivilComparison,
+ potentialRecognitionMatchedMonth,recognitionCertifiedCivilComparisonAnswer,recognitionMatchedMonthGuide,readMatchedMonthInput,
+ type CertifiedCivilComparisonProof} from './analyzer-recognition-matched-month.ts';
+import {recognitionCertifiedCivilComparisonPorts} from './analyzer-recognition-matched-month-execution.ts';
 import {quarterScopeSyntax} from './analyzer-recognition-quarter-scope.ts';
 import {recognitionLoanResultDisplay,potentialRecognitionLoanResult} from './analyzer-recognition-loan-result-scope.ts';
 import {isRecognitionQuotedReply} from './analyzer-recognition-cases.ts';
@@ -113,10 +114,10 @@ type SavingsTargetEditMeaning = Readonly<{
 type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
 type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
 type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
-type Meaning = MatchedMonthProof | DailyComparisonLeaf | RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type Meaning = CertifiedCivilComparisonProof | DailyComparisonLeaf | RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
-type RegisteredGraphPorts = ReturnType<typeof recognitionMatchedMonthPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
+type RegisteredGraphPorts = ReturnType<typeof recognitionCertifiedCivilComparisonPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
@@ -146,6 +147,7 @@ type Runtime = Readonly<{
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
+  writeExplicitRelativeCivilComparison?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
   writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
@@ -179,7 +181,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
+  options?: Readonly<{writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
     writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
@@ -204,6 +206,9 @@ export function createRecognitionHttpTestRuntime(
   if(options&&!deterministicOperations&&('writeDepositExplanationView' in options||'writeOwnedChoiceClarification' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeDepositExplanationView'&&key!=='writeOwnedChoiceClarification'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeExplicitRelativeCivilComparison' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeExplicitRelativeCivilComparison')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeGroupedLedgerPeriodEdit' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeGroupedLedgerPeriodEdit')?.value!==true))
@@ -244,6 +249,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeSectionChainRestore===true?{writeSectionChainRestore:true as const}:{}),
     ...(otherOptions?.writeSectionChainEdit===true?{writeSectionChainEdit:true as const}:{}),
     ...(otherOptions?.writeLoanScheduleView===true?{writeLoanScheduleView:true as const}:{}),
+    ...(otherOptions?.writeExplicitRelativeCivilComparison===true?{writeExplicitRelativeCivilComparison:true as const}:{}),
     ...(otherOptions?.writeGroupedLedgerPeriodEdit===true?{writeGroupedLedgerPeriodEdit:true as const}:{}),
     ...(otherOptions?.writeOwnedChoiceClarification===true?{writeOwnedChoiceClarification:true as const}:{}),
     ...(otherOptions?.writeDepositExplanationView===true?{writeDepositExplanationView:true as const}:{}),
@@ -716,8 +722,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let creditHead:Awaited<ReturnType<NextRecognitionPublicationContext['readRecognitionCreditModeHead']>>=null;
   let creditPorts: ReturnType<typeof recognitionCreditModePorts> | null = null;
   let quarterPorts: ReturnType<typeof recognitionQuarterCoveragePorts> | null = null;
-  let month:ReturnType<typeof bindRecognitionMatchedMonth>=null;
-  let monthPorts:ReturnType<typeof recognitionMatchedMonthPorts>|null=null;
+  let month:ReturnType<typeof bindRecognitionMatchedMonth>|ReturnType<typeof bindRecognitionExplicitRelativePeriod>=null;
+  let monthPorts:ReturnType<typeof recognitionCertifiedCivilComparisonPorts>|null=null;
   let registeredGraphPorts: RegisteredGraphPorts | null = null;
   // The explicitly counterfactual parser fixture applies only to the same
   // independently proved whole-source ledger query as before.
@@ -741,7 +747,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
       (p.mode !== 'quarter_coverage' || isIssuedRecognitionQuarterCoverage(p,source!)) &&
-      (p.mode !== 'matched_civil_months' || isIssuedRecognitionMatchedMonth(p,source!)) &&
+      (p.mode !== 'matched_civil_months' && p.mode!=='explicit_closed_relative_periods' || isIssuedRecognitionCertifiedCivilComparison(p,source!)) &&
       (p.mode !== 'weekpart' || isIssuedRecognitionWeekpart(p,source!)) &&
       (p.mode !== 'shared_ledger_period' || isIssuedRecognitionSharedPeriodLeaf(p,source!)) &&
       (p.mode !== 'daily_mean_comparison' || isIssuedRecognitionDailyComparisonLeaf(p,source!)) &&
@@ -899,6 +905,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           const parent=input&&frame.basis.checkpointHead&&!input.bankId&&!input.all?await context.readRecognitionQuarterHead?.():null;
           if(input)month=bindRecognitionMatchedMonth(issuedSource,frame.basis,budget,parent);
         }
+        if(!month&&!loanResult&&!continuation&&!freshTopic&&!glossary&&!creditHead&&!context.requiresSectionChainContinuation&&
+          runtime.writeExplicitRelativeCivilComparison===true&&deploymentScope==='test'&&runtime.certificate===null)
+          month=bindRecognitionExplicitRelativePeriod(issuedSource,frame.basis,budget);
         const loanPair=month||loanResult||continuation||freshTopic||glossary||creditHead||context.requiresSectionChainContinuation?null:
           bindRecognitionExplicitLoanComparison(issuedSource,frame.basis,budget);
         const segments=month||loanResult||continuation||freshTopic||glossary||creditHead||loanPair&&loanPair.status!=='absent'?null:independentSegments(issuedSource,budget);
@@ -937,7 +946,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           }
         } else if(month){
           if(month.status==='proven'){
-            proofs=[month];monthPorts=recognitionMatchedMonthPorts(month,issuedSource,context);registeredGraphPorts=monthPorts;
+            proofs=[month];monthPorts=recognitionCertifiedCivilComparisonPorts(month,issuedSource,context);registeredGraphPorts=monthPorts;
           }
         } else if(loanResult){
           if(loanResult.status==='proven')proofs=[loanResult];
@@ -1070,7 +1079,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
          (depositFrequency&&source&&isIssuedRecognitionDepositFrequencyGuide(depositFrequency,source))||
          (feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))||
          (loanResult?.status==='guide'&&source&&isIssuedRecognitionLoanResult(loanResult,source))||
-         (month?.status==='guide'&&source&&isIssuedRecognitionMatchedMonth(month,source)))return {
+         (month?.status==='guide'&&source&&isIssuedRecognitionCertifiedCivilComparison(month,source)))return {
         ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
           noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
@@ -1276,7 +1285,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       for (const row of staged.execution?.outputs ?? []) {
         const p = proofs.find(p => p.node.id === row.id);
         if (!p || !plan) return false;
-        if (p.mode!=='matched_civil_months'&&handledLedger(recognitionExecutionKey(p.node)) && row.outputs.some(x => x.fact.quality !== 'unavailable')) ledgerRows.push(row);
+        // Both certified civil lanes collect two independently attested
+        // window lineages below, never the ordinary single-window ledger port.
+        if (p.mode!=='matched_civil_months'&&p.mode!=='explicit_closed_relative_periods'&&
+          handledLedger(recognitionExecutionKey(p.node))&&row.outputs.some(x=>x.fact.quality!=='unavailable'))ledgerRows.push(row);
       }
       const lineage = plan && ledgerRows.length ? await ledger.readVerifiedRootLineages(plan, ledgerRows.map(row => row.id)) : null;
       for (const row of ledgerRows) {
@@ -1309,14 +1321,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       let answer: Answer;
       if(month?.status==='guide'){
         const row=staged.outcomes[0];
-        if(!source||!isIssuedRecognitionMatchedMonth(month,source)||proofs.length||plan||dispatched||transactions.size||files.size||
+        if(!source||!isIssuedRecognitionCertifiedCivilComparison(month,source)||proofs.length||plan||dispatched||transactions.size||files.size||
           staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;
         answer={registryVersion,mode:'unavailable',text:recognitionMatchedMonthGuide(month)};
       }else if(month?.status==='proven'){
         const root=staged.execution?.outputs.length===1?staged.execution.outputs[0]:undefined;
         const output=root?.outputs.length===1?root.outputs[0]:undefined;
-        const shown=recognitionMatchedMonthAnswer(staged.execution,context.basis,original);
-        if(!monthPorts||!plan||dispatched||!sourceProofCurrent()||!shown||root?.id!==matchedMonthId||
+        const shown=recognitionCertifiedCivilComparisonAnswer(staged.execution,context.basis,original);
+        if(!monthPorts||!plan||dispatched||!sourceProofCurrent()||!shown||root?.id!==month.node.id||
           output?.key!==recognitionResultKey||transactions.size||files.size)return false;
         if(output.fact.quality==='exact'){
           const lineage=await monthPorts.readVerifiedLineage(plan);if(!lineage?.statements.length)return false;

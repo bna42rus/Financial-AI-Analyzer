@@ -40,7 +40,7 @@ import {readRecognitionStatementDependencies} from './analyzer-recognition-state
 import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
 import {hasCurrentRecognitionPeriodComparisonPolicy,hasUnfilteredRecognitionComparisonOperand} from './analyzer-recognition-period-comparison-policy.ts';
 import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
-import {requiredRecognitionLedgerWindows,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
+import {requiredRecognitionLedgerWindows,isRecognitionCertifiedCivilComparisonExecution,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,isStrictCalculatorProtocol,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
@@ -130,7 +130,7 @@ export function isAuthenticatedRecognitionPublication(value:unknown){
  return !!value&&typeof value==='object'&&authenticatedPublicationHandles.has(value);
 }
 
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -512,12 +512,14 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
-  if(stored.staged.execution?.outputs.some(root=>root.id==='matched-civil-months')){
+  if(isRecognitionCertifiedCivilComparisonExecution(stored.staged.execution)){
    const m=await import('./analyzer-recognition-matched-month.ts');
-   const body=m.matchedMonthExecutionBody(stored.staged.execution,recordedBasis,row.request.body.text);
-   const answer=m.recognitionMatchedMonthAnswer(stored.staged.execution,recordedBasis,row.request.body.text);
-   const fact=stored.staged.execution.outputs[0]?.outputs[0]?.fact;
-   if(!body||!answer||!currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
+   const body=m.certifiedCivilComparisonBody(stored.staged.execution,recordedBasis,row.request.body.text);
+   const answer=m.recognitionCertifiedCivilComparisonAnswer(stored.staged.execution,recordedBasis,row.request.body.text);
+   const fact=stored.staged.execution?.outputs[0]?.outputs[0]?.fact;
+   if(!body||!answer||body.explicit&&(!explicitRelativeCivilEnabled||deterministic||recordedBasis.certificate!==recognitionDigest(null)||
+      !m.verifiesExplicitRelativeCivilStaging(stored.staged,recordedBasis,row.request.body.text))||
+    !currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
     (body.kind==='exact'?(fact?.quality!=='exact'||fact.provenance.dependencyDigest!==recognitionDigest(deps)||
      fact.provenance.fileDigest!==recognitionDigest([...statementFiles].sort())):hasDependencies)||
     !isDeepStrictEqual(stored.reply.answer,{...answer,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))

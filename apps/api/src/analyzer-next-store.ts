@@ -112,6 +112,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeDepositExplanationView?:true;
  writeOwnedChoiceClarification?:true;
  writeGroupedLedgerPeriodEdit?:true;
+ writeExplicitRelativeCivilComparison?:true;
  writeSectionChainEdit?:true;
  writeSectionChainRestore?:true;
  savingsTargetEditFixtureRequestId?:string;
@@ -336,7 +337,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const writesGroupedPeriodEdit=!!publication&&transport?.writeGroupedLedgerPeriodEdit===true&&transport.certificate===null&&
   provider?.environment==='test'&&provider.policy.projectId.startsWith('test/')&&!!finalSession;
  const ownedChoiceApi=writesOwnedChoice?await import('./analyzer-recognition-owned-choice.ts'):undefined;
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit);
+ const writesExplicitRelativeCivil=!deterministic&&provider?.environment==='test'&&
+  transport?.writeExplicitRelativeCivilComparison===true&&transport.certificate===null;
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
  // Conservative cheap filter before loading the separate C04 interpreter.
@@ -1940,12 +1943,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         !q.validatesQuarterCoveragePublication(staged,basis,body.text,dependencies,statementFiles,edit??undefined)||
         !isDeepStrictEqual(answerInput,q.quarterCoverageAnswer(staged.execution)))return fail('NEXT_RESULT_INVALID');
      }
-     if(staged.execution?.outputs.some(row=>row.id==='matched-civil-months')){
+     if(ledgerCalendar!.isRecognitionCertifiedCivilComparisonExecution(staged.execution)){
       const m=await import('./analyzer-recognition-matched-month.ts');
-      const monthBody=m.matchedMonthExecutionBody(staged.execution,basis,body.text);
-      const fact=staged.execution.outputs[0]?.outputs[0]?.fact;
-      if(!monthBody||receipt.calls.length||receipt.route||
-       !isDeepStrictEqual(answerInput,m.recognitionMatchedMonthAnswer(staged.execution,basis,body.text))||
+      const monthBody=m.certifiedCivilComparisonBody(staged.execution,basis,body.text);
+      const fact=staged.execution?.outputs[0]?.outputs[0]?.fact;
+      if(!monthBody||monthBody.explicit&&(!writesExplicitRelativeCivil||
+         !m.verifiesExplicitRelativeCivilStaging(staged,basis,body.text))||receipt.calls.length||receipt.route||
+       !isDeepStrictEqual(answerInput,m.recognitionCertifiedCivilComparisonAnswer(staged.execution,basis,body.text))||
        (monthBody.kind==='exact'?(fact?.quality!=='exact'||fact.provenance.dependencyDigest!==recognition.wire.recognitionDigest(dependencies)||
         fact.provenance.fileDigest!==recognition.wire.recognitionDigest(statementFiles)):(dependencies.length||statementFiles.length)))return fail('NEXT_RESULT_INVALID');
      }

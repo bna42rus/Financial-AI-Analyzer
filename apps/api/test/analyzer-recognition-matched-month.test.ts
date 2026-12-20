@@ -5,8 +5,11 @@ import {matchedCivilMonthPeriods} from '../../../packages/analyzer/src/civil-day
 import {matchedMonthPeriods} from '../../../packages/analyzer/src/next/period.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {bindRecognitionMatchedMonth,deriveMatchedMonthCalendar,halfOpenMatchedMonthRange,isIssuedRecognitionMatchedMonth,
+import {bindRecognitionExplicitRelativePeriod,bindRecognitionMatchedMonth,certifiedCivilComparisonBody,deriveMatchedMonthCalendar,halfOpenMatchedMonthRange,isIssuedRecognitionMatchedMonth,
  readMatchedMonthInput,sameMatchedMonthOperandDay} from '../src/analyzer-recognition-matched-month.ts';
+import {explicitRelativeCivilCalendar,explicitRelativeCivilLocator,explicitRelativeCivilPolicy,explicitRelativeCivilRoot,readExplicitRelativeCivilInput} from '../src/analyzer-recognition-explicit-relative-period.ts';
+import {percentageChange} from '../../../packages/finance-core/src/overview.ts';
+import type {NextRecognitionStaged} from '../src/analyzer-next-store.ts';
 import {compileRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
 import {recognitionDigest,recognitionWire,type JsonObject} from '../src/analyzer-recognition-wire.ts';
 
@@ -91,4 +94,75 @@ test('unclosed day, no complete day, unknown prior scope and unsupported phrases
   complete.replace('таким же','всем'),complete.replace('дней','недель'),
  ])assert.equal(readMatchedMonthInput(text),null,text);
  assert.equal(bindRecognitionMatchedMonth(extraction(complete,base,[{id:'collision',name:'Расходы',role:'account'}]).source,base,budget()),null);
+});
+
+const relativeBasis={...base,asOf:'2025-11-09T12:00:00.000Z'};
+const relativeMonth='На сколько процентов изменились расходы за октябрь 2025 года относительно сентября 2025 года?';
+const relativeDays='Процентное изменение доходов с 2025-08-03 по 2025-08-05 относительно 10–12 августа 2025 года';
+
+test('closed relative comparison owns target and denominator in original direction regardless of dates and day count',async()=>{
+ for(const [text,metric,target,previous,days] of [
+  [relativeMonth,'expenses','2025-10-01','2025-09-01',[31,30]],
+  ['Каково относительное изменение доходов за сентябрь 2025 года по сравнению с октябрём 2025 года?','income','2025-09-01','2025-10-01',[30,31]],
+  [relativeDays,'income','2025-08-03','2025-08-10',[3,3]],
+  ['На сколько процентов изменились траты с 10 по 12 августа 2025 года относительно с 2025-08-03 по 2025-08-05?','expenses','2025-08-10','2025-08-03',[3,3]],
+ ] as const){
+  const {source,frame}=extraction(text,relativeBasis),p=bindRecognitionExplicitRelativePeriod(source,relativeBasis,budget());
+  assert.ok(p,text+' '+JSON.stringify(readExplicitRelativeCivilInput(text)));
+  assert.equal(p.mode,'explicit_closed_relative_periods');assert.equal(p.node.id,explicitRelativeCivilRoot);
+  assert.equal(p.query.metric,metric);assert.equal(p.query.filter.from,target);assert.equal(p.query.options?.comparisonPeriod?.from,previous);
+  assert.deepEqual([p.calendar.days,p.calendar.baseDays],days);
+  assert.equal(p.obligations.find(o=>o.atom.role==='base_denominator_window')?.start,p.input.spans.base.start);
+  const proof=await compileRecognitionPlan({nodes:[p.node],bindings:[],...frame,basis:relativeBasis},
+   {current:async()=>true,verifyNode:async()=>true,verifyBinding:async()=>false},budget());
+  assert.ok(proof.envelope);assert.deepEqual(proof.envelope.plan.outputs,[{ref:explicitRelativeCivilRoot,output:'result.display'}]);
+  assert.equal(isIssuedRecognitionMatchedMonth(p,source),true);assert.equal(isIssuedRecognitionMatchedMonth(structuredClone(p),source),false);
+  retireRecognitionExtractionSource(source);assert.equal(isIssuedRecognitionMatchedMonth(p,source),false);
+ }
+});
+
+test('relative request never chooses a year, direction, length, filter or still-open window',()=>{
+ const open={...relativeBasis,asOf:'2025-10-31T12:00:00.000Z'};
+ for(const [text,basis] of [
+  [relativeMonth,open],[relativeMonth.replace('относительно','и'),relativeBasis],
+  [relativeMonth.replace('сентября 2025 года','сентября'),relativeBasis],
+  [relativeDays.replace('10–12 августа','10–13 августа'),relativeBasis],
+  [relativeDays.replace('10–12 августа','4–6 августа'),relativeBasis],
+  [relativeDays.replace('10–12 августа','октябрь'),relativeBasis],
+  [relativeDays.replace('2025-08-05','2025-08-32'),relativeBasis],
+  [relativeMonth+' Только по Т-Банку.',relativeBasis],
+  [relativeMonth+' И переведи деньги.',relativeBasis],
+  [relativeMonth.replace('расходы','расходы и доходы'),relativeBasis],
+  [relativeMonth,{...relativeBasis,checkpointHead:'head',checkpointMac:'checkpoint'}],
+  [relativeMonth,{...relativeBasis,globalRevision:2}],[relativeMonth,{...relativeBasis,ownedChoiceVersion:'pending-choice'}],
+ ] as const)assert.equal(bindRecognitionExplicitRelativePeriod(extraction(text,basis).source,basis,budget()),null,text);
+ assert.equal(bindRecognitionExplicitRelativePeriod(extraction(relativeMonth,relativeBasis,[{id:'collision',name:'Расходы',role:'account'}]).source,relativeBasis,budget()),null);
+ const a=readExplicitRelativeCivilInput(relativeMonth)!;
+ assert.equal(explicitRelativeCivilCalendar(a,relativeBasis.asOf,'not-a-timezone'),null);
+});
+
+test('the existing R-04 arithmetic uses signed minor units, positive base and deterministic truncation',()=>{
+ for(const [target,base,expected] of [['40000','30000','33.33'],['30000','40000','-25.00'],['1','3','-66.66'],
+  ['0','40000','-100.00'],['40000','0',null],['40000','-10',null],['-30000','40000','-175.00'],
+  ['9223372036854775808','9223372036854775807','0.00'], ['900000000000000000000','300000000000000000000','200.00']] as const)
+  assert.equal(percentageChange(target,base),expected);
+});
+
+test('relative display requires the exact direction, canonical signed type, and intact raw months',()=>{
+ const p=bindRecognitionExplicitRelativePeriod(extraction(relativeMonth,relativeBasis).source,relativeBasis,budget())!;
+ const base=p.query.options?.comparisonPeriod,root=explicitRelativeCivilRoot;
+ const candidate={status:'ok',outputs:[{id:root,status:'ok',outputs:[{key:'result.display',fact:{producer:root,quality:'exact',
+  type:'display_result',role:'display',referenceEligible:false,value:{query:p.query,comparisonFilter:base,
+   analysis:{version:'cashneuro-analysis/1',statistic:'sum',unit:'money',value:'40000',sum:'40000',count:1,
+    mean:null,median:null,minimum:null,maximum:null,notes:[],comparison:{previousValue:'30000',difference:'10000',percentageChange:'33.33'}}},
+  provenance:{locator:explicitRelativeCivilLocator,owner:'ledger',source:'workspace_ledger',unit:'RUB',stepId:root,
+   metric:'expenses',policy:explicitRelativeCivilPolicy,grain:'month',asOf:relativeBasis.asOf,timezone:relativeBasis.timezone,
+   periods:[p.calendar.current,p.calendar.base].map(halfOpenMatchedMonthRange),basisDigest:p.frame.basisDigest}}}]}]};
+ const validate=(v:unknown,text=relativeMonth)=>certifiedCivilComparisonBody(v as NextRecognitionStaged['execution'],relativeBasis,text);
+ assert.equal(validate(candidate)?.kind,'exact');
+ const revised=structuredClone(candidate);revised.outputs[0]!.outputs[0]!.fact.value.analysis.comparison.percentageChange='100.00';
+ assert.equal(validate(revised),null);
+ const foreignUnits=structuredClone(candidate);foreignUnits.outputs[0]!.outputs[0]!.fact.provenance.unit='USD';
+ assert.equal(validate(foreignUnits),null);
+ assert.equal(validate(candidate,relativeMonth.replace('октябрь 2025 года относительно сентября','сентябрь 2025 года относительно октября')),null);
 });

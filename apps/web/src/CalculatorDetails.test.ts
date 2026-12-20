@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { calculateFinancial, calculatorText } from '../../../packages/analyzer/src/calculators';
+import type { CalculatorResult } from '../../../packages/analyzer/src/calculators';
 import { nativeGoalBudgetRecognitionPresentation } from '../../../packages/analyzer/src/native-calculation-text';
 import { CalculatorDetails } from './CalculatorDetails';
 import { recognitionNativeLead } from './recognition-native-lead';
@@ -28,6 +29,54 @@ describe('independent savings alternatives details',()=>{
   expect(details).toContain('применяются независимо к одной исходной сумме, не складываются');
   expect(details).toContain('должна исключать защищённые расходы');
   expect(value).toEqual(snapshot);
+ });
+});
+
+describe('standalone RUB percentage details',()=>{
+ const rawTiming='Сценарий по введённым условиям не меняет операции и обязательства. Равные месяцы, годовая ставка / 12, округление до копейки.';
+ const formula='Сумма × процент / 100. Результат округлён до копейки. Операции и обязательства не меняются.';
+ const render=(value:CalculatorResult)=>renderToStaticMarkup(createElement(CalculatorDetails,{value,showChart:false}));
+ const percentage=()=>{
+  const value=calculateFinancial({kind:'percentage',baseRubles:'2310.00',percent:'14.50'});
+  if(value.kind!=='percentage'||value.input.kind!=='percentage')throw new Error('test expected scalar percentage');return value;
+ };
+ it('renders the formula and exact values without pretending to use months or an annual rate',()=>{
+  const value=percentage(),snapshot=structuredClone(value);
+  expect(value.assumptions).toEqual([rawTiming]);
+  const html=render(value);
+  expect(html).toContain(formula);
+  expect(html).toContain('<dt>Сумма, ₽</dt><dd>2310.00</dd>');
+  expect(html).toContain('<dt>Процент</dt><dd>14.50</dd>');
+  expect(html).toContain('<dt>Доля от суммы</dt><dd>334,95 ₽</dd>');
+  expect(html).not.toMatch(/равные месяцы|годовая ставка|<table/iu);
+  expect(value).toEqual(snapshot);
+ });
+ it('preserves independent warnings and never rewrites an unfamiliar combined line',()=>{
+  const value=percentage(),qualifier='Дополнительное ограничение по данным.',combined=rawTiming+' '+qualifier;
+  const html=render({...value,assumptions:[qualifier,rawTiming,combined]});
+  expect(html).toContain(`<li>${qualifier}</li><li>${formula}</li><li>${combined}</li>`);
+  expect(render({...value,assumptions:[qualifier]})).not.toContain(formula);
+ });
+ it('keeps existing conditions for unknown versions, extended inputs, and a different result kind',()=>{
+  const value=percentage();
+  for(const candidate of [
+   {...value,version:'cashneuro-scenario/2'},
+   {...value,input:{...value.input,months:3}},
+   {...value,input:{kind:'percentage',baseRubles:'2310.00',percent:14.5}},
+   {...value,input:{...value.input,kind:'reserve'}},
+   {...value,kind:'future_percentage'},
+  ]){
+   const html=render(candidate as unknown as CalculatorResult);
+   expect(html).toContain(rawTiming);
+   expect(html).not.toContain(formula);
+  }
+ });
+ it('keeps true periodic assumptions and warnings for a monthly savings scenario',()=>{
+  const value=calculateFinancial({kind:'savings_goal',targetRubles:'1500',initialRubles:'0',annualRatePercent:'12',months:3});
+  const html=render(value);
+  expect(html).toContain(rawTiming);
+  expect(html).toContain('Ставка — условие сценария, не гарантированная доходность.');
+  expect(html).not.toContain(formula);
  });
 });
 

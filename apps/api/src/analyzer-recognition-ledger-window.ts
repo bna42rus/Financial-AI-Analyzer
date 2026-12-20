@@ -1,4 +1,5 @@
-import {isRecognitionMatchedMonthExecution,matchedMonthExecutionBody} from './analyzer-recognition-matched-month.ts';
+import {isRecognitionCertifiedCivilComparisonExecution,certifiedCivilComparisonBody} from './analyzer-recognition-matched-month.ts';
+export {isRecognitionCertifiedCivilComparisonExecution} from './analyzer-recognition-matched-month.ts';
 import {inspectQuarterCoverageExecution,isQuarterCoverageExecution,quarterCoverageUnavailable} from './analyzer-recognition-quarter-coverage.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {isRecognitionLedgerBank,type RecognitionLedgerBank} from './analyzer-recognition-read-contract.ts';
@@ -100,8 +101,8 @@ export function recognitionCalendarBankDataset(dataset:Dataset,bankId:Recognitio
  * have distinct output owners/keys; they do not depend on statements. */
 export function requiredRecognitionLedgerWindows(execution:NextRecognitionStaged['execution']):readonly RecognitionLedgerWindow[]|null{
  const required=new Map<string,RecognitionLedgerWindow>();
- if(isRecognitionMatchedMonthExecution(execution)){
-  const decoded=matchedMonthExecutionBody(execution);
+ if(isRecognitionCertifiedCivilComparisonExecution(execution)){
+  const decoded=certifiedCivilComparisonBody(execution);
   return decoded?(decoded.kind==='exact'?[...decoded.windows].sort(order):[]):null;
  }
  if(isQuarterCoverageExecution(execution)){

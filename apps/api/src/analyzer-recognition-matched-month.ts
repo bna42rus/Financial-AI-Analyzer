@@ -11,6 +11,10 @@ import {recognitionExecutionDescriptors,recognitionExecutionKey,recognitionResul
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {proveRecognitionDailyCalendarDays} from './analyzer-recognition-ledger-daily.ts';
+import {readRecognitionLedgerComparisonPeriod} from './analyzer-recognition-ledger-binding.ts';
+import {explicitRelativeCivilCalendar,explicitRelativeCivilLocator,explicitRelativeCivilPolicy,explicitRelativeCivilRoot,
+ explicitRelativeCivilRangeDays,readExplicitRelativeCivilInput,type ExplicitRelativeCivilGrain,type ExplicitRelativeCivilInput}
+ from './analyzer-recognition-explicit-relative-period.ts';
 import {isIssuedRecognitionQuarterHead,type NextRecognitionStaged} from './analyzer-next-store.ts';
 import type {QuarterRecipe} from './analyzer-recognition-quarter-coverage.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
@@ -27,6 +31,7 @@ const registered=recognitionResultKey==='result.display'&&recognitionExecutionDe
 type Range=Readonly<{from:string;through:string}>;
 type Period=Readonly<{start:string;end:string}>;
 type Calendar=Readonly<{today:string;days:number;current:Range;base:Range}>;
+type ExplicitCalendar=Calendar&Readonly<{baseDays:number}>;
 type Policy='inclusive'|'completed';
 type Metric='expenses'|'income';
 type Span=Readonly<{start:number;end:number}>;
@@ -34,11 +39,14 @@ type Input=Readonly<{metric:Metric;policy:Policy;bankId?:RecognitionLedgerBank;a
  spans:Readonly<{action:Span;metric:Span;current:Span;base:Span;scope?:Span}>}>;
 type Frame=RecognitionExtractionSource['frame'];
 type Obligation=Parameters<typeof import('./analyzer-recognition-coverage.ts').compareRecognitionCoverage>[0]['obligations'][number];
-export type MatchedMonthProof=Readonly<{status:'proven';mode:'matched_civil_months';frame:Frame;node:VerifiedRecognitionNode;
- expectedTask:JsonObject;semantic:RecognitionSemantic;obligations:readonly Obligation[];
- input:Input;calendar:Calendar;query:Query}>;
+type CivilComparisonProof=Readonly<{status:'proven';frame:Frame;node:VerifiedRecognitionNode;
+ expectedTask:JsonObject;semantic:RecognitionSemantic;obligations:readonly Obligation[];query:Query}>;
+export type MatchedMonthProof=CivilComparisonProof&Readonly<{mode:'matched_civil_months';input:Input;calendar:Calendar}>;
+export type ExplicitRelativePeriodProof=CivilComparisonProof&Readonly<{mode:'explicit_closed_relative_periods';
+ input:ExplicitRelativeCivilInput&Readonly<{bankId?:never}>;calendar:ExplicitCalendar}>;
+export type CertifiedCivilComparisonProof=MatchedMonthProof|ExplicitRelativePeriodProof;
 type Guide=Readonly<{status:'guide';reason:'open_day'|'month_start'|'unknown_prior_scope';frame:Frame}>;
-const owned=new WeakMap<MatchedMonthProof|Guide,{source:RecognitionExtractionSource;parent?:QuarterRecipe}>();
+const owned=new WeakMap<CertifiedCivilComparisonProof|Guide,{source:RecognitionExtractionSource;parent?:QuarterRecipe}>();
 const day=86_400_000;
 const h='[ \\t\\u00a0\\u202f]';
 const current='(?:(?:этот|текущий)'+h+'+неполный'+h+'+месяц|(?:заверш[её]нные|полные прошедшие|прошедшие полные)'+h+
@@ -90,10 +98,10 @@ export function deriveMatchedMonthCalendar(basis:JsonObject,policy:Policy):Calen
   return paired&&{today,...paired};
  }catch{return null;}
 }
-function nodeFor(value:Input,calendar:Calendar):VerifiedRecognitionNode{
+function nodeFor(value:Pick<Input,'metric'|'bankId'>,calendar:Calendar,id:string=matchedMonthId):VerifiedRecognitionNode{
  const period={field:'period',op:'eq',value:halfOpenMatchedMonthRange(calendar.current)};
  const rows=value.bankId?{and:[period,{field:'bank',op:'eq',value:value.bankId}]}:period;
- return {id:matchedMonthId,...matchedMonthSignature,visible:true,proof:'true',conditions:{rows},
+ return {id,...matchedMonthSignature,visible:true,proof:'true',conditions:{rows},
   parameters:{[metricKey]:value.metric,[comparison]:'custom',[comparisonPeriod]:halfOpenMatchedMonthRange(calendar.base)},
   requestedOutputs:[recognitionResultKey]};
 }
@@ -142,11 +150,59 @@ export function bindRecognitionMatchedMonth(source:RecognitionExtractionSource,b
   owned.set(proof,{source,...(inherited&&!input.all&&!input.bankId?{parent:parent!}:{})});return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
-export function isIssuedRecognitionMatchedMonth(proof:MatchedMonthProof|Guide,source:RecognitionExtractionSource){
+/** Only a fresh explicit TEST request can enter this proof from HTTP. A
+ * naked tuple of dates is never an issued proof or a competing window read. */
+export function bindRecognitionExplicitRelativePeriod(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(!registered||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
+  !hasExplicitRelativeCivilBasis(basis)||basis.registryVersion!==recognitionWire.registry.version||
+  basis.registryHash!==recognitionWire.registryHash)return null;
+ const {text,lexical,syntax,incomplete}=source.evidence;
+ try{
+  budget.tick(text.length+lexical.length);
+  if(syntax.length||incomplete.length||lexical.some(x=>x.quoted||x.kind==='entity'))return null;
+  const input=readExplicitRelativeCivilInput(text);
+  if(!input||!lexical.some(x=>x.kind==='metric'&&x.key===input.metric&&
+    x.start===input.spans.metric.start&&x.end===input.spans.metric.end))return null;
+  const calendar=explicitRelativeCivilCalendar(input,basis.asOf as string,basis.timezone as string);
+  if(!calendar)return null;
+  for(const [role,period,days] of [['target',calendar.current,calendar.days],['base',calendar.base,calendar.baseDays]] as const){
+   const span=input.spans[role],window=halfOpenMatchedMonthRange(period);
+   const existing=readRecognitionLedgerComparisonPeriod(source,basis,{id:'relative-period-'+role,...span},budget);
+   if(existing.status!=='proved_period'||!same(existing.period,window)||
+    proveRecognitionDailyCalendarDays(window,basis.timezone as string,budget)!==days)return null;
+  }
+  const id=explicitRelativeCivilRoot,node=nodeFor(input,calendar,id);
+  const task={...matchedMonthSignature,conditions:node.conditions,parameters:node.parameters};
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
+  if(!same(task,semantic.tasks[0]))return null;
+  const obligation=(name:string,span:Span,kind:Obligation['atom']['kind'],path:Obligation['atom']['path'],v:JsonValue):Obligation=>
+   ({id:id+':'+name,...span,atom:{branch:id,owner:'ledger',kind,path,normalized:v,role:name,unit:null,
+     polarity:'positive',scope:'known_workspace_accounts'}});
+  const proof:ExplicitRelativePeriodProof=freezeRecognitionValue({status:'proven',mode:'explicit_closed_relative_periods',
+   frame:source.frame,node,semantic,expectedTask:semantic.tasks[0]!,input,calendar,query:matchedQuery(input,calendar),obligations:[
+    obligation('relative_change_request',input.spans.action,'intent',['action'],'compute'),
+    obligation('metric',input.spans.metric,'parameter',['parameters',metricKey],input.metric),
+    obligation('target_window',input.spans.target,'condition',['conditions','rows'],node.conditions!.rows!),
+    obligation('base_denominator_window',input.spans.base,'parameter',['parameters',comparisonPeriod],node.parameters![comparisonPeriod]!),
+    obligation('explicit_target_relative_to_base',input.spans.operator,'parameter',['parameters',comparison],'custom'),
+   ]});
+  owned.set(proof,{source});return proof;
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
+export function hasExplicitRelativeCivilBasis(basis:JsonObject){
+ return recognitionHasUnfilteredLedgerScope(basis)&&basis.checkpointHead===null&&basis.checkpointMac===null&&
+  typeof basis.timezone==='string'&&typeof basis.asOf==='string'&&Object.keys(basis).every(k=>
+   !k.startsWith('clarification')&&!k.startsWith('ownedChoice')&&
+   !['cashInspectionView','loanScheduleView','depositExplanationView','depositEdit','plannedObligationView','loanTermsVersion',
+     'sectionChainEdit','sectionChainRestore','savingsTargetEdit','expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter',
+     'recurringHistoryAdapter'].includes(k));
+}
+export function isIssuedRecognitionCertifiedCivilComparison(proof:CertifiedCivilComparisonProof|Guide,source:RecognitionExtractionSource){
  const grant=owned.get(proof);
  return grant?.source===source&&proof.frame===source.frame&&isIssuedRecognitionExtractionSource(source)&&
   (!grant.parent||isIssuedRecognitionQuarterHead(grant.parent,source.frame));
 }
+export const isIssuedRecognitionMatchedMonth=isIssuedRecognitionCertifiedCivilComparison;
 export function recognitionMatchedMonthGuide(proof:Guide){
  if(proof.reason==='unknown_prior_scope')return 'Уточните область сравнения: по всем счетам или по конкретному банку. Я не меняю область предыдущего отчёта молча.';
  if(proof.reason==='month_start')return 'В этом месяце ещё нет завершённых календарных дней, которые можно сравнить.';
@@ -170,35 +226,98 @@ function payload(raw:unknown,expected:Query){
  };
  return same(a,analysis)?{query:expected,analysis}:null;
 }
+export function hasExplicitRelativeCivilExecution(execution:Execution){
+ return !!execution?.outputs.some(row=>row.id===explicitRelativeCivilRoot||row.outputs.some(({fact})=>
+  fact.quality!=='unavailable'&&fact.provenance.locator===explicitRelativeCivilLocator));
+}
+export function isRecognitionCertifiedCivilComparisonExecution(execution:Execution){
+ return hasExplicitRelativeCivilExecution(execution)||!!execution?.outputs.some(row=>row.id===matchedMonthId);
+}
 export function isRecognitionMatchedMonthExecution(execution:Execution){
  return !!execution?.outputs.some(row=>row.id===matchedMonthId);
 }
-export function matchedMonthExecutionBody(execution:Execution,basis?:JsonObject,text?:string){
- const root=execution?.outputs.length===1?execution.outputs[0]:undefined,out=root?.outputs.length===1?root.outputs[0]:undefined;
- const fact=out?.fact;
- if(!root||root.id!==matchedMonthId||out?.key!==recognitionResultKey||!fact||text!==undefined&&!readMatchedMonthInput(text))return null;
- if(root.status==='unavailable'&&execution?.status==='unavailable'&&fact.quality==='unavailable'&&fact.reason==='ledger_matched_scope_unverified')
-  return {kind:'unavailable' as const};
- if(root.status!=='ok'||execution?.status!=='ok'||fact.quality!=='exact'||fact.type!=='display_result'||fact.role!=='display'||fact.referenceEligible||
-  fact.provenance.owner!=='ledger'||fact.provenance.locator!==matchedMonthLocator||fact.provenance.source!=='workspace_ledger'||
-  fact.provenance.unit!=='RUB'||fact.provenance.stepId!==matchedMonthId||fact.producer!==matchedMonthId)return null;
- const p=fact.provenance,bankId=p.bankId,policy=p.policy,metric=p.metric;
- if((bankId!==undefined&&!isRecognitionLedgerBank(bankId))||(policy!=='inclusive'&&policy!=='completed')||(metric!=='expenses'&&metric!=='income')||
-    typeof p.asOf!=='string'||typeof p.timezone!=='string')return null;
- const calendar=deriveMatchedMonthCalendar({asOf:p.asOf,timezone:p.timezone},policy);
- const input:Pick<Input,'metric'|'bankId'|'policy'>|null=text===undefined?{metric,policy,...(bankId?{bankId}:{})}:readMatchedMonthInput(text);
- if(!calendar||!input||input.metric!==metric||input.bankId!==bankId||input.policy!==policy||calendar.current.through>=calendar.today||
-    !same(p.periods,[halfOpenMatchedMonthRange(calendar.current),halfOpenMatchedMonthRange(calendar.base)])||
-    (basis&&(p.asOf!==basis.asOf||p.timezone!==basis.timezone||p.basisDigest!==recognitionDigest(basis))))return null;
- const value=payload(fact.value,matchedQuery(input,calendar));
- return value&&{kind:'exact' as const,value,calendar,bankId,windows:matchedMonthWindows(calendar,bankId)};
+function inclusivePeriod(raw:unknown):Range|null{
+ if(!isObject(raw)||Object.keys(raw).length!==2||typeof raw.start!=='string'||typeof raw.end!=='string'||
+    !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u.test(raw.start)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u.test(raw.end))return null;
+ const end=Date.parse(raw.end);
+ if(!Number.isFinite(end)||iso(end)!==raw.end)return null;
+ const period={from:raw.start,through:iso(end-day)};
+ return explicitRelativeCivilRangeDays(period)?period:null;
 }
-export function recognitionMatchedMonthAnswer(execution:Execution,basis?:JsonObject,text?:string):Answer|null{
- const view=matchedMonthExecutionBody(execution,basis,text);
+export function certifiedCivilComparisonBody(execution:Execution,basis?:JsonObject,text?:string){
+ const root=execution?.outputs.length===1?execution.outputs[0]:undefined,out=root?.outputs.length===1?root.outputs[0]:undefined;
+ const fact=out?.fact,explicit=root?.id===explicitRelativeCivilRoot;
+ if(!root||(!explicit&&root.id!==matchedMonthId)||out?.key!==recognitionResultKey||!fact)return null;
+ const parsed=text===undefined?undefined:explicit?readExplicitRelativeCivilInput(text):readMatchedMonthInput(text);
+ if(parsed===null||explicit&&basis&&!hasExplicitRelativeCivilBasis(basis))return null;
+ if(root.status==='unavailable'&&execution?.status==='unavailable'&&fact.quality==='unavailable'&&
+    fact.reason===(explicit?'ledger_explicit_relative_windows_unverified':'ledger_matched_scope_unverified')){
+  if(explicit&&basis&&text!==undefined&&(!parsed||!('target' in parsed)||
+   !explicitRelativeCivilCalendar(parsed,basis.asOf as string,basis.timezone as string)))return null;
+  return {kind:'unavailable' as const,explicit};
+ }
+ const locator=explicit?explicitRelativeCivilLocator:matchedMonthLocator;
+ if(root.status!=='ok'||execution?.status!=='ok'||fact.quality!=='exact'||fact.type!=='display_result'||fact.role!=='display'||fact.referenceEligible||
+  fact.provenance.owner!=='ledger'||fact.provenance.locator!==locator||fact.provenance.source!=='workspace_ledger'||
+  fact.provenance.unit!=='RUB'||fact.provenance.stepId!==root.id||fact.producer!==root.id)return null;
+ const p=fact.provenance,bankId=p.bankId,policy=p.policy,metric=p.metric,asOf=p.asOf,timezone=p.timezone;
+ if((bankId!==undefined&&!isRecognitionLedgerBank(bankId))||(metric!=='expenses'&&metric!=='income')||
+    typeof asOf!=='string'||typeof timezone!=='string'||
+    (basis&&(asOf!==basis.asOf||timezone!==basis.timezone||p.basisDigest!==recognitionDigest(basis))))return null;
+ if(explicit){
+  const grain=p.grain as ExplicitRelativeCivilGrain;
+  if(bankId!==undefined||policy!==explicitRelativeCivilPolicy||!Array.isArray(p.periods)||p.periods.length!==2)return null;
+  const target=inclusivePeriod(p.periods[0]),base=inclusivePeriod(p.periods[1]);
+  if(!target||!base||parsed&&(!('target' in parsed)||parsed.metric!==metric||parsed.grain!==grain||!same(parsed.target,target)||!same(parsed.base,base)))return null;
+  const calendar=explicitRelativeCivilCalendar({target,base,grain},asOf,timezone);
+  const value=calendar&&payload(fact.value,matchedQuery({metric},calendar));
+  return value&&calendar&&{kind:'exact' as const,explicit:true as const,value,calendar,bankId:undefined,
+   windows:matchedMonthWindows(calendar)};
+ }
+ if((policy!=='inclusive'&&policy!=='completed')||parsed&&(!('policy' in parsed)||parsed.metric!==metric||parsed.bankId!==bankId||parsed.policy!==policy))return null;
+ const calendar=deriveMatchedMonthCalendar({asOf,timezone},policy);
+ if(!calendar||calendar.current.through>=calendar.today||!same(p.periods,[halfOpenMatchedMonthRange(calendar.current),halfOpenMatchedMonthRange(calendar.base)]))return null;
+ const value=payload(fact.value,matchedQuery({metric,bankId},calendar));
+ return value&&{kind:'exact' as const,explicit:false as const,value,calendar,bankId,windows:matchedMonthWindows(calendar,bankId)};
+}
+/** Additional C10 custody for the opt-in recipe. It uses the same already
+ * issued comparison window type but cannot borrow a producer, signed raw
+ * scope or plan from another comparison or from an optional model route. */
+export function verifiesExplicitRelativeCivilStaging(staged:NextRecognitionStaged,basis:JsonObject,text:string){
+ const input=readExplicitRelativeCivilInput(text),execution=staged.execution;
+ if(!input||!hasExplicitRelativeCivilBasis(basis)||!execution||!staged.planDigest||
+  execution.metrics.invocations!==1||execution.metrics.materializations!==0||execution.nodeStates.length!==1||
+  !same(execution.nodeStates[0],[explicitRelativeCivilRoot,execution.status])||staged.outcomes.length!==1)return false;
+ const calendar=explicitRelativeCivilCalendar(input,basis.asOf as string,basis.timezone as string),branch=staged.outcomes[0];
+ const root=execution.outputs[0],fact=root?.outputs[0]?.fact;
+ if(!calendar||!branch||branch.status!=='semantic_ready'||!same(branch.nodes,[nodeFor(input,calendar,explicitRelativeCivilRoot)])||
+  branch.pendingClarification!==undefined||branch.output!==undefined||!fact)return false;
+ if(fact.quality==='unavailable')return execution.status==='unavailable';
+ const p=fact.provenance;
+ return execution.status==='ok'&&fact.quality==='exact'&&fact.output===recognitionResultKey&&
+  fact.basisDigest===p.basisDigest&&p.basisDigest===recognitionDigest(basis)&&p.planDigest===staged.planDigest&&
+  p.registryHash===recognitionWire.registryHash&&p.dataRevision===basis.dataRevision&&p.accessRevision===basis.accessRevision;
+}
+export const matchedMonthExecutionBody=certifiedCivilComparisonBody;
+export function recognitionCertifiedCivilComparisonAnswer(execution:Execution,basis?:JsonObject,text?:string):Answer|null{
+ const view=certifiedCivilComparisonBody(execution,basis,text);
  if(!view)return null;
  if(view.kind==='unavailable')return {registryVersion,mode:'unavailable',
-  text:'Не могу надёжно сравнить эти периоды: для одинаковых дней обоих месяцев не подтверждено сопоставимое покрытие выписками.'};
+  text:view.explicit?'Процент изменения не рассчитан: полнота выписок для обоих сопоставляемых периодов не подтверждена.':
+   'Не могу надёжно сравнить эти периоды: для одинаковых дней обоих месяцев не подтверждено сопоставимое покрытие выписками.'};
  const {value:{query,analysis},calendar,bankId}=view,c=analysis.comparison!;
+ if(view.explicit){
+  const pc=c.percentageChange;
+  if(pc===undefined)return null;
+  const rate=pc===null?'Процент изменения не определён: база не положительна.':
+   'Относительное изменение: '+(pc==='0.00'?'':pc.startsWith('-')?'−':'+')+pc.replace(/^-/u,'').replace('.',',')+'%. '+
+   'Показано до двух знаков после запятой с отсечением к нулю.';
+  return {registryVersion,mode:'deterministic',query,analysis,
+   text:(query.metric==='income'?'Доходы':'Расходы')+' по сверенным выпискам известных счетов.\n'+
+    'Сравниваемый период '+calendar.current.from+' — '+calendar.current.through+' ('+calendar.days+' календ. дн.): '+factDisplay(analysis.value!,'money')+'.\n'+
+    'Базовый период '+calendar.base.from+' — '+calendar.base.through+' ('+view.calendar.baseDays+' календ. дн.): '+factDisplay(c.previousValue,'money')+'.\n'+
+    'Разница (сравниваемый минус базовый): '+factDisplay(c.difference,'money')+'. '+rate};
+ }
  return {registryVersion,mode:'deterministic',query,analysis,
   text:(query.metric==='income'?'Доходы':'Расходы')+(bankId?' ('+recognitionLedgerBankLabel(bankId)+')':' по известным счетам')+
    ', первые '+calendar.days+' календарных дней каждого месяца, по сверенным выпискам.\n'+
@@ -207,3 +326,4 @@ export function recognitionMatchedMonthAnswer(execution:Execution,basis?:JsonObj
    'Разница (текущий минус предыдущий): '+factDisplay(c.difference,'money')+'.'+
    (c.percentageChange===null?' Процент изменения не определён: база не положительна.':'')};
 }
+export const recognitionMatchedMonthAnswer=recognitionCertifiedCivilComparisonAnswer;

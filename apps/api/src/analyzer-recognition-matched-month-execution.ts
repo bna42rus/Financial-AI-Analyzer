@@ -7,8 +7,9 @@ import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {recognitionCalendarBankDataset} from './analyzer-recognition-ledger-window.ts';
-import {isIssuedRecognitionMatchedMonth,matchedMonthId,matchedMonthKey,matchedMonthLocator,matchedMonthWindows,
- halfOpenMatchedMonthRange,sameMatchedMonthOperandDay,type MatchedMonthProof} from './analyzer-recognition-matched-month.ts';
+import {isIssuedRecognitionCertifiedCivilComparison,matchedMonthKey,matchedMonthLocator,matchedMonthWindows,
+ halfOpenMatchedMonthRange,sameMatchedMonthOperandDay,type CertifiedCivilComparisonProof} from './analyzer-recognition-matched-month.ts';
+import {explicitRelativeCivilLocator,explicitRelativeCivilPolicy} from './analyzer-recognition-explicit-relative-period.ts';
 import type {NextRecognitionStoreContext} from './analyzer-next-store.ts';
 import {recognitionStepDescriptor,type RecognitionExecution,type SealedRecognitionPlan,type VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {operationsDataset} from './operations.ts';
@@ -25,18 +26,20 @@ const checksum=/^[a-f0-9]{64}$/u,uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{
 /** One authorized snapshot, one existing custom comparison calculation, two
  * independently attested civil windows. Never pass an observed amount or a
  * single confirmed side to the standard comparison renderer. */
-export function recognitionMatchedMonthPorts(proof:MatchedMonthProof,source:RecognitionExtractionSource,context:Context){
+export function recognitionCertifiedCivilComparisonPorts(proof:CertifiedCivilComparisonProof,source:RecognitionExtractionSource,context:Context){
  const {basis,within,readExactLedgerCalendar}=context,{ownerId,generation,dataRevision,accessRevision,asOf,timezone}=basis;
  if(typeof ownerId!=='string'||typeof generation!=='string'||typeof asOf!=='string'||typeof timezone!=='string'||
    typeof dataRevision!=='string'||typeof accessRevision!=='string'||recognitionDigest(basis)!==proof.frame.basisDigest)return invalid();
- const now=new Date(asOf),timezoneName=timezone;
+ const now=new Date(asOf),timezoneName=timezone,id=proof.node.id;
+ const explicit=proof.mode==='explicit_closed_relative_periods',
+  locator=explicit?explicitRelativeCivilLocator:matchedMonthLocator;
  const {bankId}=proof.input,windows=matchedMonthWindows(proof.calendar,bankId),periods=[proof.calendar.current,proof.calendar.base].map(halfOpenMatchedMonthRange);
  const inPeriod=(stamp:string)=>periods.some(p=>stamp>=p.start&&stamp<p.end);
  const near=(instant:number)=>periods.some(p=>instant>=Date.parse(p.start)-day&&instant<Date.parse(p.end)+day);
- const live=(f:Frame)=>isIssuedRecognitionMatchedMonth(proof,source)&&f.requestId===proof.frame.requestId&&
+ const live=(f:Frame)=>isIssuedRecognitionCertifiedCivilComparison(proof,source)&&f.requestId===proof.frame.requestId&&
   f.sourceDigest===proof.frame.sourceDigest&&f.basisDigest===proof.frame.basisDigest;
  const scoped=(p:SealedRecognitionPlan)=>live(p)&&!p.bindings.length&&!p.blocked.length&&!p.pruned.length&&
-  same(p.nodes,[proof.node])&&same(p.visibleRoots,[matchedMonthId])&&same(p.plan.outputs,[{ref:matchedMonthId,output:recognitionResultKey}]);
+  same(p.nodes,[proof.node])&&same(p.visibleRoots,[id])&&same(p.plan.outputs,[{ref:id,output:recognitionResultKey}]);
  const permits=(step:JsonObject,d:RecognitionExecution,sources:readonly unknown[],p:SealedRecognitionPlan)=>{
   const sealed=p.plan.steps.length===1?p.plan.steps[0]:undefined;
   return !!sealed&&scoped(p)&&!sources.length&&isDescriptor(d)&&recognitionStepDescriptor(p,sealed)===d&&same(step,sealed)&&
@@ -52,11 +55,11 @@ export function recognitionMatchedMonthPorts(proof:MatchedMonthProof,source:Reco
    if(!permits(step,d,sources,plan)||invoked.has(plan))return invalid();
    invoked.add(plan);
    const emit=(fact:Receipt['outputs'][string],transactions:readonly string[]=[],statements:readonly string[]=[])=>{
-    const receipt:Receipt=freezeRecognitionValue({stepId:matchedMonthId,basisDigest:plan.basisDigest,executionKey:d.key,
+    const receipt:Receipt=freezeRecognitionValue({stepId:id,basisDigest:plan.basisDigest,executionKey:d.key,
      status:fact.quality==='exact'?'ok':'unavailable',outputs:{[recognitionResultKey]:fact}});
     issued.set(plan,{receipt,lineage:freezeRecognitionValue({transactions:[...transactions],statements:[...statements]})});return receipt;
    };
-   const unavailable=()=>emit({quality:'unavailable',reason:'ledger_matched_scope_unverified'});
+   const unavailable=()=>emit({quality:'unavailable',reason:explicit?'ledger_explicit_relative_windows_unverified':'ledger_matched_scope_unverified'});
    if(!readExactLedgerCalendar)return unavailable();
    return within(async db=>{
     const dataset=await operationsDataset(db,ownerId);
@@ -103,8 +106,9 @@ export function recognitionMatchedMonthPorts(proof:MatchedMonthProof,source:Reco
      value:{query,comparisonFilter,analysis:{version:'cashneuro-analysis/1',statistic:'sum',unit:'money',
       value:analysis.value,sum:analysis.value,count:analysis.count,mean:null,median:null,minimum:null,maximum:null,notes:[],
       comparison:{...analysis.comparison,percentageChange:percentageChange(analysis.value,analysis.comparison.previousValue)}}} as unknown as JsonObject,
-     provenance:{locator:matchedMonthLocator,owner:'ledger',source:'workspace_ledger',unit:'RUB',stepId:matchedMonthId,
-      metric,periods,policy:proof.input.policy,asOf,timezone,...(bankId?{bankId}:{}),basisDigest:plan.basisDigest,
+     provenance:{locator,owner:'ledger',source:'workspace_ledger',unit:'RUB',stepId:id,
+      metric,periods,...(proof.mode==='explicit_closed_relative_periods'?{policy:explicitRelativeCivilPolicy,grain:proof.input.grain}:{policy:proof.input.policy}),
+      asOf,timezone,...(bankId?{bankId}:{}),basisDigest:plan.basisDigest,
       planDigest:plan.planDigest,inputDigest:recognitionDigest(step),registryHash:plan.registryHash,dataRevision,accessRevision,
       dependencyDigest:recognitionDigest(transactions),fileDigest:recognitionDigest(statements)}},transactions,statements);
    });
