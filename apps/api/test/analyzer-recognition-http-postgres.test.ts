@@ -2366,6 +2366,112 @@ test('unqualified deposit capitalization gives a current planless question; only
  assert.deepEqual([legacyCalls,mockCalls],models);assert.equal(await financeHash(user),before);
 });
 
+test('one signed fixed-deposit capitalization choice is consumed once and current native text explanation reopens its lineage',async t=>{
+ const user='public-10a-owned-choice-deposit',seed=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/recognition-owned-deposit')};
+ const runtime=()=>createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
+  {writeDepositExplanationView:true,writeOwnedChoiceClarification:true});
+ const server=await createServer(realm,runtime()),restart=await createServer(realm,runtime());
+ const disabled=await createServer(realm,createRecognitionHttpTestRuntime());
+ const other=await createServer({...realm,analyzerNextEmails:['second@example.test']},runtime());
+ t.after(()=>Promise.all([server.close(),restart.close(),disabled.close(),other.close()]).then(()=>undefined));
+ const models=[legacyCalls,mockCalls],financial=await financeHash(user);
+ const opening='Вклад 1000 рублей под 12% годовых на 2 месяцев с капитализацией.';
+ const q=await request(server,opening,cookie,seed.generation),ask=await route(server,q,cookie);
+ assert.equal(ask.statusCode,200,ask.body);
+ assert.deepEqual(ask.json().answer.notice,{kind:'clarification',code:'ANALYZER_DEPOSIT_CAPITALIZATION_FREQUENCY_REQUIRED'});
+ assert.equal(ask.json().result.planDigest,null);assert.equal(ask.json().answer.calculation,undefined);
+ const receipt=async(id:string)=>(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE (user_id,request_id)=($1,$2)',[user,id])).rows[0]?.receipt;
+ const publicNotice=(await receipt(q.id)).result.ownedChoice;
+ assert.equal(publicNotice.version,'cashneuro-recognition-owned-choice-question/1');
+ assert.equal(BigInt(publicNotice.expiresAtUs)-BigInt(publicNotice.issuedAtUs),900000000n);
+ assert.equal(typeof publicNotice.draft.claimsDigest,'string');assert.equal(publicNotice.draft.parameters['deposit.capitalization'],undefined);
+ for(const text of ['Да','Без капитализации','Ежеквартально','Ежемесячно со следующего месяца','Ежемесячно, сумма 2000 рублей']){
+  const bad=nextTurn(q,text),r=await route(restart,bad,cookie);
+  assert.equal(r.statusCode,409,r.body);assert.equal(r.json().answer,undefined);
+  assert.equal(await receipt(bad.id),undefined);assert.equal(await reservations(bad.id),0);
+ }
+ const first=nextTurn(q,'Ежемесячно.'),second=nextTurn(q,'Капитализация: ежемесячная.');
+ const unmounted=await route(disabled,first,cookie);
+ assert.equal(unmounted.statusCode,409,unmounted.body);assert.equal(await receipt(first.id),undefined);
+ const foreign=await route(other,second,foreignCookie);
+ assert.equal(foreign.statusCode,409,foreign.body);assert.equal(foreign.json().answer,undefined);
+ const replies=await Promise.all([route(restart,first,cookie),route(server,second,cookie)]);
+ assert.deepEqual(replies.map(r=>r.statusCode).sort(),[200,409],replies.map(x=>x.body).join('\n'));
+ const i=replies.findIndex(r=>r.statusCode===200),completed=replies[i]!.json(),winner=[first,second][i]!,loser=[first,second][1-i]!;
+ assert.equal(completed.answer.calculation.input.capitalization,true);assert.equal(completed.answer.calculation.interestMinor,'2010');
+ assert.equal(completed.answer.calculation.endingMinor,'102010');assert.equal(completed.result.understandingCalls,0);
+ const sealed=(await receipt(winner.id)).result.ownedChoice;
+ assert.equal(sealed.version,'cashneuro-recognition-owned-choice-resolution/1');assert.equal(sealed.parent.head,q.id);
+ assert.equal(sealed.selection,'monthly');assert.equal(sealed.frame.requestId,winner.id);
+ assert.equal(await receipt(loser.id),undefined);assert.equal(await reservations(winner.id),0);
+ const replay=await route(restart,winner,cookie);assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,completed.answer);
+ const former=await route(restart,q,cookie);assert.equal(former.statusCode,409,former.body);
+ const after=await route(restart,nextTurn(winner,'Ежемесячно.'),cookie);assert.equal(after.statusCode,409,after.body);
+ const explanation=nextTurn(winner,'Объясни формулу, не пересчитывай и не меняй данные');
+ const view=await route(restart,explanation,cookie);assert.equal(view.statusCode,200,view.body);
+ assert.equal(view.json().result.planDigest,null);assert.deepEqual(view.json().answer.calculation,completed.answer.calculation);
+ const previous=(await receipt(explanation.id)).result.staged.outcomes[0].output;
+ assert.equal(previous.parent.head,winner.id);assert.equal(previous.parentPlanDigest,completed.result.planDigest);
+ const transcript=await call(restart,'/finance/analyzer-state',{chatId:q.chatId},cookie);
+ assert.equal(transcript.statusCode,200,transcript.body);
+ const active=transcript.json().chats.find((c:{id:string})=>c.id===q.chatId).messages.at(-1);
+ assert.equal(active.recognitionDisplay.kind,'current_verified');
+ assert.equal(active.recognitionDisplay.presentation,'deposit_explanation_text');
+ await within(user,db=>db.query('DELETE FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[user,q.id]));
+ const stale=await route(restart,explanation,cookie);assert.equal(stale.statusCode,409,stale.body);
+ assert.equal(stale.json().answer,undefined);
+ assert.equal(await reservations(explanation.id),0);
+ // A full restatement is an independent current C04 proof, not another
+ // eventual expansion of the pending choice or reuse of its amount.
+ const newOpening=await request(server,opening,cookie,seed.generation);
+ assert.equal((await route(server,newOpening,cookie)).json().result.status,'planless');
+ const restated=nextTurn(newOpening,'Вклад 7000 рублей под 10% годовых на 1 месяц без капитализации.');
+ const restatedResult=await route(restart,restated,cookie);assert.equal(restatedResult.statusCode,200,restatedResult.body);
+ assert.deepEqual(restatedResult.json().answer.calculation.input,
+  {kind:'deposit',principalRubles:'7000',annualRatePercent:'10',months:1,capitalization:false});
+ assert.equal((await receipt(restated.id)).result.ownedChoice,undefined);
+ const noReuse=await route(restart,nextTurn(newOpening,'Ежемесячно.'),cookie);
+ assert.equal(noReuse.statusCode,200,noReuse.body);assert.equal(noReuse.json().answer.calculation,undefined);
+ assert.equal(noReuse.json().result.planDigest,null);
+ assert.deepEqual([legacyCalls,mockCalls],models);assert.equal(await financeHash(user),financial);
+});
+
+test('four frozen deposit dialogues retain their exact words after independent monthly C06 replies are inserted',async t=>{
+ const user='public-10a-owned-choice-deposit-frozen',seed=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/recognition-owned-deposit')};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,undefined,
+  {writeDepositExplanationView:true,writeOwnedChoiceClarification:true}));
+ t.after(()=>server.close());
+ const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-context-and-explanations.json',import.meta.url));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'d98ed3df22b91db67780b5312b763f9fae9bc2a4889b75644b6ee02adbd908ab');
+ const cases=parseAcceptanceFixture(raw.toString()).scenarios.filter(x=>x.id.startsWith('deposit-explain-immutable-'));
+ assert.equal(cases.length,4);let checks=0;
+ const model=[legacyCalls,mockCalls],financial=await financeHash(user);
+ for(const scenario of cases){
+  const [opening,...explanations]=scenario.turns;
+  const question=await request(server,opening!.text,cookie,seed.generation),a=await route(server,question,cookie);
+  assert.equal(a.statusCode,200,a.body);assert.equal(a.json().answer.mode,'clarification');assert.equal(a.json().result.planDigest,null);
+  // New synthetic user intent, not an edit to the archive and not original
+  // dialogue acceptance. Before it there is no executable fixed frequency.
+  const selected=nextTurn(question,'Ежемесячно.'),calculated=await route(server,selected,cookie);
+  assert.equal(calculated.statusCode,200,calculated.body);
+  const immutable=calculated.json();assert.equal(immutable.result.status,'ok');assert.equal(immutable.result.understandingCalls,0);
+  assert.deepEqual(evaluateChecks(immutable,opening!.checks),[]);checks+=opening!.checks.length;
+  let previous=selected;
+  for(const denial of explanations){
+   const follow=nextTurn(previous,denial.text),result=await route(server,follow,cookie);
+   assert.equal(result.statusCode,200,result.body);const value=result.json();
+   assert.equal(value.result.planDigest,null);assert.equal(value.result.understandingCalls,0);
+   assert.deepEqual(value.answer.calculation,immutable.answer.calculation);
+   assert.deepEqual(evaluateChecks(value,denial.checks),[]);checks+=denial.checks.length;
+   assert.equal(await reservations(follow.id),0);previous=follow;
+  }
+ }
+ assert.equal(checks,84);assert.deepEqual([legacyCalls,mockCalls],model);assert.equal(await financeHash(user),financial);
+});
+
 test('A09-10 original opening turns execute one scoped native savings schedule with immutable replay',async t=>{
   const {user,cookie,privateConfig,reader,issue,send,head}=await isolatedSavingsHorizonActor('native-schedule-source');
   t.after(()=>reader.close());
@@ -4619,6 +4725,63 @@ test('ledger output choice asks without choosing, retaining a monetary reference
   assert.equal(await messages(newQuestion.id),0);assert.equal(await reservations(newQuestion.id),0);
  }finally{await race.close();}
  assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
+test('owned ledger choice returns exact canonical contributions all-or-none at 50 and refuses stale list replay',async t=>{
+ const user='owned-ledger-list-boundary',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/owned-ledger-list-boundary'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const runtime=createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeOwnedChoiceClarification:true});
+ const server=await createServer(realm,runtime);t.after(()=>server.close());
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const exact=await within(user,db=>seedSyntheticPurchaseMonth(db,user,authority,'01','all','-120001',Array.from({length:49},(_,i)=>String(-120002-i))));
+ await within(user,db=>seedSyntheticPurchaseMonth(db,user,authority,'05','all','-120001',Array.from({length:50},(_,i)=>String(-120002-i))));
+ await seedSinglePurchaseMonth(user,authority,'03','one');
+ const money=await financeHash(user),providers=[legacyCalls,mockCalls],ids:string[]=[];
+ const ask=async(month:string)=>{
+  const body=await request(server,'Покажи расходы за '+month+' 2024',cookie,actor.generation),r=await route(server,body,cookie);
+  ids.push(body.id);assert.equal(r.statusCode,200,r.body);
+  assert.equal(r.json().answer.notice?.code,'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED');assert.equal(r.json().result.planDigest,null);
+  assert.equal(r.json().result.understandingCalls,0);assert.equal(r.json().answer.operationList,undefined);
+  return body;
+ };
+ const choose=async(body:Awaited<ReturnType<typeof ask>>,text:string)=>{
+  const choice=nextTurn(body,text),r=await route(server,choice,cookie);ids.push(choice.id);
+  assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.understandingCalls,0);assert.equal(r.json().answer.proposal,undefined);
+  return {choice,reply:r.json()};
+ };
+ const winner=await choose(await ask('январь'),'Список операций');
+ assert.equal(winner.reply.result.status,'ok');const list=winner.reply.answer.operationList;
+ assert.deepEqual(list,{version:'cashneuro-recognition-operation-list/1',metric:'expenses',from:'2024-01-01',through:'2024-01-31',
+  rows:Array.from({length:50},(_,i)=>({day:'2024-01-15',contributionMinor:String(120001+i)}))});
+ assert.deepEqual(Object.keys(winner.reply.answer).sort(),['computedAt','generation','mode','operationList','registryVersion','revision','text']);
+ assert.deepEqual((await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE (user_id,message_id)=($1,$2) ORDER BY 1',
+  [user,winner.choice.id])).rows.map(r=>r.id as string),[...exact.transactionIds].sort());
+ assert.deepEqual((await pg.owner.query('SELECT file_id AS id FROM finance.analyzer_statement_dependency WHERE (user_id,message_id)=($1,$2) ORDER BY 1',
+  [user,winner.choice.id])).rows.map(r=>r.id as string),exact.files);
+ for(const tx of exact.transactionIds)assert.equal(JSON.stringify(winner.reply).includes(tx),false);
+ assert.equal((await call(server,'/finance/analyzer-answer-rows',{answerId:winner.choice.id,offset:0},cookie)).statusCode,404);
+ const same=await route(server,winner.choice,cookie);assert.equal(same.statusCode,200,same.body);assert.equal(same.json().result.replayed,true);
+ assert.deepEqual(same.json().answer,winner.reply.answer);
+ assert.notEqual((await route(server,{...winner.choice,text:'Сумму'},cookie)).statusCode,200);
+ const another=await route(server,nextTurn(winner.choice,'Сумму'),cookie);
+ if(another.statusCode===200)assert.equal(another.json().result.planDigest,null);else assert.equal(another.statusCode,409,another.body);
+ for(const month of ['май','март']){
+  const missing=await choose(await ask(month),'Список');
+  assert.equal(missing.reply.result.status,'unavailable');assert.equal(missing.reply.answer.operationList,undefined);
+  assert.equal(missing.reply.answer.analysis,undefined);assert.equal(missing.reply.answer.query,undefined);
+  assert.match(missing.reply.answer.text,/Полный список операций за этот период не подтверждён/u);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[missing.choice.id]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE message_id=$1',[missing.choice.id]),0);
+ }
+ const scal=await choose(await ask('май'),'Сумму');
+ assert.equal(scal.reply.result.status,'ok');assert.equal(scal.reply.answer.analysis.sum,'6121326');assert.equal(scal.reply.answer.operationList,undefined);
+ const plainBody=await request(off,'Покажи расходы за январь 2024',cookie,actor.generation),plain=await route(off,plainBody,cookie);
+ assert.equal(plain.statusCode,200,plain.body);assert.equal(plain.json().result.planDigest,null);assert.equal(plain.json().answer.notice,undefined);
+ assert.equal(await financeHash(user),money);assert.deepEqual([legacyCalls,mockCalls],providers);
+ authority.forget(exact.files[0]!);
+ const gone=await route(server,winner.choice,cookie);assert.equal(gone.statusCode,409,gone.body);assert.doesNotMatch(gone.body,/operationList|120001/u);
+ for(const id of ids){assert.equal(await reservations(id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_request WHERE request_id=$1',[id]),0);}
 });
 
 test('merchant continuation repartitions the exact current signed population, never replays stale scope or discloses drilldown',async t=>{

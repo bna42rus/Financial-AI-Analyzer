@@ -1,0 +1,137 @@
+import {isDeepStrictEqual as same} from 'node:util';
+import {recognitionExecutionKey,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
+import {classifyRecognitionLedgerOutputChoiceReply,isRecognitionLedgerOutputChoiceSelector,recognitionLedgerOutputChoiceVersion} from './analyzer-recognition-ledger-output-choice-c06.ts';
+import {recognitionLedgerOutputChoiceAccountsDigest,recognitionLedgerOutputChoiceAnswer,recognitionLedgerOutputChoiceNode,recognitionOperationListKey,
+ recognitionOperationListLocator,recognitionOperationListUnavailable,readRecognitionOperationList} from './analyzer-recognition-ledger-operation-list.ts';
+import {recognitionLedgerExecutionPorts} from './analyzer-recognition-ledger-execution.ts';
+import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import {isIssuedRecognitionOwnedChoice,type RecognitionCompletedLedgerOutputChoice} from './analyzer-recognition-owned-choice.ts';
+import {coordinateRecognitionTurn,type RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
+import type {RecognitionHttpStageObservation} from './analyzer-recognition-engine.ts';
+import {recognitionStepDescriptor,type SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
+import type {RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
+import type {NextRecognitionPublicationContext} from './analyzer-next-store.ts';
+import {freezeRecognitionValue,recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
+import {HttpError} from './types.ts';
+
+type Receipt=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
+type Dependencies=Readonly<{transactions:readonly string[];statements:readonly string[]}>;
+const incompatible=()=>{throw new HttpError(409,'AI_STATE_CHANGED');};
+const denied=async()=>incompatible();
+const hash=/^[a-f0-9]{64}$(?![\s\S])/u;
+const anchor=(v:unknown):string|null=>{
+ if(!v||typeof v!=='object')return null;
+ const field=Object.getOwnPropertyDescriptor(v,'accountsDigest')?.value;
+ return typeof field==='string'&&hash.test(field)?field:null;
+};
+
+/** No alternate executable Plan or storage route. An in-process signed C06
+ * grant supplies closed metadata, then the ordinary coordinator, compiler,
+ * executor and C10 store own this exactly one read. */
+export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecognitionPublicationContext,
+ grant:RecognitionCompletedLedgerOutputChoice,deadline:number,beforePublication?:()=>Promise<void>,
+ observeStages?:(stage:RecognitionHttpStageObservation)=>void){
+ const {source,selector,selection}=grant,{basis}=context;
+ const accountsDigest=grant.parent.draft.version===recognitionLedgerOutputChoiceVersion?anchor(grant.parent.draft):null;
+ const live=()=>grant.version===recognitionLedgerOutputChoiceVersion&&grant.kind==='complete'&&isIssuedRecognitionOwnedChoice(grant)&&
+  isIssuedRecognitionExtractionSource(source)&&source.frame.basisDigest===recognitionDigest(basis)&&performance.now()<deadline;
+ if(!live()||!accountsDigest||!isRecognitionLedgerOutputChoiceSelector(selector)||(selection!=='rows'&&selection!=='total'))return incompatible();
+ const {requestId,sourceDigest,basisDigest}=source.frame;
+ const proofFrame=(f:{requestId:string;sourceDigest:string;basisDigest:string})=>
+  f.requestId===requestId&&f.sourceDigest===sourceDigest&&f.basisDigest===basisDigest;
+ const node=freezeRecognitionValue(recognitionLedgerOutputChoiceNode(selector,selection));
+ const ownKey=recognitionExecutionKey(node),total=selection==='total'?recognitionLedgerExecutionPorts(context):undefined;
+ const ticket=Object.freeze({});
+ let claimed=false,active:SealedRecognitionPlan|undefined;
+ let rowProof:Readonly<{plan:SealedRecognitionPlan;receipt:Receipt;dependencies:Dependencies}>|undefined;
+ const current=async()=>{
+  if(!live())return false;
+  try{return await context.within(async()=>live());}catch{return false;}
+ };
+ const accountsCurrent=async()=>{
+  if(typeof basis.ownerId!=='string')return false;
+  return await context.within(db=>recognitionLedgerOutputChoiceAccountsDigest(db,basis.ownerId as string,basis))===accountsDigest;
+ };
+ const rowInvoke:RecognitionPlanPorts['invoke']=async (step,descriptor,sources,plan,budget)=>{
+  const sealed=plan.plan.steps[0];
+  if(!live()||selection!=='rows'||plan!==active||rowProof||plan.bindings.length||sources.length||plan.plan.steps.length!==1||
+   !sealed||!same(step,sealed)||descriptor.key!==recognitionOperationListKey||descriptor.owner!=='ledger'||
+   recognitionStepDescriptor(plan,sealed)!==descriptor||!same(plan.nodes,[node])||
+   !same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return incompatible();
+  const rows=await readRecognitionOperationList(context,selector,accountsDigest,live,budget);
+  if(!live())return incompatible();
+  const receipt:Receipt=freezeRecognitionValue({stepId:node.id,executionKey:descriptor.key,basisDigest,status:rows?'ok':'unavailable',
+   outputs:{[recognitionResultKey]:rows?{
+    quality:'exact',type:'display_result',role:'display',referenceEligible:false,value:rows.display as unknown as JsonObject,
+    provenance:{owner:'ledger',flow:'operation_contributions',source:'workspace_ledger',scope:'known_workspace_accounts',unit:'RUB',
+     locator:recognitionOperationListLocator,metric:selector.metric,period:selector.period,basisDigest,planDigest:plan.planDigest,
+     registryHash:plan.registryHash,stepId:node.id,queryDigest:rows.queryDigest,inputDigest:recognitionDigest(step),
+     accessRevision:basis.accessRevision!,dataRevision:basis.dataRevision!,accountsDigest,populationDigest:rows.populationDigest,
+     dependencyDigest:recognitionDigest(rows.transactions),fileDigest:recognitionDigest(rows.statementFiles),coverageManifestDigest:rows.manifestDigest},
+   }:{quality:'unavailable',reason:recognitionOperationListUnavailable}}});
+  rowProof={plan,receipt,dependencies:rows?{transactions:rows.transactions,statements:rows.statementFiles}:{transactions:[],statements:[]}};
+  return receipt;
+ };
+ const rowVerify:RecognitionPlanPorts['verifyOutput']=async(fact,out,result,descriptor,plan)=>
+  live()&&plan===active&&rowProof?.plan===plan&&same(rowProof.receipt,result)&&descriptor.key===recognitionOperationListKey&&
+  out.key===recognitionResultKey&&fact===result.outputs[recognitionResultKey]&&fact.quality==='exact'&&!fact.referenceEligible;
+ const ports:RecognitionCoordinatorPorts<object>={
+  now:()=>performance.now(),authorize:async (frame,t)=>proofFrame(frame)&&(t===undefined||t===ticket)&&await current(),
+  claim:async frame=>{
+   if(claimed||!proofFrame(frame)||!await current())return {state:'blocked'};
+   claimed=true;return {state:'claimed',ticket};
+  },
+  extract:async (original,frame,budget)=>{
+   const extracted=await context.readRecognitionExtraction(budget);
+   if(!live()||!proofFrame(frame)||original!==source.evidence.text||extracted.status!=='issued'||extracted.source!==source)return incompatible();
+   return {sourceDigest,basisDigest,evidence:{ownedLedgerChoice:true}};
+  },
+  bind:async (_s,frame,budget)=>{
+   if(!live()||!proofFrame(frame)||classifyRecognitionLedgerOutputChoiceReply(source,basis,budget)!==selection)return incompatible();
+   return {sourceDigest,basisDigest,partition:'exact_partition',branches:[{id:node.id,nodes:[node],facts:{origin:'local',access:'allowed',proof:'true',
+    sourceIntact:true,proofPossible:true,schemaOK:true,catalogComplete:true,representable:'true',action:node.action,modelPermitted:false,effect:false}}]};
+  },
+  resolve:denied,project:denied,countTokens:denied,dispatch:denied,sourceCase:()=>null,verifyCandidate:denied,
+  resolveData:denied,resolveViewsAndCommands:denied,
+  graph:async outcomes=>{
+   if(!live()||!same(outcomes,[{id:node.id,status:'semantic_ready',nodes:[node]}]))return incompatible();
+   return {nodes:[node],bindings:[]};
+  },
+  planProof:{current:async frame=>proofFrame(frame)&&await current(),verifyBinding:async()=>false,
+   verifyNode:async(n,d,f)=>live()&&proofFrame(f)&&d.key===ownKey&&d.owner==='ledger'&&same(n,node)},
+  execution:t=>({
+   current,claimExecution:async plan=>{
+    if(t!==ticket||active||!proofFrame(plan)||!same(plan.nodes,[node])||!await current()||!await accountsCurrent())return false;
+    active=plan;return true;
+   },
+   validateMaterialized:async (step,d,sources,plan)=>live()&&plan===active&&d.key===ownKey&&d.owner==='ledger'&&
+    !sources.length&&same(step,plan.plan.steps[0]),
+   verifyResultBinding:async()=>false,materialize:denied,invoke:total?.invoke??rowInvoke,
+   verifyResult:total?.verifyResult??(async (result,step,d,plan)=>live()&&plan===active&&rowProof?.plan===plan&&
+    result.executionKey===d.key&&step.id===node.id&&same(rowProof.receipt,result)),
+   verifyOutput:total?.verifyOutput??rowVerify,verifyIndependentOutput:async()=>false,classifyError:async ()=>'global',
+  }),
+  commit:async (t,staged,stillCurrent)=>{
+   const plan=active;
+   if(t!==ticket||!plan||!await stillCurrent()||staged.planDigest!==plan.planDigest)return false;
+   const answer=recognitionLedgerOutputChoiceAnswer(staged,selector,selection);
+   if(!answer)return false;
+   let deps:Dependencies={transactions:[],statements:[]};
+   if(staged.execution?.status==='ok'||staged.execution?.status==='partial'){
+    if(total){
+     const lineage=await total.readVerifiedRootLineages(plan,[node.id]),record=lineage?.get(node.id);
+     if(!record)return false;deps=record;
+    }else if(rowProof?.plan===plan)deps=rowProof.dependencies;
+    else return false;
+   }
+   await beforePublication?.();
+   if(!live())return false;
+   return context.commit(staged,answer,deps.transactions,deadline,deps.statements);
+  },
+  release:async()=>{},
+  ...(observeStages?{observeTrace:(trace,frame)=>observeStages({stage:'coordinator_trace',trace,...frame})}:{}),
+ };
+ const result=await coordinateRecognitionTurn({requestId,original:source.evidence.text,basis,certificate:null,deploymentScope:'test',
+  primaryProfileId:'no-model',deadline,tailMs:2000,maxOutputTokens:200},ports);
+ if(result.status!=='committed')return incompatible();
+}

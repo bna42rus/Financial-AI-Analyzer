@@ -94,9 +94,18 @@ const firstGapKeys = new Set(['deposit.annualRate','deposit.months']);
 const firstGapDraftFields = new Set(['deposit.principal','deposit.capitalization',...firstGapKeys]);
 const depositKnownFrequencyFields=new Set(['deposit.principal','deposit.annualRate','deposit.months','deposit.monthlyAddition']);
 export type RecognitionDepositFrequencyGuide=Readonly<{frame:RecognitionSourceFrame;frequencyMissingAt:Span}>;
-const depositFrequencyGuides=new WeakMap<RecognitionDepositFrequencyGuide,RecognitionExtractionSource>();
+const depositFrequencyGuides=new WeakMap<RecognitionDepositFrequencyGuide,Readonly<{
+ source:RecognitionExtractionSource;parameters:JsonObject;descriptorDigest:string;claimsDigest:string;
+}>>();
 export const isIssuedRecognitionDepositFrequencyGuide=(guide:RecognitionDepositFrequencyGuide,source:RecognitionExtractionSource)=>
-  depositFrequencyGuides.get(guide)===source&&isIssuedRecognitionExtractionSource(source);
+  depositFrequencyGuides.get(guide)?.source===source&&isIssuedRecognitionExtractionSource(source);
+/** Same already verified C04 proof, not execution or inherited authority. */
+export const recognitionDepositFrequencyGuideProof=(guide:RecognitionDepositFrequencyGuide,source:RecognitionExtractionSource)=>{
+ const record=depositFrequencyGuides.get(guide);
+ if(record?.source!==source||!isIssuedRecognitionExtractionSource(source))return null;
+ const {parameters,descriptorDigest,claimsDigest}=record;
+ return {parameters,descriptorDigest,claimsDigest};
+};
 export const recognitionDepositFrequencyGuideText='Как часто капитализируются проценты по вкладу? Повторите сумму, годовую ставку и срок. '+
   'Если проценты прибавляются каждый месяц, укажите «с ежемесячной капитализацией». '+
   'Если они вовсе не прибавляются к сумме вклада, укажите «без капитализации». Другую частоту этот расчёт не поддерживает.';
@@ -949,7 +958,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         'capitalization_frequency_unspecified',null,frequency);
       if(!verifyCalculatorSourceClaims(semantic.tasks[0]!,obligations,source,budget))return unresolved('calculator_coverage_unknown');
       const guide:RecognitionDepositFrequencyGuide=freezeRecognitionValue({frame:source.frame,frequencyMissingAt:frequency});
-      depositFrequencyGuides.set(guide,source);
+      depositFrequencyGuides.set(guide,Object.freeze({source,parameters:freezeRecognitionValue(parameters),
+        descriptorDigest:recognitionDigest(shape),claimsDigest:recognitionDigest(obligations)}));
       return {status:'deposit_frequency_guide' as const,guide};
     }
     if(designBudgetIncomeBasis&&budgetIncomeUnknown&&disjointBudgetCommitments){

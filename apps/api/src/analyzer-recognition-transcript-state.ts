@@ -65,7 +65,10 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
   const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
   const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding);
+  // This reader is reachable only from the authorized test transcript,
+  // and a private receipt still needs its signed current C10 lineage.
+  const readOwnedChoice=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding,readOwnedChoice);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
@@ -89,6 +92,11 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
        await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
        view=verified.stored.reply.answer;
       }
+     }else if(verified.expected.ownedChoiceVersion){
+      if(await reader.ownedChoiceDisclosureCurrent(db,verified)){
+       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
+       view=verified.stored.reply.answer;
+      }
      }else if(verified.expected.loanTermsVersion){
       if(!verified.expected.loanTermsTargetDigest||await reader.loanTermsPredecessorLive(db,verified)){
        await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
@@ -106,7 +114,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
       view=verified.stored.reply.answer;
      }
-    }else if(!verified.expected.loanTermsVersion){
+    }else if(!verified.expected.loanTermsVersion&&!verified.expected.ownedChoiceVersion){
      view=await reader.historicalDisplay(db,head.conversation.head,verified,
       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      historical=true;

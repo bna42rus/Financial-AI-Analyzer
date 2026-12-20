@@ -142,7 +142,7 @@ type Runtime = Readonly<{
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-  writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
+  writeOwnedChoiceClarification?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
   writePlannedObligationFixture?:true;
@@ -175,7 +175,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-    writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
+    writeOwnedChoiceClarification?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
@@ -196,8 +196,9 @@ export function createRecognitionHttpTestRuntime(
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
-  if(options&&!deterministicOperations&&'writeDepositExplanationView' in options&&
-    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeDepositExplanationView')?.value!==true))
+  if(options&&!deterministicOperations&&('writeDepositExplanationView' in options||'writeOwnedChoiceClarification' in options)&&
+    (mock||Reflect.ownKeys(options).some(key=>key!=='writeDepositExplanationView'&&key!=='writeOwnedChoiceClarification'||
+      Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&'writeLoanScheduleView' in options&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeLoanScheduleView'&&key!=='writeLoanRateCadenceClarification'||
@@ -235,6 +236,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeSectionChainRestore===true?{writeSectionChainRestore:true as const}:{}),
     ...(otherOptions?.writeSectionChainEdit===true?{writeSectionChainEdit:true as const}:{}),
     ...(otherOptions?.writeLoanScheduleView===true?{writeLoanScheduleView:true as const}:{}),
+    ...(otherOptions?.writeOwnedChoiceClarification===true?{writeOwnedChoiceClarification:true as const}:{}),
     ...(otherOptions?.writeDepositExplanationView===true?{writeDepositExplanationView:true as const}:{}),
     ...(otherOptions?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
     ...(otherOptions?.writePlannedObligationFixture===true?{writePlannedObligationFixture:true as const}:{}),
@@ -622,6 +624,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     throw new HttpError(409,'AI_STATE_CHANGED');
   const beforePublication=depositIntentFixture&&!depositIntentSelected?undefined:runtime.beforePublication;
 
+  if(context.ownedChoice){
+    if(runtime.writeOwnedChoiceClarification!==true||runtime.certificate!==null||deploymentScope!=='test')
+      throw new HttpError(409,'AI_STATE_CHANGED');
+    const {executeRecognitionOwnedChoiceHttp}=await import('./analyzer-recognition-owned-choice-http.ts');
+    return executeRecognitionOwnedChoiceHttp(context,context.ownedChoice,deadline,beforePublication);
+  }
   if(context.loanTermsC10){
     if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionLoanTermsHttp}=await import('./analyzer-recognition-loan-terms-http.ts');
@@ -851,8 +859,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           branches:[detectorBranch('request',null,'local',false)]};
         creditHead=!continuation&&certificate===null&&frame.basis.checkpointHead&&recognitionCreditScopeEdit(issuedSource,budget)?
           await context.readRecognitionCreditModeHead():null;
-        const freshTopic=!continuation&&!creditHead&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
-          ? bindRecognitionNewTopic(issuedSource,budget):null;
+        const admittedOwnChoiceRestatement=runtime.writeOwnedChoiceClarification===true&&context.independentFreshCalculator?.source===issuedSource;
+        const freshTopic=admittedOwnChoiceRestatement||(!continuation&&!creditHead&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
+          ? bindRecognitionNewTopic(issuedSource,budget):null);
         glossary=continuation||freshTopic||creditHead?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
         loanResult=!continuation&&!freshTopic&&!glossary&&!creditHead&&!context.requiresSectionChainContinuation&&
           potentialRecognitionLoanResult(issuedSource.evidence.text)?bindRecognitionLoanResultQuery(issuedSource,frame.basis,budget):null;
@@ -889,7 +898,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           // A proved new topic never inherits prior money, dispatches a model or opens a clarification.
           const carried=context.independentFreshCalculator;
           if(carried&&carried.source!==issuedSource)return refused();
-          const calc=carried?.proof??bindRecognitionCalculatorNewTopic(issuedSource,frame.basis,budget,freshTopic);
+          if(freshTopic===true&&!carried)return refused();
+          const calc=carried?.proof??bindRecognitionCalculatorNewTopic(issuedSource,frame.basis,budget,freshTopic===true?undefined:freshTopic);
           if(calc.status==='proven')proofs=[calc];
         } else if (glossary) {
           if(glossary.route==='local') {

@@ -72,12 +72,16 @@ export function renderRecognitionDepositExplanation(calculation:Deposit,view:Non
 
 /** Current scoped *signed* native root only. No raw text, result copied
  * into a calculator input, client-selected parent or new execution graph. */
-export function prepareRecognitionDepositExplanation(source:RecognitionExtractionSource,basis:JsonObject,pin:RecognitionCheckpoint,prior:Prior,budget:RecognitionWorkBudget){
+export function prepareRecognitionDepositExplanation(source:RecognitionExtractionSource,basis:JsonObject,pin:RecognitionCheckpoint,prior:Prior,budget:RecognitionWorkBudget,verifiedOwnedDepositChoice=false){
+ // Only the reader's authenticated completed-lineage witness can enable
+ // this separate basis shape; standalone receipts keep their old fence.
  const {depositExplanationView,...base}=basis;
  if(!isAuthenticatedRecognitionPublication(prior)||!isRecognitionDepositExplanationView(depositExplanationView)||
     source.frame.requestId===pin.head||base.certificate!==recognitionDigest(null)||
-    !matchesCurrentRecognitionNativeParentBasis(prior,pin,{...base,checkpointHead:pin.head,checkpointMac:pin.mac})||
-    Object.keys(prior.stored).length!==2||prior.stored.reply.id!==pin.head)return null;
+    !matchesCurrentRecognitionNativeParentBasis(prior,pin,{...base,checkpointHead:pin.head,checkpointMac:pin.mac},
+     false,false,verifiedOwnedDepositChoice)||
+    (verifiedOwnedDepositChoice?Object.keys(prior.stored).length!==3||!Object.hasOwn(prior.stored,'ownedChoice'):
+     Object.keys(prior.stored).length!==2)||prior.stored.reply.id!==pin.head)return null;
  const view=recognitionDepositExplanationIntent(source,basis,budget),calculation=prior.stored.reply.answer.calculation;
  if(view!==depositExplanationView||calculation?.kind!=='deposit'||calculation.input.kind!=='deposit')return null;
  try{

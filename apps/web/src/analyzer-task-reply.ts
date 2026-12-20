@@ -93,6 +93,9 @@ export function isCurrentDepositExplanationText(message:Message,basis:LiveWorksp
 export function applyAnalyzerTaskReply<T extends AnalyzerState>(state:T,task:PendingTask,reply:TaskReply,basis?:LiveWorkspace):T|null{
  const chat=state.chats.find(c=>c.id===task.chatId&&c.chatEpoch===task.chatEpoch);
  if(!chat||reply?.id!==task.id||!reply.quota||!reply.answer||typeof reply.answer.text!=='string')return null;
+ // A newly posted or replayed list must not remain as an optimistic overlay:
+ // only the state endpoint reopens the list and its active signed sources.
+ if(Object.hasOwn(reply.answer,'operationList'))return null;
  const createdAt=reply.answer.computedAt;
  if(typeof createdAt!=='string'||!Number.isFinite(Date.parse(createdAt))||reply.answer.generation!==task.generation||reply.answer.registryVersion!==state.registryVersion)return null;
  const index=chat.messages.findIndex(m=>m.id===task.id),existing=chat.messages[index];

@@ -8,7 +8,7 @@ import type { RecognitionCalculatorClarificationCompletion } from './analyzer-re
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionNativeCalculator } from './analyzer-recognition-native-calculators.ts';
 import type { recognitionPublicationReader } from './analyzer-recognition-publication-reader.ts';
-import { isRecognitionCheckpoint, loanRateCadenceClarificationVersion, pgRevision, recognitionCheckpointVersion, recognitionHasUnfilteredLedgerScope,recognitionPercentageEditVersion } from './analyzer-recognition-read-contract.ts';
+import { isRecognitionCheckpoint, loanRateCadenceClarificationVersion, pgRevision, recognitionCheckpointVersion, recognitionHasUnfilteredLedgerScope,recognitionPercentageEditVersion,recognitionDepositCapitalizationChoice } from './analyzer-recognition-read-contract.ts';
 import type { RecognitionCheckpoint } from './analyzer-recognition-read-contract.ts';
 import { freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject } from './analyzer-recognition-wire.ts';
@@ -32,9 +32,15 @@ const dateLiteral=(v:unknown)=>typeof v==='string' && /^[0-9]{4}-[0-9]{2}-[0-9]{
 // savedContext -> reader.readPublicationHead(db, active), and the current claim's
 // own recognitionBasis(..., true). Never pass request JSON, a cached historical
 // parent, or a separately looked up message. Repeat inside the final C10 fence.
-export function matchesCurrentRecognitionNativeParentBasis(prior:Prior,active:RecognitionCheckpoint,b:JsonObject,verifiedCadence=false,typedPercentageParent=false){
+export function matchesCurrentRecognitionNativeParentBasis(prior:Prior,active:RecognitionCheckpoint,b:JsonObject,verifiedCadence=false,typedPercentageParent=false,
+ verifiedOwnedDepositChoice=false){
  const r=prior.recordedBasis,e=prior.expected;
- if(!isRecognitionCheckpoint(active)||!same(active,prior.checkpoint)||!keys(b,fields)||!keys(r,verifiedCadence?[...fields,'clarificationTargetDigest','clarificationProtocol']:typedPercentageParent?[...fields,'depositEdit']:fields)||
+ if(!isRecognitionCheckpoint(active)||!same(active,prior.checkpoint)||!keys(b,fields)||
+  !keys(r,verifiedCadence?[...fields,'clarificationTargetDigest','clarificationProtocol']:typedPercentageParent?[...fields,'depositEdit']:
+   verifiedOwnedDepositChoice?[...fields,'ownedChoiceVersion','ownedChoiceTargetDigest']:fields)||
+  verifiedOwnedDepositChoice&&(verifiedCadence||typedPercentageParent||r.ownedChoiceVersion!==recognitionDepositCapitalizationChoice||
+   e.ownedChoiceVersion!==recognitionDepositCapitalizationChoice||typeof r.ownedChoiceTargetDigest!=='string'||
+   r.ownedChoiceTargetDigest!==e.ownedChoiceTargetDigest)||
   typedPercentageParent&&(verifiedCadence||r.depositEdit!==recognitionPercentageEditVersion||e.depositEdit!==recognitionPercentageEditVersion)||
   b.checkpointHead!==active.head||b.checkpointMac!==active.mac||e.recognitionScopeVersion!==1||
   (verifiedCadence?
