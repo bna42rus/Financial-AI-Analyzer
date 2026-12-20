@@ -7,7 +7,7 @@ import type { RecognitionCheckpoint } from './analyzer-recognition-read-contract
 import { isVerifiedRecognitionPlannedObligationReplay } from './analyzer-recognition-obligation-list-replay.ts';
 import type { VerifiedRecognitionPlannedObligationReplay } from './analyzer-recognition-obligation-list-replay.ts';
 
-type DbStamp={database:string;oid:string;started:string;socket:string};
+type DbStamp={database:string;oid:string;started:string};
 export type SyntheticPlannedObligationCapability=Readonly<{readonly purpose:'synthetic-planned-obligation/1'}>;
 type Candidate=Readonly<{head:RecognitionCheckpoint;fingerprint:string;token:string}>;
 type Issued={pool:Pool;scope:Readonly<TaskScope>;requestId:string;stamp:DbStamp;open:()=>boolean;
@@ -18,9 +18,9 @@ const digest=(v:unknown)=>typeof v==='string'&&v.length===64&&/^[a-f0-9]+$/u.tes
 const exactId=(id:unknown)=>{try{return typeof id==='string'&&id.length===36&&uuid(id)===id;}catch{return false;}};
 async function stamp(db:Pick<Pool,'query'>|PoolClient):Promise<DbStamp|null>{
  const {rows}=await db.query<DbStamp>(`SELECT current_database() AS database,oid::text AS oid,
-  pg_postmaster_start_time()::text AS started,current_setting('unix_socket_directories') AS socket
+  pg_postmaster_start_time()::text AS started
   FROM pg_catalog.pg_database WHERE datname=current_database() AND current_user='finance_api'
-  AND current_setting('listen_addresses')='' AND inet_server_addr() IS NULL
+  AND inet_server_addr() IS NULL AND inet_client_addr() IS NULL
   AND current_setting('server_version_num') ~ '^18[0-9]{4}$'`);
  return rows.length===1?rows[0]!:null;
 }
@@ -31,9 +31,14 @@ async function stamp(db:Pick<Pool,'query'>|PoolClient):Promise<DbStamp|null>{
  * object, different database/connection/scope, or teardown retires authority.
  * This is not a restoration gate on a restored or real deployment. */
 export async function createSyntheticPlannedObligationFixture(pool:Pool,privateSocket:string,database:string){
- if(fixturePools.has(pool)||!/^finance_security_test_[a-f0-9]{16}$/u.test(database)||!privateSocket.startsWith('/'))return null;
+ // The fixture owner already verified that the postmaster listens only on
+ // this private socket. Its directory setting is intentionally not readable
+ // by finance_api. Bind the runtime pool and the observed local postmaster.
+ if(fixturePools.has(pool)||!/^finance_security_test_[a-f0-9]{16}$/u.test(database)||!privateSocket.startsWith('/')||
+   pool.options.host!==privateSocket||pool.options.database!==database||pool.options.connectionString!==undefined||
+   pool.options.stream!==undefined||pool.options.Client!==undefined)return null;
  const pinned=await stamp(pool);
- if(fixturePools.has(pool)||pinned?.database!==database||pinned.socket!==privateSocket||!pinned.started||!pinned.oid)return null;
+ if(fixturePools.has(pool)||pinned?.database!==database||!pinned.started||!pinned.oid)return null;
  fixturePools.add(pool);
  let open=true,minted=false;
  return Object.freeze({

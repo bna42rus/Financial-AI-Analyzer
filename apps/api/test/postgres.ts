@@ -2,11 +2,14 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
+import type { PoolConfig } from 'pg';
+
+type FixtureOptions = { name?: 'finance_staging'; privateSocket?: {
+  directory:string;dataDirectory:string;port:number;
+} };
 
 /** Dedicated disposable cluster only. CI provisions official PostgreSQL 18 as a service. */
-export async function postgresFixture(options: { name?: 'finance_staging'; privateSocket?: {
-  directory:string;dataDirectory:string;port:number;
-} } = {}) {
+export async function postgresFixture(options: FixtureOptions = {}) {
   const socket=options.privateSocket,connectionString=socket?undefined:process.env.SECURITY_TEST_DATABASE_URL;
   if (!socket&&!connectionString) throw new Error('SECURITY_TEST_DATABASE_URL must point to an isolated PostgreSQL 18 test cluster');
   const url=connectionString?new URL(connectionString):undefined;
@@ -20,26 +23,42 @@ export async function postgresFixture(options: { name?: 'finance_staging'; priva
         throw new Error('Synthetic private PostgreSQL directory required');
     }
   }
+  const pools:Pool[]=[];
+  function open(config:PoolConfig){
+    const pool=new Pool(config);
+    pools.push(pool);
+    return pool;
+  }
+  try{return await initializeFixture(options,url,connectionString,open);}
+  catch(error){
+    // Close all pools before the caller stops its cluster. Otherwise a
+    // termination from an idle connection can mask the real setup failure.
+    await Promise.allSettled(pools.map(pool=>pool.end()));
+    throw error;
+  }
+}
+
+async function initializeFixture(options:FixtureOptions,url:URL|undefined,connectionString:string|undefined,open:(config:PoolConfig)=>Pool){
+  const socket=options.privateSocket;
   const socketConnection=socket?{host:socket.directory,port:socket.port,user:'postgres',password:randomBytes(24).toString('hex'),ssl:false}:undefined;
-  const operator = new Pool(socketConnection?{...socketConnection,database:'postgres'}:{connectionString});
+  const operator = open(socketConnection?{...socketConnection,database:'postgres'}:{connectionString});
   if(socket){
-    try{
-      const {rows:[r]}=await operator.query("SELECT current_setting('data_directory') AS data, current_setting('listen_addresses') AS listen,current_setting('unix_socket_directories') AS sockets,current_setting('server_version_num') AS version");
-      if(r?.data!==socket.dataDirectory||r.listen!==''||r.sockets!==socket.directory||!/^18[0-9]{4}$/u.test(r.version))throw new Error('Synthetic private PostgreSQL instance required');
-    }catch(error){await operator.end();throw error;}
+    const {rows:[r]}=await operator.query("SELECT current_setting('data_directory') AS data, current_setting('listen_addresses') AS listen,current_setting('unix_socket_directories') AS sockets,current_setting('server_version_num') AS version");
+    if(r?.data!==socket.dataDirectory||r.listen!==''||r.sockets!==socket.directory||!/^18[0-9]{4}$/u.test(r.version))throw new Error('Synthetic private PostgreSQL instance required');
   }
   const existing = await operator.query("SELECT 1 FROM pg_roles WHERE rolname IN ('finance_api','control_api','mail_finance','mail_control','analyzer_erasure_writer')");
-  if (existing.rowCount) { await operator.end(); throw new Error('Runtime roles already exist: use a fresh isolated test cluster'); }
+  if (existing.rowCount) throw new Error('Runtime roles already exist: use a fresh isolated test cluster');
   const name = options.name ?? 'finance_security_test_' + randomBytes(8).toString('hex');
   await operator.query(`CREATE DATABASE ${name}`); if(url)url.pathname='/'+name;
-  const owner = new Pool(socketConnection?{...socketConnection,database:name}:{connectionString:url!.toString()});
+  const owner = open(socketConnection?{...socketConnection,database:name}:{connectionString:url!.toString()});
   const migration = await readFile(new URL('../../../packages/database/migrations/0001_access_security.sql', import.meta.url), 'utf8');
   await owner.query(migration);
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0002_invitation_registration.sql',import.meta.url),'utf8'));
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0003_access_renewal.sql',import.meta.url),'utf8'));
   await owner.query(await readFile(new URL('../../../packages/database/migrations/0004_manual_access.sql',import.meta.url),'utf8'));
-  const mailOwner=await owner.connect();await mailOwner.query('BEGIN');
+  const mailOwner=await owner.connect();
   try{
+    await mailOwner.query('BEGIN');
     await mailOwner.query(await readFile(new URL('../../../packages/database/migrations/0005_mail_notifications.sql',import.meta.url),'utf8'));
     await (await import('../src/mail-install.ts')).installMailQueues(mailOwner);
     await mailOwner.query('COMMIT');
@@ -88,17 +107,20 @@ export async function postgresFixture(options: { name?: 'finance_staging'; priva
   await owner.query(`ALTER ROLE finance_api LOGIN PASSWORD '${financePassword}'`);
   await owner.query(`ALTER ROLE control_api LOGIN PASSWORD '${controlPassword}'`);
   const connection = { host: socket?.directory??url!.hostname, port: socket?.port??Number(url!.port || 5432), database: name, max: 10, ...(socket?{ssl:false}:{}) };
-  const finance = new Pool({ ...connection, user: 'finance_api', password: financePassword });
-  const control = new Pool({ ...connection, user: 'control_api', password: controlPassword });
+  const finance = open({ ...connection, user: 'finance_api', password: financePassword });
+  const control = open({ ...connection, user: 'control_api', password: controlPassword });
   const mfPassword=randomBytes(32).toString('hex'),mcPassword=randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE mail_finance LOGIN PASSWORD '${mfPassword}'`);await owner.query(`ALTER ROLE mail_control LOGIN PASSWORD '${mcPassword}'`);
-  const mailFinance=new Pool({...connection,user:'mail_finance',password:mfPassword}),mailControl=new Pool({...connection,user:'mail_control',password:mcPassword});
+  const mailFinance=open({...connection,user:'mail_finance',password:mfPassword}),mailControl=open({...connection,user:'mail_control',password:mcPassword});
   const obligationFixture=socket?await (await import('../src/analyzer-recognition-obligation-list-synthetic-capability.ts'))
     .createSyntheticPlannedObligationFixture(finance,socket.directory,name):null;
   return { owner, finance, control,mailFinance,mailControl,
    sealSyntheticPlannedObligationFixture:obligationFixture?.seal, async close() {
     obligationFixture?.retire();
     await Promise.all([finance.end(), control.end(),mailFinance.end(),mailControl.end(), owner.end()]);
-    await operator.query(`DROP DATABASE ${name}`); await operator.query('DROP ROLE finance_api, control_api, mail_finance, mail_control, analyzer_erasure_writer'); await operator.end();
+    try{
+      await operator.query(`DROP DATABASE ${name}`);
+      await operator.query('DROP ROLE finance_api, control_api, mail_finance, mail_control, analyzer_erasure_writer');
+    }finally{await operator.end();}
   } };
 }
