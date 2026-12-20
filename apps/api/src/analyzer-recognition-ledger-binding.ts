@@ -18,7 +18,7 @@ import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import type { RecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
-import { isIssuedRecognitionCatalogSource } from './analyzer-recognition-entity-source.ts';
+import { isIssuedRecognitionCatalogSource, isRecognitionCatalogExpenseLabel } from './analyzer-recognition-entity-source.ts';
 import { pgRevision, recognitionObservedPrefixMaxDays } from './analyzer-recognition-read-contract.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { isIssuedRecognitionExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
@@ -208,7 +208,7 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
 function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed',
-  segment?: RecognitionLedgerSegment, detachedQuote?: Span, permitUnqualifiedCivilWindow=false): ParsedTurn {
+  segment?: RecognitionLedgerSegment, detachedQuote?: Span, permitUnqualifiedCivilWindow=false, feeRoleConflict?:Span): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [], observed: [] };
   const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
@@ -231,7 +231,13 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   for (const token of evidence.lexical) {
     budget.tick();
     if (outside(token)) continue;
-    if (crosses(token) || token.kind === 'entity' || token.quoted) return empty;
+    if (crosses(token) || token.quoted) return empty;
+    if(token.kind==='entity'){
+      // Only the isolated, typed ambiguity probe may inspect the possible
+      // metric reading. No executable caller ever supplies this extent.
+      if(!feeRoleConflict||token.start!==feeRoleConflict.start||token.end!==feeRoleConflict.end)return empty;
+      continue;
+    }
     const bucket = byStart.get(token.start);
     if (bucket) bucket.push(token); else byStart.set(token.start, [token]);
   }
@@ -782,6 +788,37 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   }
 }
 
+type RecognitionFeeRoleGuide=Readonly<{frame:RecognitionSourceFrame;mention:Span;
+ roles:readonly ['ledger_fee', 'expense_category'|'expense_subcategory'];period:Period}>;
+const feeRoleSources=new WeakMap<RecognitionFeeRoleGuide,RecognitionExtractionSource>();
+/** Prove both conflicting roles on the same issued, unquoted occurrence.
+ * This returns no Semantic/Plan, usable category ID, or follow-up slot. */
+export function bindRecognitionFeeRoleGuide(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionFeeRoleGuide|null{
+  if(!isIssuedRecognitionCatalogSource(source)||!currentLedgerBasis(source,basis))return null;
+  try{
+    const {lexical,syntax}=source.evidence;
+    budget.tick(lexical.length+syntax.length+1);
+    if(syntax.length)return null;
+    const entities=lexical.filter(x=>x.kind==='entity');
+    const entity=entities[0];
+    if(entities.length!==1||!entity||(entity.key!=='category'&&entity.key!=='subcategory')||
+       !isRecognitionCatalogExpenseLabel(source,entity,budget)||!lexical.some(x=>x.kind==='metric'&&x.key==='fees'&&x.start===entity.start&&x.end===entity.end&&!x.quoted))return null;
+    const today=currentDay(basis),mention={start:entity.start,end:entity.end};
+    const parsed=parse(source.evidence,today,budget,'standalone',undefined,undefined,false,mention).standalone;
+    if(!parsed.length||parsed.some(p=>p.metric.key!=='fees'||p.metric.start!==mention.start||p.metric.end!==mention.end||p.bank||p.dailyDenominator||p.grouping))return null;
+    const periods=new Map(parsed.map(p=>{const period=standalonePeriod(p.period,today);return [recognitionDigest(period),period];}));
+    if(periods.size!==1)return null;
+    const period=periods.values().next().value!;
+    if(rejectPeriod(period,today,basis.timezone,budget))return null;
+    const proof=freezeRecognitionValue({frame:source.frame,mention,roles:['ledger_fee',entity.key==='category'?'expense_category':'expense_subcategory'],period} as const);
+    feeRoleSources.set(proof,source);
+    return proof;
+  }catch(error){reason(error);return null;}
+}
+export function isRecognitionFeeRoleGuide(proof:RecognitionFeeRoleGuide,source:RecognitionExtractionSource){
+  return isIssuedRecognitionExtractionSource(source)&&feeRoleSources.get(proof)===source&&proof.frame===source.frame;
+}
+
 /** Reuse the standalone civil calendar parser on original coordinates.
  * Only an independently issued single category suffix may detach a quote;
  * this yields a period, not an ordinary all-accounts read capability. */
@@ -802,8 +839,17 @@ export function readRecognitionExpenseCategoryPeriod(source:RecognitionExtractio
 /** Exact second comparison operand: a single registered/relative source
  * interval with no carried amount or year. No independent read is authorized
  * here; the caller must prove the enclosing comparison and matching metric. */
-export function readRecognitionLedgerComparisonPeriod(source: RecognitionExtractionSource, basis: JsonObject,
-  segment: RecognitionLedgerSegment, budget: RecognitionWorkBudget) {
+export function readRecognitionLedgerComparisonPeriod(source:RecognitionExtractionSource,basis:JsonObject,segment:RecognitionLedgerSegment,budget:RecognitionWorkBudget){
+  return readLedgerOperandPeriod(source,basis,segment,budget,false);
+}
+/** Only an independently bound singleton question can apply the approved
+ * last occurrence of a named month. Contextual and dual-period operands never
+ * use this policy; this is a calendar proof, not ledger access. */
+export function readRecognitionStandaloneStatisticPeriod(source:RecognitionExtractionSource,basis:JsonObject,segment:RecognitionLedgerSegment,budget:RecognitionWorkBudget){
+  return readLedgerOperandPeriod(source,basis,segment,budget,true);
+}
+function readLedgerOperandPeriod(source: RecognitionExtractionSource, basis: JsonObject,
+  segment: RecognitionLedgerSegment, budget: RecognitionWorkBudget, standalone:boolean) {
   if (!currentLedgerBasis(source, basis) || !segment || !Number.isSafeInteger(segment.start) ||
       !Number.isSafeInteger(segment.end) || segment.start < 0 || segment.end > source.evidence.text.length ||
       segment.end <= segment.start || !safeLexicalCut(source.evidence.text, segment.start) ||
@@ -811,7 +857,8 @@ export function readRecognitionLedgerComparisonPeriod(source: RecognitionExtract
   try {
     const today = currentDay(basis);
     const candidates = parse(source.evidence, today, budget, 'comparison_period', segment).periods
-      .filter((parsed): parsed is ParsedPeriod & { period: Period } => !('month' in parsed.period));
+      .filter(parsed=>standalone||!('month' in parsed.period))
+      .map(parsed=>({...parsed,period: standalonePeriod(parsed.period,today)}));
     const unique = new Map(candidates.map(p => [recognitionDigest(p.period), p]));
     if (unique.size !== 1) return unresolved('unproved_ledger_comparison_period');
     const proved = unique.values().next().value!;

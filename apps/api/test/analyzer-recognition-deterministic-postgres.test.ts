@@ -290,6 +290,37 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
    ['recognition-payer',initial.id])).rowCount,1);
   const lost=message(await readState(),filled.id);assert.equal(lost.recognitionDisplay.kind,'historical_unavailable');
   assert.equal(lost.answer.report,undefined);assert.equal((await post(filled)).statusCode,409);
+  assert.equal((await post(turn('Теперь новый вопрос: 10% от 9000 ₽.'))).statusCode,409);
+ });
+ await t.test('an explicit independent new topic can follow a completed loan but not an open or ambiguous question',async()=>{
+  const chat=await openPayerChat(),turn=(text:string)=>({...chat,id:randomUUID(),text});
+  const send=(b:ReturnType<typeof turn>)=>request(app,route,b,payer.cookie);
+  const started=await send(turn('Кредит на 12 месяцев'));
+  assert.equal(started.statusCode,200,started.body);assert.equal(started.json().answer.notice.code,'ANALYZER_LOAN_TERMS_REQUIRED');
+  const freshText='Теперь новый вопрос: 10% от 9000 ₽.';
+  assert.equal((await send(turn(freshText))).statusCode,409);
+  const closed=await send(turn('120000 рублей, 0%'));
+  assert.equal(closed.statusCode,200,closed.body);assert.equal(closed.json().result.status,'ok');
+  const oldHead=async()=>(await pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',
+   ['recognition-payer',chat.chatId])).rows[0].conversation;
+  const before=await oldHead();
+  for(const text of ['120000 рублей, 0%','Теперь новый вопрос: 10% от предыдущей суммы.']){
+   const refused=turn(text),r=await send(refused);
+   assert.equal(r.statusCode,409,r.body);assert.deepEqual(await oldHead(),before);
+   assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_task_request WHERE id=$1',[refused.id])).rowCount,0);
+  }
+  // Keep the live signed head; inert synthetic messages take the chat to
+  // its last slot. A complete independent result does not need a reply slot.
+  await pg.owner.query(`INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,request)
+    SELECT $1,gen_random_uuid(),$2,'Строка для проверки лимита','{}'::jsonb,'{}'::jsonb FROM generate_series(1,97)`,
+   ['recognition-payer',chat.chatId]);
+  const fresh=turn(freshText),reply=await send(fresh);
+  assert.equal(reply.statusCode,200,reply.body);
+  const a=reply.json();assert.equal(a.result.status,'ok');assert.equal(a.result.understandingCalls,0);assert.equal(a.answer.calculation.kind,'percentage');
+  assert.equal(a.answer.calculation.metrics.find((m:{metricId:string})=>m.metricId==='share').value,'90000');
+  const replay=await send(fresh);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,a.answer);
+  const full=await send(turn(freshText));assert.equal(full.statusCode,409,full.body);assert.equal(full.json().code,'MESSAGE_LIMIT');
  });
  await t.test('credit payments, principal and costs read distinct terminal amounts without asserting an unproved zero',async()=>{
   const chat=await openPayerChat();

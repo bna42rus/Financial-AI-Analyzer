@@ -40,7 +40,7 @@ import { decodeRecognitionSavedViewReceipt, inspectRecognitionSavedViewStaging, 
   from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionSavedViewReceipt } from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
-import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
+import { bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
 import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { bindRecognitionLedgerPresentation, defaultRecognitionLedgerPresentation, recognitionLedgerPresentationLive, recognitionLedgerPresentationProjection,
   verifyRecognitionLedgerPresentation } from './analyzer-recognition-ledger-presentation.ts';
@@ -50,6 +50,7 @@ import type { RecognitionGlossaryProof } from './analyzer-recognition-glossary.t
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 import { isRecognitionLedgerBank, isRecognitionLedgerSumMetric, recognitionLedgerBankLabel, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
 import { dailyLedgerExecutionKey, recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
+import {bindRecognitionPurchaseStatistics,isIssuedPurchaseStat,medianExecutionKey,recognitionPurchaseStatisticMetadata,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import { bindRecognitionCreditScopeEdit,bindRecognitionLoanModes,creditModeDisplay,creditModeExecutionKey,
   recognitionCreditModePorts,recognitionCreditScopeEdit } from './analyzer-recognition-loan-modes.ts';
@@ -86,7 +87,7 @@ type SavingsTargetEditMeaning = Readonly<{
   obligations:RecognitionSavingsScheduleSource['obligations'];
 }>;
 type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
-type Meaning = DepositEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type Meaning = PurchaseStatProof | DepositEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
@@ -297,7 +298,7 @@ function detectorBranch(id: string, proof: Meaning | null, origin: 'local' | 'mo
 }
 const ledgerTotalKey = 'report.total';
 const ledgerKey = recognitionExecutionKey({ action: 'compute', subject: 'report', operation: 'sum' });
-const handledLedger = (key: string) => key === ledgerKey || key === dailyLedgerExecutionKey;
+const handledLedger = (key: string) => key === ledgerKey || key === dailyLedgerExecutionKey || key === medianExecutionKey;
 const integer = /^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u;
 const object = (value: JsonValue | undefined): value is JsonObject => value !== null && value !== undefined &&
   typeof value === 'object' && !Array.isArray(value);
@@ -315,6 +316,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
   if (!fact || fact.quality === 'unavailable') {
     return { label: 'Не рассчитано', answer: { registryVersion, mode: 'unavailable',
       text: descriptor===creditModeExecutionKey?'Не могу сравнить режимы: за этот период нет подтверждённых наблюдаемых кредитных платежей.':
+        proof.mode==='purchase_statistics'?'Не хватает подтверждённых данных о покупках за этот период для запрошенного показателя.':
         fact?.reason==='ledger_daily_calendar_day_unverified' ? 'Не удалось подтвердить все календарные дни периода для расчёта среднего.' :
         handledLedger(descriptor) ? 'Не могу подтвердить сумму по доступным выпискам за этот период.' :
         proof.node.operation === formulaOwner && fact?.reason === 'CUSTOM_FORMULA_ZERO_DENOMINATOR' ?
@@ -327,6 +329,16 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
           'Кассовый план не рассчитан: одно или несколько событий выходят за пределы указанного периода.' :
         proof.node.operation === 'cash_schedule' && fact?.reason === 'calculator_cash_period_invalid' ?
           'Кассовый план не рассчитан: проверьте начальную и конечную даты периода.' : 'Для этого расчёта не подтверждён результат.' } };
+  }
+  if(proof.mode==='purchase_statistics'){
+    const p=fact.provenance,kind=proof.statistic;
+    const data=recognitionPurchaseStatisticMetadata(output);
+    if(!singleton||!data||p.statistic!==kind||!isDeepStrictEqual(p.period,proof.period)||data.analysis.value===null)
+      throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    const label=kind==='sum'?'Количество покупок':kind==='mean'?'Средняя сумма покупки':'Медианная сумма покупки';
+    return {label,answer:{registryVersion,mode,...data,text:label+' за период '+data.query.filter.from+' — '+data.query.filter.through+': '+
+      (kind==='sum'?data.analysis.value:factDisplay(data.analysis.value,'money')+'. В расчёте: расходная часть каждой учтённой покупки до возвратов; покупок: '+data.analysis.count)+
+      (fact.quality==='exact'?'. Сверено по известным счетам.':'. Полнота выписок не подтверждена.')}};
   }
   if (proof.mode==='loan_modes') {
     const text=creditModeDisplay(output,proof);
@@ -563,6 +575,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
   let clarification: RecognitionPendingCalculatorClarification | null = null;
+  let feeRoleGuide:ReturnType<typeof bindRecognitionFeeRoleGuide>=null;
   let sectionChain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null=null;
   let sectionChainCurrent:(()=>boolean)|null=null;
   let reference: PositiveReference | null = null;
@@ -592,6 +605,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'hypothetical_savings_schedule' ||
         savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
+      (p.mode !== 'purchase_statistics' || isIssuedPurchaseStat(p,source!)) &&
       (p.mode !== 'deposit_capitalization_edit' || !!depositEditLive?.(p,source!)) &&
       (p.mode !== 'edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
@@ -618,7 +632,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         frame.basisDigest === issued.source.frame.basisDigest) source = issued.source;
     return { sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest, evidence: { authority: source ? 'issued' : 'unavailable' } };
   };
-  const ledger = recognitionLedgerExecutionPorts(context, !!captureStage);
+  const ledger = recognitionLedgerExecutionPorts(context, !!captureStage,false,undefined,undefined,()=>proofs.length===1&&proofs[0]?.mode==='purchase_statistics'?proofs[0]:null);
   const savingsSchedulePort = savingsScheduleFixtureSelected || savingsTargetEdit ? resolveRecognitionSavingsScheduleFixture : undefined;
   const calculator = recognitionCalculatorExecutionPorts(savingsSchedulePort);
   function port(d: RecognitionExecution) {
@@ -749,7 +763,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           proofs=[credit];creditPorts=recognitionCreditModePorts(credit,context);registeredGraphPorts=creditPorts;
         } else if (freshTopic) {
           // A proved new topic never inherits prior money, dispatches a model or opens a clarification.
-          const calc=bindRecognitionCalculatorNewTopic(issuedSource,frame.basis,budget,freshTopic);
+          const carried=context.independentFreshCalculator;
+          if(carried&&carried.source!==issuedSource)return refused();
+          const calc=carried?.proof??bindRecognitionCalculatorNewTopic(issuedSource,frame.basis,budget,freshTopic);
           if(calc.status==='proven')proofs=[calc];
         } else if (glossary) {
           if(glossary.route==='local') {
@@ -798,8 +814,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               obligations:compared.obligations.filter(x => x.atom.branch === node.id) }));
           } else {
             const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget);
-            if (read.status === 'proven') { proofs = [read]; if (read.mode==='standalone' && read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
-            else {
+            const stat=read.status!=='proven'?bindRecognitionPurchaseStatistics(issuedSource,frame.basis,budget):null;
+            if(stat)proofs=[stat];
+            else if (read.status === 'proven') { proofs = [read]; if (read.mode==='standalone' && read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
+            else if(!(feeRoleGuide=bindRecognitionFeeRoleGuide(issuedSource,frame.basis,budget))) {
               const calc = context.permitsSavingsHorizonWriter?
                 bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget):
                 bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget);
@@ -856,6 +874,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           basisDigest: frame.basisDigest, semantic, mode: reference ? 'same_turn_reference' : first.mode, sourceProof: observedSourceProof(first),
           sourceProofs: proofs.map(observedSourceProof) });
       }
+      if(feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))return {
+        ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],facts:{
+          origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
+          noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
+        }}],
+      };
       if (clarification&&source&&isIssuedRecognitionPendingCalculatorClarification(clarification,source)) return {
         ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],pendingClarification:clarification,facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
@@ -1065,7 +1089,17 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
       }
       let answer: Answer;
-      if(isolatedBranches){
+      if(feeRoleGuide){
+        const row=staged.outcomes[0];
+        if(!source||!isRecognitionFeeRoleGuide(feeRoleGuide,source)||proofs.length||plan||dispatched||transactions.size||files.size||
+          staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;
+        // A specific planless explanation, not a C06 slot. A later turn
+        // must independently state the actual query; no choice is remembered.
+        const place=feeRoleGuide.roles[1]==='expense_subcategory'?'подкатегории':'категории';
+        answer={registryVersion,mode:'unavailable',text:'Комиссии по операциям и расходы в одноимённой '+place+' считаются по-разному. '+
+          'Если нужны списанные комиссии, напишите «Покажи сумму комиссий» и укажите период. '+
+          'Итог по этой '+place+' можно посмотреть в разделе «Операции».'};
+      }else if(isolatedBranches){
         const mixed=isolatedBranches,roots=staged.execution?.outputs;
         if(!plan||dispatched||!sourceProofCurrent()||!matchesIsolatedOutcomes(mixed,staged.outcomes)||
            !roots||!isDeepStrictEqual(roots.map(row=>row.id),mixed.isolation.order)||

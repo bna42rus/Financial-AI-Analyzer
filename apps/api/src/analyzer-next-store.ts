@@ -97,6 +97,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeLoanRateCadenceClarification?:true;
  writeLoanTermsClarification?:true;
  writeDepositCapitalizationEdit?:true;
+ allowFreshCalculatorTopic?:true;
  writeCashInspectionView?:true;
  writeLoanScheduleView?:true;
  writeSectionChainEdit?:true;
@@ -113,6 +114,7 @@ type RecognitionDispatchRuntime = Readonly<{
 /** Source-proved C09 operations available on the explicitly composed local API.
  * The transport has no provider, fixture scope or credential. */
 export const deterministicRecognitionOperations = Object.freeze({
+ allowFreshCalculatorTopic:true,
  writeDepositCapitalizationEdit:true,
  writeLoanTermsClarification:true,
  writeSavingsHorizonClarification:true,
@@ -178,7 +180,10 @@ export function isIssuedRecognitionCalculatorContinuation(value:unknown,frame:Re
  const issued=issuedCalculatorContinuations.get(value);
  return !!issued&&issued.requestId===frame.requestId&&issued.sourceDigest===frame.sourceDigest&&issued.basisDigest===frame.basisDigest;
 }
+type IndependentFreshCalculator=Readonly<{source:RecognitionExtractionSource;
+ proof:Extract<ReturnType<typeof import('./analyzer-recognition-calculator-binding.ts')['bindRecognitionCalculatorNewTopic']>,{status:'proven'}>}>;
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
+ readonly independentFreshCalculator?:IndependentFreshCalculator;
  readonly requiresSavedView:boolean;
  readonly loanTermsC10?:RecognitionLoanTermsC10;
  readonly depositEdit?:import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
@@ -344,6 +349,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  type AdmissionSource=Readonly<{frame:RecognitionSourceFrame;issued:IssuedSource;
   catalogSource:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>;completion?:RecognitionCalculatorClarificationCompletion}>;
  let admissionSource:AdmissionSource|undefined;
+ let independentFreshCalculator:IndependentFreshCalculator|undefined;
  let depositEdit:NextRecognitionPublicationContext['depositEdit'];
  let plannedAdmission:Awaited<ReturnType<typeof import('./analyzer-recognition-obligation-list-bridge.ts')['prepareRecognitionPlannedObligationViewLocked']>>;
  let issuedCalculatorContinuation:RecognitionCalculatorClarificationCompletion|undefined;
@@ -966,10 +972,26 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }
    if(previous?.expected.loanTermsVersion){
     const target=reader!.loanTermsParent(previous);
-    if(!writesLoanTerms||!target||!sameClarificationBasis||!pgRevision(expected.erasureRevision))return fail('AI_STATE_CHANGED');
-    expected.loanTermsVersion=loanTermsGapVersion;expected.loanTermsTargetDigest=target.digest;
-    if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous))return fail('AI_STATE_CHANGED');
-    if(loanTermsC10?.kind==='currency'&&count>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
+    if(!writesLoanTerms||!sameClarificationBasis||!pgRevision(expected.erasureRevision))return fail('AI_STATE_CHANGED');
+    if(target){
+     expected.loanTermsVersion=loanTermsGapVersion;expected.loanTermsTargetDigest=target.digest;
+     if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous))return fail('AI_STATE_CHANGED');
+     if(loanTermsC10?.kind==='currency'&&count>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
+    }else{
+     // A completed answer is not another gap. Only a wholly independent,
+     // explicit new calculation can advance it. No previous money or term
+     // may be used, even as a default. Incompatible text creates no claim.
+     if(transport?.allowFreshCalculatorTopic!==true||!body.text.includes(':')||gap||!checkpoint||
+      !previous.expected.loanTermsTargetDigest||previous.stored.reply.result.status!=='ok'||
+      !previous.stored.staged.planDigest||!await reader!.loanTermsPredecessorLive(db,previous))return fail('AI_STATE_CHANGED');
+     const a=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
+     if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+     const fresh=await import('./analyzer-recognition-calculator-binding.ts');
+     const proof=fresh.bindRecognitionCalculatorNewTopic(a.issued.source,a.basis,a.budget);
+     if(proof.status!=='proven')return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+     independentFreshCalculator={source:a.issued.source,proof};
+     admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+    }
    }else if(writesLoanTerms&&!checkpoint&&count===0&&
     (await import('./analyzer-recognition-calculator-binding.ts')).possibleRecognitionLoanTermsOpening(body.text)){
     expected.loanTermsVersion=loanTermsGapVersion;
@@ -1080,7 +1102,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
     }
    }
-   if(publication&&!expected.plannedObligationView&&!expected.cashInspectionView&&!expected.loanScheduleView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
+   if(publication&&!independentFreshCalculator&&!expected.plannedObligationView&&!expected.cashInspectionView&&!expected.loanScheduleView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
     // Do not admit a durable request which can never publish its question.
     // Only a proved strict gap is refused: a complete ordinary calculation
     // still gets the final slot. Reuse this exact source if it is admitted.
@@ -1628,6 +1650,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      return result;
     }}:{}),
     ...(loanTermsC10?{loanTermsC10}:{}),
+    ...(independentFreshCalculator?{independentFreshCalculator}:{}),
     ...(depositEdit?{depositEdit}:{}),
     requiresStrictCalculatorReply,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
     permitsLoanRateCadenceWriter:initial.permitsLoanRateCadenceWriter,

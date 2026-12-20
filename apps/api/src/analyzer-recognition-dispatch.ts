@@ -70,6 +70,48 @@ export type RecognitionDispatch = Readonly<{
   tailMs: number;
 }>;
 
+// Encoding creates bytes, never permission to send. This is the single exact
+// serializer shared by live-shaped dispatch preparation and the offline probe.
+function renderRecognitionEnvelope(original:string,context:readonly JsonValue[],projection:RecognitionProjection,
+ model:string,maxOutputTokens:number,maxRequestBytes:number,compact:boolean){
+  const registry = JSON.parse(projection.payload) as JsonValue;
+  const serialize = (catalogue: unknown) => JSON.stringify({
+    model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: JSON.stringify({ original, registry: catalogue, context }) },
+    ],
+    temperature: 0, stream: false, n: 1, max_completion_tokens: maxOutputTokens, response_format: { type: 'json_object' },
+  });
+  let representation: RecognitionDispatch['representation'] = 'plain';
+  let body = serialize(registry);
+  let bytes = Buffer.byteLength(body, 'utf8');
+  if (bytes > maxRequestBytes && compact) {
+    const compactBody = serialize(compactRecognitionRegistry(registry));
+    const compactBytes = Buffer.byteLength(compactBody, 'utf8');
+    if (compactBytes < bytes) {
+      body = compactBody;
+      bytes = compactBytes;
+      representation = 'registry-compact/1';
+    }
+  }
+  if (bytes > maxRequestBytes) return { status: 'request_bytes_limit', bytes } as const;
+  const wireDigest = hash(body);
+  return {status:'encoded',body,bytes,representation,wireDigest} as const;
+}
+
+/** Non-authorizing inspection. The caller must supply an issued registry
+ * projection and exact matching source/basis. Never returns a dispatch quote. */
+export function inspectRecognitionWireEnvelope(input:Readonly<{original:string;context:readonly JsonValue[];
+ projection:RecognitionProjection;basis:RecognitionProjectionBasis;model:string;maxOutputTokens:number;pathMaxRequestBytes:number;compact:boolean}>){
+ verifyRecognitionProjection(input.projection,input.basis);
+ if(!input.model||!positive(input.maxOutputTokens)||!positive(input.pathMaxRequestBytes)||typeof input.compact!=='boolean'||
+    !input.original.trim()||input.original.length>16384||hash(JSON.stringify(input.original))!==input.basis.sourceDigest||
+    recognitionDigest(input.context)!==input.basis.contextDigest)throw new TypeError('ANALYZER_PROBE_INPUT_INVALID');
+ return renderRecognitionEnvelope(input.original,input.context,input.projection,input.model,input.maxOutputTokens,
+  Math.min(policy.semanticMaxRequestBytes,input.pathMaxRequestBytes),input.compact);
+}
+
 /** Use server-owned certification and deployment identity, before reservation. */
 export async function prepareRecognitionDispatch(
   input: Readonly<{
@@ -114,29 +156,10 @@ export async function prepareRecognitionDispatch(
       maxOutputTokens > snapshot.outputLimit || !Number.isFinite(deadline) || deadline > ports.now() + 110000 || !timeFits()) {
     return { status: 'time_or_output_limit' } as const;
   }
-  const registry = JSON.parse(projection.payload) as JsonValue;
-  const serialize = (catalogue: unknown) => JSON.stringify({
-    model: snapshot.model,
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: JSON.stringify({ original, registry: catalogue, context }) },
-    ],
-    temperature: 0, stream: false, n: 1, max_completion_tokens: maxOutputTokens, response_format: { type: 'json_object' },
-  });
-  let representation: RecognitionDispatch['representation'] = 'plain';
-  let body = serialize(registry);
-  let bytes = Buffer.byteLength(body, 'utf8');
-  if (bytes > snapshot.maxRequestBytes && snapshot.features.includes('registry_compact')) {
-    const compact = serialize(compactRecognitionRegistry(registry));
-    const compactBytes = Buffer.byteLength(compact, 'utf8');
-    if (compactBytes < bytes) {
-      body = compact;
-      bytes = compactBytes;
-      representation = 'registry-compact/1';
-    }
-  }
-  if (bytes > snapshot.maxRequestBytes) return { status: 'request_bytes_limit', bytes } as const;
-  const wireDigest = hash(body);
+  const rendered=renderRecognitionEnvelope(original,context,projection,snapshot.model,maxOutputTokens,snapshot.maxRequestBytes,
+    snapshot.features.includes('registry_compact'));
+  if(rendered.status!=='encoded')return rendered;
+  const {body,bytes,representation,wireDigest}=rendered;
   let counted: CountReceipt;
   try {
     counted = await ports.countTokens(body, wireDigest, snapshot);

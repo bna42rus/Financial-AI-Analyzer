@@ -4,6 +4,7 @@ import type { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
+import {recognitionPurchaseStatisticMetadata} from './analyzer-recognition-purchase-statistics.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 
 type Execution = Awaited<ReturnType<typeof executeRecognitionPlan>>;
@@ -15,7 +16,7 @@ type MetadataAdapter = (output: Output) => Metadata | null;
 // decoder. This table is server code, never candidate/provider registration.
 const compatibility = new Map<string, readonly MetadataAdapter[]>([
   ['report.total', [recognitionLedgerTotalMetadata]],
-  [recognitionResultKey, [recognitionLedgerDailyMetadata, output=>{
+  [recognitionResultKey, [recognitionPurchaseStatisticMetadata,recognitionLedgerDailyMetadata, output=>{
     const value=recognitionLedgerCategoryMetadata(output);
     return value?{query:value.query,analysis:value.analysis,categoryGroups:value.display}:null;
   }]],

@@ -78,12 +78,16 @@ export type PurchaseMetricRow=Readonly<{operationId:string;day:string;wholeMinor
 export type ObservePurchaseContributors=(value:Parameters<ObserveMetricContributors>[0],rows?:readonly PurchaseMetricRow[])=>void;
 /** This witness is distinct from the period-only observer and carries the selected bank. */
 export type ObserveBankContributors=(value:Readonly<Parameters<ObserveMetricContributors>[0]&{statistic:'sum';bankId:string}>)=>void;
+/** Closed witness for one source-proved statistic. Count units differ from
+ * money; operation identities, never sorted median values, preserve lineage. */
+export type ObservePurchaseStatistic=(v:Readonly<{metric:'operation_count'|'gross_expenses';statistic:'sum'|'mean'|'median';
+ from:string;through:string;value:string|null;sum:string;operationIds:readonly string[]}>)=>void;
 /** Only a terminal operand of the same metric pass can seed category lineage. */
 export type ExpenseCategoryTerminal=Readonly<{operationId:string;componentId:string|null;allocationId:string|null}>;
 /** Dedicated private selection witness; never widens the period-only port. */
 export type ObserveExpenseCategoryContributors=(value:Readonly<Parameters<ObserveMetricContributors>[0]&
  {metric:'expenses';statistic:'sum';categoryId:string;terminals:readonly ExpenseCategoryTerminal[]}>)=>void;
-export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors):AnalysisResult{
+export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors,observePurchaseStatistic?:ObservePurchaseStatistic):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
  const selected=select(filter);
  const values:bigint[]=[],qualifying:OperationRow[]=[];
@@ -228,6 +232,17 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
   answer.notes.push('Повторные платежи — кандидаты для проверки, а не подтверждённые активные подписки. Одно списание не доказывает регулярность; повторные покупки также могут не быть подпиской.');
   if(answer.recurring.some(p=>p.sameAmountCloseDates))answer.notes.push('Близкие списания — одинаковые суммы одному получателю с разницей не более двух дней. Проверьте их перед выводом о дубле.');
  }
+ // Separate private port: same exact terminal pass + query scope; never
+ // reinterpret a calendar mean, general ledger total, or purchase threshold.
+ if(observePurchaseStatistic&&qualifying.length<=1000&&query.grouping==='none'&&query.comparison==='none'&&
+   filter.from&&filter.through&&filter.kind==='purchase'&&Object.keys(filter).length===3&&
+   Object.keys(query.filter).length===3&&query.filter.from===filter.from&&query.filter.through===filter.through&&query.filter.kind===filter.kind&&
+   (metric==='operation_count'&&statistic==='sum'&&!Object.keys(options).length||
+    metric==='gross_expenses'&&(statistic==='mean'||statistic==='median')&&Object.keys(options).length===1&&options.statistic===statistic)){
+   const operationIds=qualifying.map(o=>o.id).sort();
+   if(new Set(operationIds).size===operationIds.length)
+    observePurchaseStatistic(Object.freeze({metric,statistic,from:filter.from,through:filter.through,sum:answer.sum,value:answer.value,operationIds:Object.freeze(operationIds)}));
+ }
  // The operation identities come from the same terminal-part scan, not
  // preview points or the wider invalidation closure. Distinct observer ports
  // keep the pre-existing period-only witness from accepting new semantics.
@@ -326,8 +341,8 @@ export function operationExtremum(query:Query){
 }
 
 /** Group-level statistics use the exact drill-down filter, including comparison-only buckets. */
-export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors){
- const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select,observeContributors,observePurchaseContributors,includePurchaseRows,observeExpenseCategoryContributors,observeBankContributors),stat=query.options?.statistic;
+export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors,observePurchaseStatistic?:ObservePurchaseStatistic){
+ const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select,observeContributors,observePurchaseContributors,includePurchaseRows,observeExpenseCategoryContributors,observeBankContributors,observePurchaseStatistic),stat=query.options?.statistic;
  if(operationExtremum(query)&&result.tablePoints){
   const extrema=analysis.value===null?[]:result.tablePoints.filter(point=>point.values[query.metric]===analysis.value);
   const previewSize=50;

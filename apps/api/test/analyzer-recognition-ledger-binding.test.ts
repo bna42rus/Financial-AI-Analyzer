@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
-import { readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
+import { issueRecognitionCatalogSource } from '../src/analyzer-recognition-entity-source.ts';
+import { readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
 import type { RecognitionLedgerSumMetric } from '../src/analyzer-recognition-read-contract.ts';
@@ -79,6 +80,35 @@ test('closed ledger periods compose a named civil day with registered accounting
     'Комиссии за 31 сентября 2026','Комиссии за 29 февраля 2025','Комиссии за 1января 2026','Комиссии за 10 октября 0000',
     'Комиссии за «10 октября 2026»','Комиссии за 10 октября 2026 годовых','Комиссии за 10 октября 2026 или ноябрь'])
     assert.equal(result(text).status,'unresolved',text);
+});
+
+test('fee-role guidance requires both lexical roles at one source-backed expense label and issues no Plan',()=>{
+ const text='Покажи комиссии за 10 октября 2026';
+ const catalogSource=(source:string,kind:'expense'|'income'='expense',exact=true)=>{
+  const frame={requestId:'same-turn',sourceDigest:recognitionDigest(source),basisDigest:recognitionDigest(baseline)};
+  const categories=[{id:'banking',name:'Банковские услуги',parentId:null,role:kind},{id:'fee',name:'Комиссии',parentId:'banking',role:kind}];
+  const issued=issueRecognitionCatalogSource(frame,source,{catalog:{accounts:[],counterparties:[],categories},
+   exactNames:{categories:new Set(exact?['banking','fee']:['banking']),accounts:new Set(),counterparties:new Set()}},b());
+  assert.equal(issued.status,'issued');
+  return issued.source;
+ };
+ const source=catalogSource(text);
+ const guide=bindRecognitionFeeRoleGuide(source,baseline,b());
+ assert.ok(guide);
+ assert.deepEqual(guide.roles,['ledger_fee','expense_subcategory']);
+ assert.deepEqual(guide.period,{start:'2026-10-10',end:'2026-10-11'});
+ assert.equal(text.slice(guide.mention.start,guide.mention.end),'комиссии');
+ assert.equal(Object.hasOwn(guide,'node'),false);
+ assert.equal(bindRecognitionLedgerQuery(source,baseline,b()).status,'unresolved');
+ assert.equal(isRecognitionFeeRoleGuide({...guide},source),false);
+ assert.equal(isRecognitionFeeRoleGuide(guide,catalogSource(text)),false);
+ for(const source of [sample(text),catalogSource(text,'income'),catalogSource(text,'expense',false),
+  catalogSource('Покажи «комиссии» за 10 октября 2026'),catalogSource('Покажи комиссии за 10 октября 2026 без переводов'),
+  catalogSource('Покажи комиссии за 10 октября 2026 по Сберу'),catalogSource('Покажи комиссии за 30 февраля 2026'),
+  catalogSource('Покажи сумму комиссий за 10 октября 2026')])
+  assert.equal(bindRecognitionFeeRoleGuide(source,baseline,b()),null,source.evidence.text);
+ retireRecognitionExtractionSource(source);
+ assert.equal(isRecognitionFeeRoleGuide(guide,source),false);
 });
 
 test('a whole registered bank phrase narrows a named aggregate, not a row list or an account label',()=>{

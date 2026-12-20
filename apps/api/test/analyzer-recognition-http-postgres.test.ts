@@ -3400,6 +3400,72 @@ test('reconciled and observed accounting-flow metrics keep gross, net, returns, 
   }
 });
 
+test('purchase counts, mean and median carry different units and preserve empty-window and owner semantics',async t=>{
+  const user='distinct-purchase-statistics',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const localConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(localConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  t.after(()=>server.close());const ask=(q:string)=>request(server,q,cookie,owner.generation);
+  for(const [text,stat,metric,v,sum,count] of [
+   ['Какова средняя сумма покупки за октябрь 2026?','mean','gross_expenses','122000','610000',5],
+   ['Какова медианная сумма покупки за октябрь 2026?','median','gross_expenses','100000','610000',5],
+   ['Покажи медианную сумму покупок с 1 по 30 ноября 2026','median','gross_expenses','105000','780000',6],
+   ['Покажи среднюю сумму покупок за ноябрь 2026','mean','gross_expenses','130000','780000',6],
+   ['Сколько покупок было в октябре 2026?','sum','operation_count','5','5',5],
+   ['Посчитай количество покупок за ноябрь 2026','sum','operation_count','6','6',6],
+  ] as const){
+   const b=await ask(text),r=await route(server,b,cookie);assert.equal(r.statusCode,200,r.body);const v1=r.json();
+   assert.equal(v1.result.status,'partial',JSON.stringify({text,v1}));assert.equal(v1.answer.analysis.statistic,stat);
+   assert.equal(v1.answer.analysis.sum,sum);assert.equal(v1.answer.analysis.value,v);assert.equal(v1.answer.analysis.count,count);
+   assert.equal(v1.answer.query.metric,metric);assert.equal(v1.answer.query.filter.kind,'purchase');
+   assert.equal(v1.answer.analysis.unit,stat==='sum'?'count':'money');
+   assert.match(v1.answer.text,/Полнота выписок не подтверждена/u);
+   assert.equal(v1.answer.proposal,undefined);assert.equal(v1.result.understandingCalls,0);
+   assert.ok(!(await route(server,b,foreignCookie)).json().answer);
+   assert.equal((await route(server,b,cookie)).json().result.replayed,true);assert.equal(await reservations(b.id),0);
+  }
+  for(const q of ['Количество покупок','Средняя сумма покупки','Медианный чек']){
+   const b=await ask(q+' за январь 2022'),v=(await route(server,b,cookie)).json();assert.equal(v.answer.mode,'unavailable');
+   assert.equal(v.answer.analysis,undefined);
+  }
+  await seedEmptyCoverage('2022-01-01','2022-01-31',true,user);
+  for(const [q,stat] of [['Количество покупок','sum'],['Средняя сумма покупки','mean'],['Медианный чек','median']]){
+   const b=await ask(q+' за январь 2022'),v=(await route(server,b,cookie)).json();
+   if(stat==='sum'){assert.equal(v.result.status,'ok');assert.equal(v.answer.analysis.value,'0');assert.equal(v.answer.analysis.unit,'count');}
+   else{assert.equal(v.answer.mode,'unavailable');assert.equal(v.answer.analysis,undefined);assert.match(v.answer.text,/Не хватает подтверждённых данных/u);}
+  }
+  // Four physical debits in another period. Three terminal rows of the first
+  // debit (including a non-expense neutral part) must not become three
+  // purchases. Effective gross purchase contributions: 100,101,104,999;
+  // median (101+104)/2=102.5 => 103 kopecks, mean 326. This is not a
+  // mean of signed bank debits, transactions incl. refunds, or terminal rows.
+  const mixed=await addCashflow('2024-06-02','-200',user,'expense');
+  for(const [day,minor] of [['03','-101'],['04','-104'],['05','-999']])await addCashflow('2024-06-'+day,minor!,user,'expense');
+  await addCashflow('2024-06-06','150000',user,'income');
+  await within(user,async db=>{
+   const w=await financeView(db,user),id=randomUUID();
+   await previewFinance(db,user,{actionId:id,generation:w.generation,revision:w.revision,intent:{kind:'components',id:mixed,
+    parts:[{type:'other',amountMinor:'-31',role:'expense'},{type:'other',amountMinor:'-69',role:'expense'},{type:'other',amountMinor:'-100',role:'neutral'}]}});
+   await commitFinance(db,user,{actionId:id});
+  });
+  for(const [q,expected] of [['Количество покупок','4'],['Средний чек','326'],['Медианный чек','103']]){
+   const b=await ask(q+' за июнь 2024'),r=await route(server,b,cookie),v=r.json();
+   assert.equal(v.result.status,'partial');assert.equal(v.answer.analysis.value,expected);assert.equal(v.answer.analysis.count,4);
+   if(q!=='Количество покупок'){assert.equal(v.answer.analysis.sum,'1304');assert.match(v.answer.text,/расходная часть каждой учтённой покупки до возвратов/u);}
+  }
+  const {files,operation}=await comparisonFixture('11','-7250','2023',true,user,'expense');
+  const exact=[];
+  for(const [q,expected] of [['Количество покупок','1'],['Средний чек','7250'],['Медианный чек','7250']]){
+   const b=await ask(q+' за ноябрь 2023'),observe=await beginLocalRecognitionHttpObservation(pg.owner,user,b);
+   const r=await route(server,b,cookie),v=r.json();assert.equal(v.result.status,'ok');assert.equal(v.answer.analysis.value,expected);
+   const {evidence}=await observe(r,observedStages.get(b.id));
+   const fact=evidence.execution!.outputs[0]!.outputs[0]!.fact;
+   assert.equal(fact.quality,'exact');assert.equal(fact.referenceEligible,false);assert.equal(fact.provenance.contributorDigest,recognitionDigest([operation]));
+   assert.equal(fact.provenance.fileDigest,recognitionDigest(files));assert.equal(await reservations(b.id),0);exact.push(b);
+  }
+  await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,files[0]]));
+  for(const b of exact)assert.equal((await route(server,b,cookie)).statusCode,409);
+});
+
 test('adjacent authorized totals recompute chronologically and both signed parents remain mandatory',async t=>{
   // Isolate the quota for this diagnostic: no user-facing limit is relaxed.
   const user='adjacent-period-test',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
@@ -3940,7 +4006,22 @@ test('credit terminal parts give distinct day sums and fee zero requires signed 
  // silently replace the requested category with an all-ledger metric.
  assert.equal(refused.json().result.planDigest,null);
  assert.equal(refused.json().answer.analysis,undefined);
+ assert.match(refused.json().answer.text,/одноимённой подкатегории/u);
+ assert.match(refused.json().answer.text,/Покажи сумму комиссий/u);
+ assert.deepEqual(Object.keys(refused.json().answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+ assert.equal(refused.json().result.understandingCalls,0);
  assert.equal(await reservations(ambiguous.id),0);
+ const ambiguousReplay=await route(server,ambiguous,cookie);
+ assert.equal(ambiguousReplay.statusCode,200,ambiguousReplay.body);
+ assert.equal(ambiguousReplay.json().answer.text,refused.json().answer.text);
+ const bare=await route(server,nextTurn(ambiguous,'Первый вариант'),cookie);
+ assert.equal(bare.statusCode,200,bare.body);
+ assert.equal(bare.json().result.planDigest,null);
+ assert.doesNotMatch(bare.json().answer.text,/одноимённой подкатегории/u);
+ const rephrased=await route(server,nextTurn(ambiguous,'Покажи сумму комиссий за 10 октября 2026'),cookie);
+ assert.equal(rephrased.statusCode,200,rephrased.body);
+ assert.equal(rephrased.json().answer.query.metric,'fees');
+ assert.equal(rephrased.json().answer.analysis.value,'200000');
  const empty='Покажи сумму комиссий за 29 февраля 2020';
  const unknown=await checkedLocal(empty,0,actor);
  assert.equal(unknown.reply.result.status,'unavailable');
