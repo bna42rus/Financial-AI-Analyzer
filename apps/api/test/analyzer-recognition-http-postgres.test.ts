@@ -9646,6 +9646,58 @@ test('grouped-period edit short civil months keep only the current signed groupi
  assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
 });
 
+test('draft comparison-year guidance has a real authenticated source but no active continuation receipt or ledger read',async t=>{
+ const {bindDraftYearQuestion,draftMonthYearVersion,draftYearQuestionText}=await import('./recognition-comparison-year-clarification-candidate.ts');
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const user='draft-comparison-year-guidance',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/draft-comparison-year-guidance'),analyzerNextEmails:[user+'@example.test']};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ t.after(()=>server.close());
+ const sessions=await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user]);
+ assert.equal(sessions.rows.length,1);
+ const authorize=withNextPublicationSession(async db=>{
+  const guard=nextPublicationSessionGuard(authorize,user);assert.ok(guard);await guard(db);
+ },user,sessions.rows[0]!.id);
+ const initial='Сравни октябрь и сентябрь',typed='Сравни расходы за октябрь и сентябрь';
+ const body=await request(server,initial,cookie,actor.generation),seen=[body.id];
+ const before=await financeHash(user),providers=[legacyCalls,mockCalls],finish=Error('DRAFT_C30_NO_PUBLICATION');
+ await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,user,body,realm.assistantProvider!,randomBytes(32),
+  authorize,{certificate:null,credentials:undefined,fetcher:async()=>assert.fail('provider forbidden')},async context=>{
+   const work=recognitionWorkBudget(performance.now()+5000);
+   const source=await context.readRecognitionExtraction(work);assert.equal(source.status,'issued');
+   const proposal=bindDraftYearQuestion(source.source,context.basis,work);assert.ok(proposal);
+   assert.deepEqual(proposal.missing,['years','metric']);
+   assert.match(draftYearQuestionText(proposal),/Укажите общий год/u);assert.equal(proposal.metric,null);
+   assert.equal(bindDraftYearQuestion(source.source,{...context.basis,ownerId:'second'},work),null);
+   throw finish;
+  }),e=>e===finish);
+ assert.equal(await messages(body.id),0);
+ for(const opener of [initial,typed]){
+  const head=await request(server,opener,cookie,actor.generation);
+  for(const turn of [head,nextTurn(head,'Оба месяца за 2025 год'),nextTurn(head,'Октябрь 2026, сентябрь 2025')]){
+   seen.push(turn.id);
+   const r=await route(server,turn,cookie);assert.equal(r.statusCode,200,r.body);
+   const {answer,result}=r.json();
+   assert.equal(result.planDigest,null);assert.equal(result.understandingCalls,0);
+   assert.equal(answer.query,undefined);assert.equal(answer.proposal,undefined);assert.equal(answer.analysis,undefined);
+   assert.ok(!JSON.stringify(answer).includes(draftMonthYearVersion));
+   assert.doesNotMatch(answer.text,/\d+[,.]\d+ ₽/u);
+   assert.equal(observedStages.get(turn.id)?.some(x=>x.stage==='compiled_plan')??false,false);
+   assert.ok((await route(server,turn,foreignCookie)).statusCode!==200);
+  }
+ }
+ for(const id of seen){
+  for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+   assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+  for(const table of ['analyzer_dependency','analyzer_statement_dependency'])
+   assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,id]),0);
+  const saved=await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,id]);
+  assert.ok(!JSON.stringify(saved.rows).includes(draftMonthYearVersion));
+ }
+ assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
 test('draft exact category comparison joins private keys in two owned windows and publishes nothing through ordinary HTTP',async t=>{
  const {proveCategoryComparisonCandidate,inspectCandidateCategoryComparison}=await import('./recognition-category-comparison-candidate.ts');
  const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');

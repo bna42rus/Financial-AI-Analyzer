@@ -109,6 +109,12 @@ export function parseRecognitionOfflineArguments(args){
   if(dataset!=='standard_ledger'||rest.length!==2||rest[1]!==publicIsolatedRefreshCase)return error('PUBLIC_10A_OPERATOR_USAGE');
   return {filename:args[1],dataset,cases:[rest[1]],isolatedBankRefresh:true};
  }
+ if(rest[0]==='--observe-owned-output-choice'){
+  const cases=rest.slice(1);
+  if(dataset!=='standard_ledger'||!cases.length||cases.length>16||cases.some(id=>!ref.test(id))||new Set(cases).size!==cases.length)
+   return error('PUBLIC_10A_OPERATOR_USAGE');
+  return {filename:args[1],dataset,cases,ownedOutputDiagnostic:true};
+ }
  const browserProfile=rest[0]==='--browser-through=mobile'?'mobile':rest[0]==='--browser-through'?'desktop':undefined;
  const browserThrough=browserProfile!==undefined;if(browserThrough)rest.shift();
  const firstTurnOnly=browserThrough&&rest[0]==='--first-turn-only';if(firstTurnOnly)rest.shift();
@@ -165,7 +171,41 @@ export function matchesPublicIsolatedRefreshReport(report,sha,tree){
   ['MATCHED','NOT_EVALUATED_NO_C09_SELECTION_RECEIPT'].includes(c.selection);
 }
 
-function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly,isolatedBankRefresh}){
+export function matchesPublicOwnedOutputDiagnostic(report,sha,tree,cases){
+ if(!report||report.version!=='cashneuro-public-10a-owned-output-opening/1'||report.status!=='OWNED_OUTPUT_OPENING_DIAGNOSTIC_NOT_ACCEPTED'||
+   report.scope!=='FIRST_TURN_ONLY'||report.transport!=='LOOPBACK_HTTP_TCP'||report.dataset!=='standard_ledger'||
+   !/^[a-f0-9]{40}$/u.test(sha)||!/^[a-f0-9]{40}$/u.test(tree)||report.target?.sha!==sha||report.target?.tree!==tree||
+   report.admission!=='BLOCKED'||report.paidCalls!==0||report.providerCalls!==0||report.formal10A!=='NOT_RUN'||report.formalT8!=='NOT_RUN'||
+   report.closed10B!=='NOT_ACCESSED_SEPARATE_OPERATOR_ONLY'||report.localPlanTurns!==0||report.legacyAssertionsCredited!==0||
+   Object.hasOwn(report,'joined')||Object.hasOwn(report,'evidence')||
+   !Array.isArray(cases)||!cases.length||cases.length>16||new Set(cases).size!==cases.length||
+   !Array.isArray(report.outcomes)||report.outcomes.length!==cases.length||new Set(report.outcomes.map(x=>x?.caseId)).size!==cases.length)return false;
+ const base=['caseId','turn','heldFollowUpTurns','originalAssertionsCredited','status'], exact=(o,keys)=>Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+ let held=0,signed=0;
+ for(const x of report.outcomes){
+  if(!x||!cases.includes(x.caseId)||x.turn!==1||x.originalAssertionsCredited!==0||
+     !Number.isSafeInteger(x.heldFollowUpTurns)||x.heldFollowUpTurns<0||x.heldFollowUpTurns>=25)return false;
+  held+=x.heldFollowUpTurns;
+  if(x.status==='SIGNED_CLARIFICATION_ONLY'){
+   if(!exact(x,[...base,'httpStatus','protectedStateUnchanged','ownReplay','anonymousReplayDenied','currentHeadVerified','liveFifteenMinuteLifetime'])||
+      x.httpStatus!==200||x.protectedStateUnchanged!==true||x.ownReplay!==true||x.anonymousReplayDenied!==true||
+      x.currentHeadVerified!==true||x.liveFifteenMinuteLifetime!==true)return false;
+   signed++;
+  }else if(x.status==='NOT_SUBMITTED'){
+   if(!exact(x,[...base,'reason'])||!['ORIGINAL_SPECIAL_DRIVER_REQUIRED','ORIGINAL_FIRST_TURN_NOT_READ_ONLY','UNSCOPED_EXPLICIT_DATE_CHOICE_UNPROVED'].includes(x.reason))
+    return false;
+  }else if(x.status==='HTTP_NOT_CAPTURED'){
+   if(!exact(x,[...base,'httpStatus','protectedStateUnchanged'])||x.protectedStateUnchanged!==true||
+      !Number.isSafeInteger(x.httpStatus)||x.httpStatus<400||x.httpStatus>599)return false;
+  }else if(x.status==='SIGNED_CHOICE_NOT_PROVED'){
+   if(!exact(x,[...base,'reason','httpStatus','protectedStateUnchanged'])||x.httpStatus!==200||x.protectedStateUnchanged!==true||
+      !['PLANLESS_WITHOUT_OWNED_OUTPUT_NOTICE','DIFFERENT_EXECUTION_SHAPE'].includes(x.reason))return false;
+  }else return false;
+ }
+ return signed===report.signedClarificationTurns&&held===report.heldFollowUpTurns;
+}
+
+function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly,isolatedBankRefresh,ownedOutputDiagnostic}){
  if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
  const api=join(root,'apps','api');
  return withPinned10AInputs(filename,(fixtures,base)=>{
@@ -184,8 +224,16 @@ function runApproved({filename,dataset,cases,replayDirectory,browserThrough,brow
    return report;
   }
   const rendered=run(process.execPath,['--import','tsx','test/run-recognition-public-10a.ts',
-   fixtures,output,'--dataset='+dataset,...(isolatedBankRefresh?['--isolated-bank-refresh']:[]),...cases],{cwd:api});
+   fixtures,output,'--dataset='+dataset,...(isolatedBankRefresh?['--isolated-bank-refresh']:ownedOutputDiagnostic?['--observe-owned-output-choice']:[]),...cases],{cwd:api});
   if(rendered.status!==0)failure(rendered,'PUBLIC_10A_OFFLINE_RUNTIME_FAILED');
+  if(ownedOutputDiagnostic){
+   const report=json(rendered.stdout,'cashneuro-public-10a-owned-output-opening/1');
+   const head=run('git',['rev-parse','--verify','HEAD^{commit}'],{cwd:root});
+   const tree=run('git',['rev-parse','--verify','HEAD^{tree}'],{cwd:root});
+   if(head.status!==0||tree.status!==0||!matchesPublicOwnedOutputDiagnostic(report,head.stdout.trim(),tree.stdout.trim(),cases))
+    error('PUBLIC_10A_OWNED_OUTPUT_UNATTESTED');
+   return report;
+  }
   if(isolatedBankRefresh){
    const diagnostic=json(rendered.stdout,'cashneuro-public-10a-isolated-refresh/1');
    const head=run('git',['rev-parse','--verify','HEAD^{commit}'],{cwd:root});

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,matchesPublicBrowserThroughSlice,matchesPublicIsolatedRefreshReport,publicIsolatedRefreshCase,parseRecognitionOfflineArguments,publicCashBrowserFirstTurnCase,publicNativeBrowserOriginal,publicNativeMobileCustomer} from './run-recognition-public-10a.mjs';
+import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,matchesPublicBrowserThroughSlice,matchesPublicIsolatedRefreshReport,matchesPublicOwnedOutputDiagnostic,publicIsolatedRefreshCase,parseRecognitionOfflineArguments,publicCashBrowserFirstTurnCase,publicNativeBrowserOriginal,publicNativeMobileCustomer} from './run-recognition-public-10a.mjs';
 
 test('single operator command allows only absolute approved archive and explicit bounded public scenario IDs',()=>{
  const path='/tmp/package.zip', id='empty-calculators-and-routes/deposit-base';
@@ -133,4 +133,28 @@ test('held refresh report rejects mixed checkout, mutation, and promotion of the
   {...held,originalTurns:[held.originalTurns[0],{...held.originalTurns[1],originalAssertions:{met:11,failed:0}}]},
   {...held,independentPositiveControl:{...held.independentPositiveControl,originalAssertionsCredited:1}}])
    assert.equal(matchesPublicIsolatedRefreshReport(wrong,sha,tree),false);
+});
+
+test('owned format choice diagnostics accept only a bounded standard-ledger first-turn mode',()=>{
+ const id='standard-ledger-dialogues/read-plan-only-baseline',pkg='/tmp/package.zip',flag='--observe-owned-output-choice';
+ const prefix=['--package',pkg,'--dataset=standard_ledger',flag];
+ assert.deepEqual(parseRecognitionOfflineArguments([...prefix,id]),{filename:pkg,dataset:'standard_ledger',cases:[id],ownedOutputDiagnostic:true});
+ for(const argv of [[...prefix],[...prefix,id,id],[...prefix,id,'--browser-through'],[...prefix,id,'--turn=2'],
+  [...prefix,id,'--clock=2026-12-17T09:00:00Z'],[...prefix.slice(0,2),'--dataset=credit_ledger',flag,id],
+  [...prefix,...Array.from({length:17},(_,i)=>'standard-ledger-dialogues/case-'+i)]])
+  assert.throws(()=>parseRecognitionOfflineArguments(argv),/PUBLIC_10A_OPERATOR_USAGE/u);
+ const sha='a'.repeat(40),tree='b'.repeat(40);
+ const x={caseId:id,turn:1,heldFollowUpTurns:3,originalAssertionsCredited:0,status:'SIGNED_CLARIFICATION_ONLY',httpStatus:200,
+  protectedStateUnchanged:true,ownReplay:true,anonymousReplayDenied:true,currentHeadVerified:true,liveFifteenMinuteLifetime:true};
+ const report={version:'cashneuro-public-10a-owned-output-opening/1',target:{sha,tree},dataset:'standard_ledger',
+  status:'OWNED_OUTPUT_OPENING_DIAGNOSTIC_NOT_ACCEPTED',scope:'FIRST_TURN_ONLY',transport:'LOOPBACK_HTTP_TCP',
+  formal10A:'NOT_RUN',formalT8:'NOT_RUN',closed10B:'NOT_ACCESSED_SEPARATE_OPERATOR_ONLY',admission:'BLOCKED',paidCalls:0,providerCalls:0,
+  localPlanTurns:0,legacyAssertionsCredited:0,signedClarificationTurns:1,heldFollowUpTurns:3,outcomes:[x]};
+ assert.equal(matchesPublicOwnedOutputDiagnostic(report,sha,tree,[id]),true);
+ for(const value of [
+  {...report,localPlanTurns:1},{...report,legacyAssertionsCredited:4},{...report,formal10A:'PASS'},{...report,joined:{}},
+  {...report,target:{sha:tree,tree}},{...report,heldFollowUpTurns:0},{...report,outcomes:[{...x,turn:2}]},
+  {...report,outcomes:[{...x,ownReplay:false}]},{...report,outcomes:[{...x,liveFifteenMinuteLifetime:false}]},
+  {...report,outcomes:[{...x,calculation:{}}]},{...report,outcomes:[{...x,status:'CAPTURED_NOT_GRADED'}]},
+ ])assert.equal(matchesPublicOwnedOutputDiagnostic(value,sha,tree,[id]),false);
 });

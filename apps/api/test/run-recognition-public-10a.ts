@@ -32,6 +32,8 @@ import { beginLocalRecognitionHttpObservation } from './recognition-independent-
 import { inspectAuthenticSavedView } from './recognition-saved-view-diagnostic.ts';
 import {public10aCapturedBlocker,public10aHttpBlocker,public10aOfflineHold} from './recognition-public-10a-blockers.ts';
 import {admitPublic10aIsolatedRefresh,observePublic10aIsolatedRefresh} from './recognition-public-10a-isolated-refresh.ts';
+import {observePublicOwnedOutputChoices} from './recognition-public-10a-owned-output.ts';
+import {isPublicDiagnosticHttpPath,publicDiagnosticLoopback,publicDiagnosticPost,type PublicDiagnosticHttpPath} from './recognition-public-10a-loopback.ts';
 import {isolatedSyntheticCreditPostgres} from './run-recognition-synthetic-credit-cohort.ts';
 import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSealedDataset, public10aSignInAddress } from './recognition-public-10a-selection.ts';
 
@@ -59,11 +61,13 @@ async function run(args:string[]){
   const dataSet=datasetOption??'standard_ledger';
   if(!public10aSealedDataset(dataSet))throw Error('PUBLIC_10A_DATASET_INVALID');
   const selectedSpecial=rest[0]==='--isolated-bank-refresh';if(selectedSpecial)rest.shift();
+  const ownedOutputDiagnostic=!selectedSpecial&&rest[0]==='--observe-owned-output-choice';if(ownedOutputDiagnostic)rest.shift();
+  if(ownedOutputDiagnostic&&(dataSet!=='standard_ledger'||rest.length>16))throw Error('PUBLIC_10A_OWNED_OUTPUT_SCOPE_DENIED');
   const {cases,standardInventory,selectedDatasetInventory}=loadPublic10ALedgerCases(publicDir!,rest,dataSet),notes:unknown[]=[];
   const admitted=selectedSpecial?admitPublic10aIsolatedRefresh(cases.length===1?cases[0]!.turns:[],cases[0]?.blocked??null,dataSet):null;
-  if(!admitted&&cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
+  if(!admitted&&!ownedOutputDiagnostic&&cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
     admission:'BLOCKED',standardInventory,selectedDatasetInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked,diagnostic:public10aOfflineHold(c.blocked??'')}))};
-  if(admitted)await isolatedSyntheticCreditPostgres();
+  if(admitted||ownedOutputDiagnostic)await isolatedSyntheticCreditPostgres();
   const source=(await assistantRuntimeManifest()).sourceSha256;
   const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=token()+'!Aa';
   let attempts=0,app:Awaited<ReturnType<typeof createServer>>|undefined;
@@ -98,14 +102,29 @@ async function run(args:string[]){
     // These local-only capabilities are uniform for every eligible case.
     // The test operator never passes fixture names, answers, or expected
     // values to the app, and production bootstrap is not affected.
-    },deterministicRecognitionOperations));
+    },ownedOutputDiagnostic?{writeOwnedChoiceClarification:true}:deterministicRecognitionOperations));
     const server=app;
-    const call=(url:string,payload:Record<string,unknown>,remoteAddress:string,cookie?:string)=>
-      server.fastify.inject({method:'POST',url,payload,remoteAddress,
+    let post:((url:PublicDiagnosticHttpPath,payload:Record<string,unknown>,cookie?:string)=>ReturnType<typeof publicDiagnosticPost>)|undefined;
+    if(ownedOutputDiagnostic){
+      await server.fastify.listen({host:publicDiagnosticLoopback,port:0});
+      const a=server.fastify.server.address();
+      if(!a||typeof a==='string'||a.address!==publicDiagnosticLoopback||a.family!=='IPv4'||a.port<1)
+        throw Error('PUBLIC_10A_OWNED_OUTPUT_TCP_REQUIRED');
+      post=(path,payload,cookie)=>publicDiagnosticPost(a.port,path,payload,config.origin,cookie);
+    }
+    const call=async(url:string,payload:Record<string,unknown>,remoteAddress:string,cookie?:string)=>{
+      if(post){
+        if(!isPublicDiagnosticHttpPath(url))throw Error('PUBLIC_10A_OWNED_OUTPUT_SCOPE_DENIED');
+        const r=await post(url,payload,cookie);
+        return {...r,json:()=>r.json() as ReturnType<Awaited<ReturnType<typeof server.fastify.inject>>['json']>};
+      }
+      const r=await server.fastify.inject({method:'POST',url,payload,remoteAddress,
         headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
+      return {statusCode:r.statusCode,json:()=>r.json(),cookies:r.cookies.map(c=>c.name+'='+c.value)};
+    };
     const login=await call('/auth/sign-in/email',{email,password},public10aSignInAddress);
     if(login.statusCode!==200||!login.cookies.length)throw Error('PUBLIC_10A_AUTH_FAILED');
-    const cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+    const cookie=login.cookies.join('; ');
     // Mirror the browser's first filterQueue.synchronize for an empty filter:
     // load the context, then CAS-acknowledge the neutral filter. A cold direct
     // task otherwise writes analyzer_globals on the first measured turn.
@@ -126,6 +145,14 @@ async function run(args:string[]){
       throw Error('PUBLIC_10A_NEUTRAL_CONTEXT_REQUIRED');
     const globalRevision:number=acknowledged.revision;
     const readEffects=await installPublic10aReadEffectsObserver(pg.owner);
+    if(ownedOutputDiagnostic){
+      if(!post||workspace.dataSet!=='standard_ledger')throw Error('PUBLIC_10A_OWNED_OUTPUT_SCOPE_DENIED');
+      const report=await observePublicOwnedOutputChoices({entries:cases,pg,actor,generation:workspace.generation,globalRevision,
+        key:config.wrappingKey,post,cookie,within,stages,readEffects,attempts:()=>attempts,
+        sealCurrent:async()=>(await inspect())?.sealSha256===workspace.sealSha256});
+      if(attempts||JSON.stringify(target())!==JSON.stringify(identity))throw Error('PUBLIC_10A_OWNED_OUTPUT_TARGET_CHANGED');
+      return {version:'cashneuro-public-10a-owned-output-opening/1',target:identity,dataset:'standard_ledger',...report};
+    }
     if(admitted){
       if(workspace.dataSet!=='standard_ledger')throw Error('PUBLIC_10A_ISOLATED_REFRESH_WRONG_DATASET');
       const report=await observePublic10aIsolatedRefresh({permit:admitted,pg,actor,workspace,globalRevision,key:config.wrappingKey,within,

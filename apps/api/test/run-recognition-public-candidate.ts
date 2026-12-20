@@ -3,7 +3,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
 import {lstatSync,realpathSync} from 'node:fs';
-import {request as httpRequest} from 'node:http';
 import {Pool} from 'pg';
 import type {PoolClient} from 'pg';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
@@ -27,6 +26,7 @@ import {inspectPublicCandidateLiteralZeroBase,literalZeroBaseDiagnosticLane} fro
 import {guardPublicCandidateSignedHead,readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
 import {inspectPublicCandidateLiteralPercent,literalPercentDiagnosticLane,inspectPublicCandidateFreshTopicPercent,freshTopicPercentDiagnosticLane} from './recognition-public-10a-candidate-percent.ts';
 import {inspectPublicCandidateClosedExpense} from './recognition-public-10a-closed-window.ts';
+import {publicDiagnosticLoopback as loopback,publicDiagnosticPost as loopbackCandidatePost,type PublicDiagnosticHttpPath as CandidatePath} from './recognition-public-10a-loopback.ts';
 const fail=(reason:string):never=>{throw Error(reason);};
 const metadata={version:'cashneuro-public-candidate-local/1',admission:'BLOCKED',paidCalls:0,grader:'NOT_RUN',
  closed10B:'NOT_ACCESSED_SEPARATE_OPERATOR_ONLY',pins:{candidates:public10aCandidates,datasets:publicCandidatesDatasetPin,factMap:publicCandidatesFactsPin}};
@@ -45,31 +45,6 @@ async function isolated(){
     return fail('ISOLATED_PG_REQUIRED');
  }catch{return fail('ISOLATED_PG_REQUIRED');}
  finally{await pool.end();}
-}
-type CandidateResponse=Readonly<{statusCode:number;json():unknown;cookies:readonly string[]}>;
-type CandidatePath='/auth/sign-in/email'|'/finance/analyzer-context'|'/finance/analyzer-chat'|'/finance/analyzer-task';
-const loopback='127.0.0.1';
-function loopbackCandidatePost(port:number,path:CandidatePath,payload:Record<string,unknown>,origin:string,cookie?:string){
- return new Promise<CandidateResponse>((resolve,reject)=>{
-  const raw=JSON.stringify(payload);
-  const localFailure=()=>Error('LOOPBACK_HTTP_REQUIRED');
-  // node:http with a fixed numeric host and no proxy, redirects, or reused agent.
-  const call=httpRequest({hostname:loopback,port,path,method:'POST',agent:false,timeout:30_000,
-   headers:{origin,'content-type':'application/json','content-length':Buffer.byteLength(raw),...(cookie?{cookie}:{})}},response=>{
-   if(response.socket.remoteAddress!==loopback||response.socket.remotePort!==port)return call.destroy(localFailure());
-   const chunks:Buffer[]=[];let size=0;
-   response.on('data',(chunk:Buffer)=>{
-    size+=chunk.length;
-    if(size>1_048_576)call.destroy(localFailure());else chunks.push(chunk);
-   });
-   response.once('error',()=>reject(localFailure()));
-   response.once('end',()=>resolve({statusCode:response.statusCode??0,json:()=>JSON.parse(Buffer.concat(chunks).toString('utf8')),
-    cookies:(response.headers['set-cookie']??[]).map(c=>c.split(';',1)[0]!)}));
-  });
-  call.once('timeout',()=>call.destroy(localFailure()));
-  call.once('error',()=>reject(localFailure()));
-  call.end(raw);
- });
 }
 async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
  if(!inputDir)return fail('PUBLIC_10A_CANDIDATE_INPUT_CHANGED');
