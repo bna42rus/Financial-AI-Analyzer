@@ -1,3 +1,4 @@
+import {hasRecognitionDailyComparison,recognitionDailyComparisonAnswer} from './analyzer-recognition-ledger-daily-comparison.ts';
 import {ledgerRefreshRoot,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {isRecognitionMatchedMonthExecution,recognitionMatchedMonthAnswer} from './analyzer-recognition-matched-month.ts';
 import {isQuarterCoverageExecution,quarterCoverageAnswer} from './analyzer-recognition-quarter-coverage.ts';
@@ -63,6 +64,10 @@ export function verifiesRecognitionDisplayMetadata(answer: Answer, execution: Ex
   }
   if(hasRecognitionWeekpart(execution)){
     const expected=recognitionWeekpartAnswer(execution);
+    return !!expected&&isDeepStrictEqual(answer,expected);
+  }
+  if(hasRecognitionDailyComparison(execution)){
+    const expected=recognitionDailyComparisonAnswer(execution);
     return !!expected&&isDeepStrictEqual(answer,expected);
   }
   if(hasRecognitionJointPurchasePeriod(execution)){

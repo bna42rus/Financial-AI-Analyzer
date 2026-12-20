@@ -1,4 +1,6 @@
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
+import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
+ verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
 import {isRecognitionResultExplanationView} from './analyzer-recognition-read-contract.ts';
 import {bindRecognitionMatchedMonth,isIssuedRecognitionMatchedMonth,potentialRecognitionMatchedMonth,recognitionMatchedMonthAnswer,
  recognitionMatchedMonthGuide,readMatchedMonthInput,matchedMonthId,type MatchedMonthProof} from './analyzer-recognition-matched-month.ts';
@@ -110,7 +112,7 @@ type SavingsTargetEditMeaning = Readonly<{
 type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
 type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
 type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
-type Meaning = MatchedMonthProof | RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type Meaning = MatchedMonthProof | DailyComparisonLeaf | RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof recognitionMatchedMonthPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
@@ -514,6 +516,12 @@ function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[
       throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
     return view;
   }
+  if(proofs.some(p=>p.mode==='daily_mean_comparison')){
+    const view=recognitionDailyComparisonAnswer(staged.execution);
+    if(usedMock||!view||proofs.length!==2||proofs.some(p=>p.mode!=='daily_mean_comparison')||
+      !verifiesRecognitionDailyComparisonStaging(staged))throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return view;
+  }
   if(staged.execution?.outputs.length&&proofs.some(p=>p.mode==='shared_ledger_period')){
     const view=recognitionSharedLedgerPeriodAnswer(staged.execution);
     if(usedMock||!view||proofs.length!==2||proofs.some(p=>p.mode!=='shared_ledger_period'))
@@ -726,6 +734,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'matched_civil_months' || isIssuedRecognitionMatchedMonth(p,source!)) &&
       (p.mode !== 'weekpart' || isIssuedRecognitionWeekpart(p,source!)) &&
       (p.mode !== 'shared_ledger_period' || isIssuedRecognitionSharedPeriodLeaf(p,source!)) &&
+      (p.mode !== 'daily_mean_comparison' || isIssuedRecognitionDailyComparisonLeaf(p,source!)) &&
       (p.mode!=='zero_base_relative_change'||isIssuedZeroBaseProof(p,source!))&&
       (p.mode !== 'physical_flow' || isIssuedRecognitionPhysicalFlow(p,source!)) &&
       (p.mode !== 'purchase_statistics' || isIssuedPurchaseStat(p,source!)) &&
@@ -960,7 +969,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           const weekpart=quarter?null:bindRecognitionWeekpart(issuedSource,frame.basis,budget);
           const sharedPeriod=quarter||weekpart?null:bindRecognitionSharedLedgerPeriod(issuedSource,frame.basis,budget);
           const jointPurchase=quarter||weekpart||sharedPeriod?null:bindRecognitionJointPurchasePeriod(issuedSource,frame.basis,budget);
-          const independent=quarter||weekpart||sharedPeriod||jointPurchase;
+          const dailyComparison=quarter||weekpart||sharedPeriod||jointPurchase||certificate!==null||deploymentScope!=='test'?null:
+            bindRecognitionDailyComparison(issuedSource,frame.basis,budget);
+          const independent=quarter||weekpart||sharedPeriod||jointPurchase||dailyComparison;
           const explicit=independent?null:bindRecognitionLedgerComparison(issuedSource,frame.basis,budget);
           const compared=independent?null:explicit?.status==='proven'?explicit:await bindRecognitionLedgerPairComparison(issuedSource,frame.basis,context.readRecognitionLedgerPair,budget);
           if(quarter){
@@ -968,6 +979,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           }else if(weekpart)proofs=[...weekpart];
           else if(sharedPeriod)proofs=[...sharedPeriod.leaves];
           else if(jointPurchase)proofs=[...jointPurchase];
+          else if(dailyComparison)proofs=[...dailyComparison];
           else if (compared?.status === 'proven') {
             comparison = compared;
             registeredGraphPorts = recognitionLedgerComparisonPorts(compared, ledger);

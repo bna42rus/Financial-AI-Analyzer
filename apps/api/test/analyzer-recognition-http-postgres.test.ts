@@ -5667,6 +5667,79 @@ test('exact authenticated ledger comparison computes two fresh totals and signed
   assert.equal((await route(local,changed)).statusCode,409);
 });
 
+test('two verified calendar-day expense means keep unequal divisors, explicit baseline and partial-source boundaries',async t=>{
+ const user='calendar-daily-mean-signed-comparison',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test']};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const outsider=await createServer({...config,analyzerNextEmails:['second@example.test']},createRecognitionHttpTestRuntime());t.after(()=>outsider.close());
+ const ask=(q:string)=>request(server,q,cookie,owner.generation),seen:string[]=[];
+ const firstRange={from:'2023-02-01',through:'2023-02-03'},secondRange={from:'2023-02-04',through:'2023-02-10'};
+ const firstId=await addCashflow('2023-02-01','-1201',user,'expense'),secondId=await addCashflow('2023-02-10','-7000',user,'expense');
+ const firstFiles=await matchedComparisonFixtureFiles(firstRange,[{id:firstId,day:'2023-02-01',minor:'-1201'}],true,user,'expense');
+ const secondFiles=await matchedComparisonFixtureFiles(secondRange,[{id:secondId,day:'2023-02-10',minor:'-7000'}],true,user,'expense');
+ await seedEmptyCoverage('2023-03-01','2023-03-03',true,user);
+ const hash=await financeHash(user),providers=[legacyCalls,mockCalls];
+ const start='средние расходы за календарный день с 2023-02-01 по 2023-02-03',last='с 2023-02-04 по 2023-02-10';
+ const run=async(body:Awaited<ReturnType<typeof ask>>)=>{
+  const response=await route(server,body,cookie);assert.equal(response.statusCode,200,response.body);
+  seen.push(body.id);return response.json() as NextRecognitionPublicationReply;
+ };
+ const measured=await ask('Сравни '+start+' и '+last);
+ const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,measured),r=await route(server,measured,cookie);
+ assert.equal(r.statusCode,200,r.body);seen.push(measured.id);
+ const exact=r.json() as NextRecognitionPublicationReply,e=await observe(r,observedStages.get(measured.id));
+ assert.equal(e.financialBeforeHash,e.financialAfterHash);
+ assert.equal(e.evidence.stageJournal.localRouteTrace?.path,'local');
+ assert.deepEqual(e.evidence.execution?.metrics,{invocations:2,materializations:0});
+ assert.deepEqual(e.evidence.plan?.bindings,[]);assert.equal(exact.result.status,'ok');assert.equal(exact.result.understandingCalls,0);
+ assert.deepEqual(exact.answer.query?.filter,secondRange);assert.deepEqual(exact.answer.query?.options?.comparisonPeriod,firstRange);
+ assert.equal(exact.answer.analysis?.calendarDays,7);assert.equal(exact.answer.analysis?.previousCalendarDays,3);
+ assert.equal(exact.answer.analysis?.sum,'7000');assert.equal(exact.answer.analysis?.value,'1000');
+ assert.deepEqual(exact.answer.analysis?.comparison,{previousValue:'400',difference:'600'});
+ assert.match(exact.answer.text,/Базовый период:.*4,00 ₽.*3 календарных дней/u);
+ assert.match(exact.answer.text,/Сравниваемый период:.*10,00 ₽.*7 календарных дней/u);
+ assert.match(exact.answer.text,/Разница показанных средних.*6,00 ₽ в день/u);
+ assert.ok(e.evidence.execution?.outputs.every(root=>root.outputs[0]?.fact.quality==='exact'&&!root.outputs[0].fact.referenceEligible));
+ const transactionIds=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY 1',[user,measured.id])).rows.map(d=>d.transaction_id);
+ const files=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY 1',[user,measured.id])).rows.map(d=>d.file_id);
+ assert.deepEqual(transactionIds,[firstId,secondId].sort());assert.deepEqual(files,[...firstFiles,...secondFiles].sort());
+ for(const id of [...transactionIds,...files])assert.ok(!r.body.includes(id));
+ assert.equal(exact.answer.widget,undefined);assert.equal(exact.answer.proposal,undefined);assert.equal(exact.answer.result,undefined);
+ const replay=await run(measured);assert.equal(replay.result.replayed,true);assert.deepEqual(replay.answer,exact.answer);
+ const state=async()=>{const v=await call(server,'/finance/analyzer-state',{chatId:measured.chatId},cookie);assert.equal(v.statusCode,200,v.body);
+  return v.json().chats.find((c:{id:string})=>c.id===measured.chatId)?.messages.find((m:{id:string})=>m.id===measured.id);};
+ assert.equal((await state())?.recognitionDisplay.kind,'current_verified');assert.deepEqual((await state())?.answer,exact.answer);
+ assert.equal((await route(outsider,measured,foreignCookie)).statusCode,409);
+ assert.equal((await call(outsider,'/finance/analyzer-state',{chatId:measured.chatId},foreignCookie)).statusCode,404);
+ assert.equal((await call(server,'/finance/analyzer-answer-rows',{answerId:measured.id,offset:0},cookie)).statusCode,404);
+
+ const reverse=await run(await ask('Сопоставь '+start+' относительно периода '+last));
+ assert.equal(reverse.result.status,'ok');assert.deepEqual(reverse.answer.query?.filter,firstRange);
+ assert.deepEqual(reverse.answer.analysis?.comparison,{previousValue:'1000',difference:'-600'});
+ const zero=await run(await ask('Сравни средние расходы за календарный день с 2023-03-01 по 2023-03-03 и '+last));
+ assert.equal(zero.result.status,'ok');assert.deepEqual(zero.answer.analysis?.comparison,{previousValue:'0',difference:'1000'});
+ assert.doesNotMatch(zero.answer.text,/%/u);
+ const partial=await run(await ask('Сравни '+start+' и за ноябрь 2026'));
+ assert.equal(partial.result.status,'partial');assert.equal(partial.answer.query,undefined);assert.equal(partial.answer.analysis,undefined);
+ assert.equal(partial.answer.report?.sections.length,2);
+ assert.match(partial.answer.text,/Только по сохранённым операциям; полнота выписок не подтверждена/u);
+ assert.match(partial.answer.text,/Без сверенных данных за оба периода разница недоступна/u);
+ assert.deepEqual(partial.answer.report?.facts,[]);
+ const missing=await run(await ask('Сравни '+start+' и за январь 2020'));
+ assert.equal(missing.result.status,'partial');assert.equal(missing.answer.report?.sections[1]?.error?.code,'UNAVAILABLE');
+ assert.equal(missing.answer.analysis,undefined);assert.doesNotMatch(missing.answer.text,/0,00 ₽/u);
+ for(const q of ['Сравни '+start+' и с 2023-02-02 по 2023-02-10','Сравни '+start+' и за февраль',
+  'Сравни '+start+' и '+last+' только по Т-Банку','Сравни '+start+' и '+last+' в процентах']){
+  assert.equal((await run(await ask(q))).result.planDigest,null,q);
+ }
+ syntheticRecognitionCalendar(config.assistantProvider!).forget(firstFiles[0]!);
+ const revoked=await route(server,measured,cookie);assert.equal(revoked.statusCode,409,revoked.body);
+ const after=await state();assert.equal(after?.recognitionDisplay.kind,'historical_unavailable');
+ assert.equal(after?.answer.analysis,undefined);assert.doesNotMatch(after?.answer.text??'',/₽/u);
+ assert.equal(await financeHash(user),hash);assert.deepEqual([legacyCalls,mockCalls],providers);
+ for(const id of seen)assert.equal(await reservations(id),0);
+});
+
 test('Recognition-owned message IDs cannot authorize legacy details, proposals, context or resume; unrelated legacy still works',async()=>{
  const initialGlobal=Number((await pg.owner.query("SELECT revision FROM finance.analyzer_globals WHERE user_id='first'")).rows[0]?.revision??0);
  const reset=await call(local,'/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:initialGlobal,filter:{},touched:['period']}},firstCookie);

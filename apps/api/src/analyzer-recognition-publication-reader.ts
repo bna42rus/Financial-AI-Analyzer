@@ -537,6 +537,16 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     !isDeepStrictEqual(stored.reply.answer,{...answer,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
     return fail('AI_STATE_CHANGED');
   }
+  if(stored.staged.execution?.outputs.some(root=>root.id.startsWith('daily-mean-comparison-'))){
+   const {recognitionDailyComparisonAnswer,verifiesRecognitionDailyComparisonStaging}=await import('./analyzer-recognition-ledger-daily-comparison.ts');
+   const expected=recognitionDailyComparisonAnswer(stored.staged.execution);
+   if(!expected||!verifiesRecognitionDailyComparisonStaging(stored.staged)||deterministic||!currentLedgerWindowPolicy||
+    checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||stored.reply.result.status!==stored.staged.execution.status||
+    recordedBasis.certificate!==recognitionDigest(null)||recordedBasis.checkpointHead!==null||recordedBasis.checkpointMac!==null||
+    !recognitionHasUnfilteredLedgerScope(recordedBasis)||
+    !isDeepStrictEqual(stored.reply.answer,{...expected,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
+     return fail('AI_STATE_CHANGED');
+  }
   const scopedMulti=stored.staged.execution?.outputs.find(root=>root.id.startsWith('shared-ledger-period-')||root.id.startsWith('joint-purchase-period-')||root.id.startsWith('weekpart-ledger-'));
   if(scopedMulti){
    const expected=scopedMulti.id.startsWith('weekpart-ledger-')?

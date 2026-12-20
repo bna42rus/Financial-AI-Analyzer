@@ -1,6 +1,7 @@
 /** Authenticated public-candidate diagnostics. The frozen grader and
  * 10B artifacts are not read here; runtime observation is never PASS. */
 import {randomBytes,randomUUID} from 'node:crypto';
+import {isDeepStrictEqual as same} from 'node:util';
 import {lstatSync,realpathSync} from 'node:fs';
 import {request as httpRequest} from 'node:http';
 import {Pool} from 'pg';
@@ -23,7 +24,8 @@ import {provisionPublicCandidate} from './recognition-public-10a-candidate-seed.
 import {observePublicCandidateDialogue} from './recognition-public-10a-candidate-dialogue.ts';
 import {deterministicRecognitionOperations} from '../src/analyzer-next-store.ts';
 import {inspectPublicCandidateLiteralZeroBase,literalZeroBaseDiagnosticLane} from './recognition-public-10a-candidate-zero-base.ts';
-import {inspectPublicCandidateLiteralPercent,literalPercentDiagnosticLane} from './recognition-public-10a-candidate-percent.ts';
+import {guardPublicCandidateSignedHead,readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
+import {inspectPublicCandidateLiteralPercent,literalPercentDiagnosticLane,inspectPublicCandidateFreshTopicPercent,freshTopicPercentDiagnosticLane} from './recognition-public-10a-candidate-percent.ts';
 const fail=(reason:string):never=>{throw Error(reason);};
 const metadata={version:'cashneuro-public-candidate-local/1',admission:'BLOCKED',paidCalls:0,grader:'NOT_RUN',
  closed10B:'NOT_ACCESSED_SEPARATE_OPERATOR_ONLY',pins:{candidates:public10aCandidates,datasets:publicCandidatesDatasetPin,factMap:publicCandidatesFactsPin}};
@@ -111,11 +113,12 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
     attempts++;return fail('PROVIDER_FORBIDDEN');},{projectId:'test/public-candidate',projectPeriodStart:'2020-01-01T00:00:00Z',
      projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'1'})};
   const stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
+  const freshTopic=selected[0]?.lane===freshTopicPercentDiagnosticLane;
   server=await createServer(config,createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
    const id=rows[0]?.requestId;if(id)stages.set(id,rows);
-  },dialogue?deterministicRecognitionOperations:undefined));
+  },dialogue?deterministicRecognitionOperations:freshTopic?{allowFreshCalculatorTopic:true}:undefined));
   const app=server;
-  const literalTcp=dialogue||selected[0]?.lane===literalPercentDiagnosticLane||selected[0]?.lane===literalZeroBaseDiagnosticLane;
+  const literalTcp=dialogue||freshTopic||selected[0]?.lane===literalPercentDiagnosticLane||selected[0]?.lane===literalZeroBaseDiagnosticLane;
   if(literalTcp)await app.fastify.listen({host:loopback,port:0});
   const address=literalTcp?app.fastify.server.address():null;
   if(literalTcp&&(!address||typeof address==='string'||address.address!==loopback||address.family!=='IPv4'||address.port<1))
@@ -175,22 +178,49 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
    if(result.statusCode!==200)return fail('HTTP_UNAVAILABLE');
    const {id:chatId,chatEpoch}=result.json(),text=row.turns[0]!;
    const payload={id:randomUUID(),chatId,chatEpoch,generation:seal.generation,globalRevision:0,text};
+   const topicScope={ownerId:actor,chatId,chatEpoch,generation:seal.generation};
+   if(freshTopic&&await within(actor,db=>readCandidateDialogueHead(db,topicScope))!==null)return fail('DIALOGUE_HEAD_UNVERIFIED');
    const finishEffects=await readEffects.begin(actor,payload),finish=await beginLocalRecognitionHttpObservation(pg.owner,actor,payload);
    const response=await call('/finance/analyzer-task',payload,address,cookie);
    if(attempts!==0)return fail('PROVIDER_FORBIDDEN');
    await scope();
    const literal=row.lane===literalPercentDiagnosticLane,zeroBase=row.lane===literalZeroBaseDiagnosticLane;
    if(response.statusCode!==200){
+    if(freshTopic&&!await finishEffects.refusalLeftProtectedStateUnchanged())return fail('UNEXPECTED_EFFECT');
     outcomes.push({caseId:row.id,status:'HTTP_NOT_CAPTURED',httpStatus:response.statusCode,
      ...(literal?{literalEvidence:'TYPED_LITERAL_EVIDENCE_NOT_CAPTURED'}:{}),
-     ...(zeroBase?{zeroBaseEvidence:'TYPED_ZERO_BASE_EVIDENCE_NOT_CAPTURED'}:{})});continue;
+     ...(zeroBase?{zeroBaseEvidence:'TYPED_ZERO_BASE_EVIDENCE_NOT_CAPTURED'}:{}),
+     ...(freshTopic?{freshTopicEvidence:'TYPED_LITERAL_EVIDENCE_NOT_CAPTURED',usesArchivedClock:false}:{})});continue;
    }
    const observed=await finish(response,stages.get(payload.id));stages.delete(payload.id);
-   const effects=await finishEffects(observed.evidence);
-   if(observed.financialAfterHash!==observed.financialBeforeHash)return fail('UNEXPECTED_EFFECT');
-   const exactZeroEffects=zeroBase&&gradePublic10aReadEffects({...observed.evidence.effects,readOnlyAttestation:effects},
-    {...observed.evidence,financialBeforeHash:observed.financialBeforeHash,financialAfterHash:observed.financialAfterHash})==='PASS';
    const {request,stageJournal,selectionCoverage,execution}=observed.evidence;
+   const provedLocal=!!(stageJournal.localRouteTrace&&observed.evidence.semantic&&observed.evidence.plan&&execution);
+   let effects;
+   if(freshTopic&&!provedLocal){
+    if(!await finishEffects.refusalLeftProtectedStateUnchanged())return fail('UNEXPECTED_EFFECT');
+   }else effects=await finishEffects(observed.evidence);
+   if(observed.financialAfterHash!==observed.financialBeforeHash)return fail('UNEXPECTED_EFFECT');
+   const grade=(zeroBase||freshTopic&&provedLocal)?gradePublic10aReadEffects({...observed.evidence.effects,readOnlyAttestation:effects},
+    {...observed.evidence,financialBeforeHash:observed.financialBeforeHash,financialAfterHash:observed.financialAfterHash}):null;
+   if(freshTopic&&(grade==='FAIL'||grade==='NOT_RUN'))return fail(grade==='FAIL'?'UNEXPECTED_EFFECT':'PUBLIC_10A_EFFECTS_OBSERVER_UNAVAILABLE');
+   const verifiedReadEffects=grade==='PASS';
+   let freshTopicEvidence:ReturnType<typeof inspectPublicCandidateFreshTopicPercent>|undefined;
+   let authenticatedReplay=false;
+   if(freshTopic){
+    const firstHead=provedLocal?
+     await within(actor,db=>guardPublicCandidateSignedHead(db,topicScope,config.wrappingKey,observed,null)):null;
+    freshTopicEvidence=inspectPublicCandidateFreshTopicPercent(text,observed.evidence,verifiedReadEffects,firstHead?.prior==='FIRST_TURN');
+    if(freshTopicEvidence==='FIRST_SIGNED_TOPIC_LITERAL_NOT_GRADED'){
+     const beforeReplay=await readEffects.begin(actor,payload),replay=await call('/finance/analyzer-task',payload,address,cookie),reopened=replay.json();
+     const first=observed.evidence.visibleResponse.body;
+     if(attempts||!await beforeReplay.refusalLeftProtectedStateUnchanged())return fail('UNEXPECTED_EFFECT');
+     if(replay.statusCode!==200||stages.has(payload.id)||reopened.id!==payload.id||reopened.result?.replayed!==true||
+        reopened.result.understandingCalls!==0||reopened.result.planDigest!==first.result.planDigest||!same(reopened.answer,first.answer)||
+        !same(await within(actor,db=>readCandidateDialogueHead(db,topicScope)),firstHead?.head))
+       return fail('DIALOGUE_HEAD_UNVERIFIED');
+     authenticatedReplay=true;
+    }
+   }
    const frozenClockMatches=Date.parse(request.clock)===Date.parse(fixture.clock)&&request.timezone===fixture.timezone;
    const contributorIds=selectionCoverage?.operationIds;
    if(contributorIds?.some(id=>!home.labelsByOperation.has(id)||away.labelsByOperation.has(id)))return fail('DATASET_CHANGED');
@@ -200,11 +230,13 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
     contributorEvidence:contributorIds?'ACTUAL_AUTHORIZED_ROWS_ONLY':'NOT_CAPTURED',
     contributorCount:contributorIds?.length??null,financialTablesUnchanged:true,readEffectsCaptured:!!effects,
     ...(literal?{literalEvidence:inspectPublicCandidateLiteralPercent(text,observed.evidence,!!effects),usesArchivedClock:false}:{}),
-    ...(zeroBase?{zeroBaseEvidence:inspectPublicCandidateLiteralZeroBase(text,observed.evidence,exactZeroEffects),usesArchivedClock:false}:{})});
+    ...(zeroBase?{zeroBaseEvidence:inspectPublicCandidateLiteralZeroBase(text,observed.evidence,verifiedReadEffects),usesArchivedClock:false}:{}),
+    ...(freshTopic?{freshTopicEvidence,authenticatedReplay,usesArchivedClock:false}:{})});
   }
   return {...metadata,status:'DIAGNOSTIC_NOT_ACCEPTED',dataset,rows:{actor:seal.rows,foreign:otherSeal.rows},
    coverage:'ARCHIVED_INTERVAL_NOT_ATTESTED',exactClock:'NOT_ATTESTED',workspaceRowsBound:true,foreignRowsExcludedByRls:true,
    transport:tcpPort?'LOOPBACK_HTTP_TCP':'FASTIFY_IN_PROCESS',admittedCases:selected.length,observedTurns:outcomes.filter(o=>'publicationBound' in o&&o.publicationBound).length,model:'NOT_RUN',
+   ...(freshTopic?{verifiedFreshTopicTurns:outcomes.filter(o=>o.freshTopicEvidence==='FIRST_SIGNED_TOPIC_LITERAL_NOT_GRADED'&&'authenticatedReplay' in o&&o.authenticatedReplay).length}:{}),
    runtimePins:{registry:recognitionWire.registryHash,plan:recognitionWire.planHash,semantic:recognitionWire.semanticHash,prompt:recognitionWire.promptHash},outcomes};
  }finally{try{await server?.close();}finally{await pg.close();}}
 }

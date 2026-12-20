@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {readAcceptanceBytes} from '../../../scripts/analyzer-acceptance-input.ts';
 import {public10aCandidates} from './recognition-public-10a-selection.ts';
 import {literalZeroBaseDiagnosticLane,publicCandidateLiteralZeroBase} from './recognition-public-10a-candidate-zero-base.ts';
-import {literalPercentDiagnosticLane,publicCandidateLiteralPercent} from './recognition-public-10a-candidate-percent.ts';
+import {literalPercentDiagnosticLane,publicCandidateLiteralPercent,freshTopicPercentDiagnosticLane,publicCandidateFreshTopicPercent} from './recognition-public-10a-candidate-percent.ts';
 
 export const publicCandidatesDatasetPin='7cf38884f4e751c6f0ec6ac3cace9984312ccf8a4de3e9b3c17f4bcfee6693b2';
 export const publicCandidatesFactsPin='27f9f3fab4fd0173c9c2a93be11037ab73c9b0b731fdcada26920d8d6ae7b5f5';
@@ -29,6 +29,7 @@ function deepFreeze<T>(value:T):T{
 export const publicCandidateDialogueLane='LOCAL_READ_CONTINUITY_HTTP_DIAGNOSTIC_ONLY';
 export const candidateReadDialogueSupported=(id:string)=>/^CAN-D(?:07-0[1-3]|05-03)-[12]$/u.test(id);
 const verifiedZeroBaseSource=new WeakMap<object,ReadonlySet<string>>();
+const verifiedFreshTopicSource=new WeakMap<object,ReadonlySet<string>>();
 const verifiedDialogueSource=new WeakMap<object,ReadonlySet<string>>();
 const verifiedClockCases=new WeakMap<object,ReadonlyMap<string,OriginalCalendarCase>>();
 const day=/^\d{4}-\d{2}-\d{2}$/u;
@@ -40,6 +41,9 @@ type Corpus=Readonly<{version:string;corpus:string;independent:false;cases:reado
 const invalid=():never=>{throw Error('PUBLIC_10A_CANDIDATE_INPUT_CHANGED');};
 const hash=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const isId=/^CAN-[OD][0-9]{2}-[0-9]{2}-[12]$/u;
+export const candidateFreshTopicPercentSupported=(kind:string,c:Candidate)=>kind==='cases'&&c.turns.length===1&&
+ isId.test(c.id)&&c.id.startsWith('CAN-O')&&Array.isArray(c.turns[0]?.expect?.sideEffects)&&c.turns[0].expect.sideEffects.length===0&&
+ typeof c.turns[0].text==='string'&&!!publicCandidateFreshTopicPercent(c.turns[0].text);
 const bounded=new Set(['CAN-O01-02','CAN-O02-01','CAN-O04-01','CAN-O06-01','CAN-O06-02','CAN-O06-03','CAN-O07-01']);
 export const candidateDiagnosticSupported=(id:string)=>isId.test(id)&&bounded.has(id.slice(0,-2));
 export const candidateArchiveCalendarSupported=(id:string)=>/^CAN-O03-0[1-6]-[12]$/u.test(id);
@@ -72,6 +76,7 @@ export function readPublicCandidateInputs(directory:string){
     c.id.startsWith('CAN-O')&&c.turns.length===1&&publicCandidateLiteralPercent(c.turns[0]!.text)?literalPercentDiagnosticLane:
     c.id.startsWith('CAN-O')&&c.turns.length===1&&Array.isArray(c.turns[0]!.expect.sideEffects)&&c.turns[0]!.expect.sideEffects.length===0&&
       publicCandidateLiteralZeroBase(c.turns[0]!.text)?literalZeroBaseDiagnosticLane:
+    candidateFreshTopicPercentSupported(c.id.startsWith('CAN-O')?'cases':'dialogues',c)?freshTopicPercentDiagnosticLane:
     eligibleDialogues.has(c.id)?publicCandidateDialogueLane:
     c.id.startsWith('CAN-D')?'HOLD_DIALOGUE_DRIVER':c.family===10?'HOLD_ADVERSARIAL_FAULT_DRIVER':
     c.family===3?'HOLD_FROZEN_CLOCK_AND_SOURCE': 'HOLD_OUTCOME_FACT_AND_EFFECT_ORACLE'}));
@@ -87,6 +92,7 @@ export function readPublicCandidateInputs(directory:string){
  for(const d of ['candidate-1','candidate-2'] as const)approvedDatasets.set(deepFreeze(datasets[d]),d);
  const source={datasets:Object.freeze(datasets),cases:deepFreeze(cases),factSources:Object.fromEntries(Object.entries(factMap.facts).map(([field,x])=>[field,x.source]))};
  verifiedClockCases.set(source,archiveCases);verifiedDialogueSource.set(source,eligibleDialogues);
+ verifiedFreshTopicSource.set(source,new Set(cases.filter(c=>c.lane===freshTopicPercentDiagnosticLane).map(c=>c.id)));
  verifiedZeroBaseSource.set(source,new Set(cases.filter(c=>c.lane===literalZeroBaseDiagnosticLane).map(c=>c.id)));
  Object.freeze(source);
  return source;
@@ -97,7 +103,8 @@ export function selectedPublicCandidates(input:ReturnType<typeof readPublicCandi
  const selected=input.cases.filter(c=>c.dataset===dataset&&ids.includes(c.id)&&c.turns.length===1&&
   (c.lane==='LOCAL_HTTP_DIAGNOSTIC_ONLY'&&candidateDiagnosticSupported(c.id)||
    c.lane===literalPercentDiagnosticLane&&!!publicCandidateLiteralPercent(c.turns[0]!)||
-   c.lane===literalZeroBaseDiagnosticLane&&verifiedZeroBaseSource.get(input)?.has(c.id)&&!!publicCandidateLiteralZeroBase(c.turns[0]!)));
+   c.lane===literalZeroBaseDiagnosticLane&&verifiedZeroBaseSource.get(input)?.has(c.id)&&!!publicCandidateLiteralZeroBase(c.turns[0]!)||
+   c.lane===freshTopicPercentDiagnosticLane&&verifiedFreshTopicSource.get(input)?.has(c.id)&&!!publicCandidateFreshTopicPercent(c.turns[0]!)));
  if(selected.length!==ids.length)return invalid();
  // Switching transport would also change login/setup and the legacy cases'
  // per-case address. Refuse mixed batches before creating a synthetic actor.

@@ -11,11 +11,39 @@ const literal=/^(?:посчитай|рассчитай) (0|[1-9][0-9]{0,2})% о�
 export function publicCandidateLiteralPercent(source:string){
  const row=source.length<=96?literal.exec(source):null;
  if(!row)return null;
- const percent=row[1]!,rubles=row[2]!,rate=BigInt(percent);
+ return percentageLiterals(row[1]!,row[2]!);
+}
+
+function percentageLiterals(percent:string,rubles:string){
+ const rate=BigInt(percent);
  if(rate>100n)return null;
  const minor=BigInt(rubles)*100n;
  // Whole RUB and a whole percent make the product integral in kopecks.
  return {percent,rubles,baseMinor:String(minor),shareMinor:String(minor*rate/100n)};
+}
+
+export const freshTopicPercentDiagnosticLane='LOCAL_FRESH_TOPIC_PERCENT_HTTP_DIAGNOSTIC_ONLY';
+const fresh=/^((?:(?:теперь )?новый вопрос|другая тема|новая задача): )(?:(?:посчитай|рассчитай|вычисли) )?(0|[1-9][0-9]{0,2})% от (0|[1-9][0-9]{0,12}) (?:рублей|рубля|рубль|₽)[.?!]?$(?![\s\S])/iu;
+
+/** Class, not a list of IDs. The independent diagnostic understands just the
+ * explicit reset and the literal operands. It never rewrites the API input. */
+export function publicCandidateFreshTopicPercent(source:string){
+ const row=source.length<=112?fresh.exec(source):null;
+ if(!row)return null;
+ const values=percentageLiterals(row[2]!,row[3]!);
+ return values&&{...values,prefixEnd:row[1]!.length};
+}
+
+export function inspectPublicCandidateFreshTopicPercent(source:string,evidence:Evidence,effectsCaptured:boolean,firstSignedHead:boolean){
+ const expected=publicCandidateFreshTopicPercent(source);
+ const signed=inspectBoundPercentage(source,evidence,effectsCaptured,expected,false);
+ if(signed!=='SOURCE_AND_SIGNED_MINOR_UNITS_AGREE_NOT_GRADED')return signed;
+ const proof=evidence.semantic?.sourceProofs[0],parts=proof?.obligations??[];
+ const [reset,...others]=parts.filter(o=>o.atom.role==='explicit_new_task');
+ if(!expected||!firstSignedHead||evidence.semantic?.sourceProofs.length!==1||!reset||others.length||
+  reset.start!==0||reset.end!==expected.prefixEnd||
+  parts.some(o=>o!==reset&&(o.start<expected.prefixEnd||o.end>source.length)))return 'FRESH_TOPIC_SOURCE_OR_SCOPE_NOT_VERIFIED' as const;
+ return 'FIRST_SIGNED_TOPIC_LITERAL_NOT_GRADED' as const;
 }
 
 export function inspectPublicCandidateLiteralPercent(source:string,evidence:Evidence,effectsCaptured:boolean){

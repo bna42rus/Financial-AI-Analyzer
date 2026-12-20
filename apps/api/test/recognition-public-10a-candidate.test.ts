@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {candidateReadDialogueSupported,publicCandidateDialogueLane,selectedPublicReadDialogues,candidateDiagnosticSupported,selectedPublicCandidates} from './recognition-public-10a-candidate-input.ts';
-import {literalPercentDiagnosticLane,publicCandidateLiteralPercent} from './recognition-public-10a-candidate-percent.ts';
+import {candidateReadDialogueSupported,publicCandidateDialogueLane,selectedPublicReadDialogues,candidateDiagnosticSupported,selectedPublicCandidates,candidateFreshTopicPercentSupported} from './recognition-public-10a-candidate-input.ts';
+import {literalPercentDiagnosticLane,publicCandidateLiteralPercent,freshTopicPercentDiagnosticLane,publicCandidateFreshTopicPercent} from './recognition-public-10a-candidate-percent.ts';
 import {parsePublicCandidateArguments} from '../../../scripts/run-recognition-public-candidate.mjs';
 test('only fixed single-turn public diagnostic excerpts cannot be relabelled to alternate dataset',()=>{
  assert.equal(candidateDiagnosticSupported('CAN-O01-02-1'),true);
@@ -70,4 +70,25 @@ test('read-dialogue operator keeps frozen corpus, sequence and single dataset, n
  const forged={cases:[{id:ids[0]!,dataset:'candidate-1' as const,family:7,turns:['fake1','fake2','fake3','fake4'],lane:publicCandidateDialogueLane}],
   datasets:{} as Parameters<typeof selectedPublicReadDialogues>[0]['datasets'],factSources:{}};
  assert.throws(()=>selectedPublicReadDialogues(forged,'candidate-1',[ids[0]!]),/INPUT_CHANGED/u);
+});
+
+test('fresh whole literal is a separate pinned archive lane, never permission to copy a parent or alter the frozen request',()=>{
+ const text='Теперь новый вопрос: 10% от 9000 ₽.';
+ assert.deepEqual(publicCandidateFreshTopicPercent(text),{prefixEnd:'Теперь новый вопрос: '.length,percent:'10',rubles:'9000',
+  baseMinor:'900000',shareMinor:'90000'});
+ assert.equal(publicCandidateFreshTopicPercent('Другая тема: Вычисли 17% от 23001 рубля.')?.shareMinor,'391017');
+ for(const bad of [
+  'Теперь 10% от 9000 ₽.', 'Не новый вопрос: 10% от 9000 ₽.', 'Новый вопрос: 10% от доходов.',
+  'Новый вопрос: 10% от той же суммы.', 'Новый вопрос: 10% от 9000 USD.', 'Новый вопрос: 101% от 9000 ₽.',
+  'Новый вопрос: 10% от 9000 ₽. Сохрани.', 'Новый вопрос: 10% от 9000 ₽\n',
+ ])assert.equal(publicCandidateFreshTopicPercent(bad),null,bad);
+ const candidate={id:'CAN-O07-06-1',family:7,dataset:'candidate-1' as const,turns:[{text,expect:{facts:{},sideEffects:[]}}]};
+ assert.equal(candidateFreshTopicPercentSupported('cases',candidate),true);
+ assert.equal(candidateFreshTopicPercentSupported('dialogues',candidate),false);
+ assert.equal(candidateFreshTopicPercentSupported('cases',{...candidate,id:'CAN-D07-06-1'}),false);
+ assert.equal(candidateFreshTopicPercentSupported('cases',{...candidate,turns:[{text,expect:{facts:{},sideEffects:['budget']}}]}),false);
+ assert.equal(candidateFreshTopicPercentSupported('cases',{...candidate,turns:[{text,expect:{facts:{}}}]}),false);
+ const row={...candidate,turns:[text],lane:freshTopicPercentDiagnosticLane};
+ const forged={cases:[row],datasets:{} as Parameters<typeof selectedPublicCandidates>[0]['datasets'],factSources:{}};
+ assert.throws(()=>selectedPublicCandidates(forged,'candidate-1',[row.id]),/INPUT_CHANGED/u);
 });

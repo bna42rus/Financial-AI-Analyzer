@@ -1,3 +1,4 @@
+import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf} from '../src/analyzer-recognition-ledger-daily-comparison.ts';
 import {ledgerCategoryRegroupParent,ledgerMerchantPopulation,ledgerMerchantRegroupSource,ledgerMerchantRegroupWholeReport} from '../src/analyzer-recognition-ledger-regroup.ts';
 import {ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans} from '../src/analyzer-recognition-ledger-refresh.ts';
 import { strict as assert } from 'node:assert';
@@ -703,6 +704,39 @@ test('same canonical refresh scope advances only the attested data revision and 
   ['accessRevision','2'],['timezone','UTC'],['certificate','model']] as const){
   assert.equal(ledgerRefreshSameReadBasis(parent,{...fresh,[key]:val}),false,key);
  }
+});
+
+test('calendar-day expense comparisons independently bind both windows and assign an explicit base',()=>{
+ const first={start:'2025-03-02',end:'2025-03-06'},second={start:'2025-03-07',end:'2025-03-19'};
+ const head='средние расходы за календарный день с 2025-03-02 по 2025-03-05';
+ for(const [text,periods] of [
+  ['Сравни '+head+' и с 2025-03-07 по 2025-03-18',[first,second]],
+  ['Сопоставь '+head+' относительно периода с 2025-03-07 по 2025-03-18',[second,first]],
+ ] as const){
+  const issued=sample(text),leaves=bindRecognitionDailyComparison(issued,baseline,b());
+  assert.equal(leaves?.length,2,text);
+  assert.deepEqual(leaves!.map(p=>p.node.conditions?.rows),periods.map(period=>({field:'period',op:'eq',value:period})));
+  assert.match(leaves![0]!.node.id,/base$/u);
+  for(const p of leaves!){
+   assert.equal(p.node.operation,'mean');assert.deepEqual(p.node.requestedOutputs,['result.display']);
+   assert.deepEqual(p.node.parameters,{'analysis.metric':'expenses','analysis.calendarDailyMean':true});
+   assert.ok(isIssuedRecognitionDailyComparisonLeaf(p,issued));assert.ok(!isIssuedRecognitionDailyComparisonLeaf(structuredClone(p),issued));
+   assert.ok(!JSON.stringify(p.expectedTask).includes('report.total'));
+  }
+ }
+ for(const t of ['Сравни '+head+' и за март','Сравни '+head+' и с 2025-03-04 по 2025-03-09',
+  'Сравни '+head+' и за март 2025 только по Сберу','Сравни '+head+' и за 2026-12-18',
+  'Сравни '+head+' и расходы за апрель 2025','Сравни '+head+' и за апрель 2025, не считая такси',
+  'Сравни '+head+' или за апрель 2025','Сравни '+head+' и за апрель 2025, покажи изменение в процентах',
+  'Сравни средний чек за март 2025 и за апрель 2025','Сравни расходы за март 2025 и за апрель 2025',
+ ]){
+  assert.equal(bindRecognitionDailyComparison(sample(t),baseline,b()),null,t);
+ }
+ const named=bindRecognitionDailyComparison(sample('Сравни средние расходы за календарный день за октябрь 2026 относительно ноября 2026'),baseline,b());
+ assert.deepEqual(named?.[0]?.node.conditions?.rows,{field:'period',op:'eq',value:{start:'2026-11-01',end:'2026-12-01'}});
+ const history={...baseline,checkpointHead:'unissued-previous-report',checkpointMac:'unissued-previous-signature'};
+ const q='Сравни '+head+' и за апрель 2025';
+ assert.equal(bindRecognitionDailyComparison(sample(q,history),history,b()),null);
 });
 
 test('merchant continuation requests a partition, never rows, another scope or a fabricated zero',()=>{
