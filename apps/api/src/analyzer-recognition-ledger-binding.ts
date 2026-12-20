@@ -21,7 +21,7 @@ import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import type { RecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
-import { isIssuedRecognitionCatalogSource, isRecognitionCatalogExpenseLabel } from './analyzer-recognition-entity-source.ts';
+import { isIssuedRecognitionCatalogSource, isRecognitionCatalogExpenseLabel, isRecognitionCatalogExpenseRoot } from './analyzer-recognition-entity-source.ts';
 import { pgRevision, recognitionObservedPrefixMaxDays } from './analyzer-recognition-read-contract.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { isIssuedRecognitionExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
@@ -1006,15 +1006,26 @@ export function readRecognitionLedgerComparisonPeriod(source:RecognitionExtracti
 export function readRecognitionStandaloneStatisticPeriod(source:RecognitionExtractionSource,basis:JsonObject,segment:RecognitionLedgerSegment,budget:RecognitionWorkBudget){
   return readLedgerOperandPeriod(source,basis,segment,budget,true);
 }
+/** A separate exact named-category role owner may detach the sole quoted
+ * category for the civil operand. A date proof grants no selector or read. */
+export function readRecognitionQuotedCategorySharePeriod(source:RecognitionExtractionSource,basis:JsonObject,
+ segment:RecognitionLedgerSegment,quote:Span,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionExtractionSource(source)||source.evidence.syntax.length!==1||
+  source.evidence.syntax[0]?.kind!=='quote'||source.evidence.syntax[0].start!==quote.start||
+  source.evidence.syntax[0].end!==quote.end||quote.end>=segment.start)return unresolved('unproved_ledger_comparison_period');
+ const full=source.evidence.lexical.filter(x=>x.kind==='entity'&&x.quoted&&x.start===quote.start+1&&x.end===quote.end-1);
+ if(full.length!==1||!isRecognitionCatalogExpenseRoot(source,full[0]!,budget))return unresolved('unproved_ledger_comparison_period');
+ return readLedgerOperandPeriod(source,basis,segment,budget,false,[quote]);
+}
 function readLedgerOperandPeriod(source: RecognitionExtractionSource, basis: JsonObject,
-  segment: RecognitionLedgerSegment, budget: RecognitionWorkBudget, standalone:boolean) {
+  segment: RecognitionLedgerSegment, budget: RecognitionWorkBudget, standalone:boolean,detachedQuotes:readonly Span[] = []) {
   if (!currentLedgerBasis(source, basis) || !segment || !Number.isSafeInteger(segment.start) ||
       !Number.isSafeInteger(segment.end) || segment.start < 0 || segment.end > source.evidence.text.length ||
       segment.end <= segment.start || !safeLexicalCut(source.evidence.text, segment.start) ||
       !safeLexicalCut(source.evidence.text, segment.end)) return unresolved('unavailable_ledger_comparison_period');
   try {
     const today = currentDay(basis);
-    const candidates = parse(source.evidence, today, budget, 'comparison_period', segment).periods
+    const candidates = parse(source.evidence, today, budget, 'comparison_period', segment,detachedQuotes).periods
       .filter(parsed=>standalone||!('month' in parsed.period))
       .map(parsed=>({...parsed,period: standalonePeriod(parsed.period,today)}));
     const unique = new Map(candidates.map(p => [recognitionDigest(p.period), p]));

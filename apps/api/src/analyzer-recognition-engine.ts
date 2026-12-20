@@ -148,7 +148,7 @@ type Runtime = Readonly<{
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
   writeExplicitRelativeCivilComparison?:true;
-  writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
+  writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
   writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
@@ -181,7 +181,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
+  options?: Readonly<{writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
     writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
@@ -198,6 +198,9 @@ export function createRecognitionHttpTestRuntime(
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&'writeLoanTermsClarification' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeLoanTermsClarification')?.value!==true))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeSharedLoanSchemes' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeSharedLoanSchemes')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
@@ -243,6 +246,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
     ...(otherOptions?.writeDepositCapitalizationEdit===true?{writeDepositCapitalizationEdit:true as const}:{}),
     ...(deterministicOperations?{writePercentageBaseEdit:true as const}:{}),
+    ...(otherOptions?.writeSharedLoanSchemes===true?{writeSharedLoanSchemes:true as const}:{}),
     ...(otherOptions?.writeLoanTermsClarification===true?{writeLoanTermsClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(otherOptions?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
@@ -909,7 +913,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           runtime.writeExplicitRelativeCivilComparison===true&&deploymentScope==='test'&&runtime.certificate===null)
           month=bindRecognitionExplicitRelativePeriod(issuedSource,frame.basis,budget);
         const loanPair=month||loanResult||continuation||freshTopic||glossary||creditHead||context.requiresSectionChainContinuation?null:
-          bindRecognitionExplicitLoanComparison(issuedSource,frame.basis,budget);
+          bindRecognitionExplicitLoanComparison(issuedSource,frame.basis,budget,
+            runtime.writeSharedLoanSchemes===true&&deploymentScope==='test'&&runtime.certificate===null);
         const segments=month||loanResult||continuation||freshTopic||glossary||creditHead||loanPair&&loanPair.status!=='absent'?null:independentSegments(issuedSource,budget);
         const activateChain=async(chain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain)=>{
           const {isIssuedRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');

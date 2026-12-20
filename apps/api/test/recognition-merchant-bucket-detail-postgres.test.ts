@@ -1,0 +1,171 @@
+import {strict as assert} from 'node:assert';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {createServer as listener} from 'node:http';
+import {test} from 'node:test';
+import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
+import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages,type RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
+import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
+import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
+import {hashPassword,token} from '../src/crypto.ts';
+import {acceptAccount,commitFinance,financeView,importEpoch,prepareFinance,previewFinance} from '../src/finance.ts';
+import {financeProfile} from '../src/finance-profile.ts';
+import {createServer} from '../src/server.ts';
+import type {Config} from '../src/types.ts';
+import {postgresFixture} from './postgres.ts';
+import {explicitMerchantDetailLabel,inspectMerchantBucketDetail} from './recognition-merchant-bucket-detail-candidate.ts';
+import {readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
+import {isolatedSyntheticCreditPostgres,syntheticCreditProtectedState,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
+import {seedSyntheticMetricStatementMonth} from './recognition-synthetic-purchase.ts';
+import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
+
+const connection=process.env.SECURITY_TEST_DATABASE_URL,zero='Учебный ноль',shop='Учебная лавка',neighbor='Учебная лавка на другом конце';
+const detail=(label:string)=>'Покажи операции по магазину «'+label+'»';
+
+test('explicit merchant bucket preflight accepts exactly one quoted caption (no inference from the aggregate)',()=>{
+ assert.equal(explicitMerchantDetailLabel(detail(shop)),shop);
+ assert.equal(explicitMerchantDetailLabel('Выведите операции по продавцу «Лавка.РФ»?'),'Лавка.РФ');
+ for(const source of ['Покажи операции, из которых получился итог', 'Покажи операции первого магазина',detail(' Лавка'),
+  detail('А» или «Б'),detail('Б')+' за ноябрь',detail('Б')+' и измени категорию',detail('А\u200dБ'),detail('u'.repeat(121))]){
+  assert.equal(explicitMerchantDetailLabel(source),null);
+ }
+});
+
+test('exact current merchant continuation supports a private scoped eligibility preview but no public detail writer',
+ {skip:connection?false:'Requires an isolated loopback PostgreSQL 18 boundary'},async t=>{
+ await isolatedSyntheticCreditPostgres();
+ const pg=await postgresFixture();t.after(()=>pg.close());
+ const password=token()+'!Aa',stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
+ const owner='synthetic-d37-merchant-'+randomUUID(),outsider='synthetic-d37-outsider-'+randomUUID();
+ const within=<T>(fn:Parameters<typeof withinSyntheticCreditActor<T>>[2])=>withinSyntheticCreditActor(pg,owner,fn);
+ for(const user of [owner,outsider]){
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic category learner',$2,true,now(),now())",[user,user+'@example.test']);
+  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[user+'-login',user,await hashPassword(password)]);
+  await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[user]);
+  await pg.owner.query(`INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy)
+    VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{"source":"override","limit":25}')`,[user]);
+  await pg.owner.query(`INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor)
+    SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',25,anchor_at FROM commerce.access_cycle WHERE user_id=$1`,[user]);
+  await withinSyntheticCreditActor(pg,user,async db=>{await prepareFinance(db,user);await financeProfile(db,user,{timezone:'Europe/Moscow',followsDevice:false});});
+ }
+ let outbound=0;
+ const provider=createTestAssistantProvider(pg.finance,async()=>{outbound++;throw Error('MODEL_OUTBOUND_FORBIDDEN');},
+  {projectId:'test/signed-merchant-detail-preflight',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'25'});
+ const authority=syntheticRecognitionCalendar(provider),key=randomBytes(32);
+ const data=await within(async db=>{
+  for(const name of ['Учебный исходный счёт','Учебный пустой счёт']){
+   const w=await financeView(db,owner);await acceptAccount(db,owner,importEpoch(w),{id:randomUUID(),bankId:'tbank',type:'bank_account',systemName:name});
+  }
+  const entry=(kind:'purchase'|'refund'|'transfer_in',merchantText:string,amountMinor:string,role:'expense'|'neutral'='expense')=>({kind,merchantText,amountMinor,role});
+  const jan=await seedSyntheticMetricStatementMonth(db,owner,authority,'01','all',[
+   entry('purchase',shop,'-120001'),entry('refund',shop,'25001'),entry('purchase',neighbor,'-90000'),
+   entry('transfer_in',shop,'7000','neutral'),entry('purchase',zero,'-5000'),entry('refund',zero,'5000'),
+  ]);
+  const w=await financeView(db,owner),actionId=randomUUID();
+  await previewFinance(db,owner,{actionId,generation:w.generation,revision:w.revision,intent:{kind:'components',id:jan.transactionId,
+   parts:[{type:'other',role:'expense',amountMinor:'-100000'},{type:'other',role:'neutral',amountMinor:'-20001'}]}});
+  await commitFinance(db,owner,{actionId});
+  const mar=await seedSyntheticMetricStatementMonth(db,owner,authority,'03','one',[entry('purchase',shop,'-9900')]);
+  const may=await seedSyntheticMetricStatementMonth(db,owner,authority,'05','all',[
+   entry('purchase','Лавка Ёж','-2300'),entry('purchase','Лавка Еж','-4700'),
+  ]);
+  return {jan,mar,may,generation:w.generation,accounts:w.accounts.map(a=>a.id)};
+ });
+ let ownerApp:Awaited<ReturnType<typeof createServer>>|undefined,foreignApp:Awaited<ReturnType<typeof createServer>>|undefined;
+ const bind=async(pick:()=>typeof ownerApp)=>{
+  const socket=listener((req,res)=>{const a=pick();if(a)a.fastify.routing(req,res);else{res.statusCode=503;res.end();}});
+  await new Promise<void>((ok,bad)=>{socket.once('error',bad);socket.listen(0,'127.0.0.1',ok);});
+  t.after(()=>new Promise<void>((ok,bad)=>socket.close(e=>e?bad(e):ok())));
+  const address=socket.address();assert.ok(address&&typeof address==='object'&&address.address==='127.0.0.1');
+  return `http://127.0.0.1:${address.port}`;
+ };
+ const api=await bind(()=>ownerApp),foreignApi=await bind(()=>foreignApp);
+ const cfg:Config={profile:'finance',pool:pg.finance,baseURL:api,origin:api,authSecret:token(),wrappingKey:key,environment:'test',
+  assistantProvider:provider,analyzerNextEmails:[owner+'@example.test']};
+ ownerApp=await createServer(cfg,createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
+  const id=rows[0]?.requestId;if(id)stages.set(id,rows);
+ }));
+ foreignApp=await createServer({...cfg,origin:foreignApi,baseURL:foreignApi,analyzerNextEmails:[outsider+'@example.test']},createRecognitionHttpTestRuntime());
+ t.after(async()=>{await Promise.all([ownerApp!.close(),foreignApp!.close()]);});
+ await Promise.all([ownerApp.fastify.ready(),foreignApp.fastify.ready()]);
+ function post(target:string,path:string,body:unknown,cookie=''){return fetch(target+path,{method:'POST',redirect:'error',
+  headers:{origin:target,'content-type':'application/json',...(cookie?{cookie}:{})},body:JSON.stringify(body)});}
+ async function auth(target:string,id:string){
+  const reply=await post(target,'/auth/sign-in/email',{email:id+'@example.test',password});assert.equal(reply.status,200);
+  const cookie=reply.headers.getSetCookie().map(s=>s.split(';',1)[0]).join('; ');
+  const {rows}=await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[id]);
+  assert.ok(cookie&&rows.length===1);return {cookie,session:{ownerId:id,sessionId:rows[0]!.id}};
+ }
+ const mine=await auth(api,owner),foreign=await auth(foreignApi,outsider);
+ const finance=await syntheticCreditProtectedState(pg,'browser-neutral-context');
+ async function fresh(text:string){
+  const reply=await post(api,'/finance/analyzer-chat',{id:randomUUID(),create:true},mine.cookie);assert.equal(reply.status,200);
+  const chat=await reply.json() as {id:string;chatEpoch:string};
+  return {id:randomUUID(),chatId:chat.id,chatEpoch:chat.chatEpoch,generation:data.generation,globalRevision:0,text};
+ }
+ type Body=Awaited<ReturnType<typeof fresh>>;
+ async function run(body:Body){
+  const res=await post(api,'/finance/analyzer-task',body,mine.cookie);assert.equal(res.status,200);
+  const reply=await res.json() as NextRecognitionPublicationReply;assert.equal(reply.id,body.id);assert.equal(reply.result.understandingCalls,0);return reply;
+ }
+ const original=await fresh('Расходы за январь 2024 года');
+ const initial=await run(original);assert.equal(initial.result.status,'ok');assert.equal(initial.answer.analysis?.sum,'164999');
+ const child={...original,id:randomUUID(),text:'А теперь по магазинам?'};
+ const response=await run(child);assert.equal(response.result.status,'ok');assert.ok(response.answer.merchantGroups);
+ assert.deepEqual(response.answer.merchantGroups.groups,[{label:neighbor,amountMinor:'90000'},{label:shop,amountMinor:'74999'}]);
+ const journal=stages.get(child.id);assert.ok(journal&&isDeliveredRecognitionHttpStages(journal));
+ assert.ok(journal.some(s=>s.stage==='compiled_plan'&&s.planDigest===response.result.planDigest));
+ const scope={ownerId:owner,chatId:child.chatId,chatEpoch:child.chatEpoch,generation:child.generation};
+ const pin=await within(db=>readCandidateDialogueHead(db,scope));assert.ok(pin&&pin.head===child.id);
+ const fixture={scope,provider,key,session:mine.session,within};
+ const journalDigest=async()=>recognitionDigest((await pg.owner.query(`SELECT
+    ARRAY(SELECT id FROM finance.analyzer_task_request WHERE user_id=$1 ORDER BY id) AS requests,
+    ARRAY(SELECT id FROM finance.analyzer_message WHERE user_id=$1 ORDER BY id) AS messages,
+    ARRAY(SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 ORDER BY chat_id) AS heads`,[owner])).rows);
+ const untouched=await journalDigest();
+ let reread=0;
+ const candidate=await inspectMerchantBucketDetail(fixture,pin,detail(shop),async()=>{reread++;});
+ assert.deepEqual(candidate,{version:'cashneuro-merchant-bucket-detail-preflight/1',metric:'expenses',unit:'RUB',from:'2024-01-01',through:'2024-01-31',
+  label:shop,totalMinor:'74999',rows:[{day:'2024-01-15',contributionMinor:'-25001'},{day:'2024-01-15',contributionMinor:'100000'}]});
+ assert.equal(reread,1);
+ for(const id of [owner,outsider,original.id,child.id,child.chatId,child.chatEpoch,scope.generation,pin.mac,...data.accounts,...data.jan.files,...data.jan.transactionIds])
+  assert.ok(!JSON.stringify(candidate).includes(id));
+ for(const text of [detail('Учебная'),detail(shop.toLowerCase()),detail(zero),'Покажи операции, из которых получился итог'])
+  assert.equal(await inspectMerchantBucketDetail(fixture,pin,text),null);
+ assert.equal(await inspectMerchantBucketDetail({...fixture,session:foreign.session},pin,detail(shop)),null);
+ assert.equal(await inspectMerchantBucketDetail({...fixture,scope:{...scope,chatId:randomUUID()}},pin,detail(shop)),null);
+ const withdrawn=await inspectMerchantBucketDetail(fixture,pin,detail(shop),async()=>{authority.forget(data.jan.emptyFile);});
+ assert.equal(withdrawn,null);assert.equal(await inspectMerchantBucketDetail(fixture,pin,detail(shop)),null);
+ const state=await post(api,'/finance/analyzer-state',{chatId:child.chatId},mine.cookie);assert.equal(state.status,200);
+ const current=await state.json();assert.ok(!JSON.stringify(current).includes('74999'));
+ const staleEntry=current.chats.find((c:{id:string})=>c.id===child.chatId)?.messages.find((m:{id:string})=>m.id===child.id);
+ assert.equal(staleEntry?.recognitionDisplay?.kind,'historical_unavailable');
+ assert.deepEqual(Object.keys(staleEntry?.answer??{}).sort(),['mode','registryVersion','text']);
+ assert.equal((await post(api,'/finance/analyzer-task',child,mine.cookie)).status,409);
+ assert.equal(await journalDigest(),untouched);
+ assert.equal((await post(foreignApi,'/finance/analyzer-state',{chatId:child.chatId},foreign.cookie)).status,404);
+ assert.equal((await post(api,'/finance/analyzer-answer-rows',{answerId:child.id,offset:0},mine.cookie)).status,404);
+ // Restore the artificial source proof, then inspect independent partial and
+ // colliding populations. Neither a name nor a shown partial sum is authority.
+ await within(db=>authority.record(db,owner,scope.generation,data.jan.seeds));
+ const partial=await fresh('Покажи расходы по магазинам за март 2024 года');
+ const part=await run(partial);assert.equal(part.result.status,'partial');assert.equal(part.answer.merchantGroups?.sourceCoverage,'unverified');
+ const partialScope={ownerId:owner,chatId:partial.chatId,chatEpoch:partial.chatEpoch,generation:partial.generation};
+ const partialPin=await within(db=>readCandidateDialogueHead(db,partialScope));assert.ok(partialPin);
+ assert.equal(await inspectMerchantBucketDetail({...fixture,scope:partialScope},partialPin,detail(shop)),null);
+ const collision=await run(await fresh('Покажи расходы по магазинам за май 2024 года'));
+ assert.equal(collision.result.status,'unavailable');assert.equal(collision.answer.merchantGroups,undefined);
+ const publicAttempt=await run({...child,id:randomUUID(),text:detail(shop)});
+ assert.equal(publicAttempt.result.planDigest,null);assert.equal(publicAttempt.answer.result,undefined);
+ assert.ok(!Object.hasOwn(publicAttempt.answer,'merchantBucketDetail')&&!Object.hasOwn(publicAttempt.answer,'operationList'));
+ assert.equal(await inspectMerchantBucketDetail(fixture,pin,detail(shop)),null,'prior head is no longer active');
+ const standalone=await fresh('Покажи расходы по магазинам за январь 2024 года');
+ assert.equal((await run(standalone)).result.status,'ok');
+ const soloScope={ownerId:owner,chatId:standalone.chatId,chatEpoch:standalone.chatEpoch,generation:standalone.generation};
+ const soloPin=await within(db=>readCandidateDialogueHead(db,soloScope));assert.ok(soloPin);
+ const solo={...fixture,scope:soloScope};assert.deepEqual(await inspectMerchantBucketDetail(solo,soloPin,detail(shop)),candidate);
+ const signOut=await post(api,'/auth/sign-out',{},mine.cookie);assert.equal(signOut.status,200);
+ assert.equal(await inspectMerchantBucketDetail(solo,soloPin,detail(shop)),null,'ended owner session never reopens a healthy signed report');
+ for(const name of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
+  assert.equal((await pg.owner.query('SELECT 1 FROM '+name+' LIMIT 1')).rowCount,0);
+ assert.equal(await syntheticCreditProtectedState(pg,'browser-neutral-context'),finance);assert.equal(outbound,0);
+});

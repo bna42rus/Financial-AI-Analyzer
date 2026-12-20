@@ -10325,6 +10325,81 @@ test('draft owned-expense savings lowers only current typed eligible expense int
  assert.equal(await financeHash(user),baseline);assert.deepEqual([legacyCalls,mockCalls],providers);
 });
 
+test('draft named expense category share proves both operands on one live owned statement window',async t=>{
+ const {readRecognitionNamedCategoryShare,namedExpenseCategoryShareVersion}=await import('../src/analyzer-recognition-top-category-share.ts');
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const user='draft-named-category-share',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/draft-named-category-share'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const label='Учебные поездки',other='Рабочая столовая',empty='Здоровье животных';
+ const id=randomUUID(),otherId=randomUUID(),emptyId=randomUUID();
+ const january=await within(user,async db=>{
+  await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense'),($1,$4,$5,'expense'),($1,$6,$7,'expense')",
+   [user,id,label,otherId,other,emptyId,empty]);
+  const seed=async(month:'01'|'03'|'05'|'07',debit:string,refund:string,signed:'all'|'one'='all',base=true)=>{
+   const from='2024-'+month+'-01',through='2024-'+month+'-31',day='2024-'+month+'-15';
+   const entry={kind:'purchase' as const,role:'expense' as const};
+   const known=await seedSyntheticMetricStatementWindow(db,user,authority,{from,through,day},signed,[
+    {...entry,amountMinor:debit},{kind:'refund',role:'expense',amountMinor:refund},
+    ...(base?[{...entry,amountMinor:'-500000'},{...entry,amountMinor:'-50000'}]:[]),
+    {kind:'transfer_in',role:'income',amountMinor:'900000'},
+   ]);
+   for(const [index,category] of [[0,id],[1,id],...(base?[[2,otherId] as const]:[])] as const){
+    const w=await financeView(db,user);
+    await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+     intent:{kind:'operation',id:known.transactionIds[index]!,patch:{role:'expense',categoryId:category,subcategoryId:null}}});
+   }
+   return known;
+  };
+  const jan=await seed('01','-60123','123');await seed('03','-60123','123','one');
+  await seed('05','-123','123','all',false);await seed('07','-123','124');return jan;
+ });
+ const session=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user])).rows[0]!;
+ const authorize=withNextPublicationSession(async db=>{const guard=nextPublicationSessionGuard(authorize,user);assert.ok(guard);await guard(db);},user,session.id);
+ const q=(month:string,category=label)=>`Рассчитай долю совокупных расходов по категории «${category}» за ${month} 2024 года`;
+ const finance=await financeHash(user),providers=[legacyCalls,mockCalls],seen:string[]=[];
+ type Evidence=Awaited<ReturnType<typeof readRecognitionNamedCategoryShare>>;
+ const probe=async(question:string,before?:()=>Promise<void>):Promise<Evidence|null>=>{
+  const body=await request(server,question,cookie,actor.generation);seen.push(body.id);
+  let result:Evidence|null=null;const stop=Error('DRAFT_C37_NO_PUBLICATION');
+  await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,user,body,realm.assistantProvider!,realm.wrappingKey,authorize,
+   {certificate:null,credentials:undefined,fetcher:async()=>assert.fail('provider forbidden')},async context=>{
+    const work=recognitionWorkBudget(performance.now()+12_000),source=await context.readRecognitionExtraction(work);assert.equal(source.status,'issued');
+    const noDb=async():Promise<never>=>assert.fail('mismatched ownership must not read financial data');
+    assert.deepEqual(await readRecognitionNamedCategoryShare({...context,basis:{...context.basis,ownerId:'second'},within:noDb},work),
+     {status:'unavailable',reason:'source_unproved'});
+    await before?.();result=await readRecognitionNamedCategoryShare(context,work);throw stop;
+   }),e=>e===stop);
+  assert.equal(await messages(body.id),0);return result;
+ };
+ const exact=await probe(q('январь'));assert.equal(exact?.status,'verified_preflight_only');
+ if(exact?.status!=='verified_preflight_only')assert.fail('explicit category share not proved');
+ assert.deepEqual(exact.display,{metric:'expenses',unit:'RUB',period:{start:'2024-01-01',end:'2024-02-01'},category:label,
+  numeratorMinor:'60000',denominatorMinor:'610000',roundedPercentageBps:'984',shareKind:'rounded_basis_points',share:'9,84%'});
+ assert.notEqual(exact.evidence.numeratorDigest,exact.evidence.denominatorDigest);assert.match(exact.evidence.windowDigest,/^[a-f0-9]{64}$/u);
+ assert.doesNotMatch(JSON.stringify(exact),new RegExp(id+'|'+otherId+'|'+january.files[0]!,'u'));
+ const zero=await probe(q('январь',empty));assert.equal(zero?.status,'verified_preflight_only');
+ if(zero?.status==='verified_preflight_only')assert.deepEqual([zero.display.numeratorMinor,zero.display.denominatorMinor,zero.display.shareKind],['0','610000','exact_zero']);
+ assert.deepEqual(await probe(q('март')),{status:'unavailable',reason:'coverage_unverified'});
+ assert.deepEqual(await probe(q('май')),{status:'unavailable',reason:'nonpositive_denominator'});
+ assert.deepEqual(await probe(q('июль')),{status:'unavailable',reason:'negative_net_group'});
+ assert.deepEqual(await probe(q('январь').replace('по категории ','')),{status:'unavailable',reason:'source_unproved'});
+ const ordinary=await request(server,q('январь'),cookie,actor.generation);seen.push(ordinary.id);
+ const response=await route(server,ordinary,cookie);assert.equal(response.statusCode,200,response.body);assert.equal(response.json().result.planDigest,null);
+ assert.equal(response.json().answer.report,undefined);assert.ok(!response.body.includes(namedExpenseCategoryShareVersion));
+ assert.ok((await route(server,ordinary,foreignCookie)).statusCode!==200);
+ assert.deepEqual(await probe(q('январь'),async()=>{authority.forget(january.files[0]!);}),{status:'unavailable',reason:'coverage_unverified'});
+ for(const body of seen){
+  for(const name of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+   assert.equal(await count('SELECT count(*) AS n FROM commerce.'+name+' WHERE user_id=$1 AND request_id=$2',[user,body]),0);
+  for(const name of ['analyzer_dependency','analyzer_statement_dependency'])
+   assert.equal(await count('SELECT count(*) AS n FROM finance.'+name+' WHERE user_id=$1 AND message_id=$2',[user,body]),0);
+ }
+ assert.equal(await financeHash(user),finance);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
 test('draft comparison-year guidance has a real authenticated source but no active continuation receipt or ledger read',async t=>{
  const {bindDraftYearQuestion,draftMonthYearVersion,draftYearQuestionText}=await import('./recognition-comparison-year-clarification-candidate.ts');
  const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');

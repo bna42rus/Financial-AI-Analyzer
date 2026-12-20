@@ -759,7 +759,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const meta=owners.get(owner)!;
     if(observeGoalBudgetIncomeDraft&&(owner!==goalBudget||meta.variant!=='registered'||named.size!==1||
       !/^\s*:/u.test(t.slice(head.end,after.end))))return unresolved('not_one_named_goal_budget');
-    if(loanOption&&(owner!=='loan'||named.size!==1||meta.variant!=='registered'))return unresolved('unproved_loan_comparison_owner');
+    if(loanOption&&(owner!=='loan'||(!loanOption.sharedPayment&&named.size!==1)||meta.variant!=='registered'))return unresolved('unproved_loan_comparison_owner');
     if(loanResult&&(owner!=='loan'||named.size!==1||meta.variant!=='registered'||!/^\s*:/u.test(t.slice(head.end,after.end))))
       return unresolved('unproved_loan_result_owner');
     // Abbreviated roles have authority only within a complete standalone
@@ -937,6 +937,15 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(owner===insuranceOwner&&(!namedInsurance||premises.size!==2||bound.length!==namedInsuranceFields.size))
       return unresolved('insurance_case_premises_or_terms_unproved');
     if(categoryShadow&&!bound.some(x=>x.dischargesCategoryShadow))return unresolved('ambiguous_source');
+    if(loanOption?.sharedPayment){
+      // The exact common body supplies only P/R/N. The separately proved
+      // original header supplies this alternative's enum, never a default.
+      if(prepayments||bound.length!==3||!bound.some(x=>x.key===loanPrincipal&&x.sourceUnit==='RUB')||
+         !bound.some(x=>x.key===loanAnnualRate&&x.sourceUnit==='percent_per_year')||
+         !bound.some(x=>x.key==='loan.months'))return unresolved('shared_loan_schemes_require_explicit_fixed_terms');
+      bound.push({key:'loan.payment',normalized:loanOption.sharedPayment,native:loanOption.sharedPayment,sourceUnit:null,
+        roleSpan:loanOption.label,valueSpan:loanOption.label});
+    }
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
     if(prepayments&&missing.length)return unresolved('loan_prepayment_requires_complete_terms');
     if(prepayments?.kind==='monthly_range'&&(e.incomplete.length||/[?¿՞؟⁇⁈⁉？]/u.test(t.slice(extent.start,extent.end))||
@@ -999,7 +1008,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     };
     if(!depositIntentDraft)add('intent','intent',['action'],meta.surface.action,first||goalQuestion?'arithmetic_calculation':goals.has(owner)?'complete_hypothetical_goal':'complete_hypothetical_product',null,first??goalQuestion??head);
     if(loanOption){
-      add('option-label','intent',['action'],meta.surface.action,'explicit_ordered_loan_alternative',null,loanOption.label);
+      add('option-label','intent',['action'],meta.surface.action,loanOption.sharedPayment?'explicit_shared_loan_payment_scheme':'explicit_ordered_loan_alternative',null,loanOption.label);
       if(loanOption.comparisonIntent)add('option-comparison','intent',['action'],meta.surface.action,
         'same_turn_independent_loan_comparison',null,loanOption.comparisonIntent);
     }
@@ -1163,7 +1172,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     throw error;
   }
 }
-type LoanPair=Readonly<{proofs:readonly [Proven,Proven];axis:'terms'|'prepayment_strategy'|'prepayment_timing'}>;
+type LoanPair=Readonly<{proofs:readonly [Proven,Proven];axis:'terms'|'payment_scheme'|'prepayment_strategy'|'prepayment_timing'}>;
 const issuedLoanPairs=new WeakMap<LoanPair,RecognitionExtractionSource>();
 export function isIssuedRecognitionExplicitLoanComparison(p:LoanPair,source:RecognitionExtractionSource){
   return issuedLoanPairs.get(p)===source&&isIssuedRecognitionExtractionSource(source)&&p.proofs.every(proof=>issued.get(proof)===source);
@@ -1172,9 +1181,9 @@ export function isIssuedRecognitionExplicitLoanComparison(p:LoanPair,source:Reco
 /** Both fixed loans are proved independently before a shared Plan can exist.
  * Native prepayment lists compare only with the same base contract and the
  * same amounts, changing one dimension across the two counterfactuals. */
-export function bindRecognitionExplicitLoanComparison(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+export function bindRecognitionExplicitLoanComparison(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,allowSharedSchemes=false){
   try{
-    const parsed=readRecognitionLoanComparisonSource(source,budget);
+    const parsed=readRecognitionLoanComparisonSource(source,budget,allowSharedSchemes);
     if(parsed.status!=='partition')return parsed;
     if(basis.checkpointHead!==null||basis.checkpointMac!==null||
        Object.keys(basis).some(k=>k.startsWith('clarification')||['cashInspectionView','loanScheduleView','depositEdit',
@@ -1187,7 +1196,12 @@ export function bindRecognitionExplicitLoanComparison(source:RecognitionExtracti
     if(left[loanPrincipal]!==right[loanPrincipal])return unresolved('loan_comparison_requires_common_principal');
     const aRows=left[loanPrepaymentListKey],bRows=right[loanPrepaymentListKey];
     let axis:LoanPair['axis']='terms';
-    if(aRows!==undefined||bRows!==undefined){
+    const shared=parsed.rows.some(row=>Object.hasOwn(row,'sharedPayment'));
+    if(shared){
+      if(!allowSharedSchemes||!parsed.rows.every(row=>'sharedPayment' in row)||aRows!==undefined||bRows!==undefined||left['loan.payment']===right['loan.payment']||
+         [loanPrincipal,loanAnnualRate,'loan.months'].some(key=>left[key]!==right[key]))return unresolved('unproved_shared_loan_schemes');
+      axis='payment_scheme';
+    }else if(aRows!==undefined||bRows!==undefined){
       if(!Array.isArray(aRows)||!Array.isArray(bRows)||aRows.length!==bRows.length||
          ['loan.annualRate','loan.months','loan.payment'].some(k=>left[k]!==right[k]))return unresolved('loan_comparison_requires_common_base_terms');
       const sortRows=(rows:JsonValue[])=>[...rows].map(row=>row as JsonObject).sort((x,y)=>Number(x['loan.prepayments.month'])-Number(y['loan.prepayments.month']));

@@ -22,17 +22,17 @@ const terms='Кредит: сумма 12000 рублей; ставка 12% го�
 const terms2='Кредит: схема дифференцированная; срок 4 месяца; ставка 12% годовых; сумма 12000 рублей';
 const comparison=head+terms+'; второй вариант: '+terms2;
 const strategies=head+terms2+'; досрочные взносы 2:3000 рублей уменьшить срок; второй вариант: '+terms2+'; досрочные взносы 2:3000 рублей уменьшить платеж';
-function admission(text:string,data:JsonObject=basis,entities:{name:string;id:string;role:string}[]=[]){
+function admission(text:string,data:JsonObject=basis,entities:{name:string;id:string;role:string}[]=[],sharedSchemes=false){
   const frame={requestId:'hypothetical-loan-comparison',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(data)};
   const original=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities},budget());
   assert.equal(original.status,'issued');
-  return {source:original.source,result:bindRecognitionExplicitLoanComparison(original.source,data,budget())};
+  return {source:original.source,result:bindRecognitionExplicitLoanComparison(original.source,data,budget(),sharedSchemes)};
 }
-async function execute(text:string){
-  const {source,result}=admission(text);assert.equal(result.status,'comparison',text+': '+JSON.stringify(result));
+async function execute(text:string,sharedSchemes=false){
+  const {source,result}=admission(text,basis,[],sharedSchemes);assert.equal(result.status,'comparison',text+': '+JSON.stringify(result));
   const {pair}=result;assert.ok(isIssuedRecognitionExplicitLoanComparison(pair,source));
   assert.equal(isIssuedRecognitionExplicitLoanComparison({...pair},source),false);
-  const split=readRecognitionLoanComparisonSource(source,budget());assert.equal(split.status,'partition');
+  const split=readRecognitionLoanComparisonSource(source,budget(),sharedSchemes);assert.equal(split.status,'partition');
   assert.equal(bindRecognitionCalculatorQuery(source,basis,budget(),split.rows[0].extent).status,'unresolved','cannot use an issued span as one standalone option');
   const nodes=pair.proofs.map(p=>p.node),current=async()=>true,reject=async()=>false;
   const compiled=await compileRecognitionPlan({...source.frame,basis,nodes,bindings:[]},{current,verifyBinding:reject,
@@ -123,4 +123,44 @@ test('synthetic asymmetric timing really leaves one native result and one unappl
   assert.equal(out.status,'partial');
   assert.deepEqual(out.outputs.map(x=>x.outputs[0]?.fact.quality),['unavailable','exact']);
   assert.deepEqual(out.outputs[0]?.outputs[0]?.fact,{quality:'unavailable',reason:'calculator_unapplied_prepayment'});
+});
+
+const sharedLoan='Сравни аннуитетные и дифференцированные платежи: Кредит: сумма 12000 рублей; ставка 12% годовых; срок 3 месяца';
+const reverseLoan='Сопоставьте дифференцированный и аннуитетный платёж: Кредит 9600 рублей под 15% годовых на 2 месяца.';
+
+test('closed shared terms prove each explicit scheme on its own original span and preserve requested order',async()=>{
+ for(const [text,terms,order,totals] of [
+  [sharedLoan,['1200000','12','3'],['annuity','differentiated'],['1224080','1224000']],
+  [reverseLoan,['960000','15','2'],['differentiated','annuity'],['978000','978037']],
+  ['Сравни аннуитет и дифференцированные платежи: Кредит: срок 7 месяцев; ставка 0% годовых; сумма 7850 рублей',
+   ['785000','0','7'],['annuity','differentiated'],['785000','785000']],
+ ] as const){
+  assert.equal(admission(text).result.status,'absent','closed by default');
+  const {pair,sections}=await execute(text,true);assert.equal(pair.axis,'payment_scheme');
+  assert.deepEqual(pair.proofs.map(x=>x.node.parameters?.['loan.payment']),order);
+  for(const p of pair.proofs){
+   assert.deepEqual(['loan.principal','loan.annualRate','loan.months'].map(k=>p.node.parameters?.[k]),terms);
+   const proof=p.obligations.find(o=>o.id.endsWith(':loan.payment:value'));assert.ok(proof);
+   const term=text.slice(proof.start,proof.end);
+   assert.match(term,p.node.parameters?.['loan.payment']==='annuity'?/^аннуитет/u:/^дифференцирован/u);
+  }
+  assert.deepEqual(sections.map(x=>(x.calculation as JsonObject).totalPaidMinor),totals);
+ }
+});
+
+test('shared scheme proof cannot infer currency/cadence, choose one scheme, inherit a term or clip a second action',()=>{
+ for(const text of [
+  sharedLoan.replace('12000 рублей','12000'),sharedLoan.replace('12000 рублей','12000 евро'),
+  sharedLoan.replace('12% годовых','12%'),sharedLoan.replace('12% годовых','12% в месяц'),
+  sharedLoan.replace('12% годовых','12% эффективных годовых'),sharedLoan.replace('12% годовых','0%'),
+  sharedLoan.replace('3 месяца','3 недели'),sharedLoan.replace('3 месяца','как прежде'),
+  sharedLoan.replace('аннуитетные и дифференцированные','аннуитетные и аннуитетные'),
+  sharedLoan.replace('аннуитетные и дифференцированные','аннуитетные или дифференцированные'),
+  sharedLoan.replace('аннуитетные и дифференцированные','аннуитетные и обычные'),
+  sharedLoan.replace('Кредит:','Мой договор:'),sharedLoan+'; срок 4 месяца',
+  sharedLoan+'; схема аннуитетная',sharedLoan+'; досрочные взносы 1:100 рублей уменьшить срок',
+  sharedLoan+'; оформи кредит',sharedLoan.replace('аннуитетные','«аннуитетные»'),sharedLoan+'?',
+ ])assert.notEqual(admission(text,basis,[],true).result.status,'comparison',text);
+ assert.equal(admission(sharedLoan,{...basis,checkpointHead:'another-active-head',checkpointMac:'mac'},[],true).result.status,'unresolved');
+ assert.equal(admission(sharedLoan,basis,[{name:'кредит',role:'account',id:'synthetic-named-account'}],true).result.status,'unresolved');
 });
