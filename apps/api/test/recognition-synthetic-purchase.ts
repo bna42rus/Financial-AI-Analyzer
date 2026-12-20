@@ -6,10 +6,10 @@ import type {syntheticRecognitionCalendar} from './recognition-synthetic-window-
 
 /** Owned synthetic source fixture. Statement signing is checked against the
  * independently prescribed row and scope; no real user data can enter here. */
-export async function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:'01'|'03'|'05',signed:'one'|'all'){
+export async function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:'01'|'03'|'05',signed:'one'|'all',minor='-120001'){
 const from='2024-'+month+'-01',through='2024-'+month+'-31';
   const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
-  const date={precision:'day' as const,date:'2024-'+month+'-15'},minor='-120001';
+  const date={precision:'day' as const,date:'2024-'+month+'-15'};
   const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{
     accountId,operationDate:date,postedDate:date,amountMinor:minor,currency:'RUB',merchantText:'Приватный синтетический продавец',
     description:'Синтетическое содержимое выписки',bankCategory:'Учебные расходы',bankRefHmac:null,

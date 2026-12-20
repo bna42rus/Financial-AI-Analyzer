@@ -30,6 +30,7 @@ import { postgresFixture } from './postgres.ts';
 import {inspectPublic10aClarification,possiblePublic10aClarification,type ObservedQuestion} from './recognition-public-10a-clarification.ts';
 import { beginLocalRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
 import { inspectAuthenticSavedView } from './recognition-saved-view-diagnostic.ts';
+import {public10aCapturedBlocker,public10aHttpBlocker,public10aOfflineHold} from './recognition-public-10a-blockers.ts';
 import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSealedDataset, public10aSignInAddress } from './recognition-public-10a-selection.ts';
 
 const repo=realpathSync(fileURLToPath(new URL('../../../',import.meta.url)));
@@ -57,7 +58,7 @@ async function run(args:string[]){
   if(!public10aSealedDataset(dataSet))throw Error('PUBLIC_10A_DATASET_INVALID');
   const {cases,standardInventory,selectedDatasetInventory}=loadPublic10ALedgerCases(publicDir!,rest,dataSet),notes:unknown[]=[];
   if(cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
-    admission:'BLOCKED',standardInventory,selectedDatasetInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked}))};
+    admission:'BLOCKED',standardInventory,selectedDatasetInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked,diagnostic:public10aOfflineHold(c.blocked??'')}))};
   const source=(await assistantRuntimeManifest()).sourceSha256;
   const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=token()+'!Aa';
   let attempts=0,app:Awaited<ReturnType<typeof createServer>>|undefined;
@@ -131,7 +132,7 @@ async function run(args:string[]){
     // Keep every captured chat until after capture.finish and final read checks;
     // postgresFixture then tears down only its disposable database.
     for(const [ordinal,entry] of cases.entries()){
-      if(entry.blocked){notes.push({caseId:entry.caseId,outcome:'BLOCKED',reason:entry.blocked});continue;}
+      if(entry.blocked){notes.push({caseId:entry.caseId,outcome:'BLOCKED',reason:entry.blocked,diagnostic:public10aOfflineHold(entry.blocked)});continue;}
       const address=public10aCaseAddress(ordinal);
       const chat=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},address,cookie);
       if(chat.statusCode!==200)throw Error('PUBLIC_10A_CHAT_UNAVAILABLE');
@@ -140,7 +141,7 @@ async function run(args:string[]){
       const seen=new Map<string,{body:Parameters<typeof beginLocalRecognitionHttpObservation>[2];reply:NextRecognitionPublicationReply}>();
       let prior:Parameters<typeof beginLocalRecognitionHttpObservation>[2]|undefined;
       for(const row of entry.turns){
-        if(priorBlocked){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'PRIOR_TURN_UNAVAILABLE'});continue;}
+        if(priorBlocked){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'PRIOR_TURN_UNAVAILABLE',diagnostic:public10aOfflineHold('PRIOR_TURN_UNAVAILABLE')});continue;}
         // The application receives only the frozen utterance and authenticated
         // routing fields. No legacy check, oracle or expected value is sent.
         const payload={id:randomUUID(),chatId:c.id,chatEpoch:c.chatEpoch,generation:workspace.generation,globalRevision,text:row.expected.text};
@@ -148,7 +149,11 @@ async function run(args:string[]){
         const finish=await beginLocalRecognitionHttpObservation(pg.owner,actor,payload);
         const response=await call('/finance/analyzer-task',payload,address,cookie);
         if(attempts)throw Error('PUBLIC_10A_PROVIDER_DISALLOWED');
-        if(response.statusCode!==200){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'HTTP_UNAVAILABLE',httpStatus:response.statusCode});priorBlocked=true;continue;}
+        if(response.statusCode!==200){
+          let error:unknown;try{error=response.json();}catch{}
+          notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'HTTP_UNAVAILABLE',httpStatus:response.statusCode,
+            diagnostic:public10aHttpBlocker(response.statusCode,error)});priorBlocked=true;continue;
+        }
         const completed=await finish(response,stages.get(payload.id),async(stored,publication,visible,stageCount)=>{
           const marked=inspectRecognitionSavedViewStaging(stored.staged,publication);
           const parent=marked.status==='marked_view'?seen.get(marked.receipt.parent.head):undefined;
@@ -182,7 +187,8 @@ async function run(args:string[]){
         const view=completed.evidence.stageJournal.verifiedSavedView===true;
         const question=!route&&!view&&possiblePublic10aClarification(completed)?
           await within(db=>inspectPublic10aClarification(db,config.wrappingKey,completed,pendingQuestion),true):null;
-        if(!route&&!view&&!question){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}
+        const diagnostic=public10aCapturedBlocker(completed.evidence,!!question);
+        if(!route&&!view&&!question){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE',diagnostic});priorBlocked=true;continue;}
         pendingQuestion=question;
         if(route)localRouteTurns++;
         prior=payload;
@@ -190,7 +196,7 @@ async function run(args:string[]){
         const checks=recognitionLegacyAssertions(row,completed.evidence.visibleResponse.body);
         const failed=checks.filter(check=>check.status==='FAIL').map(check=>check.id);
         notes.push({caseId:entry.caseId,turn:row.turn,outcome:failed.length?'LEGACY_ASSERTIONS_FAIL':'CAPTURED_NOT_GRADED',
-          ...(route?{route:route.path}:{reason:question?'VERIFIED_CLARIFICATION_ONLY':'VERIFIED_SAVED_VIEW_PRESENTATION_ONLY'}),oldChecks:checks.length,failed});
+          ...(route?{route:route.path}:{reason:question?'VERIFIED_CLARIFICATION_ONLY':'VERIFIED_SAVED_VIEW_PRESENTATION_ONLY'}),oldChecks:checks.length,failed,...(diagnostic?{diagnostic}:{})});
       }
     }
     const index=capture.finish();

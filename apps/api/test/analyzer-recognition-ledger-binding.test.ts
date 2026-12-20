@@ -1,3 +1,4 @@
+import {ledgerMerchantPopulation,ledgerMerchantRegroupSource} from '../src/analyzer-recognition-ledger-regroup.ts';
 import {ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans} from '../src/analyzer-recognition-ledger-refresh.ts';
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
@@ -612,4 +613,24 @@ test('same canonical refresh scope advances only the attested data revision and 
   ['accessRevision','2'],['timezone','UTC'],['certificate','model']] as const){
   assert.equal(ledgerRefreshSameReadBasis(parent,{...fresh,[key]:val}),false,key);
  }
+});
+
+test('merchant continuation requests a partition, never rows, another scope or a fabricated zero',()=>{
+ for(const ask of [
+  'А теперь по магазинам?','Разбей ту же сумму по магазинам','Покажи по магазинам','А по магазинам?',
+  'Сгруппируйте этот итог по мерчантам','Разложи тот же итог по мерчантам',
+ ]){
+  const found=ledgerMerchantRegroupSource(ask);assert.ok(found,ask);
+  assert.match(ask.slice(found.dimension.start,found.dimension.end),/^по\s+(?:магазинам|мерчантам)$/u);
+ }
+ for(const ask of [
+  'по магазинам','Расходы по магазинам','Покажи те же операции по магазинам',
+  'А теперь по магазинам Т-Банка?','Покажи по магазинам за ноябрь 2026',
+  'Покажи по магазину А','А по магазинам и категориям','Покажи по магазинам и выгрузи операции',
+ ])assert.equal(ledgerMerchantRegroupSource(ask),null,ask);
+ assert.equal(ledgerMerchantPopulation('partial','unverified','0',0),null);
+ assert.equal(ledgerMerchantPopulation('exact','reconciled','10',0),null);
+ assert.ok(ledgerMerchantPopulation('exact','reconciled','0',0));
+ assert.notEqual(ledgerMerchantPopulation('exact','reconciled','7',2),ledgerMerchantPopulation('exact','reconciled','7',3));
+ assert.notEqual(ledgerMerchantPopulation('exact','reconciled','7',2),ledgerMerchantPopulation('partial','unverified','7',2));
 });

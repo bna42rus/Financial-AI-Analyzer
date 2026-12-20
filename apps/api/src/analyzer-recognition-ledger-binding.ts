@@ -1,4 +1,5 @@
 import {ledgerRefreshParentPin,ledgerRefreshRoot,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
+import {ledgerMerchantRegroupRoot,ledgerMerchantRegroupSource,ledgerMerchantSlot} from './analyzer-recognition-ledger-regroup.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { civilDayWindow,civilDayWindowSurfaces,completedCivilMonthWindow } from '../../../packages/analyzer/src/civil-day-window.ts';
 import { profileCalendar } from '../../../packages/analyzer/src/assistant-plan.ts';
@@ -53,7 +54,7 @@ type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods:
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
-type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'ledger_refresh' | 'category_groups' | 'merchant_groups' | 'owner_income_summary' | 'fresh_ledger_metric'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
+type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'ledger_refresh' | 'category_groups' | 'merchant_groups' | 'merchant_regroup' | 'owner_income_summary' | 'fresh_ledger_metric'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
   semantic: RecognitionSemantic; node: VerifiedRecognitionNode; obligations: readonly Obligation[];
 }>;
 type ProofSource = Readonly<{ source: RecognitionExtractionSource; head?: RecognitionLedgerHead; inheritedYear?: number }>;
@@ -672,6 +673,7 @@ const refreshCurrent=atom('intent',['context','mode'],'reuse','explicit_current_
 
 const editPeriod = (value: Atom['normalized']) => atom('condition', ['context', 'changes', 0], value, 'replace_operation_date_interval');
 const editBank=(value:Atom['normalized'])=>atom('condition',['context','changes',0],value,'replace_ledger_bank_scope');
+const editMerchant=(value:Atom['normalized'])=>atom('parameter',['context','changes',0],value,'replace_ledger_grouping_only');
 const calendarAnchor = (year: number) => atom('parameter', ['context', 'calendarAnchor'], year, 'authorized_recipe_year');
 const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
 function makeObligations(p: Omit<Parsed, 'period'> & { period: Period },dimension:'category'|'merchant'='category'): Obligation[] {
@@ -971,6 +973,25 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
   readHead: () => Promise<RecognitionLedgerHead | null>, budget: RecognitionWorkBudget) {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
   try {
+    const regroup=ledgerMerchantRegroupSource(source.evidence.text);
+    if(regroup){
+      const {syntax,incomplete,lexical}=source.evidence;
+      budget.tick(lexical.length+source.evidence.text.length);
+      if(syntax.length||incomplete.length||lexical.some(x=>x.quoted||x.kind==='entity')||!ledgerRefreshParentPin(basis)||
+       !lexical.some(x=>x.kind==='enum'&&x.key==='analysis.grouping.merchant'&&x.start===regroup.dimension.start&&x.end===regroup.dimension.end))
+        return unresolved('unproved_ledger_merchant_grouping');
+      const head=await readHead();
+      if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame)||
+       !head.merchantRegroup||head.bankId||head.metric!=='income'&&head.metric!=='expenses')return unresolved('unavailable_ledger_merchant_head');
+      const rejected=rejectPeriod(head.period,currentDay(basis),basis.timezone,budget);
+      if(rejected)return unresolved(rejected);
+      const change={op:'set',target:ledgerMerchantSlot,value:'merchant'};
+      return prove('merchant_regroup',source,{context:{mode:'edit',ref:headAlias,changes:[change]}},
+        {...ledgerNode(head.metric,head.period,false,'merchant'),id:ledgerMerchantRegroupRoot},[
+         {id:'merchant-mode',atom:editMode,...regroup.lead},{id:'merchant-root',atom:editRoot,...(regroup.target??regroup.lead)},
+         {id:'merchant-grouping',atom:editMerchant(change),...regroup.dimension},
+        ],budget,head);
+    }
     const refresh=ledgerRefreshSourceSpans(source.evidence.text);
     if(refresh){
       const {syntax,incomplete,lexical}=source.evidence;
@@ -1087,7 +1108,21 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
     if (emit === false || !isDeepStrictEqual(scoped ? { ...rest, id } : rest, proof.expectedTask)) return false;
     const claims: Coverage['claims'][number][] = [];
     const origins: Coverage['origins'][number][] = [{ occurrence: 'scope', kind: 'registered_policy', atom: defaultScope }];
-    if(proof.mode==='ledger_refresh'){
+    if(proof.mode==='merchant_regroup'){
+      if(!isIssuedRecognitionLedgerHead(head,source.frame)||!head.merchantRegroup||head.bankId||proof.node.id!==ledgerMerchantRegroupRoot||
+       !isDeepStrictEqual(proof.node,{...ledgerNode(head.metric,head.period,false,'merchant'),id:ledgerMerchantRegroupRoot}))return false;
+      const edit=actual.context as JsonObject,change=(edit.changes as JsonObject[])[0]!;
+      claims.push(
+       {occurrence:'merchant-mode',atom:atom('intent',['context','mode'],edit.mode!,'continue_with_recomputation'),sourceObligations:['merchant-mode']},
+       {occurrence:'merchant-root',atom:atom('reference',['context','ref'],edit.ref!,'single_visible_compatible_head'),sourceObligations:['merchant-root']},
+       {occurrence:'merchant-grouping',atom:editMerchant(change),sourceObligations:['merchant-grouping']},
+      );
+      const inherited={intent:intent(signature.action),subject:subject(signature.subject),operation:operation(signature.operation),
+       metric:metric(head.metric),period:period({field:'period',op:'eq',value:head.period})};
+      for(const [occurrence,value] of Object.entries(inherited)){
+       claims.push({occurrence,atom:value});origins.push({occurrence,atom:value,kind:'authorized_context'});
+      }
+    } else if(proof.mode==='ledger_refresh'){
       if(!isIssuedRecognitionLedgerHead(head,source.frame)||proof.node.id!==ledgerRefreshRoot)return false;
       const reuse=actual.context as JsonObject,conditions=readRecognitionLedgerRows(proof.node.conditions?.rows);
       if(!conditions||!isDeepStrictEqual(conditions.period,head.period)||conditions.bank!==head.bankId||

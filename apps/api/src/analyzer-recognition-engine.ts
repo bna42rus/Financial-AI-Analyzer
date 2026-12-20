@@ -400,8 +400,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
     return {label:'Справочное объяснение',answer:{registryVersion,mode,text:proof.node.proof==='model_only'
       ?'Понял это как вопрос о значении термина. '+definition:definition}};
   }
-  if (proof.mode === 'category_groups'||proof.mode==='merchant_groups') {
-    const merchant=proof.mode==='merchant_groups', cat=merchant?null:recognitionLedgerCategoryMetadata(output), merch=merchant?recognitionLedgerCategoryMetadata(output,'merchant'):null;
+  if (proof.mode === 'category_groups'||proof.mode==='merchant_groups'||proof.mode==='merchant_regroup') {
+    const merchant=proof.mode==='merchant_groups'||proof.mode==='merchant_regroup', cat=merchant?null:recognitionLedgerCategoryMetadata(output), merch=merchant?recognitionLedgerCategoryMetadata(output,'merchant'):null;
     const metadata=merch??cat;
     if (!singleton || descriptor !== ledgerKey || !metadata)
       throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
@@ -705,7 +705,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'purchase_statistics' || isIssuedPurchaseStat(p,source!)) &&
       (p.mode !== 'loan_result' || p===loanResult&&isIssuedRecognitionLoanResult(p,source!)) &&
       ((p.mode!=='deposit_capitalization_edit'&&p.mode!=='percentage_base_edit'&&p.mode!=='percentage_history_difference')||!!exactEditLive(p,source!)) &&
-      (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' && p.mode!=='ledger_refresh' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
+      (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' && p.mode!=='ledger_refresh' && p.mode!=='merchant_regroup' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
   const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedBranches ? 'request' : proof.node.id;
@@ -1179,7 +1179,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         // Reconfirm the same private head at the execution fence; C10 also
         // checks it in the final guarded publication transaction.
         if(comparison){const pair=recognitionContextPair(comparison);if(pair&&await context.readRecognitionLedgerPair?.()!==pair)return false;}
-        if (proofs.some(p => p.mode === 'edit' || p.mode === 'fresh_ledger_metric' || p.mode==='ledger_refresh') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
+        if (proofs.some(p => p.mode === 'edit' || p.mode === 'fresh_ledger_metric' || p.mode==='ledger_refresh'||p.mode==='merchant_regroup') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
         plan = envelope;
         if (captureStage && proofs[0]) {
           const { requestId, sourceDigest, basisDigest, plan: compiled, planDigest, registryHash,

@@ -3923,6 +3923,63 @@ test('A01-04 shares one explicit completed calendar but validates gross and refu
   assert.equal(deny.json().answer.report,undefined,deny.body);
 });
 
+test('two explicitly bound purchase-statistic windows compare only confirmed operands and reauthorize both on replay',async t=>{
+ const user='purchase-window-comparison',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+ const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const ask=(q:string)=>request(server,q,cookie,owner.generation);
+ const calendar=syntheticRecognitionCalendar(config.assistantProvider!);
+ const march=await within(user,db=>seedSyntheticPurchaseMonth(db,user,calendar,'03','all','-120001'));
+ const may=await within(user,db=>seedSyntheticPurchaseMonth(db,user,calendar,'05','all','-240004'));
+ await seedEmptyCoverage('2024-01-01','2024-01-31',true,user);
+ const baseline=await financeHash(user),models=[legacyCalls,mockCalls],
+  exact=await ask('Сравни среднюю сумму покупок за март 2024 года и за май 2024 года');
+ const observed=await beginLocalRecognitionHttpObservation(pg.owner,user,exact);
+ const res=await route(server,exact,cookie),json=res.json();assert.equal(res.statusCode,200,res.body);
+ assert.equal(json.result.status,'ok');assert.equal(json.result.understandingCalls,0);
+ assert.deepEqual(json.answer.query.filter,{from:'2024-05-01',through:'2024-05-31',kind:'purchase'});
+ assert.equal(json.answer.query.comparison,'custom');assert.deepEqual(json.answer.query.options.comparisonPeriod,{from:'2024-03-01',through:'2024-03-31'});
+ assert.equal(json.answer.analysis.statistic,'mean');assert.equal(json.answer.analysis.value,'240004');assert.equal(json.answer.analysis.previousValue,'120001');
+ assert.deepEqual(json.answer.analysis.comparison,{previousValue:'120001',difference:'120003'});
+ for(const key of ['result','widget','proposal','report'])assert.equal(json.answer[key],undefined);
+ for(const id of [march.transactionId,may.transactionId,...march.files,...may.files])assert.ok(!res.body.includes(id));
+ const proof=await observed(res,observedStages.get(exact.id));assert.equal(proof.financialAfterHash,proof.financialBeforeHash);
+ assert.deepEqual(proof.evidence.plan?.bindings,[]);assert.deepEqual(proof.evidence.plan?.nodes.map(n=>n.operation),['mean','mean']);
+ const {purchaseComparisonManifestMatches}=await import('../src/analyzer-recognition-joint-purchases.ts');
+ const stored=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,exact.id])).rows[0].receipt.result;
+ assert.equal(stored.ledgerWindows.length,2);assert.equal(purchaseComparisonManifestMatches(stored.staged.execution,stored.ledgerWindows),true);
+ assert.equal(purchaseComparisonManifestMatches(stored.staged.execution,stored.ledgerWindows.map((m:Record<string,unknown>,i:number)=>i===0?{...m,digest:'0'.repeat(64)}:m)),false);
+ const replay=await route(server,exact,cookie);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
+ assert.deepEqual(replay.json().answer,json.answer);assert.notEqual((await route(server,exact,foreignCookie)).statusCode,200);
+ const reverse=await route(server,await ask('Сопоставь медианную сумму покупки за март 2024 относительно мая 2024'),cookie);
+ assert.equal(reverse.statusCode,200,reverse.body);assert.equal(reverse.json().result.status,'ok',reverse.body);
+ assert.equal(reverse.json().answer.analysis.value,'120001');assert.equal(reverse.json().answer.analysis.previousValue,'240004');
+ assert.deepEqual(reverse.json().answer.analysis.comparison,{previousValue:'240004',difference:'-120003'});
+ const observedOnly=await ask('Сравни среднюю сумму покупки за октябрь 2026 и за ноябрь 2026');
+ const partial=await route(server,observedOnly,cookie);assert.equal(partial.statusCode,200,partial.body);
+ assert.equal(partial.json().result.status,'partial');assert.equal(partial.json().answer.analysis,undefined);
+ assert.deepEqual(partial.json().answer.report.sections.map((s:{answer:{analysis:{value:string;comparison?:unknown}}})=>[s.answer.analysis.value,s.answer.analysis.comparison]),
+  [['122000',undefined],['130000',undefined]]);
+ assert.match(partial.json().answer.text,/Только по сохранённым покупкам/u);
+ assert.deepEqual((await route(server,observedOnly,cookie)).json().answer,partial.json().answer);
+ const empty=await ask('Сопоставь среднюю сумму покупок за январь 2024 относительно марта 2024');
+ const half=await route(server,empty,cookie);assert.equal(half.statusCode,200,half.body);assert.equal(half.json().result.status,'partial',half.body);
+ assert.equal(half.json().answer.analysis,undefined);
+ assert.equal(half.json().answer.report.sections[0].answer.analysis.value,'120001');
+ assert.equal(half.json().answer.report.sections[1].answer,undefined);assert.match(half.json().answer.report.sections[1].error.text,/нет покупок/u);
+ for(const wrong of ['Сравни средний чек за октябрь и ноябрь 2026','Сравни средний чек за март 2024 и с 1 марта по 10 мая 2024',
+  'Сравни средний чек за январь 2024 и за март 2024 только по Т-Банку','Сравни средний чек за октябрь 2026 и за декабрь 2027']){
+  const r=await route(server,await ask(wrong),cookie);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.planDigest,null,wrong);
+ }
+ assert.deepEqual([legacyCalls,mockCalls],models);assert.equal(await financeHash(user),baseline);assert.equal(await reservations(exact.id),0);
+ // Revoke just one bank-file in the base certificate. The later exact leaf
+ // still exists, but an old signed delta cannot be replayed as current.
+ await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,march.emptyFile]));
+ const stale=await route(server,exact,cookie);assert.equal(stale.statusCode,409,stale.body);assert.equal(stale.json().answer,undefined);
+ const rerun=await route(server,await ask(exact.text),cookie);assert.equal(rerun.statusCode,200,rerun.body);
+ assert.equal(rerun.json().result.status,'partial');assert.equal(rerun.json().answer.analysis,undefined);
+});
+
 test('A01-05 count and mean independently resolve the identical observed purchase cohort or refuse both',async t=>{
   const user='joint-purchase-period-report',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
   const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
@@ -4333,6 +4390,69 @@ test('merchant grouping uses labeled current ledger buckets, never seller captio
   assert.equal(known.json().answer.merchantGroups.totalMinor,'0');
   await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,files[0]]));
   assert.equal((await route(server,exact,cookie)).statusCode,409);
+});
+
+test('merchant continuation repartitions the exact current signed population, never replays stale scope or discloses drilldown',async t=>{
+ const user='merchant-signed-population',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user),provider=config.assistantProvider!;
+ const server=await createServer({...config,analyzerNextEmails:[user+'@example.test']},
+  createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const ask=(q:string)=>request(server,q,cookie,owner.generation),providers=[legacyCalls,mockCalls];
+ const run=async(body:Awaited<ReturnType<typeof ask>>)=>{
+  const response=await route(server,body,cookie);assert.equal(response.statusCode,200,response.body);return response.json();
+ };
+ const lineage=async(id:string)=>(await pg.owner.query(`SELECT
+   ARRAY(SELECT transaction_id FROM finance.analyzer_dependency WHERE (user_id,message_id)=($1,$2) ORDER BY 1) AS operations,
+   ARRAY(SELECT file_id FROM finance.analyzer_statement_dependency WHERE (user_id,message_id)=($1,$2) ORDER BY 1) AS statements`,
+  [user,id])).rows[0];
+ const finance=await financeHash(user),base=await ask('Расходы за ноябрь 2026'),summary=await run(base);
+ assert.equal(summary.result.status,'partial');assert.equal(summary.answer.analysis.sum,'740000');
+ const unrelated=await ask('А по магазинам?'),missing=await run(unrelated);
+ assert.equal(missing.result.planDigest,null);assert.equal(missing.answer.merchantGroups,undefined);
+ const child=nextTurn(base,'Разложи тот же итог по мерчантам?');
+ const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,child);
+ const response=await route(server,child,cookie);assert.equal(response.statusCode,200,response.body);
+ const reply=response.json();assert.equal(reply.result.status,'partial',response.body);
+ assert.equal(reply.result.understandingCalls,0);assert.equal(reply.answer.query.metric,'expenses');
+ assert.equal(reply.answer.query.grouping,'merchant');assert.deepEqual(reply.answer.query.filter,{from:'2026-11-01',through:'2026-11-30'});
+ assert.equal(reply.answer.analysis.sum,summary.answer.analysis.sum);
+ assert.equal(reply.answer.analysis.count,summary.answer.analysis.count);
+ assert.deepEqual(reply.answer.merchantGroups.groups,[
+  ['Магазин A','260000'],['Магазин B','200000'],['Кафе D','120000'],['Такси C','90000'],['Связь E','50000'],['Учебная покупка','20000'],
+ ].map(([label,amountMinor])=>({label,amountMinor})));
+ assert.deepEqual(await lineage(child.id),await lineage(base.id));
+ assert.equal(await reservations(child.id),0);assert.equal(reply.answer.result,undefined);
+ const {evidence}=await observe(response,observedStages.get(child.id));
+ assert.deepEqual(evidence.plan?.bindings,[]);assert.deepEqual(evidence.execution?.metrics,{invocations:1,materializations:0});
+ const merchantFact=evidence.execution?.outputs[0]?.outputs[0]?.fact;
+ assert.ok(merchantFact?.quality==='partial');assert.equal(merchantFact.referenceEligible,false);
+ const replay=await route(server,child,cookie);assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+ assert.equal(stageDeliveries.get(child.id),1);
+ const access=await call(server,'/finance/analyzer-answer-rows',{answerId:child.id,offset:0},cookie);
+ assert.equal(access.statusCode,404,access.body);
+ const drill=await run(nextTurn(child,'Покажи операции, из которых получился итог'));
+ assert.equal(drill.result.planDigest,null);assert.equal(drill.answer.query,undefined);assert.equal(drill.answer.merchantGroups,undefined);
+ assert.equal(await financeHash(user),finance);
+
+ const knownZero=await seedEmptyCoverage('2022-01-01','2022-01-31',true,user);
+ const zeroParent=await ask('Расходы за январь 2022'),zero=await run(zeroParent);
+ assert.equal(zero.result.status,'ok');assert.equal(zero.answer.analysis.sum,'0');
+ const zeroChild=nextTurn(zeroParent,'А теперь по магазинам?'),zeroGrouped=await run(zeroChild);
+ assert.equal(zeroGrouped.result.status,'ok');assert.equal(zeroGrouped.answer.analysis.count,0);
+ assert.deepEqual(zeroGrouped.answer.merchantGroups.groups,[]);assert.equal(zeroGrouped.answer.merchantGroups.totalMinor,'0');
+ assert.deepEqual(await lineage(zeroChild.id),await lineage(zeroParent.id));
+ syntheticRecognitionCalendar(provider).forget(knownZero[0]!);
+ const revoked=await route(server,zeroChild,cookie);assert.equal(revoked.statusCode,409,revoked.body);
+
+ const changedParent=await ask('Расходы за ноябрь 2026');assert.equal((await run(changedParent)).result.status,'partial');
+ await addCashflow('2026-11-28','-1234',user,'expense');
+ const stale=await run(nextTurn(changedParent,'Покажи по магазинам'));
+ assert.equal(stale.result.planDigest,null);assert.equal(stale.answer.merchantGroups,undefined);
+ const bankParent=await ask('Расходы по Т-Банку за ноябрь 2026');
+ assert.equal((await run(bankParent)).result.status,'partial');
+ const bank=await run(nextTurn(bankParent,'А по магазинам?'));
+ assert.equal(bank.result.planDigest,null);assert.equal(bank.answer.merchantGroups,undefined);
+ assert.deepEqual([legacyCalls,mockCalls],providers);
 });
 
 test('purchase counts, mean and median carry different units and preserve empty-window and owner semantics',async t=>{

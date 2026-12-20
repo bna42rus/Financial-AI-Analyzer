@@ -82,6 +82,11 @@ const joint=new WeakMap<PurchaseStatProof,readonly [PurchaseStatProof,PurchaseSt
 export const jointPurchaseCountId='joint-purchase-period-count';
 export const jointPurchaseMeanId='joint-purchase-period-mean';
 export const isJointPurchaseStat=(proof:PurchaseStatProof)=>joint.has(proof);
+export const purchaseWindowBaseId='joint-purchase-period-comparison-base';
+export const purchaseWindowCurrentId='joint-purchase-period-comparison-current';
+export const isJointPurchaseCountMean=(proof:PurchaseStatProof)=>joint.get(proof)?.[0].statistic==='sum';
+export const isPurchaseWindowComparisonStat=(proof:PurchaseStatProof)=>joint.get(proof)?.[0].node.id===purchaseWindowBaseId;
+
 const jointRoot=(row:VerifiedRecognitionNode)=>({ref:row.id,output:recognitionResultKey});
 function statTask(id:string,stat:Stat,period:Period){
  const signature={action:'compute',subject:'report',operation:stat} as const;
@@ -143,6 +148,50 @@ export function bindRecognitionPurchaseStatistics(source:RecognitionExtractionSo
   const p=variants.values().next().value!;issued.set(p,source);return p;
  }catch(e){if(e instanceof RecognitionWorkLimit)return null;throw e;}
 }
+/** Existing native operation statistics over two physical, independently
+ * proved closed periods. An explicit baseline has priority over chronology;
+ * otherwise a symmetric conjunction compares later against earlier. Both
+ * registered leaves keep their own denominator and no operand is a Ref. */
+function bindRecognitionPurchaseWindowComparison(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ const {text,lexical}=source.evidence;
+ const crop=(a:number,b:number):Span=>{while(a<b&&ws.test(text[a]!))a++;while(a<b&&ws.test(text[b-1]!))b--;return {start:a,end:b};};
+ const whole=crop(0,text.length),max=whole.end-Number(/[.?!]/u.test(text[whole.end-1]??''));
+ const comparison=/^(сравни(?:те|ть)?|сопостав(?:ь(?:те)?|ить))(?=[ \t\u00a0\u202f])/iu.exec(text.slice(whole.start,max));
+ if(!comparison)return null;
+ const operator={start:whole.start,end:whole.start+comparison[0].length},from=crop(operator.end,max).start;
+ if(!lexical.some(x=>x.kind==='operation'&&x.key==='compare'&&x.start===operator.start&&x.end===operator.end))return null;
+ const cores=parseCore(text,budget).filter(c=>(c.stat==='mean'||c.stat==='median')&&c.core.start===from);
+ if(cores.length!==1)return null;
+ const core=cores[0]!,tail=text.slice(core.core.end,max),matches=[...tail.matchAll(/[ \t\u00a0\u202f]+(?<sep>и|относительно)[ \t\u00a0\u202f]+/giu)];
+ if(!matches.length||matches.length>8)return null;
+ const variants=new Map<string,readonly [PurchaseStatProof,PurchaseStatProof]>();
+ for(const match of matches){
+  budget.tick();
+  const start=core.core.end+match.index,end=start+match[0].length;
+  const left=crop(core.core.end,start),right=crop(end,max);
+  if(left.end<=left.start||right.end<=right.start||left.start===core.core.end)continue;
+  const p=readRecognitionLedgerComparisonPeriod(source,basis,{id:purchaseWindowBaseId,...left},budget);
+  const q=readRecognitionLedgerComparisonPeriod(source,basis,{id:purchaseWindowCurrentId,...right},budget);
+  if(p.status!=='proved_period'||q.status!=='proved_period'||!isDeepStrictEqual(p.span,left)||!isDeepStrictEqual(q.span,right)||
+     !(p.period.end<=q.period.start||q.period.end<=p.period.start))continue;
+  const [base,current]=norm(match.groups!.sep!)==='и'&&p.period.start<q.period.start?[p,q]:[q,p];
+  const tasks=[statTask(purchaseWindowBaseId,core.stat,base.period),statTask(purchaseWindowCurrentId,core.stat,current.period)];
+  if(!tasks[0]||!tasks[1])continue;
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks}));
+  if(!isDeepStrictEqual(tasks,semantic.tasks))continue;
+  const edge={start,end};
+  const leaf=(i:number,period:typeof base)=>{
+   const leaf=statLeaf(source,semantic,i,core,period.period,period.span);
+   const role=(id:string,span:Span):Obligation=>({id:leaf.node.id+':'+id,atom:{branch:leaf.node.id,owner:'ledger',role:id,
+    kind:'intent',path:['action'],normalized:'compute',unit:null,polarity:'positive',scope:'known_workspace_accounts'},...span});
+   return {...leaf,obligations:[...leaf.obligations,role('comparison_operator',operator),role('comparison_operand_connector',edge)]};
+  };
+  const pair=freezeRecognitionValue([leaf(0,base),leaf(1,current)] as const);
+  if(provesStatLeaves(source,pair,budget))variants.set(recognitionDigest(tasks),pair);
+ }
+ return variants.size===1?variants.values().next().value!:null;
+}
+
 /** One proved purchase subject shared by count and mean, not a financial
  * reference. Only this complete affirmative pair gets two registered reads. */
 export function bindRecognitionJointPurchasePeriod(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
@@ -150,6 +199,8 @@ export function bindRecognitionJointPurchasePeriod(source:RecognitionExtractionS
  const {text,lexical}=source.evidence;
  try{
   budget.tick(text.length+lexical.length);
+  const compare=bindRecognitionPurchaseWindowComparison(source,basis,budget);
+  if(compare){compare.forEach(p=>{joint.set(p,compare);issued.set(p,source);});return compare;}
   if(!lexical.some(x=>x.kind==='marker'&&x.key==='and'))return null;
   const leftStarts=text.search(/[^ \t\u00a0\u202f]/u);
   const variants=new Map<string,readonly [PurchaseStatProof,PurchaseStatProof]>();

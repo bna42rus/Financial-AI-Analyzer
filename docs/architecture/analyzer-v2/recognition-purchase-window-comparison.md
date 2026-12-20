@@ -1,0 +1,37 @@
+# Comparison of purchase amount statistics over two closed periods
+
+An explicit comparison of the mean or median purchase amount uses two
+separately bound calendar operands and the existing registered `ledger`
+statistic on `gross_expenses` with the `purchase` condition. Each original
+window must be completely recognized; a year is not carried from a different
+operand, an earlier chat or an unsupported date expression. The supported
+paired form uses `и` (later period versus earlier) or an explicit
+`относительно` (left window versus the right baseline, even if the request
+orders dates backwards). The windows must not overlap. These are native
+read-only leaves, not a financial `Ref` or a loan/expense aggregate.
+
+Each leaf verifies its own eligible purchase population and contribution
+amount against the same `gross_expenses` observer, not the other period's
+count, grouped charts, or guessed missing transactions. The mean is rounded to
+kopecks by the existing operation-statistic rule; the median is the existing
+native median. Current access, registry, basis and source rows are still
+verified by the ordinary C09/C10 boundaries.
+
+Only two independently certified leaves can produce a difference. The exact
+reply uses the already supported `query.options.comparisonPeriod` metadata
+and `analysis.previousValue` / `analysis.comparison` (current minus base).
+It emits no old `result`/widget, percentage, editable choice or reusable value.
+When either source is incomplete or there are no eligible purchases, separate
+labelled sections show only verified stand-alone observations or an explicit
+unavailable notice. No zero mean, exact delta or coverage is inferred from a
+missing side. Coverage manifests are reopened for both exact windows during
+replay; loss or cancellation of a required source blocks the earlier signed
+answer rather than recomputing it silently.
+
+This path supports the current unfiltered known-workspace scope. A named
+bank/category/merchant, a retained prior scope, a different statistic, a live
+partial window, or overlapping periods is not silently stripped or clipped.
+There is no change to registry, corpus, formal acceptance or ordinary startup.
+The archived `mean-purchase-comparison-*` expects some legacy widget fields and
+positive changes without exact coverage; satisfying the new safe route is not
+relabelled as meeting those original predicates.

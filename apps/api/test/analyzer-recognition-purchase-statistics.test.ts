@@ -2,14 +2,14 @@ import {strict as assert} from 'node:assert';
 import test from 'node:test';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {bindRecognitionJointPurchasePeriod,bindRecognitionPurchaseStatistics,isJointPurchaseStat,isIssuedPurchaseStat,purchaseStatisticsQuery} from '../src/analyzer-recognition-purchase-statistics.ts';
+import {bindRecognitionJointPurchasePeriod,bindRecognitionPurchaseStatistics,isJointPurchaseStat,isIssuedPurchaseStat,isPurchaseWindowComparisonStat,isJointPurchaseCountMean,purchaseStatisticsQuery} from '../src/analyzer-recognition-purchase-statistics.ts';
 import type {SealedRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
 import {recognitionDigest,recognitionWire,type JsonObject} from '../src/analyzer-recognition-wire.ts';
 const b=()=>recognitionWorkBudget(1000,()=>0,65536);
 const basis:JsonObject={ownerId:'n',generation:'g',chatId:'c',chatEpoch:'e',dataRevision:'0',accessRevision:'0',globalRevision:0,
  asOf:'2026-12-18T19:00:00.000Z',timezone:'Europe/Moscow',registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash};
-function source(text:string,entities:{id:string;name:string;role:string}[]=[]){
- const f={requestId:'q',basisDigest:recognitionDigest(basis),sourceDigest:recognitionDigest(text)};
+function source(text:string,entities:{id:string;name:string;role:string}[]=[],bound:JsonObject=basis){
+ const f={requestId:'q',basisDigest:recognitionDigest(bound),sourceDigest:recognitionDigest(text)};
  const s=issueRecognitionExtractionSource(f,text,{complete:true,basisDigest:f.basisDigest,entities},b());assert.equal(s.status,'issued');return s.source;
 }
 test('mean and median over purchases and an operation count use distinct registered roles, one original closed period, and no money refs',()=>{
@@ -101,4 +101,31 @@ test('count and average can share the explicitly stated purchase subject and one
   'Сколько покупок мы сделали и какова средняя сумма за октябрь 2026?','Сколько покупок я сделал и какова средняя сумма доходов за октябрь 2026?',
   'Сколько покупок я сделал и какова средняя сумма за декабрь 2026?','Сколько покупок я сделал и какова средняя сумма за октябрь?'])
   assert.equal(bindRecognitionJointPurchasePeriod(source(q),basis,b()),null,q);
+});
+
+const pairBasis={...basis,globalScope:'unfiltered',globalSnapshotDigest:'a'.repeat(64),checkpointHead:null,checkpointMac:null};
+test('closed purchase-amount comparison binds separately sourced periods and exact base ordering, not history or guessed years',()=>{
+ for(const [text,stat,base,current] of [
+  ['Сравни среднюю сумму покупки за октябрь 2026 и за ноябрь 2026','mean','2026-10-01','2026-11-01'],
+  ['Сравни средний чек за ноябрь 2026 и за октябрь 2026.','mean','2026-10-01','2026-11-01'],
+  ['Сопоставь медианный чек за октябрь 2026 относительно ноября 2026','median','2026-11-01','2026-10-01'],
+  ['Сопоставь среднюю сумму покупок с 1 по 3 ноября 2026 и с 4 по 12 ноября 2026','mean','2026-11-01','2026-11-04'],
+  ['Сравни среднюю стоимость покупки за октябрь 2026 относительно ноября 2026','mean','2026-11-01','2026-10-01'],
+ ] as const){
+  const s=source(text,[],pairBasis),pair=bindRecognitionJointPurchasePeriod(s,pairBasis,b());assert.ok(pair,text);
+  assert.deepEqual(pair.map(p=>[p.statistic,p.period.start]),[[stat,base],[stat,current]],text);
+  assert.ok(pair.every(isPurchaseWindowComparisonStat));assert.ok(pair.every(p=>!isJointPurchaseCountMean(p)));
+  assert.ok(pair.every(p=>p.obligations.some(o=>o.atom.role==='comparison_operand_connector')));
+  retireRecognitionExtractionSource(s);assert.equal(isIssuedPurchaseStat(pair[1],s),false);
+ }
+ for(const q of ['Сравни среднюю сумму покупки за октябрь и за ноябрь 2026','Сравни средний чек за октябрь 2026 или ноябрь 2026',
+  'Сравни средний чек за октябрь 2026 и с 1 октября по 10 ноября 2026','Сравни средний чек за октябрь 2026 и за октябрь 2026',
+  'Сравни средний чек за октябрь 2026 и за ноябрь 2026 по Сберу','Сравни средний чек за октябрь 2026 и за декабрь 2027',
+  'Сравни средние расходы за календарный день за октябрь 2026 и за ноябрь 2026','Сравни «средний чек» за октябрь 2026 и за ноябрь 2026',
+  'Сравни средний чек за октябрь 2026 и за ноябрь 2026 и за сентябрь 2026','Сравни средний чек, который был раньше, и за октябрь 2026'])
+  assert.equal(bindRecognitionJointPurchasePeriod(source(q,[],pairBasis),pairBasis,b()),null,q);
+ const asked='Сравни средний чек за октябрь 2026 и за ноябрь 2026';
+ for(const denied of [{...pairBasis,globalScope:'restricted'},{...pairBasis,checkpointHead:'current-other'},
+    {...pairBasis,checkpointMac:'c'.repeat(64)}])assert.equal(bindRecognitionJointPurchasePeriod(source(asked,[],denied),denied,b()),null);
+ assert.equal(bindRecognitionJointPurchasePeriod(source(asked,[{role:'merchant',name:'средний чек',id:'merchant'}],pairBasis),pairBasis,b()),null);
 });

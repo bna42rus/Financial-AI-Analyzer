@@ -1,4 +1,6 @@
 import {hasLedgerRefresh,ledgerRefreshKeepsRecipe,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
+import {hasLedgerMerchantRegroup,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
+import type {RecognitionMerchantPopulation} from './analyzer-recognition-ledger-regroup.ts';
 import {purchaseAmountAdapterVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import {cancelInactiveRecognitionExpenseLoan,recognitionExpenseLoanFixtureScope,matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
  recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
@@ -156,6 +158,7 @@ export type NextRecognitionPublicationReply={id:string;answer:Answer;quota:Quota
 export type RecognitionLedgerHead=Readonly<{
  metric:RecognitionLedgerSumMetric;period:Readonly<{start:string;end:string}>;
  bankId?:import('./analyzer-recognition-read-contract.ts').RecognitionLedgerBank;
+ merchantRegroup?:RecognitionMerchantPopulation;
 }>;
 const issuedLedgerPairs=new WeakMap<RecognitionLedgerPeriodPair,RecognitionSourceFrame>();
 export function isIssuedRecognitionLedgerPair(pair:RecognitionLedgerPeriodPair,frame:RecognitionSourceFrame){
@@ -1602,12 +1605,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     return issuedLedgerPair??null;
    }).catch(error=>{retireLedgerPair();throw error;});
    const refreshRequested=!!ledgerRefreshSourceSpans(body.text);
+   const merchantRegroupRequested=!!ledgerMerchantRegroupSource(body.text);
    const currentRecognitionLedgerRecipe=async(db:PoolClient)=>{
     const prior=await currentRecognitionRecipeHead(db);
     if(!prior)return null;
     // No earlier head or previous value is substituted. Even a partial
     // approved recipe requires fresh financial computation on the new turn.
-    return refreshRequested?reader!.ledgerRefreshRecipeFromPublication(prior,basis):reader!.ledgerRecipeFromPublication(prior);
+    return merchantRegroupRequested?reader!.ledgerMerchantRegroupRecipeFromPublication(prior,basis):
+     refreshRequested?reader!.ledgerRefreshRecipeFromPublication(prior,basis):reader!.ledgerRecipeFromPublication(prior);
    };
    const readRecognitionLedgerHead=()=>contextWithin(async db=>{
     const candidate=await currentRecognitionLedgerRecipe(db);
@@ -1743,6 +1748,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        return fail('NEXT_RESULT_INVALID');
      if(hasLedgerRefresh(staged)&&(!refreshRequested||receipt.calls.length||receipt.route||!issuedLedgerHead||
       !ledgerRefreshKeepsRecipe(staged,issuedLedgerHead)))return fail('NEXT_RESULT_INVALID');
+     if(hasLedgerMerchantRegroup(staged)&&(!merchantRegroupRequested||receipt.calls.length||receipt.route||!issuedLedgerHead||
+      !ledgerMerchantRegroupKeepsPopulation(staged,issuedLedgerHead,{transactionsDigest:recognition.wire.recognitionDigest(dependencies),
+       statementFilesDigest:recognition.wire.recognitionDigest(statementFiles),hasDependencies:!!(dependencies.length||statementFiles.length)})))
+      return fail('NEXT_RESULT_INVALID');
      const quarterPublication=staged.execution?.outputs.some(row=>row.id==='quarter-coverage-ledger');
      if(quarterPublication){
       const q=await import('./analyzer-recognition-quarter-coverage.ts');

@@ -3,7 +3,7 @@ import {jointEligiblePurchaseUniverse} from './analyzer-recognition-joint-purcha
 import {isSharedLedgerPeriodStep} from './analyzer-recognition-shared-ledger-period.ts';
 import {isIssuedRecognitionPhysicalFlow,observeRecognitionPhysicalFlow,physicalFlowLocator,recognitionPhysicalFlowQuery,type PhysicalFlowProof} from './analyzer-recognition-physical-flow.ts';
 import {projectPurchaseExtrema} from './analyzer-recognition-purchase-extrema.ts';
-import {isPurchaseExtreme,isExtraStatExecution,isJointPurchaseStat,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
+import {isPurchaseExtreme,isExtraStatExecution,isJointPurchaseCountMean,isPurchaseWindowComparisonStat,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
 import type { ObservePurchaseStatistic,ObserveMetricContributors, ObservePurchaseContributors, PurchaseMetricRow } from '../../../packages/analyzer/src/analysis.ts';
 import { metricContributorDigest } from './analyzer-recognition-metric-selection.ts';
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
@@ -292,7 +292,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             return unavailable('ledger_calendar_basis_not_supported');
           }
         }
-        const isJoint=!!stat&&isJointPurchaseStat(stat);
+        const isJoint=!!stat&&isJointPurchaseCountMean(stat);
         const commonPurchases=isJoint?jointEligiblePurchaseUniverse(dataset.operations,range,budget):null;
         if(isJoint&&!commonPurchases)return unavailable('ledger_joint_purchases_cohort_unproved');
         const observed: {value?:Parameters<ObserveMetricContributors>[0];bank?:string; rows?:readonly PurchaseMetricRow[]; repeated?:true} = {};
@@ -382,7 +382,8 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
           const dep=Object.freeze([...dependencies].sort()),data={query,...(purchaseExtrema?{purchaseExtrema}:{}),analysis:{...statsData.analysis,
             notes:exact?[]:['Полнота выписок не подтверждена.']}};
           const provenance={locator:purchaseStatsLocator,owner:'ledger',flow:'purchase_statistic',source:'workspace_ledger',scope:'known_workspace_accounts',
-            ...(purchaseExtrema&&certified?{windowDigest:certified.manifest.digest,displayDigest:recognitionDigest(purchaseExtrema)}:{}),
+            ...(certified&&(purchaseExtrema||isPurchaseWindowComparisonStat(stat))?{windowDigest:certified.manifest.digest}:{}),
+            ...(purchaseExtrema?{displayDigest:recognitionDigest(purchaseExtrema)}:{}),
             unit:stat.statistic==='sum'?'count':'RUB',period,statistic:stat.statistic,metric:query.metric,
             basisDigest,planDigest:plan.planDigest,stepId,registryHash:plan.registryHash,inputDigest,queryDigest:recognitionDigest(query),
             dataRevision,accessRevision,coverage,contributorDigest:recognitionDigest(seen.operationIds),

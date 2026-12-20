@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {readAcceptanceBytes} from './analyzer-acceptance-input.ts';
+import {validPublic10aBlocker} from '../apps/api/test/recognition-public-10a-blockers.ts';
 const fail=code=>{throw Error('PUBLIC_10A_READINESS_'+code);};
 const need=(v,code)=>v||fail(code);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/u.test(x);
@@ -35,6 +36,7 @@ export function public10aReadiness(plan,planSha256,details){
  }
  need(obligations.size===plan.coverage.allTurns,'PLAN_COVERAGE');
  const paidCalls=0,localBatches=new Map(),http=new Map(),browser=new Map(),artifacts=new Set(),browserProfiles=new Set();
+ const blockerTotals=Object.create(null),blockersByCapability=Object.create(null),blockersByObservedOutcome=Object.create(null);
  const formal={semanticSchema:counters(),planGraph:counters(),executionFacts:counters(),effects:counters(),httpPresentation:counters()};
  let localChecksMet=0,localChecksFailed=0;
  const noteDigest=d=>{need(sha(d)&&!artifacts.has(d),'DUPLICATE_ARTIFACT');artifacts.add(d);};
@@ -62,6 +64,12 @@ export function public10aReadiness(plan,planSha256,details){
     need(o.route==='local'&&!o.reason||o.route===undefined&&['VERIFIED_CLARIFICATION_ONLY','VERIFIED_SAVED_VIEW_PRESENTATION_ONLY'].includes(o.reason),'HTTP_ROUTE');
     observed++;if(o.route==='local')local++;
     kind=o.route==='local'?'VERIFIED_LOCAL_ROUTE':o.reason;
+   }
+   if(o.diagnostic!==undefined){
+    need(validPublic10aBlocker(o.diagnostic,o.outcome,o.reason,o.httpStatus),'INVALID_BLOCKER_WITNESS');
+    const group=blockersByCapability[b.capability]??=Object.create(null);
+    const outcome=blockersByObservedOutcome[kind]??=Object.create(null);
+    for(const f of o.diagnostic.findings){inc(blockerTotals,f);inc(group,f);inc(outcome,f);}
    }
    http.set(k,kind);
   }
@@ -129,6 +137,7 @@ export function public10aReadiness(plan,planSha256,details){
    originalAssertions:{met,failed,notCharged:plan.coverage.oldChecks-met-failed,local:{met:localChecksMet,failed:localChecksFailed},
     browserWithoutCanonicalBatch:{met:browserOnlyMet,failed:browserOnlyFailed},browserOverlays},
    localGradeDimensions:formal,
+   blockerEvidence:{kind:'SANITIZED_FINDINGS_NOT_DISJOINT_NOT_GRADES',totals:blockerTotals,byCapability:blockersByCapability,byObservedOutcome:blockersByObservedOutcome},
    browserWitness:{kind:'CHROMIUM_DIAGNOSTIC_NOT_FORMAL_T8',uniqueTurns:browser.size,diagnosticProtectedEffectTurns:browser.size,profileViews:browserProfileViews,profiles:[...browserProfiles].sort(),
     originalFailedTurns:[...browser.values()].map(b=>b.fact).filter(f=>f.failed>0)},
    nextLocalBatches:plan.batches.filter(b=>b.kind==='migration'&&b.lane==='LOCAL_HTTP_PG_ELIGIBLE'&&!localBatches.has(b.id)).map(b=>b.id),
