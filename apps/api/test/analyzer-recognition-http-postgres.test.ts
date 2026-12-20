@@ -1173,6 +1173,92 @@ test('authenticated saved cash views re-open the native parent and never persist
   assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),financial);
 });
 
+test('authenticated manual cash forecast keeps an independent saved payment series and actual bank data out of signed results',async t=>{
+ const a=await cashViewActor('declared-versus-panel'),server=await a.open(true),reader=await a.open(false);
+ t.after(()=>Promise.all([server.close(),reader.close()]).then(()=>undefined));
+ const {user,cookie,generation}=a,actor={...a,server},providers=[legacyCalls,mockCalls];
+ const db=pg.owner,id=randomUUID();
+ const saved={kind:'outflow',amountMinor:'87654321',title:'Отдельная запись в плане',comment:'Не из сообщения чата',
+  date:'2028-01-31',repeat:'monthly',endDate:'2028-03-31'};
+ const seed=await call(server,'/finance/payment-plan-change',{kind:'create',generation,id,entry:saved},cookie);
+ assert.equal(seed.statusCode,200,seed.body);
+ await within(user,async conn=>{
+  const w=await financeView(conn,user);
+  await acceptAccount(conn,user,importEpoch(w),{id:randomUUID(),bankId:'tbank',type:'bank_account',systemName:'Отдельный учебный счёт'});
+ });
+ await addCashflow('2028-02-29','-99911100',user,'expense');
+ const readPlan=async()=>{
+  const read=await call(server,'/finance/payment-plan',{from:'2028-02-28',through:'2028-03-02'},cookie);
+  assert.equal(read.statusCode,200,read.body);return read.json().events;
+ };
+ const beforePlan=await readPlan(),before=await financeHash(user);
+ assert.deepEqual(beforePlan.map((p:{id:string;date:string;amountMinor:string})=>[p.id,p.date,p.amountMinor]),[[id,'2028-02-29','87654321']]);
+ const manual='Покажи прогноз по введённому плану: остаток на начало плана: 1000,00 рублей; начало плана: 28 февраля 2028 года; конец плана: 2 марта 2028 года; введённые платежи: 2 марта 2028 года: поступление 1000 рублей / 29 февраля 2028 года — списание 750 рублей / 29 февраля 2028 года — списание 750 рублей / 1 марта 2028 года: поступление 10 рублей / 1 марта 2028 года: списание 10 рублей / 28 февраля 2028 года расход 200 рублей';
+ const {requestBody:parent,reply,artifacts}=await checkedLocal(manual,0,actor);
+ assert.equal(reply.result.understandingCalls,0);assert.equal(reply.result.status,'ok');assert.equal(reply.answer.calculation.kind,'cash_schedule');
+ assert.match(reply.answer.text,/^По введённому плану/u);
+ assert.match(reply.answer.text,/Реальные счета и сохранённые платежи не использованы/u);
+ assert.doesNotMatch(JSON.stringify(reply.answer),/87654321|99911100|Отдельная запись в плане|Отдельный учебный счёт/u);
+ const forecast=reply.answer.calculation;
+ assert.deepEqual(forecast.input.events.map((e:{date:string;kind:string;amountRubles:string})=>[e.date,e.kind,e.amountRubles]),[
+  ['2028-03-02','income','1000'],['2028-02-29','expense','750'],['2028-02-29','expense','750'],
+  ['2028-03-01','income','10'],['2028-03-01','expense','10'],['2028-02-28','expense','200'],
+ ]);
+ assert.deepEqual(forecast.days,[
+  {date:'2028-02-28',amountMinor:'-20000',closingMinor:'80000'},
+  {date:'2028-02-29',amountMinor:'-150000',closingMinor:'-70000'},
+  {date:'2028-03-01',amountMinor:'0',closingMinor:'-70000'},
+  {date:'2028-03-02',amountMinor:'100000',closingMinor:'30000'},
+ ]);
+ assert.deepEqual(forecast.metrics.map((m:{value:string})=>m.value),['30000','-70000','70000','170000']);
+ assert.deepEqual(artifacts.evidence.plan!.bindings,[]);
+ assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:1,materializations:0});
+ assert.deepEqual(await readPlan(),beforePlan);
+ const shortage=nextTurn(parent,'Когда не хватит средств по введённому плану?');
+ const first=await route(server,shortage,cookie);assert.equal(first.statusCode,200,first.body);
+ const shortageReply=first.json();
+ assert.equal(shortageReply.result.status,'planless');assert.equal(shortageReply.result.understandingCalls,0);
+ assert.match(shortageReply.answer.text,/^По введённому плану/u);
+ assert.match(shortageReply.answer.text,/2028-02-29: .*700,00 ₽; 2028-03-01: .*700,00 ₽/u);
+ const reserve=nextTurn(shortage,'Какой минимальный остаток нужен на начало введённого плана?');
+ const second=await route(server,reserve,cookie);assert.equal(second.statusCode,200,second.body);
+ const answer=second.json();
+ assert.equal(answer.result.status,'planless');assert.equal(answer.result.understandingCalls,0);
+ assert.match(answer.answer.text,/^По введённому плану минимальный остаток на начало: 1\s700,00 ₽/u);
+ assert.equal(answer.answer.calculation,undefined);
+ const durable=(await db.query('SELECT receipt FROM finance.assistant_run WHERE (user_id,request_id)=($1,$2)',[user,reserve.id])).rows[0].receipt;
+ assert.equal(durable.result.staged.planDigest,null);assert.equal(durable.result.staged.execution,null);
+ assert.equal(durable.result.staged.outcomes[0]?.output?.parent?.head,parent.id);
+ assert.doesNotMatch(JSON.stringify(durable),/closingMinor|minimumOpeningMinor|170000|87654321|99911100|₽/u);
+
+ // An already-saved panel entry happens on the same leap day and stays
+ // distinct even after changing just that visible occurrence.
+ const edited=await call(server,'/finance/payment-plan-change',{kind:'edit',generation,id,revision:beforePlan[0].revision,
+  occurrenceDate:'2028-02-29',scope:'single',entry:{...saved,date:'2028-02-29',repeat:'once',endDate:null,amountMinor:'76543210'}},cookie);
+ assert.equal(edited.statusCode,200,edited.body);
+ const freshPlan=await readPlan();assert.deepEqual(freshPlan.map((p:{amountMinor:string})=>p.amountMinor),['76543210']);
+ const replay=await route(reader,reserve,cookie);assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,answer.answer);
+ const transcript=await call(reader,'/finance/analyzer-state',{chatId:reserve.chatId},cookie);
+ assert.equal(transcript.statusCode,200,transcript.body);
+ const shown=transcript.json().chats.find((c:{id:string})=>c.id===reserve.chatId).messages.find((m:{id:string})=>m.id===reserve.id);
+ assert.equal(shown.recognitionDisplay.kind,'current_verified');assert.deepEqual(shown.answer,answer.answer);
+ for(const body of [nextTurn(reserve,'Сколько нужно держать на моём реальном счёте с учетом сохранённых обязательств?'),
+  await request(server,manual.replace('введённому плану','сохранённому плану платежей'),cookie,generation),
+  await request(server,manual.replace('списание 750 рублей /','списание 750 рублей ежемесячно /'),cookie,generation)]){
+  const r=await route(server,body,cookie);assert.equal(r.statusCode,200,r.body);
+  assert.equal(r.json().answer.mode,'unavailable');assert.equal(r.json().result.planDigest,null);
+  assert.equal(r.json().result.understandingCalls,0);assert.equal(r.json().answer.calculation,undefined);
+  assert.doesNotMatch(r.json().answer.text,/₽|По введённому плану/u);assert.equal(await reservations(body.id),0);
+ }
+ for(const body of [parent,shortage,reserve]){
+  assert.equal(await reservations(body.id),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE (user_id,message_id)=($1,$2)',[user,body.id]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE (user_id,message_id)=($1,$2)',[user,body.id]),0);
+ }
+ assert.deepEqual(await readPlan(),freshPlan);assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
 test('control diagnostics record an exact durable cash view separately from calculations, costs and errors',async t=>{
   const a=await cashViewActor('diagnostics'),server=await a.open(true),actor={...a,server};
   t.after(()=>server.close());

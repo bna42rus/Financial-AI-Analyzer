@@ -23,8 +23,8 @@ const issued = new WeakMap<RecognitionCashInspectionSource,RecognitionExtraction
 const day='(?<date>в какие (?:дни|даты)|когда)';
 const lack='(?<shortage>(?:(?:может|будет) )?не (?:хватить|хватать|хватит|хватает) (?:денег|средств))';
 const onPayments='(?<payments>на (?:известные|заданные|указанные) платежи)';
-const inPlan='(?<plan>(?:в (?:этом|указанном|заданном|предыдущем) (?:кассовом плане|сценарии)|по (?:этому|указанному|заданному|предыдущему) (?:кассовому плану|сценарию)))';
-const planGen='(?<plan>(?:этого|указанного|заданного|предыдущего) (?:кассового плана|плана|сценария))';
+const inPlan='(?<plan>(?:в (?:этом|указанном|заданном|введенном|ручном|предыдущем) (?:(?:кассовом )?плане|сценарии)|по (?:этому|указанному|заданному|введенному|ручному|предыдущему) (?:(?:кассовому )?плану|сценарию)))';
+const planGen='(?<plan>(?:этого|указанного|заданного|введенного|ручного|предыдущего) (?:кассового плана|плана|сценария))';
 const start='(?<start>на начало|в начале)';
 // The account term here has no determiner or entity. It is the generic place
 // to hold the reserve, not authority to read a real account. Only a source-
@@ -160,9 +160,9 @@ export function projectRecognitionCashInspection(proof:RecognitionCashInspection
       view:proof.view,minimumOpeningMinor:String(minimumOpening),calculation:nativeDisplay(),text:
       `По введённому плану на старте нужно ${factDisplay(String(minimumOpening),'money')}, чтобы остаток на конец каждого указанного дня не был отрицательным. ${note}`});
     if(proof.view==='minimum_opening')return freezeRecognitionValue({view:proof.view,minimumOpeningMinor:String(minimumOpening),text:
-      `Минимальный остаток на начало этого плана: ${factDisplay(String(minimumOpening),'money')}. Этой начальной суммы достаточно для неотрицательного остатка на конец каждого указанного дня. ${note}`});
-    const headline=shortageDays.length?'Дефицит на конец указанных дней (остаток): '+
-      shortageDays.map(d=>`${d.date}: ${factDisplay(d.closingMinor,'money')}`).join('; ')+'.':'На конец каждого указанного дня дефицита нет.';
+      `По введённому плану минимальный остаток на начало: ${factDisplay(String(minimumOpening),'money')}. Этой начальной суммы достаточно для неотрицательного остатка на конец каждого указанного дня. ${note}`});
+    const headline=shortageDays.length?'По введённому плану дефицит на конец указанных дней (остаток): '+
+      shortageDays.map(d=>`${d.date}: ${factDisplay(d.closingMinor,'money')}`).join('; ')+'.':'По введённому плану на конец каждого указанного дня дефицита нет.';
     // Never use this transient copied parent presentation as a new calculation.
     return freezeRecognitionValue({view:proof.view,shortageDays,text:headline+' '+note,calculation:nativeDisplay()});
   }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}

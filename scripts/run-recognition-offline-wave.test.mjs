@@ -9,7 +9,7 @@ const call=(...args)=>spawnSync('/bin/bash',[script,...args],{encoding:'utf8'});
 test('offline launcher parses and documents fixed profiles',()=>{
   assert.equal(spawnSync('/bin/bash',['-n',script]).status,0);
   const help=call('--help');
-  assert.equal(help.status,0); assert.match(help.stdout,/erasure-rows/u); assert.match(help.stdout,/browser-mobile/u); assert.match(help.stdout,/purchase-browser/u); assert.match(help.stdout,/--shard 1\|2\|3\|4/u);
+  assert.equal(help.status,0); assert.match(help.stdout,/erasure-rows/u); assert.match(help.stdout,/browser-mobile/u); assert.match(help.stdout,/purchase-browser/u); assert.match(help.stdout,/synthetic-candidate-trial/u); assert.match(help.stdout,/--shard 1\|2\|3\|4/u);
 });
 test('restore, external URL injection, arbitrary commands and missing vetted inputs are never launched',()=>{
   for(const [args,expected] of [
@@ -24,6 +24,12 @@ test('restore, external URL injection, arbitrary commands and missing vetted inp
     [['--suite','purchase-browser','--pg-bin','/tmp','--port','56401'],/vetted Chromium/u],
     [['--suite','purchase-browser','--pg-bin','/tmp','--port','56401','--chromium','/bin/bash','--public-archive','/tmp/fake.zip'],/does not use a 10A archive/u],
     [['--suite','browser-desktop','--pg-bin','/tmp','--port','56401','--chromium','/bin/bash'],/approved absolute 10A archive/u],
+    [['--suite','synthetic-candidate-trial','--pg-bin','/tmp','--port','56401'],/full lowercase --candidate-sha/u],
+    [['--suite','synthetic-candidate-trial','--pg-bin','/tmp','--port','56401','--candidate-sha','a'.repeat(40)],/approved absolute 10A archive/u],
+    [['--suite','synthetic-candidate-trial','--pg-bin','/tmp','--port','56401','--candidate-sha','a'.repeat(40),'--public-archive','https://example.test/a.zip'],/approved absolute 10A archive/u],
+    [['--suite','synthetic-candidate-trial','--pg-bin','/tmp','--port','56401','--candidate-sha','a'.repeat(40),'--public-archive',script,'--chromium','/bin/bash'],/does not accept a browser executable/u],
+    [['--suite','synthetic-candidate-trial','--pg-bin','/tmp','--port','56401','--approve'],/Unknown option/u],
+    [['--suite','erasure-rows','--pg-bin','/tmp','--port','56401','--candidate-sha','a'.repeat(40)],/only available for synthetic-candidate-trial/u],
     [['--suite','erasure-rows','--suite','recognition-http'],/Duplicate option/u],
     [['--suite','recognition-http','--shard','1','--shard','2'],/Duplicate option/u],
     [['--suite','recognition-http','--shard'],/Missing option value/u],
@@ -61,7 +67,10 @@ test('syntax inventory rejects duplicate, dynamic, nested, ambiguous or missing 
   const prefix="import {test} from 'node:test';\n";
   const base=prefix+"test('a',()=>{});test('b',()=>{});test('c',()=>{});test('d',()=>{});";
   assert.deepEqual(await literalRecognitionHttpTestNames(base),['a','b','c','d']);
-  for(const s of [prefix,base+"test('a',()=>{});",base+"test(`computed ${Date.now()}`,()=>{});",base+"test.skip('x',()=>{});",
+  assert.deepEqual(await literalRecognitionHttpTestNames(base.replace('{test}','{test,type TestContext}')),['a','b','c','d']);
+  for(const s of [prefix,base.replace('{test}','{test,TestContext}'),base.replace('{test}','{test,type Assertion}'),
+     base.replace('{test}','{test,type TestContext as Alias}'),base.replace('{test}','{type test,type TestContext}'),
+     base+"test('a',()=>{});",base+"test(`computed ${Date.now()}`,()=>{});",base+"test.skip('x',()=>{});",
      base+"test('outer',t=>t.test('inner',()=>{}));",base+"const wrapped=test; wrapped('extra',()=>{});",
      base+"import('node:test');",base.replace('{test}','{test,describe}'),base+"test('dangling', (=>" ])
     await assert.rejects(literalRecognitionHttpTestNames(s),/RECOGNITION_HTTP_SHARD_INVENTORY_INVALID/u);

@@ -2,6 +2,44 @@
 
 **Superseded for the current manual-plan dialogue (owner decision, 2026-12-20).** A follow-up about a reserve with no separately identified account or outside events continues the current verified manual plan. The answer starts with the scope («По введённому плану…») and gives the minimum at the start of that plan. It does not claim a real balance or use a manual amount for a real-account request. No frozen 10A assertion was amended. The proposal below is historical; a real account still requires its own current account, period, balances and covered obligations.
 
+## Действующий локальный путь по введённому плану
+
+Полный сценарий `cash_schedule` принимает один явно заданный начальный
+остаток, две включительные календарные границы и отдельные датированные
+поступления и списания. Дата может быть ISO или полностью указана словами
+с днём, месяцем и годом. Год, валюта и принадлежность денег не
+подставляются. Два одинаковых события, введённых отдельно, остаются двумя
+событиями с разными координатами исходного текста. В подписанном входе
+сохраняется порядок ввода, а строки расчёта упорядочены по датам и
+агрегируют сумму за конец дня; нулевой итог указанного дня не исчезает.
+Порядок списаний и поступлений внутри дня не предполагается.
+
+Начальный расчёт и оба просмотра начинаются с «По введённому плану».
+Они не показывают остаток реального счёта, не используют операции или
+сохранённые в отдельном «Плане платежей» серии и не добавляют к
+плану фактические платежи или обязательства. Минимальный начальный
+остаток нужен для покрытия именно введённых событий. Повтор
+продолжения заново открывает собственный подписанный исходный расчёт,
+проверяет текущую область и не записывает вторую копию суммы или графика.
+
+В синтетическом примере два явно введённых списания по 750 ₽ на
+29 февраля учитываются оба. При введённом остатке 1 000 ₽ и остальных
+введённых событиях итог равен 300 ₽, дефицит на указанных датах —
+700 ₽, необходимый остаток в начале — 1 700 ₽. Отдельная изменяемая
+ежемесячная запись в пользовательском «Плане платежей» на ту же дату
+и операция на учебном счёте не меняют этот расчёт.
+
+Автоматически разворачивать повтор «ежемесячно» из текста или выбирать
+сохранённую серию для этого вычислителя нельзя: `calendar.events` содержит
+только конкретные события. Для прогноза **из сохранённого плана** нужен
+отдельный утверждённый типизированный источник C04/C09/C10 с точным
+снимком серий, исключений, границ и текущими правами на повторное чтение.
+Даже такой план не становится выпиской или доказательством оплаты. Ни
+нового доступа, ни формального допуска 10A/10B или публикации этот шаг не
+устанавливает.
+
+## Историческое предложение другого режима
+
 Design only. This note grants no runtime, model, data, or production access. The original, unchanged public `cash-plan-and-shortage-*` third question is ambiguous: an account and upcoming obligations can mean real, owned sources, while the current answer is a hypothetical manual plan. Treating the second as the first can give a confident but incorrect financial result. The frozen third-turn oracle expects an immediate native cash calculation; do not mark it as passed or change the assertion without the owner's explicit decision. The separate desktop diagnostic only covers turns 1–2 and leaves formal admission/presentation and turn 3 unclaimed.
 
 ## One bounded planless clarification

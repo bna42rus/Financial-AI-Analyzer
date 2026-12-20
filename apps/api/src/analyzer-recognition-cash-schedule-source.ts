@@ -1,5 +1,6 @@
 import { parseMoneyLiteral } from '../../../packages/analyzer/src/money-literals.ts';
 import { cashScheduleLexical } from '../../../packages/analyzer/src/next/cash-schedule-lexical.ts';
+import { recognitionExplicitCivilCandidates } from './analyzer-recognition-civil-range.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { foldRecognitionText } from './analyzer-recognition-extraction.ts';
@@ -12,8 +13,18 @@ type Assigned<V extends string = string> = Readonly<{ label:Span; value:Value<V>
 type Money = Readonly<Value & { unit:Span }>;
 type Field = keyof typeof cashScheduleLexical.fields;
 type Event = Readonly<{ date:Value; kind:Value<'income'|'expense'>; amount:Money }>;
-const initialTask = /^(?:(посчитай|рассчитай) )?([^:]+): */du;
-const eventRow = /^(\d{4}-\d{2}-\d{2}) ([^ ]+) (.+)$/du;
+const initialTask = /^(?:(посчитай|рассчитай|покажи) )?([^:]+): */du;
+const explicitTitles=new Set<string>([...cashScheduleLexical.titles,'прогноз по введенному плану','ручной план поступлений и списаний']);
+const fieldLabels:Readonly<Record<Field,readonly string[]>>={
+ initialRubles:['остаток на начало плана','стартовый остаток',cashScheduleLexical.fields.initialRubles],
+ asOf:['с даты','начало плана',cashScheduleLexical.fields.asOf],
+ through:['по дату включительно','до даты включительно','конец плана',cashScheduleLexical.fields.through],
+ events:['плановые поступления и списания','введенные платежи','заданные события',cashScheduleLexical.fields.events],
+};
+const directions={...cashScheduleLexical.eventKinds,'поступление':'income','списание':'expense'} as const;
+// The date prefix scopes exactly one physical row. The civil-date parser
+// must prove the whole original literal independently of this partition.
+const eventRow = /^(\d{4}-\d{2}-\d{2}|\d{1,2} [а-я]+ \d{4}(?: года| год| г\.)?)(?: *[:—–] *| - | )(доход|расход|поступление|списание) (.+)$/du;
 const maxText = 1000, maxEvents = 64;
 const rubles = /^(?:руб(?:ль|ля|лей)?\.?|р\.?|₽)$/u;
 
@@ -22,16 +33,16 @@ const rubles = /^(?:руб(?:ль|ля|лей)?\.?|р\.?|₽)$/u;
  * field owns its original UTF-16 span, including repeated same-day events. */
 export function proveExplicitCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget) {
   if(!isIssuedRecognitionExtractionSource(source))return null;
-  const {text,syntax,lexical}=source.evidence;
+  const {text,syntax,lexical,incomplete}=source.evidence;
   const colon=text.indexOf(':');
-  if(text.length>maxText||syntax.length||colon<1||colon>70)return null;
+  if(text.length>maxText||syntax.length||incomplete.length||colon<1||colon>70)return null;
   budget.tick(colon+1);
   const heading=initialTask.exec(foldRecognitionText(text.slice(0,colon+1)).value);
-  if(!heading||!cashScheduleLexical.titles.some(title=>title===heading[2]!.trimEnd()))return null;
+  if(!heading||!explicitTitles.has(heading[2]!.trimEnd()))return null;
   budget.tick(text.length+lexical.length);
   const {value,spans}=foldRecognitionText(text);
   const head=initialTask.exec(value);
-  if(!head||!cashScheduleLexical.titles.some(title=>title===head[2]!.trimEnd())||
+  if(!head||!explicitTitles.has(head[2]!.trimEnd())||
      lexical.some(x=>x.kind==='entity'))return null;
   const sourceSpan=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
   const trim=(a:number,b:number):Span=>{
@@ -40,12 +51,20 @@ export function proveExplicitCashScheduleSource(source:RecognitionExtractionSour
     return {start:a,end:b};
   };
   const date=(a:number,b:number):Value|null=>{
-    const token=value.slice(a,b);
-    if(token.startsWith('0000-')||!/^\d{4}-\d{2}-\d{2}$/u.test(token))return null;
-    const span=sourceSpan(a,b);
-    if(text.slice(span.start,span.end)!==token)return null;
-    try{dateFact({precision:'day',date:token});}catch{return null;}
-    return {...span,value:token};
+    const token=value.slice(a,b),span=sourceSpan(a,b);
+    if(/^\d{4}-\d{2}-\d{2}$/u.test(token)){
+      if(token.startsWith('0000-')||text.slice(span.start,span.end)!==token)return null;
+      try{dateFact({precision:'day',date:token});}catch{return null;}
+      return {...span,value:token};
+    }
+    // A named day owns its separate day, month and year tokens. A range,
+    // a relative day, a date missing its year, or a request-clock default
+    // cannot supply either boundary or an event's date.
+    if(!/^\d{1,2} [а-я]+ \d{4}(?: года| год| г\.)?$/u.test(token))return null;
+    const rows=recognitionExplicitCivilCandidates(source.evidence,budget,span.start,span.end,true);
+    const chosen=rows[0];
+    return rows.length===1&&chosen?.start===span.start&&chosen.end===span.end?
+      {...span,value:chosen.period.start}:null;
   };
   const money=(a:number,b:number):Money|null=>{
     const span=sourceSpan(a,b);
@@ -80,12 +99,13 @@ export function proveExplicitCashScheduleSource(source:RecognitionExtractionSour
   let cursor=head[0].length;
   function assignment(left:number,right:number) {
     const field=trim(left,right), raw=value.slice(field.start,field.end);
-    const key=(Object.keys(cashScheduleLexical.fields) as Field[]).find(k=>{
-      const label=cashScheduleLexical.fields[k];
-      return raw.startsWith(label)&&/[ :=]/u.test(raw[label.length]??'');
+    const found=(Object.keys(fieldLabels) as Field[]).flatMap(key=>{
+      const label=fieldLabels[key].find(name=>raw.startsWith(name)&&/[ :=]/u.test(raw[name.length]??''));
+      return label?[{key,label}]:[];
     });
-    if(!key||fields.has(key))return false;
-    const stop=field.start+cashScheduleLexical.fields[key].length, gap=/^ *(?:[:=] *)?/u.exec(value.slice(stop,field.end))![0];
+    if(found.length!==1||fields.has(found[0]!.key))return false;
+    const {key,label}=found[0]!;
+    const stop=field.start+label.length, gap=/^ *(?:[:=] *)?/u.exec(value.slice(stop,field.end))![0];
     const rhs={start:stop+gap.length,end:field.end};
     if(rhs.start>=rhs.end)return false;
     fields.set(key,{label:sourceSpan(field.start,stop),rhs});
@@ -105,11 +125,11 @@ export function proveExplicitCashScheduleSource(source:RecognitionExtractionSour
   function addEvent(left:number,right:number) {
     if(rows.length>=maxEvents)return false;
     const row=trim(left,right), m=eventRow.exec(value.slice(row.start,row.end));
-    if(!m||!Object.hasOwn(cashScheduleLexical.eventKinds,m[2]!))return false;
+    if(!m||!Object.hasOwn(directions,m[2]!))return false;
     const range=(i:number)=>m.indices![i]!.map(n=>n+row.start) as [number,number];
     const day=date(...range(1)), amount=money(...range(3));
     if(!day||!amount)return false;
-    const kind=cashScheduleLexical.eventKinds[m[2] as keyof typeof cashScheduleLexical.eventKinds];
+    const kind=directions[m[2] as keyof typeof directions];
     rows.push({date:day,kind:{...sourceSpan(...range(2)),value:kind},amount});
     return true;
   }

@@ -69,6 +69,7 @@ test('complete manual cash schedule uses the real local binder and native C09 po
     const calculation=fact.value as unknown as CalculatorResult, cap=recognitionNativeCalculator('cash_schedule')!;
     assert.equal(cap.displayOnly,true);
     const answer={calculation,text:cap.render(calculation)};
+    assert.match(answer.text,/^По введённому плану/u);
     assert.match(answer.text,/Внутридневной порядок поступлений и списаний не задан. Учтены только указанные события./u);
     assert.deepEqual(evaluateChecks({answer},first.checks),[],scenario.id);
     retireRecognitionExtractionSource(source);
@@ -150,4 +151,46 @@ test('financial date-bound errors stay local and no scalar output or Reference c
     assert.equal(result.status,'unavailable');
     assert.deepEqual(result.outputs[0]?.outputs[0]?.fact,{quality:'unavailable',reason:'calculator_output_not_certified'});
   }
+});
+
+const manual='Покажи прогноз по введённому плану: остаток на начало плана: 1000,00 рублей; начало плана: 28 февраля 2028 года; конец плана: 2 марта 2028 года; введённые платежи: 2 марта 2028 года: поступление 1000 рублей / 29 февраля 2028 года — списание 750 рублей / 29 февраля 2028 года — списание 750 рублей / 1 марта 2028 года: поступление 10 рублей / 1 марта 2028 года: списание 10 рублей / 28 февраля 2028 года расход 200 рублей';
+test('fully written civil dates and separate syntactically identical planned events reach the original cash schedule wire',async()=>{
+ const {proof,plan,result}=await graph(manual);
+ const p=plan.plan.steps[0]!.inputs;
+ assert.ok(p&&typeof p==='object'&&!Array.isArray(p));
+ assert.equal(p['calendar.asOf'],'2028-02-28');assert.equal(p['calendar.through'],'2028-03-02');
+ const events=p['calendar.events'] as JsonObject[];
+ assert.deepEqual(events.map(r=>[r['calendar.events.date'],r['calendar.events.kind'],r['calendar.events.amount']]),[
+  ['2028-03-02','income','100000'],['2028-02-29','expense','75000'],['2028-02-29','expense','75000'],
+  ['2028-03-01','income','1000'],['2028-03-01','expense','1000'],['2028-02-28','expense','20000'],
+ ]);
+ const duplicates=proof.obligations.filter(x=>x.atom.path.length===4&&[1,2].includes(Number(x.atom.path[2]))&&
+  x.atom.path[3]==='calendar.events.date');
+ assert.deepEqual(duplicates.map(d=>manual.slice(d.start,d.end)),['29 февраля 2028 года','29 февраля 2028 года']);
+ assert.ok(duplicates[0]!.end<duplicates[1]!.start);
+ const fact=result.outputs[0]?.outputs[0]?.fact;
+ assert.ok(fact?.quality==='exact'&&!fact.referenceEligible);
+ const calculation=fact.value as unknown as CalculatorResult;
+ assert.ok(calculation.kind==='cash_schedule');
+ assert.deepEqual(calculation.days,[
+  {date:'2028-02-28',amountMinor:'-20000',closingMinor:'80000'},
+  {date:'2028-02-29',amountMinor:'-150000',closingMinor:'-70000'},
+  {date:'2028-03-01',amountMinor:'0',closingMinor:'-70000'},
+  {date:'2028-03-02',amountMinor:'100000',closingMinor:'30000'},
+ ]);
+ assert.deepEqual(calculation.metrics.map(m=>m.value),['30000','-70000','70000','170000']);
+});
+test('a clearly hypothetical manual schedule does not infer a civil year, actual source, recurrence or endpoint semantics',()=>{
+ for(const bad of [
+  manual.replace('29 февраля 2028 года','29 февраля 2027 года'),
+  manual.replace('29 февраля 2028 года','29 февраля'),
+  manual.replace('2 марта 2028 года: поступление','2 марта: поступление'),
+  manual.replace('начало плана: 28 февраля 2028 года','начало плана: завтра'),
+  manual.replace('конец плана: 2 марта 2028 года','до даты 2 марта 2028 года'),
+  manual.replace('поступление 1000 рублей','поступление из выписки 1000 рублей'),
+  manual.replace('750 рублей /','750 рублей каждый месяц /'),
+  manual.replace('остаток на начало плана: 1000,00 рублей','остаток на начало плана: мой фактический остаток'),
+  manual.replace('введённые платежи:','введённые платежи из раздела «План платежей»:'),
+  manual+'; добавь реальные обязательства',
+ ])assert.equal(bindRecognitionCalculatorQuery(issued(bad),basis,budget()).status,'unresolved',bad);
 });

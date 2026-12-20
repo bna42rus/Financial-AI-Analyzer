@@ -12,6 +12,16 @@ export const syntheticCreditCohortPins=Object.freeze({
 type Key=keyof typeof syntheticCreditCohortPins;
 const denied=():never=>{throw Error('SYNTHETIC_CREDIT_PUBLIC_COHORT_DENIED');};
 export const creditCohortKey=(v:string):v is Key=>Object.hasOwn(syntheticCreditCohortPins,v);
+/** Only the already pinned open diagnostic, or the one closed offline rehearsal.
+ * Names, database/configuration/credential overrides and approvals are not CLI inputs. */
+export function readSyntheticCreditRunArguments(args:readonly string[]){
+ const [revision,...rest]=args;
+ if(!revision||!/^[a-f0-9]{40}$(?![\s\S])/u.test(revision))throw Error('SYNTHETIC_CREDIT_COHORT_USAGE');
+ if(rest.length===3&&rest[0]==='--rehearse-rollback'&&rest[1]==='--package'&&rest[2]?.startsWith('/')&&!/[\r\n\0]/u.test(rest[2]))
+  return {revision,keys:['accounting-modes'] as const,approvedPackage:rest[2]};
+ if(rest.some(key=>!creditCohortKey(key))||(new Set(rest)).size!==rest.length)throw Error('SYNTHETIC_CREDIT_COHORT_USAGE');
+ return {revision,keys:rest.length?rest:['accounting-modes'],approvedPackage:undefined};
+}
 export type CreditPublicTurn=AcceptanceFixture['scenarios'][number]['turns'][number];
 export function pinSyntheticCreditCohort(key:Key,bytes:string){
  if(!creditCohortKey(key))return denied();

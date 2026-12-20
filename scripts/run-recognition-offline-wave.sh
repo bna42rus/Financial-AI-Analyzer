@@ -10,19 +10,21 @@ umask 077
 usage() {
   printf '%s\n' 'Usage: run-recognition-offline-wave.sh --suite SUITE --pg-bin /abs/bin --port 56xxx' \
     '       [--shard 1|2|3|4] [--pg-lib /abs/lib] [--chromium /abs/executable] [--public-archive /abs/approved.zip]' \
+    '       --suite synthetic-candidate-trial additionally requires --candidate-sha <40-hex> and --public-archive' \
     'Shards are available only for recognition-http.' \
-    'Suites: recognition-http, section-percentage, erasure-rows, obligation-dependencies, browser-desktop, browser-mobile, purchase-browser.'
+    'Suites: recognition-http, section-percentage, erasure-rows, obligation-dependencies, browser-desktop, browser-mobile, purchase-browser, synthetic-candidate-trial.'
 }
 die() { printf 'LOCAL_OFFLINE_WAVE: %s\n' "$1" >&2; exit 2; }
-suite= pg_bin= pg_lib= port= chromium= archive= shard=
+suite= pg_bin= pg_lib= port= chromium= archive= shard= candidate_sha=
 while (($#)); do
   case "$1" in
     --help) usage; exit 0 ;;
-    --suite|--pg-bin|--pg-lib|--port|--chromium|--public-archive|--shard)
+    --suite|--pg-bin|--pg-lib|--port|--chromium|--public-archive|--shard|--candidate-sha)
       (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || die 'Missing option value'
       case "$1" in
         --suite) [[ -z "$suite" ]] || die 'Duplicate option'; suite=$2 ;;
         --shard) [[ -z "$shard" ]] || die 'Duplicate option'; shard=$2 ;;
+        --candidate-sha) [[ -z "$candidate_sha" ]] || die 'Duplicate option'; candidate_sha=$2 ;;
         --pg-bin) [[ -z "$pg_bin" ]] || die 'Duplicate option'; pg_bin=$2 ;;
         --pg-lib) [[ -z "$pg_lib" ]] || die 'Duplicate option'; pg_lib=$2 ;;
         --port) [[ -z "$port" ]] || die 'Duplicate option'; port=$2 ;;
@@ -38,7 +40,7 @@ case "$suite" in
   section-percentage) fixture='test/analyzer-recognition-section-percentage-postgres.test.ts' ;;
   erasure-rows) fixture='test/recognition-private-erasure-row-predicates-postgres.test.mjs' ;;
   obligation-dependencies) fixture='test/analyzer-planned-obligation-dependencies-postgres.test.ts' ;;
-  browser-desktop|browser-mobile|purchase-browser) fixture='' ;;
+  browser-desktop|browser-mobile|purchase-browser|synthetic-candidate-trial) fixture='' ;;
   *) usage >&2; die 'Choose an ordinary offline suite (restore profiles are unsupported)' ;;
 esac
 if [[ -n "$shard" ]]; then
@@ -51,7 +53,16 @@ if [[ -n "$pg_lib" ]]; then
   [[ "$pg_lib" = /* && -d "$pg_lib" && "$pg_lib" != *:* && "$pg_lib" != *$'\n'* ]] ||
     die '--pg-lib must be one vetted absolute directory'
 fi
-if [[ -z "$fixture" ]]; then
+if [[ "$suite" == synthetic-candidate-trial ]]; then
+  [[ "$candidate_sha" =~ ^[0-9a-f]{40}$ ]] || die 'Candidate trial requires the full lowercase --candidate-sha'
+  [[ "$archive" = /* && -f "$archive" ]] || die 'Candidate trial requires the approved absolute 10A archive'
+  [[ -z "$chromium" ]] || die 'Candidate trial does not accept a browser executable'
+else
+  [[ -z "$candidate_sha" ]] || die '--candidate-sha is only available for synthetic-candidate-trial'
+fi
+if [[ "$suite" == synthetic-candidate-trial ]]; then
+  : # Candidate is a fixed offline HTTP witness, not a browser profile.
+elif [[ -z "$fixture" ]]; then
   [[ "$chromium" = /* && -f "$chromium" && -x "$chromium" ]] ||
     die 'Browser suites require an absolute vetted Chromium executable'
   if [[ "$suite" == purchase-browser ]]; then
@@ -123,6 +134,9 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 sha=$("${env_clean[@]}" /usr/bin/git -C "$repo" rev-parse --verify HEAD)
 tree=$("${env_clean[@]}" /usr/bin/git -C "$repo" rev-parse --verify HEAD^{tree})
 state=$("${env_clean[@]}" /usr/bin/git -C "$repo" status --porcelain --untracked-files=normal)
+if [[ "$suite" == synthetic-candidate-trial ]]; then
+  [[ "$sha" == "$candidate_sha" && -z "$state" ]] || die 'Candidate trial requires the exact clean checkout'
+fi
 printf 'suite=%s\nhead=%s\ntree=%s\npostgres=%s\nport=%s\n' "$suite" "$sha" "$tree" "$pg_build" "$port" >"$run_dir/run.txt"
 if [[ -z "$state" ]]; then printf '%s\n' 'clean=true' >>"$run_dir/run.txt"; else printf '%s\n' 'clean=false' >>"$run_dir/run.txt"; fi
 [[ -d "$repo/apps/api/node_modules/tsx" && -d "$repo/apps/api/node_modules/pg" ]] ||
@@ -177,6 +191,9 @@ if [[ -n "$fixture" ]]; then
       --test-reporter=tap --test-reporter-destination=stdout
       "--test-reporter=$shard_utility" "--test-reporter-destination=$run_dir/shard-observed.json" "$fixture")
   fi
+elif [[ "$suite" == synthetic-candidate-trial ]]; then
+  env_clean+=("WAVE_DATA=$work/data")
+  args=("$node" --import tsx test/run-recognition-synthetic-credit-cohort.ts "$candidate_sha" --rehearse-rollback --package "$archive")
 elif [[ "$suite" == purchase-browser ]]; then
   env_clean+=("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$chromium")
   args=("$node" --import tsx test/run-recognition-purchase-list-browser-diagnostic.ts)

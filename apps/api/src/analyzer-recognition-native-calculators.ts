@@ -42,7 +42,8 @@ const definitions = [
   { owner: 'portfolio_cashflow', subject: 'investment', operation: 'investment_projection', label: 'Инвестиционный денежный поток',
     displayOnly: true, renderer: withAssumptions },
   { owner: 'cash_schedule', subject: 'cashflow', operation: 'cash_schedule', label: 'Кассовый план',
-    displayOnly: true, renderer: withAssumptions },
+    displayOnly: true, renderer: (result:CalculatorResult) => 'По введённому плану. ' + withAssumptions(result) +
+      ' Реальные счета и сохранённые платежи не использованы.' },
   { owner: 'tax_by_rules', subject: 'tax', operation: 'tax_by_rules', label: 'Налог по заданным правилам',
     displayOnly: true, renderer: withAssumptions },
 ] as const;

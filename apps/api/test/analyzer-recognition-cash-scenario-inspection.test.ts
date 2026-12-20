@@ -50,7 +50,7 @@ test('all four pinned parents project their shortages and contextual reserve fro
     assert.ok(v&&v.view==='shortage_days');assert.deepEqual(v.shortageDays,day?[{date:day,closingMinor:close}]:[]);
     assert.deepEqual(v.calculation,saved.calculation);assert.notStrictEqual(v.calculation,saved.calculation);
     assert.equal(Object.isFrozen(v.calculation.days),true);
-    assert.match(v.text,/на конец|На конец/u);assert.match(v.text,/Внутридневной порядок/u);assert.match(v.text,/не сведения о реальных счетах/u);
+    assert.match(v.text,/^По введённому плану/u);assert.match(v.text,/на конец|На конец/u);assert.match(v.text,/Внутридневной порядок/u);assert.match(v.text,/не сведения о реальных счетах/u);
     const m=proof(minimumText),r=projectRecognitionCashInspection(m,{forFrame:m.frame,...saved},budget());
     assert.ok(r&&r.view==='minimum_opening');assert.equal(r.minimumOpeningMinor,minimum);assert.match(r.text,/на начало/u);assert.equal(Object.hasOwn(r,'calculation'),false);
     const continuation=s.turns[2]!.text,needed=proof(continuation);
@@ -64,7 +64,8 @@ test('all four pinned parents project their shortages and contextual reserve fro
 test('anchored grammatical parts bind physical UTF-16 extents; no substring, extra scope, entity collision, hidden operation or rehydration',()=>{
   const raw=' \tА\u00a0в какие даты не хватает денег В ЭТОМ СЦЕНАРИИ? ',s=source(raw),p=proveRecognitionCashInspectionSource(s,budget());assert.ok(p);
   assert.deepEqual(p.parts.map(g=>raw.slice(g.start,g.end)),['А','в какие даты','не хватает денег','В ЭТОМ СЦЕНАРИИ']);
-  for(const t of ['Когда не хватит денег на заданные платежи?','Покажи даты дефицита по указанному кассовому плану'])assert.equal(proof(t).view,'shortage_days');
+  for(const t of ['Когда не хватит денег на заданные платежи?','Покажи даты дефицита по указанному кассовому плану',
+   'Когда не хватит средств по введённому плану?'])assert.equal(proof(t).view,'shortage_days');
   for(const t of ['Какой минимальный остаток нужен на начало указанного сценария','Какая минимальная сумма нужна в начале предыдущего плана?'])assert.equal(proof(t).view,'minimum_opening');
   const contextual='Какую сумму надо оставить на счёте с учётом предстоящих платежей?';
   for(const t of [contextual,'С учётом заданных платежей какой минимальный остаток нужно оставить на счете?'])

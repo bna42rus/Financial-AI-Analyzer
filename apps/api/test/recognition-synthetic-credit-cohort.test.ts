@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {pinSyntheticCreditCohort,readSyntheticCreditCohorts,scoreSyntheticCreditTurn} from './recognition-synthetic-credit-cohort.ts';
+import {pinSyntheticCreditCohort,readSyntheticCreditCohorts,readSyntheticCreditRunArguments,scoreSyntheticCreditTurn} from './recognition-synthetic-credit-cohort.ts';
 
 test('synthetic credit cohorts use original public byte pins and no closed or unknown fixture paths',async()=>{
  const [modes,open,variants]=await readSyntheticCreditCohorts(['accounting-modes','open-dialogues','variants']);
@@ -14,6 +14,16 @@ test('synthetic credit cohorts use original public byte pins and no closed or un
   await assert.rejects(readSyntheticCreditCohorts(ids),/SYNTHETIC_CREDIT_PUBLIC_COHORT_DENIED/u);
  const raw=await readFile(new URL('../../../docs/architecture/analyzer-v2/fixtures/credit-ledger-accounting-modes.json',import.meta.url),'utf8');
  assert.throws(()=>pinSyntheticCreditCohort('accounting-modes',raw+'\n'),/SYNTHETIC_CREDIT_PUBLIC_COHORT_DENIED/u);
+});
+
+test('candidate rehearsal accepts only exact SHA plus original local package, never mode or approval inputs',()=>{
+ const revision='a'.repeat(40),flags=['--rehearse-rollback','--package','/safe/approved-final.zip'];
+ assert.deepEqual(readSyntheticCreditRunArguments([revision,...flags]),{revision,keys:['accounting-modes'],approvedPackage:flags[2]});
+ assert.deepEqual(readSyntheticCreditRunArguments([revision,'variants']),{revision,keys:['variants'],approvedPackage:undefined});
+ for(const args of [[revision+'\n',...flags],[revision,'--rehearse-rollback'],[revision,...flags,'--approve'],
+  [revision,...flags,'--environment','staging'],[revision,...flags,'--cohort','closed-10b'],[revision,...flags,'--model','live'],
+  [revision,'--rehearse-rollback','--package','https://example.test/approved.zip'],[revision,'--package',flags[2]!]])
+   assert.throws(()=>readSyntheticCreditRunArguments(args),/SYNTHETIC_CREDIT_COHORT_USAGE/u);
 });
 
 test('blocked, blank and mode-only responses cannot earn a credit cohort assertion pass',async()=>{

@@ -36,9 +36,12 @@ export async function literalRecognitionHttpTestNames(source){
       const imported=new Set();
       for(const field of clause.namedBindings.elements){
         const name=field.name.text;
-        if(field.isTypeOnly||field.propertyName||imported.has(name)||!['test','after','before','afterEach','beforeEach'].includes(name))invalid();
+        if(field.propertyName||imported.has(name))invalid();
+        // This is the single erased helper type used by the fixture. It
+        // does not add a runtime alias or affect the declaration inventory.
+        if(field.isTypeOnly?name!=='TestContext':!['test','after','before','afterEach','beforeEach'].includes(name))invalid();
         imported.add(name);
-        if(name==='test')accepted.add(field.name);
+        if(!field.isTypeOnly&&name==='test')accepted.add(field.name);
       }
       if(!imported.has('test'))invalid();
       accepted.add(declaration.moduleSpecifier);
