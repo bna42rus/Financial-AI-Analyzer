@@ -107,8 +107,8 @@ export function checkReport(report,b,target,sources){
 }
 function cli(args) {
  const [mode,flag,file,...rest]=args;
- if(!['--plan','--summary','--run','--next','--index'].includes(mode)||flag!=='--package'||!isAbsolute(file??'')||
-    (mode==='--run'?(rest.length!==2||!/^B[0-9]{3}$/.test(rest[1])):['--next','--index'].includes(mode)?rest.length!==1:rest.length!==0))fail('PLAN_USAGE');
+ if(!['--plan','--summary','--run','--next','--run-local','--index'].includes(mode)||flag!=='--package'||!isAbsolute(file??'')||
+    (mode==='--run'?(rest.length!==2||!/^B[0-9]{3}$/.test(rest[1])):['--next','--run-local','--index'].includes(mode)?rest.length!==1:rest.length!==0))fail('PLAN_USAGE');
  const t=target();
  const plan=withPinned10AInputs(file,root=>preparePlan(rowsFromPublic(root),t));
  if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
@@ -142,11 +142,12 @@ function cli(args) {
   return receipt;
  }
  if(mode==='--run')return run(batchFor(plan,rest[0],rest[1]));
- return storedLocalBatches({root:dir,target:t,planSha256,allTurns:plan.coverage.allTurns,eligible,validate,runNext:mode==='--next'?run:null});
+ return storedLocalBatches({root:dir,target:t,planSha256,allTurns:plan.coverage.allTurns,eligible,validate,
+  runNext:mode==='--index'?null:run,runAll:mode==='--run-local'});
 
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- try{const value=cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--next'].includes(process.argv[2]))process.exitCode=2;}
+ try{const value=cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--next','--run-local'].includes(process.argv[2]))process.exitCode=2;}
  catch(e){console.error(JSON.stringify({version:'cashneuro-public-10a-plan-error/1',status:'NOT_RUN',admission:'BLOCKED',
   reason:/^PUBLIC_10A_[A-Z0-9_]+$/.test(e?.message)?e.message:'PUBLIC_10A_PREPARATION_FAILED'}));process.exitCode=2;}
 }

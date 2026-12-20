@@ -10,7 +10,7 @@ function dirAt(path,owned){
 /** The stored reports are local observation receipts, not release authority.
  * Never sum per-batch whole-corpus NOT_RUN denominators. Index only the exact
  * original batch/turns actually observed for the same immutable target. */
-export function storedLocalBatches({root,target,planSha256,allTurns,eligible,validate,runNext}){
+export function storedLocalBatches({root,target,planSha256,allTurns,eligible,validate,runNext,runAll=false}){
  if(!/^[a-f0-9]{40}$/.test(target.sha)||!/^[a-f0-9]{64}$/.test(planSha256))fail();
  let dir=join(root,'artifacts');dirAt(dir,false);
  for(const part of ['public-10a-local',target.sha,planSha256]){dir=join(dir,part);dirAt(dir,true);}
@@ -33,8 +33,9 @@ export function storedLocalBatches({root,target,planSha256,allTurns,eligible,val
    if(!st.isFile()||st.nlink!==1||st.uid!==process.getuid()||(st.mode&0o077)!==0||st.size>4_000_000)fail();
    const bytes=readFileSync(path);record(JSON.parse(bytes),eligible.find(b=>entry===b.id+'.json'),bytes);
   }
-  const next=eligible.find(b=>!seen.has(b.id));let recorded=null;
-  if(runNext&&next){
+  const remaining=eligible.filter(b=>!seen.has(b.id));
+  let recorded=null;
+  for(const next of runNext?(runAll?remaining:remaining.slice(0,1)):[]){
    const data=runNext(next),bytes=JSON.stringify(data,null,2)+'\n';record(data,next,bytes);
    writeFileSync(pending,bytes,{flag:'wx',mode:0o600});
    try{linkSync(pending,join(dir,next.id+'.json'));}finally{unlinkSync(pending);}

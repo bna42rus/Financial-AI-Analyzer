@@ -62,3 +62,29 @@ test('exact-target index resumes once, rejects mismatched receipt, extra file or
   symlinkSync(join(path,'B001.json'),join(path,'B003.json'));assert.throws(()=>storedLocalBatches(args),/INVALID/);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test('local sweep persists each completed batch and resumes at the first missing observation',()=>{
+ const root=mkdtempSync(join(tmpdir(),'cn-10a-sweep-'));
+ try{
+  const args={root,target:t,planSha256:'2'.repeat(64),allTurns:6,runAll:true,
+   eligible:['B001','B003','B007'].map(id=>({id,dataset:'standard_ledger',turns:2})),
+   validate:(receipt,batch)=>assert.equal(receipt.id,batch.id)};
+  const observation=b=>({id:b.id,report:{runtime:{observedTurns:1},joined:{migration:{legacyChecks:{PASS:1,FAIL:0}}}}});
+  const attempted=[];
+  assert.throws(()=>storedLocalBatches({...args,runNext(b){
+   attempted.push(b.id);
+   if(b.id==='B003')throw Error('interrupted runner');
+   return observation(b);
+  }}),/interrupted runner/);
+  const partial=storedLocalBatches({...args,runNext:null});
+  assert.equal(partial.recordedBatches,1);
+  assert.equal(partial.nextBatch,'B003');
+  const complete=storedLocalBatches({...args,runNext(b){attempted.push(b.id);return observation(b);}});
+  assert.deepEqual(attempted,['B001','B003','B003','B007']);
+  assert.equal(complete.recordedBatches,3);
+  assert.equal(complete.nextBatch,null);
+  assert.equal(complete.observedPublicTurns,3);
+  assert.equal(complete.paidCalls,0);
+  assert.equal(complete.admission,'BLOCKED');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});

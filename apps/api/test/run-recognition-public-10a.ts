@@ -15,6 +15,7 @@ import { prepareStandardAcceptance } from '../src/analyzer-acceptance-provision.
 import { inspectAcceptanceSeal } from '../src/analyzer-acceptance-seal.ts';
 import { createRecognitionHttpTestRuntime } from '../src/analyzer-recognition-engine.ts';
 import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
+import { deterministicRecognitionOperations } from '../src/analyzer-next-store.ts';
 import { recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import { hashPassword, token } from '../src/crypto.ts';
 import { financeProfile } from '../src/finance-profile.ts';
@@ -87,7 +88,7 @@ async function run(args:string[]){
     // These local-only capabilities are uniform for every eligible case.
     // The test operator never passes fixture names, answers, or expected
     // values to the app, and production bootstrap is not affected.
-    },{writeSectionChainEdit:true,writeSectionChainRestore:true}));
+    },deterministicRecognitionOperations));
     const server=app;
     const call=(url:string,payload:Record<string,unknown>,remoteAddress:string,cookie?:string)=>
       server.fastify.inject({method:'POST',url,payload,remoteAddress,

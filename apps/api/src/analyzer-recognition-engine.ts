@@ -17,7 +17,7 @@ import { recognitionExpenseLoanFixtureScope } from './analyzer-recognition-expen
 import type { RecognitionExpenseLoanFixture } from './analyzer-recognition-expense-loan-fixture.ts';
 import {isRecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
-import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
+import { deterministicRecognitionOperations, isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
@@ -157,17 +157,21 @@ export function createRecognitionHttpTestRuntime(
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  // The measured offline profile can observe the same set of source-proved
+  // operations as local composition. A model or a fixture cannot be attached.
+  const deterministicOperations=options===deterministicRecognitionOperations;
+  if(deterministicOperations&&mock)throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeDepositCapitalizationEdit' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeDepositCapitalizationEdit')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeLoanTermsClarification' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeLoanTermsClarification')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
-  if(options&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
+  if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
-  if(options&&'writeLoanScheduleView' in options&&
+  if(options&&!deterministicOperations&&'writeLoanScheduleView' in options&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeLoanScheduleView'&&key!=='writeLoanRateCadenceClarification'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
@@ -1137,7 +1141,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
 }
 
 const deterministicExecution:ExecutionRuntime=Object.freeze({
- certificate:null,countTokens:refused,
+ certificate:null,...deterministicRecognitionOperations,countTokens:refused,
 });
 
 /** Existing Recognition/C10 execution, with no test observer, fixture,

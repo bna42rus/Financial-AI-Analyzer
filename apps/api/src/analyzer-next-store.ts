@@ -109,6 +109,20 @@ type RecognitionDispatchRuntime = Readonly<{
  plannedObligationFixture?:SyntheticPlannedObligationCapability;
  writePlannedObligationFixture?:true;
 }>;
+
+/** Source-proved C09 operations available on the explicitly composed local API.
+ * The transport has no provider, fixture scope or credential. */
+export const deterministicRecognitionOperations = Object.freeze({
+ writeSavingsHorizonClarification:true,
+ writeLoanRateCadenceClarification:true,
+ writeCashInspectionView:true,
+ writeLoanScheduleView:true,
+ writeSectionChainEdit:true,
+ writeSectionChainRestore:true,
+} as const);
+const deterministicRecognitionTransport = Object.freeze({
+ certificate:null,credentials:undefined,...deterministicRecognitionOperations,
+} satisfies RecognitionDispatchRuntime);
 type LedgerCalendarModule=typeof import('./analyzer-recognition-ledger-window.ts');
 type ExactLedgerWindowRead=LedgerCalendarModule['readExactRecognitionCalendarWindow'];
 type RecognitionLedgerWindows=import('./analyzer-recognition-ledger-window.ts').RecognitionLedgerWindows;
@@ -208,8 +222,7 @@ export function runNextRecognitionPublicationRequest(pool:Pool,userId:string,val
 
 export function runDeterministicRecognitionPublicationRequest(pool:Pool,userId:string,value:unknown,runtime:RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:PublicationExecute):Promise<NextRecognitionPublicationReply>{
- const transport:RecognitionDispatchRuntime=Object.freeze({certificate:null,credentials:undefined});
- return runNextStore(pool,userId,value,runtime,key,authorize,undefined,transport,execute);
+ return runNextStore(pool,userId,value,runtime,key,authorize,undefined,deterministicRecognitionTransport,execute);
 }
 
 /** Explicit direct synthetic C10 proof; no subscriber, default route, HTTP
@@ -251,8 +264,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const finalSession=nextPublicationSessionGuard(authorize,userId);
  const provider=isAssistantProvider(authority)&&authority.pool===pool?authority:undefined;
  const deterministic=isRecognitionDeterministicRuntime(authority,pool)?authority:undefined;
- if(!provider&&(!deterministic||!publicationExecute||!transport||transport.certificate!==null||
-   transport.credentials!==undefined||transport.fetcher!==undefined||Reflect.ownKeys(transport).length!==2))throw new HttpError(503,'AI_UNAVAILABLE');
+ if(!provider&&(!deterministic||!publicationExecute||transport!==deterministicRecognitionTransport))throw new HttpError(503,'AI_UNAVAILABLE');
  const modelProvider=()=>provider??fail('ASSISTANT_CALL_LIMIT');
  const binding=deterministic?deterministicRecognitionBinding:provider!.binding;
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);

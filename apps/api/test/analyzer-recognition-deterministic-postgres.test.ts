@@ -1,6 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
 import {createServer as createLoopbackListener} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -16,6 +17,7 @@ import {issueRecognitionDeterministicRuntime,retireRecognitionDeterministicRunti
 import {composeRecognitionLocalServer,localRecognitionCompositionTemplate,parseRecognitionLocalComposition}
  from '../src/analyzer-recognition-local-composition.ts';
 import type {Config} from '../src/types.ts';
+import {parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
 
 /** Run the real public entrypoint only against this disposable PostgreSQL.
  * No inherited application env, runtime capabilities, fixtures or real key
@@ -206,6 +208,82 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
  const opaque=await request(app,route,modelOnly,payer.cookie);
  assert.equal(opaque.statusCode,200,opaque.body);assert.equal(opaque.json().result.planDigest,null);
  assert.equal(opaque.json().result.understandingCalls,0);
+
+ async function openPayerChat(){
+  const opened=await request(app,'/finance/analyzer-chat',{id:randomUUID(),create:true},payer.cookie);
+  assert.equal(opened.statusCode,200,opened.body);
+  return {...payer.body,chatId:opened.json().id,chatEpoch:opened.json().chatEpoch};
+ }
+ await t.test('local loan clarification and saved chart share the authenticated context without recalculation',async()=>{
+  const chat=await openPayerChat();
+  const turn=(text:string)=>({...chat,id:randomUUID(),text});
+  const ask=await request(app,route,turn('Кредит 12000 рублей под 20% на 1 год, аннуитетный платёж.'),payer.cookie);
+  assert.equal(ask.statusCode,200,ask.body);
+  assert.equal(ask.json().answer.notice?.code,'ANALYZER_LOAN_RATE_CADENCE_REQUIRED');
+  const bad=await request(app,route,turn('Ставка кредита: 20% в месяц'),payer.cookie);
+  assert.equal(bad.statusCode,409,bad.body);
+  const confirmed=await request(app,route,turn('Ставка кредита: 20% годовых'),payer.cookie);
+  assert.equal(confirmed.statusCode,200,confirmed.body);
+  const loan=confirmed.json();
+  assert.equal(loan.answer.calculation.input.annualRatePercent,'20');
+  assert.equal(loan.answer.calculation.rows[0].interestMinor,'20000');
+  const chart=turn('Покажи график платежей и процентов');
+  const foreign=await request(app,route,chart,entitledButRetired.cookie);
+  assert.equal(foreign.statusCode,409,foreign.body);
+  const displayed=await request(app,route,chart,payer.cookie);
+  assert.equal(displayed.statusCode,200,displayed.body);
+  assert.deepEqual(displayed.json().answer.calculation,loan.answer.calculation);
+  assert.equal(displayed.json().answer.presentation.format,'chart');
+  assert.equal(displayed.json().result.planDigest,null);
+  assert.equal(displayed.json().result.understandingCalls,0);
+  const reread=await request(app,route,chart,payer.cookie);
+  assert.equal(reread.statusCode,200,reread.body);
+  assert.equal(reread.json().result.replayed,true);
+  assert.deepEqual(reread.json().answer,displayed.json().answer);
+ });
+ await t.test('local section edit and return preserve the correct output lineage',async()=>{
+  const fixture=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8');
+  const scenario=parseAcceptanceFixture(fixture).scenarios.find(item=>item.id==='typed-dependent-graph')!;
+  const chat=await openPayerChat();
+  const doTurn=async(text:string)=>{
+   const reply=await request(app,route,{...chat,id:randomUUID(),text},payer.cookie);
+   assert.equal(reply.statusCode,200,reply.body);
+   const body=reply.json();
+   assert.equal(body.result.understandingCalls,0);
+   assert.equal(body.answer.proposal,undefined);
+   return body;
+  };
+  const initial=await doTurn(scenario.turns[0]!.text);
+  const edited=await doTurn(scenario.turns[1]!.text);
+  assert.equal(initial.answer.report.sections[2].calculation.input.baseRubles,'102000');
+  assert.equal(edited.answer.report.sections[2].calculation.input.baseRubles,'202000');
+  const restored=await doTurn('Вернись к отчёту t1');
+  assert.deepEqual(restored.answer.report,initial.answer.report);
+  assert.equal(restored.result.status,'ok');
+  assert.notEqual(restored.result.planDigest,edited.result.planDigest);
+ });
+ await t.test('local savings clarification and cash inspection use the same signed publication',async()=>{
+  const savings=await openPayerChat();
+  const financeTurn=(chat:typeof savings,text:string)=>request(app,route,{...chat,id:randomUUID(),text},payer.cookie);
+  const ask=await financeTurn(savings,'Рассчитай необходимый взнос: цель накопления: 120000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых');
+  assert.equal(ask.statusCode,200,ask.body);
+  assert.equal(ask.json().answer.notice?.code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+  const complete=await financeTurn(savings,'Горизонт накопления: 12 месяцев');
+  assert.equal(complete.statusCode,200,complete.body);
+  assert.ok(complete.json().answer.calculation.metrics.some((m:{metricId:string;value:string})=>
+   m.metricId==='monthly_addition'&&m.value==='1000000'),complete.body);
+  const cash=await openPayerChat();
+  const fixture=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url),'utf8');
+  const scenario=parseAcceptanceFixture(fixture).scenarios.find(item=>item.id==='cash-plan-and-shortage-baseline')!;
+  const plan=await financeTurn(cash,scenario.turns[0]!.text);
+  assert.equal(plan.statusCode,200,plan.body);
+  const inspection=await financeTurn(cash,scenario.turns[1]!.text);
+  assert.equal(inspection.statusCode,200,inspection.body);
+  assert.deepEqual(inspection.json().answer.calculation,plan.json().answer.calculation);
+  assert.equal(inspection.json().result.planDigest,null);
+  assert.equal(inspection.json().result.understandingCalls,0);
+ });
+
  for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
   assert.equal((await pg.owner.query(`SELECT count(*)::int AS n FROM commerce.${table}`)).rows[0].n,0);
  assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE id=$1 OR user_id=$2',
