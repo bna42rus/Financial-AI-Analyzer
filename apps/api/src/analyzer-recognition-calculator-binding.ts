@@ -511,6 +511,76 @@ function admitCalculatorSource(source:RecognitionExtractionSource,semantic:Recog
   return p;
 }
 
+/** One exact proportional role pair: «X % от Y RUB». Preserve the same
+ * source spans, units and rounding rules for commands and result questions. */
+function bindPercentageOperands(source:RecognitionExtractionSource,extent:Span,budget:RecognitionWorkBudget){
+  const t=source.evidence.text;
+  const of=[...t.slice(extent.start,extent.end).matchAll(/(?:^|\s)(от)(?=\s)/giu)];
+  if(of.length!==1)return unresolved('unproved_calculator_owner');
+  const at=extent.start+of[0]!.index!+of[0]![0].length-2;
+  const left=trim(t,extent.start,at), right=trim(t,at+2,extent.end);
+  if(left.end<=left.start||right.end<=right.start)return unresolved('incomplete_percentage');
+  const head={start:left.start,end:right.end},bound:Slot[]=[];
+  const meta=owners.get('percentage')!;
+  for(const [key,r] of [['scenario.percent',left],['scenario.base',right]] as const){
+    const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,
+      path:[key],mode:'hypothesis',allowAbbreviatedMoneyScale:true},budget,r);
+    if(val.status!=='scalar_proposal')return unresolved(val.reason);
+    bound.push({key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,
+      normalization:val.normalization,roleSpan:val.spans.unit,valueSpan:r});
+  }
+  return {status:'operands_proved' as const,head,bound};
+}
+
+// One anchored RUB outcome question, not an arbitrary suffix resolver. With
+// both original operands this is a determinate arithmetic request; no C07
+// offer is justified. «Что это даст?» without the money output remains open.
+const percentageRubResultQuestion=/^(?:и )?(?:(?:что (?:же )?(?:(?:это )?(?:даст|дает)|(?:получится|выходит|выйдет)))|(?:сколько (?:же )?(?:это )?(?:будет|получится|выйдет))|(?:како(?:й|в) (?:же )?(?:будет )?(?:итог|результат))) в рублях\?$/u;
+const percentageRubBlockedContext=new Set(['cashInspectionView','loanScheduleView','depositExplanationView','depositEdit',
+  'loanTermsVersion','sectionChainEdit','sectionChainRestore','savingsTargetEdit','plannedObligationView']);
+function bindPercentageRubResultQuestion(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+  const {text,lexical,syntax,incomplete}=source.evidence;
+  if(text.length>2000||syntax.length||incomplete.length||/[\p{Cc}\p{Cf}]/u.test(text)||
+    basis.checkpointHead!==null||basis.checkpointMac!==null||Object.keys(basis).some(k=>
+      k.startsWith('clarification')||k.startsWith('ownedChoice')||percentageRubBlockedContext.has(k)))return null;
+  // The new route has exactly one final question after the two literals.
+  // Keep the separator period within the operand if an abbreviated unit owns it.
+  const whole=trim(text,0,text.length);
+  if(text[whole.end-1]!=='?')return null;
+  const closing=text.slice(Math.max(whole.start,whole.end-96),whole.end);
+  const separator=[...closing.matchAll(/[.;][ \u00a0\u202f]+/gu)].at(-1);
+  if(!separator)return null;
+  const stop=whole.end-closing.length+separator.index!,question={start:stop+separator[0].length,end:whole.end};
+  if(!percentageRubResultQuestion.test(labelFold(text.slice(question.start,question.end))))return null;
+  budget.tick(text.length+lexical.length);
+  if(lexical.some(x=>x.quoted||x.kind==='entity'||x.start<question.start&&x.end>question.start)||
+     /[?¿՞؟⁇⁈⁉？!]/u.test(text.slice(whole.start,stop)))return null;
+  const keptUnitStop=text[stop]==='.'&&lexical.some(x=>x.kind==='unit'&&x.end===stop+1);
+  const premise=trim(text,whole.start,stop+Number(keptUnitStop));
+  const operands=bindPercentageOperands(source,premise,budget);
+  if(operands.status!=='operands_proved'||operands.bound.some(x=>
+    x.sourceUnit!==(x.key==='scenario.percent'?'percent':'RUB')))return null;
+  const owner='percentage',id='calculator',meta=owners.get(owner)!;
+  const parameters=Object.fromEntries(operands.bound.map(x=>[x.key,x.normalized]));
+  const native=Object.fromEntries(operands.bound.map(x=>[meta.roles.get(x.key)!.members[0]!.name,x.native]));
+  parseCalculatorInput({kind:owner,...native});
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...meta.surface,parameters}]}));
+  const obligations:Obligation[]=[];
+  const add=(occurrence:string,kind:Atom['kind'],path:Atom['path'],normalized:JsonValue,role:string,unit:string|null,span:Span,
+    normalization?:Atom['normalization'])=>obligations.push({id:id+':'+occurrence,...span,atom:{branch:id,owner,kind,path,normalized,role,unit,
+      polarity:'positive',scope:'hypothetical',...(normalization?{normalization}:{})}});
+  add('intent','intent',['action'],meta.surface.action,'explicit_hypothetical_percentage_rub_share',null,question);
+  add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,operands.head);
+  add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,operands.head);
+  for(const x of operands.bound){
+    const path=['parameters',x.key];
+    add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan,x.normalization);
+    add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan,x.normalization);
+  }
+  return admitCalculatorSource(source,semantic,{id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters,
+    requestedOutputs:[recognitionResultKey]},obligations,budget);
+}
+
 /** A conservative closed grammar for the basic native calculators. Set-valued
  * field declarations prove roles independently of order. An unlabelled scalar
  * is accepted only in the two different grammatical roles of "x % of y RUB".
@@ -551,6 +621,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         /[?¿՞؟⁇⁈⁉？!]/u.test(t))return unresolved('unproved_goal_budget_draft_scope');
     }
     if(!observeGoalBudgetIncomeDraft && !observeLoanRateGap && !observePrincipalRef && !observeLoanTermsDraft && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
+      if(!newTopic&&t.trimEnd().endsWith('?')){
+        const percentage=bindPercentageRubResultQuestion(source,basis,budget);if(percentage)return percentage;
+      }
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
       const tax=proveRecognitionHypotheticalTaxSource(source,budget);
       if(tax){
@@ -677,18 +750,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     }else{
       if(named.size)return unresolved('ambiguous_calculator_owner');
       if(heads.some(x=>goalOwner(x)))return unresolved('unproved_goal_terms');
-      const of=[...t.slice(after.start,after.end).matchAll(/(?:^|\s)(от)(?=\s)/giu)];
-      if(of.length!==1)return unresolved('unproved_calculator_owner');
-      const at=after.start+of[0]!.index!+of[0]![0].length-2;
-      const left=trim(t,after.start,at), right=trim(t,at+2,after.end);
-      if(left.end<=left.start||right.end<=right.start)return unresolved('incomplete_percentage');
-      owner='percentage';head={start:left.start,end:right.end};
-      const meta=owners.get(owner)!;
-      for(const [key,r] of [['scenario.percent',left],['scenario.base',right]] as const) {
-        const val=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:meta.key,variant:meta.variant,path:[key],mode:'hypothesis',allowAbbreviatedMoneyScale:true},budget,r);
-        if(val.status!=='scalar_proposal')return unresolved(val.reason);
-        bound.push({key,normalized:val.normalizedValue,native:val.legacyValue,sourceUnit:val.sourceUnit,normalization:val.normalization,roleSpan:val.spans.unit,valueSpan:r});
-      }
+      const proportional=bindPercentageOperands(source,after,budget);
+      if(proportional.status!=='operands_proved')return proportional;
+      owner='percentage';head=proportional.head;bound.push(...proportional.bound);
     }
     if(depositIntentDraft&&(owner!=='deposit'||named.size!==1||!/^\s*:/u.test(t.slice(head.end,after.end))))
       return unresolved('unproved_named_deposit_terms');

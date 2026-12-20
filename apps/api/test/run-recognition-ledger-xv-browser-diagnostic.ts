@@ -34,6 +34,7 @@ import {operationsDataset} from '../src/operations.ts';
 import {postgresFixture} from './postgres.ts';
 import {beginLocalRecognitionHttpObservation} from './recognition-independent-http-evidence.ts';
 import {comparePublicCategoryPresentation,independentPublicExpenseGroups,loadPublicCategoryOpenings} from './recognition-public-category-browser-facts.ts';
+import {browserLatencyRange,installLedgerBrowserMonitor,observeLedgerBrowserLatency,observedLedgerStageLatency,warmLedgerSamples} from './recognition-ledger-browser-latency.ts';
 import {guardPublicCandidateSignedHead,readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
 import {gradePublic10aReadEffects,installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
 import {seedSyntheticMetricStatementWindow,seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
@@ -146,17 +147,21 @@ async function assertMerchantDom(article:Locator){
  await expect(article).toContainText('01.11.2026');await expect(article).toContainText('30.11.2026');
 }
 async function main([rev,view='desktop',profile='all',...rest]:string[]){
- const d31=profile==='d31-public-category';
- need(rev&&exactSha.test(rev)&&['desktop','mobile'].includes(view)&&['stat','merchant','all','d22','d27-grouped','d29-civil','d31-public-category'].includes(profile)&&
+ const d31=profile==='d31-public-category',builtLatency=profile==='d33-latency',d33=builtLatency||profile==='d33-latency-dev';
+ const benchScalar='Расходы за январь 2024',benchGrouped=groupedCases[1];
+ const cold={postgresFixtureMs:0,seedOwnersAndFinanceMs:0,localWebBuildMs:0,bindFastifyAndWebServerMs:0,initialBrowserLoginAndWorkspaceMs:0};
+ const bookStart=performance.now();
+ need(rev&&exactSha.test(rev)&&['desktop','mobile'].includes(view)&&['stat','merchant','all','d22','d27-grouped','d29-civil','d31-public-category','d33-latency','d33-latency-dev'].includes(profile)&&
   (d31?rest.length===1&&isAbsolute(rest[0]!):!rest.length),'USAGE');
  const pin=await inspectSyntheticCandidateArtifact();need(pin.revision===rev,'EXACT_TARGET');
  const chrome=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;need(chrome&&isAbsolute(chrome),'LOCAL_CHROMIUM_REQUIRED');
  const publicOpenings=d31?loadPublicCategoryOpenings(rest[0]!):null;
  if(d31)need(publicOpenings?.length===2,'PUBLIC_CATEGORY_TWO_ARCHIVED_OPENINGS');
- phase='POSTGRES';await isolatedSyntheticCreditPostgres();const pg=await postgresFixture(),close:(()=>Promise<unknown>)[]=[()=>pg.close()];
+ phase='POSTGRES';const fixtureStart=performance.now();await isolatedSyntheticCreditPostgres();const pg=await postgresFixture(),close:(()=>Promise<unknown>)[]=[()=>pg.close()];
+ cold.postgresFixtureMs=performance.now()-fixtureStart;
  const within=<T>(actor:string,cb:Parameters<typeof withinSyntheticCreditActor<T>>[2])=>withinSyntheticCreditActor(pg,actor,cb);
  try{
-  phase='SYNTHETIC_OWNERS';
+  phase='SYNTHETIC_OWNERS';const seedStart=performance.now();
   async function seedActor(){
    const id=(d31?'public-10a-':'synthetic-ledger-browser-')+randomUUID(),email=id+'@example.test',password=token()+'!Aa';
    await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic ledger browser',$2,true,now(),now())",[id,email]);
@@ -187,7 +192,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   const provider=createTestAssistantProvider(pg.finance,async()=>{providerCalls++;throw Error(base+'PROVIDER_FORBIDDEN');},
    {projectId:'test/ledger-xv-browser',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'});
   const authority=syntheticRecognitionCalendar(provider);
-  const d22=profile==='d22',d27=profile==='d27-grouped',grouped=d27||d29,categoryIds:string[]=[];
+  const d22=profile==='d22',d27=profile==='d27-grouped'||d33,grouped=d27||d29,categoryIds:string[]=[];
   const seedGroupedSource=(window:CalendarWindow,expected:ExpectedGroups,signed:'one'|'all')=>within(actor.id,async db=>{
    const {expenses,income}=expected;
    const data=await seedSyntheticMetricStatementWindow(db,actor.id,authority,window,signed,[
@@ -264,31 +269,57 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    ...(d31?[...workspace.accounts.map(a=>a.id),...workspace.categories.map(c=>c.id)]:[]),actor.id,other.id];
   const redacted=(a:Answer)=>{const s=JSON.stringify(a);return privateValues.every(value=>!s.includes(value))&&
    !/windowDigest|transactionId|checkpointMac|Приватный синтетический продавец|Синтетическое содержимое выписки/u.test(s);};
-  phase='ACTUAL_SOCKET_AND_REACT';
+  cold.seedOwnersAndFinanceMs=performance.now()-seedStart;
+  phase='ACTUAL_SOCKET_AND_REACT';const serviceStart=performance.now();
   const listener=createListener((req,res)=>{if(!app){res.statusCode=503;res.end();return;}app.fastify.routing(req,res);});
   listener.listen(0,loopback);await once(listener,'listening');close.unshift(()=>new Promise<void>((ok,bad)=>listener.close(e=>e?bad(e):ok())));
   const addr=listener.address();need(addr&&typeof addr==='object'&&addr.address===loopback,'FRONTEND_API_LOOPBACK');
   const api='http://'+loopback+':'+addr.port,webPath=new URL('../../web/package.json',import.meta.url),web=fileURLToPath(new URL('.',webPath));
   const cache=await mkdtemp(join(tmpdir(),'cn-ledger-xv-vite-'));close.unshift(()=>rm(cache,{recursive:true,force:true}));
-  type Front={listen():Promise<unknown>;resolvedUrls:{local:string[]}|null;close():Promise<void>};
+  type Front={resolvedUrls:{local:string[]}|null;close():Promise<void>};
   phase='LOCAL_VITE_LOAD';
-  const {createServer:createVite}=await import(pathToFileURL(createRequire(webPath).resolve('vite')).href) as {createServer(config:unknown):Promise<Front>};
-  const vite=await createVite({root:web,configFile:join(web,'vite.config.ts'),mode:'test',envDir:false,cacheDir:cache,logLevel:'silent',
-   server:{host:loopback,port:0,strictPort:true,hmr:false},define:{'import.meta.env.VITE_API_ORIGIN':JSON.stringify(api)}});
-  close.unshift(()=>vite.close());await vite.listen();const front=new URL(vite.resolvedUrls?.local[0]??'');
+  const vite=await import(pathToFileURL(createRequire(webPath).resolve('vite')).href) as {
+   createServer(config:unknown):Promise<Front&{listen():Promise<unknown>}>;
+   build(config:unknown):Promise<unknown>;preview(config:unknown):Promise<Front>;
+  };
+  const webConfig={root:web,configFile:join(web,'vite.config.ts'),envDir:false,cacheDir:cache,logLevel:'silent'};
+  const loopbackConfig={host:loopback,port:0,strictPort:true};
+  let webServer:Front;
+  if(builtLatency){
+   phase='LOCAL_PRODUCTION_MODE_BUILD';const started=performance.now();
+   // Use the same supported connected Vite entry as the existing builder,
+   // with only the local API persisted in these temporary compiled assets.
+   const settings={...webConfig,mode:'staging',envPrefix:'VITE_API_ORIGIN',build:{outDir:join(cache,'dist'),emptyOutDir:true}};
+   const priorOrigin=process.env.VITE_API_ORIGIN,priorNodeEnv=process.env.NODE_ENV;
+   process.env.VITE_API_ORIGIN=api;process.env.NODE_ENV='production';
+   try{
+    await vite.build(settings);cold.localWebBuildMs=performance.now()-started;
+    webServer=await vite.preview({...settings,preview:loopbackConfig});close.unshift(()=>webServer.close());
+   }finally{
+    if(priorOrigin===undefined)delete process.env.VITE_API_ORIGIN;else process.env.VITE_API_ORIGIN=priorOrigin;
+    if(priorNodeEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=priorNodeEnv;
+   }
+  }else{
+   const dev=await vite.createServer({...webConfig,mode:'test',server:{...loopbackConfig,hmr:false},
+    define:{'import.meta.env.VITE_API_ORIGIN':JSON.stringify(api)}});
+   webServer=dev;close.unshift(()=>dev.close());await dev.listen();
+  }
+  const front=new URL(webServer.resolvedUrls?.local[0]??'');
   need(front.protocol==='http:'&&front.hostname===loopback&&front.port&&front.origin!==api,'VITE_LOOPBACK');
   phase='TEST_RUNTIME_SINGLE_EMAIL_ADMISSION';
   const cfg:Config={profile:'finance',pool:pg.finance,baseURL:api,origin:front.origin,authSecret:token(),wrappingKey:randomBytes(32),
    environment:'test',assistantProvider:provider,analyzerNextEmails:[actor.email]};
   const stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
-  const runtime=()=>d31?createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
+  const stagesObserver=(rows:readonly RecognitionHttpStageObservation[])=>{const key=rows[0]?.requestId;if(key)stages.set(key,rows);};
+  const runtime=()=>d33?createRecognitionHttpTestRuntime(undefined,undefined,stagesObserver,{writeGroupedLedgerPeriodEdit:true}):d31?createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
    const key=rows[0]?.requestId;if(key)stages.set(key,rows);
   },deterministicRecognitionOperations):grouped?createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeGroupedLedgerPeriodEdit:true}):
    createRecognitionHttpTestRuntime();
   const running=await createServer(cfg,runtime());app=running;close.unshift(()=>running.close());await app.fastify.ready();
   const otherApp=await createServer({...cfg,analyzerNextEmails:[other.email]},runtime());
   close.unshift(()=>otherApp.close());await otherApp.fastify.ready();
-  phase='CHROMIUM_REAL_LOGIN';
+  cold.bindFastifyAndWebServerMs=performance.now()-serviceStart-cold.localWebBuildMs;
+  phase='CHROMIUM_REAL_LOGIN';const browserStart=performance.now();
   const browser=await chromium.launch({executablePath:chrome,args:['--disable-dev-shm-usage']});close.unshift(()=>browser.close());
   const {defaultBrowserType:_,...device}=devices[view==='mobile'?'iPhone 13':'Desktop Chrome']!;
   let pageErrors=0,nonLoopback=0,legacyCalls=0,syntheticTasks=0,reloads=0,foreignDenied=0,revokedDenied=0,scopeReloads=0;
@@ -296,9 +327,14 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    const ctx=await browser.newContext({...device,locale:'ru-RU',timezoneId:'Europe/Moscow',serviceWorkers:'block'});
    await ctx.route('**/*',r=>{if([api,front.origin].includes(new URL(r.request().url()).origin))return r.fallback();nonLoopback++;return r.abort();});
    const page=await ctx.newPage();page.setDefaultTimeout(25_000);page.on('pageerror',()=>pageErrors++);
-   await page.goto(front.origin+'/#login');const received=page.waitForResponse(replyAt(api,'/auth/sign-in/email'));
+   if(d33&&a===actor)await installLedgerBrowserMonitor(page,[
+    {question:benchScalar,amount:money(groupedMonths['01'].totals.expenses)},
+    {question:benchGrouped.target,amount:money(groupedMonths['03'].totals.expenses),table:benchGrouped.caption},
+   ]);
+   await page.goto(front.origin+'/#login');
    await page.getByLabel('Почта',{exact:true}).fill(a.email);await page.getByLabel('Пароль',{exact:true}).fill(a.password);
-   await page.getByRole('button',{name:'Войти',exact:true}).click();need((await received).status()===200,'REAL_SIGN_IN');
+   const [received]=await Promise.all([page.waitForResponse(replyAt(api,'/auth/sign-in/email')),page.getByRole('button',{name:'Войти',exact:true}).click()]);
+   need(received.status()===200,'REAL_SIGN_IN');
    await page.getByRole('navigation',{name:'Разделы сайта',exact:true}).waitFor();return page;
   }
   const page=await ownPage(actor),outsider=await ownPage(other);
@@ -324,7 +360,9 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   await page.getByRole('button',{name:'Применить',exact:true}).click();await expect(page.getByRole('status').filter({hasText:'Настройки сохранены.'})).toBeVisible();
   await page.getByRole('link',{name:'Анализатор',exact:true}).click();
   await page.getByRole('group',{name:'Общие фильтры',exact:true}).getByRole('button',{name:'Сбросить',exact:true}).click();
-  const known=new Set<string>();
+  if(d33)await page.waitForLoadState('networkidle');
+  cold.initialBrowserLoginAndWorkspaceMs=performance.now()-browserStart;
+  const setupWallMs=performance.now()-bookStart,known=new Set<string>();
   async function newChat(){
    const plus={has:page.locator('svg.lucide-plus')};
    let control=page.locator('aside[aria-label="История диалогов"]').getByRole('button',{name:'Новый диалог',exact:true}).filter(plus);
@@ -402,6 +440,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   }
   const proofNames:string[]=[];
   let exactOwnerReplays=0,revokedParentDenials=0,planlessDenials=0;
+  let latency:unknown;
   if(grouped){
    const observe=(data:GroupedFixture['data'],expected:ExpectedGroups):GroupedFixture=>({data,expected});
    const examples=civil?[{...groupedCases[1],tag:'NAMED',source:civil.rootFixture,target:civil.namedFixture,
@@ -458,6 +497,106 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
       'D29_SIGNED_CIVIL_CLOCK_MISMATCH');
     }
    }
+   if(d33){
+    const example=examples[1]!;
+    function validateMeasurement(sample:Awaited<ReturnType<typeof send>>){
+     need(sample.p.stored.staged.execution?.status==='ok'&&same(sample.p.stored.staged.execution.metrics,{invocations:1,materializations:0})&&
+      sample.r.result.understandingCalls===0&&sample.r.result.planDigest,'LATENCY_EXACT_ONE_NATIVE_EXECUTION');
+    }
+    async function measure(sample:Awaited<ReturnType<typeof send>>){
+     validateMeasurement(sample);
+     const {b,r}=sample,bundle=stages.get(b.id);
+     // Wait *outside* both clocks so that the post-answer refresh, if any,
+     // is counted. No synthetic sleeps inside a timing window.
+     await page.waitForLoadState('networkidle');
+     const fresh=await observeLedgerBrowserLatency(page,api,task,b.text,'submit');
+     const stage=observedLedgerStageLatency(bundle,b.id,r.result.planDigest!,fresh.apiTransferMs);
+     const traceCount=stages.size;
+     const replay=await page.evaluate(async({api,b})=>{
+      const started=performance.now();
+      const res=await fetch(api+'/finance/analyzer-task',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+      const body=await res.json();return {status:res.status,noStore:res.headers.get('cache-control'),body,elapsed:performance.now()-started};
+     },{api,b});
+     need(replay.status===200&&/\bno-store\b/u.test(replay.noStore??'')&&replay.body.result.replayed===true&&
+      replay.body.result.understandingCalls===0&&same(replay.body.answer,r.answer)&&stages.size===traceCount&&stages.get(b.id)===bundle,
+      'LATENCY_AUTHORITATIVE_REPLAY_NO_NEW_COMPILE_OR_SEND');exactOwnerReplays++;
+     // Distinguish same-document post-submit refresh from the real hard
+     // navigation. Compare request payloads and authenticated current rows,
+     // not just two indistinguishable URLs returned by Resource Timing.
+     const reopened:Response[]=[];
+     const onRead=(reply:Response)=>{if(replyAt(api,state)(reply))reopened.push(reply);};
+     page.on('response',onRead);
+     const restored=await (async()=>{
+      try{
+       await confirmReload(b,r.answer);
+       const timing=await observeLedgerBrowserLatency(page,api,state,b.text,'reload');
+       await page.waitForLoadState('networkidle');return timing;
+      }finally{page.off('response',onRead);}
+     })();
+     const seen=await Promise.all(reopened.map(async rr=>{
+      const snapshot=await rr.json();
+      const row=snapshot.chats?.find((c:{id:string})=>c.id===b.chatId)?.messages.find((m:{id:string})=>m.id===b.id);
+      return {request:rr.request().postDataJSON(),verified:rr.status()===200&&noStore(await rr.allHeaders())&&
+       row?.recognitionDisplay?.kind==='current_verified'&&same(row.answer,r.answer)};
+     }));
+     need(seen.length>=restored.matchingResponsesBeforeDom&&seen.every(row=>row.verified)&&
+      stages.size===traceCount&&stages.get(b.id)===bundle,'LATENCY_RELOAD_NO_FRESH_EXECUTION');
+     return {fresh,stage,sameIdDecodedMs:Math.round(replay.elapsed*10)/10,reload:restored,reloadStateReads:seen.length,
+      reloadIdenticalRequestBodies:seen.every(row=>same(row.request,seen[0]?.request))};
+    }
+    type Measurement=Awaited<ReturnType<typeof measure>>;
+    const scalar:Measurement[]=[],edits:Measurement[]=[];
+    let last:{scalar:Payload;parent:Payload;child:Payload}|undefined;
+    for(let i=0;i<=warmLedgerSamples;i++){
+     phase='LATENCY_EXACT_SCALAR_'+i;
+     const aggregate=await send(benchScalar,await newChat(),1,undefined,'ok'),a=aggregate.r.answer;
+     need(a.query?.metric==='expenses'&&a.query.grouping==='none'&&same(a.query.filter,{from:'2024-01-01',through:'2024-01-31'})&&
+      a.analysis?.value===groupedMonths['01'].totals.expenses&&aggregate.p.stored.ledgerWindows?.length===1&&
+      same(aggregate.p.stored.ledgerWindows[0]?.fileIds,example.source.data.files)&&noLegacyAnswer(a,['categoryGroups','merchantGroups','report']),
+      'LATENCY_SCALAR_EXACT_SOURCE');
+     await noLegacyDom(articles.nth(0));await expect(articles.nth(0)).toContainText(/1[\s\u00a0]281,05\s+₽/u);
+     scalar.push(await measure(aggregate));
+     phase='LATENCY_EXACT_GROUPED_EDIT_'+i;
+     const chat=await newChat(),parent=await send(benchGrouped.parent,chat,1,undefined,'ok');
+     await signedPeriod(benchGrouped,parent,example.source,true);
+     const child=await send(benchGrouped.target,chat,2,parent.h,'ok');
+     await signedPeriod(benchGrouped,child,example.target,true);
+     need(child.r.answer.followUp===true&&child.p.transactionDependencyDigest!==parent.p.transactionDependencyDigest&&
+      child.p.statementDependencyDigest!==parent.p.statementDependencyDigest,'LATENCY_EDIT_TARGET_RECOMPUTED');
+     await visible(benchGrouped,articles.nth(1),example.target,example.source.expected,true);
+     edits.push(await measure(child));
+     await visible(benchGrouped,articles.nth(1),example.target,example.source.expected,true);
+     last={scalar:aggregate.b,parent:parent.b,child:child.b};
+    }
+    phase='LATENCY_SCOPE_REFUSALS';need(last,'LATENCY_FINAL_SIGNED_PAIR');
+    await expectForeign(last.scalar);await expectForeign(last.child);
+    authority.forget(example.source.data.emptyFile);
+    await expectRevoked(last.child,1);
+    const withdrawn=await probe(page,last.parent);need(withdrawn.task.status===409&&!withdrawn.task.answer,'LATENCY_REVOKED_PARENT');revokedParentDenials++;
+    const summarize=(samples:readonly Measurement[])=>{
+     const [firstAfterSetup,...warm]=samples;
+     const r=(f:(s:Measurement)=>number)=>browserLatencyRange(warm.map(f));
+     return {firstAfterSetup,warm:{
+      submitToDomMs:r(s=>s.fresh.untilDomCommitMs),submitToApiStartMs:r(s=>s.fresh.untilApiStartMs),
+      loopbackTaskMs:r(s=>s.fresh.apiTransferMs),taskBodyToDomCommitMs:r(s=>s.fresh.responseEndToDomCommitMs),
+      claimedToCommittedMs:r(s=>s.stage.coordinatorClaimToCommitMs),extractMs:r(s=>s.stage.extractMs),compileMs:r(s=>s.stage.compileMs),
+      executeMs:r(s=>s.stage.executeMs),executionEndToCommitMs:r(s=>s.stage.afterExecutionToCommitMs),
+      sameIdThroughDecodeMs:r(s=>s.sameIdDecodedMs),reloadToDomMs:r(s=>s.reload.untilDomCommitMs),
+      reloadUntilStateApiMs:r(s=>s.reload.untilApiStartMs),reloadStateLoopbackMs:r(s=>s.reload.apiTransferMs),
+      reloadBodyToDomCommitMs:r(s=>s.reload.responseEndToDomCommitMs),
+      additionalPostSubmitStateReads:warm.map(s=>s.fresh.additionalStateReads),
+      qualifyingReloadResponsesBeforeDom:warm.map(s=>s.reload.matchingResponsesBeforeDom),
+      totalReloadStateReads:warm.map(s=>s.reloadStateReads),
+      reloadIdenticalRequestBodies:warm.map(s=>s.reloadIdenticalRequestBodies),
+      observedPlanInvocations:warm.map(s=>s.stage.observedPlanInvocations),providerDispatchStages:warm.map(s=>s.stage.providerDispatchStages),
+     }};
+    };
+    latency={scope:'LOCAL_INSTRUMENTED_SEQUENTIAL_SYNTHETIC_ONLY',webMode:builtLatency?'PRODUCTION_BUNDLE_LOOPBACK_PREVIEW':'DEV_STRICT_MODE',
+     warmSampleCountPerRoute:warmLedgerSamples,
+     setupWallMs:Math.round(setupWallMs),setupMs:Object.fromEntries(Object.entries(cold).map(([k,v])=>[k,Math.round(v)])),
+     exactStandaloneExpense:summarize(scalar),exactGroupedPeriodEdit:summarize(edits)};
+    proofNames.push('exact_local_expense_visible_replayed_and_revocable','exact_grouped_period_recalculation_visible_and_revocable');
+   }else{
    if(civil){
     phase='D29_CIVIL_PREVIOUS_YEAR_TRAP';
     const certified=await within(actor.id,db=>readExactRecognitionCalendarWindow(db,{
@@ -523,6 +662,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    need(examples.flatMap(c=>[c.source.expected,c.target.expected]).every(m=>[...m.income,...m.expenses].every(([label])=>!visibleChat.includes(label)))&&
     privateValues.every(id=>!visibleChat.includes(id)),'D27_WITHDRAWAL_NO_STALE_BUCKETS');
    proofNames.push('withdrawn_original_source_withholds_child_despite_intact_target');
+   }
   }
   if(d22){
    need(march&&may,'D22_SOURCE_WINDOWS');
@@ -753,9 +893,9 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   phase='EFFECTS_AND_NETWORK';
   for(const name of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
    need((await pg.owner.query('SELECT 1 FROM '+name+' LIMIT 1')).rowCount===0,'ZERO_PROVIDER_RESERVATIONS');
-  const browserSubmissions=d22?7:d29?8:d27?6:profile==='all'?6:profile==='stat'?4:2,withdrawals=d31?0:d22||profile==='all'?2:1;
-  need(syntheticTasks===browserSubmissions+withdrawals+exactOwnerReplays+revokedParentDenials&&scopeReloads===browserSubmissions-planlessDenials&&reloads===scopeReloads+withdrawals&&
-   revokedDenied===withdrawals&&foreignDenied===2*(d29?4:browserSubmissions-Number(!d27&&!d31&&profile!=='stat'))&&
+  const browserSubmissions=d33?3*(warmLedgerSamples+1):d22?7:d29?8:d27?6:profile==='all'?6:profile==='stat'?4:2,withdrawals=d31?0:d22||profile==='all'?2:1;
+  need(syntheticTasks===browserSubmissions+withdrawals+exactOwnerReplays+revokedParentDenials&&scopeReloads===(d33?2*(warmLedgerSamples+1):browserSubmissions-planlessDenials)&&reloads===scopeReloads+withdrawals&&
+   revokedDenied===withdrawals&&foreignDenied===2*(d33?2:d29?4:browserSubmissions-Number(!d27&&!d31&&profile!=='stat'))&&
    planlessDenials===(d29?2:0)&&
    legacyCalls===0&&providerCalls===0&&onlyNeutral===0&&pageErrors===0&&nonLoopback===0&&
    await syntheticCreditProtectedState(pg,'browser-neutral-context')===effects&&same(await inspectSyntheticCandidateArtifact(),pin),'NO_SIDE_EFFECTS_OR_NETWORK_ESCAPE');
@@ -763,6 +903,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    viewport:view,profile,browser:'CHROMIUM',loopbackHttp:true,disposablePg18:true,browserSubmissions,actualOwnerTaskPosts:syntheticTasks,reloads,scopeReloads,foreignDenied,revokedDenied,...(d22||grouped?{exactOwnerReplays}:{}),...(grouped?{revokedParentDenials}:{}),
    ...(civil?{planlessDenials,civilCalendar:{timezone:civilZone,observedMonth:civil.current.from,original:civil.parent.from,
     named:civil.named.from,previous:civil.previous.from,rejectedPriorYear:civil.priorYear.from,namedQuestion:'а теперь за '+civil.named.word}}:{}),
+   ...(d33?{latency}:{}),
    ...(d31?{analysisOnly:'NOT_ACCEPTANCE_EVIDENCE',legacyAssertionsCredited:0,publicPresentation}:{}),
    proofNames,providerCalls,paidCalls:0,legacyCalls,protectedCommittedStateUnchanged:true,releaseAdmission:'BLOCKED',formal10A:'NOT_RUN',formalT8:'NOT_RUN',independent10B:'NOT_ACCESSED'};
  }finally{let failed=false;for(const f of close)try{await f();}catch{failed=true;}if(failed)throw Error(base+'CLEANUP');}

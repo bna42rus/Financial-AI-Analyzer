@@ -1,11 +1,15 @@
 import {factDisplay} from '../../../packages/analyzer/src/fact-display';
 import type {Message,RecognitionPurchaseList as PurchaseList} from '../../../packages/analyzer/src/types';
 import {dateFact} from '../../../packages/finance-core/src/model';
-import {POSTGRES_BIGINT_MIN} from '../../../packages/finance-core/src/money';
+import {POSTGRES_BIGINT_MAX} from '../../../packages/finance-core/src/money';
 import {analyzerTaskMessageDisplay,hasRecognitionTranscriptDisplay} from './analyzer-task-reply';
 import styles from './RecognitionPurchaseList.module.css';
 
 const caption='Покупки, учтённые в расходах';
+// An absolute operation can be one kopeck above the positive signed limit.
+// Keep the bound positive: inlining a negative bigint under unary minus in
+// the pinned production bundler emitted two adjacent minus signs.
+const maxPurchaseMinor=POSTGRES_BIGINT_MAX+1n;
 const integer=/^(?:0|-?[1-9][0-9]{0,23})$(?![\s\S])/u;
 const minor=(v:unknown):v is string=>typeof v==='string'&&integer.test(v);
 const keys=(v:unknown,want:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&
@@ -23,7 +27,7 @@ function complete(value:unknown):value is PurchaseList{
  let sum=0n,last='9999-12-31';
  for(const row of value.rows){
   if(!keys(row,['day','purchaseMinor','expenseMinor'])||!validDay(row.day)||row.day>last||
-    !minor(row.purchaseMinor)||row.purchaseMinor.startsWith('-')||BigInt(row.purchaseMinor)>-POSTGRES_BIGINT_MIN||!minor(row.expenseMinor))return false;
+    !minor(row.purchaseMinor)||row.purchaseMinor.startsWith('-')||BigInt(row.purchaseMinor)>maxPurchaseMinor||!minor(row.expenseMinor))return false;
   last=row.day;sum+=BigInt(row.expenseMinor);
  }
  return sum.toString()===value.totalMinor;

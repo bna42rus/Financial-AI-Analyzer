@@ -3469,6 +3469,67 @@ test('a configured parser transport preserves proved local routing and cannot tu
   } finally { await server.close(); }
 });
 
+test('explicit RUB-share question TCP stays deterministic with a configured parser and rejects unproved outcome or scope',async t=>{
+ const user='percentage-rub-question-tcp',actor=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/recognition-percentage-rub-question'),analyzerNextEmails:[user+'@example.test']};
+ const baseline=await financeHash(user),legacy=legacyCalls;
+ let quotes=0,sends=0;
+ const server=await createServer(realm,createRecognitionHttpTestRuntime({certificate:certificate(),
+  async countTokens(){quotes++;throw Error('REGISTERED_PERCENTAGE_RUB_SHOULD_STAY_LOCAL');},
+  async complete(){sends++;throw Error('REGISTERED_PERCENTAGE_RUB_SHOULD_NOT_DISPATCH');},
+ },undefined,rememberStages));
+ t.after(()=>server.close());const address=await server.fastify.listen({host:'127.0.0.1',port:0});
+ // The dedicated fresh actor starts at its own revision 0. The suite-wide
+ // scope helper reads and modifies the different, shared `first` actor.
+ const make=(text:string)=>request(server,text,cookie,actor.generation);
+ const post=(path:string,body:unknown,session=cookie)=>fetch(address+path,{method:'POST',
+  headers:{origin:config.origin,cookie:session,'content-type':'application/json'},body:JSON.stringify(body)});
+ const submit=(query:Awaited<ReturnType<typeof make>>,session=cookie)=>post('/finance/analyzer-task',query,session);
+ const raw='14,5% от 2 310 рублей';
+ const direct=await make('Посчитай '+raw+'.'), spoken=await make(raw+'. Что это даст в рублях?');
+ const alt=await make('Две целых пять десятых процента от 12\u202f345,60 рублей; и что же выйдет в рублях?');
+ let baselineAnswer:NextRecognitionPublicationReply['answer']|undefined,spokenAnswer:NextRecognitionPublicationReply['answer']|undefined;
+ for(const [body,expected] of [[direct,'33495'],[spoken,'33495'],[alt,'30864']] as const){
+  const response=await submit(body),reply=await response.json() as NextRecognitionPublicationReply;
+  assert.equal(response.status,200,JSON.stringify(reply));assert.equal(reply.answer.mode,'deterministic');
+  assert.equal(reply.result.understandingCalls,0);assert.ok(reply.result.planDigest);
+  const calc=reply.answer.calculation;assert.ok(calc?.kind==='percentage'&&'metrics' in calc);
+  assert.equal(calc.metrics.find(m=>m.metricId==='share')?.value,expected);
+  assert.ok(!reply.answer.sources&&!reply.answer.widget&&!reply.answer.proposal);
+  if(body===direct)baselineAnswer=reply.answer;
+  if(body===spoken){
+   spokenAnswer=reply.answer;
+   assert.deepEqual(reply.answer.calculation,baselineAnswer?.calculation);assert.equal(reply.answer.text,baselineAnswer?.text);
+  }
+  const stages=observedStages.get(body.id);assert.ok(stages&&isDeliveredRecognitionHttpStages(stages));
+  assert.equal(stages.find(s=>s.stage==='verified_local_semantic')?.sourceProof.node.proof,'true');
+  assert.equal(stages.find(s=>s.stage==='coordinator_trace')?.trace.stages.some(s=>s.stage.startsWith('dispatch_')),false);
+  assert.equal(await reservations(body.id),0);assert.equal(await messages(body.id),1);
+  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,body.id])).rows[0].receipt;
+  assert.deepEqual(receipt.result.staged.execution.metrics,{invocations:1,materializations:0});
+  if(body!==direct)assert.deepEqual(receipt.result.staged.execution.outputs[0].outputs.map((o:{key:string;fact:{referenceEligible:boolean}})=>
+    [o.key,o.fact.referenceEligible]),[[recognitionResultKey,false]]);
+ }
+ const signed=await submit(spoken),same=await signed.json() as NextRecognitionPublicationReply;
+ assert.equal(signed.status,200);assert.equal(same.result.replayed,true);assert.deepEqual(same.answer,spokenAnswer);
+ assert.equal(await messages(spoken.id),1);assert.equal(stageDeliveries.get(spoken.id),1);
+ const state=await post('/finance/analyzer-state',{chatId:spoken.chatId});assert.equal(state.status,200);
+ const loaded=(await state.json()).chats.find((c:{id:string})=>c.id===spoken.chatId)?.messages.find((m:{id:string})=>m.id===spoken.id);
+ assert.ok(loaded);assert.equal(loaded.recognitionDisplay.kind,'current_verified');assert.deepEqual(loaded.answer,same.answer);
+ for(const text of [raw+'. Что это даст?',raw+'. Что это даст в рублях? И переведи деньги.',
+  '14,5% от моего остатка. Что это даст в рублях?','14,5% от 350 USD. Что это даст в рублях?']){
+  const body=await make(text),response=await submit(body),reply=await response.json() as NextRecognitionPublicationReply;
+  assert.equal(response.status,200,JSON.stringify(reply));assert.equal(reply.answer.mode,'unavailable',text);
+  assert.equal(reply.answer.calculation,undefined);assert.equal(reply.result.planDigest,null);assert.equal(reply.result.understandingCalls,0);
+  assert.equal(await reservations(body.id),0);
+ }
+ assert.equal((await submit(spoken,'')).status,401);
+ const ids=[direct.id,spoken.id,alt.id];
+ assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=ANY($1::uuid[])',[ids]),0);
+ for(const id of ids)await depositIntentNoLineage(id);
+ assert.equal(quotes,0);assert.equal(sends,0);assert.equal(legacyCalls,legacy);assert.equal(await financeHash(user),baseline);
+});
+
 test('unknown optional presentation with no certificate retains the proved local financial answer', async()=>{
   const question=localQuestion+'; стиль ответа: «читаю на бегу»';
   const revision=await ensureUnfilteredRecognitionScope(), before=await financeHash(), sends=mockCalls;
@@ -9728,6 +9789,95 @@ test('grouped-period edit direct relative month equals the conjoined marker and 
  for(const id of new Set(seen))for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
   assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
  assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
+test('draft grouped original period return recomputes only from a live signed origin and single edit, without publication',async t=>{
+ const {inspectDraftGroupedReturn,draftGroupedReturnVersion}=await import('./recognition-grouped-original-period-return-candidate.ts');
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const user='draft-grouped-original-return',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/draft-grouped-original-return'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const flags={writeGroupedLedgerPeriodEdit:true} as const;
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,flags));
+ t.after(()=>server.close());
+ const fixture=await within(user,async db=>{
+  const seed=(month:'01'|'03'|'05',signed:'one'|'all',amountMinor:string,merchantText:string)=>
+   seedSyntheticMetricStatementMonth(db,user,authority,month,signed,[{kind:'transfer_in',role:'income',amountMinor,merchantText}]);
+  const january=await seed('01','all','12345','Исходный продавец');
+  const march=await seed('03','all','67890','Другой продавец');
+  await seed('05','one','11111','Неполная выписка');
+  const second=async(month:'07'|'08',amountMinor:string)=>seedSyntheticMetricStatementWindow(db,user,authority,
+   {from:'2024-'+month+'-01',through:'2024-'+month+'-31',day:'2024-'+month+'-15'},'all',
+   [{kind:'transfer_in',role:'income',amountMinor,merchantText:'Летняя группа '+month}]);
+  const july=await second('07','13456'),august=await second('08','98765');
+  return {january,march,july,august};
+ });
+ const sessions=await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user]);
+ assert.equal(sessions.rows.length,1);
+ const authorize=withNextPublicationSession(async db=>{
+  const guard=nextPublicationSessionGuard(authorize,user);assert.ok(guard);await guard(db);
+ },user,sessions.rows[0]!.id);
+ const original='Вернись к исходному периоду',finance=await financeHash(user),providers=[legacyCalls,mockCalls],seen:string[]=[];
+ const send=async(body:Awaited<ReturnType<typeof request>>)=>{
+  seen.push(body.id);const r=await route(server,body,cookie);assert.equal(r.statusCode,200,r.body);return r.json();
+ };
+ const chain=async(a:string,b:string,quality:'ok'|'partial'='ok')=>{
+  const first=await request(server,'Доходы по магазинам за '+a+' 2024 года',cookie,actor.generation);
+  const opened=await send(first);assert.equal(opened.result.status,'ok');
+  const second=nextTurn(first,'А теперь за '+b+' 2024 года'),edited=await send(second);
+  assert.equal(edited.result.status,quality,edited.answer.text);
+  assert.equal(edited.answer.query.grouping,'merchant');
+  return {first,second,opened,edited};
+ };
+ type Evidence=Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof inspectDraftGroupedReturn>>>['verifyFreshSource']>>;
+ const probe=async(body:Awaited<ReturnType<typeof request>>,lateFile?:string):Promise<Evidence>=>{
+  seen.push(body.id);const stop=Error('DRAFT_C33_NO_PUBLICATION');let evidence:Evidence=null;
+  await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,user,body,realm.assistantProvider!,realm.wrappingKey,
+   authorize,{...flags,certificate:null,credentials:undefined,fetcher:async()=>assert.fail('provider forbidden')},async context=>{
+    const budget=recognitionWorkBudget(performance.now()+18_000),source=await context.readRecognitionExtraction(budget);
+    assert.equal(source.status,'issued');
+    const step=await inspectDraftGroupedReturn(source.source,context,realm.wrappingKey,realm.assistantProvider!,budget);
+    if(step){
+     assert.equal(step.metrics.invocations,1);assert.equal(step.metrics.materializations,0);
+     assert.equal(await inspectDraftGroupedReturn(source.source,{...context,basis:{...context.basis,ownerId:'second'}},
+      realm.wrappingKey,realm.assistantProvider!,budget),null);
+     if(lateFile)authority.forget(lateFile);
+     evidence=await step.verifyFreshSource();
+    }else if(lateFile)assert.fail('the late revocation requires a proved fresh ledger step');
+    throw stop;
+   }),e=>e===stop);
+  assert.equal(await messages(body.id),0);return evidence;
+ };
+ const active=await chain('январь','март');
+ assert.equal(active.opened.answer.merchantGroups.totalMinor,'12345');
+ assert.equal(active.edited.answer.merchantGroups.totalMinor,'67890');
+ const exact=await probe(nextTurn(active.second,original));
+ assert.deepEqual(exact,{version:draftGroupedReturnVersion,status:'recomputed_preflight_only',
+  period:{start:'2024-01-01',end:'2024-02-01'},editedPeriod:{start:'2024-03-01',end:'2024-04-01'},metric:'income',dimension:'merchant',
+  totalDigest:recognitionDigest('12345'),groupsDigest:recognitionDigest([{label:'Исходный продавец',amountMinor:'12345'}]),statementCount:2});
+ // A diagnostic intentionally does not commit its request lease. Use
+ // independent real dialogues rather than altering an in-flight lease.
+ const ambiguous=await chain('январь','март');
+ assert.equal(await probe(nextTurn(ambiguous.second,'Вернись к предыдущему периоду')),null);
+ const noEdit=await request(server,original,cookie,actor.generation);assert.equal(await probe(noEdit),null);
+ const partial=await chain('январь','май','partial');
+ assert.equal(await probe(nextTurn(partial.second,original)),null);
+ // The first-party HTTP transport purposely has no third-turn return grant.
+ const current=await chain('январь','март');
+ const turn=nextTurn(current.second,original),ordinary=await send(turn);
+ assert.equal(ordinary.result.planDigest,null);assert.equal(ordinary.result.understandingCalls,0);
+ assert.equal(ordinary.answer.merchantGroups,undefined);assert.equal(ordinary.answer.analysis,undefined);
+ assert.doesNotMatch(ordinary.answer.text,/Исходный продавец|123,45 ₽/u);
+ assert.ok((await route(server,turn,foreignCookie)).statusCode!==200);
+ assert.equal(await probe(nextTurn(turn,original)),null,'no history search from the new current planless turn');
+ const originRevoked=await chain('январь','март');
+ assert.equal(await probe(nextTurn(originRevoked.second,original),fixture.january.files[0]!),null);
+ const targetRevoked=await chain('июль','август');
+ assert.equal(await probe(nextTurn(targetRevoked.second,original),fixture.august.files[0]!),null);
+ for(const id of new Set(seen))for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+ assert.equal(await financeHash(user),finance);assert.deepEqual([legacyCalls,mockCalls],providers);
 });
 
 test('draft sourced savings certifies an exact current expense receipt but never binds or invokes scenario alternatives',async t=>{

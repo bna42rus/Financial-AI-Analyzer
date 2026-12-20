@@ -361,6 +361,56 @@ test('a known percent core cannot discard unresolved intent, restrictions, a sec
   {status:'unresolved',reason:'source_changed'});
 });
 
+test('a whole explicit RUB-share question deterministically binds only its own original percentage and money',()=>{
+ const fresh={...basis,checkpointHead:null,checkpointMac:null};
+ for(const [text,base,rate,rawBase,rawRate] of [
+  ['14,5% от 2 310 рублей. Что это даст в рублях?','231000','14.5','2 310 рублей','14,5%'],
+  ['Две целых пять десятых процента от 12\u202f345,60 рублей; и что же выйдет в рублях?',
+   '1234560','2.5','12\u202f345,60 рублей','Две целых пять десятых процента'],
+  ['10 процентов от 2,35 тыс. руб. Сколько это будет в рублях?','235000','10','2,35 тыс. руб.','10 процентов'],
+  ['0% от 11 ₽; Каков итог в рублях?','1100','0','11 ₽','0%'],
+ ] as const){
+  const original=source(text,[],fresh);
+  for(const p of [bindRecognitionCalculatorQuery(original,fresh,b()),bindRecognitionCalculatorOrClarification(original,fresh,b()),
+   bindRecognitionCalculatorWithSavingsHorizon(original,fresh,b())]){
+   assert.equal(p.status,'proven',text+' '+JSON.stringify(p));
+   assert.equal(p.node.proof,'true');assert.equal(p.node.operation,'percentage');
+   assert.deepEqual(p.node.requestedOutputs,['result.display']);
+   assert.deepEqual(p.node.parameters,{'scenario.percent':rate,'scenario.base':base});
+   assert.deepEqual(p.semantic.tasks,[p.expectedTask]);
+   const question=p.obligations.find(o=>o.atom.role==='explicit_hypothetical_percentage_rub_share')!;
+   assert.match(text.slice(question.start,question.end),/в рублях\?$/u);
+   for(const [key,raw] of [['scenario.base',rawBase],['scenario.percent',rawRate]]){
+    const claim:{start:number;end:number}|undefined=p.obligations.find(o=>o.id===`calculator:${key}:value`);
+    assert.ok(claim);assert.equal(text.slice(claim.start,claim.end),raw);
+   }
+   assert.equal(verifyRecognitionCalculatorCandidate(p,p.expectedTask,b()),true);
+  }
+  retireRecognitionExtractionSource(original);
+  assert.notEqual(bindRecognitionCalculatorQuery(original,fresh,b()).status,'proven');
+ }
+});
+
+test('a RUB-share result question does not infer a result, amount, unit, action or previous scope',()=>{
+ const fresh={...basis,checkpointHead:null,checkpointMac:null},core='14,5% от 2 310 рублей';
+ const suffix=' Что это даст в рублях?',explicit=core+'.'+suffix;
+ for(const text of [
+  core+'. Что это даст?',core+'. Можно ли хорошо заработать?',core+'. Сколько останется в рублях?',
+  core+'. Что это даст в процентах?',core+'. Что это даст в рублях за март?',
+  core+'?'+suffix,'Не '+core+'.'+suffix,'«'+core+'».'+suffix,
+  explicit+' И переведи деньги.',explicit+' '+suffix.trim(),
+  '14,5% от моего остатка.'+suffix,'14,5% от 100 EUR.'+suffix,'14,5% годовых от 2 310 рублей.'+suffix,
+  '14,5% от 2 310.'+suffix,'14,5% от 2 310 рублей; ещё 2%.'+suffix,
+ ])assert.notEqual(bindRecognitionCalculatorQuery(source(text,[],fresh),fresh,b()).status,'proven',text);
+ const current=source(explicit,[],fresh);
+ assert.notEqual(bindRecognitionCalculatorQuery(structuredClone(current),fresh,b()).status,'proven');
+ assert.notEqual(bindRecognitionCalculatorQuery(current,fresh,b(),{start:0,end:explicit.length,id:'child'}).status,'proven');
+ for(const scoped of [{...fresh,checkpointHead:'current-user-result',checkpointMac:'old-signed-parent'},
+  {...fresh,ownedChoiceVersion:'pending-choice'},{...fresh,loanScheduleView:'saved-loan'}, {...fresh,globalRevision:2}])
+  assert.notEqual(bindRecognitionCalculatorQuery(source(explicit,[],scoped),scoped,b()).status,'proven');
+ assert.notEqual(bindRecognitionCalculatorQuery(source(explicit,[{id:'current',name:'Рублях',role:'account'}],fresh),fresh,b()).status,'proven');
+});
+
 test('a projected Semantic/9 percentage leaf is structural only and cannot establish amounts, output authority or input ownership',()=>{
  // This is a whole-source local receipt used as a control. It does NOT
  // issue a financial intent offer or represent a natural model result.
