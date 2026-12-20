@@ -35,10 +35,11 @@ import {isRecognitionDeterministicRuntime} from './analyzer-recognition-determin
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import { deterministicRecognitionOperations, isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
-import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion, RecognitionSelectedLoanResult } from './analyzer-recognition-calculator-binding.ts';
+import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion, RecognitionSelectedLoanResult, RecognitionDepositFrequencyGuide } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
   bindRecognitionExplicitLoanComparison, isIssuedRecognitionExplicitLoanComparison,
   bindRecognitionLoanResultQuery,isIssuedRecognitionLoanResult,recognitionLoanResultGuideText,
+  isIssuedRecognitionDepositFrequencyGuide,recognitionDepositFrequencyGuideText,
   bindRecognitionCalculatorNewTopic, isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt,
   admitRecognitionDepositIntentCandidate,isLiveRecognitionDepositIntentOffer,proveRecognitionDepositIntentOffer,recognitionDepositIntentProjectionCandidate } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionIsolatedLocalBranches, bindRecognitionLocalCalculatorExtent, isRecognitionIsolatedLocalBranches, recognitionLocalDisplayGroupLimit } from './analyzer-recognition-isolated-local-branches.ts';
@@ -670,6 +671,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let ledgerOutputChoice:ReturnType<typeof bindRecognitionLedgerOutputChoice>=null;
   let feeRoleGuide:ReturnType<typeof bindRecognitionFeeRoleGuide>=null;
   let loanResult:ReturnType<typeof bindRecognitionLoanResultQuery>=null;
+  let depositFrequency:RecognitionDepositFrequencyGuide|null=null;
   let zeroBase:ReturnType<typeof bindRecognitionZeroBaseChange>=null;
   let sectionChain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null=null;
   let sectionChainCurrent:(()=>boolean)|null=null;
@@ -962,12 +964,15 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             else if (read.status === 'proven') { proofs = [read]; if (read.mode==='standalone' && read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
             else if(!(ledgerOutputChoice=bindRecognitionLedgerOutputChoice(issuedSource,frame.basis,budget))&&
               !(feeRoleGuide=bindRecognitionFeeRoleGuide(issuedSource,frame.basis,budget))) {
+              const offerDepositFrequencyGuide=certificate===null;
               const calc = context.permitsSavingsHorizonWriter?
-                bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget):
-                bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget);
+                bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget,offerDepositFrequencyGuide):
+                bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget,offerDepositFrequencyGuide);
               const loanGap=context.permitsLoanRateCadenceWriter&&calc.status==='unresolved'?
                 proveRecognitionLoanRateCadenceSource(issuedSource,frame.basis,budget):null;
               if (calc.status === 'proven') proofs = [calc];
+              else if(calc.status==='deposit_frequency_guide'&&isIssuedRecognitionDepositFrequencyGuide(calc.guide,issuedSource))
+                depositFrequency=calc.guide;
               else if((calc.status==='clarification_pending'||calc.status==='savings_horizon_pending')&&
                 isIssuedRecognitionPendingCalculatorClarification(calc.gap,issuedSource))
                 clarification=calc.gap;
@@ -1021,6 +1026,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           sourceProofs: proofs.map(observedSourceProof) });
       }
       if((ledgerOutputChoice&&source&&isRecognitionLedgerOutputChoice(ledgerOutputChoice,source))||
+         (depositFrequency&&source&&isIssuedRecognitionDepositFrequencyGuide(depositFrequency,source))||
          (feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))||
          (loanResult?.status==='guide'&&source&&isIssuedRecognitionLoanResult(loanResult,source))||
          (month?.status==='guide'&&source&&isIssuedRecognitionMatchedMonth(month,source)))return {
@@ -1277,6 +1283,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           for(const id of lineage.statements)files.add(id);
         }
         answer=shown;
+      }else if(depositFrequency){
+        const row=staged.outcomes[0];
+        if(!source||!isIssuedRecognitionDepositFrequencyGuide(depositFrequency,source)||proofs.length||plan||dispatched||transactions.size||files.size||
+          staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;
+        answer={registryVersion,mode:'unavailable',text:recognitionDepositFrequencyGuideText};
       }else if(loanResult?.status==='guide'){
         const row=staged.outcomes[0];
         if(!source||!isIssuedRecognitionLoanResult(loanResult,source)||proofs.length||plan||dispatched||transactions.size||files.size||

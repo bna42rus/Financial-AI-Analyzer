@@ -12,6 +12,7 @@ type Workspace=Readonly<{generation:string;revision:string}>;
 type Marker={id:string;recognized:boolean;current:boolean};
 type RecognitionDisplay=Readonly<{
  version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
+ presentation?:'deposit_explanation_text';
 }>;
 const unavailable='Сохранённый расчёт недоступен. Для актуальных сумм выполните новый расчёт.';
 
@@ -58,6 +59,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  const recognitionRows=new Map(markers.filter(m=>m.recognized).map(m=>[m.id,m]));
  if(!recognitionRows.size)return state;
  let view:Readonly<Answer>|null=null,viewId:string|null=null,historical=false;
+ let depositExplanationText=false;
  if(verifyHead&&isRecognitionChat&&head.headGeneration===workspace.generation&&isRecognitionCheckpoint(head.conversation)&&
     recognitionRows.has(head.conversation.head)&&pgRevision(head.erasureRevision)&&typeof head.accessRevision==='string'&&typeof head.timezone==='string'){
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
@@ -76,6 +78,8 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      }else if(verified.expected.depositExplanationView){
       view=await reader.depositExplanationAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
+      // Set only after the signed, currently authorized parent reopens.
+      depositExplanationText=view.calculation?.kind==='deposit';
      }else if(verified.expected.loanScheduleView){
       view=await reader.loanScheduleAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
@@ -121,7 +125,8 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   return {id:m.id,question:m.question,createdAt:m.createdAt,actionId:null,
    answer:displayed??{mode:'unavailable',registryVersion:state.registryVersion,text:unavailable},
    recognitionDisplay:{version:transcriptVersion,kind:displayed?historical?'historical_read_only':'current_verified':'historical_unavailable',
-    generation:workspace.generation,observedRevision:workspace.revision}};
+    generation:workspace.generation,observedRevision:workspace.revision,
+    ...(displayed&&!historical&&depositExplanationText?{presentation:'deposit_explanation_text' as const}:{})}};
  });
  return {...state,chats:state.chats.map(chat=>chat===selected?{...chat,messages}:chat)};
 }

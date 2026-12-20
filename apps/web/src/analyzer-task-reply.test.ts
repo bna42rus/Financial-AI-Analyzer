@@ -1,6 +1,7 @@
 import {describe,expect,it} from 'vitest';
 import type {AnalyzerState,Answer,Message,PendingTask} from '../../../packages/analyzer/src/types';
-import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerTaskMessageDisplay,hasRecognitionTranscriptDisplay,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
+import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerTaskMessageDisplay,hasRecognitionTranscriptDisplay,isCurrentDepositExplanationText,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
+import {calculateFinancial} from '../../../packages/analyzer/src/calculators';
 import {knownAssistantFailureText} from '../../../packages/analyzer/src/assistant-feedback';
 import type {OverviewPoint} from '../../../packages/finance-core/src/overview';
 
@@ -175,4 +176,34 @@ it('accepts only contiguous non-overlapping pages of the saved result',()=>{
  expect(first).toHaveLength(1);
  expect(analyzerRetryableCodes.has('ASSISTANT_DELIVERY_UNKNOWN')).toBe(true);
  expect(analyzerStaleCodes.has('AI_STATE_CHANGED')).toBe(true);
+});
+
+
+describe('deposit explanation uses only the signed transcript view for text-only display',()=>{
+ const workspace={generation:task.generation,revision:'10'};
+ const calculation=calculateFinancial({kind:'deposit',principalRubles:'1000',annualRatePercent:'12',months:2,capitalization:true});
+ const current={...answer,revision:workspace.revision,calculation};
+ const result={version:'cashneuro-recognition-checkpoint/1',status:'planless',planDigest:null,historical:false,replayed:false,
+  asOfRevision:workspace.revision,understandingCalls:0};
+ const m:Message={id:task.id,question:task.text,createdAt:answer.computedAt!,answer:current,actionId:null};
+ const d={version:'cashneuro-recognition-transcript/1',kind:'current_verified',generation:workspace.generation,observedRevision:workspace.revision};
+ it('waits for the authorized transcript rather than minting an explanation marker from a planless task',()=>{
+  expect(applyAnalyzerTaskReply(state,task,{...reply,answer:current,result},workspace)).toBeNull();
+  const normal=applyAnalyzerTaskReply(state,task,{...reply,answer:current,result:{...result,status:'ok',planDigest:'a'.repeat(64)}},workspace)!;
+  expect(normal.chats[0]!.messages[0]!.answer.calculation).toBe(calculation);
+  expect(isCurrentDepositExplanationText(normal.chats[0]!.messages[0]!,workspace)).toBe(false);
+ });
+ it('only a current verified deposit display marker suppresses the native chart and details',()=>{
+  const marked={...m,recognitionDisplay:{...d,presentation:'deposit_explanation_text'}};
+  expect(isCurrentDepositExplanationText(marked,workspace)).toBe(true);
+  const regular={...m,recognitionDisplay:d};
+  expect(isCurrentDepositExplanationText(regular,workspace)).toBe(false);
+  expect(isCurrentDepositExplanationText(m,workspace)).toBe(false);
+  expect(isCurrentDepositExplanationText(marked,{...workspace,revision:'11'})).toBe(false);
+  const historical={...marked,recognitionDisplay:{...marked.recognitionDisplay,kind:'historical_unavailable'}};
+  expect(isCurrentDepositExplanationText(historical,workspace)).toBe(false);
+  expect(isCurrentDepositExplanationText({...marked,actionId:'changed'},workspace)).toBe(false);
+  const loan={...marked,answer:{...current,calculation:calculateFinancial({kind:'loan',principalRubles:'1000',annualRatePercent:'12',months:2,payment:'annuity'})}};
+  expect(isCurrentDepositExplanationText(loan,workspace)).toBe(false);
+ });
 });

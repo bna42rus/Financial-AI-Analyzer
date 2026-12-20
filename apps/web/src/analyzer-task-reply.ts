@@ -78,6 +78,15 @@ export function analyzerTaskMessageDisplay(message:Message,basis:LiveWorkspace):
  return 'waiting_for_state';
 }
 
+/** Display-only state-server marker, never inferred from prose or local
+ * calculation data. Expiry disables it together with the whole projection. */
+export function isCurrentDepositExplanationText(message:Message,basis:LiveWorkspace):boolean{
+ const d=(message as Message&{recognitionDisplay?:unknown}).recognitionDisplay,a=message.answer;
+ return record(d)&&d.presentation==='deposit_explanation_text'&&d.kind==='current_verified'&&
+  analyzerTaskMessageDisplay(message,basis)==='normal'&&a.mode==='deterministic'&&a.calculation?.kind==='deposit'&&
+  ![a.query,a.analysis,a.result,a.widget,a.report,a.sources,a.proposal].some(v=>v!==undefined);
+}
+
 /** Render a committed response while the full chat state refreshes. Historical
  * replay is the sole read-only exception: it does not advance quota/state and
  * the label lasts only until the live workspace or transcript is refreshed. */
@@ -107,6 +116,9 @@ export function applyAnalyzerTaskReply<T extends AnalyzerState>(state:T,task:Pen
  const baseMessage:Message=existing??{id:task.id,question:task.text,answer:reply.answer,createdAt,actionId:null};
  let message:Message&{recognitionDisplay?:Record<string,string>}=baseMessage;
  if(record(reply.result)&&reply.result.version===recognitionCheckpoint){
+  // A planless deposit overlay may only display after the state endpoint
+  // reopens the signed view. Never mint its text-only marker here.
+  if(reply.result.status==='planless'&&reply.answer.calculation?.kind==='deposit')return null;
   // The committed Recognition response is authoritative only at the data
   // revision that actually calculated it. Do not optimistically display old
   // numbers as current while the matching analyzer-state request is in flight.

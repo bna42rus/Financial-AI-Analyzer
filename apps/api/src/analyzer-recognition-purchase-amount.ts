@@ -66,7 +66,8 @@ const rows=(p:Period,op:Op,value:JsonObject):JsonObject=>({rows:{and:[
   {field:'operationAmount',op,value:{basis:'absolute_operation',unit:'RUB',...value}}]}});
 const atom=(id:string,kind:Atom['kind'],path:Atom['path'],normalized:JsonValue,unit:string|null=null):Atom=>({
   branch:nodeId,owner:'ledger',role:id,kind,path,normalized,unit,polarity:'positive',scope:'known_workspace_accounts'});
-const listActions=new Set(['покажи','покажите','выведи','выведите','отобрази','отобразите','список','покажи мне','выведи мне']);
+const listCommands=new Set(['покажи','покажите','выведи','выведите','отобрази','отобразите','покажи мне','выведи мне']);
+const listNouns=new Set(['список']);
 const sumActions=new Set(['посчитай','посчитайте','подсчитай','рассчитай','рассчитайте','вычисли']);
 type Core={span:Span;purchase:Span;presentation:Span;view:RecognitionPurchaseAmountView;grouping:'operation'|'none'};
 function cores(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):Core[]{
@@ -76,12 +77,13 @@ function cores(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):
     ['покупка','покупки','оплата товара'].includes(words(x)));
   // Registered "покупки" alone denotes a list, never a count/total or a bank category.
   for(const p of purchases)out.push({span:extent(p.start,p.end),purchase:p,presentation:p,view:'purchase_list',grouping:'operation'});
-  // Genitive plural is an explicit nominal inflection ONLY after the proven
-  // sum noun; don't stem arbitrary entities or silently extend the dictionary.
+  // Bind the exact genitive only after an independently proved sum or list
+  // noun. It is not a generic purchase term or a merchant/category alias.
   const genitives=Array.from(text.matchAll(/(?<![\p{L}\p{M}\p{N}_])покупок(?![\p{L}\p{M}\p{N}_])/giu),
     x=>extent(x.index,x.index+x[0].length));
   const actions=lexical.filter(x=>!x.quoted&&x.kind==='action'&&
-    (x.key==='read'&&listActions.has(words(x))||x.key==='compute'&&sumActions.has(words(x))));
+    (x.key==='read'&&listCommands.has(words(x))||x.key==='compute'&&sumActions.has(words(x))));
+  const lists=lexical.filter(x=>!x.quoted&&x.kind==='action'&&x.key==='read'&&listNouns.has(words(x)));
   const sums=lexical.filter(x=>!x.quoted&&x.kind==='operation'&&x.key==='sum'&&['сумму','общая сумма','сумма'].includes(words(x)));
   for(const s of sums) for(const p of genitives){
     budget.tick();
@@ -92,7 +94,17 @@ function cores(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):
       if(a.end<=s.start&&!fold(text.slice(a.end,s.start)))out.push({span:extent(a.start,p.end),purchase:p,presentation:s,view:'purchase_sum',grouping:'none'});
     }
   }
-  for(const a of actions)for(const p of purchases){
+  for(const list of lists)for(const p of genitives){
+    budget.tick();
+    if(list.end>=p.start||!ws.test(text[list.end]??'')||fold(text.slice(list.end,p.start))!=='')continue;
+    out.push({span:extent(list.start,p.end),purchase:p,presentation:list,view:'purchase_list',grouping:'operation'});
+    for(const a of actions){
+      budget.tick();
+      if(a.key!=='read'||a.end>=list.start||!ws.test(text[a.end]??'')||fold(text.slice(a.end,list.start)))continue;
+      out.push({span:extent(a.start,p.end),purchase:p,presentation:list,view:'purchase_list',grouping:'operation'});
+    }
+  }
+  for(const a of [...actions,...lists])for(const p of purchases){
     budget.tick();
     if(a.end>p.start||a.key!=='read')continue;
     const between=fold(text.slice(a.end,p.start));

@@ -35,3 +35,26 @@ establishes signed native parents with explicit monthly cadence, then uses
 the eight untouched original explanation questions and assertions through
 HTTP/PostgreSQL. This does not claim public 10A acceptance, independent 10B,
 or coverage of explanations for other financial families.
+
+## Local connected-browser witness
+
+With the already installed Chromium and a disposable loopback PostgreSQL 18, run from `apps/api` on the clean exact checkout:
+
+```sh
+PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/absolute/path/to/local/chromium \
+node --import tsx test/run-recognition-deposit-explanation-browser-diagnostic.ts "$(git rev-parse HEAD)" desktop
+```
+
+`mobile` is Chromium viewport/touch emulation, not real Safari. This witness
+reads the pinned `deposit-explain-immutable-baseline` public scenario. It sees
+the unchanged opening still without a native parent and separately uses an
+explicit **authored** monthly-capitalization opening. Its two following view
+utterances and 16 original view predicates stay unchanged. The typed task and
+transcript answer still carry the same authorized calculation; the read-only
+transcript marker suppresses the otherwise duplicated chart and input details
+only after the current signed explanation has been reopened. The native
+calculation retains its real chart. This report also covers default reader vs
+writer, a separately signed-in outsider, a revoked parent, and a causal
+question without a fabricated answer. It uses no financial execution for a
+view and no external network calls. Exit 2 means diagnostic output with
+admission still `BLOCKED`: no formal 10A/T8 or independent 10B.

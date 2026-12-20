@@ -45,6 +45,30 @@ test('independent source order, group, amount/scale/currency and exact decimal b
   const number=scaled.obligations.find(o=>o.id==='minor')!;assert.equal(scaledText.slice(number.start,number.end),'1,25 тыс.');
   const eq=result(q('ровно 0,01 ₽'));assert.equal(eq.status,'proven');assert.equal(eq.filter.amountFrom,'1');assert.equal(eq.filter.amountThrough,'1');
 });
+test('an explicit registered list noun owns the row selection independently of the threshold or command',()=>{
+ for(const [text,op,minor] of [
+  ['Список покупок дороже 1200 ₽ за январь 2024','gt','120000'],
+  ['Выведите список покупок за январь 2024 ровно 1 200,01 рубля','eq','120001'],
+  ['За январь 2024 покажите список покупок от тысячи рублей','gte','100000'],
+  ['Список покупок за январь 2024, которые строго дешевле 1250 рублей','lt','125000'],
+ ] as const){
+  const p=result(text);assert.equal(p.status,'proven',text);
+  assert.equal(p.view,'purchase_list');assert.equal(p.grouping,'operation');assert.equal(p.op,op);assert.equal(p.minor,minor);
+  assert.deepEqual(p.period,{start:'2024-01-01',end:'2024-02-01'});
+  const view=p.obligations.find(o=>o.id==='view');assert.ok(view);
+  assert.equal(text.slice(view.start,view.end).toLowerCase(),'список');
+  const subject=p.obligations.find(o=>o.id==='subject');assert.ok(subject);assert.equal(text.slice(subject.start,subject.end),'покупок');
+  assert.deepEqual(p.node.requestedOutputs,[recognitionResultKey]);
+ }
+ for(const text of ['Список доходных операций за январь 2024 от 1200 ₽','Покажи список расходов за январь 2024 от 1200 ₽',
+  'Посчитай список покупок за январь 2024 от 1200 ₽','Покажи список покупок за январь 2024',
+  'Покажи список покупок Т-Банка за январь 2024 от 1200 ₽','Покажи список покупок за январь 2024 от 1200 ₽ с номерами',
+  'Тот же список покупок от 1200 ₽','Покажи список покупок за январь 2024 от 1200 ₽ и сумму']){
+  assert.equal(result(text).status,'unresolved',text);
+ }
+ const noAdapter={...base};delete noAdapter.purchaseAmountAdapter;
+ assert.equal(result('Список покупок за январь 2024 от 1200 ₽',noAdapter).status,'unresolved');
+});
 test('no dropped filters, signs, FX, precision, ranges, quotes, commands, ambiguous roles or unproved calendar',()=>{
   for(const text of ['Расходы за октябрь 2026 свыше 1000 рублей.', q('от -1200 рублей'),q('от +1200 рублей'),
     q('не меньше минус пяти рублей'),q('от 2,001 ₽'),q('от 92233720368547758,08 ₽'),q('больше 92233720368547758,07 ₽'),

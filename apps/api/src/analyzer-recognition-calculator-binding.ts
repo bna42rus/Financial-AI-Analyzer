@@ -92,6 +92,14 @@ export function recognitionCalculatorClarificationPrompt(gap:RecognitionPendingC
 const savingsHorizonKnown=new Set(['savings.target','savings.initialCapital','savings.annualRate']);
 const firstGapKeys = new Set(['deposit.annualRate','deposit.months']);
 const firstGapDraftFields = new Set(['deposit.principal','deposit.capitalization',...firstGapKeys]);
+const depositKnownFrequencyFields=new Set(['deposit.principal','deposit.annualRate','deposit.months','deposit.monthlyAddition']);
+export type RecognitionDepositFrequencyGuide=Readonly<{frame:RecognitionSourceFrame;frequencyMissingAt:Span}>;
+const depositFrequencyGuides=new WeakMap<RecognitionDepositFrequencyGuide,RecognitionExtractionSource>();
+export const isIssuedRecognitionDepositFrequencyGuide=(guide:RecognitionDepositFrequencyGuide,source:RecognitionExtractionSource)=>
+  depositFrequencyGuides.get(guide)===source&&isIssuedRecognitionExtractionSource(source);
+export const recognitionDepositFrequencyGuideText='Как часто капитализируются проценты по вкладу? Повторите сумму, годовую ставку и срок. '+
+  'Если проценты прибавляются каждый месяц, укажите «с ежемесячной капитализацией». '+
+  'Если они вовсе не прибавляются к сумме вклада, укажите «без капитализации». Другую частоту этот расчёт не поддерживает.';
 
 /** This only establishes an in-process source-backed question target. It is
  * not a historical witness, calculable node, allowance to insert defaults,
@@ -335,7 +343,7 @@ function enumSlot(meta:Owner, key:string, hit:Lex, t:string) {
 // Terms may be reordered where the preposition disambiguates the role; no
 // unbound number, alternative owner, payment schedule or bank offer is inferred.
 function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Owner, lex:readonly Lex[],
-  h:Span,end:number,budget:RecognitionWorkBudget,gaps?:LoanRateGap[]):Slot[]|null {
+  h:Span,end:number,budget:RecognitionWorkBudget,gaps?:LoanRateGap[],missingFrequency?:Span[]):Slot[]|null {
   const t=source.evidence.text, seen=new Set<string>(), slots:Slot[]=[];
   let at=trim(t,h.end,end).start;
   if(at===h.end||at>=end)return null;
@@ -395,10 +403,22 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
           if(nouns.length===1)h.span={start:at,end:nouns[0]!.end};
         }
       }
-      if(hits.length!==1||seen.has(enumeration))return null;
-      const {span,value}=hits[0]!;
-      slots.push({key:enumeration,normalized:value!,native:value!,sourceUnit:null,roleSpan:span,valueSpan:span});
-      seen.add(enumeration);at=span.end;
+      if(seen.has(enumeration))return null;
+      const bare=missingFrequency&&owner==='deposit'&&!hits.length&&/^с[ \t\u00a0\u202f]+(?=капитализацией(?=$|[ \t\u00a0\u202f,]))/iu.exec(t.slice(at,end));
+      const subject=bare&&lex.filter(x=>x.kind==='subject'&&x.key==='capitalization'&&x.start===at+bare[0].length&&
+        fold(t.slice(x.start,x.end))==='капитализацией');
+      if(subject&&subject.length===1){
+        // Presence is not a monthly setting or a scalar value. Consume only
+        // this unqualified source clause, preserving every separate term.
+        missingFrequency!.push({start:at,end:subject[0]!.end});
+        at=subject[0]!.end;
+      }else{
+        if(hits.length!==1)return null;
+        const {span,value}=hits[0]!;
+        slots.push({key:enumeration,normalized:value!,native:value!,sourceUnit:null,roleSpan:span,valueSpan:span});
+        at=span.end;
+      }
+      seen.add(enumeration);
     }
     const last=at;
     at=trim(t,at,end).start;
@@ -494,7 +514,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
   observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void,
   observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void,depositIntentDraft?:DepositIntentDraftCapture,
   extraScope?:Readonly<{kind:'goal-budget-income-basis';capture:(proof:RecognitionGoalBudgetIncomeDraftSource)=>void}|
-   {kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}>) {
+   {kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}|{kind:'deposit-frequency-guide'}>) {
+  const guideDepositFrequency=extraScope?.kind==='deposit-frequency-guide'&&!segment&&!newTopic&&!observeLoanRateGap&&!observePrincipalRef&&
+    !observeLoanTermsDraft&&!depositIntentDraft&&(missingMode==='deposit-v1'||missingMode==='savings-horizon-writer');
   const observeGoalBudgetIncomeDraft=extraScope?.kind==='goal-budget-income-basis'?extraScope.capture:undefined;
   const ownsLoanComparison=extraScope?.kind==='owned-loan-comparison';
   const loanResult=extraScope?.kind==='loan-result'?extraScope.scope:undefined;
@@ -627,7 +649,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||x.owner===insuranceOwner)&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
-    const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[];
+    const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[], unqualifiedDepositFrequency:Span[]=[];
     let budgetIncomeUnknown:BudgetIncomeBasisUnknown|undefined;
     if(named.size===1){
       const title=named.values().next().value!; owner=title.owner; head=title.head;const h=head;
@@ -640,7 +662,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       return unresolved('ambiguous_source');
     }else if(!named.size&&heads.length===1&&heads[0]!.kind==='subject'&&['loan','deposit'].includes(heads[0]!.key)){
       const h=heads[0]!;owner=h.key;head=h;
-      const natural=nominalTerms(source,owner,owners.get(owner)!,lex,h,after.end,budget,observeLoanRateGap&&!segment?unqualifiedRates:undefined);
+      const natural=nominalTerms(source,owner,owners.get(owner)!,lex,h,after.end,budget,observeLoanRateGap&&!segment?unqualifiedRates:undefined,
+        guideDepositFrequency?unqualifiedDepositFrequency:undefined);
       if(!natural)return unresolved('unproved_product_terms');bound.push(...natural);
     }else{
       if(named.size)return unresolved('ambiguous_calculator_owner');
@@ -756,6 +779,13 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         principalReference=reference;
         continue;
       }
+      const depositFrequencyLabel=guideDepositFrequency&&owner==='deposit'&&shortProductFields&&label&&matches.length===1&&
+        matches[0]!.key==='deposit.capitalization'&&labelFold(t.slice(label.start,label.end))==='капитализация'&&
+        /^[ 	]*(?:да|есть)[ 	]*$/iu.test(t.slice(f.start+explicit+1,f.end));
+      if(depositFrequencyLabel){
+        unqualifiedDepositFrequency.push(f);
+        continue;
+      }
       const options:Assignment[]=[];
       for(const m of matches){
         const role=meta.roles.get(m.key)!; if(role.indexed||role.members.length!==1)continue;
@@ -836,9 +866,19 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(categoryShadow&&!bound.some(x=>x.dischargesCategoryShadow))return unresolved('ambiguous_source');
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
     if(prepayments&&missing.length)return unresolved('loan_prepayment_requires_complete_terms');
-    if(missing.length&&bound.some(x=>x.normalization===abbreviatedMoneyScalePolicy))
-      return unresolved('scaled_money_requires_complete_calculator');
     const gapKey=missing[0]?.[0], loanRate=unqualifiedRates.length===1?unqualifiedRates[0]:undefined;
+    const frequency=unqualifiedDepositFrequency[0],designDepositFrequency=guideDepositFrequency&&owner==='deposit'&&
+      meta.variant==='registered'&&!!frequency&&unqualifiedDepositFrequency.length===1&&missing.length===1&&gapKey==='deposit.capitalization'&&
+      bound.every(x=>depositKnownFrequencyFields.has(x.key)&&(
+        x.key==='deposit.annualRate'?x.sourceUnit==='percent_per_year':
+        x.key==='deposit.principal'?x.sourceUnit==='RUB':
+        x.key==='deposit.monthlyAddition'?['RUB','money_per_month'].includes(x.sourceUnit??''):true))&&
+      !e.incomplete.length&&!e.lexical.some(x=>x.quoted||x.kind==='entity'&&overlap(body,x));
+    // A conflicting, partial or repeated unqualified term never falls
+    // through to ordinary execution or a different persisted C06 target.
+    if(frequency&&!designDepositFrequency)return unresolved('deposit_frequency_unproved');
+    if(missing.length&&!designDepositFrequency&&bound.some(x=>x.normalization===abbreviatedMoneyScalePolicy))
+      return unresolved('scaled_money_requires_complete_calculator');
     const disjointBudgetCommitments=observeGoalBudgetIncomeDraft&&bound.find(x=>x.key===budgetCommitments&&x.budgetDisjointCommitments);
     const designBudgetIncomeBasis=!!observeGoalBudgetIncomeDraft&&!!budgetIncomeUnknown&&!!disjointBudgetCommitments&&
       missing.length===1&&gapKey===budgetIncome&&bound.length===goalBudgetOtherFields.size&&bound.every(x=>
@@ -864,7 +904,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       bound.every(x=>savingsHorizonKnown.has(x.key)&&!x.normalization);
     // C06 v1 is still deposit-only and cannot carry the separate
     // decimal-year provenance. Savings horizon uses a distinct draft version.
-    if(missing.length&&!designBudgetIncomeBasis&&!designSavingsHorizon&&!designLoanCadence&&!designPrincipalRef&&!designLoanTerms&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
+    if(missing.length&&!designDepositFrequency&&!designBudgetIncomeBasis&&!designSavingsHorizon&&!designLoanCadence&&!designPrincipalRef&&!designLoanTerms&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
         !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key)||
           x.normalization===exactDecimalYearTermPolicy)))
       return unresolved('missing_calculator_role');
@@ -897,6 +937,20 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     for(const x of bound){
       const path=['parameters',x.key];add(x.key+':role','parameter',path,x.normalized,x.key,x.sourceUnit,x.roleSpan,x.normalization);
       add(x.key+':value','parameter',path,x.normalized,x.key,x.sourceUnit,x.valueSpan,x.normalization);
+    }
+    if(designDepositFrequency&&frequency){
+      const role=missing[0]?.[1],member=role?.members[0],shape=member?.schema;
+      if(role?.indexed||role?.members.length!==1||member?.name!=='capitalization'||shape?.role!=='deposit.capitalization'||
+        shape.type!=='boolean'||typeof native.principalRubles!=='string'||
+        calculatorRublesMinor(native.principalRubles)==='0'||typeof native.annualRatePercent!=='string')
+        return unresolved('unregistered_deposit_frequency_target');
+      calculatorRateBasisPoints(native.annualRatePercent);
+      add('unqualified-capitalization','intent',['action'],meta.surface.action,
+        'capitalization_frequency_unspecified',null,frequency);
+      if(!verifyCalculatorSourceClaims(semantic.tasks[0]!,obligations,source,budget))return unresolved('calculator_coverage_unknown');
+      const guide:RecognitionDepositFrequencyGuide=freezeRecognitionValue({frame:source.frame,frequencyMissingAt:frequency});
+      depositFrequencyGuides.set(guide,source);
+      return {status:'deposit_frequency_guide' as const,guide};
     }
     if(designBudgetIncomeBasis&&budgetIncomeUnknown&&disjointBudgetCommitments){
       const shape=recognitionCalculatorSlot(meta.key,meta.variant,[budgetIncome],budget)?.slot;
@@ -1266,7 +1320,7 @@ export function recognitionLoanResultGuideText(guide:LoanResultGuide){
  * source, never for a segment or relationship. */
 export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment) {
   const bound=bindCalculatorSource(source,basis,budget,segment);
-  return bound.status==='clarification_pending'||bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?
+  return bound.status==='deposit_frequency_guide'||bound.status==='clarification_pending'||bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?
     unresolved('missing_calculator_role'):bound;
 }
 /** Isolated fresh-task proof. The C04 caller can opt in, but this adapter
@@ -1279,15 +1333,18 @@ export function bindRecognitionCalculatorNewTopic(source:RecognitionExtractionSo
  const result=bindCalculatorSource(source,basis,budget,{...topic.body,id:'calculator'},'none',undefined,topic);
  return result.status==='proven'?result:unresolved('unproved_new_topic_calculator');
 }
-export function bindRecognitionCalculatorOrClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget) {
-  const bound=bindCalculatorSource(source,basis,budget,undefined,'deposit-v1');
+const depositFrequencyScope=Object.freeze({kind:'deposit-frequency-guide' as const});
+export function bindRecognitionCalculatorOrClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,allowPlanlessDepositFrequencyGuide=false) {
+  const bound=bindCalculatorSource(source,basis,budget,undefined,'deposit-v1',undefined,undefined,undefined,undefined,undefined,
+    allowPlanlessDepositFrequencyGuide?depositFrequencyScope:undefined);
   return bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?unresolved('missing_calculator_role'):bound;
 }
 
 /** Separate opt-in writer entry point. End-to-end source binding is the same
  * pass as for complete calculators and /1; it never rescans or calls a model. */
-export function bindRecognitionCalculatorWithSavingsHorizon(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
-  const bound=bindCalculatorSource(source,basis,budget,undefined,'savings-horizon-writer');
+export function bindRecognitionCalculatorWithSavingsHorizon(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,allowPlanlessDepositFrequencyGuide=false){
+  const bound=bindCalculatorSource(source,basis,budget,undefined,'savings-horizon-writer',undefined,undefined,undefined,undefined,undefined,
+    allowPlanlessDepositFrequencyGuide?depositFrequencyScope:undefined);
   return bound.status==='savings_horizon_source_proof'?unresolved('missing_calculator_role'):bound;
 }
 

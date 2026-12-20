@@ -6,21 +6,27 @@ import type {syntheticRecognitionCalendar} from './recognition-synthetic-window-
 
 /** Owned synthetic source fixture. Statement signing is checked against the
  * independently prescribed row and scope; no real user data can enter here. */
-export async function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:'01'|'03'|'05',signed:'one'|'all',minor='-120001'){
-const from='2024-'+month+'-01',through='2024-'+month+'-31';
+export async function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:'01'|'03'|'05',signed:'one'|'all',minor='-120001',extraMinors:readonly string[]=[]){
+  assert.ok(extraMinors.length<=50);
+  const from='2024-'+month+'-01',through='2024-'+month+'-31';
   const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
   const date={precision:'day' as const,date:'2024-'+month+'-15'};
-  const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{
-    accountId,operationDate:date,postedDate:date,amountMinor:minor,currency:'RUB',merchantText:'Приватный синтетический продавец',
+  const transactions:{id:string;observationId:string;minor:string}[]=[];
+  for(const amountMinor of [minor,...extraMinors]){
+   const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{
+    accountId,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:'Приватный синтетический продавец',
     description:'Синтетическое содержимое выписки',bankCategory:'Учебные расходы',bankRefHmac:null,
     versions:{parser:'synthetic-expense-loan-1',normalizer:'1',sanitizer:'1'},
   },'purchase');
-  const now=await financeView(db,user);
-  await editFinance(db,user,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
+   const now=await financeView(db,user);
+   await editFinance(db,user,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
     intent:{kind:'operation',id:transactionId,patch:{role:'expense',categoryId:null,subcategoryId:null}}});
-  const physical=(await db.query("SELECT source_observation_id FROM finance.transaction WHERE user_id=$1 AND id=$2",
-    [user,transactionId])).rows[0];
-  assert.ok(physical?.source_observation_id);
+   const physical=(await db.query("SELECT source_observation_id FROM finance.transaction WHERE user_id=$1 AND id=$2",
+     [user,transactionId])).rows[0];
+   assert.ok(physical?.source_observation_id);
+   transactions.push({id:transactionId,observationId:physical.source_observation_id,minor:amountMinor});
+  }
+  assert.equal(new Set(transactions.map(t=>t.id)).size,transactions.length);
   await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",
     [user,batch,workspace.generation,randomUUID()]);
   const files:string[]=[];
@@ -33,15 +39,17 @@ const from='2024-'+month+'-01',through='2024-'+month+'-31';
     await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
       statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
       VALUES($1,$2,$3,$4,'tbank',$5,$6,false,$7,$8,'operation',$6,true,$9)`,
-      [user,file,batch,index+1,file.replace(/-/gu,'').repeat(2),Number(used),from,through,used?null:account.id]);
-    if(used)await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
-      VALUES($1,$2,$3,1,'imported','existing',$4,'bank_account',repeat('d',64),'debit')`,
-      [user,randomUUID(),file,physical.source_observation_id]);
+      [user,file,batch,index+1,file.replace(/-/gu,'').repeat(2),used?transactions.length:0,from,through,used?null:account.id]);
+    if(used)for(const [i,t] of transactions.entries()){
+      await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+        VALUES($1,$2,$3,$4,'imported','existing',$5,'bank_account',repeat('d',64),'debit')`,
+        [user,randomUUID(),file,i+1,t.observationId]);
+    }
     if(signed==='all'||used)seeds.push({fileId:file,accountId:account.id,from,through,
-      rows:used?[{ordinal:1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:minor}]:[]});
+      rows:used?transactions.map((t,i)=>({ordinal:i+1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:t.minor})):[]});
   }
   assert.equal(workspace.accounts.length,2);
   assert.ok(emptyFile);
   await authority.record(db,user,workspace.generation,seeds);
-  return {files:files.sort(),transactionId,batch,emptyFile,seeds,from,through};
+  return {files:files.sort(),transactionId:transactions[0]!.id,transactionIds:transactions.map(t=>t.id),batch,emptyFile,seeds,from,through};
 }

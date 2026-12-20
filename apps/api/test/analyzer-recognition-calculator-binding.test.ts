@@ -1,7 +1,8 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
+import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
+  isIssuedRecognitionDepositFrequencyGuide, recognitionDepositFrequencyGuideText, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
 import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
 import { readFileSync } from 'node:fs';
 import { proposeRecognitionFiniteRubleAmountAt, proposeRecognitionScalarAt } from '../src/analyzer-recognition-literal.ts';
@@ -206,6 +207,53 @@ test('fully specified nominal product forms bind the same registry roles without
     'Открой вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.',
     '10% от 100000 рублей','Вклад 100000 рублей','Вклад 100000 рублей в моём банке',
   ])assert.equal(val(text).status,'unresolved',text);
+});
+
+test('one unknown capitalization frequency becomes only a source-bound planless deposit guide',()=>{
+ const examples=[
+  ['Вклад 7000 рублей под 12% годовых на 2 месяца с капитализацией.','с капитализацией'],
+  ['Вычисли депозит 6000 рублей на шесть месяцев, с капитализацией, под 7,5 процентов в год','с капитализацией'],
+  ['Рассчитай вклад: сумма вклада: 9000 рублей; ставка вклада: 11% годовых; срок вклада: 3 месяца; капитализация: да','капитализация: да'],
+  ['Рассчитай депозит: срок: 5 месяцев; ставка: 8% годовых; ежемесячное пополнение: 100 рублей в месяц; сумма: 7000 рублей; капитализация: есть','капитализация: есть'],
+ ] as const;
+ for(const [text,span] of examples){
+  const issued=source(text);
+  assert.equal(bindRecognitionCalculatorQuery(issued,basis,b()).status,'unresolved');
+  assert.equal(bindRecognitionCalculatorOrClarification(issued,basis,b()).status,'unresolved');
+  for(const bind of [bindRecognitionCalculatorOrClarification,bindRecognitionCalculatorWithSavingsHorizon]){
+   const result=bind(issued,basis,b(),true);
+   assert.equal(result.status,'deposit_frequency_guide',text+' '+JSON.stringify(result));
+   assert.deepEqual(Object.keys(result.guide).sort(),['frame','frequencyMissingAt']);
+   assert.equal(text.slice(result.guide.frequencyMissingAt.start,result.guide.frequencyMissingAt.end),span);
+   assert.equal(isIssuedRecognitionDepositFrequencyGuide(result.guide,issued),true);
+   assert.equal(isIssuedRecognitionDepositFrequencyGuide(structuredClone(result.guide),issued),false);
+  }
+  assert.equal(bindRecognitionCalculatorOrClarification(issued,{...basis,globalRevision:2},b(),true).status,'unresolved');
+  retireRecognitionExtractionSource(issued);
+  assert.equal(bindRecognitionCalculatorOrClarification(issued,basis,b(),true).status,'unresolved');
+ }
+ assert.match(recognitionDepositFrequencyGuideText,/Повторите сумму, годовую ставку и срок/u);
+ assert.match(recognitionDepositFrequencyGuideText,/Другую частоту этот расчёт не поддерживает/u);
+});
+
+test('a deposit guide cannot assign a supported setting, hide unsupported cadence or reuse absent terms',()=>{
+ const base='Вклад 1000 рублей под 12% годовых на 2 месяца';
+ const named='Рассчитай вклад: сумма: 1000 рублей; ставка: 12% годовых; срок: 2 месяца';
+ for(const text of ['Ежемесячно','Капитализация: ежемесячная',
+  ...['с еженедельной капитализацией','с ежедневной капитализацией','с ежеквартальной капитализацией',
+   'с ежегодной капитализацией','с капитализацией раз в квартал','с капитализацией и комиссией',
+   'с капитализацией без капитализации','с капитализацией или без капитализации','с капитализацией, с капитализацией',
+   '«с капитализацией»','с капитализацией по моему счёту'].map(t=>base+' '+t),
+  base.replace('годовых','в месяц')+' с капитализацией',base.replace('12% годовых','0%')+' с капитализацией',
+  base.replace('1000 рублей','0 рублей')+' с капитализацией',base.replace('1000 рублей','1000 долларов')+' с капитализацией',
+  base.replace('на 2 месяца','')+' с капитализацией',named+'; капитализация: да; капитализация: ежемесячная',
+ ]) assert.equal(bindRecognitionCalculatorOrClarification(source(text),basis,b(),true).status,'unresolved',text);
+ for(const [term,expected] of [['с ежемесячной капитализацией',true],['без капитализации',false]] as const){
+  const exact=bindRecognitionCalculatorOrClarification(source(base+' '+term),basis,b(),true);
+  assert.equal(exact.status,'proven');assert.equal(exact.node.parameters?.['deposit.capitalization'],expected);
+ }
+ const collision=source(base+' с капитализацией',[{name:'капитализацией',role:'category',id:'owned'}]);
+ assert.equal(bindRecognitionCalculatorOrClarification(collision,basis,b(),true).status,'unresolved');
 });
 
 test('fixed native loan proves exact stated zero and exact whole-year duration while retaining both literal source units',()=>{
