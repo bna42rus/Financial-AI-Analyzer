@@ -27,7 +27,7 @@ const anchor='2026-12-01 00:00:00+00', asOf='2026-12-19T13:00:00.000Z';
 const global={revision:0,filter:{},touched:{}}, input={now:asOf,date:'2026-12-19',timezone:'Europe/Moscow',global};
 const amounts={id:oid,revision:'2',enabled:false,entry:{label:'Аренда',kind:'mandatory',certainty:'conditional',amountRubles:'120.25',firstDate:'2026-12-01',repeat:'once'}};
 const socket='/tmp/disposable-sim/socket',database='finance_security_test_1234567890abcdef';
-const stamp={database,oid:'22',started:'2026-12-19 17:00:00+00',socket};
+const stamp={database,oid:'22',started:'2026-12-19 17:00:00+00'};
 const key=Buffer.alloc(32,19), certificate='a'.repeat(64), binding={provider:'synthetic'};
 const original='Покажи сохранённые обязательства', b=()=>recognitionWorkBudget(1000,()=>0);
 const quota={available:false,limit:null,used:0,remaining:null,periodStart:null,resetAt:null,warning:null};
@@ -139,7 +139,7 @@ test('actual-edge seam distinguishes locked empty from denied scope and checks e
 });
 
 test('lost COMMIT acknowledgement is promoted only by the still-current, durable, verified replay',async()=>{
- const row=await fixture(),good=dbFixture(row),pool={query:good.db.query} as unknown as Pool;
+ const row=await fixture(),good=dbFixture(row),pool={query:good.db.query,options:{host:socket,database}} as unknown as Pool;
  const f=await createSyntheticPlannedObligationFixture(pool,socket,database);assert.ok(f);
  const cap=f.seal(scope,requestId);assert.ok(cap);
  const token=id(90),fingerprint=row.receipt.fingerprint;

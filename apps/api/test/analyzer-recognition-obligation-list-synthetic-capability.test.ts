@@ -12,21 +12,28 @@ const id=(n:number)=>'aaaa0000-0000-4000-8000-'+String(n).padStart(12,'0');
 const scope={ownerId:'synthetic-reader',chatId:id(1),chatEpoch:id(2),generation:id(3)};
 const head={version:recognitionCheckpointVersion,head:id(7),mac:'a'.repeat(64)} as const;
 const socket='/tmp/dot-disposable/socket',database='finance_security_test_1234567890abcdef';
-const start={socket,database,oid:'12345',started:'2026-12-19 14:02:13+02'};
+const start={database,oid:'12345',started:'2026-12-19 14:02:13+02'};
 const fingerprint='c'.repeat(64),token=id(90);
 function seam(){
  let state:typeof start|null=start,queries=0;
  const query=async(sql:string)=>{
   assert.match(sql,/current_user='finance_api'/u);assert.match(sql,/inet_server_addr\(\) IS NULL/u);
-  assert.match(sql,/current_setting\('listen_addresses'\)=''/u);
+  assert.match(sql,/inet_client_addr\(\) IS NULL/u);
+  assert.doesNotMatch(sql,/unix_socket_directories|listen_addresses/u);
   queries++;return {rows:state?[state]:[]};
  };
- return {pool:{query} as unknown as Pool,db:{query} as unknown as PoolClient,
+ return {pool:{query,options:{host:socket,database}} as unknown as Pool,db:{query} as unknown as PoolClient,
   queries:()=>queries,changed:(row:typeof state)=>{state=row;}};
 }
 
 test('synthetic authorization only accepts the sealed owner/chat/epoch/generation/ID and the exact database and committed head',async()=>{
  const s=seam(),fixture=await createSyntheticPlannedObligationFixture(s.pool,socket,database);assert.ok(fixture);
+ for(const options of [{host:'/tmp/other'},{database:'postgres'},{connectionString:'postgres://localhost/postgres'}]){
+  const other=seam();
+  Object.assign(other.pool.options,options);
+  assert.equal(await createSyntheticPlannedObligationFixture(other.pool,socket,database),null);
+  assert.equal(other.queries(),0);
+ }
  const cap=fixture.seal(scope,id(7));assert.ok(cap);assert.equal(fixture.seal(scope,id(7)),null);
  const check=(actor=scope,request=id(7))=>verifySyntheticPlannedObligationCapability(cap,s.pool,s.db,actor,request);
  assert.equal(await check(),true);
@@ -48,7 +55,10 @@ test('synthetic authorization only accepts the sealed owner/chat/epoch/generatio
  assert.equal(await verifySyntheticPlannedObligationCapability(cap,seam().pool,s.db,scope,id(7),head),false);
  assert.equal(await verifySyntheticPlannedObligationCapability(undefined,s.pool,s.db,scope,id(7),head),false);
  assert.equal(s.queries(),before,'foreign/fake requests are rejected before the connection');
- for(const next of [{...start,oid:'299'}, {...start,started:'2026-12-19 14:03:13+02'}, {...start,socket:'/tmp/other'},null]){
+ Object.assign(s.pool.options,{host:'/tmp/other'});
+ assert.equal(await check(),false);
+ Object.assign(s.pool.options,{host:socket});
+ for(const next of [{...start,oid:'299'}, {...start,started:'2026-12-19 14:03:13+02'},null]){
   s.changed(next);assert.equal(await verifySyntheticPlannedObligationCapability(cap,s.pool,s.db,scope,id(7),head),false);
  }
  s.changed(start);fixture.retire();assert.equal(await check(),false);assert.equal(fixture.seal(scope,id(8)),null);
