@@ -2,6 +2,7 @@ import {readFile,readdir,mkdir,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {assertConnectedBrowserEntry} from './connected-browser-entry.mts';
 import {assistantRuntimeManifest} from '../apps/api/src/analyzer-assistant-manifest.ts';
 
 const root=new URL('../',import.meta.url),directory=fileURLToPath(root);
@@ -29,7 +30,11 @@ async function walk(base,relative=''){
   else throw Error('RELEASE_ASSET_TYPE_INVALID');
  }
 }
-if(connected)await walk(new URL('apps/web/dist/',root));
+if(connected){
+ const dist=new URL('apps/web/dist/',root);
+ await assertConnectedBrowserEntry(fileURLToPath(dist));
+ await walk(dist);
+}
 const result={version:'cashneuro-release-candidate/1',revision,treeSha:git('rev-parse',revision+'^{tree}'),primarySpecSha256:primary,lockfileSha256:hash(await read('pnpm-lock.yaml')),assistant:manifest,workflow:match[1],worker:{sourceRevision:revision,entrySha256:hash(await read('apps/api/src/import-main.ts'))},migrations,frontend:{connected,manifest:frontend,assetCount:Object.keys(assets).length,assetsSha256:connected?hash(JSON.stringify(assets)):null,assets},paidCalls:0,modelAcceptance:'not_executed',recognition:{status:'not_attested_by_legacy_release',preflight:'scripts/check-recognition-release-preflight.mjs'},stagingInstalled:false,productionApproved:false,rollback:{additiveMigrationsRetained:true,restoreOldDatabaseOverNewWrites:false,afterNewCalendarOrBindingsWrites:'compatible_forward_fix_required'}};
 const action=process.argv[2]??'--prepare';
 if(process.argv.length>3||!['--prepare','--check','--write'].includes(action))throw Error('RELEASE_PREPARE_ARGUMENTS_INVALID');

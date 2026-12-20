@@ -88,6 +88,14 @@ export function isRecognitionCatalogExpenseLabel(source:RecognitionExtractionSou
   return source.evidence.lexical.includes(occurrence);
 }
 
+/** The private role-field parser needs the original surface, not a
+ * normalization-only match. This remains a source-side type check. */
+export function isRecognitionCatalogExpenseRootSurface(source:RecognitionExtractionSource,
+ occurrence:RecognitionExtractionSource['evidence']['lexical'][number],budget:RecognitionWorkBudget){
+ return occurrence.key==='category'&&!!occurrence.entityRef&&isRecognitionCatalogExpenseLabel(source,occurrence,budget)&&
+  authorizedNames.get(source)?.get('category')?.get(occurrence.entityRef)?.name===source.evidence.text.slice(occurrence.start,occurrence.end);
+}
+
 /** Exact owned expense root candidate for a quoted category filter. The
  * caller must still prove the role/grammar and recheck the current category
  * at execution; this cannot grant a finance read or select a parent by text. */

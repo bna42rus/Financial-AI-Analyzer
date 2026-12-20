@@ -46,3 +46,32 @@ Keep the original `artifacts/release-candidate.json` with the build. To check a 
 ```sh
 node --test scripts/prepare-release-candidate.test.mjs scripts/check-recognition-release-preflight.test.mjs
 ```
+
+## Smoke of both built frontends and packaging rollback checks
+
+Use a **separate clean checkout** and fresh dedicated loopback PostgreSQL 18.
+The opt-in smoke overwrites the two ignored local `dist/` folders. It checks
+Node 24/pnpm 11.25 and the already installed lock, builds each connected
+Staging-mode bundle without dependency installation, and serves the actual
+compiled artifacts. Authenticated synthetic Finance and Control browser pages
+load the linked modules byte-for-byte, use their distinct local HTTP APIs, and
+reload logged-in. Control also exercises the existing TOTP boundary. No
+provider is configured; browser requests outside the two local origins are
+refused for each app. Use an existing Chromium executable or the already
+installed Playwright Chromium, never download one as part of this check.
+
+```sh
+CASHNEURO_CONNECTED_ARTIFACT_SMOKE=1 SECURITY_TEST_DATABASE_URL="$DISPOSABLE_PG18" \
+  pnpm --filter @finance/api exec node --import tsx --test test/connected-artifact-browser.test.ts
+node --test scripts/connected-browser-entry.test.mjs scripts/prepare-release-candidate.test.mjs
+python3 -B scripts/test-install-assistant-staging.py
+python3 -B scripts/test-update-staging-release.py
+```
+
+The build checks both apps' real linked, non-empty browser modules before
+recording release metadata. The separate Finance release-candidate inventory
+also refuses an invalid index/module pair; a matching metadata record never
+makes an empty bundle executable. The two Python commands exercise the checked-in
+installer/update rollback with fixture services and files only: this is not a
+Timeweb run, real database restore, or evidence that rollback grants permission
+to overwrite later writes. Recognition deployment remains blocked separately.
