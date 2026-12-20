@@ -13,6 +13,7 @@ import { grade10ANativeExecutionFact } from './recognition-public-10a-native-fac
 import { recognitionExecutionDescriptors, recognitionExecutionKey, recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonValue } from '../src/analyzer-recognition-wire.ts';
+import { isRecognitionLedgerSumMetric } from '../src/analyzer-recognition-read-contract.ts';
 
 export const public10aSchemaPins=Object.freeze({
   semantic: '1a061e00c5ff5334468d113b7e6dd35d6ba52251df09dbf4f3e6362ce2da8df0',
@@ -82,7 +83,7 @@ function directLedgerSteps(tasks:readonly RecordLike[],nodes:readonly RecordLike
     if(!mean&&(metric==='expenses'||metric==='income')&&same(p,{'analysis.metric':metric,'analysis.grouping':'category'}))
       return same(n.requestedOutputs,[recognitionResultKey])?null:false;
     if(mean?(!same(p,{'analysis.metric':'expenses','analysis.calendarDailyMean':true})):
-        ((metric!=='expenses'&&metric!=='income')||!same(p,{'analysis.metric':metric})||
+        (!isRecognitionLedgerSumMetric(metric)||!same(p,{'analysis.metric':metric})||
            !desc.outputs.some(o=>o.key===totalKey&&o.type==='quantity_from_metric')))return false;
     const output=mean?recognitionResultKey:totalKey;
     if(!same(n.requestedOutputs,[output]))return false;

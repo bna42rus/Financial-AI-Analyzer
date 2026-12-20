@@ -49,7 +49,8 @@ async function withPublicMain<T>(config:Config,run:(url:string)=>Promise<T>){
  });
  void stopped.catch(()=>{});
  try{
-  for(let i=0;i<80;i++){
+  const readyBy=performance.now()+30_000;
+  while(performance.now()<readyBy){
    const health=await fetch(base+'/health',{signal:AbortSignal.timeout(400)}).catch(()=>null);
    if(health?.ok){
     assert.deepEqual(await health.json(),{status:'ok',profile:'finance'});
@@ -214,6 +215,27 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
   assert.equal(opened.statusCode,200,opened.body);
   return {...payer.body,chatId:opened.json().id,chatEpoch:opened.json().chatEpoch};
  }
+ await t.test('credit payments and principal read distinct terminal amounts without asserting an unproved zero',async()=>{
+  const chat=await openPayerChat();
+  for(const [text,metric,total] of [
+   ['Посчитай погашение тела кредита за октябрь','loan_principal','3000000'],
+   ['Покажи выплаты по кредиту за октябрь 2026','loan_payments','4000000'],
+  ] as const){
+   const reply=await request(app,route,{...chat,id:randomUUID(),text},payer.cookie);
+   assert.equal(reply.statusCode,200,reply.body);
+   assert.equal(reply.json().result.status,'partial');
+   assert.equal(reply.json().result.understandingCalls,0);
+   assert.equal(reply.json().answer.query.metric,metric);
+   assert.equal(reply.json().answer.analysis.value,total);
+   assert.equal(reply.json().answer.analysis.count,2);
+  }
+  const after=await request(app,route,{...chat,id:randomUUID(),text:'А теперь за ноябрь 2026'},payer.cookie);
+  assert.equal(after.statusCode,200,after.body);
+  assert.equal(after.json().result.status,'unavailable');
+  assert.match(after.json().result.planDigest,/^[a-f0-9]{64}$/u);
+  assert.equal(after.json().answer.analysis,undefined);
+  assert.equal(after.json().result.understandingCalls,0);
+ });
  await t.test('local loan clarification and saved chart share the authenticated context without recalculation',async()=>{
   const chat=await openPayerChat();
   const turn=(text:string)=>({...chat,id:randomUUID(),text});

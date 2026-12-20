@@ -59,7 +59,7 @@ import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyze
 import type {RecognitionCoordinatorPorts,RecognitionPlannedObligationC10} from './analyzer-recognition-turn.ts';
 import type {SyntheticPlannedObligationCapability} from './analyzer-recognition-obligation-list-synthetic-capability.ts';
 import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
-import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import type {Expected,RecognitionCheckpoint,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
 import {hasExactRecognitionDepositEditScope,loanTermsGapVersion,recognitionDepositEditVersion} from './analyzer-recognition-read-contract.ts';
@@ -147,7 +147,7 @@ export type NextRecognitionPublicationReply={id:string;answer:Answer;quota:Quota
 /** Exact prior ledger recipe metadata only, never a saved financial result
  * or a capability to bind a historical Ref. */
 export type RecognitionLedgerHead=Readonly<{
- metric:'income'|'expenses';period:Readonly<{start:string;end:string}>;
+ metric:RecognitionLedgerSumMetric;period:Readonly<{start:string;end:string}>;
 }>;
 const issuedLedgerHeads=new WeakMap<object,RecognitionSourceFrame>();
 /** A persisted/copyable object is not continuation authority. This witness

@@ -70,7 +70,7 @@ export function reviewableExpenseCategory(label:string){return reviewableExpense
 /** Private observer of the same selected terminal-part scan, not a row
  * selection capability. Callers must bind its output to the real result. */
 export type ObserveMetricContributors=(value:Readonly<{
- metric:'income'|'expenses'; from:string;through:string; statistic:'sum'|'mean'; sum:string;
+ metric:Metric; from:string;through:string; statistic:'sum'|'mean'; sum:string;
  operationIds:readonly string[];
 }>)=>void;
 /** Request-private list witness, not a cursor or a user-visible drill handle. */
@@ -230,7 +230,7 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  // preview points or the wider invalidation closure. Distinct observer ports
  // keep the pre-existing period-only witness from accepting new semantics.
  if((observeContributors||observePurchaseContributors||observeExpenseCategoryContributors)&&qualifying.length<=1000&&query.comparison==='none'&&
-  (metric==='income'||metric==='expenses')&&filter.from&&filter.through&&
+  !countMetric(metric)&&filter.from&&filter.through&&
   filter.from===query.filter.from&&filter.through===query.filter.through){
   const calendar=observeContributors&&query.grouping==='none'&&Object.keys(filter).length===2&&
    (Object.keys(options).length===0&&statistic==='sum'||

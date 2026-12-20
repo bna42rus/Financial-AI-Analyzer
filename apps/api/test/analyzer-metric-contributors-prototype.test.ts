@@ -13,7 +13,7 @@ import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
 import { postgresFixture } from './postgres.ts';
 import type { MetricContributorBinding } from '../src/analyzer-recognition-metric-selection.ts';
 import { metricContributorDigest } from '../src/analyzer-recognition-metric-selection.ts';
-import { exactStandardSelection } from './recognition-public-10a-contributors.ts';
+import { exactSealedSelection } from './recognition-public-10a-contributors.ts';
 
 test('same PostgreSQL computation emits actual contributors for total and calendar daily mean, not broad dependencies',async()=>{
  const pg=await postgresFixture(),actor='synthetic-contributors', source='a'.repeat(64),now=new Date('2026-12-01T10:00:00.000Z');
@@ -45,18 +45,20 @@ test('same PostgreSQL computation emits actual contributors for total and calend
     assert.ok(dependencyIds.length>operationIds.length);
     assert.deepEqual(operationIds,expectation.map((label):string=>before.labels[label-1]!).sort());
     assert.equal(JSON.stringify(answer).includes(operationIds[0]!),false);
-    const b={...money,requestId:randomUUID(),basisDigest:'1'.repeat(64),planDigest:'2'.repeat(64),stepId:'ledger-total',
+    assert.equal(money.metric,'expenses');
+    const b={...money,metric:money.metric,requestId:randomUUID(),basisDigest:'1'.repeat(64),planDigest:'2'.repeat(64),stepId:'ledger-total',
      queryDigest:recognitionDigest(query as unknown as JsonObject)};
     const contributorDigest=metricContributorDigest(b,operationIds);assert.ok(contributorDigest);
     const verified:MetricContributorBinding&{actor:string;generation:string;revision:string;datasetSealSha256:string;contributorDigest:string;count:number}={...b,actor,generation:before.generation,revision:before.revision,
      datasetSealSha256:before.sealSha256,contributorDigest,count:operationIds.length};
-    assert.equal(exactStandardSelection(verified,operationIds,seal,expectation),'PASS');
-    assert.equal(exactStandardSelection(verified,operationIds,seal,[1,2,3,4,5]),'FAIL');
-    assert.equal(exactStandardSelection(verified,[...operationIds.slice(1),randomUUID()].sort(),seal,expectation),'NOT_RUN');
-    assert.equal(exactStandardSelection(verified,dependencyIds.sort(),seal,expectation),'NOT_RUN');
-    assert.equal(exactStandardSelection({...verified,basisDigest:'b'.repeat(64)},operationIds,seal,expectation),'NOT_RUN');
-    assert.equal(exactStandardSelection(verified,operationIds,{...seal,labels:[...seal.labels].reverse()},expectation),'NOT_RUN');
-    assert.equal(exactStandardSelection({...verified,actor:'foreign'},operationIds,seal,expectation),'NOT_RUN');
+    assert.equal(exactSealedSelection(verified,operationIds,seal,expectation,'standard_ledger'),'PASS');
+    assert.equal(exactSealedSelection(verified,operationIds,seal,[1,2,3,4,5],'standard_ledger'),'FAIL');
+    assert.equal(exactSealedSelection(verified,[...operationIds.slice(1),randomUUID()].sort(),seal,expectation,'standard_ledger'),'NOT_RUN');
+    assert.equal(exactSealedSelection(verified,dependencyIds.sort(),seal,expectation,'standard_ledger'),'NOT_RUN');
+    assert.equal(exactSealedSelection({...verified,basisDigest:'b'.repeat(64)},operationIds,seal,expectation,'standard_ledger'),'NOT_RUN');
+    assert.equal(exactSealedSelection(verified,operationIds,{...seal,labels:[...seal.labels].reverse()},expectation,'standard_ledger'),'NOT_RUN');
+    assert.equal(exactSealedSelection({...verified,actor:'foreign'},operationIds,seal,expectation,'standard_ledger'),'NOT_RUN');
+    assert.equal(exactSealedSelection(verified,operationIds,seal,expectation,'credit_ledger'),'NOT_RUN');
    }
    assert.deepEqual(await inspectAcceptanceSeal(db,actor,source,seal),before);
    await db.query('ROLLBACK');

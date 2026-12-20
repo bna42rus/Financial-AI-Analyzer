@@ -156,7 +156,7 @@ async function run(args:string[]){
           ...completed,evidence:{...artifacts,
           effects:{...artifacts.effects,...(readOnlyAttestation?{readOnlyAttestation}:{})},request:{...artifacts.request,dataset:actualSeal.dataSet,
           datasetSeal:actualSeal.sealSha256,fixtureSha256:row.fixture.sha256},
-          ...(selection&&seal&&dataSet==='standard_ledger'&&row.expected.selection!==undefined?{selectionCoverage:{selection,seal}}:{})}});
+          ...(selection&&seal&&row.expected.selection!==undefined?{selectionCoverage:{selection,seal}}:{})}});
         observedTurns++;
         const route=completed.evidence.stageJournal.localRouteTrace;
         if(!route){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}

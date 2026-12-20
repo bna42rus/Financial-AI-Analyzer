@@ -20,6 +20,7 @@ import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQue
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { recognitionExpenseLoanContributorDigest } from './analyzer-recognition-expense-loan-lineage.ts';
+import { isRecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
@@ -72,7 +73,7 @@ const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined &&
 
 function queryFor(input: JsonObject, inherited: boolean) {
   const metric = input['analysis.metric'], row = input.rows;
-  if (inherited || (metric !== 'income' && metric !== 'expenses') ||
+  if (inherited || !isRecognitionLedgerSumMetric(metric) ||
       Object.keys(input).some(key => !allowedInput.has(key)) ||
       (Object.hasOwn(input, 'analysis.statistic') && input['analysis.statistic'] !== 'sum') ||
       (Object.hasOwn(input, 'analysis.grouping') && input['analysis.grouping'] !== 'none') ||
@@ -331,11 +332,12 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         if (seen && !seen.operationIds.every(id=>dependencies.has(id))) {
           throw new TypeError('ANALYZER_LEDGER_CONTRIBUTOR_DEPENDENCY_MISMATCH');
         }
-        if (seen && !observed.repeated && seen.metric === query.metric && seen.statistic === analysis.statistic &&
+        if (seen && !observed.repeated && isRecognitionLedgerSumMetric(seen.metric) &&
+            seen.metric === query.metric && seen.statistic === analysis.statistic &&
             seen.from === range.from && seen.through === range.through && seen.sum === analysis.sum &&
             seen.operationIds.length === analysis.count) {
           const {operationIds,...money}=seen;
-          const binding={...money,requestId:plan.requestId,basisDigest,planDigest:plan.planDigest,stepId,queryDigest};
+          const binding={...money,metric:seen.metric,requestId:plan.requestId,basisDigest,planDigest:plan.planDigest,stepId,queryDigest};
           const digest=metricContributorDigest(binding,operationIds);
           if(digest)selection=freezeRecognitionValue({binding,operationIds,digest});
         }

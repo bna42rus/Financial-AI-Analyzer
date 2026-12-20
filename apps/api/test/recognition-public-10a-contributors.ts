@@ -3,6 +3,7 @@
  * answer by the existing isolated HTTP collector; this is not that collector. */
 import { createHash } from 'node:crypto';
 import { parseAcceptanceSeal, sealDataSet } from '../src/analyzer-acceptance-seal.ts';
+import type {SealedDataSet} from '../src/analyzer-acceptance-seal.ts';
 import { stableJSON } from '../src/finance-history.ts';
 import { recognitionDigest } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
@@ -11,9 +12,9 @@ import type { MetricContributorBinding } from '../src/analyzer-recognition-metri
 
 const digest=/^[a-f0-9]{64}$(?![\s\S])/u;
 
-export function exactStandardSelection(
+export function exactSealedSelection(
  verified:MetricContributorBinding&{actor:string;generation:string;revision:string;datasetSealSha256:string;contributorDigest:string;count:number},
- observed:readonly string[],rawSeal:unknown,expected:readonly number[],
+ observed:readonly string[],rawSeal:unknown,expected:readonly number[],dataset:SealedDataSet,
 ):'PASS'|'FAIL'|'NOT_RUN'{
  // No evidence, unsupported or forged evidence is not an observed selection
  // failure and must never manufacture coverage.
@@ -22,7 +23,7 @@ export function exactStandardSelection(
   !Array.isArray(observed)||observed.length!==verified.count||metricContributorDigest(verified,observed)!==verified.contributorDigest)return 'NOT_RUN';
  try{
   const seal=parseAcceptanceSeal(rawSeal);
-  if(sealDataSet(seal)!=='standard_ledger'||verified.actor!==seal.userId||verified.generation!==seal.generation||
+  if(sealDataSet(seal)!==dataset||expected.some(x=>x>seal.labels.length)||verified.actor!==seal.userId||verified.generation!==seal.generation||
    verified.revision!==seal.revision||verified.datasetSealSha256!==createHash('sha256').update(stableJSON(seal)).digest('hex'))
     return 'NOT_RUN';
   const labels=new Map(seal.labels.map((id,i)=>[id,i+1]));
@@ -37,9 +38,9 @@ export function exactStandardSelection(
 const record=(x:unknown):x is JsonObject=>!!x&&typeof x==='object'&&!Array.isArray(x);
 /** Pure post-run check: match private witnesses to the exact original
  * assertion, sealed ordinal inventory, HTTP answer and signed C10 result. */
-export function gradeStandardSelection(
+export function gradeSealedSelection(
  expected:readonly number[], artifact:unknown, rawExecution:unknown, publication:JsonObject,
- response:JsonObject, request:JsonObject, datasetSealSha256:string, stageOutcomes:unknown,
+ response:JsonObject, request:JsonObject, datasetSealSha256:string, stageOutcomes:unknown,dataset:SealedDataSet,
 ):'PASS'|'FAIL'|'NOT_RUN'{
  try{
   if(!record(artifact)||!record(artifact.selection)||!record(artifact.selection.binding)||!Array.isArray(artifact.selection.operationIds)||
@@ -69,9 +70,9 @@ export function gradeStandardSelection(
    recognitionDigest(q)!==b.queryDigest||
    recognitionDigest({reply:response,staged:{outcomes:stageOutcomes,execution:rawExecution,
     planDigest:publication.planDigest}} as JsonObject)!==publication.resultDigest)return 'NOT_RUN';
-  return exactStandardSelection({...b,actor:request.actor,generation:request.generation,revision:response.result.asOfRevision,
+  return exactSealedSelection({...b,actor:request.actor,generation:request.generation,revision:response.result.asOfRevision,
    datasetSealSha256,contributorDigest:artifact.selection.digest,count:a.count},
-   artifact.selection.operationIds as string[],artifact.seal,expected);
+   artifact.selection.operationIds as string[],artifact.seal,expected,dataset);
  }catch{return 'NOT_RUN';}
 }
 

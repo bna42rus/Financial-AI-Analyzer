@@ -1,6 +1,6 @@
 import {grade10ATerminal,grade10AExplicitPresentation} from '../apps/api/test/recognition-public-10a-terminal.ts';
 import {gradePublic10aReadEffects} from '../apps/api/test/recognition-public-10a-effects.ts';
-import {gradeStandardSelection} from '../apps/api/test/recognition-public-10a-contributors.ts';
+import {gradeSealedSelection} from '../apps/api/test/recognition-public-10a-contributors.ts';
 import {grade10AStructures,public10aSchemaPins,public10aStructureValidators} from '../apps/api/test/recognition-public-10a-structures.ts';
 /** Public stage-10A only. Join exact frozen obligations to privately captured
  * request-scoped persisted HTTP evidence. Neither executes a request nor reads
@@ -173,11 +173,11 @@ function loadCapture(options,turns,target,schemaRoot) {
   const caseKey=o.kind+'/'+o.caseId,prev=histories.get(caseKey);
   need(!prev&&o.turn===1||prev&&o.turn===prev.turn+1&&JSON.stringify(prev.chat)===JSON.stringify(b.chat),'PUBLIC_10A_DIALOGUE_MISMATCH');
   histories.set(caseKey,{turn:o.turn,chat:b.chat});
-  if(o.kind==='migration'&&o.dataset==='standard_ledger'&&o.legacy.expected.selection!==undefined&&
+  if(o.kind==='migration'&&o.dataset!=='empty_workspace'&&o.legacy.expected.selection!==undefined&&
     articulations.selectionCoverage&&articulations.execution){
    const evidence=articulations.selectionCoverage, journal=articulations.stageJournal;
-   const status=gradeStandardSelection(o.legacy.expected.selection,evidence,articulations.execution,
-    journal.publication,b.response,articulations.request,manifest.datasetSeals[o.dataset],journal.outcomes);
+   const status=gradeSealedSelection(o.legacy.expected.selection,evidence,articulations.execution,
+    journal.publication,b.response,articulations.request,manifest.datasetSeals[o.dataset],journal.outcomes,o.dataset);
    if(status!=='NOT_RUN')b.selection={status,evidenceRef:row.evidence.selectionCoverage.sha256};
   }
   b.assertionGrades={};

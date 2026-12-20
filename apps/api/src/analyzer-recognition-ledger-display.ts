@@ -6,6 +6,7 @@ import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
 import { recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
+import { isRecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 
 type Execution = Awaited<ReturnType<typeof executeRecognitionPlan>>;
 type Output = Execution['outputs'][number]['outputs'][number];
@@ -25,7 +26,7 @@ export function recognitionLedgerTotalMetadata(output: Output): Metadata | null 
   const { owner, scope, source, flow, unit, encoding, metric, period, queryDigest, totalAnalysis } = fact.provenance;
   if (owner !== 'ledger' || scope !== 'known_workspace_accounts' || source !== 'workspace_ledger' ||
       flow !== 'period_total' || unit !== 'RUB' || encoding !== 'minor_integer_string' ||
-      (metric !== 'income' && metric !== 'expenses') || !object(period) ||
+      !isRecognitionLedgerSumMetric(metric) || !object(period) ||
       typeof period.start !== 'string' || typeof period.end !== 'string' || period.start >= period.end ||
       !object(totalAnalysis)) return null;
   const { statistic, unit: analysisUnit, sum, count } = totalAnalysis;

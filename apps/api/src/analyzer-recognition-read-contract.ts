@@ -3,6 +3,16 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 export const nextStoreVersion='cashneuro-next-store/1';
 export const recognitionCheckpointVersion='cashneuro-recognition-checkpoint/1';
+export const recognitionLedgerSumLabels=Object.freeze({
+ income:'Доходы',
+ expenses:'Расходы',
+ loan_payments:'Выплаты по кредитам',
+ loan_principal:'Погашение основного долга',
+} as const);
+export type RecognitionLedgerSumMetric=keyof typeof recognitionLedgerSumLabels;
+export function isRecognitionLedgerSumMetric(value:unknown):value is RecognitionLedgerSumMetric{
+ return typeof value==='string'&&Object.hasOwn(recognitionLedgerSumLabels,value);
+}
 export type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
 export const loanTermsGapVersion='cashneuro-recognition-fixed-product-gap/1' as const;
 export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-gap/2';

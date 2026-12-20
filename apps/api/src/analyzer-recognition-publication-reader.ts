@@ -37,7 +37,7 @@ import {hasCurrentRecognitionPeriodComparisonPolicy} from './analyzer-recognitio
 import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
 import {requiredRecognitionLedgerWindows,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
-import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,isStrictCalculatorProtocol,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
 import {matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
@@ -478,7 +478,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    fact.type!=='money'||fact.role!=='money'||fact.producer!==node.id||fact.output!=='report.total'||
    fact.basisDigest!==prior.recordedBasisDigest||fact.referenceEligible!==(status==='ok'))return null;
   const p=fact.provenance,metric=p.metric,period=p.period;
-  if((metric!=='income'&&metric!=='expenses')||!period||typeof period!=='object'||Array.isArray(period)||
+  if(!isRecognitionLedgerSumMetric(metric)||!period||typeof period!=='object'||Array.isArray(period)||
    typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||
    p.source!=='workspace_ledger'||p.scope!=='known_workspace_accounts'||p.flow!=='period_total'||p.unit!=='RUB'||
    p.owner!=='ledger'||p.basisDigest!==prior.recordedBasisDigest||p.planDigest!==staged.planDigest||

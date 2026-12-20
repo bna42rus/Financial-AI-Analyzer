@@ -5,6 +5,7 @@ import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } f
 import { readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
+import type { RecognitionLedgerSumMetric } from '../src/analyzer-recognition-read-contract.ts';
 
 const baseline: JsonObject = { ownerId: 'owner', generation: 'generation', chatId: 'chat', chatEpoch: 'epoch',
   dataRevision: '0', accessRevision: '0', globalRevision: 0, asOf: '2026-12-18T19:00:00.000Z',
@@ -19,7 +20,7 @@ function sample(text: string, basis = baseline, entities: { id: string; name: st
 function result(text: string, basis = baseline, entities?: Parameters<typeof sample>[2]) {
   return bindRecognitionLedgerQuery(sample(text, basis, entities), basis, b());
 }
-function expectPeriod(text: string, metric: 'income' | 'expenses', start: string, end: string, basis = baseline) {
+function expectPeriod(text: string, metric: RecognitionLedgerSumMetric, start: string, end: string, basis = baseline) {
   const got = result(text, basis);
   assert.equal(got.status, 'proven', text);
   assert.deepEqual(got.node.parameters, { 'analysis.metric': metric }, text);
@@ -42,6 +43,15 @@ test('general ledger grammar composes registered dictionary metric, aggregate, p
     { ...baseline, asOf:'2026-01-15T10:00:00.000Z' });
   // A named month resolved to the latest *start*: current month isn't last year's value.
   assert.equal(result('доходы за декабрь').status, 'unresolved');
+});
+
+test('loan cash payments and principal have distinct registered money metrics',()=>{
+  expectPeriod('Покажи выплаты по кредиту за октябрь 2026','loan_payments','2026-10-01','2026-11-01');
+  expectPeriod('Сколько выплатил по кредитам за октябрь','loan_payments','2026-10-01','2026-11-01');
+  expectPeriod('Посчитай погашение тела кредита за октябрь','loan_principal','2026-10-01','2026-11-01');
+  for(const text of ['Покажи список кредитных платежей за октябрь','Покажи кредитные платежи по категориям за октябрь',
+    'Покажи кредитные платежи за октябрь без процентов','Покажи расходы по кредиту за октябрь'])
+    assert.equal(result(text).status,'unresolved',text);
 });
 
 test('half-open operation-date periods preserve inclusivity and a single anchored local calendar', () => {

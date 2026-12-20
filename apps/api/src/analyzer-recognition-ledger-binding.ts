@@ -7,6 +7,8 @@ import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import { isIssuedRecognitionLedgerHead, recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { RecognitionLedgerHead } from './analyzer-next-store.ts';
+import { recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
+import type { RecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 import { recognitionExecutionDescriptors, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { dailyLedgerParameter, dailyLedgerSignature, recognitionDailyMeanCores } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionCivilRangeCandidates } from './analyzer-recognition-civil-range.ts';
@@ -27,7 +29,7 @@ import { recognitionUnsignedWordCardinal, recognitionUnsignedCalendarDayCardinal
 type Evidence = RecognitionExtractionSource['evidence'];
 type Span = Readonly<{ start: number; end: number }>;
 export type RecognitionLedgerSegment = Span & Readonly<{ id: string }>;
-type Metric = 'income' | 'expenses';
+type Metric = RecognitionLedgerSumMetric;
 type Period = Readonly<{ start: string; end: string }>;
 type MetricHit = Span & { key: Metric };
 type MonthReference = Readonly<{ month: number; days?: Readonly<{first:number;last:number}> }>;
@@ -46,7 +48,7 @@ type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'catego
 }>;
 type ProofSource = Readonly<{ source: RecognitionExtractionSource; head?: RecognitionLedgerHead; inheritedYear?: number }>;
 const proofs = new WeakMap<Proven, ProofSource>();
-const metrics = new Set(['income', 'expenses']);
+const metrics = new Set(Object.keys(recognitionLedgerSumLabels));
 const dayMs = 86_400_000;
 const months = new Map([
   'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
@@ -124,6 +126,8 @@ const moneyInterrogatives = new Set(['сколько', 'сколько всег�
 const moneyPredicates: Readonly<Record<Metric, ReadonlySet<string>>> = {
   expenses: new Set(['потрачено', 'потратил', 'потратила', 'потратили', 'истратил', 'истратил деньги']),
   income: new Set(['заработал', 'заработала', 'заработано']),
+  loan_payments: new Set(['выплатил по кредитам']),
+  loan_principal: new Set(),
 };
 
 const interval = (start: string, end: string): Period => ({ start, end });
@@ -489,6 +493,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     budget.tick();
     if (m.kind !== 'metric' || !metrics.has(m.key) ||
         (byStart.get(m.start) ?? []).some(x => x.kind === 'metric' && x.key !== m.key && x.end >= m.end)) return;
+    if(mode==='category_groups' && m.key!=='income' && m.key!=='expenses')return;
     if(mode==='observed'){
       if(m.key!=='expenses')return;
       for(const candidate of observedCandidates(m.end)){
@@ -519,7 +524,10 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   }
   for (const prefix of prefixes) {
     const sums = tokens(prefix.end, 'operation', sumKey).filter(x => !prefix.requiresAmount || provesAmount(x));
-    if (!prefix.requiresAmount) for (const m of tokens(prefix.end, 'metric', metrics)) {
+    for (const m of tokens(prefix.end, 'metric', metrics)) {
+      // These catalogued loan metrics denote money, including when a read
+      // verb requests the metric. A list/row request has its own grammar.
+      if(prefix.requiresAmount&&m.key!=='loan_payments'&&m.key!=='loan_principal')continue;
       // A compound dictionary form bearing an initial quantity marker is
       // not a plain metric; verify that its predicate really asks for money.
       if (!(byStart.get(m.start) ?? []).some(q => q.kind === 'marker' && q.key === 'request_quantity' && q.end < m.end))
@@ -717,7 +725,8 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
     if(grouped&&periodPolicy==='explicit_or_bound_relative')return unresolved('grouped_operand_not_supported');
     const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote,
       !grouped&&!segment&&!presentationEnvelope&&periodPolicy===undefined).standalone
-      .filter(row => (periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator) &&
+      .filter(row => (periodPolicy !== 'explicit_or_bound_relative' ||
+        !row.dailyDenominator&&(row.metric.key==='income'||row.metric.key==='expenses')) &&
         (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
     const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period, dailyMean: !!p.dailyDenominator }), p]));
