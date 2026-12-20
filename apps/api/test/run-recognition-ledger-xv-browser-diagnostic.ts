@@ -10,14 +10,18 @@ import {isAbsolute,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as same} from 'node:util';
 import {chromium,devices,expect} from '@playwright/test';
-import type {Locator,Page,Response} from '@playwright/test';
+import type {Locator,Page,Response,Route} from '@playwright/test';
+import {inspectAcceptanceSeal} from '../src/analyzer-acceptance-seal.ts';
+import {prepareStandardAcceptance} from '../src/analyzer-acceptance-provision.ts';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {readExactRecognitionCalendarWindow,recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
 import {recognitionPurchaseStatisticMetadata} from '../src/analyzer-recognition-purchase-statistics.ts';
 import {inspectSyntheticCandidateArtifact} from '../src/analyzer-recognition-synthetic-candidate-policy.ts';
 import {createRecognitionHttpTestRuntime} from '../src/analyzer-recognition-engine.ts';
+import type {RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
+import {deterministicRecognitionOperations} from '../src/analyzer-next-store.ts';
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import type {RecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
 import {seedAnalyzerStandardLedger} from '../src/analyzer-standard-ledger.ts';
@@ -26,8 +30,12 @@ import {acceptAccount,commitFinance,editFinance,financeView,importEpoch,prepareF
 import {financeProfile} from '../src/finance-profile.ts';
 import {createServer} from '../src/server.ts';
 import type {Config} from '../src/types.ts';
+import {operationsDataset} from '../src/operations.ts';
 import {postgresFixture} from './postgres.ts';
-import {readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
+import {beginLocalRecognitionHttpObservation} from './recognition-independent-http-evidence.ts';
+import {comparePublicCategoryPresentation,independentPublicExpenseGroups,loadPublicCategoryOpenings} from './recognition-public-category-browser-facts.ts';
+import {guardPublicCandidateSignedHead,readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
+import {gradePublic10aReadEffects,installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
 import {seedSyntheticMetricStatementWindow,seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
 import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
 import {isolatedSyntheticCreditPostgres,syntheticCreditProtectedState,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
@@ -138,15 +146,19 @@ async function assertMerchantDom(article:Locator){
  await expect(article).toContainText('01.11.2026');await expect(article).toContainText('30.11.2026');
 }
 async function main([rev,view='desktop',profile='all',...rest]:string[]){
- need(rev&&exactSha.test(rev)&&['desktop','mobile'].includes(view)&&['stat','merchant','all','d22','d27-grouped','d29-civil'].includes(profile)&&!rest.length,'USAGE');
+ const d31=profile==='d31-public-category';
+ need(rev&&exactSha.test(rev)&&['desktop','mobile'].includes(view)&&['stat','merchant','all','d22','d27-grouped','d29-civil','d31-public-category'].includes(profile)&&
+  (d31?rest.length===1&&isAbsolute(rest[0]!):!rest.length),'USAGE');
  const pin=await inspectSyntheticCandidateArtifact();need(pin.revision===rev,'EXACT_TARGET');
  const chrome=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;need(chrome&&isAbsolute(chrome),'LOCAL_CHROMIUM_REQUIRED');
+ const publicOpenings=d31?loadPublicCategoryOpenings(rest[0]!):null;
+ if(d31)need(publicOpenings?.length===2,'PUBLIC_CATEGORY_TWO_ARCHIVED_OPENINGS');
  phase='POSTGRES';await isolatedSyntheticCreditPostgres();const pg=await postgresFixture(),close:(()=>Promise<unknown>)[]=[()=>pg.close()];
  const within=<T>(actor:string,cb:Parameters<typeof withinSyntheticCreditActor<T>>[2])=>withinSyntheticCreditActor(pg,actor,cb);
  try{
   phase='SYNTHETIC_OWNERS';
   async function seedActor(){
-   const id='synthetic-ledger-browser-'+randomUUID(),email=id+'@example.test',password=token()+'!Aa';
+   const id=(d31?'public-10a-':'synthetic-ledger-browser-')+randomUUID(),email=id+'@example.test',password=token()+'!Aa';
    await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic ledger browser',$2,true,now(),now())",[id,email]);
    await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[id+'-login',id,await hashPassword(password)]);
    await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[id]);
@@ -158,7 +170,11 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    return {id,email,password};
   }
   const actor=await seedActor(),other=await seedActor(),d29=profile==='d29-civil';
-  const seeds=d29?await within(actor.id,async db=>{
+  const seal=d31?await within(actor.id,db=>prepareStandardAcceptance(db,actor.id,pin.sourceSha256)):null;
+  const inspectSeal=()=>within(actor.id,db=>seal?inspectAcceptanceSeal(db,actor.id,pin.sourceSha256,seal):Promise.resolve(null));
+  const originalScope=await inspectSeal();
+  if(d31)need(originalScope?.dataSet==='standard_ledger'&&originalScope.workspaceTotal===20,'PUBLIC_CATEGORY_S_A_SEAL');
+  const seeds=seal?new Map(seal.labels.map((id,i)=>[i+1,id])):d29?await within(actor.id,async db=>{
    const accounts=new Map<string,string>();
    for(const name of ['Синтетический счёт отчёта','Синтетический пустой счёт']){
     const w=await financeView(db,actor.id),id=randomUUID();
@@ -217,10 +233,11 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    return {started,current,parent,named,previous,priorYear,rootFixture,namedFixture,priorFixture,trapFixture};
   }
   const civil=d29?await seedCivilProbe():null;
-  const march=d27?await seedGrouped('03'):await within(actor.id,db=>seedSyntheticPurchaseMonth(db,actor.id,authority,'03',d22?'all':'one','-120001',d22?['-20001','-30001']:[]));
-  const may=d27?await seedGrouped('05'):await within(actor.id,db=>seedSyntheticPurchaseMonth(db,actor.id,authority,'05','all','-240004',d22?['-80003','-20007','-4444']:[]));
+  const march=d31?null:d27?await seedGrouped('03'):await within(actor.id,db=>seedSyntheticPurchaseMonth(db,actor.id,authority,'03',d22?'all':'one','-120001',d22?['-20001','-30001']:[]));
+  const may=d31?null:d27?await seedGrouped('05'):await within(actor.id,db=>seedSyntheticPurchaseMonth(db,actor.id,authority,'05','all','-240004',d22?['-80003','-20007','-4444']:[]));
   const january:string[]=[];
   if(d22)await within(actor.id,async db=>{
+   need(march&&may,'D22_SOURCE_WINDOWS');
    const w=await financeView(db,actor.id),actionId=randomUUID();
    await previewFinance(db,actor.id,{actionId,generation:w.generation,revision:w.revision,intent:{kind:'components',id:march.transactionId,
     parts:[{type:'other',role:'expense',amountMinor:'-100000'},{type:'other',role:'neutral',amountMinor:'-20001'}]}});
@@ -242,8 +259,9 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    need(declared.length===2,'D22_BOTH_EMPTY_SOURCE_ACCOUNTS');
    await authority.record(db,actor.id,w.generation,declared);
   });
-  const privateValues=[...seeds.values(),...march.files,...may.files,...january,...march.transactionIds,...may.transactionIds,...categoryIds,...(groupedJan?[...groupedJan.files,...groupedJan.transactionIds]:[]),
-   ...(civil?[civil.rootFixture,civil.namedFixture,civil.priorFixture,civil.trapFixture].flatMap(f=>[...f.data.files,...f.data.transactionIds]):[]),actor.id,other.id];
+  const privateValues=[...seeds.values(),...(march?.files??[]),...(may?.files??[]),...january,...(march?.transactionIds??[]),...(may?.transactionIds??[]),...categoryIds,...(groupedJan?[...groupedJan.files,...groupedJan.transactionIds]:[]),
+   ...(civil?[civil.rootFixture,civil.namedFixture,civil.priorFixture,civil.trapFixture].flatMap(f=>[...f.data.files,...f.data.transactionIds]):[]),
+   ...(d31?[...workspace.accounts.map(a=>a.id),...workspace.categories.map(c=>c.id)]:[]),actor.id,other.id];
   const redacted=(a:Answer)=>{const s=JSON.stringify(a);return privateValues.every(value=>!s.includes(value))&&
    !/windowDigest|transactionId|checkpointMac|Приватный синтетический продавец|Синтетическое содержимое выписки/u.test(s);};
   phase='ACTUAL_SOCKET_AND_REACT';
@@ -262,7 +280,11 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   phase='TEST_RUNTIME_SINGLE_EMAIL_ADMISSION';
   const cfg:Config={profile:'finance',pool:pg.finance,baseURL:api,origin:front.origin,authSecret:token(),wrappingKey:randomBytes(32),
    environment:'test',assistantProvider:provider,analyzerNextEmails:[actor.email]};
-  const runtime=()=>grouped?createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeGroupedLedgerPeriodEdit:true}):createRecognitionHttpTestRuntime();
+  const stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
+  const runtime=()=>d31?createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
+   const key=rows[0]?.requestId;if(key)stages.set(key,rows);
+  },deterministicRecognitionOperations):grouped?createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeGroupedLedgerPeriodEdit:true}):
+   createRecognitionHttpTestRuntime();
   const running=await createServer(cfg,runtime());app=running;close.unshift(()=>running.close());await app.fastify.ready();
   const otherApp=await createServer({...cfg,analyzerNextEmails:[other.email]},runtime());
   close.unshift(()=>otherApp.close());await otherApp.fastify.ready();
@@ -281,6 +303,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   }
   const page=await ownPage(actor),outsider=await ownPage(other);
   const articles=page.getByRole('log',{name:'Сообщения диалога',exact:true}).getByRole('article');
+  const readEffects=d31?await installPublic10aReadEffectsObserver(pg.owner):null;
   const effects=await syntheticCreditProtectedState(pg,'browser-neutral-context');
   let onlyNeutral=0;
   page.on('request',req=>{
@@ -318,7 +341,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   async function submit(text:string,c:{id:string;chatEpoch:string},count:number){
    const input=page.getByLabel('Ваш финансовый вопрос',{exact:true}),button=page.getByRole('button',{name:'Отправить вопрос',exact:true});
    await input.fill(text);await expect(input).toHaveValue(text);await expect(button).toBeEnabled();
-   const [rr]=await Promise.all([page.waitForResponse(replyAt(api,task)),(d22||grouped)&&view==='mobile'?button.tap():button.click()]);
+   const [rr]=await Promise.all([page.waitForResponse(replyAt(api,task)),(d22||grouped||d31)&&view==='mobile'?button.tap():button.click()]);
    const b=rr.request().postDataJSON() as Payload,r=await rr.json() as NextRecognitionPublicationReply;
    need(b&&same(Object.keys(b).sort(),['chatEpoch','chatId','generation','globalRevision','id','text'])&&
     b.chatId===c.id&&b.chatEpoch===c.chatEpoch&&uuid.test(b.id)&&b.text===text&&b.generation===workspace.generation&&Number.isSafeInteger(b.globalRevision)&&
@@ -386,7 +409,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
     {...groupedCases[2],tag:'RELATIVE',source:civil.rootFixture,target:civil.priorFixture,
       parent:'Покажи доходы по магазинам за '+civil.parent.word+' '+civil.parent.year+' года',targetText:'а теперь за прошлый месяц'}]:
     groupedCases.map(c=>{
-     need(groupedJan,'D27_SIGNED_JANUARY');
+     need(groupedJan&&march&&may,'D27_SIGNED_JANUARY');
      return {...c,tag:c.dimension.toUpperCase()+'_'+c.month,source:observe(groupedJan,groupedMonths['01']),
       target:observe(c.month==='03'?march:may,groupedMonths[c.month]),targetText:c.target};
     });
@@ -502,6 +525,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    proofNames.push('withdrawn_original_source_withholds_child_despite_intact_target');
   }
   if(d22){
+   need(march&&may,'D22_SOURCE_WINDOWS');
    for(const [i,c] of contributionCases.entries()){
     phase='D22_CONTRIBUTION_SIGNED_'+(i+1);
     const {b,r,p}=await send(c.text,await newChat(),1,undefined,c.delta===null?'partial':'ok'),a=r.answer;
@@ -586,7 +610,8 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    need(withdrawn.rowCount===1,'D22_REVOKED_ONLY_PARENT_DEPENDENCY');await expectRevoked(child.b,1);
    proofNames.push('category_to_merchant_exact_population_replay_and_parent_revocation');
   }
-  if(!d22&&!grouped&&profile!=='merchant'){
+  if(!d22&&!grouped&&!d31&&profile!=='merchant'){
+   need(march&&may,'STAT_SOURCE_WINDOWS');
   for(const [i,c] of cases.entries()){
    phase='STAT_C10_'+(i+1);const chat=await newChat(),{b,r,p}=await send(c.text,chat,1),a=r.answer;
    const execution=p.stored.staged.execution;need(a.mode==='deterministic'&&noLegacyAnswer(a,['analysis','query'])&&a.report?.sections.length===2&&
@@ -626,7 +651,7 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
   phase='STAT_MISSING_FOREIGN';await expectForeign(noWindow.b);
   proofNames.push('missing_purchase_window_unavailable_not_zero');
   }
-  if(!d22&&!grouped&&profile!=='stat'){
+  if(!d22&&!grouped&&!d31&&profile!=='stat'){
    phase='MERCHANT_SIGNED_PARENT';const chat=await newChat(),parent=await send('Расходы за ноябрь 2026',chat,1);
    need(parent.r.answer.analysis?.sum==='740000'&&parent.r.answer.query?.metric==='expenses'&&parent.r.answer.query.grouping==='none'&&
     !parent.r.answer.merchantGroups&&noLegacyAnswer(parent.r.answer),'EXPLICIT_AGGREGATE_PARENT');await confirmReload(parent.b,parent.r.answer);
@@ -647,19 +672,98 @@ async function main([rev,view='desktop',profile='all',...rest]:string[]){
    need(withdrawn.rowCount===1,'WITHDRAWN_EXACT_PREDECESSOR_DEPENDENCY');await expectRevoked(child.b,1);
    proofNames.push('merchant_bound_parent_repartition_and_withdrawal');
   }
+  const publicPresentation=[];
+  if(publicOpenings){
+   need(readEffects&&originalScope?.dataSet==='standard_ledger','PUBLIC_CATEGORY_EFFECT_SCOPE');
+   const inspected=()=>within(actor.id,db=>operationsDataset(db,actor.id));
+   for(const [i,entry] of publicOpenings.entries()){
+    phase='PUBLIC_CATEGORY_ORIGINAL_'+(i+1);
+    const chat=await newChat(),dataset=await inspected(),independent=independentPublicExpenseGroups(dataset,originalScope.labels,entry);
+    need(dataset.state.generation===workspace.generation&&dataset.state.revision===workspace.revision,'PUBLIC_CATEGORY_CURRENT_OWNED_INPUT');
+    type Capture=Awaited<ReturnType<typeof beginLocalRecognitionHttpObservation>>;
+    type Effects=Awaited<ReturnType<typeof readEffects.begin>>;
+    let pending:{b:Payload;capture:Capture;guard:Effects}|undefined;
+    const before=async(route:Route)=>{
+     if(route.request().method()!=='POST')return route.fallback();
+     try{
+      const b=route.request().postDataJSON() as Payload;
+      need(!pending&&b.text===entry.expected.text&&b.chatId===chat.id&&b.chatEpoch===chat.chatEpoch&&b.generation===workspace.generation&&
+       uuid.test(b.id)&&Number.isSafeInteger(b.globalRevision),'PUBLIC_CATEGORY_ORIGINAL_BROWSER_BYTES');
+      const guard=await readEffects.begin(actor.id,b);
+      pending={b,capture:await beginLocalRecognitionHttpObservation(pg.owner,actor.id,b),guard};
+      // Continue the original browser request with its actual credentials and body.
+      await route.continue();
+     }catch{await route.abort();}
+    };
+    await page.route(api+task,before);
+    const {b,r,h,p}=await send(entry.expected.text,chat,1).finally(()=>page.unroute(api+task,before));
+    need(pending&&same(pending.b,b),'PUBLIC_CATEGORY_ORIGINAL_OBSERVER');
+    const observed=await pending.capture({statusCode:200,json:()=>r},stages.get(b.id));stages.delete(b.id);
+    const e=observed.evidence,attested=await pending.guard(e),scope={ownerId:actor.id,chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation};
+    const receipt=await within(actor.id,db=>guardPublicCandidateSignedHead(db,scope,cfg.wrappingKey,observed,null));
+    const current=await inspectSeal(),a=r.answer,g=a.categoryGroups;
+    need(receipt.prior==='FIRST_TURN'&&same(receipt.head,h)&&e.execution?.status==='partial'&&
+     e.execution.outputs.length===1&&e.execution.outputs[0]?.outputs.length===1&&e.execution.outputs[0]?.outputs[0]?.fact.quality==='partial'&&e.execution.outputs[0].outputs[0].fact.referenceEligible===false&&
+     gradePublic10aReadEffects({...e.effects,readOnlyAttestation:attested},{...e,
+      financialBeforeHash:observed.financialBeforeHash,financialAfterHash:observed.financialAfterHash})==='PASS'&&
+     current?.sealSha256===originalScope.sealSha256&&r.answer.computedAt===e.request.clock&&
+     a.mode==='deterministic'&&a.query?.metric==='expenses'&&a.query.grouping==='category'&&same(a.query.filter,entry.window)&&
+     noLegacyAnswer(a,['report'])&&!a.merchantGroups&&!a.followUp&&g?.sourceCoverage==='unverified'&&g.coverageBasis==='declared_source_dates'&&g.metric==='expenses'&&g.unit==='RUB'&&
+     a.analysis?.value===independent.totalMinor&&a.analysis.count===independent.sourceRows.length&&g.totalMinor===independent.totalMinor&&
+     same(g.groups,independent.groups)&&!p.stored.ledgerWindows?.length,'PUBLIC_CATEGORY_SIGNED_FACTS_WITHOUT_FABRICATED_COMPLETENESS');
+    const visible=async()=>{
+     const article=articles.nth(0);await noLegacyDom(article,true);
+     await expect(article.getByText(entry.expected.text,{exact:true})).toHaveCount(1);
+     const table=article.getByRole('table',{name:'Расходы по категориям',exact:true});await expect(table).toBeVisible();
+     await expect(table.getByRole('columnheader',{name:'Категория',exact:true})).toBeVisible();
+     const rows=table.getByRole('row');await expect(rows).toHaveCount(independent.groups.length+2);
+     const amounts=[];
+     for(const [j,g] of independent.groups.entries()){
+      const row=rows.nth(j+1);await expect(row.getByRole('rowheader')).toHaveText(g.label);
+      const text=normalize(await row.getByRole('cell').innerText());
+      need(text===money(g.amountMinor)&&/^[\d ]+,\d{2} ₽$/u.test(text),'PUBLIC_CATEGORY_VISIBLE_SIGN_AND_KOPECKS');
+      amounts.push(BigInt(text.replace(/[^0-9]/gu,'')).toString());
+     }
+     await expect(rows.last().getByRole('rowheader')).toHaveText('Итог по известным операциям');
+     need(normalize(await rows.last().getByRole('cell').innerText())===money(independent.totalMinor),'PUBLIC_CATEGORY_VISIBLE_TOTAL');
+     const dates=article.locator('time[datetime]');await expect(dates).toHaveCount(2);
+     for(const [j,day] of [entry.window.from,entry.window.through].entries()){
+      await expect(dates.nth(j)).toHaveAttribute('datetime',day);await expect(dates.nth(j)).toHaveText(day.split('-').reverse().join('.'));
+     }
+     const text=normalize(await article.innerText());
+     need(independent.groups.every(({label})=>text.split(label).length===2)&&text.split('Итог по известным операциям').length===2&&
+      text.split('Полнота выписок в часовом поясе профиля не подтверждена.').length===2&&
+      !text.includes('Итог по сверенным выпискам')&&!text.includes('Сверено по выпискам известных счетов.')&&
+      [...privateValues,b.chatId,b.chatEpoch,b.generation,b.id,h.mac].every(id=>!text.includes(id)),
+      'PUBLIC_CATEGORY_EXPLICIT_UNCERTAINTY_AND_PRIVATE_FIELDS');
+     return amounts;
+    };
+    phase='PUBLIC_CATEGORY_VISIBLE_'+(i+1);
+    const firstView=await visible();await confirmReload(b,a);const secondView=await visible();
+    need(same(firstView,secondView)&&(await inspectSeal())?.sealSha256===originalScope.sealSha256,'PUBLIC_CATEGORY_CURRENT_RELOAD_UNCHANGED');
+    await expectForeign(b);
+    const legacy=comparePublicCategoryPresentation(entry,r,secondView);
+    need(legacy.matchingCardinality&&legacy.matchingAmountMultiset,'PUBLIC_CATEGORY_LEGACY_MEASURES_NOT_SEMANTICALLY_EQUIVALENT');
+    publicPresentation.push({caseId:entry.caseId,turn:entry.turn,heldFollowUpTurns:entry.heldFollowUpTurns,
+     fixtureSha256:entry.fixtureSha256,visibleTotalMinor:independent.totalMinor,observedContributors:independent.sourceRows.length,
+     coverage:'OBSERVED_ONLY_STATEMENT_COMPLETENESS_UNPROVED',...legacy});
+    proofNames.push('current_visible_category_table_from_authenticated_opening_'+(i+1));
+   }
+  }
   phase='EFFECTS_AND_NETWORK';
   for(const name of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
    need((await pg.owner.query('SELECT 1 FROM '+name+' LIMIT 1')).rowCount===0,'ZERO_PROVIDER_RESERVATIONS');
-  const browserSubmissions=d22?7:d29?8:d27?6:profile==='all'?6:profile==='stat'?4:2,withdrawals=d22||profile==='all'?2:1;
+  const browserSubmissions=d22?7:d29?8:d27?6:profile==='all'?6:profile==='stat'?4:2,withdrawals=d31?0:d22||profile==='all'?2:1;
   need(syntheticTasks===browserSubmissions+withdrawals+exactOwnerReplays+revokedParentDenials&&scopeReloads===browserSubmissions-planlessDenials&&reloads===scopeReloads+withdrawals&&
-   revokedDenied===withdrawals&&foreignDenied===2*(d29?4:browserSubmissions-Number(!d27&&profile!=='stat'))&&
+   revokedDenied===withdrawals&&foreignDenied===2*(d29?4:browserSubmissions-Number(!d27&&!d31&&profile!=='stat'))&&
    planlessDenials===(d29?2:0)&&
    legacyCalls===0&&providerCalls===0&&onlyNeutral===0&&pageErrors===0&&nonLoopback===0&&
    await syntheticCreditProtectedState(pg,'browser-neutral-context')===effects&&same(await inspectSyntheticCandidateArtifact(),pin),'NO_SIDE_EFFECTS_OR_NETWORK_ESCAPE');
-  return {version:'cashneuro-ledger-xv-browser-diagnostic/1',target:pin,caseSource:'AUTHORED_SYNTHETIC_NOT_ORIGINAL_PUBLIC_EXPECTATIONS',
+  return {version:'cashneuro-ledger-xv-browser-diagnostic/1',target:pin,caseSource:d31?'PINNED_PUBLIC_ARCHIVE_ORIGINAL_OPENINGS_ONLY':'AUTHORED_SYNTHETIC_NOT_ORIGINAL_PUBLIC_EXPECTATIONS',
    viewport:view,profile,browser:'CHROMIUM',loopbackHttp:true,disposablePg18:true,browserSubmissions,actualOwnerTaskPosts:syntheticTasks,reloads,scopeReloads,foreignDenied,revokedDenied,...(d22||grouped?{exactOwnerReplays}:{}),...(grouped?{revokedParentDenials}:{}),
    ...(civil?{planlessDenials,civilCalendar:{timezone:civilZone,observedMonth:civil.current.from,original:civil.parent.from,
     named:civil.named.from,previous:civil.previous.from,rejectedPriorYear:civil.priorYear.from,namedQuestion:'а теперь за '+civil.named.word}}:{}),
+   ...(d31?{analysisOnly:'NOT_ACCEPTANCE_EVIDENCE',legacyAssertionsCredited:0,publicPresentation}:{}),
    proofNames,providerCalls,paidCalls:0,legacyCalls,protectedCommittedStateUnchanged:true,releaseAdmission:'BLOCKED',formal10A:'NOT_RUN',formalT8:'NOT_RUN',independent10B:'NOT_ACCESSED'};
  }finally{let failed=false;for(const f of close)try{await f();}catch{failed=true;}if(failed)throw Error(base+'CLEANUP');}
 }

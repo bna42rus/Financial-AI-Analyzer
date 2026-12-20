@@ -10,6 +10,8 @@ This private operator preflight reads local files/Git only. It does not configur
 
 The audited HTTP bootstrap accepts Recognition only through an isolated in-process `test` capability. A connected frontend, the legacy R11 selector `analyzerNext=all-staging`, a health 200, a green synthetic coverage report, and a generic `prepare-release-candidate.mjs` artifact do not enable it. The generic release script keeps its existing behavior and explicitly reports that Recognition is not attested by that release. Do not select the legacy installer's classification activation as a preflight, because that action can dispatch paid requests. For the distinct, separately approved [synthetic staging trial gates](recognition-synthetic-staging-gates.md), use a verified synthetic-only runtime and accounts; this command does not provide either.
 
+For the two mismatched boot paths on the documented candidate, see the [read-only boot pin provenance](recognition-boot-pin-provenance.md). It identifies the historical bytes and actual change categories without replacing either pin or giving a fresh review.
+
 ## What must change before a real release
 
 - A real runtime must be explicitly configured and independently audited; a user parameter, header, legacy selector or copied fixture cannot grant it. Test and real routes must share contracts and verified domain adapters, not separate result logic.

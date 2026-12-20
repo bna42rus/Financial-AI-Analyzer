@@ -9646,6 +9646,90 @@ test('grouped-period edit short civil months keep only the current signed groupi
  assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
 });
 
+test('grouped-period edit direct relative month equals the conjoined marker and requires a live grouped source',async t=>{
+ const user='grouped-ledger-direct-relative',actor=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/grouped-ledger-direct-relative'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const enabled={writeGroupedLedgerPeriodEdit:true} as const;
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,enabled));
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());
+ const outsider=await createServer({...realm,analyzerNextEmails:['second@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,undefined,enabled));
+ t.after(()=>Promise.all([server.close(),off.close(),outsider.close()]).then(()=>undefined));
+ const now=(await pg.owner.query<{at:Date}>('SELECT clock_timestamp() AS at')).rows[0]!.at;
+ const {currentDate}=profileCalendar(now,'Europe/Moscow');
+ const y=Number(currentDate.slice(0,4)),m=Number(currentDate.slice(5,7))-1;
+ const names=['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
+ const bound=(offset:number)=>{
+  const at=new Date(Date.UTC(y,m+offset,1));
+  const day=(n:number)=>new Date(Date.UTC(y,m+offset,n)).toISOString().slice(0,10);
+  return {filter:{from:day(1),through:new Date(Date.UTC(y,m+offset+1,0)).toISOString().slice(0,10)},day:day(15),
+   name:names[at.getUTCMonth()]!,year:at.getUTCFullYear()};
+ };
+ // Separate synthetic case so repeat/denial coverage uses this case's
+ // ordinary endpoint/IP budget without changing the product cap.
+ const original=bound(-25),previous=bound(-1),partial=bound(-3);
+ const seed=await within(user,async db=>{
+  for(const name of ['Основной синтетический счёт','Пустой синтетический счёт']){
+   const w=await financeView(db,user);
+   await acceptAccount(db,user,importEpoch(w),{id:randomUUID(),bankId:'tbank',systemName:name,type:'bank_account'});
+  }
+  const add=(w:typeof original,signed:'all'|'one',amountMinor:string,merchantText:string)=>seedSyntheticMetricStatementWindow(db,user,authority,
+   {...w.filter,day:w.day},signed,[{amountMinor,kind:'transfer_in',role:'income',merchantText}]);
+  const root=await add(original,'all','50001','Отчёт за исходный период');
+  await add(partial,'one','99001','Отчёт без полного подтверждения');
+  const target=await add(previous,'all','23009','Новый доход за прошлый месяц');
+  return {root,target};
+ });
+ const before=await financeHash(user),providers=[legacyCalls,mockCalls],seen:string[]=[];
+ const send=async(body:Awaited<ReturnType<typeof request>>,instance=server)=>{
+  seen.push(body.id);const r=await route(instance,body,cookie);assert.equal(r.statusCode,200,r.body);return r.json();
+ };
+ const phrase=(window:typeof original,grouped=true)=>(grouped?'Покажи доходы по магазинам':'Доходы')+' за '+window.name+' '+window.year+' года';
+ const open=async(text=phrase(original),instance=server,status='ok')=>{
+  const body=await request(instance,text,cookie,actor.generation),reply=await send(body,instance);
+  assert.equal(reply.result.status,status,reply.answer.text);return body;
+ };
+ const direct='Теперь за прошлый месяц';
+ const reference=await send(nextTurn(await open(),'А теперь за прошлый месяц'));
+ assert.equal(reference.result.status,'ok');assert.equal(reference.answer.query.metric,'income');
+ const step=nextTurn(await open(),direct),fresh=await send(step);
+ assert.equal(fresh.result.status,'ok');assert.equal(fresh.result.understandingCalls,0);
+ assert.deepEqual(fresh.answer.query,reference.answer.query);assert.deepEqual(fresh.answer.query.filter,previous.filter);
+ assert.deepEqual(fresh.answer.merchantGroups,reference.answer.merchantGroups);
+ assert.deepEqual(fresh.answer.merchantGroups.groups,[{label:'Новый доход за прошлый месяц',amountMinor:'23009'}]);
+ assert.equal(fresh.answer.text,reference.answer.text);
+ for(const id of [...seed.root.files,...seed.target.files,...seed.target.transactionIds])assert.ok(!JSON.stringify(fresh.answer).includes(id));
+ assert.deepEqual((await send(step)).answer,fresh.answer);
+ const reload=async()=>{
+  const r=await call(server,'/finance/analyzer-state',{chatId:step.chatId},cookie);assert.equal(r.statusCode,200,r.body);
+  return r.json().chats.find((row:{id:string})=>row.id===step.chatId)?.messages.find((row:{id:string})=>row.id===step.id);
+ };
+ assert.equal((await reload())?.recognitionDisplay.kind,'current_verified');
+ assert.deepEqual((await reload())?.answer,fresh.answer);
+ const foreign=await route(outsider,step,foreignCookie);assert.equal(foreign.statusCode,409);
+ assert.doesNotMatch(foreign.body,/Новый доход/u);
+ assert.equal((await call(outsider,'/finance/analyzer-state',{chatId:step.chatId},foreignCookie)).statusCode,404);
+ const noCalculation=(reply:{result:{planDigest:string|null};answer:Record<string,unknown>},description:string)=>{
+  assert.equal(reply.result.planDigest,null,description);assert.equal(reply.answer.merchantGroups,undefined,description);
+  assert.equal(reply.answer.analysis,undefined,description);
+ };
+ noCalculation(await send(await request(server,direct,cookie,actor.generation)),'no current head');
+ noCalculation(await send(nextTurn(await open(phrase(original,false)),direct)),'scalar head');
+ noCalculation(await send(nextTurn(await open(phrase(partial),server,'partial'),direct)),'partial head');
+ noCalculation(await send(nextTurn(await open(phrase(original),off),direct),off),'default-off');
+ for(const q of ['За прошлый месяц','Теперь за прошлую неделю','Теперь за этот месяц','Теперь за сентябрь',
+  direct+' по Т-Банку',direct+' или за октябрь',direct+', сравни с октябрём',direct+'; посчитай кредит']){
+  noCalculation(await send(nextTurn(await open(),q)),q);
+ }
+ authority.forget(seed.root.files[0]!);
+ assert.equal((await route(server,step,cookie)).statusCode,409);
+ const stale=await reload();assert.equal(stale?.recognitionDisplay.kind,'historical_unavailable');
+ assert.doesNotMatch(JSON.stringify(stale),/Новый доход/u);
+ for(const id of new Set(seen))for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+ assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
 test('draft sourced savings certifies an exact current expense receipt but never binds or invokes scenario alternatives',async t=>{
  const {bindDraftSourcedSavings,inspectDraftSourcedSavings,draftSourcedSavingsVersion}=await import('./recognition-sourced-savings-alternatives-candidate.ts');
  const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');

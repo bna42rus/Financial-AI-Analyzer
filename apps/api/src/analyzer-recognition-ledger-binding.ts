@@ -47,8 +47,8 @@ type MonthReference = Readonly<{ month: number; days?: Readonly<{first:number;la
 type PeriodRead = Period | MonthReference;
 type BankHit=Span & {key:RecognitionLedgerBank};
 type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; ownerSummary?:true; dailyDenominator?: Span; grouping?: Span; bank?:BankHit; choiceOperator?:Span }>;
-type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
-type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span }>;
+type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span; groupedOnly?:true }>;
+type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span; previousClosedMonth?:true }>;
 type ObservedPeriod = Readonly<{kind:'today'|'this_week'}>|Readonly<{kind:'last_days';days:number}>;
 type ParsedObserved = Readonly<{metric:MetricHit; core:Span; period:ObservedPeriod; periodSpan:Span}>;
 type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods: ParsedPeriod[]; observed:ParsedObserved[] }>;
@@ -98,8 +98,9 @@ const hard = {
 const horizontal = /[ \t\u00a0\u202f]/u;
 const wordChar = /[\p{L}\p{M}\p{N}_]/u;
 const continuation = /^[ \t\u00a0\u202f]*а(?![\p{L}\p{M}\p{N}_])/iu;
-// A bare temporal operator can introduce an entire civil-period edit, never
-// an unrelated fresh task or an invitation to use history for another field.
+// A bare temporal operator can introduce an entire civil-period edit or
+// a proved previous completed month for a current grouped report. It does
+// not on its own authorize a lookup, a new task, or a wider relative period.
 const civilContinuation = /^[ \t\u00a0\u202f]*теперь(?![\p{L}\p{M}\p{N}_])/iu;
 const terminal = /^[.?!]$/u;
 // Clause ids are explicit Semantic /9 NewTask names, not generated Plan or
@@ -380,12 +381,12 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   }
   function candidates(p: number, prefixGrouping?:Span): ParsedPeriod[] {
     const out: ParsedPeriod[] = [];
-    const append = (start: number, end: number, period: PeriodRead) => {
+    const append = (start: number, end: number, period: PeriodRead, previousClosedMonth=false) => {
       budget.tick();
       if(mode==='category_groups'){
         if(prefixGrouping){if(complete(end))out.push({span:{start,end},period,grouping:prefixGrouping});}
         else for(const grouping of groupingAt(end))if(complete(grouping.end))out.push({span:{start,end},period,grouping});
-      }else if (complete(end)) out.push({ span: { start, end }, period });
+      }else if (complete(end)) out.push({span:{start,end},period,...(mode==='edit'&&previousClosedMonth?{previousClosedMonth:true as const}:{})});
     };
     const start = skip(p);
     const pref = [word(start, 'за'), word(start, 'в'), ...(mode === 'comparison_period' ? [start] : [])].filter(x => x !== null);
@@ -429,7 +430,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
         if (!agreement || (agreement === 'm_prep') !== (preposition === 'в')) continue;
         for (const unit of tokens(m.end, 'unit', units)) {
           if (previousNouns[unit.key]?.get(surface(text.slice(unit.start, unit.end))) === agreement)
-            append(start, unit.end, previous(today, unit.key));
+            append(start, unit.end, previous(today, unit.key),unit.key==='month');
         }
         // «полный» selects an already supported completed month, not a
         // rolling duration; it cannot qualify another period by accident.
@@ -440,7 +441,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
           const monthAt=afterCalendar??afterFull;
           if(monthAt!==null)for(const unit of tokens(monthAt,'unit',monthKey)){
             if(previousNouns.month?.get(surface(text.slice(unit.start,unit.end)))===agreement)
-              append(start,unit.end,previous(today,'month'));
+              append(start,unit.end,previous(today,'month'),true);
           }
         }
       }
@@ -506,10 +507,14 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       const phrase = surface(text.slice(edit.start, edit.end)).replace(/[ \t\u00a0\u202f]+/gu, ' ');
       if (explicitReadContinuation.has(phrase)) ends.add(edit.end);
     }
-    return { ...empty, edits: [...ends].flatMap(end => candidates(end)
-      .filter(({span,period})=>direct===null||civilWindows.has(span.start)&&
-        isDeepStrictEqual(civilWindows.get(span.start)?.period,period))
-      .map(({ span, period }) => ({ marker: { start, end }, periodSpan: span, period }))) };
+    return {...empty,edits:[...ends].flatMap(end=>candidates(end).flatMap(({span,period,previousClosedMonth})=>{
+      // Direct «теперь» previously owned only independently proved civil
+      // day windows. Add the month role from the shared relative grammar,
+      // not dates that happen to equal that month or a scalar edit grant.
+      const groupedOnly=direct!==null&&!isDeepStrictEqual(civilWindows.get(span.start)?.period,period);
+      if(groupedOnly&&!previousClosedMonth)return [];
+      return [{marker:{start,end},periodSpan:span,period,...(groupedOnly?{groupedOnly:true as const}:{})}];
+    }))};
   }
   type Lexical = Evidence['lexical'][number];
   const leading=mode==='standalone'&&!segment?civilWindows.get(start):undefined;
@@ -1124,6 +1129,7 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
     const unique = new Map(edits.map(p => [recognitionDigest(p.period), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_continuation' : 'unproved_ledger_continuation');
     const edit = unique.values().next().value!;
+    if(edit.groupedOnly&&!ledgerRefreshParentPin(basis))return unresolved('unavailable_grouped_period_head');
     if (!('month' in edit.period)) {
       const rejected = rejectPeriod(edit.period, today, basis.timezone, budget);
       if (rejected) return unresolved(rejected);
@@ -1150,6 +1156,7 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
           {id:'edit-period',atom:editPeriod(change),...edit.periodSpan},
         ],budget,head);
     }
+    if(edit.groupedOnly)return unresolved('unavailable_grouped_period_head');
     let installed: Period, inheritedYear: number | undefined;
     if ('month' in edit.period) {
       inheritedYear = Number(head.period.start.slice(0, 4));

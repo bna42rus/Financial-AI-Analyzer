@@ -768,6 +768,9 @@ test('grouped ledger period needs a signed immediate scope and a single closed c
   ['А теперь за сентябрь?','2026-09-01','2026-10-01'],
   ['А теперь в феврале','2026-02-01','2026-03-01'],
   ['А теперь за прошлый месяц','2026-11-01','2026-12-01'],
+  ['Теперь за прошлый месяц','2026-11-01','2026-12-01'],
+  ['Теперь за предыдущий полный календарный месяц','2026-11-01','2026-12-01'],
+  ['Теперь в прошлом календарном месяце','2026-11-01','2026-12-01'],
  ] as const){
   const source=sample(text,basis);
   assert.deepEqual(recognitionGroupedPeriodTarget(source,basis,b()),{start,end});
@@ -777,7 +780,10 @@ test('grouped ledger period needs a signed immediate scope and a single closed c
  for(const q of ['А теперь за октябрь и ноябрь 2026','А теперь за декабрь','А теперь за декабрь 2026 года','А теперь за 31 ноября 2026',
    'А теперь за сентябрь, сравни с октябрем','А теперь с 1 по 14 сентября','А теперь в этом месяце',
    'А за октябрь 2026 года по магазину А','А теперь за октябрь 2026 без возвратов','А теперь доходы за октябрь 2026 года',
-   'А теперь по магазинам','Рассчитай сумму расходов за октябрь 2026 года','За сентябрь','А теперь за «сентябрь»']){
+   'А теперь по магазинам','Рассчитай сумму расходов за октябрь 2026 года','За сентябрь','А теперь за «сентябрь»',
+   'За прошлый месяц','Теперь за октябрь','Теперь за октябрь 2026','Теперь за прошлую неделю','Теперь за прошлый год',
+   'Теперь за прошедшие 2 месяца','Теперь за прошлый месяц и октябрь','Теперь за прошлый месяц, сравни с октябрём',
+   'Теперь за прошлый месяц по Т-Банку','Теперь за предыдущий месяц без возвратов','Теперь в этом месяце']){
   const source=sample(q,basis);
   assert.equal(recognitionGroupedPeriodTarget(source,basis,b()),null,q);
  }
@@ -790,4 +796,10 @@ test('grouped ledger period needs a signed immediate scope and a single closed c
  assert.equal(readRecognitionLedgerComparisonPeriod(sample(comparison,basis),basis,
   {id:'comparison-window',start:0,end:comparison.length},b()).status,'unresolved');
  assert.equal(recognitionGroupedPeriodTarget(sample('А теперь за октябрь 2026 года'),baseline,b()),null);
+ const standalone='Теперь за прошлый месяц';
+ assert.deepEqual(recognitionGroupedPeriodTarget(sample(standalone,turnOfYear),turnOfYear,b()),{start:'2025-12-01',end:'2026-01-01'});
+ assert.equal(recognitionGroupedPeriodTarget(sample(standalone),baseline,b()),null);
+ assert.deepEqual(await bindRecognitionLedgerPeriodEdit(sample(standalone),baseline,
+  async()=>assert.fail('an unpinned direct month must not read a prior scope'),b()),{status:'unresolved',reason:'unavailable_grouped_period_head'});
+
 });
