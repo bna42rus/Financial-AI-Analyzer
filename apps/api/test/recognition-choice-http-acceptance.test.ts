@@ -383,6 +383,61 @@ choiceTest('withdrawing signed window authority refuses old list replay without 
  }finally{await within(ledger.actor,db=>calendar.record(db,ledger.actor.id,ledger.actor.generation,march.seeds));}
 });
 
+choiceTest('explicit standalone list publishes one scoped read without manufacturing a C06 question or expiry',async()=>{
+ const b=await fresh(ledger,'Покажи список операций, учтённых в расходах за март 2024 года');
+ const list=await observed(ledger,b);
+ assert.equal(list.v.result.status,'ok');assert.equal(list.v.answer.mode,'deterministic');assert.equal(list.v.answer.notice,undefined);
+ assert.equal(list.expected.ownedChoiceVersion,'cashneuro-recognition-ledger-output-choice/1');
+ assert.equal(list.expected.ownedChoiceStandalone,true);assert.equal(list.expected.ownedChoiceTargetDigest,undefined);
+ assert.equal(list.expected.checkpointHead,null);assert.equal(list.expected.checkpointMac,null);
+ assert.deepEqual(Object.keys(list.choice??{}).sort(),['draft','version']);
+ assert.equal(list.choice?.version,'cashneuro-recognition-owned-ledger-list/1');
+ const draft=list.choice?.draft as {accountsDigest:string;claimsDigest:string;selector:unknown;frame:{requestId:string}};
+ assert.match(draft.accountsDigest,/^[a-f0-9]{64}$/u);assert.match(draft.claimsDigest,/^[a-f0-9]{64}$/u);
+ assert.deepEqual(draft.selector,{metric:'expenses',period:{start:'2024-03-01',end:'2024-04-01'}});
+ assert.equal(draft.frame.requestId,b.id);
+ assert.deepEqual(list.v.answer.operationList,{version:'cashneuro-recognition-operation-list/1',metric:'expenses',
+  from:march.from,through:march.through,rows:[{day:'2024-03-15',contributionMinor:'2525'},{day:'2024-03-15',contributionMinor:'120001'}]});
+ for(const key of ['query','analysis','purchaseList','result','proposal'])assert.ok(!Object.hasOwn(list.v.answer,key));
+ for(const hidden of [...march.transactionIds,...march.files,draft.accountsDigest,draft.claimsDigest])
+  assert.ok(!JSON.stringify(list.v).includes(hidden));
+ await signedReplayAndReload(ledger,b,list.v.answer);
+ await denied(other,b,[403,404,409]);await denied(ledger,next(b,'Список операций'));
+ const defaultDisabled={...ledger,post:await serve(configuration,false,ledger.actor)};
+ await denied(defaultDisabled,await fresh(defaultDisabled,b.text));
+ await denied(defaultDisabled,b,[409]);
+ calendar.forget(march.emptyFile);
+ try{
+  await denied(ledger,b,[409]);
+  const transcript=await authenticated(ledger,'/finance/analyzer-state',{chatId:b.chatId});
+  assert.equal(transcript.statusCode,200);
+  const state=transcript.json() as {chats:{id:string;messages:{id:string;answer?:unknown}[]}[]};
+  const shown=state.chats.find(x=>x.id===b.chatId)?.messages.find(x=>x.id===b.id);
+  if(shown)noResult({answer:shown.answer});
+ }finally{await within(ledger.actor,db=>calendar.record(db,ledger.actor.id,ledger.actor.generation,march.seeds));}
+});
+
+choiceTest('explicit standalone list distinguishes proved empty income from unavailable rows and refuses mixed scope',async()=>{
+ const income=await observed(ledger,await fresh(ledger,'Список доходных операций за март 2024'));
+ assert.equal(income.v.result.status,'ok');assert.equal(income.choice?.version,'cashneuro-recognition-owned-ledger-list/1');
+ assert.deepEqual(income.v.answer.operationList,{version:'cashneuro-recognition-operation-list/1',metric:'income',
+  from:march.from,through:march.through,rows:[]});
+ assert.ok(!income.v.answer.analysis&&!income.v.answer.query);
+ for(const [client,text] of [[ledger,'Покажи список расходных операций за май 2024'],
+   [partial,'Покажи список расходных операций за март 2024']] as const){
+  const n=await observed(client,await fresh(client,text));
+  assert.equal(n.v.result.status,'unavailable');assert.equal(n.choice?.version,'cashneuro-recognition-owned-ledger-list/1');
+  noFinancialResult(n.v);assert.equal(n.v.answer.notice,undefined);
+  const fact=n.receipt.evidence.execution?.outputs[0]?.outputs[0]?.fact;
+  assert.equal(fact?.quality,'unavailable');assert.ok(!Object.hasOwn(fact,'value'));
+ }
+ for(const text of ['Список операций','Покажи список расходных операций','Список операций за март 2024',
+   'Покажи список расходных операций за март 2024 по Т-Банку',
+   'Покажи список расходных операций за март 2024 и сумму',
+   'Список расходных операций за январь 2100'])
+  await denied(ledger,await fresh(ledger,text));
+});
+
 test('ordinary test runtime does not write or consume an approved choice merely from matching text',async()=>{
  const b=await fresh(off,originalDeposit!),r=await observed(off,b);
  noResult(r.v);

@@ -62,8 +62,9 @@ export function recognitionPlannedObligationPublicationReady():boolean { return 
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 import {ownedChoiceMarked,validOwnedChoiceExpected,readOwnedChoiceRecord,ownedChoiceOpeningMatches,ownedChoiceClockUs,ownedChoiceLive,
- issueOwnedChoiceReply,ownedChoiceCompletionMatches} from './analyzer-recognition-owned-choice.ts';
-import type {OwnedChoiceRecord,RecognitionOwnedChoiceParent,OwnedChoiceExecutionProof} from './analyzer-recognition-owned-choice.ts';
+ issueOwnedChoiceReply,ownedChoiceCompletionMatches,ownedChoiceQuestionReceiptVersion,ownedLedgerStandaloneVersion,
+ buildOwnedChoiceDraft,issueOwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
+import type {OwnedChoiceRecord,RecognitionOwnedChoiceParent,OwnedChoiceExecutionProof,OwnedChoiceResolution,OwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 type PublishedResult={ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
 import {validLoanTermsExpected,loanTermsAnswerFromStage,loanTermsParentPin} from './analyzer-recognition-loan-terms-c10.ts';
 type LoanTermsParent=import('./analyzer-recognition-loan-terms-c10.ts').RecognitionLoanTermsParent;
@@ -139,7 +140,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const cadenceTexts=new WeakMap<object,{frame:RecognitionSourceFrame;text:string}>();
  const loanTermsParents=new WeakMap<object,LoanTermsParent>();
  const ownedChoiceParents=new WeakMap<object,RecognitionOwnedChoiceParent>();
- const ownedChoiceChildren=new WeakMap<object,{record: Extract<OwnedChoiceRecord,{selection:unknown}>;text:string;proof:OwnedChoiceExecutionProof}>();
+ const ownedChoiceChildren=new WeakMap<object,{record:OwnedChoiceResolution|OwnedLedgerStandalone;text:string;proof:OwnedChoiceExecutionProof}>();
  const verifiedOwnedChoiceChildren=new WeakSet<object>();
  const editSources=new WeakMap<object,{receipt:SavedSavingsTargetEdit;text:string}>();
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
@@ -217,7 +218,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(expected.purchaseAmountAdapter?{purchaseAmountAdapter:expected.purchaseAmountAdapter}:{}),
    ...(expected.expenseLoanFixture?{expenseLoanFixture:expected.expenseLoanFixture}:{}),
    ...(hasChoice?{ownedChoiceVersion:expected.ownedChoiceVersion!,
-     ...(expected.ownedChoiceTargetDigest?{ownedChoiceTargetDigest:expected.ownedChoiceTargetDigest}:{})}:{}),
+     ...(expected.ownedChoiceTargetDigest?{ownedChoiceTargetDigest:expected.ownedChoiceTargetDigest}:{}),
+     ...(expected.ownedChoiceStandalone?{ownedChoiceStandalone:true}:{})}:{}),
    ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
    ...(hasTerms&&expected.loanTermsTargetDigest?{clarificationProtocol:expected.loanTermsVersion!,clarificationTargetDigest:expected.loanTermsTargetDigest}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
@@ -366,7 +368,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     !await recognitionHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
    const {generation,revision,computedAt,...bare}=stored.reply.answer;
    if(generation!==scope.generation||revision!==row.expected.dataRevision||computedAt!==row.input.now||
-    'draft'in choice&&(hasDependencies||stored.ledgerWindows||stored.reply.result.status!=='planless'||
+    choice.version===ownedChoiceQuestionReceiptVersion&&(hasDependencies||stored.ledgerWindows||stored.reply.result.status!=='planless'||
     !ownedChoiceOpeningMatches(stored.staged,bare,choice.draft.version)))return fail('AI_STATE_CHANGED');
    await guardGlobal(db,row.expected,row.input.global);
    const cycle=await analyzerCycle(db,userId);
@@ -556,7 +558,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     stored.staged.outcomes[0]?.pendingClarification?.version===loanRateCadenceClarificationVersion))
    cadenceTexts.set(verified,{frame:recordedFrame,text:row.request.body.text});
   if(choice){
-   if('draft'in choice)ownedChoiceParents.set(verified,{question:choice,draft:choice.draft,digest:recognitionDigest(choice),
+   if(choice.version===ownedChoiceQuestionReceiptVersion)ownedChoiceParents.set(verified,{question:choice,draft:choice.draft,digest:recognitionDigest(choice),
     basis:recordedBasis,text:row.request.body.text,checkpoint:authenticated.checkpoint});
    else ownedChoiceChildren.set(verified,{record:choice,text:row.request.body.text,
     proof:{transactions:deps,statementFiles:[...statementFiles].sort(),...(stored.ledgerWindows?{windows:stored.ledgerWindows}:{})}});
@@ -763,7 +765,22 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const checkedOwnedChoiceLineage=async(db:PoolClient,child:Awaited<ReturnType<typeof readRawPublication>>)=>{
   const proof=ownedChoiceChildren.get(child),r=proof?.record;
-  if(!proof||!r||!child.currentLedgerWindowPolicy||!child.currentPeriodComparisonPolicy||r.parent.head===child.checkpoint.head)return false;
+  if(!proof||!r||!child.currentLedgerWindowPolicy||!child.currentPeriodComparisonPolicy)return false;
+  if(r.version===ownedLedgerStandaloneVersion){
+   // A direct list has only its own original C04 source; nothing to read
+   // from a previous question, even if a different receipt exists.
+   const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+   const source=issueRecognitionCatalogSource(r.draft.frame,proof.text,await yandexCatalogWithNameEvidence(db,userId),budget);
+   if(source.status!=='issued')return false;
+   try{
+    const draft=await buildOwnedChoiceDraft(db,source.source,child.recordedBasis,budget);
+    if(!draft||!isDeepStrictEqual(draft,r.draft))return false;
+    const grant=issueOwnedLedgerStandalone(source.source,draft);
+    const {generation:_g,revision:_r,computedAt:_c,...answer}=child.stored.reply.answer;
+    return await ownedChoiceCompletionMatches(grant,child.stored.staged,answer,child.recordedBasis,proof.proof,budget);
+   }finally{retireRecognitionExtractionSource(source.source);}
+  }
+  if(r.parent.head===child.checkpoint.head)return false;
   const previous=await readAtCheckpoint(db,r.parent,false,true);
   const parent=previous&&ownedChoiceParent(previous);
   if(!parent||parent.digest!==r.targetDigest||!ownedChoiceLive(parent.question,r.resolvedAtUs))return false;
@@ -1101,7 +1118,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // Only the active already verified head can yield detached historical text.
  const historicalDisplay=async(db:PoolClient,headId:string,verified:Awaited<ReturnType<typeof readPublication>>,
   now:{workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string})=>{
-  if(verified.expected.depositEdit||verified.expected.recurringHistoryAdapter||verified.expected.expenseCategoryAdapter||verified.expected.purchaseAmountAdapter||verified.expected.expenseLoanFixture||headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
+  if(verified.expected.ownedChoiceVersion||verified.expected.depositEdit||verified.expected.recurringHistoryAdapter||verified.expected.expenseCategoryAdapter||verified.expected.purchaseAmountAdapter||verified.expected.expenseLoanFixture||headId!==verified.checkpoint.head||verified.expected.recognitionScopeVersion!==1||verified.callState||
    verified.expected.timezone!==now.timezone||verified.expected.accessRevision!==now.accessRevision||
    !pgRevision(verified.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(verified.expected.dataRevision)>=BigInt(now.workspace.revision)||
    !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||

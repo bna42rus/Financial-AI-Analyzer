@@ -22,7 +22,7 @@ export async function executeRecognitionOwnedChoiceHttp(context:NextRecognitionP
  if(!isIssuedRecognitionOwnedChoice(grant)||context.requiresSavedView||context.requiresStrictCalculatorReply||
    context.requiresSectionChainContinuation||context.expenseLoanFixture||context.purchaseAmountProof||context.plannedObligationView||
    context.savingsTargetEdit||context.depositEdit||context.loanTermsC10)throw denied();
- if(grant.kind==='complete'&&grant.version!==recognitionDepositCapitalizationChoice){
+ if(grant.kind!=='open'&&grant.version!==recognitionDepositCapitalizationChoice){
   const m=await import('./analyzer-recognition-ledger-output-choice-http.ts');
   return m.executeRecognitionLedgerOutputChoiceHttp(context,grant,deadline,beforePublication);
  }

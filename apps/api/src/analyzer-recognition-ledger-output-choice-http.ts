@@ -1,11 +1,11 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import {recognitionExecutionKey,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
-import {classifyRecognitionLedgerOutputChoiceReply,isRecognitionLedgerOutputChoiceSelector,recognitionLedgerOutputChoiceVersion} from './analyzer-recognition-ledger-output-choice-c06.ts';
+import {bindRecognitionExplicitOperationList,classifyRecognitionLedgerOutputChoiceReply,isRecognitionLedgerOutputChoiceSelector,recognitionLedgerOutputChoiceVersion} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import {recognitionLedgerOutputChoiceAccountsDigest,recognitionLedgerOutputChoiceAnswer,recognitionLedgerOutputChoiceNode,recognitionOperationListKey,
  recognitionOperationListLocator,recognitionOperationListUnavailable,readRecognitionOperationList} from './analyzer-recognition-ledger-operation-list.ts';
 import {recognitionLedgerExecutionPorts} from './analyzer-recognition-ledger-execution.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import {isIssuedRecognitionOwnedChoice,type RecognitionCompletedLedgerOutputChoice} from './analyzer-recognition-owned-choice.ts';
+import {isIssuedRecognitionOwnedChoice,type RecognitionCompletedLedgerOutputChoice,type RecognitionStandaloneLedgerRows} from './analyzer-recognition-owned-choice.ts';
 import {coordinateRecognitionTurn,type RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
 import type {RecognitionHttpStageObservation} from './analyzer-recognition-engine.ts';
 import {recognitionStepDescriptor,type SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
@@ -25,15 +25,19 @@ const anchor=(v:unknown):string|null=>{
  return typeof field==='string'&&hash.test(field)?field:null;
 };
 
-/** No alternate executable Plan or storage route. An in-process signed C06
- * grant supplies closed metadata, then the ordinary coordinator, compiler,
- * executor and C10 store own this exactly one read. */
+/** No alternate executable Plan or storage route. A C06 reply and a fresh
+ * source-proved read carry different issued grants, but share the existing
+ * coordinator, compiler, exact row executor and C10 publication policy. */
 export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecognitionPublicationContext,
- grant:RecognitionCompletedLedgerOutputChoice,deadline:number,beforePublication?:()=>Promise<void>,
+ grant:RecognitionCompletedLedgerOutputChoice|RecognitionStandaloneLedgerRows,deadline:number,beforePublication?:()=>Promise<void>,
  observeStages?:(stage:RecognitionHttpStageObservation)=>void){
  const {source,selector,selection}=grant,{basis}=context;
- const accountsDigest=grant.parent.draft.version===recognitionLedgerOutputChoiceVersion?anchor(grant.parent.draft):null;
- const live=()=>grant.version===recognitionLedgerOutputChoiceVersion&&grant.kind==='complete'&&isIssuedRecognitionOwnedChoice(grant)&&
+ const standalone=grant.kind==='standalone_ledger_rows';
+ const draft=standalone?grant.draft:grant.parent.draft;
+ const accountsDigest=draft.version===recognitionLedgerOutputChoiceVersion?anchor(draft):null;
+ const live=()=>grant.version===recognitionLedgerOutputChoiceVersion&&isIssuedRecognitionOwnedChoice(grant)&&
+  (!standalone||selection==='rows'&&basis.ownedChoiceStandalone===true&&basis.checkpointHead===null&&basis.checkpointMac===null&&
+    !Object.hasOwn(basis,'ownedChoiceTargetDigest')&&same(draft.frame,source.frame))&&
   isIssuedRecognitionExtractionSource(source)&&source.frame.basisDigest===recognitionDigest(basis)&&performance.now()<deadline;
  if(!live()||!accountsDigest||!isRecognitionLedgerOutputChoiceSelector(selector)||(selection!=='rows'&&selection!=='total'))return incompatible();
  const {requestId,sourceDigest,basisDigest}=source.frame;
@@ -87,7 +91,11 @@ export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecog
    return {sourceDigest,basisDigest,evidence:{ownedLedgerChoice:true}};
   },
   bind:async (_s,frame,budget)=>{
-   if(!live()||!proofFrame(frame)||classifyRecognitionLedgerOutputChoiceReply(source,basis,budget)!==selection)return incompatible();
+   if(!live()||!proofFrame(frame))return incompatible();
+   if(standalone){
+    const proof=bindRecognitionExplicitOperationList(source,basis,budget);
+    if(!proof||proof.claimsDigest!==grant.draft.claimsDigest||!same(proof.selector,selector)||!same(grant.draft.selector,selector))return incompatible();
+   }else if(classifyRecognitionLedgerOutputChoiceReply(source,basis,budget)!==selection)return incompatible();
    return {sourceDigest,basisDigest,partition:'exact_partition',branches:[{id:node.id,nodes:[node],facts:{origin:'local',access:'allowed',proof:'true',
     sourceIntact:true,proofPossible:true,schemaOK:true,catalogComplete:true,representable:'true',action:node.action,modelPermitted:false,effect:false}}]};
   },

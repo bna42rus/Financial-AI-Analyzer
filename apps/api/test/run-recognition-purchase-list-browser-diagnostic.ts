@@ -13,7 +13,6 @@ import {isDeepStrictEqual as same} from 'node:util';
 import {chromium,devices,expect} from '@playwright/test';
 import type {Locator,Page,Response} from '@playwright/test';
 import type {PoolClient} from 'pg';
-import {chooseOption} from '../../web/e2e/choice-picker.ts';
 import type {RecognitionPurchaseList} from '../../../packages/analyzer/src/types.ts';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {seedAnalyzerStandardLedger} from '../src/analyzer-standard-ledger.ts';
@@ -31,8 +30,18 @@ import type {Config} from '../src/types.ts';
 import {postgresFixture} from './postgres.ts';
 import {seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
 import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
+import {isolatedSyntheticCreditPostgres,syntheticCreditProtectedState} from './run-recognition-synthetic-credit-cohort.ts';
 
-const host='127.0.0.1',prefix='PURCHASE_LIST_BROWSER_',ask='Покажи покупки за январь 2024 от 1200 рублей.';
+const host='127.0.0.1',prefix='PURCHASE_LIST_BROWSER_',purchaseAsk='Покажи покупки за январь 2024 от 1200 рублей.';
+const shortOpening='Покажи расходы за январь 2024',shortChoice='Список операций';
+const standaloneAsk='Покажи список операций, учтённых в расходах за январь 2024';
+type Mode='purchase-list'|'operation-short-choice'|'operation-standalone';
+function command(args:string[]):Mode{
+ if(!args.length)return 'purchase-list';
+ if(args.length===1&&args[0]==='--operation-short-choice')return 'operation-short-choice';
+ if(args.length===1&&args[0]==='--operation-standalone')return 'operation-standalone';
+ return fail('USAGE');
+}
 const repo=fileURLToPath(new URL('../../../',import.meta.url));
 const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim();
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u;
@@ -43,10 +52,10 @@ const oracle:RecognitionPurchaseList={version:'cashneuro-recognition-purchase-li
  rows:[{day:'2024-01-15',purchaseMinor:'120001',expenseMinor:'120001'}]};
 const replyAt=(origin:string,path:string)=>(r:Response)=>r.request().method()==='POST'&&new URL(r.url()).origin===origin&&new URL(r.url()).pathname===path;
 const noStore=(headers:Record<string,string>)=>/\bno-store\b/u.test(headers['cache-control']??'');
-const bind=(value:unknown,generation:string):Payload=>{
+const bind=(value:unknown,generation:string,text:string):Payload=>{
  const p=value as Payload;
  need(p&&same(Object.keys(p).sort(),['chatEpoch','chatId','generation','globalRevision','id','text'])&&
-  [p.id,p.chatId,p.chatEpoch].every(id=>uuid.test(id))&&p.generation===generation&&p.text===ask&&
+  [p.id,p.chatId,p.chatEpoch].every(id=>uuid.test(id))&&p.generation===generation&&p.text===text&&
   Number.isSafeInteger(p.globalRevision)&&p.globalRevision>=1,'ACTUAL_BROWSER_REQUEST');
  return p;
 };
@@ -71,12 +80,29 @@ async function assertRendered(article:Locator){
  await expect(article).not.toContainText(/Приватный синтетический продавец|Синтетическое содержимое выписки/u);
  await expect(article.getByRole('button',{name:/Открыть в операциях|Как рассчитано/u})).toHaveCount(0);
 }
+const operationsOracle={version:'cashneuro-recognition-operation-list/1',metric:'expenses',from:'2024-01-01',through:'2024-01-31',
+ rows:[{day:'2024-01-15',contributionMinor:'2525'},{day:'2024-01-15',contributionMinor:'120001'}]};
+async function assertRenderedOperations(article:Locator){
+ const table=article.getByRole('table',{name:'Операции, учтённые в расходах',exact:true});await expect(table).toBeVisible();
+ for(const label of ['Дата','Вклад в расходы'])await expect(table.getByRole('columnheader',{name:label,exact:true})).toHaveCount(1);
+ const rows=table.getByRole('row');await expect(rows).toHaveCount(3);
+ for(const [i,amount] of [[1,'25,25 ₽'],[2,/^1\s200,01 ₽$/u]] as const){
+  const cells=rows.nth(i).getByRole('cell');await expect(cells).toHaveCount(2);
+  await expect(cells.nth(0)).toHaveText('15.01.2024');await expect(cells.nth(1)).toHaveText(amount);
+ }
+ await expect(article.getByRole('button')).toHaveCount(0);
+ await expect(article.getByRole('link')).toHaveCount(0);
+ await expect(article).not.toContainText(/Приватный синтетический продавец|Синтетическое содержимое выписки/u);
+}
 function redacted(raw:unknown,privateIds:readonly string[]){
  const encoded=JSON.stringify(raw);
  return !/selectionDigest|windowDigest|operationId|Приватный синтетический продавец|Синтетическое содержимое выписки/u.test(encoded)&&
   privateIds.every(id=>!encoded.includes(id));
 }
-async function run(){
+async function run(mode:Mode){
+ const operations=mode!=='purchase-list',short=mode==='operation-short-choice';
+ const answerKey=operations?'operationList':'purchaseList',expected=operations?operationsOracle:oracle;
+ const ask=short?shortChoice:operations?standaloneAsk:purchaseAsk;
  const dbURL=new URL(process.env.SECURITY_TEST_DATABASE_URL??'http://invalid.local');
  need(['postgres:','postgresql:'].includes(dbURL.protocol)&&dbURL.hostname===host&&dbURL.pathname==='/postgres'&&
   /^56[0-9]{3}$/u.test(dbURL.port)&&!dbURL.search&&!dbURL.hash,'DISPOSABLE_LOOPBACK_DATABASE_ONLY');
@@ -86,6 +112,7 @@ async function run(){
  const cleanup:(()=>Promise<unknown>)[]=[()=>rm(cache,{recursive:true,force:true})];
  let phase='POSTGRES';
  try{
+  if(operations)await isolatedSyntheticCreditPostgres();
   const pg=await postgresFixture();cleanup.unshift(()=>pg.close());
   const actor=createActor(),other=createActor();
   const within=async <T>(id:string,action:(db:PoolClient)=>Promise<T>)=>{
@@ -130,7 +157,7 @@ async function run(){
   const config:Config={profile:'finance',pool:pg.finance,baseURL:api,origin:front.origin,authSecret:token(),wrappingKey:randomBytes(32),
    environment:'test',assistantProvider:provider,analyzerNextEmails:[actor.email]};
   const authority=syntheticRecognitionCalendar(provider);
-  const exact=await within(actor.id,db=>seedSyntheticPurchaseMonth(db,actor.id,authority,'01','all'));
+  const exact=await within(actor.id,db=>seedSyntheticPurchaseMonth(db,actor.id,authority,'01','all','-120001',operations?['-2525']:[]));
   const ready=async(runtime:Parameters<typeof createServer>[1],email=actor.email)=>{
    const app=await createServer({...config,analyzerNextEmails:[email]},runtime);
    cleanup.unshift(()=>app.close());await app.fastify.ready();return app;
@@ -153,24 +180,37 @@ async function run(){
   await login(page,front.origin,api,actor);await login(outsider,front.origin,api,other);
   await page.getByRole('link',{name:'Настройки',exact:true}).click();
   await page.getByRole('navigation',{name:'Подразделы настроек'}).getByRole('button',{name:/^Интерфейс/u}).click();
-  await chooseOption(page.getByLabel('Период по умолчанию',{exact:true}),'all');
+  await page.getByLabel('Период по умолчанию',{exact:true}).click();
+  const periodPicker=page.locator('[data-choice-picker]');
+  await expect(periodPicker).toBeVisible();
+  await periodPicker.locator('[data-choice-option="all"]').click();
+  await expect(periodPicker).toBeHidden();
   await page.getByRole('button',{name:'Применить',exact:true}).click();
   await expect(page.getByRole('status').filter({hasText:'Настройки сохранены.'})).toBeVisible();
   await page.getByRole('link',{name:'Анализатор',exact:true}).click();
   await page.getByRole('group',{name:'Общие фильтры',exact:true}).getByRole('button',{name:'Сбросить',exact:true}).click();
   const messages=page.getByRole('log',{name:'Сообщения диалога',exact:true}).getByRole('article');
   phase='FRESH_POST';
-  let captured:Readonly<{body:Payload;scope:RecognitionExpenseLoanFixture}>|undefined,routeError:unknown;
+  let captured:Readonly<{body:Payload;scope?:RecognitionExpenseLoanFixture}>|undefined,routeError:unknown;
   let taskSends=0,unsafeActions=0;
   page.on('request',req=>{
    const u=new URL(req.url());
    if(u.origin===api&&['/finance/analyzer-query','/finance/analyzer-answer-rows','/finance/analyzer-propose','/finance/preview','/finance/commit'].includes(u.pathname))unsafeActions++;
+   if(u.origin===api&&u.pathname==='/finance/analyzer-task'&&req.method()==='POST')taskSends++;
   });
-  await page.route(api+'/finance/analyzer-task',async route=>{
+  const protectedBefore=operations?await syntheticCreditProtectedState(pg,'browser-neutral-context'):undefined;
+  const askBrowser=async(question:string)=>{
+   const task=page.waitForResponse(replyAt(api,'/finance/analyzer-task'));
+   await page.getByLabel('Ваш финансовый вопрос',{exact:true}).fill(question);
+   await page.getByRole('button',{name:'Отправить вопрос',exact:true}).click();
+   return task.catch(e=>{throw routeError??e;});
+  };
+  if(operations)on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeOwnedChoiceClarification:true}));
+  else await page.route(api+'/finance/analyzer-task',async route=>{
    if(route.request().method()!=='POST')return route.fallback();
    try{
-    need(++taskSends===1&&!captured&&!on,'SINGLE_PROBE');
-    const body=bind(route.request().postDataJSON(),workspace.generation);
+    need(!captured&&!on,'SINGLE_PROBE');
+    const body=bind(route.request().postDataJSON(),workspace.generation,ask);
     const scope={ownerId:actor.id,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,
      requestId:body.id,sourceDigest:recognitionDigest(body.text)};
     on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,undefined,{purchaseAmountFixture:scope}));
@@ -179,17 +219,32 @@ async function run(){
     await route.continue();
    }catch(e){routeError=e;await route.abort();}
   });
-  const task=page.waitForResponse(replyAt(api,'/finance/analyzer-task'));
-  await page.getByLabel('Ваш финансовый вопрос',{exact:true}).fill(ask);
-  await page.getByRole('button',{name:'Отправить вопрос',exact:true}).click();
-  const response=await task.catch(e=>{throw routeError??e;});
-  await page.unroute(api+'/finance/analyzer-task');
-  need(captured,'CAPTURED_REAL_HTTP');
-  const {body,scope}=captured,reply=await response.json() as NextRecognitionPublicationReply;
-  const privateIds=[exact.transactionId,...exact.files];
+  let prior:Payload|undefined;
+  if(short){
+   phase='REAL_OPENING';
+   const opened=await askBrowser(shortOpening),reply=await opened.json() as NextRecognitionPublicationReply;
+   prior=bind(opened.request().postDataJSON(),workspace.generation,shortOpening);
+   need(opened.status()===200&&noStore(await opened.allHeaders())&&reply.id===prior.id&&reply.result.status==='planless'&&
+    reply.result.planDigest===null&&reply.result.understandingCalls===0&&reply.answer.mode==='clarification'&&
+    reply.answer.notice?.code==='ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED'&&!(answerKey in reply.answer),'AUTHENTIC_PLANLESS_FORMAT_CHOICE');
+   await expect(messages).toHaveCount(1);
+   await expect(messages.nth(0)).toContainText('Нужна общая сумма или список операций?');
+   await expect(messages.nth(0).getByRole('table')).toHaveCount(0);
+  }
+  phase='LOCAL_LIST_POST';
+  const response=await askBrowser(ask);
+  if(!operations)await page.unroute(api+'/finance/analyzer-task');
+  const actual=bind(response.request().postDataJSON(),workspace.generation,ask);
+  if(!operations)need(captured&&same(captured.body,actual),'CAPTURED_REAL_HTTP');
+  if(prior)need(prior.id!==actual.id&&prior.chatId===actual.chatId&&prior.chatEpoch===actual.chatEpoch&&
+   prior.generation===actual.generation&&prior.globalRevision===actual.globalRevision,'SAME_OWNED_CHOICE_SCOPE');
+  const body=actual,scope=captured?.scope,reply=await response.json() as NextRecognitionPublicationReply;
+  const listPayload=reply.answer as NextRecognitionPublicationReply['answer']&{operationList?:unknown};
+  const privateIds=[...exact.transactionIds,...exact.files];
   need(response.status()===200&&noStore(await response.allHeaders())&&reply.id===body.id&&reply.result.status==='ok'&&
    !reply.result.replayed&&!reply.result.historical&&reply.result.understandingCalls===0&&
-   same(reply.answer.purchaseList,oracle)&&redacted(reply.answer,privateIds)&&!reply.answer.query&&!reply.answer.result,'REAL_SIGNED_HTTP_LIST');
+   same(listPayload[answerKey],expected)&&redacted(reply.answer,privateIds)&&!reply.answer.query&&!reply.answer.result&&
+   !reply.answer.widget&&!reply.answer.proposal,'REAL_SIGNED_HTTP_LIST');
   phase='SIGNED_DATABASE_PIN';
   await within(actor.id,async db=>{
    const row=(await db.query(`SELECT t.state,t.reply,t.request->'body' AS body,a.conversation
@@ -199,27 +254,40 @@ async function run(){
     [actor.id,body.id,body.chatId,body.chatEpoch,body.generation])).rows[0];
    need(row?.state==='completed'&&row.conversation?.head===body.id&&same(row.body,body)&&same(row.reply,reply),'OWNED_HTTP_ROW');
    const readScope={ownerId:actor.id,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation};
-   const reader=recognitionPublicationReader(readScope,config.wrappingKey,recognitionCalendarTrust(provider),undefined,scope);
+   const reader=recognitionPublicationReader(readScope,config.wrappingKey,recognitionCalendarTrust(provider),undefined,scope,
+    false,false,false,undefined,undefined,false,undefined,operations);
    const v=await reader.readPublicationHead(db,row.conversation);
-   need(v?.currentLedgerWindowPolicy&&v.checkpoint.head===body.id&&v.recordedSourceDigest===scope.sourceDigest&&
+   need(v?.currentLedgerWindowPolicy&&v.checkpoint.head===body.id&&v.recordedSourceDigest===recognitionDigest(body.text)&&
     v.callState===undefined&&v.hasDependencies&&same(v.stored.reply,reply)&&same(v.stored.ledgerWindows?.[0]?.fileIds,exact.files),'ORIGINAL_SIGNED_WINDOW');
+   if(operations){
+    need(await reader.ownedChoiceDisclosureCurrent(db,v),'VERIFIED_OWNED_LIST_DISCLOSURE');
+    if(prior){
+     need(v.expected.checkpointHead===prior.id&&typeof v.expected.ownedChoiceTargetDigest==='string'&&
+      (await db.query("SELECT receipt->'result'->'ownedChoice'->>'selection' AS selection FROM finance.assistant_run WHERE (user_id,request_id)=($1,$2)",
+       [actor.id,body.id])).rows[0]?.selection==='rows','SIGNED_SHORT_CHOICE_PARENT');
+    }else{
+     need(v.expected.checkpointHead===null&&v.expected.checkpointMac===null&&v.expected.ownedChoiceStandalone===true&&
+      v.expected.ownedChoiceTargetDigest===undefined,'SIGNED_STANDALONE_WITHOUT_CHOICE_PARENT');
+    }
+   }
   });
   phase='DESKTOP_DOM';
-  await expect(messages).toHaveCount(1);await assertRendered(messages.nth(0));
+  const answerArticle=messages.nth(short?1:0),render=operations?assertRenderedOperations:assertRendered;
+  await expect(messages).toHaveCount(short?2:1);await render(answerArticle);
   const reload=async()=>{
    const timeOrigin=await page.evaluate(()=>performance.timeOrigin);
    const next=page.waitForResponse(replyAt(api,'/finance/analyzer-state'));
    await page.reload({waitUntil:'domcontentloaded'});
    const r=await next,s=await r.json();
    need(r.status()===200&&noStore(await r.allHeaders())&&await page.evaluate(()=>performance.timeOrigin)!==timeOrigin,'FRESH_AUTHENTICATED_RELOAD');
-   const row=s.chats?.find((c:{id:string})=>c.id===body.chatId)?.messages?.[0];
+   const row=s.chats?.find((c:{id:string})=>c.id===body.chatId)?.messages?.find((m:{id:string})=>m.id===body.id);
    need(row?.id===body.id&&row.actionId===null,'RELOAD_CHAT_MESSAGE');
    return row;
   };
   phase='RELOAD_FRESH';
   const restored=await reload();
-  need(restored.recognitionDisplay?.kind==='current_verified'&&same(restored.answer.purchaseList,oracle)&&redacted(restored.answer,privateIds),'RELOAD_VERIFIED_LIST');
-  await assertRendered(messages.nth(0));
+  need(restored.recognitionDisplay?.kind==='current_verified'&&same(restored.answer[answerKey],expected)&&redacted(restored.answer,privateIds),'RELOAD_VERIFIED_LIST');
+  await render(answerArticle);
   phase='FOREIGN_SCOPE';
   foreign=await ready(createRecognitionHttpTestRuntime(),other.email);
   const forbidden=await outsider.evaluate(async({api,request})=>{
@@ -231,11 +299,13 @@ async function run(){
   phase='REVOKED_WINDOW_RELOAD';
   authority.forget(exact.files[0]!);
   const withdrawn=await reload();
-  need(withdrawn.recognitionDisplay?.kind==='historical_unavailable'&&!withdrawn.answer.purchaseList&&redacted(withdrawn.answer,privateIds),'RELOAD_REVOKED_LIST_HIDDEN');
-  await expect(messages.nth(0).getByRole('table')).toHaveCount(0);
-  await expect(messages.nth(0)).toContainText('Сохранённый расчёт недоступен');
-  need(taskSends===1&&providerAttempts===0&&unsafeActions===0&&pageErrors===0,'NO_ALTERNATE_ROUTE_OR_RUNTIME_ERRORS');
-  return {version:'cashneuro-purchase-list-browser-diagnostic/1',scope:'synthetic_loopback_desktop_only',commit,tree,
+  need(withdrawn.recognitionDisplay?.kind==='historical_unavailable'&&!withdrawn.answer[answerKey]&&redacted(withdrawn.answer,privateIds),'RELOAD_REVOKED_LIST_HIDDEN');
+  await expect(answerArticle.getByRole('table')).toHaveCount(0);
+  await expect(answerArticle).toContainText('Сохранённый расчёт недоступен');
+  need(taskSends===(short?2:1)&&providerAttempts===0&&unsafeActions===0&&pageErrors===0,'NO_ALTERNATE_ROUTE_OR_RUNTIME_ERRORS');
+  if(operations)need(await syntheticCreditProtectedState(pg,'browser-neutral-context')===protectedBefore,'PROTECTED_FINANCIAL_STATE_CHANGED');
+  return {version:operations?'cashneuro-operation-list-browser-diagnostic/1':'cashneuro-purchase-list-browser-diagnostic/1',
+   ...(operations?{mode,origin:'AUTHORED_SYNTHETIC',taskSends,unsafeActions,protectedEffects:0}:{}),scope:'synthetic_loopback_desktop_only',commit,tree,
    status:'passed',checks:['real_auth','real_task','signed_postgres_window','typed_rub_table','authenticated_reload','foreign_actor_denied','revoked_window_redaction'],
    browser:'chromium',providerAttempts,formal10A:false,formal10B:false,noDeployment:true};
  }catch(error){
@@ -246,4 +316,4 @@ async function run(){
   if(failed)fail('CLEANUP');
  }
 }
-try{console.log(JSON.stringify(await run()));}catch(e){console.error(e instanceof Error&&e.message.startsWith(prefix)?e.message:prefix+'BOOTSTRAP');process.exitCode=1;}
+try{console.log(JSON.stringify(await run(command(process.argv.slice(2)))));}catch(e){console.error(e instanceof Error&&e.message.startsWith(prefix)?e.message:prefix+'BOOTSTRAP');process.exitCode=1;}

@@ -1,5 +1,5 @@
-import {isRecognitionDepositExplanationView,recognitionDepositCapitalizationChoice} from './analyzer-recognition-read-contract.ts';
-import {ownedChoiceMarked,validOwnedChoiceExpected} from './analyzer-recognition-owned-choice.ts';
+import {isRecognitionDepositExplanationView,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice} from './analyzer-recognition-read-contract.ts';
+import {ownedChoiceMarked,validOwnedChoiceExpected,allowedOwnedOperationListAnswer} from './analyzer-recognition-owned-choice.ts';
 import type {RecognitionOwnedChoiceGrant,OwnedChoiceRecord,RecognitionOwnedChoiceParent} from './analyzer-recognition-owned-choice.ts';
 import {hasLedgerRefresh,ledgerRefreshKeepsRecipe,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
 import {hasLedgerMerchantRegroup,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
@@ -435,7 +435,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(parent)return fail('AI_STATE_CHANGED');
    const draft=await ownedChoiceApi.buildOwnedChoiceDraft(db,a.issued.source,a.basis,a.budget);
    if(!draft){extraction.retireRecognitionExtractionSource(a.issued.source);revokeIssuedHandle=undefined;return false;}
-   ownedChoice=ownedChoiceApi.issueOwnedChoiceOpening(a.issued.source,draft);
+   ownedChoice=expected.ownedChoiceStandalone?ownedChoiceApi.issueOwnedLedgerStandalone(a.issued.source,draft):
+    ownedChoiceApi.issueOwnedChoiceOpening(a.issued.source,draft);
   }else{
    if(!parent||parent.digest!==expected.ownedChoiceTargetDigest||!ownedChoiceApi.ownedChoiceLive(parent.question,await ownedChoiceApi.ownedChoiceClockUs(db)))
     return fail('AI_STATE_CHANGED');
@@ -1097,7 +1098,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const candidate=ownedChoiceApi.potentialOwnedChoice(body.text);
     if(candidate){
      expected.ownedChoiceVersion=candidate;
-     if(!await prepareOwnedChoiceAdmission(db,expected,input,cycle.anchorExact,cycle.startExact))delete expected.ownedChoiceVersion;
+     let admitted=false;
+     if(candidate===recognitionLedgerOutputChoice&&/список/iu.test(body.text)){
+      expected.ownedChoiceStandalone=true;
+      admitted=await prepareOwnedChoiceAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
+      if(!admitted)delete expected.ownedChoiceStandalone;
+     }
+     if(!admitted&&!await prepareOwnedChoiceAdmission(db,expected,input,cycle.anchorExact,cycle.startExact))delete expected.ownedChoiceVersion;
     }
    }
    if(previous?.expected.loanTermsVersion){
@@ -1393,6 +1400,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       active.expected.expenseCategoryAdapter!==expected.expenseCategoryAdapter||active.expected.purchaseAmountAdapter!==expected.purchaseAmountAdapter||active.expected.savingsTargetEdit!==expected.savingsTargetEdit||active.expected.expenseLoanFixture!==expected.expenseLoanFixture||
       active.expected.ownedChoiceVersion!==expected.ownedChoiceVersion||
       active.expected.ownedChoiceTargetDigest!==expected.ownedChoiceTargetDigest||
+      active.expected.ownedChoiceStandalone!==expected.ownedChoiceStandalone||
       active.expected.clarificationTargetDigest!==expected.clarificationTargetDigest||
       active.expected.clarificationProtocol!==expected.clarificationProtocol)))fail('AI_CONTEXT_CHANGED');
    await guardGlobal(db,expected,claim.row.input.global);
@@ -1857,6 +1865,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      if(delivery?.state==='sent'||delivery?.state==='unknown')return fail('ASSISTANT_DELIVERY_UNKNOWN');
      const staged=JSON.parse(JSON.stringify(rawStaged)) as NextRecognitionStaged;
      const answerInput=JSON.parse(JSON.stringify(rawAnswer)) as Answer;
+     if(!allowedOwnedOperationListAnswer(answerInput,requiresOwnedChoice?ownedChoice:undefined))return fail('NEXT_RESULT_INVALID');
      const dependencies=[...new Set(rawDependencies.map(uuid))].sort();
      const statementFiles=[...new Set(rawStatementFiles.map(uuid))].sort();
      if(requiresExpense!==!!rawExpenseReceipt)return fail('NEXT_RESULT_INVALID');
@@ -2115,6 +2124,21 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        const active=await savedContext(db);
        if(ownedChoice.kind==='open'){
         if(active||await messageCount(db)>=maxStoredMessages-1)return fail('AI_STATE_CHANGED');
+       }else if(ownedChoice.kind==='standalone_ledger_rows'){
+        if(active||expected.ownedChoiceStandalone!==true)return fail('AI_STATE_CHANGED');
+        const budget=recognitionWorkBudget(deadline,()=>performance.now());
+        const sourceApi=await import('./analyzer-recognition-entity-source.ts');
+        const next=sourceApi.issueRecognitionCatalogSource(ownedChoice.source.frame,body.text,
+         await yandexCatalogWithNameEvidence(db,userId),budget);
+        if(next.status!=='issued')return fail('AI_STATE_CHANGED');
+        const {retireRecognitionExtractionSource}=await import('./analyzer-recognition-extraction-source.ts');
+        try{
+         const draft=await ownedChoiceApi.buildOwnedChoiceDraft(db,next.source,basis,budget);
+         if(!draft||!isDeepStrictEqual(draft,ownedChoice.draft)||!await ownedChoiceApi.ownedChoiceCompletionMatches(
+          ownedChoiceApi.issueOwnedLedgerStandalone(next.source,draft),staged,answerInput,basis,
+          {transactions:dependencies,statementFiles,...(ledgerWindows?{windows:ledgerWindows}:{})},budget))return fail('AI_STATE_CHANGED');
+         ownedChoiceRecord={version:ownedChoiceApi.ownedLedgerStandaloneVersion,draft:ownedChoice.draft};
+        }finally{retireRecognitionExtractionSource(next.source);}
        }else{
         const previous=active&&await reader!.readPublicationHead(db,active);
         const parent=previous&&reader!.ownedChoiceParent(previous);
@@ -2182,8 +2206,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       if(finalSession)await finalSession(db,deadline);
       // Use the database clock after the final session fence, immediately
       // before writing the authenticated publication, not arrival time.
-      if(requiresOwnedChoice){
-       if(!ownedChoiceApi||!ownedChoice)return fail('AI_STATE_CHANGED');
+      if(requiresOwnedChoice&&!ownedChoiceRecord){
+       if(!ownedChoiceApi||!ownedChoice||ownedChoice.kind==='standalone_ledger_rows')return fail('AI_STATE_CHANGED');
        const atUs=await ownedChoiceApi.ownedChoiceClockUs(db);
        if(ownedChoice.kind==='open')ownedChoiceRecord=ownedChoiceApi.ownedChoiceQuestion(ownedChoice.draft,atUs);
        else{
