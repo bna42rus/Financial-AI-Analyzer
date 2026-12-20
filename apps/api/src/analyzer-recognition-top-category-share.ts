@@ -272,13 +272,27 @@ export async function readRecognitionNamedCategoryShare(context:Context&Pick<Nex
    if(actual.rowCount!==files.length||!live())return unavailable('lineage_unverified');
    const rate=namedExpenseCategoryShareRate(numerator,denominator);
    if(!rate)return unavailable('partition_unverified');
-   budget.tick();
+   const numeratorIds=[...new Set(selected.map(row=>row.operationId))].sort();
+   const selectedDependencies=selected.length?recognitionExpenseCategoryLineage(numeratorIds,selected,graph.links,dataset.state.links,budget):[];
+   if(!selectedDependencies)return unavailable('lineage_unverified');
+   budget.tick(selectedDependencies.length+checked.transactions.length+1);
+   const denominatorDependencies=new Set(checked.transactions);
+   if(selectedDependencies.some(id=>!denominatorDependencies.has(id)))return unavailable('lineage_unverified');
+   const fileDigest=recognitionDigest(checked.attestedStatementFiles),retirementDigest=recognitionDigest(files);
+   const requestDigest=recognitionDigest({frame:scope.frame,spans:scope.spans});
+   const snapshotDigest=recognitionDigest({version:namedExpenseCategoryShareVersion,requestDigest,basis:recognitionDigest(basis),
+    owner:ownerId,generation:basis.generation,dataRevision:basis.dataRevision,window:checked.windowDigest,fileDigest,retirementDigest});
+   const twoSelections={
+    numerator:{role:'named_category_net_expense' as const,selectorDigest:recognitionDigest({window:scope.period,category:category.id,role:scope.spans.role,quote:scope.spans.quote}),
+     snapshotDigest,terminalCount:selected.length,terminalsDigest:recognitionDigest(selected),dependencyDigest:recognitionDigest(selectedDependencies)},
+    denominator:{role:'all_workspace_net_expense' as const,selectorDigest:recognitionDigest({window:scope.period,scope:scope.denominator,base:scope.spans.base}),
+     snapshotDigest,terminalCount:snapshot.terminals.length,terminalsDigest:recognitionDigest(snapshot.terminals),dependencyDigest:recognitionDigest(checked.transactions)},
+   };
    return freezeRecognitionValue({status:'verified_preflight_only' as const,version:namedExpenseCategoryShareVersion,
     display:{metric:scope.metric,unit:scope.unit,period:scope.period,category:category.name,numeratorMinor:numerator.toString(),
      denominatorMinor:denominator.toString(),...rate},evidence:{windowDigest:checked.windowDigest,
-     numeratorDigest:recognitionDigest({category:category.id,terminals:selected}),denominatorDigest:recognitionDigest(snapshot.terminals),
-     fileDigest:recognitionDigest(checked.attestedStatementFiles),retirementDigest:recognitionDigest(files),
-     requestDigest:recognitionDigest({frame:scope.frame,spans:scope.spans})}});
+     numeratorDigest:recognitionDigest({category:category.id,terminals:selected}),denominatorDigest:twoSelections.denominator.terminalsDigest,
+     fileDigest,retirementDigest,requestDigest,twoSelections}});
   }));
   budget.tick();return live()?result:unavailable('source_unproved');
  }catch(error){

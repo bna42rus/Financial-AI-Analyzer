@@ -1,18 +1,31 @@
 import {strict as assert} from 'node:assert';
 import {randomBytes,randomUUID} from 'node:crypto';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {readCapability} from '../../../packages/analyzer/src/registry.ts';
 import {createServer as listener} from 'node:http';
 import {test} from 'node:test';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages,type RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
-import {hashPassword,token} from '../src/crypto.ts';
+import {envelope,hashPassword,token} from '../src/crypto.ts';
+import {readRecognitionOperationList,verifyRecognitionLedgerOutputChoicePublication,type RecognitionOperationListAnswer} from '../src/analyzer-recognition-ledger-operation-list.ts';
+import {isRecognitionLedgerOutputChoiceSelector,type RecognitionLedgerOutputChoiceSelector} from '../src/analyzer-recognition-ledger-output-choice-c06.ts';
+import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
+import {recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
+import {ownedLedgerStandaloneVersion} from '../src/analyzer-recognition-owned-choice.ts';
+import {recognitionLedgerOutputChoice} from '../src/analyzer-recognition-read-contract.ts';
 import {acceptAccount,commitFinance,financeView,importEpoch,prepareFinance,previewFinance} from '../src/finance.ts';
 import {financeProfile} from '../src/finance-profile.ts';
 import {createServer} from '../src/server.ts';
 import type {Config} from '../src/types.ts';
 import {postgresFixture} from './postgres.ts';
 import {explicitMerchantDetailLabel,inspectMerchantBucketDetail} from './recognition-merchant-bucket-detail-candidate.ts';
+import {reopenPrivateMerchantRows,stagePrivateMerchantRows} from './recognition-merchant-bucket-private-replay.ts';
+import {explicitPrivateMerchantReceiptClaims} from './recognition-merchant-bucket-private-replay-schema.ts';
 import {readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
 import {isolatedSyntheticCreditPostgres,syntheticCreditProtectedState,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
 import {seedSyntheticMetricStatementMonth} from './recognition-synthetic-purchase.ts';
@@ -122,6 +135,35 @@ test('exact current merchant continuation supports a private scoped eligibility 
     ARRAY(SELECT id FROM finance.analyzer_message WHERE user_id=$1 ORDER BY id) AS messages,
     ARRAY(SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 ORDER BY chat_id) AS heads`,[owner])).rows);
  const untouched=await journalDigest();
+ const vaultKey=randomBytes(32),firstVault=envelope(vaultKey),storage=await mkdtemp(join(tmpdir(),'cn-merchant-private-d38-'));
+ t.after(()=>rm(storage,{recursive:true,force:true}));
+ const file=join(storage,'receipt.envelope.json');
+ const issued=await stagePrivateMerchantRows(fixture,pin,detail(shop),firstVault);assert.ok(issued);
+ await writeFile(file,issued,{encoding:'utf8',mode:0o600,flag:'wx'});
+ const privateClaims=explicitPrivateMerchantReceiptClaims(JSON.parse(firstVault.open(issued)));assert.ok(privateClaims);
+ assert.equal(Object.keys(privateClaims).length,8);
+ assert.ok(!JSON.stringify(privateClaims).includes(shop));
+ for (const id of [owner,child.id,child.chatId,pin.mac,...data.accounts,...data.jan.files,...data.jan.transactionIds])
+  assert.ok(!JSON.stringify(privateClaims).includes(id));
+ // Only encrypted bytes leave issuance. A fresh decoder and DB reader have
+ // no stored Answer object or in-process grant to reuse on reload.
+ const load=()=>readFile(file,'utf8');
+ const reopen=async(text=detail(shop),sameScope=fixture)=>reopenPrivateMerchantRows({...sameScope},pin,text,await load(),envelope(Buffer.from(vaultKey)));
+ const privateRows=await reopen();
+ assert.deepEqual(privateRows,{version:'cashneuro-private-merchant-bucket-rows/1',status:'verified_current_only',metric:'expenses',unit:'RUB',
+  from:'2024-01-01',through:'2024-01-31',merchantCaption:shop,totalMinor:'74999',
+  rows:[{day:'2024-01-15',contributionMinor:'-25001'},{day:'2024-01-15',contributionMinor:'100000'}]});
+ const liveHistory=await post(api,'/finance/analyzer-state',{chatId:child.chatId},mine.cookie);assert.equal(liveHistory.status,200);
+ const liveBook=await liveHistory.json(),active=liveBook.chats.find((c:{id:string})=>c.id===child.chatId)?.messages.find((m:{id:string})=>m.id===child.id);
+ assert.equal(active?.recognitionDisplay?.kind,'current_verified');assert.deepEqual(active?.answer,response.answer);
+ assert.ok(!Object.hasOwn(active?.answer??{},'merchantBucketRows'));
+ assert.deepEqual(await reopen(),privateRows);
+ assert.equal(await reopen(detail(shop)+'!'),null,'receipt never accepts even a different whole request');
+ assert.equal(await reopen(detail(shop),{...fixture,session:foreign.session}),null);
+ assert.equal(await reopen(detail(shop),{...fixture,scope:{...scope,chatEpoch:randomUUID()}}),null);
+ assert.equal(await reopenPrivateMerchantRows(fixture,pin,detail(shop),issued,envelope(randomBytes(32))),null);
+ assert.equal(await reopenPrivateMerchantRows(fixture,pin,detail(shop),JSON.stringify(privateClaims),envelope(vaultKey)),null);
+ assert.equal(await journalDigest(),untouched);
  let reread=0;
  const candidate=await inspectMerchantBucketDetail(fixture,pin,detail(shop),async()=>{reread++;});
  assert.deepEqual(candidate,{version:'cashneuro-merchant-bucket-detail-preflight/1',metric:'expenses',unit:'RUB',from:'2024-01-01',through:'2024-01-31',
@@ -135,6 +177,7 @@ test('exact current merchant continuation supports a private scoped eligibility 
  assert.equal(await inspectMerchantBucketDetail({...fixture,scope:{...scope,chatId:randomUUID()}},pin,detail(shop)),null);
  const withdrawn=await inspectMerchantBucketDetail(fixture,pin,detail(shop),async()=>{authority.forget(data.jan.emptyFile);});
  assert.equal(withdrawn,null);assert.equal(await inspectMerchantBucketDetail(fixture,pin,detail(shop)),null);
+ assert.equal(await reopen(),null,'a durable ticket must not replay withdrawn or incomplete source');
  const state=await post(api,'/finance/analyzer-state',{chatId:child.chatId},mine.cookie);assert.equal(state.status,200);
  const current=await state.json();assert.ok(!JSON.stringify(current).includes('74999'));
  const staleEntry=current.chats.find((c:{id:string})=>c.id===child.chatId)?.messages.find((m:{id:string})=>m.id===child.id);
@@ -158,12 +201,64 @@ test('exact current merchant continuation supports a private scoped eligibility 
  assert.equal(publicAttempt.result.planDigest,null);assert.equal(publicAttempt.answer.result,undefined);
  assert.ok(!Object.hasOwn(publicAttempt.answer,'merchantBucketDetail')&&!Object.hasOwn(publicAttempt.answer,'operationList'));
  assert.equal(await inspectMerchantBucketDetail(fixture,pin,detail(shop)),null,'prior head is no longer active');
+ assert.equal(await reopen(),null,'a durable ticket must not reopen an inactive previously authorized head');
  const standalone=await fresh('Покажи расходы по магазинам за январь 2024 года');
  assert.equal((await run(standalone)).result.status,'ok');
  const soloScope={ownerId:owner,chatId:standalone.chatId,chatEpoch:standalone.chatEpoch,generation:standalone.generation};
  const soloPin=await within(db=>readCandidateDialogueHead(db,soloScope));assert.ok(soloPin);
  const solo={...fixture,scope:soloScope};assert.deepEqual(await inspectMerchantBucketDetail(solo,soloPin,detail(shop)),candidate);
+ // Independent live control: switch only this separate loopback test app
+ // to the existing owned-list opt-in, not an actual merchant detail writer.
+ const choiceApp=await createServer(cfg,createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeOwnedChoiceClarification:true}));
+ t.after(()=>choiceApp.close());await choiceApp.fastify.ready();
+ const ordinaryApp=ownerApp;ownerApp=choiceApp;
+ const listText='Покажи список операций по расходам за январь 2024 года';
+ const ordinaryList=await fresh(listText),listReply=await run(ordinaryList);
+ assert.equal(listReply.result.status,'ok');
+ const plainAnswer=listReply.answer as RecognitionOperationListAnswer;
+ assert.equal(plainAnswer.operationList?.version,'cashneuro-recognition-operation-list/1');
+ assert.equal(plainAnswer.operationList.rows.length,5,'old list is the whole scoped period, not the two selected merchant contributions');
+ const afterNarrowing=await run(await fresh(listText+' по магазину «'+shop+'»'));
+ assert.equal(afterNarrowing.result.planDigest,null);assert.ok(!Object.hasOwn(afterNarrowing.answer,'operationList'));
+ const listScope={ownerId:owner,chatId:ordinaryList.chatId,chatEpoch:ordinaryList.chatEpoch,generation:ordinaryList.generation};
+ await within(async db=>{
+  const h=await readCandidateDialogueHead(db,listScope);assert.ok(h&&h.head===ordinaryList.id);
+  const reader=recognitionPublicationReader(listScope,key,recognitionCalendarTrust(provider),undefined,undefined,false,false,false,undefined,undefined,false,undefined,true);
+  const r=await reader.readPublicationHead(db,h);assert.ok(r&&await reader.ownedChoiceDisclosureCurrent(db,r));
+  assert.deepEqual(r.stored.reply,listReply);
+  const record=r.stored.ownedChoice;assert.ok(record?.version===ownedLedgerStandaloneVersion&&record.draft.version===recognitionLedgerOutputChoice);
+  const {selector,accountsDigest}=record.draft;
+  const line=(await db.query<{transactions:string[];statementFiles:string[]}>(`SELECT
+   ARRAY(SELECT transaction_id FROM finance.analyzer_dependency WHERE (user_id,message_id)=($1,$2) ORDER BY 1) AS transactions,
+   ARRAY(SELECT file_id FROM finance.analyzer_statement_dependency WHERE (user_id,message_id)=($1,$2) ORDER BY 1) AS "statementFiles"`,[owner,ordinaryList.id])).rows[0]!;
+  const lineage={...line,windows:r.stored.ledgerWindows};
+  // This is the bare C10 projection after the real signed reader has
+  // authenticated the publication envelope's current identity stamps.
+  const {generation,revision,computedAt,...bare}=r.stored.reply.answer;
+  assert.equal(generation,listScope.generation);assert.equal(revision,r.expected.dataRevision);assert.equal(computedAt,r.recordedAt);
+  const valid=(staged=r.stored.staged,answer=bare,selection=selector)=>
+   verifyRecognitionLedgerOutputChoicePublication(staged,answer,r.recordedBasis,selection,'rows',lineage,accountsDigest);
+  assert.equal(valid(),true);
+  const narrowed={...selector,merchant:shop} as RecognitionLedgerOutputChoiceSelector;
+  assert.equal(isRecognitionLedgerOutputChoiceSelector(narrowed),false);
+  assert.equal(await readRecognitionOperationList({basis:r.recordedBasis,
+   within:async()=>assert.fail('rejected selector must not read financial rows'),readExactLedgerCalendar:async()=>assert.fail('rejected selector must not read certificates')},
+   narrowed,accountsDigest,()=>true,recognitionWorkBudget(performance.now()+5000)),null);
+  assert.equal(valid(r.stored.staged,bare,narrowed),false);
+  const adapted=structuredClone(r.stored.staged),fact=adapted.execution?.outputs[0]?.outputs[0]?.fact;
+  assert.ok(fact?.quality==='exact');
+  const q=readCapability.parse({name:'query_finances',grouping:'none',comparison:'none',metric:'expenses',
+   filter:{from:'2024-01-01',through:'2024-01-31',merchant:shop,merchantExact:true}});
+  Reflect.set(fact.provenance,'queryDigest',recognitionDigest(q));
+  assert.equal(valid(adapted),false,'same rows under a distinct native query digest are not an old-signed approval');
+  const extra={...bare,operationList:{...plainAnswer.operationList!,merchantCaption:shop}};
+  assert.equal(valid(r.stored.staged,extra),false);
+ });
+ ownerApp=ordinaryApp;
+ const standaloneTicket=await stagePrivateMerchantRows(solo,soloPin,detail(shop),firstVault);assert.ok(standaloneTicket);
  const signOut=await post(api,'/auth/sign-out',{},mine.cookie);assert.equal(signOut.status,200);
+ assert.equal(await reopenPrivateMerchantRows(solo,soloPin,detail(shop),standaloneTicket,envelope(vaultKey)),null);
+
  assert.equal(await inspectMerchantBucketDetail(solo,soloPin,detail(shop)),null,'ended owner session never reopens a healthy signed report');
  for(const name of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
   assert.equal((await pg.owner.query('SELECT 1 FROM '+name+' LIMIT 1')).rowCount,0);

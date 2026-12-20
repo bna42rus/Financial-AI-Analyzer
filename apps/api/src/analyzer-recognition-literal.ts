@@ -197,6 +197,21 @@ function singleIssuedScalar(evidence:RecognitionExtractionSource['evidence'],rhs
   return scalars.length===1&&n&&n.start===rhs.start?{status:'one' as const,n}:unresolved('incomplete_value');
 }
 
+/** One already-positioned positive loan magnitude before currency is known.
+ * It returns decimal source evidence, never RUB, minor units or a Plan slot. */
+export function recognitionUnqualifiedLoanMagnitudeAt(source:RecognitionExtractionSource,rhs:Span,budget:RecognitionWorkBudget){
+  if(!isIssuedRecognitionExtractionSource(source)||!bounded(rhs,source.evidence.text))return null;
+  try{
+    const {evidence}=source,read=singleIssuedScalar(evidence,rhs,budget);
+    if(read.status!=='one'||read.n.end!==rhs.end||
+       /^(?:[+−-]|(?:плюс|минус)(?=\s|$))/iu.test(evidence.text.slice(rhs.start,rhs.end))||
+       evidence.lexical.some(l=>l.kind==='entity'&&overlap(l,rhs)))return null;
+    const value=canonicalDecimal(read.n.value);
+    if(value==='0'||!/^(?:0|[1-9][0-9]{0,20})(?:\.[0-9]{1,2})?$/u.test(value))return null;
+    return freezeRecognitionValue({value,span:span(read.n.start,read.n.end),currency:'unspecified' as const});
+  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+
 /** Standalone whole-operation predicate. Reuse the same maximal issued R18/R22
  * scalar and registered R23 scale evidence, but NOT the calculator's domain
  * cap: OperationsFilter uses nonnegative PostgreSQL BIGINT minor units. */

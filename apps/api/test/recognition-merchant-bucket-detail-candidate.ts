@@ -32,7 +32,7 @@ export function explicitMerchantDetailLabel(source:string){
  const label=whole.exec(source)?.[1];return label&&label===label.trim()?label:null;
 }
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
-type Fixture=Readonly<{scope:Scope;key:Uint8Array;provider:AssistantProvider;session:Readonly<{ownerId:string;sessionId:string}>;
+export type MerchantDetailFixture=Readonly<{scope:Scope;key:Uint8Array;provider:AssistantProvider;session:Readonly<{ownerId:string;sessionId:string}>;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>}>;
 type Parent=NonNullable<Awaited<ReturnType<ReturnType<typeof recognitionPublicationReader>['readPublicationHead']>>>;
 type Portion=Readonly<{day:string;contributionMinor:string}>;
@@ -81,7 +81,7 @@ function storedOnlyWindow(p:Parent){return p.stored.ledgerWindows?.length===1?p.
 /** Two distinct current authorization reads. No preview values leave the
  * first transaction; an intervening natural state/source change denies the
  * entire private result rather than returning cached or truncated rows. */
-export async function inspectMerchantBucketDetail(fixture:Fixture,pin:RecognitionCheckpoint,source:string,
+export async function observeMerchantBucketDetail(fixture:MerchantDetailFixture,pin:RecognitionCheckpoint,source:string,
  betweenCurrentChecks?:()=>Promise<void>){
  const {scope,provider,key,session,within}=fixture,label=explicitMerchantDetailLabel(source);
  if(!label||session.ownerId!==scope.ownerId||provider.environment!=='test'||!provider.policy.projectId.startsWith('test/'))return null;
@@ -149,7 +149,7 @@ export async function inspectMerchantBucketDetail(fixture:Fixture,pin:Recognitio
     result.groupCount!==result.points.length||result.points.length<1||result.points.length>cap||analysis.count!==result.points.length||
     analysis.statistic!=='sum'||analysis.unit!=='money'||analysis.sum!==analysis.value||analysis.sum!==wanted.amountMinor||
     !same(result.totals,{[metric]:wanted.amountMinor})||detail.dependencyIds.some(id=>!allIds.has(id)))return null;
-   const rows:Portion[]=[],seen=new Set<string>();let sum=0n;
+   const rows:Portion[]=[],privateRows:(Portion&{operationId:string})[]=[],seen=new Set<string>();let sum=0n;
    for(const p of result.points){
     budget.tick();const op=found.get(p.key),amount=p.values[metric];
     if(!op||op.date.precision!=='day'||!day.test(op.date.date)||op.date.date<range.from||op.date.date>range.through||
@@ -160,19 +160,31 @@ export async function inspectMerchantBucketDetail(fixture:Fixture,pin:Recognitio
     let contribution=0n;
     for(const part of op.parts){budget.tick();if(part.included&&metricMatches(metric,part,op))contribution+=metricAmount(metric,part,op);}
     if(contribution.toString()!==amount)return null;
-    sum+=contribution;seen.add(p.key);rows.push({day:op.date.date,contributionMinor:amount});
+    const row={day:op.date.date,contributionMinor:amount};
+    sum+=contribution;seen.add(p.key);rows.push(row);privateRows.push({...row,operationId:p.key});
    }
    if(sum.toString()!==wanted.amountMinor)return null;
    const display=freezeRecognitionValue({version:'cashneuro-merchant-bucket-detail-preflight/1',metric,unit:'RUB',...range,
     label:wanted.label,totalMinor:wanted.amountMinor,rows:rows.sort(ordered)});
-   return {digest:fingerprint(v),display};
+   const originDigest=fingerprint(v);
+   const readDigest=recognitionDigest({originDigest,query,contributors:privateRows.sort((a,b)=>a.operationId.localeCompare(b.operationId))});
+   return {originDigest,readDigest,display};
   });
   if(!candidate)return null;
   await betweenCurrentChecks?.();
   budget.tick();
   return await within(async db=>{
    const fresh=await current(db);budget.tick();
-   return fresh&&fingerprint(fresh)===candidate.digest?candidate.display:null;
+   if(!fresh||fingerprint(fresh)!==candidate.originDigest)return null;
+   const row=(await db.query<{us:string}>("SELECT floor(extract(epoch FROM clock_timestamp())*1000000)::text AS us")).rows[0];
+   if(!row||!/^\d{16}$/u.test(row.us))return null;
+   return Object.freeze({...candidate,checkedAtUs:row.us});
   });
  }catch(error){if(unavailable(error))return null;throw error;}
+}
+
+/** D37 report-only view. D38 seals separate private proof digests, not these rows. */
+export async function inspectMerchantBucketDetail(fixture:MerchantDetailFixture,pin:RecognitionCheckpoint,source:string,
+ betweenCurrentChecks?:()=>Promise<void>){
+ return (await observeMerchantBucketDetail(fixture,pin,source,betweenCurrentChecks))?.display??null;
 }

@@ -10379,9 +10379,19 @@ test('draft named expense category share proves both operands on one live owned 
  assert.deepEqual(exact.display,{metric:'expenses',unit:'RUB',period:{start:'2024-01-01',end:'2024-02-01'},category:label,
   numeratorMinor:'60000',denominatorMinor:'610000',roundedPercentageBps:'984',shareKind:'rounded_basis_points',share:'9,84%'});
  assert.notEqual(exact.evidence.numeratorDigest,exact.evidence.denominatorDigest);assert.match(exact.evidence.windowDigest,/^[a-f0-9]{64}$/u);
+ const selections=exact.evidence.twoSelections;
+ assert.equal(selections.numerator.snapshotDigest,selections.denominator.snapshotDigest);
+ assert.notEqual(selections.numerator.selectorDigest,selections.denominator.selectorDigest);
+ assert.notEqual(selections.numerator.dependencyDigest,selections.denominator.dependencyDigest);
+ assert.deepEqual([selections.numerator.terminalCount,selections.denominator.terminalCount],[2,4]);
  assert.doesNotMatch(JSON.stringify(exact),new RegExp(id+'|'+otherId+'|'+january.files[0]!,'u'));
  const zero=await probe(q('январь',empty));assert.equal(zero?.status,'verified_preflight_only');
- if(zero?.status==='verified_preflight_only')assert.deepEqual([zero.display.numeratorMinor,zero.display.denominatorMinor,zero.display.shareKind],['0','610000','exact_zero']);
+ if(zero?.status==='verified_preflight_only'){
+  assert.deepEqual([zero.display.numeratorMinor,zero.display.denominatorMinor,zero.display.shareKind],['0','610000','exact_zero']);
+  assert.equal(zero.evidence.twoSelections.numerator.terminalCount,0);
+  assert.equal(zero.evidence.twoSelections.numerator.dependencyDigest,recognitionDigest([]));
+  assert.equal(zero.evidence.twoSelections.denominator.terminalCount,4);
+ }
  assert.deepEqual(await probe(q('март')),{status:'unavailable',reason:'coverage_unverified'});
  assert.deepEqual(await probe(q('май')),{status:'unavailable',reason:'nonpositive_denominator'});
  assert.deepEqual(await probe(q('июль')),{status:'unavailable',reason:'negative_net_group'});
@@ -10398,6 +10408,108 @@ test('draft named expense category share proves both operands on one live owned 
    assert.equal(await count('SELECT count(*) AS n FROM finance.'+name+' WHERE user_id=$1 AND message_id=$2',[user,body]),0);
  }
  assert.equal(await financeHash(user),finance);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
+test('draft named-share staging revalidates both manifests and cannot be published, replayed or shown by C10',async t=>{
+ const {preparePrivateNamedShareStage,revalidatePrivateNamedShareStage,namedShareStageVersion,namedShareWriterHeld}=await import('./recognition-named-category-share-stage.ts');
+ const {namedExpenseCategoryShareVersion}=await import('../src/analyzer-recognition-top-category-share.ts');
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ const {HttpError}=await import('../src/types.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const user='draft-named-share-stage',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/draft-named-share-stage'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const label='Учебная парковка',category=randomUUID();
+ const january=await within(user,async db=>{
+  await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense')",[user,category,label]);
+  const seed=async(month:'01'|'03')=>{
+   const known=await seedSyntheticMetricStatementMonth(db,user,authority,month,'all',[
+    {kind:'purchase',role:'expense',amountMinor:'-201'},{kind:'refund',role:'expense',amountMinor:'101'},
+    {kind:'purchase',role:'expense',amountMinor:'-512'},
+   ]);
+   for(const id of known.transactionIds.slice(0,2)){
+    const w=await financeView(db,user);
+    await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+     intent:{kind:'operation',id,patch:{role:'expense',categoryId:category,subcategoryId:null}}});
+   }
+   return known;
+  };
+  const jan=await seed('01');await seed('03');return jan;
+ });
+ const session=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user])).rows[0]!;
+ const authorize=withNextPublicationSession(async db=>{const guard=nextPublicationSessionGuard(authorize,user);assert.ok(guard);await guard(db);},user,session.id);
+ const q=(month:string)=>`Какой процент всех чистых расходов занимает категория «${label}» за ${month} 2024 года`;
+ const paid=[legacyCalls,mockCalls],seen:string[]=[];
+ type Body=Awaited<ReturnType<typeof request>>;
+ type Context=Parameters<typeof preparePrivateNamedShareStage>[0];
+ type Stage=NonNullable<Awaited<ReturnType<typeof preparePrivateNamedShareStage>>>;
+ const absentVisible=(body:string)=>{
+  assert.ok(!body.includes(namedExpenseCategoryShareVersion));assert.ok(!body.includes(namedShareStageVersion));
+  assert.doesNotMatch(body,/numeratorMinor|denominatorMinor|16[,.]34\s*%/u);
+ };
+ const inspectOrdinary=async(body:Body)=>{
+  const repeat=await route(server,body,cookie);
+  assert.ok([200,409].includes(repeat.statusCode),repeat.body);absentVisible(repeat.body);
+  if(repeat.statusCode===200){assert.equal(repeat.json().result.planDigest,null);assert.equal(repeat.json().answer.report,undefined);}
+  const transcript=await call(server,'/finance/analyzer-state',{chatId:body.chatId},cookie);
+  assert.equal(transcript.statusCode,200,transcript.body);absentVisible(transcript.body);
+ };
+ const probe=async(body:Body,action:(stage:Stage,context:Context,work:ReturnType<typeof recognitionWorkBudget>)=>Promise<void>)=>{
+  seen.push(body.id);const stop=Error('DRAFT_C38_NO_PUBLICATION');
+  await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,user,body,realm.assistantProvider!,realm.wrappingKey,authorize,
+   {certificate:null,credentials:undefined,fetcher:async()=>assert.fail('provider forbidden')},async context=>{
+    const work=recognitionWorkBudget(performance.now()+16_000),stage=await preparePrivateNamedShareStage(context,work);
+    assert.ok(stage,body.text);assert.equal(stage.release,'not_published');
+    assert.deepEqual(Object.keys(stage).sort(),['release','stageDigest','version']);assert.match(stage.stageDigest,/^[a-f0-9]{64}$/u);
+    assert.deepEqual(await revalidatePrivateNamedShareStage(structuredClone(stage),context,work),{status:'withheld',reason:'not_issued'});
+    assert.deepEqual(await revalidatePrivateNamedShareStage(stage,{...context},work),{status:'withheld',reason:'not_issued'});
+    assert.equal(await preparePrivateNamedShareStage(context,work),null);
+    const fresh={status:'current_not_published',blocker:namedShareWriterHeld,stageDigest:stage.stageDigest};
+    assert.deepEqual(await revalidatePrivateNamedShareStage(stage,context,work),fresh);
+    await action(stage,context,work);
+    // Real C10 refuses an exact candidate shape not issued by its own
+    // coordinator. The inert Answer contains no amounts or mapped legacy DTO.
+    await assert.rejects(context.commit(stage as unknown as Parameters<typeof context.commit>[0],
+     {mode:'unavailable',text:'Проверка допуска',registryVersion:String(context.basis.registryVersion)},[],performance.now()+2000),
+     e=>e instanceof HttpError&&e.message==='ANALYZER_PUBLICATION_EVIDENCE_INVALID');
+    throw stop;
+   }),e=>e===stop);
+  assert.equal(await messages(body.id),0);await inspectOrdinary(body);
+ };
+ const normal=await request(server,q('март'),cookie,actor.generation);seen.push(normal.id);
+ const recorded=await route(server,normal,cookie);assert.equal(recorded.statusCode,200,recorded.body);assert.equal(recorded.json().result.planDigest,null);
+ const alive=await route(server,normal,cookie);assert.equal(alive.statusCode,200,alive.body);assert.equal(alive.json().result.replayed,true);absentVisible(alive.body);
+ await inspectOrdinary(normal);
+ const valid=await request(server,q('январь'),cookie,actor.generation);
+ await probe(valid,async(stage,context,work)=>{
+  assert.deepEqual(await revalidatePrivateNamedShareStage(stage,context,work),{status:'current_not_published',blocker:namedShareWriterHeld,stageDigest:stage.stageDigest});
+ });
+ const dataBefore=await financeHash(user);
+ const revoked=await request(server,q('январь'),cookie,actor.generation);
+ await probe(revoked,async(stage,context,work)=>{
+  authority.forget(january.files[0]!);
+  assert.deepEqual(await revalidatePrivateNamedShareStage(stage,context,work),{status:'withheld',reason:'source_no_longer_current'});
+  assert.deepEqual(await revalidatePrivateNamedShareStage(stage,context,work),{status:'withheld',reason:'not_issued'});
+ });
+ await inspectOrdinary(valid);assert.equal(await financeHash(user),dataBefore);
+ const hidden=await request(server,q('март'),cookie,actor.generation);
+ await probe(hidden,async(stage,context,work)=>{
+  const w=await within(user,db=>financeView(db,user)),actionId=randomUUID();
+  const preview=await call(server,'/finance/preview',{actionId,generation:w.generation,revision:w.revision,
+   intent:{kind:'category',id:category,patch:{hidden:true}}},cookie);
+  assert.equal(preview.statusCode,200,preview.body);
+  const changed=await call(server,'/finance/commit',{actionId},cookie);assert.equal(changed.statusCode,200,changed.body);
+  assert.deepEqual(await revalidatePrivateNamedShareStage(stage,context,work),{status:'withheld',reason:'source_no_longer_current'});
+ });
+ await inspectOrdinary(normal);assert.ok((await route(server,valid,foreignCookie)).statusCode!==200);
+ for(const id of seen){
+  for(const name of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+   assert.equal(await count('SELECT count(*) AS n FROM commerce.'+name+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+  for(const name of ['analyzer_dependency','analyzer_statement_dependency'])
+   assert.equal(await count('SELECT count(*) AS n FROM finance.'+name+' WHERE user_id=$1 AND message_id=$2',[user,id]),0);
+ }
+ assert.deepEqual([legacyCalls,mockCalls],paid);
 });
 
 test('draft comparison-year guidance has a real authenticated source but no active continuation receipt or ledger read',async t=>{
