@@ -34,7 +34,7 @@ test('all unchanged public breakdown surfaces bind one owned root, a grouping, a
  for(const [i,scenario] of cases.entries()){
   const text=scenario.turns[0]!.text,source=issue(text),scope=bindRecognitionSubcategoryBreakdownScope(source,basis,b());assert.ok(scope,text);
   const [start,end]=periods[i]!,category=categories[i===3?1:i]!,g=bindRecognitionExpenseCategoryGrant(source,basis,b());assert.ok(g,text);
-  assert.deepEqual(scope.category,{id:category.id,name:category.name});assert.deepEqual(g.period,{start,end});
+  assert.deepEqual(scope.category,{id:category.id,name:category.name});assert.ok('period' in g);assert.deepEqual(g.period,{start,end});
   assert.deepEqual(g.node.parameters,{'analysis.metric':'expenses','analysis.grouping':'subcategory'});
   assert.deepEqual(g.node.conditions?.rows,{and:[{field:'period',op:'eq',value:{start,end}},{field:'category',op:'eq',value:category.id}]});
   assert.deepEqual(g.node.requestedOutputs,['result.display']);assert.equal(g.proof.kind,'breakdown');

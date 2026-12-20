@@ -3669,6 +3669,75 @@ test('A01-05 count and mean independently resolve the identical observed purchas
   for(const b of rows)assert.equal((await route(server,b,cookie)).statusCode,409);
 });
 
+test('weekday and weekend sections retain their disjoint native calendar counts, approved amounts and replay scopes',async t=>{
+  const user='owner-weekpart-report',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+  const ask=(q:string)=>request(server,q,cookie,owner.generation);
+  const signed=await within(user,db=>seedSyntheticPurchaseMonth(db,user,syntheticRecognitionCalendar(config.assistantProvider!),'01','all'));
+  const before=await financeHash(user),week=[1,2,3,4,5],end=[0,6],held=[];
+  const base='Покажи расходы по будням и выходным за октябрь 2026';
+  for(const [question,values,amounts,days,order,status] of [
+   [base,['510000','100000'],['510000','100000'],[undefined,undefined],[week,end],'partial'],
+   ['Разбей расходы по выходным и будням за октябрь 2026',['100000','510000'],['100000','510000'],[undefined,undefined],[end,week],'partial'],
+   ['Сравни расходы в выходные и будни в среднем за день за октябрь 2026',['11111','23182'],['100000','510000'],[9,22],[end,week],'partial'],
+   ['Покажи средние траты за день по будням и выходным, включая дни без покупок за ноябрь 2026',['34286','2222'],['720000','20000'],[21,9],[week,end],'partial'],
+   ['Сопоставь средние расходы на календарный день в будни и в выходные с 2 по 5 октября 2026',['150000',undefined],['300000',undefined],[2,undefined],[week,end],'partial'],
+   ['Посчитай расходы по будням и выходным в среднем за день с 11 по 11 октября 2026',[undefined,'100000'],[undefined,'100000'],[undefined,1],[week,end],'partial'],
+   ['Покажи средние расходы за календарный день по будням и выходным за январь 2024',['5217','0'],['120001','0'],[23,8],[week,end],'ok'],
+  ] as const){
+   const b=await ask(question);
+   const audit=question.startsWith('Сравни')?await beginLocalRecognitionHttpObservation(pg.owner,user,b):undefined;
+   const r=await route(server,b,cookie),v=r.json();
+   assert.equal(r.statusCode,200,r.body);assert.equal(v.result.status,status,r.body);assert.equal(v.result.understandingCalls,0);
+   assert.equal(await reservations(b.id),0);assert.equal(v.answer.proposal,undefined);assert.deepEqual(v.answer.report.facts,[]);
+   assert.equal(v.answer.report.sections.length,2);
+   for(const [i,section] of v.answer.report.sections.entries()){
+    if(values[i]===undefined){
+     assert.equal(section.answer,undefined);assert.equal(section.error.code,'UNAVAILABLE');
+     if(question.includes('11 по 11'))assert.match(section.error.text,/нет дней этой группы/u);
+     continue;
+    }
+    const a=section.answer;assert.equal(a.query.metric,'expenses');assert.deepEqual(a.query.filter.weekdays,order[i]);
+    assert.equal(a.analysis.value,values[i]);assert.equal(a.analysis.sum,amounts[i]);assert.equal(a.analysis.calendarDays,days[i]);
+    assert.equal(a.result,undefined);assert.equal(a.widget,undefined);assert.equal(a.proposal,undefined);
+    if(status==='partial')assert.match(a.text,/Полнота выписок не подтверждена/u);
+   }
+   const proof=observedStages.get(b.id)?.find(stage=>stage.stage==='compiled_plan');
+   assert.equal(proof?.bindings.length,0);assert.equal(proof?.nodes.length,2);
+   for(const [i,n] of proof!.nodes.entries()){
+    assert.deepEqual((n.conditions?.rows as {and:{value:unknown}[]}).and[1]!.value,order[i]!.map(String));
+   }
+   if(audit){
+    const {evidence}=await audit(r,observedStages.get(b.id));
+    const reported=structuredClone(v.answer);delete reported.generation;delete reported.revision;delete reported.computedAt;
+    assert.equal(verifiesRecognitionDisplayMetadata(reported,evidence.execution!),true);
+    reported.report.sections[0].answer.analysis.calendarDays=31;
+    assert.equal(verifiesRecognitionDisplayMetadata(reported,evidence.execution!),false);
+    reported.report.sections[0].answer.analysis.calendarDays=9;
+    reported.report.sections[0].answer.query.filter.weekdays=week;
+    assert.equal(verifiesRecognitionDisplayMetadata(reported,evidence.execution!),false);
+   }
+   const replay=await route(server,b,cookie);assert.equal(replay.statusCode,200,replay.body);
+   assert.deepEqual(replay.json().answer,v.answer);assert.notEqual((await route(server,b,foreignCookie)).statusCode,200);
+   if(status==='ok')held.push(b);
+  }
+  const bank=await ask('Доходы по Т-Банку за октябрь 2026');assert.ok((await route(server,bank,cookie)).json().result.planDigest);
+  const denied=await route(server,nextTurn(bank,base),cookie);assert.equal(denied.json().answer.report,undefined,denied.body);
+  assert.equal(await financeHash(user),before);
+  await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,signed.emptyFile]));
+  for(const b of held)assert.equal((await route(server,b,cookie)).statusCode,409);
+  await within(user,async db=>{
+    const f=await financeView(db,user),date={precision:'instant' as const,instant:'2026-10-09T22:30:00.000Z',sourceOffsetMinutes:0};
+    await acceptObservation(db,user,importEpoch(f),randomUUID(),null,{accountId:f.accounts[0]!.id,
+      operationDate:date,postedDate:date,amountMinor:'-550',currency:'RUB',merchantText:'Учебный календарь',
+      description:'Пятница банка, суббота профиля',bankCategory:'Учебный тест',bankRefHmac:null,versions:{parser:'synthetic-weekpart',normalizer:'1',sanitizer:'1'}},'purchase');
+  });
+  const shifted=await route(server,await ask(base),cookie);assert.equal(shifted.statusCode,200,shifted.body);
+  assert.equal(shifted.json().result.status,'unavailable',shifted.body);
+  assert.ok(shifted.json().answer.report.sections.every((s:{answer?:unknown})=>s.answer===undefined));
+});
+
 test('reconciled and observed accounting-flow metrics keep gross, net, returns, transfers and unsigned zeros distinct',async t=>{
   const user='registered-period-flows',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
   const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
@@ -5702,6 +5771,214 @@ test('unchanged B085 category origins need one owned operation and a current com
  assert.deepEqual([legacyCalls,mockCalls],before);
 });
 
+test('unchanged A02 dates use one owned immutable source and never expose authority beyond the signed read',async t=>{
+ const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-evidence-and-transfer-scope.json',import.meta.url));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'2e82d3eefa0ee03eee124c174152aa1f69e24f7e9541ccb20c36a519d371a7ec');
+ const cases=(JSON.parse(raw.toString()).scenarios as {id:string;turns:{text:string;checks:{op:string;value?:string}[]}[]}[])
+  .filter(s=>s.id.startsWith('a02-dates-'));assert.equal(cases.length,4);
+ const user='a02-current-dates',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/a02-current-dates'),analyzerNextEmails:[user+'@example.test']};
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const before=[legacyCalls,mockCalls],financeBefore=await financeHash(user);
+ const unmounted=await request(off,cases[0]!.turns[0]!.text,cookie,actor.generation);
+ const ordinary=await route(off,unmounted,cookie);assert.equal(ordinary.statusCode,200,ordinary.body);
+ assert.equal(ordinary.json().result.planDigest,null);assert.doesNotMatch(ordinary.json().answer.text,/Дата проводки —/u);
+ for(const [i,c] of cases.entries()){
+  const question=c.turns[0]!,body=await request(off,question.text,cookie,actor.generation);
+  const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,undefined,{expenseCategoryFixture:{ownerId:user,
+   chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)}}));
+  t.after(()=>server.close());
+  const response=await route(server,body,cookie);assert.equal(response.statusCode,200,c.id+' '+response.body);
+  const r=response.json();assert.equal(r.result.status,i<3?'ok':'unavailable',c.id+' '+response.body);assert.equal(r.result.understandingCalls,0);
+  assert.deepEqual(Object.keys(r.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+  for(const check of question.checks){
+   if(check.op==='contains')assert.ok(r.answer.text.includes(check.value!),c.id+' '+response.body);
+   else if(check.op==='absent')assert.equal(r.answer.proposal,undefined);
+   else assert.fail('Unexpected frozen A02 predicate');
+  }
+  const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,body.id])).rows[0].receipt;
+  const stage=saved.result.staged,node=stage.outcomes[0].nodes[0],fact=stage.execution.outputs[0].outputs[0].fact;
+  assert.equal(node.action,'read');assert.equal(node.operation,'operation_dates');assert.deepEqual(Object.keys(node.parameters).sort(),
+   ['analysis.source.amountQuote','analysis.source.dateQuote']);
+  assert.deepEqual(saved.calls,[]);assert.ok(saved.conversation.publication.mac);assert.equal(saved.result.ledgerWindows,undefined);
+  const deps=(await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,body.id])).rows;
+  const op=i<3?actor.seeded.get([1,12,18][i]!):null;
+  if(op){
+   assert.equal(fact.quality,'exact');assert.equal(fact.referenceEligible,false);assert.equal(fact.provenance.locator,'ledger_subject.operation_dates/1');
+   assert.ok(fact.provenance.sourceFactDigest);assert.deepEqual(deps,[{id:op}]);assert.equal(fact.value.operationDay,fact.value.postedDay);
+  }else{assert.deepEqual(deps,[]);assert.equal(fact.quality,'unavailable');}
+  assert.doesNotMatch(r.answer.text,/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/u);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',[user,body.id]),0);
+  const replay=await route(server,body,cookie);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
+  assert.deepEqual(replay.json().answer,r.answer);assert.equal((await route(off,body,cookie)).statusCode,409);
+  assert.equal(await reservations(body.id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[body.id]),0);
+ }
+ assert.equal(await financeHash(user),financeBefore);assert.deepEqual([legacyCalls,mockCalls],before);
+});
+
+test('A02 operation and bank posting dates remain distinct, tie closed, and revoked source cannot publish or replay',async t=>{
+ const user='a02-posting-source-boundary',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/a02-posting-boundary'),analyzerNextEmails:[user+'@example.test']};
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const before=[legacyCalls,mockCalls],ids:string[]=[];
+ const day=(date:string)=>({precision:'day' as const,date});
+ const seed=async(operationDate:Parameters<typeof day>[0]|{precision:'instant';instant:string;sourceOffsetMinutes:number|null},
+  postedDate:ReturnType<typeof day>|{precision:'instant';instant:string;sourceOffsetMinutes:number|null}|null,amountMinor:string,
+  bank='tbank',imported=false,replace:string|null=null)=>{
+  const fileId=imported?randomUUID():null,batchId=randomUUID(),rowId=randomUUID();
+  const observed=await within(user,async db=>{
+   const w=await financeView(db,user),a=w.accounts.find(x=>x.bankId===bank);assert.ok(a);
+   const observed=await acceptObservation(db,user,importEpoch(w),randomUUID(),replace,{
+    accountId:a.id,operationDate:typeof operationDate==='string'?day(operationDate):operationDate,postedDate,amountMinor,currency:'RUB',
+    merchantText:'Учебный продавец',description:'Синтетическая проводка',bankCategory:'Учебный импорт',bankRefHmac:null,
+    versions:{parser:'synthetic-operation-dates',normalizer:'1',sanitizer:'1'},
+   },'purchase');
+   if(fileId){
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('b',64),'{}','completed')",
+     [user,batchId,w.generation,randomUUID()]);
+    await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked)
+     VALUES($1,$2,$3,1,$4,$5,1,false)`,[user,fileId,batchId,bank,fileId.replace(/-/gu,'').repeat(2)]);
+    await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+     VALUES($1,$2,$3,1,'imported','existing',$4,'bank_account',repeat('c',64),'debit')`,[user,rowId,fileId,observed.observationId]);
+   }
+   return observed;
+  });
+  if(fileId)assert.equal((await pg.owner.query('UPDATE finance.source_observation SET import_row_id=$3 WHERE user_id=$1 AND id=$2',
+   [user,observed.observationId,rowId])).rowCount,1);
+  return {...observed,fileId};
+ };
+ const pin=async(when:string,amount:string,beforePublication?:()=>Promise<void>)=>{
+  const body=await request(off,`Покажи даты операции и проводки по покупке от ${when} на сумму ${amount} рублей`,cookie,actor.generation);ids.push(body.id);
+  const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,beforePublication,undefined,{expenseCategoryFixture:{ownerId:user,
+   chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)}}));
+  t.after(()=>server.close());return {server,body};
+ };
+ const observe=async(p:Awaited<ReturnType<typeof pin>>,status:'ok'|'unavailable')=>{
+  const response=await route(p.server,p.body,cookie);
+  assert.equal(response.statusCode,200,response.body);const r=response.json();assert.equal(r.result.status,status,response.body);
+  assert.equal(r.result.understandingCalls,0);assert.equal(r.answer.proposal,undefined);return r.answer.text as string;
+ };
+ const exact=await seed('2026-10-31',day('2026-11-02'),'-71101','tbank',true);
+ const missing=await seed('2026-11-30',null,'-71202','sber');
+ await seed({precision:'instant',instant:'2026-10-31T22:30:00.000Z',sourceOffsetMinutes:0},day('2026-11-02'),'-71303');
+ await seed('2026-10-31',{precision:'instant',instant:'2026-11-02T00:00:00.000Z',sourceOffsetMinutes:null},'-71404');
+ const financeBefore=await financeHash(user);
+ const present=await pin('2026-10-31','711,01');const confirmed=await observe(present,'ok');
+ assert.match(confirmed,/Дата операции — 2026-10-31\. Дата проводки — 2026-11-02\./u);
+ assert.doesNotMatch(confirmed,/711|учебн/iu);
+ assert.deepEqual((await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',[user,present.body.id])).rows,[{file_id:exact.fileId}]);
+ const foreignServer=await createServer({...realm,analyzerNextEmails:['second@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,undefined,{expenseCategoryFixture:{ownerId:user,
+  chatId:present.body.chatId,chatEpoch:present.body.chatEpoch,generation:present.body.generation,requestId:present.body.id,sourceDigest:recognitionDigest(present.body.text)}}));
+ t.after(()=>foreignServer.close());assert.equal((await route(foreignServer,present.body,foreignCookie)).statusCode,409);
+ assert.equal((await route(present.server,{...present.body,text:present.body.text.replace('711,01','711,02')},cookie)).statusCode,409);
+ const postedSearch=await pin('2026-11-02','711,01');assert.match(await observe(postedSearch,'unavailable'),/не удалось однозначно найти/u);
+ const absent=await pin('2026-11-30','712,02');const absentText=await observe(absent,'ok');
+ assert.match(absentText,/Дата операции — 2026-11-30\. Дата проводки не сохранена\./u);assert.doesNotMatch(absentText,/Дата проводки —/u);
+ for(const [d,a] of [['2026-10-31','713,03'],['2026-11-01','713,03'],['2026-10-31','714,04']] as const)
+  assert.doesNotMatch(await observe(await pin(d,a),'unavailable'),/Дата проводки —/u);
+ const sameId=await route(present.server,present.body,cookie);
+ assert.equal(sameId.statusCode,200,sameId.body);assert.equal(sameId.json().result.replayed,true);assert.equal(sameId.json().answer.text,confirmed);
+ // The general transcript intentionally has no pinned ledger-subject grant.
+ const currentTranscript=await call(present.server,'/finance/analyzer-state',{chatId:present.body.chatId},cookie);
+ assert.equal(currentTranscript.statusCode,200,currentTranscript.body);
+ const currentMessage=currentTranscript.json().chats.find((c:{id:string})=>c.id===present.body.chatId)?.messages[0];
+ assert.equal(currentMessage?.recognitionDisplay.kind,'historical_unavailable');assert.doesNotMatch(currentTranscript.body,/Дата проводки — 2026-11-02/u);
+ const beforeRevision=(await within(user,db=>financeView(db,user))).revision;
+ assert.equal((await pg.owner.query('UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[user,exact.fileId])).rowCount,1);
+ assert.equal((await within(user,db=>financeView(db,user))).revision,beforeRevision);
+ assert.equal(await financeHash(user),financeBefore);assert.equal((await route(present.server,present.body,cookie)).statusCode,409);
+ const transcript=await call(present.server,'/finance/analyzer-state',{chatId:present.body.chatId},cookie);
+ assert.equal(transcript.statusCode,404,transcript.body);assert.deepEqual(transcript.json(),{code:'NOT_FOUND'});
+ assert.doesNotMatch(transcript.body,/Дата проводки — 2026-11-02/u);
+ assert.match(await observe(await pin('2026-10-31','711,01'),'unavailable'),/не удалось однозначно найти/u);
+ // No account or statement-period is eligible to break a tie. Introduce a
+ // genuine second operation with the same day and amount on another bank.
+ await seed('2026-11-30',day('2026-12-01'),'-71202','tbank');
+ assert.match(await observe(await pin('2026-11-30','712,02'),'unavailable'),/не удалось однозначно найти/u);
+ assert.equal((await route(absent.server,absent.body,cookie)).statusCode,409);
+ const editable=await seed('2026-11-30',day('2026-12-01'),'-71505','sber');let changed=false;
+ const staged=await pin('2026-11-30','715,05',async()=>{
+  await seed('2026-11-30',day('2026-12-02'),'-71505','sber',false,editable.transactionId);changed=true;
+ });
+ const refused=await route(staged.server,staged.body,cookie);assert.equal(refused.statusCode,409,refused.body);assert.equal(changed,true,refused.body);
+ assert.equal(await messages(staged.body.id),0);assert.ok(missing.transactionId);
+ for(const id of ids){assert.equal(await reservations(id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[id]),0);}
+ assert.deepEqual([legacyCalls,mockCalls],before);
+});
+
+test('A02 canonical clocks reconcile same-operation observations and revoke conflicting operation or posting evidence',async t=>{
+ const user='a02-canonical-clocks',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/a02-canonical-clocks'),analyzerNextEmails:[user+'@example.test']};
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const sends=[legacyCalls,mockCalls],ids:string[]=[];
+ const clock=(day:string,sourceOffsetMinutes:number|null)=>({precision:'instant' as const,instant:`${day}T12:30:00.000Z`,sourceOffsetMinutes});
+ const add=async(operationDate:ReturnType<typeof clock>,postedDate:ReturnType<typeof clock>,minor:string,operationId:string|null=null)=>
+  within(user,async db=>{
+   const w=await financeView(db,user),a=w.accounts.find(x=>x.bankId==='tbank');assert.ok(a);
+   return acceptObservation(db,user,importEpoch(w),randomUUID(),operationId,{accountId:a.id,operationDate,postedDate,amountMinor:minor,currency:'RUB',
+    merchantText:'Учебный продавец',description:'Синтетическое время',bankCategory:'Учебный импорт',bankRefHmac:null,
+    versions:{parser:'synthetic-canonical-clocks',normalizer:'1',sanitizer:'1'}},'purchase');
+  });
+ const pin=async(when:string,amount:string,beforePublication?:()=>Promise<void>)=>{
+  const body=await request(off,`Покажи даты операции и проводки по покупке от ${when} на сумму ${amount} рублей`,cookie,actor.generation);ids.push(body.id);
+  const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,beforePublication,undefined,{expenseCategoryFixture:{ownerId:user,
+   chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)}}));
+  t.after(()=>server.close());return {server,body};
+ };
+ // A legitimate second observation whose bank reports the same instant but
+ // lacks an offset is the current primary. Older proved 0 can supply both
+ // clocks: two observations are not two purchases, nor two dependencies.
+ const original=await add(clock('2026-10-31',0),clock('2026-11-02',0),'-19702');
+ const primary=await add(clock('2026-10-31',null),clock('2026-11-02',null),'-19702',original.transactionId);
+ assert.equal(primary.transactionId,original.transactionId);assert.notEqual(primary.observationId,original.observationId);
+ const normal=await pin('2026-10-31','197,02');
+ const first=await route(normal.server,normal.body,cookie);assert.equal(first.statusCode,200,first.body);
+ assert.equal(first.json().result.status,'ok');assert.equal(first.json().result.understandingCalls,0);
+ assert.match(first.json().answer.text,/Дата операции — 2026-10-31\. Дата проводки — 2026-11-02/u);
+ assert.deepEqual((await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[user,normal.body.id])).rows,[{id:original.transactionId}]);
+ assert.equal((await route(normal.server,normal.body,cookie)).json().result.replayed,true);
+ // The normal importer leaves the latest primary individually compatible
+ // with the profile while retaining a conflicting older bank observation.
+ await add(clock('2026-10-31',840),clock('2026-11-02',0),'-19702',original.transactionId);
+ const latest=await add(clock('2026-10-31',0),clock('2026-11-02',0),'-19702',original.transactionId);
+ const canonical=await within(user,db=>financeView(db,user));
+ assert.equal(canonical.operations.find(o=>o.id===original.transactionId)?.date.precision,'instant');
+ assert.ok(canonical.operations.find(o=>o.id===original.transactionId)?.reviewReasons.includes('source_timezone_conflict'));
+ assert.equal((await pg.owner.query('SELECT source_observation_id AS id FROM finance.transaction WHERE user_id=$1 AND id=$2',[user,original.transactionId])).rows[0].id,latest.observationId);
+ assert.equal((await route(normal.server,normal.body,cookie)).statusCode,409);
+ const rejected=await pin('2026-10-31','197,02'),reject=await route(rejected.server,rejected.body,cookie);
+ assert.equal(reject.statusCode,200,reject.body);assert.equal(reject.json().result.status,'unavailable');
+ assert.doesNotMatch(reject.json().answer.text,/Дата проводки —/u);
+ // Put a conflicting second *posting* offset into the same valid owned
+ // observation group after staging but without touching any revision or the
+ // primary pointer. An actual source witness, not revision equality, must
+ // defeat publication in this deliberately torn synthetic restore.
+ const beforePost=await add(clock('2026-11-30',0),clock('2026-12-01',0),'-19802');
+ const verify=await pin('2026-11-30','198,02'),verified=await route(verify.server,verify.body,cookie);
+ assert.equal(verified.statusCode,200,verified.body);assert.equal(verified.json().result.status,'ok');
+ const sameRevision=(await within(user,db=>financeView(db,user))).revision,hash=await financeHash(user);
+ let inserted=false;
+ const staged=await pin('2026-11-30','198,02',async()=>{
+  const alt=randomUUID();
+  const rows=await pg.owner.query(`WITH e AS (
+    INSERT INTO finance.source_observation(user_id,id,transaction_id,account_id,operation_date,posted_date,amount_minor,currency,source_kind,
+     merchant_text,description,bank_category,versions)
+    SELECT user_id,$3,transaction_id,account_id,operation_date,jsonb_set(posted_date,'{sourceOffsetMinutes}','840'),amount_minor,currency,source_kind,
+     merchant_text,description,bank_category,versions FROM finance.source_observation WHERE user_id=$1 AND id=$2
+    RETURNING user_id,id,account_id)
+   INSERT INTO finance.observation_account(user_id,observation_id,account_id) SELECT user_id,id,account_id FROM e RETURNING observation_id`,[user,beforePost.observationId,alt]);
+  assert.deepEqual(rows.rows,[{observation_id:alt}]);inserted=true;
+ });
+ const refused=await route(staged.server,staged.body,cookie);assert.equal(refused.statusCode,409,refused.body);assert.equal(inserted,true);
+ const after=await within(user,db=>financeView(db,user));assert.equal(after.revision,sameRevision);assert.equal(await financeHash(user),hash);
+ assert.ok(after.operations.find(o=>o.id===beforePost.transactionId)?.reviewReasons.includes('posted_timezone_conflict'));
+ assert.equal(await messages(staged.body.id),0);assert.equal((await route(verify.server,verify.body,cookie)).statusCode,409);
+ const postConflict=await pin('2026-11-30','198,02'),held=await route(postConflict.server,postConflict.body,cookie);
+ assert.equal(held.statusCode,200,held.body);assert.equal(held.json().result.status,'unavailable');assert.doesNotMatch(held.json().answer.text,/Дата проводки —/u);
+ for(const id of ids){assert.equal(await reservations(id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[id]),0);}
+ assert.deepEqual([legacyCalls,mockCalls],sends);
+});
+
 test('category observation tracks only metric contributors: erasing an excluded imported row preserves the chat',async t=>{
  const user='expense-category-minimal-erasure',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
  const realm={...config,assistantProvider:fixtureProvider('test/expense-category-erasure'),analyzerNextEmails:[user+'@example.test']};
@@ -6739,6 +7016,34 @@ test('percentage same-base C10 refuses an expired lease or withdrawn predecessor
     const recovered=await post(child);assert.equal(recovered.statusCode,200,recovered.body);
     assert.deepEqual(recovered.json().answer.calculation.input,{kind:'percentage',baseRubles:'2300',percent:'35'});
    }
+  }
+ }finally{await server.close();}
+});
+
+test('typed historical subtraction does not publish on stale controlled data or a withdrawn typed predecessor',async()=>{
+ const {deterministicRecognitionOperations}=await import('../src/analyzer-next-store.ts');
+ const user='percentage-share-history-fence',actor=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/percentage-share-history-fence')};
+ let mode:'data'|'parent'|null=null,marked:string|null=null;
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,async()=>{
+  if(mode==='data')assert.equal((await pg.owner.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',[user])).rowCount,1);
+  if(mode==='parent')assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,marked])).rowCount,1);
+  mode=null;marked=null;
+ },rememberStages,deterministicRecognitionOperations));
+ const issue=(text:string)=>request(server,text,cookie,actor.generation),post=(b:Awaited<ReturnType<typeof issue>>)=>route(server,b,cookie);
+ try{
+  for(const policy of ['parent','data'] as const){
+   const initial=await issue('Посчитай 15% от 14000 рублей.');
+   const opened=await post(initial);assert.equal(opened.statusCode,200,opened.body);
+   const amended=nextTurn(initial,'А теперь 25% от той же суммы.'),edited=await post(amended);
+   assert.equal(edited.statusCode,200,edited.body);
+   const child=nextTurn(amended,'От результата вычти 500 рублей.');
+   mode=policy;marked=amended.id;
+   const reply=await post(child);
+   assert.equal(reply.statusCode,409,reply.body);assert.equal(mode,null);assert.equal(marked,null);
+   assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,child.id]),0);
+   for(const table of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
+    assert.equal(await count('SELECT count(*) AS n FROM '+table+' WHERE user_id=$1 AND request_id=$2',[user,child.id]),0);
   }
  }finally{await server.close();}
 });

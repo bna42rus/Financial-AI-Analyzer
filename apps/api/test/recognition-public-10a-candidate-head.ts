@@ -2,7 +2,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import type {PoolClient} from 'pg';
 import type {beginLocalRecognitionHttpObservation} from './recognition-independent-http-evidence.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,recognitionCheckpointVersion,recognitionPercentageEditVersion} from '../src/analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,recognitionCheckpointVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion} from '../src/analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
@@ -33,7 +33,8 @@ export async function guardPublicCandidateSignedHead(db:PoolClient,scope:Scope,k
  const row=await reader.readPublicationHead(db,head);
  if(!row||!same(row.stored.reply,body)||row.recordedSourceDigest!==recognitionDigest(request.text)||
   row.recordedSourceDigest!==j.publication.sourceDigest||row.recordedBasisDigest!==j.publication.basisDigest)return denied();
- if(row.expected.depositEdit&&(row.expected.depositEdit!==recognitionPercentageEditVersion||
+ if(row.expected.depositEdit&&(
+   (row.expected.depositEdit!==recognitionPercentageEditVersion&&row.expected.depositEdit!==recognitionPercentageHistoryVersion)||
    !await reader.exactNativeEditPredecessorLive(db,row)))return denied();
  await reader.guardGlobal(db,row.expected,row.inputGlobal);
  const {checkpointHead,checkpointMac}=row.expected;

@@ -1,3 +1,4 @@
+import {hasRecognitionWeekpart,recognitionWeekpartAnswer} from './analyzer-recognition-weekpart.ts';
 import {hasRecognitionJointPurchasePeriod,recognitionJointPurchasePeriodAnswer} from './analyzer-recognition-joint-purchases.ts';
 import {hasRecognitionSharedLedgerPeriod,recognitionSharedLedgerPeriodAnswer} from './analyzer-recognition-shared-ledger-period.ts';
 import {recognitionPhysicalFlowMetadata} from './analyzer-recognition-physical-flow.ts';
@@ -30,6 +31,10 @@ const compatibility = new Map<string, readonly MetadataAdapter[]>([
  * query/analysis is simply an exact projection of its one verified fact. */
 export function verifiesRecognitionDisplayMetadata(answer: Answer, execution: Execution | null): boolean {
   if (answer.proposal !== undefined || answer.widget !== undefined || answer.result !== undefined) return false;
+  if(hasRecognitionWeekpart(execution)){
+    const expected=recognitionWeekpartAnswer(execution);
+    return !!expected&&isDeepStrictEqual(answer,expected);
+  }
   if(hasRecognitionJointPurchasePeriod(execution)){
     const expected=recognitionJointPurchasePeriodAnswer(execution);
     return !!expected&&isDeepStrictEqual(answer,expected);

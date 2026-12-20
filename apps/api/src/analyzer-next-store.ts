@@ -62,7 +62,7 @@ import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarif
 import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,loanTermsGapVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion} from './analyzer-recognition-read-contract.ts';
+import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,loanTermsGapVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion} from './analyzer-recognition-read-contract.ts';
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
 
@@ -189,7 +189,8 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readonly requiresSavedView:boolean;
  readonly loanTermsC10?:RecognitionLoanTermsC10;
  readonly depositEdit?:import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit|
-  import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
+  import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit|
+  import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
  readonly requiresSectionChainContinuation:boolean;
  readRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,budget:Parameters<BindNames>[2]):
   Promise<import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null>;
@@ -314,10 +315,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  // Conservative cheap filter before loading the separate C04 interpreter.
  const percentageModule=writesPercentageEdit&&body.text.length<=140&&body.text.includes('%')?
   await import('./analyzer-recognition-percentage-edit.ts'):undefined;
- const selectedExactEditVersion=percentageModule?.potentialRecognitionPercentageEdit(body.text)?recognitionPercentageEditVersion:
+ const historyModule=writesPercentageEdit&&body.text.length<=140&&/результата/iu.test(body.text)?
+  await import('./analyzer-recognition-percentage-history.ts'):undefined;
+ const selectedExactEditVersion=historyModule?.potentialRecognitionPercentageHistory(body.text)?recognitionPercentageHistoryVersion:
+  percentageModule?.potentialRecognitionPercentageEdit(body.text)?recognitionPercentageEditVersion:
   depositModule?.potentialRecognitionDepositEdit(body.text)?recognitionDepositEditVersion:undefined;
  const selectedDepositEdit=selectedExactEditVersion!==undefined;
  const exactEditProofLive=(proof:NonNullable<NextRecognitionPublicationContext['depositEdit']>,source:RecognitionExtractionSource)=>
+  proof.mode==='percentage_history_difference'?historyModule?.recognitionPercentageHistoryLive(proof,source):
   proof.mode==='percentage_base_edit'?percentageModule?.recognitionPercentageEditLive(proof,source):depositModule?.recognitionDepositEditLive(proof,source);
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
  const selectedEdit=!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
@@ -389,7 +394,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(!selectedDepositEdit||!recognitionOriginalPreserved||expected.depositEdit!==selectedExactEditVersion)
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
-  const pin=expected.depositEdit===recognitionPercentageEditVersion?percentageModule?.percentageEditPin(a.basis):depositModule?.depositEditPin(a.basis);
+  const pin=expected.depositEdit===recognitionPercentageHistoryVersion?historyModule?.percentageHistoryPin(a.basis):
+   expected.depositEdit===recognitionPercentageEditVersion?percentageModule?.percentageEditPin(a.basis):depositModule?.depositEditPin(a.basis);
   if(!pin||a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
   depositEdit=await reader!.prepareExactNativeEdit(db,pin,previous,a.issued.source,a.basis,a.budget,a.catalogSource)??undefined;
   if(!depositEdit)return fail('AI_STATE_CHANGED');
@@ -1741,9 +1747,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        !isDeepStrictEqual(Object.keys(answerInput).sort(),['calculation','mode','registryVersion','text']))
        return fail('NEXT_RESULT_INVALID');
       const budget=recognitionWorkBudget(deadline,()=>performance.now());
-      const checked=depositEdit.mode==='percentage_base_edit'?percentageModule?.exactRecognitionPercentage(staged,answerInput,basisDigest,budget):
-       depositModule?.exactRecognitionDeposit(staged,answerInput,basisDigest,false,budget);
-      if(!checked||!isDeepStrictEqual(checked.node,depositEdit.node))return fail('NEXT_RESULT_INVALID');
+      if(depositEdit.mode==='percentage_history_difference'){
+       const verified=historyModule?.percentageHistoryPreparedAnswer(depositEdit,issuedSource.source,staged,basisDigest,budget);
+       if(!verified||!isDeepStrictEqual(verified,answerInput))return fail('NEXT_RESULT_INVALID');
+      }else{
+       const checked=depositEdit.mode==='percentage_base_edit'?percentageModule?.exactRecognitionPercentage(staged,answerInput,basisDigest,budget):
+        depositModule?.exactRecognitionDeposit(staged,answerInput,basisDigest,false,budget);
+       if(!checked||!isDeepStrictEqual(checked.node,depositEdit.node))return fail('NEXT_RESULT_INVALID');
+      }
      }
      const pending=staged.outcomes.find(outcome=>outcome.pendingClarification)?.pendingClarification;
      if(requiresLoanTermsC10){
@@ -1876,11 +1887,18 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        const active=await savedContext(db);
        if(!active||!isDeepStrictEqual(active,depositEdit.parent.pin))return fail('AI_STATE_CHANGED');
        const prior=await reader!.readPublicationHead(db,active);
-       const fresh=prior&&await reader!.exactNativeEditParent(db,active,prior,basis,recognitionWorkBudget(deadline,()=>performance.now()));
-       const edit=fresh&&(depositEdit.mode==='percentage_base_edit'?
-        percentageModule?.percentageEditDelta(fresh.node,depositEdit.node.parameters?.['scenario.percent'],true):
-        depositModule?.depositEditDelta(fresh.node));
-       if(!fresh||fresh.planDigest!==depositEdit.parent.planDigest||!isDeepStrictEqual(edit,depositEdit.node))return fail('AI_STATE_CHANGED');
+       const budget=recognitionWorkBudget(deadline,()=>performance.now());
+       if(depositEdit.mode==='percentage_history_difference'){
+        const fresh=prior&&await reader!.percentageHistoryParent(db,active,prior,basis,budget);
+        if(!fresh||!historyModule||historyModule.historyDifferenceCannotRelease(depositEdit,issuedSource.source,fresh,staged,answerInput,basisDigest,budget))
+         return fail('AI_STATE_CHANGED');
+       }else{
+        const fresh=prior&&await reader!.exactNativeEditParent(db,active,prior,basis,budget);
+        const edit=fresh&&(depositEdit.mode==='percentage_base_edit'?
+         percentageModule?.percentageEditDelta(fresh.node,depositEdit.node.parameters?.['scenario.percent'],true):
+         depositModule?.depositEditDelta(fresh.node));
+        if(!fresh||fresh.planDigest!==depositEdit.parent.planDigest||!isDeepStrictEqual(edit,depositEdit.node))return fail('AI_STATE_CHANGED');
+       }
        consumed=active;
       }
       if(requiresLoanTermsC10){

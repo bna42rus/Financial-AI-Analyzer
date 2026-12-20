@@ -5,7 +5,7 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionSavingsTargetEditVersion}
+import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsTargetEditVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionExactNativeEditVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -89,7 +89,8 @@ export async function retireStaleRecognitionDepositEditLocked(db:PoolClient,scop
  if(!isUuid(request.triggerId)||request.triggerId===id||!Number.isSafeInteger(request.triggerGlobalRevision)||request.triggerGlobalRevision<0)
   return false;
  const version=request.version??recognitionDepositEditVersion;
- const acceptsText=version===recognitionPercentageEditVersion?(await import('./analyzer-recognition-percentage-edit.ts')).potentialRecognitionPercentageEdit:
+ const acceptsText=version===recognitionPercentageHistoryVersion?(await import('./analyzer-recognition-percentage-history.ts')).potentialRecognitionPercentageHistory:
+  version===recognitionPercentageEditVersion?(await import('./analyzer-recognition-percentage-edit.ts')).potentialRecognitionPercentageEdit:
   (await import('./analyzer-recognition-deposit-edit.ts')).potentialRecognitionDepositEdit;
  return retireStaleEditLocked(db,scope,id,key,{marker:'depositEdit',version,request,acceptsText});
 }
@@ -140,7 +141,8 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
    const prior=await reader.readPublicationHead(db,active);
    if(deposit){
     const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());
-    stale=!prior||!await reader.exactNativeEditParent(db,active,prior,recorded,budget);
+    stale=!prior||!(expected.depositEdit===recognitionPercentageHistoryVersion?
+     await reader.percentageHistoryParent(db,active,prior,recorded,budget):await reader.exactNativeEditParent(db,active,prior,recorded,budget));
    }else stale=!prior||!prior.currentLedgerWindowPolicy||!prior.currentPeriodComparisonPolicy||prior.hasDependencies||
     prior.callState!==undefined||Object.hasOwn(prior.expected,'savingsTargetEdit')||
     ['dataRevision','accessRevision','erasureRevision','globalRevision','globalScope','globalSnapshotDigest','timezone','anchorAt',

@@ -71,11 +71,12 @@ export const purchaseAmountAdapterVersion='cashneuro-recognition-purchase-amount
 export const expenseCategoryAdapterVersion='cashneuro-recognition-expense-category-observation/1' as const;
 export const recognitionDepositEditVersion='cashneuro-recognition-deposit-capitalization-edit/1' as const;
 export const recognitionPercentageEditVersion='cashneuro-recognition-percentage-base-edit/1' as const;
+export const recognitionPercentageHistoryVersion='cashneuro-recognition-percentage-history-difference/1' as const;
 // Existing storage slot is named depositEdit. The values, not the legacy
 // physical field name, distinguish the two exact hypothetical edit families.
-export type RecognitionExactNativeEditVersion=typeof recognitionDepositEditVersion|typeof recognitionPercentageEditVersion;
+export type RecognitionExactNativeEditVersion=typeof recognitionDepositEditVersion|typeof recognitionPercentageEditVersion|typeof recognitionPercentageHistoryVersion;
 export const isRecognitionExactNativeEditVersion=(value:unknown):value is RecognitionExactNativeEditVersion=>
- value===recognitionDepositEditVersion||value===recognitionPercentageEditVersion;
+ value===recognitionDepositEditVersion||value===recognitionPercentageEditVersion||value===recognitionPercentageHistoryVersion;
 
 const depositEditScopeFields=['recognitionScopeVersion','checkpointHead','checkpointMac','dataRevision',
  'accessRevision','erasureRevision','globalRevision','timezone','depositEdit'] as const;

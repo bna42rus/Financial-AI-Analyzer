@@ -4,7 +4,7 @@ import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/re
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {bindRecognitionCategoryOriginTarget} from './analyzer-recognition-entity-source.ts';
-import {expenseCategoryAdapterVersion,pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {pinnedLedgerSubjectBasis as categoryOriginBasis} from './analyzer-recognition-ledger-subject-fixture.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 
@@ -16,12 +16,7 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u;
 const space=/[ \t\u00a0\u202f]/u;
 export const categoryOriginLiteral=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=120&&v===v.trim()&&
  !uuid.test(v)&&!/[\p{Cc}\p{Cf}]/u.test(v);
-export function categoryOriginBasis(basis:JsonObject){
- return basis.expenseCategoryAdapter===expenseCategoryAdapterVersion&&basis.globalScope==='unfiltered'&&recognitionHasUnfilteredLedgerScope(basis)&&
-  basis.certificate===recognitionDigest(null)&&basis.checkpointHead===null&&basis.checkpointMac===null&&
-  [basis.dataRevision,basis.accessRevision,basis.erasureRevision].every(pgRevision)&&
-  [basis.ownerId,basis.generation,basis.chatId,basis.chatEpoch].every(id=>typeof id==='string'&&id.length>0);
-}
+export {categoryOriginBasis};
 const current=(source:RecognitionExtractionSource,basis:JsonObject)=>categoryOriginBasis(basis)&&isIssuedRecognitionExtractionSource(source)&&
  source.frame.basisDigest===recognitionDigest(basis);
 

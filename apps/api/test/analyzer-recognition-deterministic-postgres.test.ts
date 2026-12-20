@@ -278,6 +278,39 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
    const unavailable=await open();assert.equal(unavailable.recognitionDisplay.kind,'historical_unavailable');assert.equal(unavailable.answer.calculation,undefined);
   }
  });
+ await t.test('historical subtraction admits only a newly signed typed percent share and rechecks both ancestors',async()=>{
+  for(const [amount,subtract,result,erase] of [[14000,500,'300000','literal'],[28000,1000,'600000','edit']] as const){
+   const chat=await openPayerChat(),turn=(text:string)=>({...chat,id:randomUUID(),text});
+   const post=(body:ReturnType<typeof turn>,cookie=payer.cookie)=>request(app,route,body,cookie,{},'192.0.2.18');
+   const original=turn('Посчитай 15% от '+amount+' рублей.');
+   const child=turn('А теперь 25% от той же суммы.'),final=turn('От результата вычти '+subtract+' рублей.');
+   assert.equal((await post(original)).statusCode,200);
+   // Original percentage displays a number, but is not a typed history source.
+   const displayOnly=await post(final);assert.equal(displayOnly.statusCode,409,displayOnly.body);
+   assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE id=$1',[final.id])).rows[0].n,0);
+   const amended=await post(child);assert.equal(amended.statusCode,200,amended.body);
+   const foreign=await post(final,entitledButRetired.cookie);assert.equal(foreign.statusCode,409,foreign.body);
+   const accepted=await post(final);assert.equal(accepted.statusCode,200,accepted.body);
+   const answer=accepted.json().answer;
+   assert.equal(accepted.json().result.status,'ok');assert.equal(accepted.json().result.understandingCalls,0);
+   assert.equal(answer.calculation.kind,'custom_formula_money');
+   assert.deepEqual(answer.calculation.metrics.map((m:{metricId:string;value:string})=>[m.metricId,m.value]),[['formula_money',result]]);
+   assert.doesNotMatch(accepted.body,/history\.value|percentage\.share|sourceFactDigest|referenceEligible/u);
+   const readback=async()=>{
+    const r=await request(app,'/finance/analyzer-state',{chatId:chat.chatId},payer.cookie);assert.equal(r.statusCode,200,r.body);
+    return r.json().chats.find((row:{id:string})=>row.id===chat.chatId).messages.find((m:{id:string})=>m.id===final.id);
+   };
+   const retry=await post(final);assert.equal(retry.statusCode,200,retry.body);
+   assert.equal(retry.json().result.replayed,true);assert.deepEqual(retry.json().answer,answer);
+   assert.deepEqual((await readback()).answer.calculation,answer.calculation);
+   const repeated=await post(turn('От результата вычти '+subtract+' рублей.'));assert.equal(repeated.statusCode,409,repeated.body);
+   const saved=await pg.owner.query("SELECT receipt->'result'->'staged'->'execution'->'metrics' AS metrics FROM finance.assistant_run WHERE request_id=$1",[final.id]);
+   assert.deepEqual(saved.rows,[{metrics:{invocations:2,materializations:1}}]);
+   await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['recognition-payer',erase==='literal'?original.id:child.id]);
+   assert.equal((await post(final)).statusCode,409);
+   const gone=await readback();assert.equal(gone.recognitionDisplay.kind,'historical_unavailable');assert.equal(gone.answer.calculation,undefined);
+  }
+ });
  await t.test('a local deposit edit pins one signed parent through recalculation, reload, replay and withdrawal',async()=>{
   const chat=await openPayerChat();
   const turn=(text:string)=>({...chat,id:randomUUID(),text});

@@ -1,6 +1,8 @@
+import {bindRecognitionWeekpart,isIssuedRecognitionWeekpart,recognitionWeekpartAnswer,type RecognitionWeekpartLeaf} from './analyzer-recognition-weekpart.ts';
 import {recognitionJointPurchasePeriodAnswer} from './analyzer-recognition-joint-purchases.ts';
 import {bindRecognitionSharedLedgerPeriod,isIssuedRecognitionSharedPeriodLeaf,recognitionSharedLedgerPeriodAnswer,type SharedPeriodLeaf} from './analyzer-recognition-shared-ledger-period.ts';
 import {absoluteZeroBaseNode,relativeZeroBaseNode,bindRecognitionZeroBaseChange,isIssuedZeroBaseProof,recognitionZeroBasePorts,zeroBaseResultAgrees,type ZeroBaseProof} from './analyzer-recognition-zero-base.ts';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {bindRecognitionPhysicalFlow,isIssuedRecognitionPhysicalFlow,recognitionPhysicalFlowMetadata,physicalFlowCoverageNote,type PhysicalFlowProof} from './analyzer-recognition-physical-flow.ts';
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
 import { isDeepStrictEqual } from 'node:util';
@@ -92,10 +94,11 @@ type SavingsTargetEditMeaning = Readonly<{
 }>;
 type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
 type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
-type Meaning = ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
+type Meaning = HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
-type RegisteredGraphPorts = ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
+type RegisteredGraphPorts = ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
@@ -459,6 +462,13 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
 }
 
 function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
+  if(staged.execution?.outputs.length&&proofs.some(p=>p.mode==='weekpart')){
+    const view=recognitionWeekpartAnswer(staged.execution);
+    if(usedMock||!view||proofs.length!==2||proofs.some(p=>p.mode!=='weekpart'))
+      throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return view;
+  }
+
   if(staged.execution?.outputs.length&&proofs.some(p=>p.mode==='purchase_statistics'&&isJointPurchaseStat(p))){
     const view=recognitionJointPurchasePeriodAnswer(staged.execution);
     if(usedMock||!view||proofs.length!==2||proofs.some(p=>p.mode!=='purchase_statistics'||!isJointPurchaseStat(p)))
@@ -592,10 +602,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   if(context.expenseCategoryProof||runtime.expenseCategoryFixture?.requestId===requestId){
     const grant=context.expenseCategoryProof;
     if(!grant||runtime.expenseCategoryFixture?.requestId!==requestId||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
-    const {expenseCategoryGrantCurrent,isCategoryChildrenGrant,isCategoryOriginGrant,recognitionExpenseCategoryAnswer}=await import('./analyzer-recognition-expense-category-publication.ts');
+    const {expenseCategoryGrantCurrent,isCategoryChildrenGrant,isCategoryOriginGrant,isOperationDatesGrant,recognitionExpenseCategoryAnswer}=await import('./analyzer-recognition-expense-category-publication.ts');
     const {publishRecognitionSingleLedger}=await import('./analyzer-recognition-single-ledger-publication.ts');
     const ports=isCategoryChildrenGrant(grant)?(await import('./analyzer-recognition-category-children.ts')).categoryChildrenExecutionPorts(context,grant):
       isCategoryOriginGrant(grant)?(await import('./analyzer-recognition-category-origin.ts')).categoryOriginExecutionPorts(context,grant):
+      isOperationDatesGrant(grant)?(await import('./analyzer-recognition-operation-dates.ts')).operationDatesExecutionPorts(context,grant):
       recognitionLedgerExecutionPorts(context,false,false,undefined,grant);
     return publishRecognitionSingleLedger(context,deadline,grant.source,grant.node,()=>expenseCategoryGrantCurrent(grant,context.basis),
       ports,s=>recognitionExpenseCategoryAnswer(s,grant),beforePublication);
@@ -616,9 +627,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const depositEdit=context.depositEdit;
   const depositLive=depositEdit?.mode==='deposit_capitalization_edit'?(await import('./analyzer-recognition-deposit-edit.ts')).recognitionDepositEditLive:undefined;
   const percentageLive=depositEdit?.mode==='percentage_base_edit'?(await import('./analyzer-recognition-percentage-edit.ts')).recognitionPercentageEditLive:undefined;
-  const exactEditLive=(p:DepositEditMeaning|PercentageEditMeaning,source:RecognitionExtractionSource)=>p.mode==='percentage_base_edit'?
-   percentageLive?.(p,source):depositLive?.(p,source);
-  if(depositEdit&&((depositEdit.mode==='percentage_base_edit'?runtime.writePercentageBaseEdit:runtime.writeDepositCapitalizationEdit)!==true||
+  const history=depositEdit?.mode==='percentage_history_difference'?depositEdit:undefined;
+  const historyApi=history?await import('./analyzer-recognition-percentage-history.ts'):undefined;
+  const exactEditLive=(p:DepositEditMeaning|PercentageEditMeaning|HistoryDifferenceMeaning,source:RecognitionExtractionSource)=>
+   p.mode==='percentage_history_difference'?historyApi?.recognitionPercentageHistoryLive(p,source):
+   p.mode==='percentage_base_edit'?percentageLive?.(p,source):depositLive?.(p,source);
+  if(depositEdit&&((depositEdit.mode==='deposit_capitalization_edit'?runtime.writeDepositCapitalizationEdit:runtime.writePercentageBaseEdit)!==true||
     runtime.certificate!==null))throw new HttpError(409,'AI_STATE_CHANGED');
   const savingsScheduleFixtureSelected = runtime.savingsScheduleFixtureRequestId === requestId;
   const savingsTargetEdit = runtime.savingsTargetEditFixtureRequestId === requestId ? context.savingsTargetEdit : undefined;
@@ -656,11 +670,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'hypothetical_savings_schedule' ||
         savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
+      (p.mode !== 'weekpart' || isIssuedRecognitionWeekpart(p,source!)) &&
       (p.mode !== 'shared_ledger_period' || isIssuedRecognitionSharedPeriodLeaf(p,source!)) &&
       (p.mode!=='zero_base_relative_change'||isIssuedZeroBaseProof(p,source!))&&
       (p.mode !== 'physical_flow' || isIssuedRecognitionPhysicalFlow(p,source!)) &&
       (p.mode !== 'purchase_statistics' || isIssuedPurchaseStat(p,source!)) &&
-      ((p.mode!=='deposit_capitalization_edit'&&p.mode!=='percentage_base_edit')||!!exactEditLive(p,source!)) &&
+      ((p.mode!=='deposit_capitalization_edit'&&p.mode!=='percentage_base_edit'&&p.mode!=='percentage_history_difference')||!!exactEditLive(p,source!)) &&
       (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
@@ -688,7 +703,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   };
   const ledger = recognitionLedgerExecutionPorts(context, !!captureStage,false,undefined,undefined,stepId=>proofs.find((p):p is PurchaseStatProof=>p.mode==='purchase_statistics'&&p.node.id===stepId&&
       (proofs.length===1||isJointPurchaseStat(p)))??null,
-    ()=>proofs.length===1&&proofs[0]?.mode==='physical_flow'?proofs[0]:null);
+    ()=>proofs.length===1&&proofs[0]?.mode==='physical_flow'?proofs[0]:null,
+    stepId=>proofs.find((p):p is RecognitionWeekpartLeaf=>p.mode==='weekpart'&&p.node.id===stepId)??null);
   const savingsSchedulePort = savingsScheduleFixtureSelected || savingsTargetEdit ? resolveRecognitionSavingsScheduleFixture : undefined;
   const calculator = recognitionCalculatorExecutionPorts(savingsSchedulePort);
   function port(d: RecognitionExecution) {
@@ -720,10 +736,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       if(depositEdit){
         if(!source||!exactEditLive(depositEdit,source))return refused();
         proofs=[depositEdit];
+        if(history)registeredGraphPorts=historyApi!.recognitionPercentageHistoryPorts(history);
         captureStage?.({stage:'verified_local_semantic',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
           basisDigest:frame.basisDigest,semantic:depositEdit.semantic,mode:depositEdit.mode,sourceProof:observedSourceProof(depositEdit),
           sourceProofs:[observedSourceProof(depositEdit)]});
-        return {...sourceReceipt,partition:'exact_partition',branches:[detectorBranch('request',depositEdit,'local',false)]};
+        const branch=detectorBranch('request',depositEdit,'local',false);
+        return {...sourceReceipt,partition:'exact_partition',branches:[history?{...branch,nodes:history.nodes}:branch]};
       }
       if (savingsTargetEdit) {
         const {target,node,descriptor}=savingsTargetEdit.admission;
@@ -860,11 +878,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(isolatedBranches)proofs=[...isolatedBranches.ready];
           }
         } else {
-          const sharedPeriod=bindRecognitionSharedLedgerPeriod(issuedSource,frame.basis,budget);
-          const jointPurchase=sharedPeriod?null:bindRecognitionJointPurchasePeriod(issuedSource,frame.basis,budget);
-          const explicit=sharedPeriod||jointPurchase?null:bindRecognitionLedgerComparison(issuedSource,frame.basis,budget);
-          const compared=sharedPeriod||jointPurchase?null:explicit?.status==='proven'?explicit:await bindRecognitionLedgerPairComparison(issuedSource,frame.basis,context.readRecognitionLedgerPair,budget);
-          if(sharedPeriod)proofs=[...sharedPeriod.leaves];
+          const weekpart=bindRecognitionWeekpart(issuedSource,frame.basis,budget);
+          const sharedPeriod=weekpart?null:bindRecognitionSharedLedgerPeriod(issuedSource,frame.basis,budget);
+          const jointPurchase=weekpart||sharedPeriod?null:bindRecognitionJointPurchasePeriod(issuedSource,frame.basis,budget);
+          const independent=weekpart||sharedPeriod||jointPurchase;
+          const explicit=independent?null:bindRecognitionLedgerComparison(issuedSource,frame.basis,budget);
+          const compared=independent?null:explicit?.status==='proven'?explicit:await bindRecognitionLedgerPairComparison(issuedSource,frame.basis,context.readRecognitionLedgerPair,budget);
+          if(weekpart)proofs=[...weekpart];
+          else if(sharedPeriod)proofs=[...sharedPeriod.leaves];
           else if(jointPurchase)proofs=[...jointPurchase];
           else if (compared?.status === 'proven') {
             comparison = compared;
@@ -1049,6 +1070,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       return [{id:'request',status:'view_ready',output:receipt}];
     },
     graph: async outcomes => {
+      if(history){
+        if(!sourceProofCurrent()||!isDeepStrictEqual(outcomes,[{id:'request',status:'semantic_ready',nodes:history.nodes}]))return refused();
+        return {nodes:history.nodes,bindings:[history.binding]};
+      }
       if(isolatedBranches){
         if(!sourceProofCurrent()||!matchesIsolatedOutcomes(isolatedBranches,outcomes))return refused();
         return {nodes:isolatedBranches.ready.map(proof=>proof.node),bindings:[]};
@@ -1065,7 +1090,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       verifyNode: async (node, descriptor, frame, budget) => !!source && sourceProofCurrent() &&
         source.frame.requestId === frame.requestId && source.frame.sourceDigest === frame.sourceDigest &&
         source.frame.basisDigest === frame.basisDigest && descriptor.key === recognitionExecutionKey(node) &&
-        (handledLedger(descriptor.key) && descriptor.owner === 'ledger' ||
+        (!!history&&history.nodes.some(candidate=>isDeepStrictEqual(candidate,node))||
+          handledLedger(descriptor.key) && descriptor.owner === 'ledger' ||
           !!comparison && descriptor.key === recognitionLedgerComparisonKey && descriptor.owner === 'compare_values' ||
           !!glossaryPorts && descriptor.key===recognitionGlossaryExecutionKey && descriptor.owner==='explanation' ||
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
@@ -1076,7 +1102,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&
             descriptor.owner === formulaOwner && !!registeredGraphPorts) &&
-        proofs.some(p => isDeepStrictEqual(p.node, node)) &&
+        (history?history.nodes.some(candidate=>isDeepStrictEqual(candidate,node)):proofs.some(p => isDeepStrictEqual(p.node, node))) &&
         (!registeredGraphPorts || await registeredGraphPorts.verifyNode(node, descriptor, frame, budget)),
       verifyBinding: async (...args) => !!registeredGraphPorts && sourceProofCurrent() && await registeredGraphPorts.verifyBinding(...args),
     },
@@ -1114,9 +1140,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         ticket === localTicket && envelope === plan && sourceProofCurrent() ?
           registeredGraphPorts.materialize(binding, receipt, descriptor, envelope, budget) : refused(),
       validateMaterialized: async (step, execution, sources, envelope, budget) => ticket === localTicket && envelope === plan &&
-        sourceProofCurrent() && (glossaryPorts&&execution.key===recognitionGlossaryExecutionKey
-          ? step.action==='explain'&&step.subject===execution.key : step.operation===execution.key) &&
-        proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key) &&
+        sourceProofCurrent() && (history&&step.id===history.nodes[0].id
+          ? step.action==='read'&&execution.internal&&execution.adapter==='authorized_history_pin'&&step.source===execution.key
+          : glossaryPorts&&execution.key===recognitionGlossaryExecutionKey
+            ? step.action==='explain'&&step.subject===execution.key : step.operation===execution.key) &&
+        (history?history.nodes.some(n=>n.id===step.id&&recognitionExecutionKey(n)===execution.key):
+         proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key)) &&
         (registeredGraphPorts ? await registeredGraphPorts.validateMaterialized(step, execution, sources, envelope, budget) :
           sources.length === 0 && isDeepStrictEqual(step, envelope.plan.steps.find(candidate => candidate.id === step.id))),
       classifyError: async () => 'global',
@@ -1185,6 +1214,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         answer=answerFrom(staged,false,proofs);
         if(answer.mode!=='deterministic'||answer.report?.sections.length!==2||
           !answer.report.sections[0]?.calculation||answer.report.sections[1]?.error?.code!=='UNAVAILABLE')return false;
+      }else if(history){
+        if(!plan||dispatched||!source||!sourceProofCurrent()||transactions.size||files.size||plan.bindings.length!==1)return false;
+        const prepared=historyApi?.percentageHistoryPreparedAnswer(history,source,staged,plan.basisDigest,
+          recognitionWorkBudget(deadline,()=>performance.now()));
+        if(!prepared)return false;
+        answer=prepared;
       }else if(loanComparison){
         const rows=staged.execution?.outputs;
         if(!plan||dispatched||!sourceProofCurrent()||transactions.size||files.size||plan.bindings.length||

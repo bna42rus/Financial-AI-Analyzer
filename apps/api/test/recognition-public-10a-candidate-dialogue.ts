@@ -4,6 +4,8 @@ import type {beginLocalRecognitionHttpObservation} from './recognition-independe
 import {guardPublicCandidateSignedHead,readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
 import type {CandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
 import {inspectPublicCandidateLiteralPercent,inspectPublicCandidateSameBasePercent,publicCandidateLiteralPercent} from './recognition-public-10a-candidate-percent.ts';
+import {inspectPublicCandidateHistoryDifference} from './recognition-public-10a-candidate-history.ts';
+import {inspectPublicCandidateLiteralZeroBase,publicCandidateLiteralZeroBase} from './recognition-public-10a-candidate-zero-base.ts';
 import {gradePublic10aReadEffects,installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
 import type {RecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
 
@@ -12,7 +14,7 @@ type Response=Parameters<Awaited<ReturnType<typeof beginLocalRecognitionHttpObse
 type Observer=Awaited<ReturnType<typeof installPublic10aReadEffectsObserver>>;
 type Input=Parameters<typeof beginLocalRecognitionHttpObservation>[2];
 type Turn=Readonly<{caseId:string;turn:number;status:string;httpStatus?:number;prior?:string;protectedStateUnchanged?:true;
- sourceClockMatched?:boolean;contributorEvidence?:string;contributorCount?:number|null;contextAdjudicated?:false;literalEvidence?:string;sameBaseEvidence?:string;serverOutcome?:string}>;
+ sourceClockMatched?:boolean;contributorEvidence?:string;contributorCount?:number|null;contextAdjudicated?:false;literalEvidence?:string;sameBaseEvidence?:string;historyEvidence?:string;zeroBaseEvidence?:string;serverOutcome?:string}>;
 export async function observePublicCandidateDialogue(options:Readonly<{
  caseId:string;turns:readonly string[];clock:string;timezone:string;actor:string;key:Uint8Array;
  begin:(payload:Input)=>ReturnType<typeof beginLocalRecognitionHttpObservation>;
@@ -58,11 +60,14 @@ export async function observePublicCandidateDialogue(options:Readonly<{
   // expected values are sent to the server or exported in the diagnostic.
   const sameBaseEvidence=i===1?inspectPublicCandidateSameBasePercent(options.turns[0]!,text,observation.evidence,true,
    observed.prior==='PREVIOUS_SIGNED_HEAD_BOUND'):null;
+  const historyEvidence=i===2?inspectPublicCandidateHistoryDifference(options.turns,observation.evidence,true,
+   observed.prior==='PREVIOUS_SIGNED_HEAD_BOUND'):null;
+  const zeroBaseEvidence=i===3&&publicCandidateLiteralZeroBase(text)?inspectPublicCandidateLiteralZeroBase(text,observation.evidence,true):null;
   outcomes.push({...entry,status:'SIGNED_LOCAL_ROUTE_NOT_GRADED',httpStatus:200,prior:observed.prior,
    protectedStateUnchanged:true,contextAdjudicated:false,sourceClockMatched:Date.parse(request.clock)===Date.parse(options.clock)&&request.timezone===options.timezone,
    contributorEvidence:contributors?'ACTUAL_AUTHORIZED_ROWS_ONLY':'NOT_CAPTURED',contributorCount:contributors?.length??null,
    ...(publicCandidateLiteralPercent(text)?{literalEvidence:inspectPublicCandidateLiteralPercent(text,observation.evidence,true)}:{}),
-   ...(sameBaseEvidence?{sameBaseEvidence}:{})});
+   ...(sameBaseEvidence?{sameBaseEvidence}:{}),...(historyEvidence?{historyEvidence}:{}),...(zeroBaseEvidence?{zeroBaseEvidence}:{})});
  }
  return outcomes;
 }

@@ -13,7 +13,7 @@ import type {RecognitionExtractionSource} from './analyzer-recognition-extractio
 import type {RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
 import {recognitionStepDescriptor} from './analyzer-recognition-plan.ts';
 import type {SealedRecognitionPlan,VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
-import {expenseCategoryAdapterVersion,pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {pinnedLedgerSubjectBasis as basisOkay} from './analyzer-recognition-ledger-subject-fixture.ts';
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 
@@ -32,12 +32,6 @@ export type CategoryChildrenGrant=Readonly<{source:RecognitionExtractionSource;s
  node:VerifiedRecognitionNode;proof:Readonly<{kind:'children'}>}>;
 type FactReceipt=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 const grants=new WeakSet<CategoryChildrenGrant>();
-function basisOkay(basis:JsonObject){
- return basis.expenseCategoryAdapter===expenseCategoryAdapterVersion&&basis.globalScope==='unfiltered'&&recognitionHasUnfilteredLedgerScope(basis)&&
-  basis.certificate===recognitionDigest(null)&&basis.checkpointHead===null&&basis.checkpointMac===null&&
-  [basis.dataRevision,basis.accessRevision,basis.erasureRevision].every(pgRevision)&&
-  [basis.ownerId,basis.generation,basis.chatId,basis.chatEpoch].every(id=>typeof id==='string'&&id.length>0);
-}
 const nodeFor=(text:string):VerifiedRecognitionNode=>({id:categoryChildrenNodeId,...signature,proof:'true',visible:true,
  parameters:{[slot]:text},requestedOutputs:[recognitionResultKey]});
 

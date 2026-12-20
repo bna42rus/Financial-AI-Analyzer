@@ -73,9 +73,10 @@ function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane
   if(!list.length||!isDeepStrictEqual(row.sourceProof,list[0]))return invalid();
   return list;
  };
+ const proofNodes=plan&&proofs(plan).map(p=>p.node);
  if (plan&&(plan.planDigest!==publication.planDigest||recognitionDigest(plan.plan)!==plan.planDigest||
      !isDeepStrictEqual(plan.nodes,staged.outcomes.flatMap(o=>o.nodes??[]))||
-     !isDeepStrictEqual(plan.nodes,proofs(plan).map(p=>p.node)))) return invalid();
+     !isDeepStrictEqual(plan.nodes,proofNodes)&&!matchesClosedHistoryObservation(plan,semantic,staged))) return invalid();
  if (plan&&semantic&&!isDeepStrictEqual(proofs(plan),proofs(semantic))) return invalid();
  const selection=selectionStage?.selection;
  if(selectionStage){
@@ -91,6 +92,41 @@ function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane
    metricContributorDigest(b,selectionStage.selection.operationIds)!==selectionStage.selection.digest)return invalid();
  }
  return {coordinatorTrace, ...(plan?{plan}:{}),...(semantic?{semantic}:{}),...(selection?{selectionCoverage:selection}:{})};
+}
+
+/** This graph has one lexical Semantic task, not two. The hidden node is
+ * admissible evidence only as the private, exactly scoped C04/C09 binding
+ * consumed by that one task and confirmed by the signed C10 execution. */
+function matchesClosedHistoryObservation(
+ plan:Extract<RecognitionHttpStageObservation,{stage:'compiled_plan'}>,
+ semantic:Extract<RecognitionHttpStageObservation,{stage:'verified_synthetic_semantic'|'verified_local_semantic'}>|undefined,
+ staged:NextRecognitionStaged,
+){
+ if(semantic?.stage!=='verified_local_semantic'||semantic.mode!=='percentage_history_difference'||
+    plan.sourceProofs.length!==1||semantic.sourceProofs.length!==1||semantic.semantic.tasks.length!==1||
+    plan.nodes.length!==2||plan.bindings.length!==1||plan.plan.steps.length!==2||plan.pruned.length||plan.blocked.length)return false;
+ const [hidden,visible]=plan.nodes,[b]=plan.bindings,[pin,computation]=plan.plan.steps;
+ if(!visible||!b||!pin||!computation||!isDeepStrictEqual(plan.sourceProofs[0]?.node,visible)||
+  !isDeepStrictEqual(hidden,{id:'_ctx1',action:'read',subject:'report',operation:'history_pin',internal:true,visible:false,
+   proof:'true',requestedOutputs:['history.value']})||visible.internal||visible.visible!==true||visible.action!=='compute'||
+  visible.subject!=='financial_concept'||visible.operation!=='custom_formula_money'||
+  !isDeepStrictEqual(plan.visibleRoots,[visible.id])||!isDeepStrictEqual(plan.plan.outputs,[{ref:visible.id,output:'result.display'}])||
+  !isDeepStrictEqual(pin,{id:'_ctx1',action:'read',source:'exec:read:report:history_pin'})||
+  !isDeepStrictEqual(computation,{id:visible.id,action:'compute',operation:'exec:compute:financial_concept:custom_formula_money',inputs:visible.parameters})||
+  !isDeepStrictEqual(visible.parameters?.['formula.operandA'],{ref:'_ctx1',output:'history.value'})||
+  !isDeepStrictEqual(semantic.semantic.tasks[0],semantic.sourceProof.expectedTask))return false;
+ const ref={ref:'h1',output:'percentage.share'},params=semantic.sourceProof.expectedTask.parameters;
+ const refs=semantic.sourceProof.obligations.filter(o=>o.atom.kind==='reference'),execution=staged.execution,render=execution?.outputs[0];
+ const d=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{64}$/u.test(x);
+ return !!params&&typeof params==='object'&&!Array.isArray(params)&&isDeepStrictEqual(params['formula.operandA'],ref)&&
+  refs.length===1&&refs[0]!.atom.role==='previous_percentage_share'&&isDeepStrictEqual(refs[0]!.atom.normalized,ref)&&
+  b.producer==='_ctx1'&&b.consumer===visible.id&&b.output==='history.value'&&isDeepStrictEqual(b.path,['inputs','formula.operandA'])&&
+  b.proof?.version==='cashneuro-recognition-percentage-history-difference/1'&&Object.keys(b.proof).length===5&&
+  d(b.proof.parentPlanDigest)&&d(b.proof.sourceFactDigest)&&b.proof.role==='money'&&b.proof.unit==='RUB'&&
+  execution?.status==='ok'&&isDeepStrictEqual(execution.metrics,{invocations:2,materializations:1})&&
+  isDeepStrictEqual(execution.nodeStates,[['_ctx1','ok'],[visible.id,'ok']])&&execution.outputs.length===1&&
+  render?.id===visible.id&&render.status==='ok'&&render.outputs.length===1&&render.outputs[0]?.key==='result.display'&&
+  render.outputs[0].fact.quality==='exact'&&render.outputs[0].fact.provenance.historyFactDigest===b.proof.sourceFactDigest;
 }
 
 /**

@@ -1,3 +1,4 @@
+import {isIssuedRecognitionWeekpart,recognitionWeekpartLocator,recognitionWeekpartQuery,weekpartAnswerWitness,weekpartEmpty,type RecognitionWeekpartLeaf} from './analyzer-recognition-weekpart.ts';
 import {jointEligiblePurchaseUniverse} from './analyzer-recognition-joint-purchases.ts';
 import {isSharedLedgerPeriodStep} from './analyzer-recognition-shared-ledger-period.ts';
 import {isIssuedRecognitionPhysicalFlow,observeRecognitionPhysicalFlow,physicalFlowLocator,recognitionPhysicalFlowQuery,type PhysicalFlowProof} from './analyzer-recognition-physical-flow.ts';
@@ -106,7 +107,7 @@ function ledgerWindow(start:unknown,end:unknown){
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
 export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences: RecognitionExtractionSource | false = false,
-  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:(stepId:string)=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null): Ports {
+  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:(stepId:string)=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null,weekpartGrant?:(stepId:string)=>RecognitionWeekpartLeaf|null): Ports {
   const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -227,7 +228,13 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       const stats=stat&&!inherited&&!referenceWindows&&!purchaseGrant&&!expenseCategoryGrant&&execution.key===recognitionExecutionKey(stat.node)&&
         !sources.length&&selected.size===1&&selected.has(recognitionResultKey)?purchaseStatisticsQuery(stat,extracted.source,plan,stepId,step.inputs,ledgerWindow):null;
       if(stat&&!stats||!stats&&isExtraStatExecution(execution.key))return unavailable('ledger_purchase_statistic_unproved');
-      const daily = !stats && execution.key === dailyLedgerExecutionKey;
+      const weekpart=weekpartGrant?.(stepId)??null;
+      const split=weekpart&&!inherited&&!referenceWindows&&!purchaseGrant&&!expenseCategoryGrant&&!physical&&!stat&&
+        execution.key===recognitionExecutionKey(weekpart.node)&&!sources.length&&selected.size===1&&selected.has(recognitionResultKey)?
+        recognitionWeekpartQuery(weekpart,extracted.source,plan,stepId,step.inputs,ledgerWindow):null;
+      if(weekpart&&!split)return unavailable('ledger_weekpart_source_unproved');
+      if(weekpart?.measure==='mean'&&weekpart.days===0)return unavailable(weekpartEmpty);
+      const daily = !stats && !split && execution.key === dailyLedgerExecutionKey;
       const groups=step.inputs[categoryLedgerGrouping];
       const grouped=execution.key===sumKey&&(groups==='category'||groups==='merchant')?groups:null;
       const shared=(input:JsonObject)=>queryFor(input,inherited);
@@ -241,7 +248,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         adapter.verifiedPurchaseAmountQuery(grant,extracted.source,basis,plan,stepId,step.inputs,p=>ledgerWindow(p.start,p.end)):null;
       // Explicitly requested authority must never fall back to a broader recipe.
       if((purchaseGrant||Object.hasOwn(basis,'purchaseAmountAdapter'))&&!amount)return unavailable('ledger_purchase_amount_unproved');
-      const entry = movement ?? stats ?? amount ?? (daily ? dailyRecognitionQuery(step.inputs,shared) : grouped ? categoryRecognitionQuery(step.inputs,shared,grouped) : shared(step.inputs));
+      const entry = split ?? movement ?? stats ?? amount ?? (daily ? dailyRecognitionQuery(step.inputs,shared) : grouped ? categoryRecognitionQuery(step.inputs,shared,grouped) : shared(step.inputs));
       if (!entry || sources.length || !selected.size || [...selected].some(key => key !== recognitionResultKey && (daily || grouped || key !== totalKey))) {
         return unavailable('ledger_scope_not_supported');
       }
@@ -281,7 +288,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
           if(shiftedListDays&&localDay!==sourceDay)shiftedListDays.add(operation.id);
           if (operation.date.sourceOffsetMinutes == null || !localDay ||
               !/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/u.test(sourceDay) ||
-              inPeriod(sourceDay) !== inPeriod(localDay)) {
+              inPeriod(sourceDay) !== inPeriod(localDay)||weekpart&&inPeriod(sourceDay)&&localDay!==sourceDay) {
             return unavailable('ledger_calendar_basis_not_supported');
           }
         }
@@ -296,16 +303,17 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         };
         const { answer, dependencyIds } = await calculateAnalyzerQuery(db, ownerId, query, now,
           { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone,
-            ...(stats?{observePurchaseStatistic:recordStat}:amount?{observePurchaseContributors:capture,...(amount.view==='purchase_list'?{includePurchaseRows:true as const}:{})}:observeMetricSelection&&!grouped&&!physical?(bank?{observeBankContributors:({bankId,...value})=>{
+            ...(stats?{observePurchaseStatistic:recordStat}:amount?{observePurchaseContributors:capture,...(amount.view==='purchase_list'?{includePurchaseRows:true as const}:{})}:observeMetricSelection&&!grouped&&!physical&&!weekpart?(bank?{observeBankContributors:({bankId,...value})=>{
               if(bankId===bank){observed.bank=bankId;capture(value);}
             }}:{observeMetricContributors:capture}):{}) }, dataset);
         const value = answer.result?.totals[query.metric], analysis = answer.analysis;
         const statsData=stats&&stat?purchaseStatisticsAnswerData(answer,query,stat.statistic):null;
         const dailyDisplay = daily ? verifiedDailyMeanDisplay(answer,range) : null;
+        const weekpartDisplay=weekpart?weekpartAnswerWitness(answer,query,weekpart):null;
         if (answer.generation !== generation || answer.revision !== dataRevision ||
             typeof value !== 'string' || !integer.test(value) || readCapability.factUnit(query.metric) !== (stats&&stat?.statistic==='sum'?'operation_count':'minor_rub') ||
             !analysis || !isDeepStrictEqual(answer.query, query) ||
-            (stats ? !statsData : daily ? !dailyDisplay || dailyDisplay.analysis.calendarDays!==verifiedDays :
+            (weekpart ? !weekpartDisplay : stats ? !statsData : daily ? !dailyDisplay || dailyDisplay.analysis.calendarDays!==verifiedDays :
               analysis.statistic !== 'sum' || analysis.unit !== 'money' || analysis.value !== value ||
               analysis.sum !== value)) {
           throw new TypeError('ANALYZER_LEDGER_OUTPUT_INVALID');
@@ -316,10 +324,10 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         // only already observed, nonzero amounts in the source-day basis can display.
         const declared = readExactLedgerCalendar ? await readStatementCoverageWithLineage(db,ownerId,dataset,range) : undefined;
         const certified = declared && readExactLedgerCalendar ? await readExactLedgerCalendar(db,range,dataset,declared) : null;
-        if((amount||stats||physical)&&certified&&(certified.assessment.status!=='reconciled'||certified.manifest.from!==range.from||
+        if((amount||stats||physical||weekpart)&&certified&&(certified.assessment.status!=='reconciled'||certified.manifest.from!==range.from||
             certified.manifest.through!==range.through||!certified.manifest.fileIds.length||
             certified.manifest.fileIds.length>1000||new Set(certified.manifest.fileIds).size!==certified.manifest.fileIds.length||
-            !/^[a-f0-9]{64}$(?![\s\S])/u.test(certified.manifest.digest)))return unavailable(physical?'ledger_physical_window_unverified':'ledger_purchase_window_unverified');
+            !/^[a-f0-9]{64}$(?![\s\S])/u.test(certified.manifest.digest)))return unavailable(weekpart?'ledger_weekpart_window_unverified':physical?'ledger_physical_window_unverified':'ledger_purchase_window_unverified');
         const knownAccounts=dataset.state.accounts.filter(account=>!account.mergedIntoId).length;
         const coverage = certified?.assessment ?? {...assessStatementCoverage(undefined,range),knownAccounts,
           requiredAccountDays:knownAccounts*((Date.parse(range.through)-Date.parse(range.from))/86_400_000+1)};
@@ -338,7 +346,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         const merchantCaptions=grouped==='merchant'&&(query.metric==='income'||query.metric==='expenses')?
           recognitionMerchantCaptionCoverage(answer.result,query.metric):null;
         if(grouped==='merchant'&&!merchantCaptions)return unavailable('ledger_merchant_partition_unavailable');
-        if((amount||stats||physical||merchantCaptions)&&(dependencies.size>1000||sourceFiles.size>1000))return unavailable('ledger_lineage_not_supported');
+        if((amount||stats||physical||weekpart||merchantCaptions)&&(dependencies.size>1000||sourceFiles.size>1000))return unavailable('ledger_lineage_not_supported');
         for (const operation of dataset.operations) {
           budget.tick();
           if (!dependencies.has(operation.id)) continue;
@@ -357,7 +365,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         // comparison operand based on mere legacy reconciliation.
         const exact = !!certified && coverage.status === 'reconciled' && (!amount||certified.manifest.fileIds.length>0);
         if(amount?.view==='purchase_list'&&!exact)return unavailable('ledger_purchase_list_unavailable');
-        if (!exact && (value === '0' || dailyDisplay?.analysis.value === '0')) return unavailable('ledger_unverified_zero');
+        if (!exact && (value === '0' || dailyDisplay?.analysis.value === '0'||weekpartDisplay?.value==='0')) return unavailable('ledger_unverified_zero');
         const quality = exact ? 'exact' : 'partial';
         if(stats&&stat){
           const seen=statSelection.seen;
@@ -381,6 +389,18 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             dependencyDigest:recognitionDigest(dep),fileDigest:recognitionDigest(statementFileIds)};
           return emit(exact?'ok':'partial',{[recognitionResultKey]:{quality,type:'display_result',role:'display',
             referenceEligible:false,value:data as unknown as JsonObject,provenance}},dep,statementFileIds);
+        }
+        if(weekpart&&split&&weekpartDisplay){
+          if(!isIssuedRecognitionWeekpart(weekpart,extracted.source)||weekpartGrant?.(stepId)!==weekpart)
+            return unavailable('ledger_weekpart_source_changed');
+          const dep=Object.freeze([...dependencies].sort());
+          return emit(exact?'ok':'partial',{[recognitionResultKey]:{quality,type:'display_result',role:'display',
+            referenceEligible:false,value:weekpartDisplay,provenance:{
+             locator:recognitionWeekpartLocator,owner:'ledger',flow:'weekpart',source:'workspace_ledger',scope:'known_workspace_accounts',
+             metric:'expenses',weekpart:weekpart.part,measure:weekpart.measure,calendarDays:weekpart.days,unit:'RUB',period,coverage,
+             basisDigest,planDigest:plan.planDigest,stepId,registryHash:plan.registryHash,inputDigest,queryDigest:recognitionDigest(query),dataRevision,accessRevision,
+             dependencyDigest:recognitionDigest(dep),fileDigest:recognitionDigest(statementFileIds),
+            }}},dep,statementFileIds);
         }
         if(physical&&movement){
           const seen=observeRecognitionPhysicalFlow(dataset.operations,range,physical.direction,budget);
