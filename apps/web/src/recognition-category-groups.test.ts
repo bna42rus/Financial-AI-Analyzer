@@ -21,6 +21,22 @@ test('verified category display replaces the redundant narrative and retains dat
  expect(html.match(/Продукты/g)).toHaveLength(1);
  expect(html).not.toMatch(/<button|<a[ >]|<svg|00000000-0000/u);
 });
+test('a reconciled zero gets an accessible empty table and an unverified zero falls back to text',()=>{
+ const message=recognitionCategoryMessage(workspace);
+ message.answer.categoryGroups={...message.answer.categoryGroups!,groups:[],totalMinor:'0',sourceCoverage:'reconciled'};
+ const note='Сверено по выпискам известных счетов. Группы с нулевым итогом не показаны.';
+ message.answer.analysis={...message.answer.analysis!,value:'0',sum:'0',count:0,notes:[note]};
+ message.answer.text='Расходы по категориям по сохранённым операциям за период 2026-10-01 — 2026-10-31 включительно. Итог по сверенным выпискам: 0,00 ₽. '+note;
+ const verified=render(message);
+ expect(verified).toContain('<table');
+ expect(verified).toContain('Нет категорий с ненулевой суммой.');
+ expect(verified).toContain('Итог по сверенным выпискам');
+ expect(verified.match(/Итог по сверенным выпискам/g)).toHaveLength(1);
+ message.answer.categoryGroups={...message.answer.categoryGroups,sourceCoverage:'unverified'};
+ message.answer.text='Расчёт недоступен.';
+ expect(render(message)).not.toContain('<table');
+ expect(render(message)).not.toContain('0,00');
+});
 test('new unrelated signed explanatory text is preserved; malformed projection uses only its text',()=>{
  const m=recognitionCategoryMessage(workspace);
  m.answer.text='Неожиданное, но подписанное пояснение. '+m.answer.text;

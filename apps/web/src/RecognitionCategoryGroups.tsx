@@ -20,7 +20,7 @@ function day(v:unknown):v is string{
 }
 const displayDay=(v:string)=>v.split('-').reverse().join('.');
 type Row=Readonly<{label:string;amountMinor:string}>;
-type Presentation=Readonly<{caption:string;from:string;through:string;totalMinor:string;rows:readonly Row[];notes:readonly string[];extraText:string}>;
+type Presentation=Readonly<{caption:string;totalLabel:string;from:string;through:string;totalMinor:string;rows:readonly Row[];notes:readonly string[];extraText:string}>;
 const shape=['version','metric','unit','totalMinor','groups','coverageBasis','sourceCoverage'] as const;
 
 /** Display-only projection. It is never consumed by a query or a finance
@@ -29,9 +29,9 @@ function view(answer:Answer):Presentation|null{
  const d:unknown=answer.categoryGroups,q=answer.query,a=answer.analysis;
  if((answer.mode!=='deterministic'&&answer.mode!=='ai')||!fields(d,shape)||
    d.version!=='cashneuro-category-ledger-display/1'||(d.metric!=='income'&&d.metric!=='expenses')||
-   d.unit!=='RUB'||!money(d.totalMinor)||d.coverageBasis!=='declared_source_dates'||
+   d.unit!=='RUB'||!(money(d.totalMinor)||d.sourceCoverage==='reconciled'&&d.totalMinor==='0')||d.coverageBasis!=='declared_source_dates'||
    !['unverified','partial','reconciled'].includes(d.sourceCoverage as CategoryDisplay['sourceCoverage'])||
-   !Array.isArray(d.groups)||!d.groups.length||d.groups.length>50||
+   !Array.isArray(d.groups)||(!d.groups.length&&d.sourceCoverage!=='reconciled')||d.groups.length>50||
    !q||q.name!=='query_finances'||q.metric!==d.metric||q.grouping!=='category'||q.comparison!=='none'||
    !fields(q.filter,['from','through'])||!day(q.filter.from)||!day(q.filter.through)||q.filter.from>q.filter.through||
    !a||a.version!=='cashneuro-analysis/1'||a.statistic!=='sum'||a.unit!=='money'||a.sum!==d.totalMinor||a.value!==d.totalMinor||
@@ -51,15 +51,16 @@ function view(answer:Answer):Presentation|null{
  if(total.toString()!==d.totalMinor)return null;
  const caption=d.metric==='income'?'Доходы по категориям':'Расходы по категориям', {from,through}=q.filter;
  const listed=rows.map(({label,amountMinor})=>label+': '+factDisplay(amountMinor,'money')).join('; ');
+ const totalLabel=d.sourceCoverage==='reconciled'?'Итог по сверенным выпискам':'Итог по известным операциям';
  const narrative=caption+' по сохранённым операциям за период '+from+' — '+through+' включительно. '+
-  'Итог по известным операциям: '+factDisplay(d.totalMinor,'money')+'. '+listed+'. '+a.notes.join(' ');
+  totalLabel+': '+factDisplay(d.totalMinor,'money')+'. '+(listed?listed+'. ':'')+a.notes.join(' ');
  // The UI can replace an exact v1 narrative (ordinary/narrow NBSP may
  // differ by ICU implementation). Never discard a newly added warning or
  // free-form text simply because some amount or labels are recognizable.
  const expected=nbsp(narrative),actual=nbsp(answer.text);
  const extraText=actual===expected?'':actual.startsWith(expected)&&/\s/u.test(actual[expected.length]??'')
   ?answer.text.slice(expected.length).trim():answer.text;
- return {caption,from,through,totalMinor:d.totalMinor,rows,notes:a.notes,extraText};
+ return {caption,totalLabel,from,through,totalMinor:d.totalMinor,rows,notes:a.notes,extraText};
 }
 
 export function RecognitionCategoryGroups({message,workspace}:{message:Message;workspace:Workspace}){
@@ -74,8 +75,9 @@ export function RecognitionCategoryGroups({message,workspace}:{message:Message;w
   <table className={styles.table}>
    <caption>{display.caption}</caption>
    <thead><tr><th scope="col">Категория</th><th scope="col">Сумма</th></tr></thead>
-   <tbody>{display.rows.map(row=><tr key={row.label}><th scope="row">{row.label}</th><td>{factDisplay(row.amountMinor,'money')}</td></tr>)}</tbody>
-   <tfoot><tr><th scope="row">Итог по известным операциям</th><td>{factDisplay(display.totalMinor,'money')}</td></tr></tfoot>
+   <tbody>{display.rows.length?display.rows.map(row=><tr key={row.label}><th scope="row">{row.label}</th><td>{factDisplay(row.amountMinor,'money')}</td></tr>):
+    <tr><td colSpan={2}>Нет категорий с ненулевой суммой.</td></tr>}</tbody>
+   <tfoot><tr><th scope="row">{display.totalLabel}</th><td>{factDisplay(display.totalMinor,'money')}</td></tr></tfoot>
   </table>
   {display.notes.map((note,index)=><p key={index} className={styles.note}>{note}</p>)}
   {display.extraText&&<p>{display.extraText}</p>}

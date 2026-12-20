@@ -14,12 +14,14 @@ import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest } 
 import { isRecognitionPeriodMinor, recognitionPeriodDelta as periodDelta, recognitionPeriodDeltaOrder as deltaOrder,
   verifiedRecognitionPeriodDeltaOperands } from './analyzer-recognition-period-comparison-policy.ts';
 import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-recognition-wire.ts';
+import { isRecognitionLedgerSumMetric, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
+import type { RecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 
 type Coverage=Parameters<typeof compareRecognitionCoverage>[0];
 type Obligation=Coverage['obligations'][number];
 type Span=Readonly<{start:number;end:number}>;
 type Period=Readonly<{start:string;end:string}>;
-type Metric='income'|'expenses';
+type Metric=RecognitionLedgerSumMetric;
 type Leaf=Extract<ReturnType<typeof bindRecognitionLedgerQuery>,{status:'proven'}>;
 type ComparisonProof=Readonly<{status:'proven'; frame:RecognitionSourceFrame; nodes:readonly VerifiedRecognitionNode[];
   semantic:RecognitionSemantic; obligations:readonly Obligation[]; bindings:readonly RecognitionBinding[];
@@ -79,7 +81,8 @@ export function bindRecognitionLedgerComparison(source:RecognitionExtractionSour
     if(found.length!==1)return unresolved('unproved_comparison_operands');
     const {left,right,sp,connector}=found[0]!;
     const condition=left.node.conditions?.rows as JsonObject, primary=condition.value as Period;
-    const metric=left.node.parameters?.['analysis.metric'] as Metric;
+    const metric=left.node.parameters?.['analysis.metric'];
+    if(!isRecognitionLedgerSumMetric(metric))return unresolved('unregistered_comparison_metric');
     if(!(primary.end<=right.start||right.end<=primary.start))return unresolved('overlapping_comparison_periods');
     const periods=[primary,right] as const;
     const refs=ids.slice(0,2).map(ref=>({ref,output:total}));
@@ -246,7 +249,7 @@ export function recognitionLedgerComparisonText(proof:ComparisonProof,fact:Fact)
   if(!issued||!isIssuedRecognitionExtractionSource(issued.source)||fact.type!=='money'||fact.role!=='money'||
      fact.referenceEligible||p.unit!=='RUB'||p.metric!==proof.metric||!isDeepStrictEqual(p.periods,proof.periods)||
      !minor||typeof fact.value!=='string')return null;
-  const [a,b]=proof.periods, label=proof.metric==='income'?'Доходы':'Расходы';
+  const [a,b]=proof.periods, label=recognitionLedgerSumLabels[proof.metric];
   return label+' по сверенным выпискам известных счетов:\n'+
     '1. С '+a.start+' до '+a.end+' (не включая): '+factDisplay(minor[0],'money')+'.\n'+
     '2. С '+b.start+' до '+b.end+' (не включая): '+factDisplay(minor[1],'money')+'.\n'+

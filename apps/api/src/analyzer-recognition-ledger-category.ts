@@ -22,6 +22,7 @@ export const categoryLedgerGrouping='analysis.grouping';
 export const categoryLedgerDisplayLocator='ledger_category_period_sum';
 const cap=50;
 export const categoryLedgerCoverageNote='Показаны только сохранённые операции по датам источника. Группы с нулевым итогом не показаны. Полнота выписок в часовом поясе профиля не подтверждена.';
+const categoryLedgerReconciledNote='Сверено по выпискам известных счетов. Группы с нулевым итогом не показаны.';
 const minor=/^(?:0|-?[1-9][0-9]{0,62})$(?![\s\S])/u;
 const categoryKey=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u;
 const money=(value:unknown):value is string=>typeof value==='string'&&minor.test(value);
@@ -29,9 +30,9 @@ const label=(v:unknown):v is string=>typeof v==='string'&&v.trim()===v&&v.length
 const captionKey=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
 const object=(value:JsonValue|undefined):value is JsonObject=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const sourceLevel=(value:unknown):value is StatementCoverageStatus=>value==='unverified'||value==='partial'||value==='reconciled';
-function sumAnalysis(sum:string,count:number):AnalysisResult{
+function sumAnalysis(sum:string,count:number,coverage:StatementCoverageStatus):AnalysisResult{
   return {version:'cashneuro-analysis/1',statistic:'sum',unit:'money',value:sum,sum,count,mean:null,median:null,
-    minimum:null,maximum:null,notes:[categoryLedgerCoverageNote]};
+    minimum:null,maximum:null,notes:[coverage==='reconciled'?categoryLedgerReconciledNote:categoryLedgerCoverageNote]};
 }
 function categoryQuery(metric:Metric,filter:Extent){
   // topN is a bounded server request, not an instruction to truncate the
@@ -53,13 +54,14 @@ export function categoryRecognitionQuery(input:JsonObject,shared:(input:JsonObje
  * is conservation of terminal partitions, not a financial calculation. */
 export function verifiedCategoryLedgerDisplay(answer:Answer,extent:Extent,coverage:StatementCoverageStatus){
   const {query,analysis,result}=answer, metric=query?.metric;
+  const exact=coverage==='reconciled';
   if((metric!=='income'&&metric!=='expenses')||
      !isDeepStrictEqual(query,categoryQuery(metric,extent))||!analysis||!result||!sourceLevel(coverage)||
      !isDeepStrictEqual(result.filter,extent)||result.comparisonFilter!==null||
-     result.groupCount!==result.points.length||result.points.length<1||result.points.length>cap||
+     result.groupCount!==result.points.length||result.points.length>cap||
      analysis.statistic!=='sum'||analysis.unit!=='money'||analysis.value!==analysis.sum||!money(analysis.sum)||
-     analysis.sum==='0'||result.totals[metric]!==analysis.sum||Object.keys(result.totals).length!==1||
-     !Number.isSafeInteger(analysis.count)||analysis.count<1)return null;
+     (!exact&&(analysis.sum==='0'||result.points.length===0))||result.totals[metric]!==analysis.sum||Object.keys(result.totals).length!==1||
+     !Number.isSafeInteger(analysis.count)||analysis.count<0||(analysis.count===0&&analysis.sum!=='0'))return null;
   const keys=new Set<string>(), labels=new Set<string>(), groups: {label:string;amountMinor:string}[]=[];
   let sum=0n, prev:bigint|undefined, priorKey='';
   for(const point of result.points){
@@ -80,7 +82,7 @@ export function verifiedCategoryLedgerDisplay(answer:Answer,extent:Extent,covera
   if(sum.toString()!==analysis.sum)return null;
   const display:LedgerCategoryDisplay={version:'cashneuro-category-ledger-display/1',metric,unit:'RUB',totalMinor:analysis.sum,
     groups,coverageBasis:'declared_source_dates',sourceCoverage:coverage};
-  return {query,analysis:sumAnalysis(analysis.sum,analysis.count),display};
+  return {query,analysis:sumAnalysis(analysis.sum,analysis.count,coverage),display};
 }
 
 /** Decode the exact non-actionable projection of an independently staged
@@ -90,7 +92,8 @@ export function recognitionLedgerCategoryMetadata(output:Output):{
   query:ReturnType<typeof readCapability.parse>;analysis:AnalysisResult;display:LedgerCategoryDisplay;
 }|null{
   const {fact}=output;
-  if(output.key!==recognitionResultKey||fact.quality!=='partial'||fact.type!=='display_result'||fact.role!=='display'||
+  const exact=fact.quality==='exact';
+  if(output.key!==recognitionResultKey||(!exact&&fact.quality!=='partial')||fact.type!=='display_result'||fact.role!=='display'||
      fact.referenceEligible||!object(fact.value)||Object.keys(fact.value).length!==3)return null;
   const {locator,owner,scope,source,flow,unit,encoding,metric,period,queryDigest,coverage}=fact.provenance;
   if(locator!==categoryLedgerDisplayLocator||owner!=='ledger'||scope!=='known_workspace_accounts'||source!=='workspace_ledger'||
@@ -99,9 +102,10 @@ export function recognitionLedgerCategoryMetadata(output:Output):{
      typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||!object(coverage))return null;
   const d=fact.value.display,a=fact.value.analysis;
   if(!object(d)||Object.keys(d).length!==7||d.version!=='cashneuro-category-ledger-display/1'||d.metric!==metric||
-     d.unit!=='RUB'||!money(d.totalMinor)||d.totalMinor==='0'||d.coverageBasis!=='declared_source_dates'||!sourceLevel(d.sourceCoverage)||
-     d.sourceCoverage!==coverage.status||!Array.isArray(d.groups)||d.groups.length<1||d.groups.length>cap||
-     !object(a)||typeof a.count!=='number'||!Number.isSafeInteger(a.count)||a.count<1)return null;
+     d.unit!=='RUB'||!money(d.totalMinor)||d.coverageBasis!=='declared_source_dates'||!sourceLevel(d.sourceCoverage)||
+     d.sourceCoverage!==coverage.status||exact!==(d.sourceCoverage==='reconciled')||
+     !Array.isArray(d.groups)||d.groups.length>cap||(!exact&&(d.totalMinor==='0'||d.groups.length===0))||
+     !object(a)||typeof a.count!=='number'||!Number.isSafeInteger(a.count)||a.count<0||(a.count===0&&d.totalMinor!=='0'))return null;
   const groups:{label:string;amountMinor:string}[]=[], labels=new Set<string>();
   let total=0n, previous:bigint|undefined;
   for(const cell of d.groups){
@@ -110,14 +114,14 @@ export function recognitionLedgerCategoryMetadata(output:Output):{
     if(previous!==undefined&&n>previous)return null;
     groups.push({label:cell.label,amountMinor:cell.amountMinor});labels.add(captionKey(cell.label));previous=n;total+=n;
   }
-  if(total.toString()!==d.totalMinor||!isDeepStrictEqual(a,sumAnalysis(d.totalMinor,a.count)))return null;
+  if(total.toString()!==d.totalMinor||!isDeepStrictEqual(a,sumAnalysis(d.totalMinor,a.count,d.sourceCoverage)))return null;
   try{
     dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
     const range={from:period.start,through:new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10)};
     const query=categoryQuery(metric,range);
     if(coverage.from!==range.from||coverage.through!==range.through||
        !isDeepStrictEqual(query,fact.value.query)||recognitionDigest(query)!==queryDigest)return null;
-    return {query,analysis:sumAnalysis(d.totalMinor,a.count),display:{
+    return {query,analysis:sumAnalysis(d.totalMinor,a.count,d.sourceCoverage),display:{
       version:d.version,metric,unit:'RUB',totalMinor:d.totalMinor,groups,coverageBasis:'declared_source_dates',sourceCoverage:d.sourceCoverage,
     }};
   }catch{return null;}

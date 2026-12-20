@@ -726,8 +726,7 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
     if(grouped&&periodPolicy==='explicit_or_bound_relative')return unresolved('grouped_operand_not_supported');
     const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote,
       !grouped&&!segment&&!presentationEnvelope&&periodPolicy===undefined).standalone
-      .filter(row => (periodPolicy !== 'explicit_or_bound_relative' ||
-        !row.dailyDenominator&&(row.metric.key==='income'||row.metric.key==='expenses')) &&
+      .filter(row => (periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator) &&
         (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
     const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period, dailyMean: !!p.dailyDenominator }), p]));

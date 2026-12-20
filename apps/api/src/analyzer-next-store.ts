@@ -1490,7 +1490,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const prior=await currentRecognitionRecipeHead(db);
     if(!prior||prior.callState||!prior.hasDependencies||prior.expected.dataRevision!==expected.dataRevision||
       prior.recordedBasis.certificate!==recognition.wire.recognitionDigest(null)||
-      prior.stored.reply.result.status!=='partial'||prior.stored.reply.result.understandingCalls!==0||
+      (prior.stored.reply.result.status!=='partial'&&prior.stored.reply.result.status!=='ok')||prior.stored.reply.result.understandingCalls!==0||
       prior.stored.reply.answer.mode!=='deterministic')return null;
     const {creditModeHeadFromPublication}=await import('./analyzer-recognition-loan-modes.ts');
     return creditModeHeadFromPublication(prior.stored.staged,prior.recordedBasisDigest,prior.expected.dataRevision,

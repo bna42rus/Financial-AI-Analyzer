@@ -41,7 +41,7 @@ import { decodeRecognitionSavedViewReceipt, inspectRecognitionSavedViewStaging, 
 import type { RecognitionSavedViewReceipt } from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
-import { categoryLedgerCoverageNote, recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
+import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { bindRecognitionLedgerPresentation, defaultRecognitionLedgerPresentation, recognitionLedgerPresentationLive, recognitionLedgerPresentationProjection,
   verifyRecognitionLedgerPresentation } from './analyzer-recognition-ledger-presentation.ts';
 import { bindRecognitionGlossary,isLiveRecognitionGlossaryOffer,recognitionGlossaryDefinitionText,recognitionGlossaryExecutionKey,
@@ -342,15 +342,15 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
   }
   if (proof.mode === 'category_groups') {
     const metadata = recognitionLedgerCategoryMetadata(output);
-    if (!singleton || descriptor !== ledgerKey || !metadata || fact.quality !== 'partial')
+    if (!singleton || descriptor !== ledgerKey || !metadata)
       throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
     const {query,analysis,display} = metadata;
     const label = display.metric === 'expenses' ? 'Расходы по категориям' : 'Доходы по категориям';
+    const totalLabel=fact.quality==='exact'?'Итог по сверенным выпискам':'Итог по известным операциям';
     const groupText=display.groups.map(group=>group.label+': '+factDisplay(group.amountMinor,'money')).join('; ');
     return { label, answer: { registryVersion, mode, query, analysis, categoryGroups:display,
       text:label+' по сохранённым операциям за период '+query.filter.from+' — '+query.filter.through+' включительно. '+
-        'Итог по известным операциям: '+factDisplay(display.totalMinor,'money')+'. '+groupText+
-        '. '+categoryLedgerCoverageNote } };
+        totalLabel+': '+factDisplay(display.totalMinor,'money')+'. '+(groupText?groupText+'. ':'')+analysis.notes.join(' ') } };
   }
   if (descriptor === dailyLedgerExecutionKey) {
     const display = recognitionLedgerDailyMetadata(output);
@@ -1054,7 +1054,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const output=root?.outputs.length===1?root.outputs[0]:undefined;
         if(!plan||root?.id!==proofs[0]?.node.id||output?.key!==recognitionResultKey)return false;
         if(output.fact.quality!=='unavailable'){
-          const deps=await creditPorts.readVerifiedLineage(plan);if(!deps?.transactions.length)return false;
+          const deps=await creditPorts.readVerifiedLineage(plan);
+          if(!deps || !(output.fact.quality==='exact'?deps.statements.length:deps.transactions.length))return false;
           for(const id of deps.transactions)transactions.add(id);
           for(const id of deps.statements)files.add(id);
         }

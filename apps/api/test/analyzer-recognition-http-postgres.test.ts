@@ -3532,6 +3532,35 @@ test('calendar mean refuses unknown zero and cannot be reused as a scalar sum or
   assert.equal(await reservations(incomplete.requestBody.id),0);
 });
 
+test('category totals distinguish a verified empty statement from the absence of data',async()=>{
+ const revision=await ensureUnfilteredRecognitionScope();
+ const files=await seedEmptyCoverage('2020-02-01','2020-02-29');
+ await seedEmptyCoverage('2020-03-01','2020-03-31',false);
+ const exact=await checkedLocal('Покажи расходы за февраль 2020 по категориям',revision);
+ assert.equal(exact.reply.result.status,'ok');
+ assert.equal(exact.reply.result.understandingCalls,0);
+ assert.equal(exact.reply.answer.analysis.value,'0');
+ assert.equal(exact.reply.answer.categoryGroups.sourceCoverage,'reconciled');
+ assert.deepEqual(exact.reply.answer.categoryGroups.groups,[]);
+ assert.match(exact.reply.answer.text,/Итог по сверенным выпискам: 0,00 ₽/u);
+ const fact=exact.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+ assert.equal(fact.quality,'exact');
+ assert.equal(fact.referenceEligible,false);
+ const linked=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+  ['first',exact.requestBody.id])).rows.map(r=>r.file_id);
+ assert.deepEqual(linked,files);
+
+ const unverified=await checkedLocal('Покажи расходы за март 2020 по категориям',revision);
+ assert.equal(unverified.reply.result.status,'unavailable');
+ assert.equal(unverified.reply.answer.categoryGroups,undefined);
+ assert.doesNotMatch(unverified.reply.answer.text,/0,00 ₽/u);
+
+ await within('first',db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",['first',files[0]]));
+ const stale=await route(local,exact.requestBody);
+ assert.equal(stale.statusCode,409);
+ assert.doesNotMatch(stale.body,/0,00 ₽/u);
+});
+
 test('authenticated category totals are a signed RUB display without IDs, filters, legacy controls or model dispatch',async()=>{
  const revision=await ensureUnfilteredRecognitionScope();
  const text='Покажи расходы за октябрь 2026 по категориям';
@@ -3698,6 +3727,50 @@ test('authenticated credit accounting scenarios use the same observed book and l
   assert.equal(unavailableHead.json().result.planDigest,null,'an unavailable immediate head cannot reopen an older good calculation');
 
  }finally{await server.close();}
+});
+
+test('credit mode comparison publishes zero only for an authenticated empty window',async()=>{
+ const revision=await ensureUnfilteredRecognitionScope();
+ const files=await seedEmptyCoverage('2020-10-01','2020-10-31');
+ const text=(month:string)=>'Сравни кредитные платежи в кассовом и экономическом режимах за '+month+' 2020';
+ const exact=await checkedLocal(text('октябрь'),revision);
+ assert.equal(exact.reply.result.status,'ok');
+ assert.equal(exact.reply.result.understandingCalls,0);
+ assert.match(exact.reply.answer.text,/Кредитные платежи в выбранной области: 0,00 ₽/u);
+ assert.match(exact.reply.answer.text,/сверены пустые выписки/u);
+ const exactFact=exact.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+ assert.equal(exactFact.quality,'exact');
+ assert.equal(exactFact.referenceEligible,false);
+ const linked=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+  ['first',exact.requestBody.id])).rows.map(r=>r.file_id);
+ assert.deepEqual(linked,files);
+ const narrow=await route(local,nextTurn(exact.requestBody,'Только по Т-Банку'));
+ assert.equal(narrow.statusCode,200,narrow.body);
+ assert.equal(narrow.json().result.status,'ok');
+ assert.match(narrow.json().answer.text,/Банк: Т-Банк/u);
+ assert.equal(narrow.json().result.understandingCalls,0);
+
+ const unverified=await checkedLocal(text('ноябрь'),revision);
+ assert.equal(unverified.reply.result.status,'unavailable');
+ assert.doesNotMatch(unverified.reply.answer.text,/0,00 ₽/u);
+ await seedEmptyCoverage('2020-09-01','2020-09-30');
+ const costsBody={...await request(local,'Сравни затраты по кредиту за сентябрь 2020 и октябрь 2020'),globalRevision:revision};
+ const observeCosts=await beginLocalRecognitionHttpObservation(pg.owner,'first',costsBody);
+ const costs=await route(local,costsBody);
+ assert.equal(costs.statusCode,200,costs.body);
+ const costsReply=costs.json();
+ assert.equal(costsReply.result.status,'ok');
+ assert.equal(costsReply.result.understandingCalls,0);
+ assert.match(costsReply.answer.text,/^Затраты по кредитам по сверенным выпискам известных счетов/u);
+ const {evidence:costsEvidence}=await observeCosts(costs,observedStages.get(costsBody.id));
+ assert.deepEqual(costsEvidence.execution!.metrics,{invocations:3,materializations:2});
+ const costsFact=costsEvidence.execution!.outputs[0]!.outputs[0]!.fact;
+ assert.equal(costsFact.quality,'exact');
+ assert.equal(costsFact.provenance.metric,'loan_costs');
+ await within('first',db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",['first',files[0]]));
+ const stale=await route(local,exact.requestBody);
+ assert.equal(stale.statusCode,409);
+ assert.doesNotMatch(stale.body,/0,00 ₽/u);
 });
 
 test('unsigned import metadata does not grant zero, exact nonzero, a reference or a period delta through authenticated HTTP',async()=>{

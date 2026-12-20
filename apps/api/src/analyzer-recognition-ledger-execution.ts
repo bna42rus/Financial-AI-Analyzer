@@ -282,7 +282,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         // Declared dates and reconciled rows are useful diagnostics, not
         // coverage authority. Without independently verified full windows
         // only already observed, nonzero amounts in the source-day basis can display.
-        const declared = !grouped && readExactLedgerCalendar ? await readStatementCoverageWithLineage(db,ownerId,dataset,range) : undefined;
+        const declared = readExactLedgerCalendar ? await readStatementCoverageWithLineage(db,ownerId,dataset,range) : undefined;
         const certified = declared && readExactLedgerCalendar ? await readExactLedgerCalendar(db,range,dataset,declared) : null;
         if(amount&&certified&&(certified.assessment.status!=='reconciled'||certified.manifest.from!==range.from||
             certified.manifest.through!==range.through||!certified.manifest.fileIds.length||
@@ -293,7 +293,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
           requiredAccountDays:knownAccounts*((Date.parse(range.through)-Date.parse(range.from))/86_400_000+1)};
         if(amount&&(!isDeepStrictEqual(answer.result?.filter,query.filter)||answer.result?.comparisonFilter!==null||
            !answer.result||Object.keys(answer.result.totals).length!==1))return unavailable('ledger_purchase_amount_result_scope');
-        if(grouped&&value==='0')return unavailable('ledger_unverified_zero');
+        if(grouped&&value==='0'&&coverage.status!=='reconciled')return unavailable('ledger_unverified_zero');
         const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status):null;
         if(grouped&&!groupedDisplay)return unavailable('ledger_category_partition_unavailable');
         // The operations dataset carries live import lineage even when a file

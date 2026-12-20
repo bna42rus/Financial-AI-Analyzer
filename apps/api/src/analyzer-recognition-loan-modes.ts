@@ -20,6 +20,7 @@ import type { compileRecognitionPlan,SealedRecognitionPlan,VerifiedRecognitionNo
 import { decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject,JsonValue,RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import { withOperationsDatasetGraph } from './operations.ts';
+import { readStatementCoverageWithLineage } from './import-statement-coverage.ts';
 
 type Coverage=Parameters<typeof compareRecognitionCoverage>[0];
 type Span=Readonly<{start:number;end:number}>;
@@ -154,7 +155,7 @@ export function bindRecognitionLoanModes(source:RecognitionExtractionSource,basi
 type StepResult=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Output=Readonly<{key:string;fact:StepResult['outputs'][string]}>;
 type Frame=Parameters<Parameters<typeof compileRecognitionPlan>[1]['verifyNode']>[2];
-type ProjectionContext=Pick<NextRecognitionPublicationContext,'basis'|'within'>;
+type ProjectionContext=Pick<NextRecognitionPublicationContext,'basis'|'within'|'readExactLedgerCalendar'>;
 export type CreditModeHead=Readonly<{period:Period;literal:string}>;
 const closedPeriod=(value:unknown):value is Period=>{
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==2)return false;
@@ -245,13 +246,13 @@ export function recognitionCreditModePorts(witness:Proof,context:ProjectionConte
    if(!permitted(step,d,links,plan))return blocked();
    const emit=(fact:StepResult['outputs'][string],transactions:readonly string[]=[],statements:readonly string[]=[])=>{
     const receipt:StepResult=freezeRecognitionValue({stepId:rootId,basisDigest:plan.basisDigest,executionKey:d.key,
-     status:fact.quality==='unavailable'?'unavailable':'partial',outputs:{[recognitionResultKey]:fact}});
+     status:fact.quality==='unavailable'?'unavailable':fact.quality==='exact'?'ok':'partial',outputs:{[recognitionResultKey]:fact}});
     receipts.set(plan,{receipt,lineage:freezeRecognitionValue({transactions:[...transactions],statements:[...statements]})});return receipt;
    };
    const unavailable=(reason:string)=>emit({quality:'unavailable',reason});
    return context.within(async db=>{
     if(!live(plan))return blocked();
-    return withOperationsDatasetGraph(db,ownerId,(dataset,graph)=>{
+    return withOperationsDatasetGraph(db,ownerId,async(dataset,graph)=>{
      budget.tick(dataset.operations.length+graph.operations.length+graph.components.length+graph.links.length+2);
      if(dataset.state.generation!==generation||dataset.state.revision!==dataRevision)return blocked();
      const bankAccounts=witness.bankId?new Set(dataset.state.accounts.filter(a=>a.bankId===witness.bankId).map(a=>a.id)):null;
@@ -269,8 +270,25 @@ export function recognitionCreditModePorts(witness:Proof,context:ProjectionConte
      }
      const result=compareCreditModeFacts(projectCreditModes(graph,dataset.operations),dataset.state,{...range,...(witness.bankId?{bankId:witness.bankId}:{})});
      budget.tick(result.dependencies.length+1);
-     if(result.payments<=0n||!result.paymentCount)return unavailable('loan_mode_unverified_zero_payments');
-     const ids=connectedDependencies(result.dependencies,dataset.links),deps=new Set(ids),files=new Set<string>();
+     const empty=result.payments===0n&&result.paymentCount===0&&result.dependencies.length===0;
+     let verifiedFiles:readonly string[]=[];
+     if(empty&&context.readExactLedgerCalendar){
+      // A zero requires certified absence of booked rows in the selected
+      // scope, not merely the lack of rows classified as loan payments.
+      const hasEntries=dataset.operations.some(row=>{
+       budget.tick();
+       return (!bankAccounts||bankAccounts.has(row.accountId))&&
+        (inside(operationDay(row.date))||row.date.precision==='instant'&&inside(format.format(new Date(row.date.instant))));
+      });
+      if(!hasEntries){
+       const declared=await readStatementCoverageWithLineage(db,ownerId,dataset,range);
+       const certified=await context.readExactLedgerCalendar(db,range,dataset,declared);
+       if(certified?.assessment.status==='reconciled')verifiedFiles=certified.manifest.fileIds;
+      }
+     }
+     const exact=verifiedFiles.length>0;
+     if(!exact&&(result.payments<=0n||!result.paymentCount))return unavailable('loan_mode_unverified_zero_payments');
+     const ids=connectedDependencies(result.dependencies,dataset.links),deps=new Set(ids),files=new Set(verifiedFiles);
      for(const row of dataset.operations){
       budget.tick();
       if(deps.has(row.id))for(const f of row.imports??[]){budget.tick();files.add(f.fileId);}
@@ -279,10 +297,11 @@ export function recognitionCreditModePorts(witness:Proof,context:ProjectionConte
      const value={from:range.from,through:range.through,payments:String(result.payments),cashflow:String(result.cashflow),
       economic:String(result.economic),difference:String(result.difference),principal:String(result.principal),
       unresolved:String(result.unresolved),paymentCount:result.paymentCount};
-     return emit({quality:'partial',type:'display_result',role:'display',value,referenceEligible:false,
+     return emit({quality:exact?'exact':'partial',type:'display_result',role:'display',value,referenceEligible:false,
       provenance:{locator,owner,scope,unit:'RUB',basisDigest:plan.basisDigest,planDigest:plan.planDigest,
        registryHash:plan.registryHash,inputDigest:recognitionDigest(step),dataRevision,accessRevision,period:witness.period,
-       dependencyDigest:recognitionDigest([...ids].sort()),coverage:'observed_source_dates_only',...(witness.bankId?{bankId:witness.bankId}:{})}},[...ids].sort(),[...files].sort());
+       dependencyDigest:recognitionDigest([...ids].sort()),...(exact?{source:'workspace_ledger',coverage:'verified_empty_statements'}:
+        {coverage:'observed_source_dates_only'}),...(witness.bankId?{bankId:witness.bankId}:{})}},[...ids].sort(),[...files].sort());
     });
    });
   },
@@ -308,21 +327,26 @@ export function creditModeDisplay(output:Output,witness:Proof):string|null{
  return creditModeResultText(output,witness.period,witness.frame.basisDigest,witness.bankId);
 }
 function creditModeResultText(output:Output,period:Period,basisDigest:string,bankId?:string){
- const f=output.fact;
+ const f=output.fact,exact=f.quality==='exact';
  if(output.key!==recognitionResultKey||
-   f.quality!=='partial'||f.type!=='display_result'||f.role!=='display'||f.referenceEligible||!object(f.value)||
+   (!exact&&f.quality!=='partial')||f.type!=='display_result'||f.role!=='display'||f.referenceEligible||!object(f.value)||
    Object.keys(f.value).length!==9||f.provenance.locator!==locator||f.provenance.owner!==owner||
-   f.provenance.scope!==scope||f.provenance.unit!=='RUB'||f.provenance.coverage!=='observed_source_dates_only'||
+   f.provenance.scope!==scope||f.provenance.unit!=='RUB'||
+   (exact?f.provenance.source!=='workspace_ledger'||f.provenance.coverage!=='verified_empty_statements':
+    f.provenance.coverage!=='observed_source_dates_only')||
    f.provenance.basisDigest!==basisDigest||f.provenance.bankId!==bankId||!isDeepStrictEqual(f.provenance.period,period))return null;
  const {from,through,payments,cashflow,economic,difference,principal,unresolved,paymentCount}=f.value;
  const end=new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10);
- if(from!==period.start||through!==end||!money(payments)||BigInt(payments)<=0n||!money(cashflow)||!money(economic)||
+ if(from!==period.start||through!==end||!money(payments)||!money(cashflow)||!money(economic)||
     !money(principal)||!money(unresolved)||!money(difference)||String(BigInt(cashflow)-BigInt(economic))!==difference||
-    typeof paymentCount!=='number'||!Number.isSafeInteger(paymentCount)||paymentCount<1)return null;
+    typeof paymentCount!=='number'||!Number.isSafeInteger(paymentCount)||
+    (exact?paymentCount!==0||[payments,cashflow,economic,difference,principal,unresolved].some(n=>n!=='0'):
+     paymentCount<1||BigInt(payments)<=0n))return null;
  return renderCreditModeAmounts({payments,cashflow,economic,difference,principal,unresolved})+
   (knownBank(bankId)?' Банк: '+bankLabels[bankId]+'.':'')+
   ' Период по датам сохранённых операций: '+from+' — '+through+'. Для сравнения режим каждого счёта заменён только в расчёте; ручные назначения сохранены. '+
-  'Настройки и операции не изменены. Полнота выписок не подтверждена; неизвестный состав платежей не восстановлен.';
+  'Настройки и операции не изменены. '+
+  (exact?'За этот период сверены пустые выписки известных счетов.':'Полнота выписок не подтверждена; неизвестный состав платежей не восстановлен.');
 }
 
 /** Inverse of the successful, non-actionable display. Called only after the
@@ -331,12 +355,14 @@ function creditModeResultText(output:Output,period:Period,basisDigest:string,ban
 export function creditModeHeadFromPublication(staged:NextRecognitionStaged,recordedBasisDigest:string,
  dataRevision:string,accessRevision:string,dependencyDigest:string,text:string):CreditModeHead|null{
  const {execution,outcomes,planDigest}=staged;
- if(!execution||execution.status!=='partial'||!planDigest||outcomes.length!==1||execution.outputs.length!==1||
-    !isDeepStrictEqual(execution.nodeStates,[[rootId,'partial']]))return null;
+ if(!execution||(execution.status!=='partial'&&execution.status!=='ok')||!planDigest||
+    outcomes.length!==1||execution.outputs.length!==1||
+    !isDeepStrictEqual(execution.nodeStates,[[rootId,execution.status]]))return null;
  const branch=outcomes[0],root=execution.outputs[0];
  const n=branch?.nodes?.length===1?branch.nodes[0]:undefined;
- const output=root?.status==='partial'&&root.id===rootId&&root.outputs.length===1?root.outputs[0]:undefined;
- if(!n||branch?.status!=='semantic_ready'||!output||output.fact.quality!=='partial')return null;
+ const output=root?.status===execution.status&&root.id===rootId&&root.outputs.length===1?root.outputs[0]:undefined;
+ if(!n||branch?.status!=='semantic_ready'||!output||
+    output.fact.quality!==(execution.status==='ok'?'exact':'partial'))return null;
  const p=output.fact.provenance,period=p.period,bank=p.bankId;
  if(!closedPeriod(period)||p.planDigest!==planDigest||p.dependencyDigest!==dependencyDigest||
    p.dataRevision!==dataRevision||p.accessRevision!==accessRevision||
