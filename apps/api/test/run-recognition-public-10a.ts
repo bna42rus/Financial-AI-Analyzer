@@ -31,6 +31,8 @@ import {inspectPublic10aClarification,possiblePublic10aClarification,type Observ
 import { beginLocalRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
 import { inspectAuthenticSavedView } from './recognition-saved-view-diagnostic.ts';
 import {public10aCapturedBlocker,public10aHttpBlocker,public10aOfflineHold} from './recognition-public-10a-blockers.ts';
+import {admitPublic10aIsolatedRefresh,observePublic10aIsolatedRefresh} from './recognition-public-10a-isolated-refresh.ts';
+import {isolatedSyntheticCreditPostgres} from './run-recognition-synthetic-credit-cohort.ts';
 import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSealedDataset, public10aSignInAddress } from './recognition-public-10a-selection.ts';
 
 const repo=realpathSync(fileURLToPath(new URL('../../../',import.meta.url)));
@@ -56,9 +58,12 @@ async function run(args:string[]){
   const datasetOption=rest[0]?.startsWith('--dataset=')?rest.shift()?.slice('--dataset='.length):undefined;
   const dataSet=datasetOption??'standard_ledger';
   if(!public10aSealedDataset(dataSet))throw Error('PUBLIC_10A_DATASET_INVALID');
+  const selectedSpecial=rest[0]==='--isolated-bank-refresh';if(selectedSpecial)rest.shift();
   const {cases,standardInventory,selectedDatasetInventory}=loadPublic10ALedgerCases(publicDir!,rest,dataSet),notes:unknown[]=[];
-  if(cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
+  const admitted=selectedSpecial?admitPublic10aIsolatedRefresh(cases.length===1?cases[0]!.turns:[],cases[0]?.blocked??null,dataSet):null;
+  if(!admitted&&cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
     admission:'BLOCKED',standardInventory,selectedDatasetInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked,diagnostic:public10aOfflineHold(c.blocked??'')}))};
+  if(admitted)await isolatedSyntheticCreditPostgres();
   const source=(await assistantRuntimeManifest()).sourceSha256;
   const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=token()+'!Aa';
   let attempts=0,app:Awaited<ReturnType<typeof createServer>>|undefined;
@@ -121,6 +126,13 @@ async function run(args:string[]){
       throw Error('PUBLIC_10A_NEUTRAL_CONTEXT_REQUIRED');
     const globalRevision:number=acknowledged.revision;
     const readEffects=await installPublic10aReadEffectsObserver(pg.owner);
+    if(admitted){
+      if(workspace.dataSet!=='standard_ledger')throw Error('PUBLIC_10A_ISOLATED_REFRESH_WRONG_DATASET');
+      const report=await observePublic10aIsolatedRefresh({permit:admitted,pg,actor,workspace,globalRevision,key:config.wrappingKey,within,
+        call:(url,payload)=>call(url,payload,public10aCaseAddress(0),cookie),inspectOriginal:async()=>{const v=await inspect();return v?.dataSet==='standard_ledger'?v:null;},stages,readEffects});
+      if(attempts!==0||JSON.stringify(target())!==JSON.stringify(identity))throw Error('PUBLIC_10A_ISOLATED_REFRESH_TARGET_CHANGED');
+      return {...report,target:identity};
+    }
     const manifest={version:'cashneuro-public-10a-capture-manifest/1',target:identity,primaryModel:'',syntheticOnly:true,
       migration:public10aMigration,candidates:public10aCandidates,datasetSeals:{[dataSet]:workspace.sealSha256}};
     const manifestBytes=JSON.stringify(manifest)+'\n',manifestSha256=sha(manifestBytes);

@@ -1,0 +1,79 @@
+{
+  "status": "PROPOSAL_ONLY",
+  "activation": "none",
+  "version": "cashneuro-recognition-deposit-capitalization-gap/1",
+  "resolutionVersion": "cashneuro-recognition-deposit-capitalization-resolution/1",
+  "target": {
+    "action": "compute",
+    "subject": "deposit",
+    "operation": "deposit_projection",
+    "executionKey": "exec:compute:deposit:deposit",
+    "variant": "registered",
+    "path": ["deposit.capitalization"],
+    "premise": "affirmed_frequency_unknown",
+    "allowed": ["monthly"],
+    "nativeBoolean": {"monthly": true}
+  },
+  "lifetimes": {
+    "unit": "utc_epoch_microseconds_decimal_string",
+    "pendingTtl": "900000000",
+    "expiresAt": "exclusive",
+    "committedReplay": "current_source_and_current_result_not_pending_ttl"
+  },
+  "bounds": {
+    "maximumOriginalUtf16": 16384,
+    "maximumReplyUtf16": 128,
+    "maximumMoneyMinor": "1000000000000000",
+    "maximumAnnualRateBasisPoints": "100000",
+    "minimumMonths": 1,
+    "maximumMonths": 600
+  },
+  "roles": {
+    "deposit.principal": {
+      "required": true,
+      "normalizedUnit": "RUB_minor",
+      "sourcePolicies": [
+        {"unit": "RUB", "normalization": null},
+        {"unit": "RUB", "normalization": "explicit_single_money_scale_v1"}
+      ]
+    },
+    "deposit.annualRate": {
+      "required": true,
+      "normalizedUnit": "percent_per_year",
+      "sourcePolicies": [{"unit": "percent_per_year", "normalization": null}]
+    },
+    "deposit.months": {
+      "required": true,
+      "normalizedUnit": "month",
+      "sourcePolicies": [
+        {"unit": "month", "normalization": null},
+        {"unit": "year", "normalization": "whole_year_term_to_months"},
+        {"unit": "year", "normalization": "exact_decimal_year_term_to_months_v1"}
+      ]
+    },
+    "deposit.monthlyAddition": {
+      "required": false,
+      "normalizedUnit": "RUB_minor_per_month",
+      "sourcePolicies": [
+        {"unit": "money_per_month", "normalization": null},
+        {"unit": "money_per_month", "normalization": "explicit_single_money_scale_v1"},
+        {"unit": "RUB", "normalization": "explicit_deposit_month_cadence_from_role_label_v1"}
+      ]
+    }
+  },
+  "initialAdmission": "fresh_active_chat_no_other_checkpoint",
+  "reply": {
+    "supportedSemantic": "whole_reply_literal_monthly",
+    "bareYesNoOrdinal": "reject",
+    "noneAfterAffirmative": "requires_independent_restatement",
+    "omittedInitialCapitalization": "not_a_v1_target",
+    "alreadyExplicit": "not_a_v1_target",
+    "nonMonthlyOrFuture": "unsupported",
+    "otherRoles": "requires_independent_restatement"
+  },
+  "effects": {
+    "question": {"plans": 0, "nativeInvocations": 0, "providerCalls": 0, "financialWrites": 0},
+    "completed": {"plans": 1, "nativeInvocations": 1, "providerCalls": 0, "financialWrites": 0},
+    "replay": {"plans": 0, "nativeInvocations": 0, "providerCalls": 0, "financialWrites": 0}
+  }
+}

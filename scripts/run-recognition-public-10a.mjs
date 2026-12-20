@@ -18,6 +18,7 @@ const publicNativeBrowserIds=new Set([
  'goal-term-baseline','goal-term-conversational','goal-term-structural','goal-term-boundary',
 ].map(id=>'empty-calculators-and-routes/'+id));
 export const publicNativeBrowserOriginal=(id)=>typeof id==='string'&&publicNativeBrowserIds.has(id);
+export const publicIsolatedRefreshCase='standard-ledger-isolated-read-refresh/revision-preserve-bank';
 export const publicCashBrowserFirstTurnCase='empty-finance-deep-variants/cash-plan-and-shortage-baseline';
 export function publicBrowserThroughCase(id,profile,firstTurnOnly=false){
  return firstTurnOnly?profile==='desktop'&&id===publicCashBrowserFirstTurnCase:publicNativeBrowserOriginal(id);
@@ -104,6 +105,10 @@ export function parseRecognitionOfflineArguments(args){
  if(args.length<3||args[0]!=='--package'||!isAbsolute(args[1]??''))return error('PUBLIC_10A_OPERATOR_USAGE');
  const [,,...rest]=args;
  const dataset=rest[0]?.startsWith('--dataset=')?rest.shift().slice('--dataset='.length):'standard_ledger';
+ if(rest[0]==='--isolated-bank-refresh'){
+  if(dataset!=='standard_ledger'||rest.length!==2||rest[1]!==publicIsolatedRefreshCase)return error('PUBLIC_10A_OPERATOR_USAGE');
+  return {filename:args[1],dataset,cases:[rest[1]],isolatedBankRefresh:true};
+ }
  const browserProfile=rest[0]==='--browser-through=mobile'?'mobile':rest[0]==='--browser-through'?'desktop':undefined;
  const browserThrough=browserProfile!==undefined;if(browserThrough)rest.shift();
  const firstTurnOnly=browserThrough&&rest[0]==='--first-turn-only';if(firstTurnOnly)rest.shift();
@@ -142,7 +147,25 @@ export function withPinned10AInputs(filename, callback){
  }finally{rmSync(base,{recursive:true,force:true});}
 }
 
-function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly}){
+export function matchesPublicIsolatedRefreshReport(report,sha,tree){
+ const h=/^[a-f0-9]{40}$/u, turns=report?.originalTurns,c=report?.independentPositiveControl;
+ return !!report&&report.caseId===publicIsolatedRefreshCase&&report.dataset==='standard_ledger'&&report.admission==='BLOCKED'&&
+  report.lane==='DIAGNOSTIC_ONLY_ORIGINAL_SPECIAL_REMAINS_HELD'&&report.formal10A==='NOT_RUN'&&report.formalT8==='NOT_RUN'&&
+  report.independent10B==='NOT_ACCESSED'&&report.realStatementCompleteness==='NOT_ATTESTED'&&
+  h.test(sha)&&h.test(tree)&&report.target?.sha===sha&&report.target?.tree===tree&&
+  report.paidCalls===0&&report.providerCalls===0&&report.baselineSealVerified===true&&report.originalSealStillCurrent===true&&
+  report.mutation==='NOT_ATTEMPTED'&&report.originalDiagnostic==='FIRST_TURN_NO_VERIFIED_LOCAL_ROUTE_SECOND_NOT_RUN'&&
+  Array.isArray(turns)&&turns.length===2&&turns[0]?.turn===1&&turns[0].transport==='AUTHENTIC_LOCAL_HTTP'&&
+  turns[0].status==='NO_VERIFIED_LOCAL_ROUTE'&&turns[0].originalAssertionsNotEvaluated===6&&
+  turns[0].signedPublicationObserved===true&&turns[0].protectedReadEffects==='NO_DURABLE_WRITE_OBSERVED'&&
+  turns[1]?.turn===2&&turns[1].status==='NOT_RUN_PRIOR_ORIGINAL_TURN_UNAVAILABLE'&&turns[1].originalAssertionsNotEvaluated===11&&
+  turns.every(t=>!Object.hasOwn(t,'originalAssertions'))&&!Object.hasOwn(report,'joined')&&
+  c?.origin==='AUTHORED_EXPLICIT_SUM_SEPARATE_CHAT'&&c.transport==='AUTHENTIC_LOCAL_HTTP'&&c.originalAssertionsCredited===0&&
+  c.signedNativeStatus==='partial'&&c.bankScopeAndAmountVerified===true&&c.protectedReadEffects==='NO_DURABLE_WRITE_OBSERVED'&&
+  ['MATCHED','NOT_EVALUATED_NO_C09_SELECTION_RECEIPT'].includes(c.selection);
+}
+
+function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly,isolatedBankRefresh}){
  if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
  const api=join(root,'apps','api');
  return withPinned10AInputs(filename,(fixtures,base)=>{
@@ -161,8 +184,16 @@ function runApproved({filename,dataset,cases,replayDirectory,browserThrough,brow
    return report;
   }
   const rendered=run(process.execPath,['--import','tsx','test/run-recognition-public-10a.ts',
-   fixtures,output,'--dataset='+dataset,...cases],{cwd:api});
+   fixtures,output,'--dataset='+dataset,...(isolatedBankRefresh?['--isolated-bank-refresh']:[]),...cases],{cwd:api});
   if(rendered.status!==0)failure(rendered,'PUBLIC_10A_OFFLINE_RUNTIME_FAILED');
+  if(isolatedBankRefresh){
+   const diagnostic=json(rendered.stdout,'cashneuro-public-10a-isolated-refresh/1');
+   const head=run('git',['rev-parse','--verify','HEAD^{commit}'],{cwd:root});
+   const tree=run('git',['rev-parse','--verify','HEAD^{tree}'],{cwd:root});
+   if(head.status!==0||tree.status!==0||!matchesPublicIsolatedRefreshReport(diagnostic,head.stdout.trim(),tree.stdout.trim()))
+    error('PUBLIC_10A_ISOLATED_REFRESH_UNATTESTED');
+   return diagnostic;
+  }
   const observed=json(rendered.stdout,'cashneuro-public-10a-runtime/1');
   if(!observed||observed.paidCalls!==0||observed.admission!=='BLOCKED')error('PUBLIC_10A_INVALID_RUNTIME_REPORT');
   const {evidence,...report}=observed;

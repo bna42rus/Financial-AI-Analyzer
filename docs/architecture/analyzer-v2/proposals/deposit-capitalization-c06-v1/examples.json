@@ -1,0 +1,38 @@
+{
+  "archive": {
+    "fixture": "fixtures/empty-context-and-explanations.json",
+    "sha256": "d98ed3df22b91db67780b5312b763f9fae9bc2a4889b75644b6ee02adbd908ab",
+    "acceptedFrozenCases": 0,
+    "syntheticInsertedTurn": "Ежемесячно.",
+    "cases": [
+      {"id": "deposit-explain-immutable-baseline", "principal": "100000", "annualRate": "12", "months": "2", "interest": "2010", "ending": "102010"},
+      {"id": "deposit-explain-immutable-conversational", "principal": "200000", "annualRate": "24", "months": "3", "interest": "12242", "ending": "212242"},
+      {"id": "deposit-explain-immutable-structural", "principal": "500000", "annualRate": "12", "months": "4", "interest": "20303", "ending": "520303"},
+      {"id": "deposit-explain-immutable-boundary", "principal": "100000", "annualRate": "0", "months": "1", "interest": "0", "ending": "100000"}
+    ]
+  },
+  "replyMatrix": [
+    {"text": "Ежемесячно.", "verdict": "monthly_literal_only"},
+    {"text": "Капитализация: ежемесячная", "verdict": "monthly_literal_only"},
+    {"text": "Раз в месяц", "verdict": "monthly_literal_only"},
+    {"text": "Проценты капитализируются каждый месяц.", "verdict": "monthly_literal_only"},
+    {"text": "С ежемесячной капитализацией", "verdict": "monthly_literal_only"},
+    {"text": "Да", "verdict": "not_a_slot_answer"},
+    {"text": "Нет", "verdict": "not_a_slot_answer"},
+    {"text": "Первый вариант", "verdict": "not_a_slot_answer"},
+    {"text": "Объясни этот расчёт без формул", "verdict": "not_a_slot_answer"},
+    {"text": "Объясни формулу, не пересчитывай и не меняй данные", "verdict": "not_a_slot_answer"},
+    {"text": "Без капитализации", "verdict": "contradicts_affirmed_presence"},
+    {"text": "Капитализация: нет", "verdict": "contradicts_affirmed_presence"},
+    {"text": "Капитализация: отсутствует", "verdict": "contradicts_affirmed_presence"},
+    {"text": "Ежедневно", "verdict": "unsupported_fixed_cadence"},
+    {"text": "Капитализация: раз в квартал", "verdict": "unsupported_fixed_cadence"},
+    {"text": "Раз в год", "verdict": "unsupported_fixed_cadence"},
+    {"text": "Ежемесячно со следующего месяца", "verdict": "not_a_slot_answer"},
+    {"text": "Ежемесячно, а потом ежедневно", "verdict": "not_a_slot_answer"},
+    {"text": "Ежемесячно, ставка 15% годовых", "verdict": "not_a_slot_answer"},
+    {"text": "Срок: ежемесячно", "verdict": "not_a_slot_answer"},
+    {"text": "Открой вклад с ежемесячной капитализацией", "verdict": "not_a_slot_answer"},
+    {"text": "«Ежемесячно»", "verdict": "not_a_slot_answer"}
+  ]
+}

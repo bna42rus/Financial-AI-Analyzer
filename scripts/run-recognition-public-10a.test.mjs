@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,matchesPublicBrowserThroughSlice,parseRecognitionOfflineArguments,publicCashBrowserFirstTurnCase,publicNativeBrowserOriginal,publicNativeMobileCustomer} from './run-recognition-public-10a.mjs';
+import {localRecognitionPostgres,matchesPublicBrowserThroughProfile,matchesPublicBrowserThroughSlice,matchesPublicIsolatedRefreshReport,publicIsolatedRefreshCase,parseRecognitionOfflineArguments,publicCashBrowserFirstTurnCase,publicNativeBrowserOriginal,publicNativeMobileCustomer} from './run-recognition-public-10a.mjs';
 
 test('single operator command allows only absolute approved archive and explicit bounded public scenario IDs',()=>{
  const path='/tmp/package.zip', id='empty-calculators-and-routes/deposit-base';
@@ -97,4 +97,40 @@ test('first-turn report does not imply either cash continuation or a monthly cha
   {...cash,browser:{...cash.browser,chart:'verified'}},{...cash,browser:{...cash.browser,scheduleUnit:'month'}},
   {...cash,browser:{...cash.browser,runtimeTaskCount:2}},{...cash,browser:{...cash.browser,profile:'mobile'}},
  ])assert.equal(matchesPublicBrowserThroughSlice(wrong,true),false);
+});
+
+test('original special refresh requires the dedicated option and one exact public case',()=>{
+ const path='/tmp/package.zip',id=publicIsolatedRefreshCase;
+ const parse=(...args)=>parseRecognitionOfflineArguments(['--package',path,...args]);
+ assert.deepEqual(parse('--dataset=standard_ledger','--isolated-bank-refresh',id),{filename:path,
+  dataset:'standard_ledger',isolatedBankRefresh:true,cases:[id]});
+ assert.equal(parse(id).isolatedBankRefresh,undefined);
+ for(const args of [[id,'--isolated-bank-refresh'],['--isolated-bank-refresh',id,id],
+  ['--isolated-bank-refresh',id+'-different'],['--isolated-bank-refresh','../special'],
+  ['--dataset=credit_ledger','--isolated-bank-refresh',id],['--dataset=empty_workspace','--isolated-bank-refresh',id],
+  ['--isolated-bank-refresh','--browser-through',id],['--browser-through','--isolated-bank-refresh',id],
+  ['--browser-replay=/tmp/private','--isolated-bank-refresh',id],['--isolated-bank-refresh',id,'--browser-replay=/tmp/private']])
+    assert.throws(()=>parse(...args),/PUBLIC_10A_OPERATOR_USAGE/u);
+});
+
+test('held refresh report rejects mixed checkout, mutation, and promotion of the authored control',()=>{
+ const sha='a'.repeat(40),tree='b'.repeat(40);
+ const held={caseId:publicIsolatedRefreshCase,dataset:'standard_ledger',lane:'DIAGNOSTIC_ONLY_ORIGINAL_SPECIAL_REMAINS_HELD',
+  target:{sha,tree},admission:'BLOCKED',formal10A:'NOT_RUN',formalT8:'NOT_RUN',independent10B:'NOT_ACCESSED',
+  paidCalls:0,providerCalls:0,baselineSealVerified:true,originalSealStillCurrent:true,mutation:'NOT_ATTEMPTED',
+  realStatementCompleteness:'NOT_ATTESTED',originalDiagnostic:'FIRST_TURN_NO_VERIFIED_LOCAL_ROUTE_SECOND_NOT_RUN',
+  originalTurns:[{turn:1,transport:'AUTHENTIC_LOCAL_HTTP',status:'NO_VERIFIED_LOCAL_ROUTE',originalAssertionsNotEvaluated:6,
+   signedPublicationObserved:true,protectedReadEffects:'NO_DURABLE_WRITE_OBSERVED'},
+   {turn:2,status:'NOT_RUN_PRIOR_ORIGINAL_TURN_UNAVAILABLE',originalAssertionsNotEvaluated:11}],
+  independentPositiveControl:{origin:'AUTHORED_EXPLICIT_SUM_SEPARATE_CHAT',transport:'AUTHENTIC_LOCAL_HTTP',
+   signedNativeStatus:'partial',bankScopeAndAmountVerified:true,protectedReadEffects:'NO_DURABLE_WRITE_OBSERVED',
+   selection:'MATCHED',originalAssertionsCredited:0}};
+ assert.equal(matchesPublicIsolatedRefreshReport(held,sha,tree),true);
+ assert.equal(matchesPublicIsolatedRefreshReport(held,tree,sha),false);
+ for(const wrong of [{...held,target:{sha,tree:sha}},{...held,originalSealStillCurrent:false},{...held,formal10A:'PASS'},
+  {...held,formalT8:'PASS'},{...held,providerCalls:1},{...held,joined:{}},{...held,mutation:'APPLIED'},
+  {...held,originalTurns:[held.originalTurns[0],held.originalTurns[0]]},
+  {...held,originalTurns:[held.originalTurns[0],{...held.originalTurns[1],originalAssertions:{met:11,failed:0}}]},
+  {...held,independentPositiveControl:{...held.independentPositiveControl,originalAssertionsCredited:1}}])
+   assert.equal(matchesPublicIsolatedRefreshReport(wrong,sha,tree),false);
 });
