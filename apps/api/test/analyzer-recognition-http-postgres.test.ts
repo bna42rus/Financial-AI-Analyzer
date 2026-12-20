@@ -187,7 +187,7 @@ const reservations = (id: string) => count('SELECT count(*) AS n FROM commerce.a
 const messages = (id: string) => count('SELECT count(*) AS n FROM finance.analyzer_message WHERE id=$1', [id]);
 const nextTurn = (head: Awaited<ReturnType<typeof request>>, text: string) => ({ ...head, id: randomUUID(), text });
 
-async function seedEmptyCoverage(from: string, through: string, signed=true, user='first') {
+async function seedEmptyCoverage(from: string, through: string, signed=true, user='first',onlyBank?:'tbank'|'sber') {
   return within(user, async db => {
     const workspace = await financeView(db, user);
     const batch = randomUUID();
@@ -196,7 +196,9 @@ async function seedEmptyCoverage(from: string, through: string, signed=true, use
     const files: string[] = [];
     const synthetic:Parameters<ReturnType<typeof syntheticRecognitionCalendar>['record']>[3][number][]=[];
     assert.equal(workspace.accounts.length, 2);
-    for (const [i, account] of workspace.accounts.entries()) {
+    const covered=onlyBank?workspace.accounts.filter(a=>a.bankId===onlyBank):workspace.accounts;
+    assert.ok(covered.length);
+    for (const [i, account] of covered.entries()) {
       const file = randomUUID();
       files.push(file);
       await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
@@ -3803,6 +3805,79 @@ test('quarter statement coverage distinguishes observed expenses, clipped quarte
   assert.equal(await financeHash(user),before);
   await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,march[0]]));
   for(const b of held)assert.equal((await route(server,b,cookie)).statusCode,409);
+});
+
+test('quarter scope edits always bind the immediate signed parent and recompute owned bank/category intersections',async t=>{
+ const user='owner-quarter-scope-proof',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+ const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const ask=(q:string)=>request(server,q,cookie,owner.generation);
+ const {inspectQuarterCoverageExecution}=await import('../src/analyzer-recognition-quarter-coverage.ts');
+ const {requiredRecognitionLedgerWindows}=await import('../src/analyzer-recognition-ledger-window.ts');
+ const spend=async (day:string,bank:'tbank'|'sber',label:string,minor:string)=>within(user,async db=>{
+  const w=await financeView(db,user),a=w.accounts.find(a=>a.bankId===bank),c=w.categories.find(c=>c.name===label&&c.parentId===null);
+  assert.ok(a&&c);const date={precision:'day' as const,date:day};
+  const {transactionId}=await acceptObservation(db,user,importEpoch(w),randomUUID(),null,{accountId:a.id,operationDate:date,postedDate:date,
+   amountMinor:minor,currency:'RUB',merchantText:'Учебный продавец',description:'Учебный платёж',bankCategory:'Учебные операции',
+   bankRefHmac:null,versions:{parser:'synthetic-quarter-scope',normalizer:'1',sanitizer:'1'}},'purchase');
+  const current=await financeView(db,user);await editFinance(db,user,{actionId:randomUUID(),generation:current.generation,revision:current.revision,
+   intent:{kind:'operation',id:transactionId,patch:{role:'expense',categoryId:c.id,subcategoryId:null}}});
+  return {transactionId,categoryId:c.id};
+ });
+ const p=await spend('2022-10-12','tbank','Продукты','-1234'),c=await spend('2022-11-20','sber','Продукты','-6543');
+ const x=await spend('2022-11-30','tbank','Транспорт','-2025'),outside=await spend('2022-09-30','tbank','Продукты','-7800');
+ await spend('2022-12-01','tbank','Продукты','-8810');
+ const tFile=await seedEmptyCoverage('2024-01-01','2024-03-31',true,user,'tbank');
+ await seedEmptyCoverage('2024-01-01','2024-03-31',false,user,'sber');
+ const before=await financeHash(user),opening='Покажи расходы по кварталам с покрытием выписками с 1 октября по 30 ноября 2022';
+ const qroot=await ask(opening);
+ const a0=(await route(server,qroot,cookie)).json();assert.match(a0.answer.text,/98,02 ₽/u);
+ const ids=[p.transactionId,c.transactionId,x.transactionId,outside.transactionId,p.categoryId];
+ const steps=[
+  {text:'Теперь только по Т-Банку',minor:'3259',bank:'tbank',food:false,deps:[p.transactionId,x.transactionId],human:/Т-Банк.*32,59 ₽/su},
+  {text:'А по продуктам?',minor:'1234',bank:'tbank',food:true,deps:[p.transactionId],human:/Т-Банк.*Продукты.*12,34 ₽/su},
+  {text:'По Сберу',minor:'6543',bank:'sber',food:true,deps:[c.transactionId],human:/Сбер.*Продукты.*65,43 ₽/su},
+ ] as const;
+ let previous=qroot;const saved=[];
+ for(const [i,step] of steps.entries()){
+  const b=nextTurn(previous,step.text),seen=await beginLocalRecognitionHttpObservation(pg.owner,user,b);
+  const r=await route(server,b,cookie),v=r.json();assert.equal(r.statusCode,200,r.body);assert.equal(v.result.status,'partial',r.body);
+  assert.equal(v.answer.followUp,true);assert.match(v.answer.text,step.human);assert.ok(ids.every(id=>!r.body.includes(id)));
+  const {evidence}=await seen(r,observedStages.get(b.id));
+  const typed=inspectQuarterCoverageExecution(evidence.execution!);assert.ok(typed,r.body);
+  assert.deepEqual(typed.recipe,{depth:i+1,literal:'с 1 октября по 30 ноября 2022',
+   period:{start:'2022-10-01',end:'2022-12-01'},
+   scope:{bankId:step.bank,...(step.food?{category:{id:p.categoryId,label:'Продукты'}}:{})}});
+  assert.equal(typed.rows[0]?.minor,step.minor);assert.deepEqual(requiredRecognitionLedgerWindows(evidence.execution!),[]);
+  const actual=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1 ORDER BY transaction_id',[b.id])).rows.map(d=>d.transaction_id);
+  assert.deepEqual(actual,[...step.deps].sort());assert.equal(evidence.plan?.bindings.length,0);
+  assert.equal(v.result.understandingCalls,0);assert.equal(await reservations(b.id),0);
+  const replay=await route(server,b,cookie);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,v.answer);
+  assert.notEqual((await route(server,b,foreignCookie)).statusCode,200);
+  previous=b;saved.push(b);
+ }
+ const conflict=await route(server,nextTurn(previous,'А только по категории «Транспорт»'),cookie);
+ assert.equal(conflict.statusCode,200,conflict.body);assert.equal(conflict.json().result.planDigest,null,conflict.body);
+ const missing=await route(server,await ask('А теперь только по Т-Банку'),cookie);
+ assert.equal(missing.json().result.planDigest,null,missing.body);
+ const base=await ask('Разбей расходы по кварталам и укажи пробелы с 2024-01-01 по 2024-03-31');
+ const baseReply=await route(server,base,cookie);
+ assert.equal(baseReply.json().result.status,'partial',baseReply.body);assert.doesNotMatch(baseReply.json().answer.text,/0,00 ₽/u);
+ const exact=nextTurn(base,'А по банку Т-Банку?'),seen=await beginLocalRecognitionHttpObservation(pg.owner,user,exact);
+ const confirmed=await route(server,exact,cookie);
+ assert.equal(confirmed.statusCode,200,confirmed.body);assert.equal(confirmed.json().result.status,'ok',confirmed.body);
+ assert.match(confirmed.json().answer.text,/Расходы по сверенным выпискам 0,00 ₽/u);
+ const {evidence}=await seen(confirmed,observedStages.get(exact.id));
+ assert.deepEqual(requiredRecognitionLedgerWindows(evidence.execution!),[{from:'2024-01-01',through:'2024-03-31',bankId:'tbank'}]);
+ assert.equal((await route(server,exact,cookie)).json().result.replayed,true);
+ assert.equal(await financeHash(user),before);
+ // The child has different contributing transactions; erasing the direct
+ // parent still independently blocks all descendants that rely on its scope.
+ await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,qroot.id]);
+ for(const b of saved)assert.equal((await route(server,b,cookie)).statusCode,409);
+ await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,tFile[0]]));
+ assert.equal((await route(server,exact,cookie)).statusCode,409);
 });
 
 test('reconciled and observed accounting-flow metrics keep gross, net, returns, transfers and unsigned zeros distinct',async t=>{

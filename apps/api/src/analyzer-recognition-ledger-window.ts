@@ -1,5 +1,6 @@
 import {inspectQuarterCoverageExecution,isQuarterCoverageExecution,quarterCoverageUnavailable} from './analyzer-recognition-quarter-coverage.ts';
 import {isDeepStrictEqual} from 'node:util';
+import {isRecognitionLedgerBank,type RecognitionLedgerBank} from './analyzer-recognition-read-contract.ts';
 import type {PoolClient} from 'pg';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
 import {assessStatementCoverage,statementCoverage,maxStatementCoverageDays} from '../../../packages/finance-core/src/statement-coverage.ts';
@@ -22,7 +23,8 @@ type Identity=Gate['statement'];
 type WindowBasis=Readonly<{ownerId:string;generation:string;timezone:string;asOf:string}>;
 type TestTrust=Readonly<{read(fileId:string):unknown;key:Gate['key'];profiles:Gate['profiles']}>;
 type WindowTrust=TestTrust|OperatorStatementArchive;
-type Manifest=Readonly<DayRange & {digest:string;fileIds:readonly string[]}>;
+export type RecognitionLedgerWindow=Readonly<DayRange & {bankId?:RecognitionLedgerBank}>;
+type Manifest=Readonly<RecognitionLedgerWindow & {digest:string;fileIds:readonly string[]}>;
 export type RecognitionLedgerWindows=readonly Manifest[];
 type SourceRow=Readonly<{ordinal:number;accountId:string;operationDate:unknown;postedDate:unknown;currency:string;amountMinor:string}>;
 type Snapshot=Readonly<{statement:Identity;liveRows:readonly SourceRow[];transactions:readonly string[]}>;
@@ -79,19 +81,31 @@ function readRange(x:unknown):DayRange|null {
   return span<=maxStatementCoverageDays?{from:start,through:new Date(Date.parse(end)-day).toISOString().slice(0,10)}:null;
  }catch{return null;}
 }
-const order=(a:DayRange,b:DayRange)=>a.from.localeCompare(b.from)||a.through.localeCompare(b.through);
-export const recognitionLedgerWindowKey=(r:DayRange)=>r.from+'/'+r.through;
+const order=(a:RecognitionLedgerWindow,b:RecognitionLedgerWindow)=>a.from.localeCompare(b.from)||a.through.localeCompare(b.through)||
+ (a.bankId??'').localeCompare(b.bankId??'');
+export const recognitionLedgerWindowKey=(r:RecognitionLedgerWindow)=>r.from+'/'+r.through+(r.bankId?'/bank:'+r.bankId:'');
+/** Only this quarter scope selector is accepted by the statement reader.
+ * Re-evaluate the current owned account membership before sealing/replay. */
+export function recognitionCalendarBankDataset(dataset:Dataset,bankId:RecognitionLedgerBank):Dataset|null{
+ if(!isRecognitionLedgerBank(bankId))return null;
+ const accounts=dataset.state.accounts.filter(a=>!a.mergedIntoId&&a.bankId===bankId);
+ if(!accounts.length)return null;
+ const ids=new Set(accounts.map(a=>a.id));
+ return {...dataset,state:{...dataset.state,accounts},operations:dataset.operations.filter(o=>ids.has(o.accountId))};
+}
+
 /** Old financial replies can remain authenticated checkpoints but cannot
  * supply outputs without today's exactness policy. Registered calculators
  * have distinct output owners/keys; they do not depend on statements. */
-export function requiredRecognitionLedgerWindows(execution:NextRecognitionStaged['execution']):readonly DayRange[]|null{
- const required=new Map<string,DayRange>();
+export function requiredRecognitionLedgerWindows(execution:NextRecognitionStaged['execution']):readonly RecognitionLedgerWindow[]|null{
+ const required=new Map<string,RecognitionLedgerWindow>();
  if(isQuarterCoverageExecution(execution)){
   const decoded=inspectQuarterCoverageExecution(execution);
   // A partial report can contain an exact quarter. Do not ignore its source.
   if(decoded){
    for(const period of decoded.verified){
-    const range=readRange(period);if(!range)return null;
+    const plain=readRange(period);if(!plain)return null;
+    const bankId=decoded.recipe.scope.bankId,range={...plain,...(bankId?{bankId}:{})};
     required.set(recognitionLedgerWindowKey(range),range);
    }
    return [...required.values()].sort(order);
@@ -181,7 +195,7 @@ async function mayReadOperatorScope(db:PoolClient,owner:string,h:OperatorStateme
   AND has_table_privilege(to_regclass('finance.statement_source_attestation'),'SELECT')`,[owner])).rowCount===1;
 }
 export async function readExactRecognitionCalendarWindow(
- db:PoolClient,basis:WindowBasis,range:DayRange,trust:WindowTrust|undefined,dataset?:Dataset,declared?:Reconciliation,
+ db:PoolClient,basis:WindowBasis,range:RecognitionLedgerWindow,trust:WindowTrust|undefined,dataset?:Dataset,declared?:Reconciliation,
 ):Promise<Readonly<{assessment:StatementCoverageAssessment;manifest:Manifest}>|null>{
  if(!trust)return null;
  if('archiveVersion' in trust){
@@ -191,9 +205,16 @@ export async function readExactRecognitionCalendarWindow(
  return readLockedWindow(db,basis,range,trust,dataset,declared);
 }
 
-async function readLockedWindow(db:PoolClient,basis:WindowBasis,range:DayRange,trust:WindowTrust,dataset?:Dataset,declared?:Reconciliation){
+async function readLockedWindow(db:PoolClient,basis:WindowBasis,range:RecognitionLedgerWindow,trust:WindowTrust,dataset?:Dataset,declared?:Reconciliation){
  dataset??=await operationsDataset(db,basis.ownerId);
  if(dataset.state.generation!==basis.generation)return null;
+ if(range.bankId){
+  // Never reuse caller-provided unscoped reconciliation to certify an
+  // account subset. Build its own scope from the current authorized rows.
+  const scoped=recognitionCalendarBankDataset(dataset,range.bankId);
+  if(!scoped)return null;
+  dataset=scoped;declared=undefined;
+ }
  declared??=await readStatementCoverageWithLineage(db,basis.ownerId,dataset,range);
  if(assessStatementCoverage(declared.coverage,range).status!=='reconciled')return null;
  const certificates=new Map<string,Readonly<{digest:string;verify(gate:Omit<Gate,'key'|'profiles'>):boolean}>>();
@@ -243,7 +264,7 @@ async function readLockedWindow(db:PoolClient,basis:WindowBasis,range:DayRange,t
 /** All required visible ledger windows, including both hidden comparison
  * operands. The immutable journal pins their exact source evidence set. */
 export async function verifiesRecognitionLedgerWindows(db:PoolClient,basis:WindowBasis,
- required:readonly DayRange[]|null,manifests:unknown,trust:WindowTrust|undefined,alreadyLockedDataset?:Dataset):Promise<boolean>{
+ required:readonly RecognitionLedgerWindow[]|null,manifests:unknown,trust:WindowTrust|undefined,alreadyLockedDataset?:Dataset):Promise<boolean>{
  if(!required)return false;
  if(!required.length)return manifests===undefined;
  if(!trust||!Array.isArray(manifests)||manifests.length!==required.length)return false;
@@ -252,7 +273,7 @@ export async function verifiesRecognitionLedgerWindows(db:PoolClient,basis:Windo
  const dataset=(!operator&&alreadyLockedDataset)||await operationsDataset(db,basis.ownerId);
  for(const [index,range] of required.entries()){
   const m=manifests[index] as Manifest|undefined;
-  if(!m||m.from!==range.from||m.through!==range.through||!hash.test(m.digest)||!Array.isArray(m.fileIds))return false;
+  if(!m||m.from!==range.from||m.through!==range.through||m.bankId!==range.bankId||!hash.test(m.digest)||!Array.isArray(m.fileIds))return false;
   const fresh=await readLockedWindow(db,basis,range,trust,dataset);
   if(!fresh||!isDeepStrictEqual(fresh.manifest,m))return false;
  }

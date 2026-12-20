@@ -7,6 +7,7 @@ import {recognitionExecutionKey,recognitionLeafSignature,recognitionFamilyForOwn
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {proposeRecognitionScalarAt,proposeRecognitionScheduleMonthIndexAt} from './analyzer-recognition-literal.ts';
+import {isStrictRecognitionMoneyOutputAnnotation} from './analyzer-recognition-native-money-outputs.ts';
 import {isRecognitionCheckpoint,recognitionHasUnfilteredLedgerScope,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
@@ -44,7 +45,7 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
  try{
   const {text,lexical,syntax}=source.evidence;
   budget.tick(text.length+2*lexical.length+syntax.length);
-  if(text.length>4096||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined)||
+  if(text.length>4096||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||lexical.some(x=>x.quoted)||
      syntax.some(x=>x.kind!=='group_open'&&x.kind!=='group_close'))return null;
   const trim=(start:number,end:number):S=>{while(start<end&&/\s/u.test(text[start]!))start++;while(end>start&&/\s/u.test(text[end-1]!))end--;return {start,end};};
   const sourcePart=(s:S)=>text.slice(s.start,s.end);
@@ -79,8 +80,9 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   const p1=sections[0]!;
   if(syntaxAt(p1).length)return null;
   const bound=bindRecognitionCalculatorQuery(source,basis,budget,{...p1,id:'t1'});
-  let p:JsonObject;
-  if(bound.status==='proven'&&bound.node.operation==='deposit'){p=bound.node.parameters!;
+  let p:JsonObject,rootOwner:'deposit'|'loan'='deposit';
+  if(bound.status==='proven'&&bound.node.variant==='registered'&&(bound.node.operation==='deposit'||bound.node.operation==='loan')){
+   rootOwner=bound.node.operation;p=bound.node.parameters!;sections[0]={...p1,owner:rootOwner};
    obligations.push(...bound.obligations);}
   else{
    // Bounded natural fixed deposit, full product wording (no rate-period
@@ -101,10 +103,10 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
     note('t1','deposit',['parameters',role],p[role]!,rg(key),role,unit);
   }
   const addNode=(owner:Owner,parameters:JsonObject)=>nodes.push({id:'t'+(nodes.length+1),...signature(owner),parameters,visible:true,variant:'registered',proof:'true'});
-  addNode('deposit',p);
+  addNode(rootOwner,p);
   for(let i=1;i<sections.length;i++){
    const s=sections[i]!,owner=s.owner;
-   if(owner==='deposit')return null;const id='t'+(i+1);head(id,owner,heads[i-1]!);
+   if(owner==='deposit'||owner==='loan')return null;const id='t'+(i+1);head(id,owner,heads[i-1]!);
    const from=heads[i-1]!.end,body=text.slice(from,s.end);
    const fields:S[]=[],params:JsonObject={};let at=from;
    for(const delim of body.matchAll(/;|,\s+/gu)){const cut=from+delim.index!;fields.push(trim(at,cut));at=cut+delim[0].length;}
@@ -161,6 +163,8 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
    }
    addNode(owner,params);
   }
+  if(lexical.some(x=>(x.kind==='entity'||x.entityRef!==undefined)&&
+   !links.some(l=>isStrictRecognitionMoneyOutputAnnotation(x,l.outputOccurrence))))return null;
   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:nodes.map((n,i)=>({id:n.id,...semanticSignature(sections[i]!.owner),parameters:n.parameters}))}));
   const hard={schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',presentation:'pass',effects:'pass'} as const;
   const claims=obligations.map(o=>{

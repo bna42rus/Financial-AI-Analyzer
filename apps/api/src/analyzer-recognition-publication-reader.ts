@@ -226,6 +226,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const owned=await db.query('SELECT id FROM finance.transaction WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR KEY SHARE',[userId,dependencies]);
   if(owned.rowCount!==dependencies.length)fail('DEPENDENCY_UNAVAILABLE');
  };
+ const quarterSources=new WeakMap<object,{text:string;frame:RecognitionSourceFrame}>();
  const readRawPublication=async(db:PoolClient,row:{
   id:string;chat_id:string;chat_epoch:string;generation:string;state:string;
   request:{body:{id:string;text:string};binding?:unknown;recognition?:{publication?:string;certificate?:string}};
@@ -458,7 +459,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
-  if(stored.staged.execution?.outputs.some(root=>root.id==='quarter-coverage-ledger')){
+  const quarterPublication=stored.staged.execution?.outputs.some(root=>root.id==='quarter-coverage-ledger');
+  if(quarterPublication){
    const q=await import('./analyzer-recognition-quarter-coverage.ts'),view=q.quarterCoverageAnswer(stored.staged.execution);
    if(!view||!currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
       !q.validatesQuarterCoveragePublication(stored.staged,recordedBasis,row.request.body.text,deps,statementFiles)||
@@ -482,6 +484,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies,
    transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
+  if(quarterPublication)quarterSources.set(verified,{text:row.request.body.text,frame:recordedFrame});
   if(marked.status==='marked_view')(marked.receipt.view===recognitionLoanScheduleView?loanSources:cashSources)
    .set(verified,{receipt:marked.receipt,text:row.request.body.text});
   if(row.expected.clarificationProtocol===loanRateCadenceClarificationVersion||
@@ -615,8 +618,41 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // Reopen both authenticated recipes for replay/transcript as well as dispatch.
  // Raw reads here are bounded to two rows; only singleton ledger publications
  // surviving the strict recipe validator may be operands, never a comparison.
+ const quarterPredecessorsLive=async(db:PoolClient,child:Awaited<ReturnType<typeof readRawPublication>>)=>{
+  const q=await import('./analyzer-recognition-quarter-coverage.ts');
+  const {quarterScopeDepthLimit}=await import('./analyzer-recognition-quarter-scope.ts');
+  const root=quarterSources.get(child);
+  if(!root)return false;
+  const first=q.quarterCoverageParentPin(child.recordedBasis);
+  if(!first)return child.recordedBasis.checkpointHead===null&&child.recordedBasis.checkpointMac===null;
+  const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+  const catalog=await yandexCatalogWithNameEvidence(db,userId);
+  let current=child;
+  const seen=new Set<string>();
+  for(let i=0;i<quarterScopeDepthLimit;i++){
+   budget.tick();
+   const pin=q.quarterCoverageParentPin(current.recordedBasis),source=quarterSources.get(current);
+   if(!pin||!source||pin.head===current.checkpoint.head||seen.has(pin.head))return false;
+   seen.add(pin.head);
+   const parent=await readAtCheckpoint(db,pin,false,true);
+   const recipe=parent&&quarterSources.has(parent)&&q.inspectQuarterCoverageExecution(parent.stored.staged.execution)?.recipe;
+   if(!parent||!recipe||!parent.currentLedgerWindowPolicy||parent.callState||parent.stored.reply.result.understandingCalls!==0||
+    !q.sameQuarterReadBasis(parent.recordedBasis,current.recordedBasis))return false;
+   const rebound=issueRecognitionCatalogSource(source.frame,source.text,catalog,budget);
+   if(rebound.status!=='issued')return false;
+   try{
+    if(!q.quarterScopeReplyFromCurrentParent(current.stored.staged,rebound.source,current.recordedBasis,recipe,budget))return false;
+   }finally{retireRecognitionExtractionSource(rebound.source);}
+   if(recipe.depth===0)return parent.recordedBasis.checkpointHead===null&&parent.recordedBasis.checkpointMac===null;
+   current=parent;
+  }
+  return false;
+ };
  const readPublication=async(db:PoolClient,row:Parameters<typeof readRawPublication>[1]):Promise<Awaited<ReturnType<typeof readRawPublication>>>=>{
   const verified=await readRawPublication(db,row);
+  if(quarterSources.has(verified))try{
+   if(!await quarterPredecessorsLive(db,verified))return fail('AI_STATE_CHANGED');
+  }catch(error){if(error instanceof RecognitionWorkLimit)return fail('AI_STATE_CHANGED');throw error;}
   const staged=verified.stored.staged;
   if(verified.stored.reply.answer.followUp===true&&staged.outcomes.length===3&&
      staged.outcomes.some(o=>o.nodes?.some(n=>n.operation==='compare'))){

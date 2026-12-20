@@ -10,6 +10,8 @@ import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extr
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { proposeRecognitionScalarAt } from './analyzer-recognition-literal.ts';
+import { isStrictRecognitionMoneyOutputAnnotation, recognitionNativeMoneyOutputs } from './analyzer-recognition-native-money-outputs.ts';
+import type { RecognitionNativeMoneyOutput } from './analyzer-recognition-native-money-outputs.ts';
 import type { compileRecognitionPlan, RecognitionBinding, RecognitionExecution, SealedRecognitionPlan, VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { bindRecognitionScalar } from './analyzer-recognition-reference.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
@@ -19,15 +21,7 @@ type Coverage=Parameters<typeof compareRecognitionCoverage>[0];
 type Item=Coverage['obligations'][number];
 type Span=Readonly<{start:number;end:number}>;
 type Root=Extract<ReturnType<typeof bindRecognitionCalculatorQuery>,{status:'proven'}>;
-type ProducerCase=Readonly<{owner:'deposit'|'loan'; flow:'stock'|'once_amount'|'period_total'; locator:string}>;
-const supported:ReadonlyMap<string,ProducerCase>=new Map<string,ProducerCase>([
-  ['deposit.ending',{owner:'deposit',flow:'stock',locator:'endingMinor'}],
-  ['deposit.interest',{owner:'deposit',flow:'period_total',locator:'interestMinor'}],
-  ['deposit.contributed',{owner:'deposit',flow:'period_total',locator:'contributedMinor'}],
-  ['loan.principal',{owner:'loan',flow:'once_amount',locator:'principalMinor'}],
-  ['loan.interest',{owner:'loan',flow:'period_total',locator:'interestMinor'}],
-  ['loan.total_paid',{owner:'loan',flow:'period_total',locator:'totalPaidMinor'}],
-]);
+const supported:ReadonlyMap<string,RecognitionNativeMoneyOutput>=new Map(recognitionNativeMoneyOutputs.map(row=>[row.output,row]));
 const rateLeaf=recognitionLeafSignature('percentage'),rateKey=recognitionExecutionKey(rateLeaf);
 const destination='scenario.base', rateRole='scenario.percent', pId='t1', cId='t2';
 const hard={schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',
@@ -161,8 +155,8 @@ export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractio
     // registered output of the proved producer. Only proper submatches in
     // that exact typed cell are annotation, never authorization. Outside,
     // crossing and exact-equal references can express genuine user scope.
-    if(e.lexical.some(x=>x.kind==='entity'&&!(spans.annotation&&x.start>=outSpan.start&&x.end<=outSpan.end&&
-      (x.start>outSpan.start||x.end<outSpan.end))))return unresolved('ambiguous_reference_source');
+    if(e.lexical.some(x=>x.kind==='entity'&&!(spans.annotation&&isStrictRecognitionMoneyOutputAnnotation(x,outSpan))))
+      return unresolved('ambiguous_reference_source');
     const output=outputs[0]!.key,caseOf=supported.get(output)!;
     const percent=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:rateKey,variant:'registered',path:[rateRole],mode:'hypothesis'},budget,valueSpan);
     if(percent.status!=='scalar_proposal')return unresolved('unproved_percentage');

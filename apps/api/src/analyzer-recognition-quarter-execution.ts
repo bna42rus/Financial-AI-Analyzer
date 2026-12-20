@@ -14,6 +14,8 @@ import {inspectQuarterCoverageFact,isIssuedRecognitionQuarterCoverage,quarterCov
  type QuarterCoverageProof,type QuarterRow} from './analyzer-recognition-quarter-coverage.ts';
 import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
 import {operationsDataset} from './operations.ts';
+import {recognitionCalendarBankDataset} from './analyzer-recognition-ledger-window.ts';
+import {quarterScopeRows} from './analyzer-recognition-quarter-scope.ts';
 import {freezeRecognitionValue,recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
 
 type Context=Pick<NextRecognitionStoreContext,'basis'|'within'|'readExactLedgerCalendar'>;
@@ -43,11 +45,11 @@ export function recognitionQuarterCoveragePorts(proof:QuarterCoverageProof,sourc
  const permits=(step:JsonObject,d:RecognitionExecution,sources:readonly unknown[],plan:SealedRecognitionPlan)=>{
   const sealed=plan.plan.steps[0];
   return scoped(plan)&&sources.length===0&&isDescriptor(d)&&!!sealed&&plan.plan.steps.length===1&&recognitionStepDescriptor(plan,sealed)===d&&
-   same(step,sealed)&&same(step.inputs,proof.node.parameters);
+   same(step,sealed)&&same(step.inputs,{...proof.node.parameters,...quarterScopeRows(proof.recipe.scope)});
  };
  const issued=new WeakMap<SealedRecognitionPlan,{receipt:Result;lineage:Lineage}>(),invoked=new WeakSet<SealedRecognitionPlan>(),
   checked=new WeakMap<Result,SealedRecognitionPlan>(),published=new WeakSet<SealedRecognitionPlan>();
- const range=quarterCoverageInclusive(proof.period),sourcePeriod=(proof.node.parameters!['analysis.periods'] as [string])[0];
+ const range=quarterCoverageInclusive(proof.period),sourcePeriod=proof.recipe.literal,{bankId,category}=proof.recipe.scope;
  const format=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,calendar:'gregory',numberingSystem:'latn',year:'numeric',month:'2-digit',day:'2-digit'});
  const fromMs=Date.parse(proof.period.start),endMs=Date.parse(proof.period.end);
  const inside=(stamp:string)=>stamp>=proof.period.start&&stamp<proof.period.end;
@@ -69,7 +71,11 @@ export function recognitionQuarterCoveragePorts(proof:QuarterCoverageProof,sourc
     if(!live(plan)||dataset.state.generation!==generation||dataset.state.revision!==dataRevision)return invalid();
     budget.tick(dataset.operations.length+dataset.links.length+1);
     if(dataset.operations.length>10_000||dataset.links.length>20_000)return unavailable('ledger_quarter_work_limit');
-    for(const row of dataset.operations){
+    const scoped=bankId?recognitionCalendarBankDataset(dataset,bankId):dataset;
+    const currentCategory=category&&dataset.state.categories.find(c=>c.id===category.id);
+    if(!scoped||category&&(!currentCategory||currentCategory.hidden||currentCategory.parentId!==null||
+      currentCategory.role!=='expense'||currentCategory.name!==category.label))return unavailable('ledger_quarter_scope_unavailable');
+    for(const row of scoped.operations){
      budget.tick();
      if(row.date.precision!=='instant')continue;
      const instant=new Date(row.date.instant);
@@ -78,8 +84,8 @@ export function recognitionQuarterCoveragePorts(proof:QuarterCoverageProof,sourc
      if(row.date.sourceOffsetMinutes==null||!date.test(local)||!date.test(actual)||
       local!==actual&&(inside(local)||inside(actual)))return unavailable('ledger_quarter_calendar_unverified');
     }
-    const selection=createOperationSelector(dataset.operations,dataset.state);
-    const filter={...range,metric:'expenses' as const};
+    const selection=createOperationSelector(scoped.operations,scoped.state);
+    const filter={...range,metric:'expenses' as const,...(bankId?{bankId}:{}),...(category?{categoryIds:[category.id]}:{})};
     const totals=new Map<string,bigint>(),ids=new Set<string>();
     for(const row of selection(filter)){
      budget.tick(row.parts.length+1);
@@ -100,15 +106,15 @@ export function recognitionQuarterCoveragePorts(proof:QuarterCoverageProof,sourc
      for(const evidence of row.imports??[]){budget.tick();if(!uuid.test(evidence.fileId))return unavailable('ledger_quarter_lineage_unverified');files.add(evidence.fileId);}
     }
     if(pending.size||files.size>1000)return unavailable('ledger_quarter_lineage_unverified');
-    const accounts=dataset.state.accounts.filter(a=>!a.mergedIntoId);
+    const accounts=scoped.state.accounts.filter(a=>!a.mergedIntoId);
     // Initial reconciliation loads intervals only once. The existing final
     // window checker independently re-reads each exact endorsed quarter.
     const declared=readExactLedgerCalendar&&proof.quarters.some(q=>q.complete)?
-     await readStatementCoverageWithLineage(db,ownerId,dataset,range):null;
+     await readStatementCoverageWithLineage(db,ownerId,scoped,range):null;
     const rows:QuarterRow[]=[];
     for(const q of proof.quarters){
      budget.tick();
-     const window=quarterCoverageInclusive(q.period);
+     const window={...quarterCoverageInclusive(q.period),...(bankId?{bankId}:{})};
      let exact=false;
      if(declared&&!declared.coverage.limited&&q.complete&&readExactLedgerCalendar&&
        assessStatementCoverage(declared.coverage,window).status==='reconciled'){
@@ -118,7 +124,7 @@ export function recognitionQuarterCoveragePorts(proof:QuarterCoverageProof,sourc
       const attested=await readExactLedgerCalendar(db,window,dataset,subset);
       if(attested){
        const m=attested.manifest;
-       if(attested.assessment.status!=='reconciled'||m.from!==window.from||m.through!==window.through||
+       if(attested.assessment.status!=='reconciled'||m.from!==window.from||m.through!==window.through||m.bankId!==bankId||
         !m.fileIds.length||!digest.test(m.digest)||new Set(m.fileIds).size!==m.fileIds.length||m.fileIds.some(id=>!uuid.test(id)))
         return unavailable('ledger_quarter_window_unverified');
        exact=true;for(const id of m.fileIds)files.add(id);
@@ -132,7 +138,7 @@ export function recognitionQuarterCoveragePorts(proof:QuarterCoverageProof,sourc
     return emit({quality:rows.every(r=>r.status==='verified')?'exact':'partial',type:'display_result',role:'display',
      referenceEligible:false,value:{rows},provenance:{locator:quarterCoverageLocator,owner:quarterCoverageOwner,
       scope:quarterCoverageScope,source:'workspace_ledger',metric:'expenses',unit:'RUB',stepId:quarterCoverageId,period:proof.period,
-      sourcePeriod,basisDigest:plan.basisDigest,planDigest:plan.planDigest,inputDigest:recognitionDigest(step),registryHash:plan.registryHash,
+      sourcePeriod,...(proof.recipe.depth?{scopeDepth:proof.recipe.depth,quarterScope:proof.recipe.scope}:{}),basisDigest:plan.basisDigest,planDigest:plan.planDigest,inputDigest:recognitionDigest(step),registryHash:plan.registryHash,
       dataRevision,accessRevision,dependencyDigest:recognitionDigest(transactions),fileDigest:recognitionDigest(statements)}},transactions,statements);
    });
   },
@@ -144,7 +150,7 @@ export function recognitionQuarterCoveragePorts(proof:QuarterCoverageProof,sourc
    result:Result,d:RecognitionExecution,plan:SealedRecognitionPlan){
    const receipt=inspectQuarterCoverageFact(fact);
    if(!isDescriptor(d)||checked.get(result)!==plan||out.key!==recognitionResultKey||result.outputs[out.key]!==fact||!receipt||
-    !same(receipt.period,proof.period)||!same(receipt.quarters,proof.quarters)||receipt.provenance.sourcePeriod!==sourcePeriod)return false;
+    !same(receipt.recipe,proof.recipe)||!same(receipt.quarters,proof.quarters)||receipt.provenance.sourcePeriod!==sourcePeriod)return false;
    published.add(plan);return true;
   },
   verifyIndependentOutput:async()=>false,

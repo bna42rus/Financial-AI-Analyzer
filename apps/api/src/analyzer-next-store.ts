@@ -169,6 +169,12 @@ export function isIssuedRecognitionLedgerHead(witness:unknown,frame:RecognitionS
  const issued=issuedLedgerHeads.get(witness);
  return !!issued&&issued.requestId===frame.requestId&&issued.sourceDigest===frame.sourceDigest&&issued.basisDigest===frame.basisDigest;
 }
+type QuarterRecipe=import('./analyzer-recognition-quarter-coverage.ts').QuarterRecipe;
+const issuedQuarterHeads=new WeakMap<QuarterRecipe,RecognitionSourceFrame>();
+export function isIssuedRecognitionQuarterHead(value:QuarterRecipe,frame:RecognitionSourceFrame){
+ const f=issuedQuarterHeads.get(value);
+ return !!f&&f.requestId===frame.requestId&&f.sourceDigest===frame.sourceDigest&&f.basisDigest===frame.basisDigest;
+}
 type CreditModeHead=import('./analyzer-recognition-loan-modes.ts').CreditModeHead;
 const issuedCreditModeHeads=new WeakMap<object,RecognitionSourceFrame>();
 export function isIssuedRecognitionCreditModeHead(witness:CreditModeHead,frame:RecognitionSourceFrame){
@@ -211,6 +217,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
  readRecognitionLedgerPair?():Promise<RecognitionLedgerPeriodPair|null>;
  readRecognitionCreditModeHead():Promise<CreditModeHead|null>;
+ readRecognitionQuarterHead?():Promise<QuarterRecipe|null>;
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[],expenseLoanReceipt?:RecognitionExpenseLoanWindowReceipt):Promise<boolean>;
 }>;
 type PublicationExecute=(context:NextRecognitionPublicationContext)=>Promise<void>;
@@ -514,6 +521,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(!proof||a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
   proof.close();admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
+ let issuedQuarterHead:QuarterRecipe|undefined;
+ const retireQuarterHead=()=>{if(issuedQuarterHead)issuedQuarterHeads.delete(issuedQuarterHead);issuedQuarterHead=undefined;};
  let issuedCreditModeHead:CreditModeHead|undefined,creditModeHeadWasIssued=false;
  const retireCreditModeHead=()=>{if(issuedCreditModeHead)issuedCreditModeHeads.delete(issuedCreditModeHead);issuedCreditModeHead=undefined;};
  let issuedLedgerHead:RecognitionLedgerHead|undefined,ledgerHeadWasIssued=false;
@@ -521,7 +530,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const retireLedgerPair=()=>{if(issuedLedgerPair)issuedLedgerPairs.delete(issuedLedgerPair);issuedLedgerPair=undefined;};
  const retireLedgerHead=()=>{if(issuedLedgerHead)issuedLedgerHeads.delete(issuedLedgerHead);issuedLedgerHead=undefined;};
  const retireSource=()=>{
-  sourceRetired=true;revokeIssuedHandle?.();revokeSectionChainParent?.();revokeLoanTermsParent?.();retireLedgerHead();retireLedgerPair();retireCreditModeHead();
+  sourceRetired=true;revokeIssuedHandle?.();revokeSectionChainParent?.();revokeLoanTermsParent?.();retireLedgerHead();retireLedgerPair();retireCreditModeHead();retireQuarterHead();
   if(issuedCalculatorContinuation){issuedCalculatorContinuations.delete(issuedCalculatorContinuation);issuedCalculatorContinuation=undefined;}
  };
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
@@ -1542,6 +1551,23 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      Date.parse(prior.recordedAt)>Date.parse(claim.row.input.now))return null;
     return prior;
    };
+   const currentQuarterRecipe=async(db:PoolClient)=>{
+    const prior=await currentRecognitionRecipeHead(db);
+    if(!prior||prior.callState||!prior.currentLedgerWindowPolicy||prior.stored.reply.answer.mode!=='deterministic'||
+     prior.stored.reply.result.understandingCalls!==0||prior.stored.reply.result.status!==prior.stored.staged.execution?.status)return null;
+    const q=await import('./analyzer-recognition-quarter-coverage.ts');
+    if(!q.sameQuarterReadBasis(prior.recordedBasis,basis))return null;
+    return q.inspectQuarterCoverageExecution(prior.stored.staged.execution)?.recipe??null;
+   };
+   const readRecognitionQuarterHead=()=>contextWithin(async db=>{
+    const fresh=await currentQuarterRecipe(db);
+    if(!fresh){retireQuarterHead();return null;}
+    if(!isDeepStrictEqual(issuedQuarterHead,fresh)){
+     retireQuarterHead();issuedQuarterHead=Object.freeze(fresh);
+     issuedQuarterHeads.set(issuedQuarterHead,Object.freeze({requestId:body.id,sourceDigest,basisDigest}));
+    }
+    return issuedQuarterHead??null;
+   }).catch(error=>{retireQuarterHead();throw error;});
    const currentRecognitionCreditModeRecipe=async(db:PoolClient)=>{
     const prior=await currentRecognitionRecipeHead(db);
     if(!prior||prior.callState||!prior.hasDependencies||prior.expected.dataRevision!==expected.dataRevision||
@@ -1662,7 +1688,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     ...(requiresEdit&&editLane&&editAdmission?{savingsTargetEdit:{admission:editAdmission,
      matchesNode:(source:RecognitionExtractionSource,node:VerifiedRecognitionNode)=>!sourceRetired&&!!editAdmission&&
       issuedSource?.status==='issued'&&source===issuedSource.source&&editLane.matchesNode(editAdmission,source,basis,node)}}:{}),
-...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,readRecognitionLedgerPair,readRecognitionCreditModeHead,requiresSavedView,readRecognitionSavedView,requiresSectionChainContinuation,readRecognitionSectionChainEdit,
+...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,readRecognitionLedgerPair,readRecognitionCreditModeHead,readRecognitionQuarterHead,requiresSavedView,readRecognitionSavedView,requiresSectionChainContinuation,readRecognitionSectionChainEdit,
     ...(calendarTrust?{async readExactLedgerCalendar(db,range,dataset,declared){
      const result=await ledgerCalendar!.readExactRecognitionCalendarWindow(db,calendarBasis,range,calendarTrust,dataset,declared);
      if(!result)return null;
@@ -1713,9 +1739,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        !isDeepStrictEqual(statementFiles,recurringAdmission.observed.statements)||
        !isDeepStrictEqual(answerInput,recurringPublication.historicalRecurringDisplay(staged,recurringAdmission.grant,recurringAdmission.observed)?.answer)))
        return fail('NEXT_RESULT_INVALID');
-     if(staged.execution?.outputs.some(row=>row.id==='quarter-coverage-ledger')){
+     const quarterPublication=staged.execution?.outputs.some(row=>row.id==='quarter-coverage-ledger');
+     if(quarterPublication){
       const q=await import('./analyzer-recognition-quarter-coverage.ts');
-      if(receipt.calls.length||receipt.route||!q.validatesQuarterCoveragePublication(staged,basis,body.text,dependencies,statementFiles)||
+      const pin=q.quarterCoverageParentPin(basis);
+      const edit=pin&&issuedQuarterHead&&issuedSource?.status==='issued'&&isIssuedRecognitionQuarterHead(issuedQuarterHead,issuedSource.source.frame)?
+       q.quarterScopeReplyFromCurrentParent(staged,issuedSource.source,basis,issuedQuarterHead,recognitionWorkBudget(deadline,()=>performance.now())):null;
+      if(pin&&!edit||receipt.calls.length||receipt.route||
+        !q.validatesQuarterCoveragePublication(staged,basis,body.text,dependencies,statementFiles,edit??undefined)||
         !isDeepStrictEqual(answerInput,q.quarterCoverageAnswer(staged.execution)))return fail('NEXT_RESULT_INVALID');
      }
      const requiredWindows=expenseRange?[expenseRange]:ledgerCalendar!.requiredRecognitionLedgerWindows(staged.execution);
@@ -1846,6 +1877,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       }
       if(ledgerPairWasIssued&&(!issuedLedgerPair||!isDeepStrictEqual(issuedLedgerPair,await currentRecognitionLedgerPair(db))))
        return fail('AI_STATE_CHANGED');
+      if(quarterPublication&&expected.checkpointHead&&(!issuedQuarterHead||
+        !isDeepStrictEqual(issuedQuarterHead,await currentQuarterRecipe(db))))return fail('AI_STATE_CHANGED');
       if(creditModeHeadWasIssued&&!issuedCreditModeHead&&staged.planDigest!==null)return fail('AI_STATE_CHANGED');
       if(issuedCreditModeHead){
        try{

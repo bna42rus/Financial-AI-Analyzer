@@ -269,6 +269,58 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
   assert.equal(disabled.statusCode,200,disabled.body);
   assert.equal(disabled.json().result.planDigest,null);assert.equal(disabled.json().answer.report,undefined);
 
+  await t.test('native loan results bind savings and percentage without losing an independent descendant',async()=>{
+   const head='Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 12% годовых; срок кредита: 1 месяц; тип платежей: дифференцированные';
+   const capital='График накоплений: начальная сумма из раздела 1 (проценты по кредиту), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей';
+   const percent='Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%';
+   const independent='Процент от суммы: сумма из раздела 1 (тело кредита), процент 2%';
+   const text=[head,capital,percent,independent].join('. ')+'.';
+   const input={...await open(),id:randomUUID(),text};
+   const observe=await beginLocalRecognitionHttpObservation(owner,actor,input);
+   const actual=await call('/finance/analyzer-task',input);
+   assert.equal(actual.statusCode,200,actual.body);const r=actual.json();
+   assert.equal(r.result.status,'ok',actual.body);assert.equal(r.result.understandingCalls,0);assert.equal(r.answer.proposal,undefined);
+   const [loan,savings,dependent,sibling]=r.answer.report.sections;
+   assert.equal(loan.calculation.kind,'loan');assert.equal(loan.calculation.interestMinor,'12000');
+   assert.equal(savings.calculation.input.initialRubles,'120');assert.equal(dependent.calculation.input.baseRubles,'2120');
+   const share=(section:{calculation:{metrics:{metricId:string;value:string}[]}})=>section.calculation.metrics.find(m=>m.metricId==='share')?.value;
+   assert.equal(share(dependent),'21200');assert.equal(share(sibling),'24000');
+   const proof=await observe(actual,stages.get(input.id));
+   assert.deepEqual(proof.evidence.plan?.bindings.map(b=>[b.producer,b.output,b.consumer,b.path]),[
+    ['t1','loan.interest','t2',['inputs','savings.initialCapital']],['t2','savings_schedule.ending','t3',['inputs','scenario.base']],
+    ['t1','loan.principal','t4',['inputs','scenario.base']],
+   ]);
+   assert.equal(proof.evidence.stageJournal.localRouteTrace?.dispatches,0);
+   assert.equal(proof.financialAfterHash,proof.financialBeforeHash);
+   // The unchanged stored receipt carries no provider or financial-row authority.
+   const receipt=(await owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[actor,input.id])).rows[0].receipt;
+   assert.deepEqual(receipt.calls,[]);assert.ok(receipt.conversation.publication.mac);
+   assert.deepEqual(receipt.result.staged.execution.metrics,{invocations:4,materializations:3});
+   assert.equal(receipt.result.ledgerWindows,undefined);
+   const replay=await call('/finance/analyzer-task',input,readerServer);assert.equal(replay.statusCode,200,replay.body);
+   assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,r.answer);
+   const display=await call('/finance/analyzer-state',{chatId:input.chatId},readerServer);assert.equal(display.statusCode,200,display.body);
+   const message=display.json().chats.find((c:{id:string})=>c.id===input.chatId)?.messages.find((m:{id:string})=>m.id===input.id);
+   assert.equal(message?.recognitionDisplay.kind,'current_verified');assert.deepEqual(message?.answer.report,r.answer.report);
+   for(const unsupported of [text.replace('тело кредита','ежемесячный платёж'),text.replace('12% годовых','12%'),text+' Используй остаток на счёте.']){
+    const declined=await call('/finance/analyzer-task',{...await open(),id:randomUUID(),text:unsupported},readerServer);
+    assert.equal(declined.statusCode,200,declined.body);assert.equal(declined.json().result.planDigest,null,unsupported);
+    assert.equal(declined.json().answer.report,undefined);assert.equal(declined.json().result.understandingCalls,0);
+   }
+   const huge={...await open(),id:randomUUID(),text:[head.replace('12000 рублей','10000 миллиардов рублей'),
+    capital.replace('проценты по кредиту','общая сумма выплат'),percent,independent].join('. ')+'.'};
+   const observeHuge=await beginLocalRecognitionHttpObservation(owner,actor,huge);
+   const large=await call('/finance/analyzer-task',huge);assert.equal(large.statusCode,200,large.body);
+   const partial=large.json();assert.equal(partial.result.status,'partial',large.body);
+   assert.equal(partial.answer.report.sections[1].calculation,undefined);assert.match(partial.answer.report.sections[1].error.text,/превышает допустимый предел/u);
+   assert.equal(partial.answer.report.sections[2].calculation,undefined);
+   assert.equal(share(partial.answer.report.sections[3]),'20000000000000');
+   const verified=await observeHuge(large,stages.get(huge.id));assert.equal(verified.financialAfterHash,verified.financialBeforeHash);
+   assert.deepEqual(verified.evidence.execution?.metrics,{invocations:2,materializations:1});
+   assert.deepEqual(verified.evidence.execution?.nodeStates,[['t1','ok'],['t2',boundAmountOutsideDomain],['t3','dependency_unavailable'],['t4','ok']]);
+   assert.equal(verified.evidence.stageJournal.localRouteTrace?.dispatches,0);
+  });
+
   const raced={...await open(),id:randomUUID(),text};
   assert.equal((await call('/finance/analyzer-task',raced)).statusCode,200);
   beforeCommit=async()=>{await owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE user_id=$1 AND id=$2",[actor,raced.id]);};

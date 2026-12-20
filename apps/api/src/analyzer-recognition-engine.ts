@@ -1,4 +1,5 @@
-import {bindRecognitionQuarterCoverage,isIssuedRecognitionQuarterCoverage,quarterCoverageAnswer,quarterCoverageKey,quarterCoverageOwner,type QuarterCoverageProof} from './analyzer-recognition-quarter-coverage.ts';
+import {quarterScopeSyntax} from './analyzer-recognition-quarter-scope.ts';
+import {bindRecognitionQuarterCoverage,bindRecognitionQuarterCoverageScopeEdit,isIssuedRecognitionQuarterCoverage,quarterCoverageAnswer,quarterCoverageKey,quarterCoverageOwner,type QuarterCoverageProof} from './analyzer-recognition-quarter-coverage.ts';
 import {recognitionQuarterCoveragePorts} from './analyzer-recognition-quarter-execution.ts';
 import {bindRecognitionWeekpart,isIssuedRecognitionWeekpart,recognitionWeekpartAnswer,type RecognitionWeekpartLeaf} from './analyzer-recognition-weekpart.ts';
 import {recognitionJointPurchasePeriodAnswer} from './analyzer-recognition-joint-purchases.ts';
@@ -889,7 +890,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(isolatedBranches)proofs=[...isolatedBranches.ready];
           }
         } else {
-          const quarter=bindRecognitionQuarterCoverage(issuedSource,frame.basis,budget);
+          const quarterParent=frame.basis.checkpointHead&&certificate===null&&quarterScopeSyntax(issuedSource.evidence.text)?
+            await context.readRecognitionQuarterHead?.():null;
+          const quarter=quarterParent?bindRecognitionQuarterCoverageScopeEdit(issuedSource,frame.basis,quarterParent,budget):
+            bindRecognitionQuarterCoverage(issuedSource,frame.basis,budget);
           const weekpart=quarter?null:bindRecognitionWeekpart(issuedSource,frame.basis,budget);
           const sharedPeriod=quarter||weekpart?null:bindRecognitionSharedLedgerPeriod(issuedSource,frame.basis,budget);
           const jointPurchase=quarter||weekpart||sharedPeriod?null:bindRecognitionJointPurchasePeriod(issuedSource,frame.basis,budget);

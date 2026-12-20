@@ -5,10 +5,12 @@ import {test} from 'node:test';
 import type {PoolClient} from 'pg';
 import {hashPassword} from '../src/crypto.ts';
 import {prepareFinance} from '../src/finance.ts';
+import {seedAnalyzerCreditLedger} from '../src/analyzer-standard-ledger.ts';
 import {createServer} from '../src/server.ts';
 import type {Config} from '../src/types.ts';
 import {issueRecognitionDeterministicRuntime,issueSyntheticRecognitionCandidateRuntime,recognitionSyntheticCandidateVersion,retireRecognitionDeterministicRuntime} from '../src/analyzer-recognition-deterministic-runtime.ts';
 import {inspectSyntheticCandidateArtifact,readSyntheticCandidateSettings} from '../src/analyzer-recognition-synthetic-candidate-policy.ts';
+import {inspectSyntheticCreditDataset,syntheticCreditDatasetId} from '../src/analyzer-recognition-synthetic-credit-dataset.ts';
 import {postgresFixture} from './postgres.ts';
 
 test('closed synthetic descriptor rejects expiry, staging-shaped options, user shapes and nonlocal database',()=>{
@@ -152,4 +154,70 @@ test('synthetic candidate binds ordinary TCP/C10 to the pinned owner, artifact, 
  assert.equal((await replaced(task,fresh,cookie)).status,403);assert.equal((await replaced(state,{chatId:fresh.chatId},cookie)).status,403);
  for(const table of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
   assert.equal((await pg.owner.query('SELECT 1 FROM '+table+' WHERE user_id=$1',[owner])).rowCount,0);
+
+ await t.test('approved S-C dataset uses only its two current source observations, never statement coverage',async()=>{
+  const within=async<T>(run:(db:PoolClient)=>Promise<T>)=>{
+   const db=await pg.finance.connect();try{
+    await db.query('BEGIN');await prepareFinance(db,outsider);
+    const result=await run(db);await db.query('COMMIT');return result;
+   }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+  };
+  const captured=await within(async db=>{
+   const ids=await seedAnalyzerCreditLedger(db,outsider);
+   const found=await db.query<{accountId:string;transactionId:string;observationId:string;components:{principal:string;interest:string;fee:string}}>(`SELECT a.id AS "accountId",t.id AS "transactionId",o.id AS "observationId",
+    (SELECT jsonb_object_agg(c.type,c.id) FROM finance.component c WHERE c.user_id=t.user_id AND c.transaction_id=t.id) AS components
+    FROM finance.transaction t JOIN finance.source_observation o ON (o.user_id,o.id)=(t.user_id,t.source_observation_id)
+    JOIN finance.account a ON (a.user_id,a.id)=(o.user_id,o.account_id)
+    WHERE t.user_id=$1 AND t.id IN ($2::uuid,$3::uuid) ORDER BY a.bank_id DESC`,
+    [outsider,ids.get(1),ids.get(2)]);
+   assert.equal(found.rowCount,2);
+   const identities=found.rows,digest=await inspectSyntheticCreditDataset(db,outsider,identities);
+   assert.match(digest??'',/^[a-f0-9]{64}$/u);
+   return {id:syntheticCreditDatasetId,identities,snapshotSha256:digest};
+  });
+  const basis=(await pg.owner.query(`SELECT w.generation,w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision"
+    FROM finance.workspace w JOIN identity.security_state s USING(user_id) WHERE w.user_id=$1`,[outsider])).rows[0];
+  const pinned={...settings,policy:'synthetic_approved_s_c_credit_only',permitId:randomUUID(),validUntilMs:Date.now()+120000,
+   owner:{id:outsider,...basis},dataset:captured};
+  const {dataset:_,...notPinned}=pinned;
+  await assert.rejects(issueSyntheticRecognitionCandidateRuntime(cfg,notPinned),/SYNTHETIC_CANDIDATE_DENIED/u);
+  await assert.rejects(issueSyntheticRecognitionCandidateRuntime(cfg,{...notPinned,policy:'synthetic_empty_workspace_only'}),/CANDIDATE_OWNER_DENIED/u);
+  await assert.rejects(issueSyntheticRecognitionCandidateRuntime(cfg,{...pinned,dataset:{...captured,snapshotSha256:'0'.repeat(64)}}),/CANDIDATE_OWNER_DENIED/u);
+  await assert.rejects(issueSyntheticRecognitionCandidateRuntime(cfg,{...pinned,owner:{...pinned.owner,dataRevision:'0'}}),/CANDIDATE_OWNER_DENIED/u);
+  const [a,b]=captured.identities;assert.ok(a&&b);
+  await assert.rejects(issueSyntheticRecognitionCandidateRuntime(cfg,{...pinned,dataset:{...captured,identities:[
+   {...a,observationId:b.observationId},{...b,observationId:a.observationId}]}}),/CANDIDATE_OWNER_DENIED/u);
+  await assert.rejects(issueSyntheticRecognitionCandidateRuntime(cfg,{...pinned,dataset:{...captured,identities:[a,a]}}),/CREDIT_DATASET_DENIED/u);
+  const authority=await issueSyntheticRecognitionCandidateRuntime(cfg,pinned);t.after(()=>retireRecognitionDeterministicRuntime(authority));
+  const run=await serve(closable(await createServer(cfg,undefined,authority)));
+  const created=await run('/finance/analyzer-chat',{id:randomUUID(),create:true},other);assert.equal(created.status,200,JSON.stringify(created.body));
+  const input={id:randomUUID(),chatId:created.body.id,chatEpoch:created.body.chatEpoch,generation:basis.generation,globalRevision:0,text:'Покажи выплаты по кредиту за октябрь 2026'};
+  assert.equal((await run(task,input,cookie)).status,403);
+  const result=await run(task,input,other);assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(result.body.result.status,'partial');assert.equal(result.body.result.understandingCalls,0);
+  assert.equal(result.body.answer.query.metric,'loan_payments');assert.equal(result.body.answer.analysis.value,'4000000');
+  assert.equal(result.body.answer.analysis.count,2);assert.doesNotMatch(JSON.stringify(result.body),/snapshotSha256|candidateNamespace/u);
+  const deps=(await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[outsider,input.id])).rows.map(r=>r.id);
+  assert.deepEqual(deps,[a.transactionId,b.transactionId].sort());
+  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',[outsider,input.id])).rowCount,0);
+  const replay=await run(task,input,other);assert.equal(replay.status,200,JSON.stringify(replay.body));assert.equal(replay.body.result.replayed,true);
+  const load=await run(state,{chatId:input.chatId},other);assert.equal(load.status,200,JSON.stringify(load.body));
+  assert.equal(load.body.chats.find((c:{id:string})=>c.id===input.chatId).messages.find((m:{id:string})=>m.id===input.id).answer.analysis.value,'4000000');
+  const noRows=await run(task,{...input,id:randomUUID(),text:'Покажи выплаты по кредиту за ноябрь 2026'},other);
+  assert.equal(noRows.status,200,JSON.stringify(noRows.body));assert.equal(noRows.body.result.status,'unavailable');
+  assert.equal(noRows.body.answer.analysis,undefined);
+
+  // Disposable operator fault: same rows/amounts/IDs and unchanged workspace
+  // revision, but one different immutable source fact. Do not rely on counts.
+  assert.equal((await pg.owner.query("UPDATE finance.source_observation SET observed_at=observed_at+interval '1 second' WHERE user_id=$1 AND id=$2",
+    [outsider,a.observationId])).rowCount,1);
+  assert.equal((await pg.owner.query('SELECT revision::text FROM finance.workspace WHERE user_id=$1',[outsider])).rows[0].revision,basis.dataRevision);
+  const shifted=await within(db=>inspectSyntheticCreditDataset(db,outsider,captured.identities));
+  assert.match(shifted??'',/^[a-f0-9]{64}$/u);assert.notEqual(shifted,captured.snapshotSha256);
+  assert.equal((await run(task,input,other)).status,403);assert.equal((await run(state,{chatId:input.chatId},other)).status,403);
+  const attempted={...input,id:randomUUID()};assert.equal((await run(task,attempted,other)).status,403);
+  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[outsider,attempted.id])).rowCount,0);
+  for(const name of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
+   assert.equal((await pg.owner.query('SELECT 1 FROM '+name+' WHERE user_id=$1',[outsider])).rowCount,0);
+ });
 });

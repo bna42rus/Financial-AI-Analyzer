@@ -247,3 +247,23 @@ function bindRecognitionCatalogMetadataTarget(source:RecognitionExtractionSource
   item.role==='category'&&item.parentId)return null;
  return freezeRecognitionValue({id:item.id,name:item.name,parentId:item.parentId??null});
 }
+
+/** One closed quarter-report subject, bound to the current catalog. Exact
+ * quoted spelling is used verbatim; bare dative plural may map to a single
+ * canonical one-word plural name. No fuzzy alias or ID from the source. */
+export function bindRecognitionQuarterExpenseRoot(source:RecognitionExtractionSource,name:Span,quoted:boolean,budget:RecognitionWorkBudget){
+ const table=authorizedNames.get(source);
+ if(!table||!isIssuedRecognitionExtractionSource(source)||name.start<0||name.end<=name.start||name.end>source.evidence.text.length)return null;
+ const raw=source.evidence.text.slice(name.start,name.end);
+ const fold=(s:string)=>s.normalize('NFC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/[ \t\u00a0\u202f]+/gu,' ').trim();
+ const request=fold(raw),candidates:Entity[]=[];
+ for(const rows of table.values())for(const row of rows.values()){
+  budget.tick();const canonical=fold(row.name);
+  const stem=canonical.slice(0,-1),suffix=canonical.endsWith('ы')||/[гкхжчшщ]$/u.test(stem)?'ам':'ям';
+  const dative=!quoted&&row.role==='category'&&/^[а-я]{3,}[ыи]$/u.test(canonical)&&stem+suffix===request;
+  if(quoted?row.name===raw||canonical===request:canonical===request||dative)candidates.push(row);
+ }
+ const row=candidates.length===1?candidates[0]:undefined;
+ if(!row||row.role!=='category'||row.parentId||!row.exactName||row.financeRole!=='expense'||quoted&&row.name!==raw)return null;
+ return freezeRecognitionValue({id:row.id,label:row.name});
+}

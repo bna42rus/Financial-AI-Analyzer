@@ -181,3 +181,49 @@ test('current section edits rebuild a monetary DAG with one physical parameter a
  assert.equal(isIssuedRecognitionSectionChain(edit),false);
  assert.throws(()=>recognitionSectionChainPorts(edit),/UNISSUED/u);
 });
+
+const loanHead='Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 12% годовых; срок кредита: 1 месяц; тип платежей: дифференцированные';
+const loanSavings='График накоплений: начальная сумма из раздела 1 (проценты по кредиту), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей';
+const fromSavings='Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%';
+const directPrincipal='Процент от суммы: сумма из раздела 1 (тело кредита), процент 2%';
+
+test('one fully specified native loan issues named finite transfers to savings, dependent and independent percentage branches',async()=>{
+ const opening=loanHead+'. '+loanSavings+'. '+fromSavings+'. '+directPrincipal+'.';
+ const g=await graph(opening);
+ assert.equal(g.proof.nodes[0]?.operation,'loan');
+ assert.equal(g.proof.semantic.tasks[0]?.operation,'loan');
+ assert.deepEqual(g.plan.bindings.map(e=>[e.producer,e.output,e.consumer,e.path]),[
+  ['t1','loan.interest','t2',['inputs','savings.initialCapital']],['t2','savings_schedule.ending','t3',['inputs','scenario.base']],
+  ['t1','loan.principal','t4',['inputs','scenario.base']],
+ ]);
+ const result=await executeRecognitionPlan(g.plan,g.run,budget());assert.equal(result.status,'ok');
+ assert.equal(getValue(result,'t3'),'21200');assert.equal(getValue(result,'t4'),'24000');
+ assert.deepEqual(result.metrics,{invocations:4,materializations:3});
+ const loan=result.outputs[0]!.outputs[0]!.fact;assert.equal(loan.quality,'exact');
+ assert.equal((loan.value as JsonObject).interestMinor,'12000');
+ assert.equal((loan.value as JsonObject).totalPaidMinor,'1212000');
+ for(const [a,b] of [['тело кредита','ежемесячный платёж'],['проценты по кредиту','текущий долг'],
+  ['12% годовых','12%'],['12000 рублей','12000 долларов'],['(итог накоплений)','(общая сумма выплат)'],
+  ['из раздела 1 (тело кредита)','из раздела 4 (тело кредита)']]){
+  const wrong=opening.replace(a!,b!);assert.notEqual(wrong,opening);
+  assert.equal(proveRecognitionSectionChain(issue(wrong),basis,budget()),null,wrong);
+ }
+ const properSubmatch=issue(opening,[{id:'generic-expense-category',role:'category',name:'Проценты'}]);
+ assert.ok(proveRecognitionSectionChain(properSubmatch,basis,budget()),'a proper part of the complete named output is only annotation');
+ const fullOutput=issue(opening,[{id:'matching-expense-category',role:'category',name:'Проценты по кредиту'}]);
+ assert.equal(proveRecognitionSectionChain(fullOutput,basis,budget()),null);
+ const outside=issue(opening,[{id:'foreign-account',role:'account',name:'сумма кредита'}]);
+ assert.equal(proveRecognitionSectionChain(outside,basis,budget()),null);
+ const financialScope=issue(opening,[{id:'current-owned-account',role:'account',name:'тело кредита'}]);
+ assert.equal(proveRecognitionSectionChain(financialScope,basis,budget()),null);
+ retireRecognitionExtractionSource(g.source);
+});
+
+test('over-limit loan total blocks its savings subtree without touching the exact principal branch',async()=>{
+ const text=loanHead.replace('12000 рублей','10000000000000 рублей')+'. '+loanSavings.replace('проценты по кредиту','общая сумма выплат')+'. '+fromSavings+'. '+directPrincipal+'.';
+ const g=await graph(text);
+ const result=await executeRecognitionPlan(g.plan,g.run,budget());assert.equal(result.status,'partial');
+ assert.deepEqual(result.nodeStates,[['t1','ok'],['t2',boundAmountOutsideDomain],['t3','dependency_unavailable'],['t4','ok']]);
+ assert.equal(getValue(result,'t4'),'20000000000000');
+ assert.deepEqual(result.metrics,{invocations:2,materializations:1});
+});
