@@ -13,11 +13,16 @@ export function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:R
 
 /** Owned synthetic source fixture. Statement signing is checked against the
  * independently prescribed row and scope; no real user data can enter here. */
-export async function seedSyntheticMetricStatementMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:Month,signed:'one'|'all',entries:readonly SyntheticEntry[]){
+export function seedSyntheticMetricStatementMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:Month,signed:'one'|'all',entries:readonly SyntheticEntry[]){
+  return seedSyntheticMetricStatementWindow(db,user,authority,{from:'2024-'+month+'-01',through:'2024-'+month+'-31',day:'2024-'+month+'-15'},signed,entries);
+}
+
+export async function seedSyntheticMetricStatementWindow(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,
+ {from,through,day}:Readonly<{from:string;through:string;day:string}>,signed:'one'|'all',entries:readonly SyntheticEntry[]){
   assert.ok(entries.length>0&&entries.length<=51);
-  const from='2024-'+month+'-01',through='2024-'+month+'-31';
+  assert.ok(from<=day&&day<=through);
   const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
-  const date={precision:'day' as const,date:'2024-'+month+'-15'};
+  const date={precision:'day' as const,date:day};
   const transactions:{id:string;observationId:string;minor:string}[]=[];
   for(const {amountMinor,kind,role,merchantText} of entries){
    const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{

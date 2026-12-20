@@ -24,3 +24,23 @@ Offline guard tests:
 ```sh
 node --test scripts/check-recognition-release-preflight.test.mjs
 ```
+
+## Reproduce the connected Finance artifact locally
+
+This is the existing legacy/R11 package, **not** a Recognition runtime or a Staging deployment. Use a clean checkout, Node 24, pnpm 11.25 and the exact installed dependency set. In a pnpm checkout with a local virtual store, the following verifies the installed lock before using those dependencies without auto-installation:
+
+```sh
+export CASHNEURO_CANDIDATE_REVISION="$(git rev-parse --verify HEAD)"
+export VITE_API_ORIGIN=https://test.cashneuro.ru
+export PNPM_CONFIG_OFFLINE=true PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
+cmp pnpm-lock.yaml node_modules/.pnpm/lock.yaml
+node scripts/build-connected-web.mjs finance "$CASHNEURO_CANDIDATE_REVISION"
+node scripts/prepare-release-candidate.mjs --write
+node scripts/prepare-release-candidate.mjs --check
+```
+
+Keep the original `artifacts/release-candidate.json` with the build. To check a rebuild, rerun the builder and `--check` **without another `--write`**. The check is read-only and refuses a missing manifest, changed source identity, or a different asset set/content; it does not refresh the original manifest. `--prepare` still only inventories the current files. A matching connected build does not attest Recognition. To rehearse the isolated owned runtime separately, use the [existing offline trial](../../../scripts/recognition-offline-wave.md). Before any Timeweb trial use the [synthetic staging gates](recognition-synthetic-staging-gates.md); the local bundle confers no right to change Timeweb or enable paid calls.
+
+```sh
+node --test scripts/prepare-release-candidate.test.mjs scripts/check-recognition-release-preflight.test.mjs
+```

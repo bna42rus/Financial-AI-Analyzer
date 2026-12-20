@@ -33,6 +33,20 @@ if(connected)await walk(new URL('apps/web/dist/',root));
 const result={version:'cashneuro-release-candidate/1',revision,treeSha:git('rev-parse',revision+'^{tree}'),primarySpecSha256:primary,lockfileSha256:hash(await read('pnpm-lock.yaml')),assistant:manifest,workflow:match[1],worker:{sourceRevision:revision,entrySha256:hash(await read('apps/api/src/import-main.ts'))},migrations,frontend:{connected,manifest:frontend,assetCount:Object.keys(assets).length,assetsSha256:connected?hash(JSON.stringify(assets)):null,assets},paidCalls:0,modelAcceptance:'not_executed',recognition:{status:'not_attested_by_legacy_release',preflight:'scripts/check-recognition-release-preflight.mjs'},stagingInstalled:false,productionApproved:false,rollback:{additiveMigrationsRetained:true,restoreOldDatabaseOverNewWrites:false,afterNewCalendarOrBindingsWrites:'compatible_forward_fix_required'}};
 const action=process.argv[2]??'--prepare';
 if(process.argv.length>3||!['--prepare','--check','--write'].includes(action))throw Error('RELEASE_PREPARE_ARGUMENTS_INVALID');
-if(action==='--check'&&!connected)throw Error('RELEASE_CONNECTED_FRONTEND_REQUIRED');
-if(action==='--write'){if(!connected)throw Error('RELEASE_CONNECTED_FRONTEND_REQUIRED');await mkdir(new URL('artifacts/',root),{recursive:true});await writeFile(new URL('artifacts/release-candidate.json',root),JSON.stringify(result,null,2)+'\n',{mode:0o600});}
+const candidateFile=new URL('artifacts/release-candidate.json',root);
+const candidateBytes=JSON.stringify(result,null,2)+'\n';
+if(action!=='--prepare'&&!connected)throw Error('RELEASE_CONNECTED_FRONTEND_REQUIRED');
+if(action==='--check'){
+  // Recomputing a different digest is not a successful check of the
+  // recorded artifact. Compare exact canonical bytes, including every asset.
+  const saved=await readFile(candidateFile,'utf8').catch(error=>{
+    if(error.code==='ENOENT')throw Error('RELEASE_CANDIDATE_MANIFEST_REQUIRED');
+    throw error;
+  });
+  if(saved!==candidateBytes)throw Error('RELEASE_CANDIDATE_MANIFEST_MISMATCH');
+}
+if(action==='--write'){
+  await mkdir(new URL('artifacts/',root),{recursive:true});
+  await writeFile(candidateFile,candidateBytes,{mode:0o600});
+}
 console.log(JSON.stringify({...result,frontend:{...result.frontend,assets:undefined}},null,2));

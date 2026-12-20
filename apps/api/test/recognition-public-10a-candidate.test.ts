@@ -1,8 +1,10 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {candidateReadDialogueSupported,publicCandidateDialogueLane,selectedPublicReadDialogues,candidateDiagnosticSupported,selectedPublicCandidates,candidateFreshTopicPercentSupported} from './recognition-public-10a-candidate-input.ts';
+import {candidateReadDialogueSupported,publicCandidateDialogueLane,selectedPublicReadDialogues,candidateDiagnosticSupported,selectedPublicCandidates,candidateFreshTopicPercentSupported,candidateClosedExpenseOpeningSupported,selectedPublicClosedExpenseOpenings} from './recognition-public-10a-candidate-input.ts';
 import {literalPercentDiagnosticLane,publicCandidateLiteralPercent,freshTopicPercentDiagnosticLane,publicCandidateFreshTopicPercent} from './recognition-public-10a-candidate-percent.ts';
-import {parsePublicCandidateArguments} from '../../../scripts/run-recognition-public-candidate.mjs';
+import {publicCandidateArchiveClosedExpense,publicCandidateClosedExpenseWindow,inspectPublicCandidateClosedExpense} from './recognition-public-10a-closed-window.ts';
+import type {CandidateInput} from './recognition-public-10a-candidate-input.ts';
+import {matchesPublicCandidateClosedWindowReport,parsePublicCandidateArguments} from '../../../scripts/run-recognition-public-candidate.mjs';
 test('only fixed single-turn public diagnostic excerpts cannot be relabelled to alternate dataset',()=>{
  assert.equal(candidateDiagnosticSupported('CAN-O01-02-1'),true);
  for(const id of ['CAN-D01-02-1','CAN-O01-02-3','CAN-O03-01-1','CAN-O10-01-1','open-unknown'])assert.equal(candidateDiagnosticSupported(id),false);
@@ -91,4 +93,82 @@ test('fresh whole literal is a separate pinned archive lane, never permission to
  const row={...candidate,turns:[text],lane:freshTopicPercentDiagnosticLane};
  const forged={cases:[row],datasets:{} as Parameters<typeof selectedPublicCandidates>[0]['datasets'],factSources:{}};
  assert.throws(()=>selectedPublicCandidates(forged,'candidate-1',[row.id]),/INPUT_CHANGED/u);
+});
+
+const closedClock='2026-12-17T12:00:00+03:00',zone='Europe/Moscow';
+const closedQuestion='С 2 по 6 октября включительно: сколько потратила?';
+const closedFixture={
+ clock:closedClock,timezone:zone,currency:'RUB',coverage:['2026-10-01/2026-11-30'],accounts:{S:'one',T:'two'},
+ initialBalance:'unknown',rows:[
+  {id:'owned',day:'2026-10-03',bank:'T',category:'food',signedRubles:-273,role:'expense'},
+  {id:'later',day:'2026-11-15',bank:'T',category:'food',signedRubles:11,role:'refund'},
+ ],links:{transfer:['unrelated-a','unrelated-b'],refund:{later:'owned'}},
+ otherOwnerRows:[{id:'foreign',day:'2026-10-03',bank:'T',category:'food',signedRubles:-99999,role:'expense'}],
+} as const satisfies CandidateInput;
+
+test('closed day-range preflight resolves both clocks independently and refuses any current, incomplete, or altered range',()=>{
+ const window={from:'2026-10-02',through:'2026-10-06',exclusiveEnd:'2026-10-07'};
+ assert.deepEqual(publicCandidateClosedExpenseWindow(closedQuestion,closedClock,zone),window);
+ assert.deepEqual(publicCandidateClosedExpenseWindow(closedQuestion,'2026-12-21T11:27:31.123Z',zone),window);
+ assert.deepEqual(publicCandidateClosedExpenseWindow('Расходы с 7 по 14 августа включительно.','2026-07-01T04:30:27Z',zone),
+  {from:'2025-08-07',through:'2025-08-14',exclusiveEnd:'2025-08-15'});
+ assert.ok(publicCandidateClosedExpenseWindow('Расходы с 29 по 29 февраля включительно.','2024-03-01T00:00:00+03:00',zone));
+ for(const [text,clock,timezone] of [
+  [closedQuestion,closedClock,'Etc/UTC'],[closedQuestion,'2026-10-05T21:59:59+03:00',zone],
+  [closedQuestion,'2026-12-17T24:00:00+03:00',zone],[closedQuestion,'2026-02-30T12:00:00+03:00',zone],
+  ['Расходы с 29 по 29 февраля включительно.','2026-03-01T00:00:00+03:00',zone],
+  ['Расходы с 6 по 2 октября включительно.',closedClock,zone],[closedQuestion+' И по Сберу.',closedClock,zone],
+  [closedQuestion+'\n',closedClock,zone],['Последние 30 дней, включая сегодня: все расходы.',closedClock,zone],
+  ['Расходы за октябрь без продуктов.',closedClock,zone],
+ ])assert.equal(publicCandidateClosedExpenseWindow(text!,clock!,timezone!),null);
+});
+
+test('pinned observed expense preflight uses only owned in-window debits and rejects a refund moved into scope',()=>{
+ const expected=publicCandidateArchiveClosedExpense(closedQuestion,closedFixture);
+ assert.deepEqual(expected,{window:{from:'2026-10-02',through:'2026-10-06',exclusiveEnd:'2026-10-07'},
+  labels:['owned'],sum:'27300',laterRefunds:1});
+ assert.equal(publicCandidateArchiveClosedExpense(closedQuestion,{...closedFixture,coverage:['2026-10-03/2026-11-30']}),null);
+ assert.equal(publicCandidateArchiveClosedExpense(closedQuestion,{...closedFixture,rows:[closedFixture.rows[0],
+  {...closedFixture.rows[1],day:'2026-10-04'}]}),null);
+ assert.equal(publicCandidateArchiveClosedExpense(closedQuestion,{...closedFixture,rows:[{...closedFixture.rows[0],signedRubles:0}]}),null);
+ const onlyForeign={...closedFixture,rows:[]};
+ assert.equal(publicCandidateArchiveClosedExpense(closedQuestion,onlyForeign),null,'foreign rows cannot substitute for a zero or missing own amount');
+ const evidence=(clock:string)=>({request:{clock,timezone:zone},visibleResponse:{body:{}},stageJournal:{}}) as never;
+ const inspect=(clock:string)=>inspectPublicCandidateClosedExpense(closedQuestion,closedFixture,evidence(clock),false,false,()=>undefined,()=>false);
+ assert.equal(inspect('2027-12-18T12:00:00+03:00'),'RUNTIME_AND_ARCHIVE_WINDOW_DIFFERENT');
+ assert.equal(inspect('2026-12-19T12:00:00+03:00'),'SIGNED_OBSERVED_WINDOW_NOT_CAPTURED');
+});
+
+test('date-window operator cannot run an arbitrary dialogue, promoted archive fixture, cursor, or mixed dataset',()=>{
+ const turn={text:closedQuestion,expect:{facts:{},sideEffects:[]}},row={id:'CAN-O03-03-1',family:3,dataset:'candidate-1' as const,turns:[turn]};
+ assert.equal(candidateClosedExpenseOpeningSupported(row,closedFixture),true);
+ assert.equal(candidateClosedExpenseOpeningSupported({...row,turns:[{...turn,expect:{facts:{},sideEffects:['budget']}}]},closedFixture),false);
+ assert.equal(candidateClosedExpenseOpeningSupported({...row,id:'CAN-D03-03-1'},closedFixture),false);
+ assert.equal(candidateClosedExpenseOpeningSupported({...row,id:'CAN-D03-03-1',turns:[turn,turn,turn,turn]},closedFixture),true);
+ const forged={datasets:{'candidate-1':closedFixture,'candidate-2':closedFixture},factSources:{},
+  cases:[{...row,turns:[closedQuestion],lane:'HOLD_FROZEN_CLOCK_AND_SOURCE'}]};
+ assert.throws(()=>selectedPublicClosedExpenseOpenings(forged,'candidate-1',[row.id]),/INPUT_CHANGED/u);
+ const argv=['--observe-closed-window','--package','/tmp/approved.zip','a'.repeat(40),'--dataset=candidate-1',row.id,'CAN-D03-03-1'];
+ assert.deepEqual(parsePublicCandidateArguments(argv)?.rest,argv.slice(3));
+ for(const bad of ['CAN-D02-01-1','--turn=3','--clock=2026-12-17','CAN-D03-03-1'])
+  assert.throws(()=>parsePublicCandidateArguments([...argv,bad]),/USAGE/u);
+});
+
+test('closed window export cannot count a forged qualification, hold handoff, or private contributor field',()=>{
+ const id='CAN-D03-03-1',dataset='candidate-1',outcome={caseId:id,turn:1,heldFollowUpTurns:3,
+  closedExpenseEvidence:'SIGNED_OBSERVED_EXPENSES_NOT_GRADED',usesArchivedClock:false,httpStatus:200,status:'LOCAL_ROUTE_CAPTURED_NOT_GRADED',
+  publicationBound:true,sourceClockMatched:false,structuralEvidenceCaptured:true,executionCaptured:true,contributorEvidence:'ACTUAL_AUTHORIZED_ROWS_ONLY',
+  contributorCount:1,financialTablesUnchanged:true,readEffectsCaptured:true,authenticatedReplay:true,unauthenticatedReplayDenied:true};
+ const report={status:'CLOSED_EXPENSE_OPENING_DIAGNOSTIC_NOT_ACCEPTED',scope:'FIRST_TURN_ONLY',formalUse:'NONE',dataset,
+  transport:'LOOPBACK_HTTP_TCP',model:'NOT_RUN',admission:'BLOCKED',paidCalls:0,grader:'NOT_RUN',exactClock:'NOT_ATTESTED',
+  coverage:'ARCHIVED_INTERVAL_NOT_ATTESTED',workspaceRowsBound:true,foreignRowsExcludedByRls:true,outcomes:[outcome],admittedCases:1,
+  observedTurns:1,verifiedObservedClosedExpenseTurns:1,heldFollowUpTurns:3};
+ assert.equal(matchesPublicCandidateClosedWindowReport(report,dataset,[id]),true);
+ for(const wrong of [
+  {...outcome,turn:2},{...outcome,status:'PASS'},{...outcome,authenticatedReplay:false},{...outcome,unauthenticatedReplayDenied:false},
+  {...outcome,contributorCount:0},{...outcome,caseId:'CAN-D03-03-2'},{...outcome,operationIds:['not for export']},
+  {...outcome,closedExpenseEvidence:'SIGNED_OBSERVED_WINDOW_OR_ROWS_DISAGREE'}, {...outcome,usesArchivedClock:true},
+ ])assert.equal(matchesPublicCandidateClosedWindowReport({...report,outcomes:[wrong]},dataset,[id]),false);
+ assert.equal(matchesPublicCandidateClosedWindowReport({...report,grader:'PASS'},dataset,[id]),false);
+ assert.equal(matchesPublicCandidateClosedWindowReport({...report,observedTurns:0},dataset,[id]),false);
 });

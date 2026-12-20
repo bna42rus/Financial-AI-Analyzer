@@ -765,15 +765,29 @@ test('grouped ledger period needs a signed immediate scope and a single closed c
  for(const [text,start,end] of [
   ['А теперь за октябрь 2026 года','2026-10-01','2026-11-01'],
   ['А теперь пересчитай с 2026-10-02 по 2026-10-14','2026-10-02','2026-10-15'],
+  ['А теперь за сентябрь?','2026-09-01','2026-10-01'],
+  ['А теперь в феврале','2026-02-01','2026-03-01'],
+  ['А теперь за прошлый месяц','2026-11-01','2026-12-01'],
  ] as const){
   const source=sample(text,basis);
   assert.deepEqual(recognitionGroupedPeriodTarget(source,basis,b()),{start,end});
   assert.equal(recognitionGroupedPeriodTarget(source,{...basis,accessRevision:'1'},b()),null);
   assert.equal((await bindRecognitionLedgerPeriodEdit(source,basis,async()=>scope,b())).status,'unresolved');
  }
- for(const q of ['А теперь за октябрь','А теперь за октябрь и ноябрь 2026','А теперь за декабрь 2026 года',
+ for(const q of ['А теперь за октябрь и ноябрь 2026','А теперь за декабрь','А теперь за декабрь 2026 года','А теперь за 31 ноября 2026',
+   'А теперь за сентябрь, сравни с октябрем','А теперь с 1 по 14 сентября','А теперь в этом месяце',
    'А за октябрь 2026 года по магазину А','А теперь за октябрь 2026 без возвратов','А теперь доходы за октябрь 2026 года',
-   'А теперь по магазинам','Рассчитай сумму расходов за октябрь 2026 года'])
-  assert.equal(recognitionGroupedPeriodTarget(sample(q,basis),basis,b()),null,q);
+   'А теперь по магазинам','Рассчитай сумму расходов за октябрь 2026 года','За сентябрь','А теперь за «сентябрь»']){
+  const source=sample(q,basis);
+  assert.equal(recognitionGroupedPeriodTarget(source,basis,b()),null,q);
+ }
+ const turnOfYear={...basis,asOf:'2025-12-31T21:15:00.000Z'};
+ const turn='А теперь за прошлый месяц';
+ assert.deepEqual(recognitionGroupedPeriodTarget(sample(turn,turnOfYear),turnOfYear,b()),{start:'2025-12-01',end:'2026-01-01'});
+ const older='А теперь за сентябрь';
+ assert.deepEqual(recognitionGroupedPeriodTarget(sample(older,turnOfYear),turnOfYear,b()),{start:'2025-09-01',end:'2025-10-01'});
+ const comparison='за сентябрь';
+ assert.equal(readRecognitionLedgerComparisonPeriod(sample(comparison,basis),basis,
+  {id:'comparison-window',start:0,end:comparison.length},b()).status,'unresolved');
  assert.equal(recognitionGroupedPeriodTarget(sample('А теперь за октябрь 2026 года'),baseline,b()),null);
 });

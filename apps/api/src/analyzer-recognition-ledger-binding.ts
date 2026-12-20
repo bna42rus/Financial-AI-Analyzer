@@ -406,8 +406,8 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
               append(start, u.end, interval(from, shiftMonths(from, 1)));
           }
         } else {
-          // The caller binds a yearless month once, on its own approved
-          // F01/C06 basis. Never use today's inferred year for an edit.
+          // A whole named month has no year yet. The caller must choose
+          // an authorized policy, not accept a guessed year here.
           append(start, m.end, { month });
         }
       }
@@ -1020,10 +1020,17 @@ function readLedgerOperandPeriod(source: RecognitionExtractionSource, basis: Jso
   } catch (error) { return unresolved(reason(error)); }
 }
 
-/** C03/C06: only the closed continuation conjunction plus one complete
- * replacement period can consult the current, already verified ledger head.
- * An unmarked fragment, unrelated query, grouped edit or open remainder never
- * fetches context. No old amount/Plan/model material or previous text is read. */
+/** A singleton factual grouped edit can apply the existing named-month
+ * rule relative to the signed current civil day. The normal closed-period
+ * gate still refuses a currently open month rather than silently using
+ * last year. A day-range without a year does not qualify as a whole month. */
+function groupedPeriodReplacement(period:PeriodRead,today:string):Period|null{
+  return 'month' in period&&period.days?null:standalonePeriod(period,today);
+}
+
+/** C10 rebinds the whole replacement from the child's signed original and
+ * recorded as-of, with the same calendar policy used by C04. Neither an
+ * unmarked fragment nor another task or scope can substitute a target. */
 export function recognitionGroupedPeriodTarget(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):Period|null{
   if(!currentLedgerBasis(source,basis)||!ledgerRefreshParentPin(basis)||
     !continuation.test(source.evidence.text)&&!civilContinuation.test(source.evidence.text))return null;
@@ -1032,8 +1039,8 @@ export function recognitionGroupedPeriodTarget(source:RecognitionExtractionSourc
     const {edits}=parse(source.evidence,today,budget,'edit');
     const exact=new Map(edits.map(e=>[recognitionDigest(e.period),e.period]));
     if(exact.size!==1)return null;
-    const target=exact.values().next().value!;
-    return 'month' in target||rejectPeriod(target,today,basis.timezone,budget)?null:target;
+    const target=groupedPeriodReplacement(exact.values().next().value!,today);
+    return !target||rejectPeriod(target,today,basis.timezone,budget)?null:target;
   }catch(error){reason(error);return null;}
 }
 
@@ -1126,13 +1133,19 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
     if (!isIssuedRecognitionExtractionSource(source) || !isIssuedRecognitionLedgerHead(head, source.frame))
       return unresolved('unavailable_ledger_head');
     if(head.groupedDimension){
-      if(head.bankId||head.merchantRegroup||'month' in edit.period||isDeepStrictEqual(edit.period,head.period)||
-         !ledgerRefreshParentPin(basis)||head.metric!=='income'&&head.metric!=='expenses')
+      if(head.bankId||head.merchantRegroup||!ledgerRefreshParentPin(basis)||head.metric!=='income'&&head.metric!=='expenses')
         return unresolved('unproved_grouped_period_edit');
-      const change={op:'set',target:periodSlotAlias,value:edit.period};
+      const target=groupedPeriodReplacement(edit.period,today);
+      if(!target||isDeepStrictEqual(target,head.period))return unresolved('unproved_grouped_period_edit');
+      // Explicit bounds already passed the same test before reading the head.
+      if('month' in edit.period){
+        const rejected=rejectPeriod(target,today,basis.timezone,budget);
+        if(rejected)return unresolved(rejected);
+      }
+      const change={op:'set',target:periodSlotAlias,value:target};
       const task={context:{mode:'edit',ref:headAlias,changes:[change]}};
       return prove('grouped_period_edit',source,task,
-        {...ledgerNode(head.metric,edit.period,false,head.groupedDimension==='merchant'?'merchant':true),id:groupedLedgerPeriodEditRoot},[
+        {...ledgerNode(head.metric,target,false,head.groupedDimension==='merchant'?'merchant':true),id:groupedLedgerPeriodEditRoot},[
           {id:'edit-mode',atom:editMode,...edit.marker},{id:'edit-root',atom:editRoot,...edit.marker},
           {id:'edit-period',atom:editPeriod(change),...edit.periodSpan},
         ],budget,head);

@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {readAcceptanceBytes} from '../../../scripts/analyzer-acceptance-input.ts';
 import {public10aCandidates} from './recognition-public-10a-selection.ts';
 import {literalZeroBaseDiagnosticLane,publicCandidateLiteralZeroBase} from './recognition-public-10a-candidate-zero-base.ts';
+import {publicCandidateArchiveClosedExpense} from './recognition-public-10a-closed-window.ts';
 import {literalPercentDiagnosticLane,publicCandidateLiteralPercent,freshTopicPercentDiagnosticLane,publicCandidateFreshTopicPercent} from './recognition-public-10a-candidate-percent.ts';
 
 export const publicCandidatesDatasetPin='7cf38884f4e751c6f0ec6ac3cace9984312ccf8a4de3e9b3c17f4bcfee6693b2';
@@ -31,6 +32,7 @@ export const candidateReadDialogueSupported=(id:string)=>/^CAN-D(?:07-0[1-3]|05-
 const verifiedZeroBaseSource=new WeakMap<object,ReadonlySet<string>>();
 const verifiedFreshTopicSource=new WeakMap<object,ReadonlySet<string>>();
 const verifiedDialogueSource=new WeakMap<object,ReadonlySet<string>>();
+const verifiedClosedExpenseOpenings=new WeakMap<object,ReadonlySet<string>>();
 const verifiedClockCases=new WeakMap<object,ReadonlyMap<string,OriginalCalendarCase>>();
 const day=/^\d{4}-\d{2}-\d{2}$/u;
 export function originalArchiveCalendarCase(source:object,dataset:CandidateDataset,id:string):OriginalCalendarCase|null{
@@ -47,6 +49,12 @@ export const candidateFreshTopicPercentSupported=(kind:string,c:Candidate)=>kind
 const bounded=new Set(['CAN-O01-02','CAN-O02-01','CAN-O04-01','CAN-O06-01','CAN-O06-02','CAN-O06-03','CAN-O07-01']);
 export const candidateDiagnosticSupported=(id:string)=>isId.test(id)&&bounded.has(id.slice(0,-2));
 export const candidateArchiveCalendarSupported=(id:string)=>/^CAN-O03-0[1-6]-[12]$/u.test(id);
+export function candidateClosedExpenseOpeningSupported(c:Candidate,fixture:CandidateInput){
+ const first=c.turns[0];
+ return c.family===3&&/^CAN-[OD]03-0[1-6]-[12]$/u.test(c.id)&&c.turns.length===(c.id.startsWith('CAN-O')?1:4)&&
+  !!first&&Array.isArray(first.expect?.sideEffects)&&first.expect.sideEffects.length===0&&
+  !!publicCandidateArchiveClosedExpense(first.text,fixture);
+}
 
 export function readPublicCandidateInputs(directory:string){
  const base=realpathSync(directory);
@@ -92,6 +100,7 @@ export function readPublicCandidateInputs(directory:string){
  for(const d of ['candidate-1','candidate-2'] as const)approvedDatasets.set(deepFreeze(datasets[d]),d);
  const source={datasets:Object.freeze(datasets),cases:deepFreeze(cases),factSources:Object.fromEntries(Object.entries(factMap.facts).map(([field,x])=>[field,x.source]))};
  verifiedClockCases.set(source,archiveCases);verifiedDialogueSource.set(source,eligibleDialogues);
+ verifiedClosedExpenseOpenings.set(source,new Set(all.filter(c=>candidateClosedExpenseOpeningSupported(c,datasets[c.dataset])).map(c=>c.id)));
  verifiedFreshTopicSource.set(source,new Set(cases.filter(c=>c.lane===freshTopicPercentDiagnosticLane).map(c=>c.id)));
  verifiedZeroBaseSource.set(source,new Set(cases.filter(c=>c.lane===literalZeroBaseDiagnosticLane).map(c=>c.id)));
  Object.freeze(source);
@@ -117,6 +126,22 @@ export function selectedPublicReadDialogues(input:ReturnType<typeof readPublicCa
  if(!authorized||!candidateDataset(dataset)||ids.length===0||ids.length>4||new Set(ids).size!==ids.length||
    ids.some(id=>!candidateReadDialogueSupported(id)||!authorized.has(id)))return invalid();
  const selected=input.cases.filter(c=>c.dataset===dataset&&ids.includes(c.id)&&c.turns.length===4&&c.lane===publicCandidateDialogueLane);
+ if(selected.length!==ids.length)return invalid();
+ return selected;
+}
+
+/** First-turn evidence only, explicitly separate from the existing frozen
+ * clock and full-dialogue plan holds. Not a new runnable acceptance cohort. */
+export function publicCandidateClosedExpenseIds(input:ReturnType<typeof readPublicCandidateInputs>){
+ return [...(verifiedClosedExpenseOpenings.get(input)??[])];
+}
+export function selectedPublicClosedExpenseOpenings(input:ReturnType<typeof readPublicCandidateInputs>,dataset:CandidateDataset,ids:readonly string[]){
+ const allowed=verifiedClosedExpenseOpenings.get(input);
+ if(!allowed||!candidateDataset(dataset)||ids.length===0||ids.length>6||new Set(ids).size!==ids.length||
+  ids.some(id=>!allowed.has(id)))return invalid();
+ const selected=input.cases.filter(c=>c.dataset===dataset&&ids.includes(c.id)&&
+  (c.lane==='HOLD_FROZEN_CLOCK_AND_SOURCE'||c.lane==='HOLD_DIALOGUE_DRIVER')&&
+  !!publicCandidateArchiveClosedExpense(c.turns[0]!,input.datasets[dataset]));
  if(selected.length!==ids.length)return invalid();
  return selected;
 }
