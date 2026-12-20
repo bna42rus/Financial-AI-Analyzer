@@ -215,6 +215,82 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
   assert.equal(opened.statusCode,200,opened.body);
   return {...payer.body,chatId:opened.json().id,chatEpoch:opened.json().chatEpoch};
  }
+ await t.test('a local deposit edit pins one signed parent through recalculation, reload, replay and withdrawal',async()=>{
+  const chat=await openPayerChat();
+  const turn=(text:string)=>({...chat,id:randomUUID(),text});
+  const readState=(server:typeof app=app)=>request(server,'/finance/analyzer-state',{chatId:chat.chatId},payer.cookie);
+  const display=(result:Awaited<ReturnType<typeof readState>>,id:string)=>{
+   assert.equal(result.statusCode,200,result.body);
+   return result.json().chats.find((c:{id:string})=>c.id===chat.chatId)
+    .messages.find((m:{id:string})=>m.id===id);
+  };
+  const initial=turn('Вклад: сумма 10000 рублей; ставка 12% годовых; срок 2 месяца; капитализация: ежемесячная; ежемесячное пополнение 200 рублей');
+  const first=await request(app,route,initial,payer.cookie);
+  assert.equal(first.statusCode,200,first.body);
+  const capitalized=first.json().answer.calculation;
+  assert.equal(capitalized.endingMinor,'1060300');
+  const ambiguous=turn('А без капитализации?');
+  const inspect=await request(app,route,ambiguous,payer.cookie);
+  assert.equal(inspect.statusCode,409,inspect.body);
+  assert.equal(inspect.json().code,'ANALYZER_DEPOSIT_CONTINUATION_AMBIGUOUS');
+  assert.equal(display(await readState(),initial.id).recognitionDisplay.kind,'current_verified');
+  const edit=turn('Пересчитай без капитализации.');
+  const foreign=await request(app,route,edit,entitledButRetired.cookie);
+  assert.equal(foreign.statusCode,409,foreign.body);
+  const changed=await request(app,route,edit,payer.cookie);
+  assert.equal(changed.statusCode,200,changed.body);
+  const reply=changed.json(),recalculated=reply.answer.calculation;
+  assert.equal(reply.result.understandingCalls,0);
+  assert.equal(reply.result.status,'ok');assert.equal(recalculated.endingMinor,'1060200');
+  assert.equal(recalculated.interestMinor,'20200');
+  assert.deepEqual(recalculated.input,{...capitalized.input,capitalization:false});
+  assert.equal(recalculated.contributedMinor,capitalized.contributedMinor);
+  const visible=display(await readState(),edit.id);
+  assert.equal(visible.recognitionDisplay.kind,'current_verified');assert.deepEqual(visible.answer.calculation,recalculated);
+  const hidden=display(await readState(defaultApp),edit.id);
+  assert.equal(hidden.recognitionDisplay.kind,'historical_unavailable');assert.equal(hidden.answer.calculation,undefined);
+  const replay=await request(app,route,edit,payer.cookie);
+  assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
+  assert.deepEqual(replay.json().answer,reply.answer);
+  // A current child message must not lend authority to its missing parent, even for read-only rendering.
+  assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+   ['recognition-payer',initial.id])).rowCount,1);
+  const lost=display(await readState(),edit.id);
+  assert.equal(lost.recognitionDisplay.kind,'historical_unavailable');assert.equal(lost.answer.calculation,undefined);
+  const refused=await request(app,route,edit,payer.cookie);assert.equal(refused.statusCode,409,refused.body);
+  assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE id=$1',[ambiguous.id])).rows[0].n,0);
+ });
+ await t.test('local multi-field loan clarification keeps currency unresolved and consumes only its signed parent',async()=>{
+  const chat=await openPayerChat(),turn=(text:string)=>({...chat,id:randomUUID(),text});
+  const readState=()=>request(app,'/finance/analyzer-state',{chatId:chat.chatId},payer.cookie);
+  const post=(body:ReturnType<typeof turn>,cookie=payer.cookie)=>request(app,route,body,cookie);
+  const message=(response:Awaited<ReturnType<typeof readState>>,id:string)=>{
+   assert.equal(response.statusCode,200,response.body);
+   return response.json().chats.find((c:{id:string})=>c.id===chat.chatId).messages.find((m:{id:string})=>m.id===id);
+  };
+  const initial=turn('Кредит на 15 лет');
+  const first=await post(initial);assert.equal(first.statusCode,200,first.body);
+  assert.equal(first.json().answer.notice?.code,'ANALYZER_LOAN_TERMS_REQUIRED');
+  assert.equal(first.json().result.planDigest,null);assert.equal(first.json().result.understandingCalls,0);
+  assert.equal(message(await readState(),initial.id).recognitionDisplay.kind,'current_verified');
+  const unknown=turn('500к, 0%'),currency=await post(unknown);
+  assert.equal(currency.statusCode,200,currency.body);
+  assert.equal(currency.json().answer.notice.code,'ANALYZER_LOAN_CURRENCY_REQUIRED');assert.equal(currency.json().result.planDigest,null);
+  assert.equal(message(await readState(),initial.id).recognitionDisplay.kind,'current_verified');
+  const filled=turn('500000 рублей, 0%');
+  const foreign=await post(filled,entitledButRetired.cookie);assert.equal(foreign.statusCode,409,foreign.body);
+  const done=await post(filled);assert.equal(done.statusCode,200,done.body);
+  const schedules=done.json().answer.report.sections.map((s:{calculation:{input:{payment:string};principalMinor:string;interestMinor:string;rows:unknown[]}})=>s.calculation);
+  assert.deepEqual(schedules.map((x:typeof schedules[number])=>[x.input.payment,x.principalMinor,x.interestMinor,x.rows.length]),
+   [['annuity','50000000','0',180],['differentiated','50000000','0',180]]);
+  assert.equal(done.json().result.understandingCalls,0);
+  assert.deepEqual(message(await readState(),filled.id).answer.report,done.json().answer.report);
+  const replay=await post(filled);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
+  assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+   ['recognition-payer',initial.id])).rowCount,1);
+  const lost=message(await readState(),filled.id);assert.equal(lost.recognitionDisplay.kind,'historical_unavailable');
+  assert.equal(lost.answer.report,undefined);assert.equal((await post(filled)).statusCode,409);
+ });
  await t.test('credit payments, principal and costs read distinct terminal amounts without asserting an unproved zero',async()=>{
   const chat=await openPayerChat();
   for(const [text,metric,total] of [

@@ -53,7 +53,7 @@ import { dailyLedgerExecutionKey, recognitionLedgerDailyMetadata } from './analy
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import { bindRecognitionCreditScopeEdit,bindRecognitionLoanModes,creditModeDisplay,creditModeExecutionKey,
   recognitionCreditModePorts,recognitionCreditScopeEdit } from './analyzer-recognition-loan-modes.ts';
-import { bindRecognitionLedgerComparison, recognitionLedgerComparisonKey, recognitionLedgerComparisonOutput,
+import { bindRecognitionLedgerPairComparison, recognitionContextPair, bindRecognitionLedgerComparison, recognitionLedgerComparisonKey, recognitionLedgerComparisonOutput,
   recognitionLedgerComparisonPorts, recognitionLedgerComparisonText } from './analyzer-recognition-ledger-comparison.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import { boundAmountOutsideDomain } from './analyzer-recognition-execute.ts';
@@ -162,10 +162,10 @@ export function createRecognitionHttpTestRuntime(
   // operations as local composition. A model or a fixture cannot be attached.
   const deterministicOperations=options===deterministicRecognitionOperations;
   if(deterministicOperations&&mock)throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
-  if(options&&'writeDepositCapitalizationEdit' in options&&
+  if(options&&!deterministicOperations&&'writeDepositCapitalizationEdit' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeDepositCapitalizationEdit')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
-  if(options&&'writeLoanTermsClarification' in options&&
+  if(options&&!deterministicOperations&&'writeLoanTermsClarification' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeLoanTermsClarification')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
@@ -529,7 +529,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   if(context.loanTermsC10){
     if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionLoanTermsHttp}=await import('./analyzer-recognition-loan-terms-http.ts');
-    return executeRecognitionLoanTermsHttp(context,deadline,beforePublication);
+    return executeRecognitionLoanTermsHttp(context,deadline,deploymentScope,beforePublication);
   }
   if(context.expenseCategoryProof||runtime.expenseCategoryFixture?.requestId===requestId){
     const grant=context.expenseCategoryProof;
@@ -786,7 +786,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(isolatedBranches)proofs=[...isolatedBranches.ready];
           }
         } else {
-          const compared = bindRecognitionLedgerComparison(issuedSource, frame.basis, budget);
+          const explicit = bindRecognitionLedgerComparison(issuedSource, frame.basis, budget);
+          const compared = explicit.status==='proven'?explicit:await bindRecognitionLedgerPairComparison(issuedSource,frame.basis,context.readRecognitionLedgerPair,budget);
           if (compared.status === 'proven') {
             comparison = compared;
             registeredGraphPorts = recognitionLedgerComparisonPorts(compared, ledger);
@@ -1003,6 +1004,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
         // Reconfirm the same private head at the execution fence; C10 also
         // checks it in the final guarded publication transaction.
+        if(comparison){const pair=recognitionContextPair(comparison);if(pair&&await context.readRecognitionLedgerPair?.()!==pair)return false;}
         if (proofs.some(p => p.mode === 'edit') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
         plan = envelope;
         if (captureStage && proofs[0]) {
@@ -1113,6 +1115,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           }
           answer={registryVersion,mode:'deterministic',text};
         }
+        if(recognitionContextPair(comparison))answer={...answer,followUp:true};
       } else answer=answerFrom(staged,dispatched,proofs);
       // Fail closed rather than guarantee a replayable partial or secondary
       // output for this lane. The ordinary store still checks its live CAS.

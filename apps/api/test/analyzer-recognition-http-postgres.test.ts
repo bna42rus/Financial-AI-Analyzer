@@ -1644,28 +1644,28 @@ test('the explicit formula route cannot infer undeclared variables or silently d
   }
 });
 
-async function comparisonFixture(month:'10'|'11'|'02',minor:string,year='2023',signed=true) {
-  const operation=await addIncome(year+'-'+month+'-15',minor);
+async function comparisonFixture(month:'10'|'11'|'02',minor:string,year='2023',signed=true,user='first') {
+  const operation=await addIncome(year+'-'+month+'-15',minor,user);
   const from=year+'-'+month+'-01',through=year+'-'+month+'-'+(month==='10'?'31':month==='02'?'28':'30');
-  const files=await within('first',async db=>{
-    const workspace=await financeView(db,'first'),batch=randomUUID(),files:string[]=[];
+  const files=await within(user,async db=>{
+    const workspace=await financeView(db,user),batch=randomUUID(),files:string[]=[];
     const synthetic:Parameters<ReturnType<typeof syntheticRecognitionCalendar>['record']>[3][number][]=[];
-    const row=(await db.query("SELECT o.account_id,o.id FROM finance.source_observation o JOIN finance.transaction t ON t.user_id=o.user_id AND t.source_observation_id=o.id WHERE t.user_id='first' AND t.id=$1",[operation])).rows[0];
-    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('e',64),'{}','completed')",[batch,workspace.generation,randomUUID()]);
+    const row=(await db.query("SELECT o.account_id,o.id FROM finance.source_observation o JOIN finance.transaction t ON t.user_id=o.user_id AND t.source_observation_id=o.id WHERE t.user_id=$2 AND t.id=$1",[operation,user])).rows[0];
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($4,$1,$2,$3,repeat('e',64),'{}','completed')",[batch,workspace.generation,randomUUID(),user]);
     for (const [i,account] of workspace.accounts.entries()){
       const file=randomUUID(), used=Number(account.id===row.account_id);
       files.push(file);
       await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
         statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
-        VALUES('first',$1,$2,$3,'tbank',$4,$5,false,$6,$7,'operation',$5,true,$8)`,
-        [file,batch,i+1,file.replace(/-/gu,'').repeat(2),used,from,through,used?null:account.id]);
+        VALUES($9,$1,$2,$3,'tbank',$4,$5,false,$6,$7,'operation',$5,true,$8)`,
+        [file,batch,i+1,file.replace(/-/gu,'').repeat(2),used,from,through,used?null:account.id,user]);
       if(used)await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
-        VALUES('first',$1,$2,1,'imported','existing',$3,'bank_account',repeat('d',64),'credit')`,[randomUUID(),file,row.id]);
+        VALUES($4,$1,$2,1,'imported','existing',$3,'bank_account',repeat('d',64),'credit')`,[randomUUID(),file,row.id,user]);
       const date={precision:'day',date:year+'-'+month+'-15'};
       synthetic.push({fileId:file,accountId:account.id,from,through,
        rows:used?[{ordinal:1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:minor}]:[]});
     }
-    if(signed)await syntheticRecognitionCalendar(config.assistantProvider!).record(db,'first',workspace.generation,synthetic);
+    if(signed)await syntheticRecognitionCalendar(config.assistantProvider!).record(db,user,workspace.generation,synthetic);
     return files.sort();
   });
   return {files,operation};
@@ -3346,6 +3346,83 @@ test('public glossary natural parser receives one public term and exact safe inq
   }finally{await server.close();}
 });
 
+test('adjacent authorized totals recompute chronologically and both signed parents remain mandatory',async t=>{
+  // Isolate the quota for this diagnostic: no user-facing limit is relaxed.
+  const user='adjacent-period-test',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  t.after(()=>server.close());
+  await comparisonFixture('10','12500','2023',true,user);
+  await comparisonFixture('11','20000','2023',true,user);
+  const send=(app:typeof server,body:Awaited<ReturnType<typeof request>>,using=cookie)=>route(app,body,using);
+  // The implicit operator names no operand. Two signed adjacent single reads,
+  // the latter a genuine period edit, supply recipes only, never prior values.
+  const ask=async(question:string)=>request(server,question,cookie,owner.generation);
+  const chain=async(a:string,b:string)=>{
+    const one=await ask(a),first=await send(server,one);assert.equal(first.statusCode,200,first.body);
+    const two=nextTurn(one,b),second=await send(server,two);assert.equal(second.statusCode,200,second.body);
+    return {one,two,first:first.json(),second:second.json()};
+  };
+  for(const [a,b,verb] of [
+   ['октябрь','ноябрь','Сравни'],['ноябрь','октябрь','Сопоставьте оба периода!']
+  ]){
+   const {two,first,second}=await chain('Доходы за '+a+' 2023 года','А за '+b+'?');
+   assert.equal(first.result.status,'ok');assert.equal(second.answer.followUp,true);
+   const three=nextTurn(two,verb!),seen=await beginLocalRecognitionHttpObservation(pg.owner,user,three);
+   const response=await send(server,three);assert.equal(response.statusCode,200,response.body);
+   const r=response.json();assert.equal(r.result.status,'ok',response.body);
+   assert.equal(r.answer.followUp,true);assert.equal(r.result.understandingCalls,0);
+   assert.match(r.answer.text,/второй период минус первый\): 75,00 ₽/u);
+   const captured=await seen(response,observedStages.get(three.id));
+   const delta=captured.evidence.execution?.outputs[0]?.outputs[0]?.fact;assert.ok(delta?.quality==='exact');
+   assert.deepEqual(delta.provenance.orderedMinor,['12500','20000']);
+   assert.deepEqual(captured.evidence.plan?.bindings.map(b=>b.proof.version),
+    ['fresh_adjacent_ledger_comparison/1','fresh_adjacent_ledger_comparison/1']);
+   assert.equal(captured.financialBeforeHash,captured.financialAfterHash);
+   const replay=await send(server,three);assert.equal(replay.statusCode,200,replay.body);
+   assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,r.answer);
+   const foreign=await send(server,three,foreignCookie);assert.notEqual(foreign.statusCode,200);assert.doesNotMatch(foreign.body,/75,00 ₽/u);
+   assert.equal(await reservations(three.id),0);
+  }
+  // Verified wording alone is not authority: two independent questions, one
+  // window repeated, a longer chain or an added qualifier cannot grant a pair.
+  for(const [a,b,last] of [
+   ['Доходы за октябрь 2023','Доходы за ноябрь 2023','Сравни'],
+   ['Доходы за октябрь 2023','А за октябрь?','Сопоставь их'],
+   ['Доходы за октябрь 2023','А за ноябрь?','Сравни их без зарплаты'],
+  ]){
+   const {two}=await chain(a!,b!);
+   const three=nextTurn(two,last!),denied=await send(server,three);
+   assert.equal(denied.statusCode,200,denied.body);assert.equal(denied.json().result.planDigest,null,last);
+  }
+  const unsigned=await chain('Расходы за октябрь 2026','А за ноябрь?');
+  assert.equal(unsigned.first.result.status,'partial');assert.equal(unsigned.second.result.status,'partial');
+  const unconfirmed=await send(server,nextTurn(unsigned.two,'Сопоставь их'));
+  assert.equal(unconfirmed.statusCode,200,unconfirmed.body);assert.equal(unconfirmed.json().result.status,'unavailable');
+  assert.ok(unconfirmed.json().result.planDigest);assert.equal(unconfirmed.json().answer.followUp,true);
+  assert.doesNotMatch(unconfirmed.json().answer.text,/\d+[,.]\d+ ₽/u);
+  // Check wider or stale ancestry before any amount is published: no choosing
+  // two from a sequence of three, and losing the pinned origin at C10 revokes both.
+  const multiple=await chain('Доходы за октябрь 2023','А за ноябрь?');
+  const more=nextTurn(multiple.two,'А за октябрь?');assert.equal((await send(server,more)).json().answer.followUp,true);
+  const ambiguous=await send(server,nextTurn(more,'Сопоставь их'));
+  assert.equal(ambiguous.statusCode,200,ambiguous.body);assert.equal(ambiguous.json().result.planDigest,null);
+  const race=await chain('Доходы за октябрь 2023','А за ноябрь?');
+  const lost=nextTurn(race.two,'Сравни эти периоды'),late=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,async()=>{
+    assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,race.one.id])).rowCount,1);
+  },rememberStages));
+  try{
+   const denied=await send(late,lost);assert.equal(denied.statusCode,409,denied.body);
+   assert.equal(await messages(lost.id),0);assert.equal(await reservations(lost.id),0);
+  }finally{await late.close();}
+  const replayChain=await chain('Доходы за ноябрь 2023','А за октябрь?');
+  const wasCurrent=nextTurn(replayChain.two,'Сопоставь их');
+  assert.equal((await send(server,wasCurrent)).json().result.status,'ok');
+  await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,replayChain.two.id]);
+  const noReplay=await send(server,wasCurrent);
+  assert.equal(noReplay.statusCode,409,noReplay.body);assert.doesNotMatch(noReplay.body,/75,00 ₽/u);
+});
+
 test('exact authenticated ledger comparison computes two fresh totals and signed delta with both statement scopes', async()=>{
   const text='Сравни доходы за октябрь 2023 года и ноябрь 2023 года';
   const left=await comparisonFixture('10','12500');
@@ -3727,6 +3804,57 @@ test('authenticated credit accounting scenarios use the same observed book and l
   assert.equal(unavailableHead.json().result.planDigest,null,'an unavailable immediate head cannot reopen an older good calculation');
 
  }finally{await server.close();}
+});
+
+test('credit terminal parts give distinct day sums and fee zero requires signed coverage',async t=>{
+ const {seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const user='credit-components-day',seed=await seedHttpActor(user,undefined,true,true);
+ const ids=await within(user,db=>seedAnalyzerCreditLedger(db,user));
+ const cookie=await signIn(user);
+ const server=await createServer({...config,analyzerNextEmails:[user+'@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ t.after(()=>server.close());
+ const actor={user,cookie,generation:seed.generation,server};
+ const before=await financeHash(user);
+ for(const [text,metric,value] of [
+  ['Посчитай все списания по кредиту за 10 октября 2026','loan_payments','4000000'],
+  ['Покажи погашение тела кредита за 10 октября 2026','loan_principal','3000000'],
+  ['Покажи затраты по кредиту за 10 октября 2026','loan_costs','1000000'],
+  ['Покажи сумму комиссий за 10 октября 2026','fees','200000'],
+  ['Покажи сумму расходов за 10 октября 2026','expenses','2500000'],
+ ] as const){
+  const {requestBody,reply,artifacts}=await checkedLocal(text,0,actor);
+  assert.equal(reply.result.status,'partial');
+  assert.equal(reply.answer.query.metric,metric);
+  assert.deepEqual(reply.answer.query.filter,{from:'2026-10-10',through:'2026-10-10'});
+  assert.equal(reply.answer.analysis.value,value);
+  const selection=artifacts.evidence.selectionCoverage!;
+  assert.deepEqual(selection.operationIds,[...ids.values()].sort());
+  assert.equal(selection.binding.metric,metric);
+  assert.equal(selection.binding.sum,value);
+  assert.equal(await reservations(requestBody.id),0);
+ }
+ const ambiguous=await request(server,'Покажи комиссии за 10 октября 2026',cookie,seed.generation);
+ const refused=await route(server,ambiguous,cookie);
+ assert.equal(refused.statusCode,200,refused.body);
+ // The actual workspace also contains the category «Комиссии»; never
+ // silently replace the requested category with an all-ledger metric.
+ assert.equal(refused.json().result.planDigest,null);
+ assert.equal(refused.json().answer.analysis,undefined);
+ assert.equal(await reservations(ambiguous.id),0);
+ const empty='Покажи сумму комиссий за 29 февраля 2020';
+ const unknown=await checkedLocal(empty,0,actor);
+ assert.equal(unknown.reply.result.status,'unavailable');
+ assert.equal(unknown.reply.answer.analysis,undefined);
+ const files=await seedEmptyCoverage('2020-02-29','2020-02-29',true,user);
+ const reconciled=await checkedLocal(empty,0,actor);
+ assert.equal(reconciled.reply.result.status,'ok');
+ assert.equal(reconciled.reply.answer.analysis.value,'0');
+ assert.equal(reconciled.reply.answer.query.metric,'fees');
+ assert.deepEqual(reconciled.reply.answer.query.filter,{from:'2020-02-29',through:'2020-02-29'});
+ const linked=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+  [user,reconciled.requestBody.id])).rows.map(r=>r.file_id);
+ assert.deepEqual(linked,files);
+ assert.equal(await financeHash(user),before);
 });
 
 test('credit mode comparison publishes zero only for an authenticated empty window',async t=>{

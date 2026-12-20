@@ -27,8 +27,10 @@ export type RecognitionLoanTermsC10=Readonly<{source:RecognitionExtractionSource
 )>;
 export type RecognitionLoanTermsParent=ReadParent;
 const hash=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$(?![\s\S])/u.test(x);
-const forbidden=['cashInspectionView','loanScheduleView','plannedObligationView','savingsTargetEdit','sectionChainEdit','sectionChainRestore',
- 'purchaseAmountAdapter','expenseLoanFixture','clarificationProtocol','clarificationTargetDigest','legacyReadSettingsRevision'];
+// A new adapter/authority marker must never be accepted merely because this
+// version predates it. Both opening and continuation use the same closed base.
+const termsKeys=new Set(['checkpointMac','checkpointHead','recognitionScopeVersion','erasureRevision',
+ 'globalRevision','dataRevision','accessRevision','timezone','loanTermsVersion','loanTermsTargetDigest']);
 const currencyAnswer:Answer={registryVersion,mode:'clarification',notice:{kind:'clarification',code:'ANALYZER_LOAN_CURRENCY_REQUIRED'},
  text:'Укажите сумму кредита с валютой, например «500 000 ₽». Без валюты не могу рассчитать график.'};
 const loan=recognitionNativeCalculator('loan')!;
@@ -43,7 +45,7 @@ export function validLoanTermsExpected(e:Expected,publication:boolean){
  const versionMarked=Object.hasOwn(e,'loanTermsVersion'),targetMarked=Object.hasOwn(e,'loanTermsTargetDigest');
  if(!versionMarked&&!targetMarked)return true;
  return publication && e.loanTermsVersion===loanTermsGapVersion && e.recognitionScopeVersion===1&&pgRevision(e.erasureRevision)&&
-  !forbidden.some(k=>Object.hasOwn(e,k))&&(targetMarked?hash(e.loanTermsTargetDigest)&&!!loanTermsParentPin(e):
+  Reflect.ownKeys(e).every(k=>typeof k==='string'&&termsKeys.has(k))&&(targetMarked?hash(e.loanTermsTargetDigest)&&!!loanTermsParentPin(e):
   e.checkpointHead===null&&e.checkpointMac===null);
 }
 export function explicitLoanTermsNode(result:RecognitionLoanTermsResolution):VerifiedRecognitionNode|null{

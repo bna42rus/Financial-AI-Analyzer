@@ -9,12 +9,20 @@ export const recognitionLedgerSumLabels=Object.freeze({
  loan_payments:'Выплаты по кредитам',
  loan_principal:'Погашение основного долга',
  loan_costs:'Затраты по кредитам',
+ fees:'Комиссии',
 } as const);
 export type RecognitionLedgerSumMetric=keyof typeof recognitionLedgerSumLabels;
 export function isRecognitionLedgerSumMetric(value:unknown):value is RecognitionLedgerSumMetric{
  return typeof value==='string'&&Object.hasOwn(recognitionLedgerSumLabels,value);
 }
 export type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
+/** Metadata only from the last two adjacent signed, single-total publications.
+ * No amount, row, user text, or standalone authority crosses this boundary. */
+export type RecognitionLedgerPeriodPair=Readonly<{
+ metric:RecognitionLedgerSumMetric;
+ periods:readonly [Readonly<{start:string;end:string}>,Readonly<{start:string;end:string}>];
+ chain:readonly [RecognitionCheckpoint,RecognitionCheckpoint];
+}>;
 export const loanTermsGapVersion='cashneuro-recognition-fixed-product-gap/1' as const;
 export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-gap/2';
 export const savingsHorizonClarificationNotice='ANALYZER_SAVINGS_HORIZON_REQUIRED';

@@ -6,6 +6,31 @@ import { nativeGoalBudgetRecognitionPresentation } from '../../../packages/analy
 import { CalculatorDetails } from './CalculatorDetails';
 import { recognitionNativeLead } from './recognition-native-lead';
 
+describe('independent savings alternatives details',()=>{
+ it('names the shared RUB base and all three reductions in original variant order without hiding any outcomes',()=>{
+  const value=calculateFinancial({kind:'savings_alternatives',baseRubles:'1000.01',percentA:'17.25',percentB:'0',percentC:'100'});
+  if(!('metrics'in value)||value.kind!=='savings_alternatives')throw new Error('test expected savings alternatives');
+  const snapshot=structuredClone(value);
+  const html=renderToStaticMarkup(createElement(CalculatorDetails,{value,showChart:false}));
+  const details=html.slice(html.indexOf('<details>'),html.indexOf('</details>'));
+  const inputs=[['Общая исходная сумма для всех вариантов, ₽','1000.01'],['Сокращение расходов, вариант 1, %','17.25'],
+   ['Сокращение расходов, вариант 2, %','0'],['Сокращение расходов, вариант 3, %','100']] as const;
+  for(const [label,input] of inputs)expect(details).toContain(`<dt>${label}</dt><dd>${input}</dd>`);
+  expect(details).not.toMatch(/percentA|percentB|percentC|baseRubles/u);
+  const display=html.slice(0,html.indexOf('<details>'));
+  for(const i of [1,2,3]){
+   expect(display).toContain(`Сокращение, вариант ${i}`);
+   expect(display).toContain(`Экономия, вариант ${i}`);
+   expect(display).toContain(`Оставшиеся расходы, вариант ${i}`);
+  }
+  expect(display).toContain('<dt>Сокращение, вариант 2</dt><dd>0,00%</dd>');
+  expect(display).toContain('<dt>Сокращение, вариант 3</dt><dd>100,00%</dd>');
+  expect(details).toContain('применяются независимо к одной исходной сумме, не складываются');
+  expect(details).toContain('должна исключать защищённые расходы');
+  expect(value).toEqual(snapshot);
+ });
+});
+
 describe('goal budget display',()=>{
  it('shows signed amounts once with human labels, exact conventions and no contradictory goal wording',()=>{
   const value=calculateFinancial({kind:'goal_budget_gap',targetRubles:'1000.01',initialRubles:'1000.01',annualRatePercent:'0',
@@ -21,7 +46,7 @@ describe('goal budget display',()=>{
    'Чистый доход, расходы и отдельные обязательства одинаковы каждый месяц.',
    'Новый взнос на цель не входит в исходные расходы.',
   ]) expect(html.split(label)).toHaveLength(2);
-  expect(html).not.toMatch(/monthlyOtherCommitmentsRubles|monthlyIncomeRubles|Недостаёт в месяц для цели/);
+  expect(html).not.toMatch(/monthlyOtherCommitmentsRubles|monthlyIncomeRubles|Недостаёт в месяц для цели|вариант 1/u);
   expect(html).not.toContain(lead.text);
   expect(lead.text).toContain('цель уже покрыта');
   expect(lead.text).not.toMatch(/\d|₽|капитализируются/);

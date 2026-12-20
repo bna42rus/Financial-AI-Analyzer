@@ -216,7 +216,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const owned=await db.query('SELECT id FROM finance.transaction WHERE user_id=$1 AND id=ANY($2::uuid[]) FOR KEY SHARE',[userId,dependencies]);
   if(owned.rowCount!==dependencies.length)fail('DEPENDENCY_UNAVAILABLE');
  };
- const readPublication=async(db:PoolClient,row:{
+ const readRawPublication=async(db:PoolClient,row:{
   id:string;chat_id:string;chat_epoch:string;generation:string;state:string;
   request:{body:{id:string;text:string};binding?:unknown;recognition?:{publication?:string;certificate?:string}};
   expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string;reply:unknown;
@@ -512,7 +512,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!isStrictCalculatorProtocol(pending.version)&&pending.version!=='cashneuro-recognition-scalar-gap/1')return fail('AI_STATE_CHANGED');
   return {pending,digest:recognitionDigest(pending),checkpoint:prior.checkpoint,originalLength:prior.recordedSourceLength,originalBasis:prior.recordedBasis};
  };
- const readPublicationHead=async(db:PoolClient,checkpoint:RecognitionCheckpoint,forNewRequest=false)=>{
+ const readAtCheckpoint=async(db:PoolClient,checkpoint:RecognitionCheckpoint,forNewRequest:boolean,raw:boolean):Promise<Awaited<ReturnType<typeof readRawPublication>>|null>=>{
   const head=(await db.query(`SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"
    FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2`,[userId,checkpoint.head])).rows[0];
   if(!head)return null;
@@ -523,10 +523,62 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    (head.expected?.recurringHistoryAdapter===recurringHistoryAdapterVersion||head.expected?.expenseCategoryAdapter===expenseCategoryAdapterVersion||head.expected?.purchaseAmountAdapter===purchaseAmountAdapterVersion||head.expected?.expenseLoanFixture===recognitionExpenseLoanWindowVersion||
     head.expected?.plannedObligationView===recognitionPlannedObligationIntent&&head.reply?.answer?.text===recognitionPlannedObligationPlaceholder))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
-  const result=await readPublication(db,head);
+  const result=raw?await readRawPublication(db,head):await readPublication(db,head);
   return isDeepStrictEqual(result.checkpoint,checkpoint)?result:null;
  };
 
+
+ // The externally callable reader always applies replay policy. A raw opening is
+ // private to the strictly bounded operand interpreter below.
+ const readPublicationHead=(db:PoolClient,checkpoint:RecognitionCheckpoint,forNewRequest=false)=>
+  readAtCheckpoint(db,checkpoint,forNewRequest,false);
+ /** Only the adjacent signed pair behind an actual period edit is a pair of operands.
+  * In particular, two unrelated totals, a third edit in a series, grouping,
+  * a prior model answer, an equal/overlapping window or changed scope cannot
+  * be resolved by scanning farther back in the conversation. */
+ const ledgerPeriodPair=async(db:PoolClient,edited:Awaited<ReturnType<typeof readRawPublication>>,basis:JsonObject):
+  Promise<import('./analyzer-recognition-read-contract.ts').RecognitionLedgerPeriodPair|null>=>{
+  if(!recognitionHasUnfilteredLedgerScope(basis)||!pgRevision(basis.erasureRevision)||
+     edited.checkpoint.head!==basis.checkpointHead||edited.checkpoint.mac!==basis.checkpointMac||
+     edited.stored.reply.answer.followUp!==true)return null;
+  const eligible=(r:typeof edited)=>!r.callState&&r.stored.reply.result.understandingCalls===0&&
+   r.stored.reply.answer.mode==='deterministic'&&r.recordedBasis.certificate===recognitionDigest(null)&&
+   recognitionHasUnfilteredLedgerScope(r.recordedBasis)&&r.recordedBasis.globalSnapshotDigest===basis.globalSnapshotDigest&&
+   ['ownerId','generation','chatId','chatEpoch','dataRevision','accessRevision','globalRevision','erasureRevision','timezone','anchorAt','periodStart']
+     .every(k=>r.recordedBasis[k]===basis[k])&&Number.isFinite(Date.parse(r.recordedAt))&&
+   typeof basis.asOf==='string'&&Date.parse(r.recordedAt)<=Date.parse(basis.asOf);
+  const recent=eligible(edited)&&ledgerRecipeFromPublication(edited);
+  const pin={version:recognitionCheckpointVersion,head:edited.recordedBasis.checkpointHead,mac:edited.recordedBasis.checkpointMac};
+  if(!recent||!isRecognitionCheckpoint(pin)||pin.head===edited.checkpoint.head)return null;
+  const initial=await readAtCheckpoint(db,pin,false,true);
+  if(!initial||!eligible(initial)||Date.parse(initial.recordedAt)>Date.parse(edited.recordedAt)||
+     initial.stored.reply.answer.followUp!==undefined)return null;
+  const first=ledgerRecipeFromPublication(initial);
+  if(!first||first.metric!==recent.metric)return null;
+  const [a,b]=first.period.start<recent.period.start?[first.period,recent.period]:[recent.period,first.period];
+  if(a.end>b.start)return null;
+  return Object.freeze({metric:recent.metric,periods:Object.freeze([a,b] as const),
+   chain:Object.freeze([Object.freeze({...initial.checkpoint}),Object.freeze({...edited.checkpoint})] as const)});
+ };
+ // Reopen both authenticated recipes for replay/transcript as well as dispatch.
+ // Raw reads here are bounded to two rows; only singleton ledger publications
+ // surviving the strict recipe validator may be operands, never a comparison.
+ const readPublication=async(db:PoolClient,row:Parameters<typeof readRawPublication>[1]):Promise<Awaited<ReturnType<typeof readRawPublication>>>=>{
+  const verified=await readRawPublication(db,row);
+  const staged=verified.stored.staged;
+  if(verified.stored.reply.answer.followUp===true&&staged.outcomes.length===3&&
+     staged.outcomes.some(o=>o.nodes?.some(n=>n.operation==='compare'))){
+   const b=verified.recordedBasis,pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
+   const edited=isRecognitionCheckpoint(pin)&&await readAtCheckpoint(db,pin,false,true);
+   const pair=edited&&await ledgerPeriodPair(db,edited,b);
+   if(!pair||!pair.periods.every((p,i)=>{
+    const node=staged.outcomes[i]?.nodes?.[0];
+    return !!node&&node.operation==='sum'&&!node.visible&&node.parameters?.['analysis.metric']===pair.metric&&
+     isDeepStrictEqual(node.conditions,{rows:{field:'period',op:'eq',value:p}});
+   }))return fail('AI_STATE_CHANGED');
+  }
+  return verified;
+ };
  const loanTermsParent=(prior:Awaited<ReturnType<typeof readPublication>>)=>loanTermsParents.get(prior)??null;
  const loanTermsPredecessorLive=async(db:PoolClient,child:Awaited<ReturnType<typeof readPublication>>)=>{
   const pin=loanTermsParentPin(child.expected);
@@ -781,5 +833,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(error){close();throw error;}
   close();return null;
  };
- return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,prepareDepositEdit,depositEditParent,depositEditPredecessorLive,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,historicalDisplay};
+ return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,prepareDepositEdit,depositEditParent,depositEditPredecessorLive,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

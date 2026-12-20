@@ -11,7 +11,7 @@ import { recognitionLedgerSumLabels } from './analyzer-recognition-read-contract
 import type { RecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 import { recognitionExecutionDescriptors, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { dailyLedgerParameter, dailyLedgerSignature, recognitionDailyMeanCores } from './analyzer-recognition-ledger-daily.ts';
-import { recognitionCivilRangeCandidates } from './analyzer-recognition-civil-range.ts';
+import { recognitionExplicitCivilCandidates } from './analyzer-recognition-civil-range.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import type { RecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
@@ -129,7 +129,14 @@ const moneyPredicates: Readonly<Record<Metric, ReadonlySet<string>>> = {
   loan_payments: new Set(['выплатил по кредитам']),
   loan_principal: new Set(),
   loan_costs: new Set(),
+  fees: new Set(),
 };
+
+// A first-person singular pronoun qualifies the signed-in speaker, not a
+// separate owner filter. It may attach only to a registered, finite personal
+// money predicate (never a passive/plural, a count noun or someone else's name).
+const speakerMoneyPredicates=new Set(['потратил','потратила','истратил','истратил деньги',
+  'заработал','заработала']);
 
 const interval = (start: string, end: string): Period => ({ start, end });
 class CalendarRefusal extends Error {}
@@ -452,7 +459,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     }
     const localWindow=civilWindows.get(start);
     if(localWindow)append(localWindow.span.start,localWindow.span.end,localWindow.period);
-    for (const n of recognitionCivilRangeCandidates(evidence,budget,start,limit)) append(n.start,n.end,n.period);
+    for (const n of recognitionExplicitCivilCandidates(evidence,budget,start,limit,mode==='comparison_period')) append(n.start,n.end,n.period);
     return out;
   }
 
@@ -526,9 +533,10 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   for (const prefix of prefixes) {
     const sums = tokens(prefix.end, 'operation', sumKey).filter(x => !prefix.requiresAmount || provesAmount(x));
     for (const m of tokens(prefix.end, 'metric', metrics)) {
-      // These catalogued loan metrics denote money, including when a read
-      // verb requests the metric. A list/row request has its own grammar.
-      if(prefix.requiresAmount&&m.key!=='loan_payments'&&m.key!=='loan_principal'&&m.key!=='loan_costs')continue;
+      // These registered accounting metrics denote money. Keep an explicit
+      // sum for the broader income/expense display and never treat a list
+      // request as an aggregate.
+      if(prefix.requiresAmount&&(m.key==='income'||m.key==='expenses'))continue;
       // A compound dictionary form bearing an initial quantity marker is
       // not a plain metric; verify that its predicate really asks for money.
       if (!(byStart.get(m.start) ?? []).some(q => q.kind === 'marker' && q.key === 'request_quantity' && q.end < m.end))
@@ -539,6 +547,14 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       if (provesAmount(q)) for (const m of tokens(q.end, 'metric', metrics)) consumeMetric(m);
       const qForm = surface(text.slice(q.start, q.end)).replace(/[ \t\u00a0\u202f]+/gu, ' ');
       if (prefix.requiresAmount || !moneyInterrogatives.has(qForm)) continue;
+      const speaker=word(q.end,'я');
+      if(speaker!==null){
+        const only=word(speaker,'всего');
+        for(const m of tokens(only??speaker,'metric',metrics)){
+          const predicate=surface(text.slice(m.start,m.end));
+          if(speakerMoneyPredicates.has(predicate)&&moneyPredicates[m.key as Metric].has(predicate))consumeMetric(m);
+        }
+      }
       for (const m of [...tokens(q.end, 'metric', metrics), ...tokens(q.start, 'metric', metrics).filter(m => m.end > q.end)]) {
         const predicate = surface(text.slice(m.start === q.start ? skip(q.end) : m.start, m.end));
         if (moneyPredicates[m.key as Metric].has(predicate)) consumeMetric(m);

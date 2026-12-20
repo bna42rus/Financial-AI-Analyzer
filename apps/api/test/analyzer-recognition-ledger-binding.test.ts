@@ -36,6 +36,13 @@ test('general ledger grammar composes registered dictionary metric, aggregate, p
     expectPeriod(q, 'expenses', '2026-10-01', '2026-11-01');
   }
   expectPeriod('сколько заработано за ноябрь', 'income', '2026-11-01', '2026-12-01');
+  for(const [text,metric] of [
+    ['Сколько я потратил за октябрь?', 'expenses'],['сколько всего я заработала в октябре','income'],
+    ['сколько я всего истратил за октябрь 2026','expenses'],['сколько я заработал за октябрь','income'],
+  ] as const)expectPeriod(text,metric,'2026-10-01','2026-11-01');
+  for(const text of ['Сколько она потратила за октябрь','Сколько я потрачено за октябрь',
+    'Сколько я заработала за октябрь без премии','Сколько я потратил по чужому счёту за октябрь'])
+    assert.equal(result(text).status,'unresolved',text);
   expectPeriod('сколько потратили за октябрь', 'expenses', '2026-10-01', '2026-11-01');
   expectPeriod('сколько всего потратила за октябрь', 'expenses', '2026-10-01', '2026-11-01');
   expectPeriod('какая сумма доходов за ноябрь?', 'income', '2026-11-01', '2026-12-01');
@@ -53,6 +60,24 @@ test('loan payments, principal and costs have distinct registered money metrics'
   expectPeriod('Покажи расходы по кредиту за октябрь','loan_costs','2026-10-01','2026-11-01');
   for(const text of ['Покажи список кредитных платежей за октябрь','Покажи кредитные платежи по категориям за октябрь',
     'Покажи кредитные платежи за октябрь без процентов','Покажи расходы по кредиту за октябрь без страховки'])
+    assert.equal(result(text).status,'unresolved',text);
+});
+
+test('closed ledger periods compose a named civil day with registered accounting metrics',()=>{
+  const from='2026-10-10',until='2026-10-11';
+  expectPeriod('Посчитай все списания по кредиту за 10 октября 2026','loan_payments',from,until);
+  expectPeriod('Сумма комиссий за 10 октября 2026 года','fees',from,until);
+  expectPeriod('Покажи комиссии за октябрь 2026','fees','2026-10-01','2026-11-01');
+  expectPeriod('Доходы за 29 февраля 2024 года','income','2024-02-29','2024-03-01');
+  expectPeriod('Доходы за 31 декабря 2025','income','2025-12-31','2026-01-01');
+  expectPeriod('Сумма доходов за 01 января 2026','income','2026-01-01','2026-01-02');
+  const bare='10 октября 2026',source=sample(bare);
+  assert.deepEqual(readRecognitionLedgerComparisonPeriod(source,baseline,{id:'comparison-window',start:0,end:bare.length},b()),
+   {status:'proved_period',span:{start:0,end:bare.length},period:{start:from,end:until}});
+  for(const text of ['Покажи список комиссий за октябрь 2026','Покажи тариф комиссии за октябрь 2026',
+    'Покажи комиссии за октябрь 2026 без страховки','Комиссии за 10 октября','Комиссии за 10 октября 26',
+    'Комиссии за 31 сентября 2026','Комиссии за 29 февраля 2025','Комиссии за 1января 2026','Комиссии за 10 октября 0000',
+    'Комиссии за «10 октября 2026»','Комиссии за 10 октября 2026 годовых','Комиссии за 10 октября 2026 или ноябрь'])
     assert.equal(result(text).status,'unresolved',text);
 });
 

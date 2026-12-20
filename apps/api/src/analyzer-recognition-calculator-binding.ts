@@ -148,7 +148,17 @@ const hard = {schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:
 const arithmetic = new Set(['рассчитай','посчитай','вычисли','подсчитай','рассчитайте','посчитайте','рассчитать','посчитать','вычислить','подсчитать']);
 const nominal = new Map([['вклад','deposit'],['депозит','deposit'],['срочный вклад','deposit'],
   ['кредит','loan'],['заем','loan'],['займ','loan'],['потребительский кредит','loan']]);
-const generalOperations = new Set(['расчет вклада','расчет кредита','процент от суммы','доля от суммы']);
+const generalOperations = new Map([['расчет вклада','deposit'],['расчет кредита','loan'],['процент от суммы','percentage'],['доля от суммы','percentage']]);
+const loanNominals=[...nominal].filter(([,owner])=>owner==='loan').map(([name])=>name);
+const loanOperations=[...generalOperations].filter(([,owner])=>owner==='loan').map(([name])=>name);
+/** Cheap necessary (never sufficient) name check before loading the owner's
+ * catalog in C04. The real binder independently verifies whole-text coverage,
+ * registry atom/owner, safe slots, units, context and which fields are missing. */
+export function possibleRecognitionLoanTermsOpening(text:string){
+ const t=fold(text.trimStart()),edge=/^([^\s]+)\s+/u.exec(t);
+ const action=edge&&arithmetic.has(edge[1]!)?edge[0].length:0,subject=t.slice(action);
+ return loanNominals.some(title=>subject.startsWith(title))||action>0&&loanOperations.some(title=>subject.startsWith(title));
+}
 // Named hypothetical scenarios must consume the complete independent title
 // and each scalar cell. Do not select this mode for actual positions,
 // advice, transactions, forecasts, or an unexplained investment reference.

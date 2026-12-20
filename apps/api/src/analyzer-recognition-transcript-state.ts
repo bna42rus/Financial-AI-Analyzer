@@ -62,7 +62,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
   const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
   const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,testLoanTerms?.readSyntheticLoanTerms===true);
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
@@ -75,6 +75,12 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      }else if(verified.expected.loanScheduleView){
       view=await reader.loanScheduleAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
+     }else if(verified.expected.depositEdit){
+      // A child is not standalone: reopening verifies the parent's current authority and exact one-field delta.
+      if(await reader.depositEditPredecessorLive(db,verified)){
+       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
+       view=verified.stored.reply.answer;
+      }
      }else if(verified.expected.loanTermsVersion){
       if(!verified.expected.loanTermsTargetDigest||await reader.loanTermsPredecessorLive(db,verified)){
        await reader.guardGlobal(db,verified.expected,verified.inputGlobal);

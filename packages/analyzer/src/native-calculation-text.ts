@@ -35,6 +35,15 @@ export function nativeScenarioDisplayMetrics(r:Pick<ScenarioResult,'kind'|'input
 
 export function nativeScenarioInputLabel(kind:ScenarioResult['kind'],field:string,verifiedGoalBudget=false){
  if(kind==='cash_schedule'&&field==='initialRubles')return 'Остаток на начало плана, ₽';
+ if(kind==='savings_alternatives'){
+  switch(field){
+   case 'baseRubles': return 'Общая исходная сумма для всех вариантов, ₽';
+   case 'percentA': return 'Сокращение расходов, вариант 1, %';
+   case 'percentB': return 'Сокращение расходов, вариант 2, %';
+   case 'percentC': return 'Сокращение расходов, вариант 3, %';
+   default: return undefined;
+  }
+ }
  if(kind!=='goal_budget_gap')return undefined;
  if(field==='monthlyIncomeRubles'&&verifiedGoalBudget)return 'Чистый доход за месяц, ₽';
  if(field==='monthlyOtherCommitmentsRubles')return verifiedGoalBudget?

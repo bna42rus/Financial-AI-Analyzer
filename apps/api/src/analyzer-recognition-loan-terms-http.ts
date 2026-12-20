@@ -17,7 +17,7 @@ const denied=()=>new HttpError(409,'AI_STATE_CHANGED');
 const blocked=async():Promise<never>=>{throw denied();};
 const leaf=recognitionNativeCalculator('loan')!;
 /** An isolated, explicit, no-provider HTTP diagnostic; always through the common C09 executor and C10 store. */
-export async function executeRecognitionLoanTermsHttp(context:NextRecognitionPublicationContext,deadline:number,beforePublication?:()=>Promise<void>){
+export async function executeRecognitionLoanTermsHttp(context:NextRecognitionPublicationContext,deadline:number,deploymentScope:string,beforePublication?:()=>Promise<void>){
  const a=context.loanTermsC10;
  if(!a||!loanTermsCurrent(a)||context.requiresSavedView||context.requiresStrictCalculatorReply||
    context.requiresSectionChainContinuation||context.expenseLoanFixture||context.purchaseAmountProof||context.plannedObligationView||
@@ -92,6 +92,6 @@ export async function executeRecognitionLoanTermsHttp(context:NextRecognitionPub
   async release(){},
  };
  const result=await coordinateRecognitionTurn({requestId:source.frame.requestId,original:context.environment.question,basis,
-  deadline,tailMs:1000,certificate:null,deploymentScope:'test',primaryProfileId:'no-model',maxOutputTokens:1},gates);
+  deadline,tailMs:1000,certificate:null,deploymentScope,primaryProfileId:'no-model',maxOutputTokens:1},gates);
  if(result.status!=='committed')throw denied();
 }

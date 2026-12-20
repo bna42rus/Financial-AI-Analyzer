@@ -17,6 +17,8 @@ import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-reco
 import { isRecognitionLedgerSumMetric, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
 import type { RecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 
+import { isIssuedRecognitionLedgerPair } from './analyzer-next-store.ts';
+import type { RecognitionLedgerPeriodPair } from './analyzer-recognition-read-contract.ts';
 type Coverage=Parameters<typeof compareRecognitionCoverage>[0];
 type Obligation=Coverage['obligations'][number];
 type Span=Readonly<{start:number;end:number}>;
@@ -26,7 +28,7 @@ type Leaf=Extract<ReturnType<typeof bindRecognitionLedgerQuery>,{status:'proven'
 type ComparisonProof=Readonly<{status:'proven'; frame:RecognitionSourceFrame; nodes:readonly VerifiedRecognitionNode[];
   semantic:RecognitionSemantic; obligations:readonly Obligation[]; bindings:readonly RecognitionBinding[];
   periods:readonly [Period,Period]; metric:Metric}>;
-const known=new WeakMap<ComparisonProof,{source:RecognitionExtractionSource;first:Leaf}>();
+const known=new WeakMap<ComparisonProof,{source:RecognitionExtractionSource;first:Leaf}|{source:RecognitionExtractionSource;pair:RecognitionLedgerPeriodPair}>();
 const unresolved=(reason:string)=>({status:'unresolved' as const,reason});
 const signature={action:'compute',subject:'report',operation:'compare'} as const;
 export const recognitionLedgerComparisonKey=recognitionExecutionKey(signature);
@@ -136,6 +138,60 @@ export function bindRecognitionLedgerComparison(source:RecognitionExtractionSour
   }
 }
 
+
+// Closed C04 operator with optional plural anaphora only. Full string, no
+// named entity, modifier, quotation, metric, timeframe or side instruction.
+// Never query context on a mere occurrence of the verb inside an open request.
+const contextualCompare=/^[ \t\u00a0\u202f]*(сравни(?:те|ть)?|сопостав(?:ь(?:те)?|ить))(?:[ \t\u00a0\u202f]+(?:их|оба[ \t\u00a0\u202f]+периода|эти[ \t\u00a0\u202f]+периоды))?[.!?]?[ \t\u00a0\u202f]*(?![\s\S])/iu;
+export async function bindRecognitionLedgerPairComparison(source:RecognitionExtractionSource,basis:JsonObject,
+ readPair:(()=>Promise<RecognitionLedgerPeriodPair|null>)|undefined,budget:RecognitionWorkBudget){
+ if(!compareDescriptor||!readPair||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
+    !basis.checkpointHead||!basis.checkpointMac||source.evidence.incomplete.length||source.evidence.syntax.length||
+    source.evidence.lexical.some(x=>x.quoted||x.kind==='entity'))return unresolved('unavailable_context_comparison');
+ const text=source.evidence.text,match=contextualCompare.exec(text);
+ if(!match)return unresolved('not_context_comparison');
+ const pair=await readPair();
+ if(!pair||!isIssuedRecognitionLedgerPair(pair,source.frame)||!isIssuedRecognitionExtractionSource(source)||
+    !isRecognitionLedgerSumMetric(pair.metric)||pair.periods[0].end>pair.periods[1].start)return unresolved('no_unique_context_pair');
+ const {metric,periods}=pair;
+ const operandTasks=periods.map((p,i)=>({id:ids[i]!,action:'compute',subject:'report',operation:'sum',
+  parameters:{'analysis.metric':metric},conditions:{rows:{field:'period',op:'eq',value:p}},emit:false} as const));
+ const refs=ids.slice(0,2).map(ref=>({ref,output:total}));
+ const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[...operandTasks,
+  {id:ids[2],...signature,parameters:{[values]:refs}}]}));
+ const nodes:VerifiedRecognitionNode[]=[...operandTasks.map(({emit,...t})=>({...t,visible:emit,proof:'true' as const,requestedOutputs:[total]})),
+  {id:ids[2],...signature,visible:true,proof:'true',parameters:{[values]:refs},requestedOutputs:[recognitionLedgerComparisonOutput]}];
+ const start=text.search(/[^ \t\u00a0\u202f]/u),operator={start,end:start+match[1]!.length};
+ const atom=(branch:string,owner:string,kind:Obligation['atom']['kind'],path:Obligation['atom']['path'],normalized:JsonValue,role:string):Obligation['atom']=>
+  ({branch,owner,kind,path,normalized,role,unit:null,polarity:'positive',scope});
+ const op=atom(ids[2],compareOwner,'operation',['operation'],signature.operation,'compare_adjacent_reports');
+ const obligations=[{id:'compare-operator',atom:op,...operator}];
+ const claims:Coverage['claims'][number][]=[{occurrence:'compare-operator',atom:{...op,normalized:semantic.tasks[2]!.operation!},sourceObligations:['compare-operator']}];
+ const origins:Coverage['origins'][number][]=[];
+ for(const [i,t] of operandTasks.entries()){
+  const decoded=semantic.tasks[i]!;
+  for(const [id,path,v,actual,kind] of [
+   ['metric',['parameters','analysis.metric'],metric,(decoded.parameters as JsonObject)['analysis.metric']!,'parameter'],
+   ['period',['conditions','rows'],t.conditions.rows,(decoded.conditions as JsonObject).rows!,'condition'],
+  ] as const){
+   const occurrence=t.id+':'+id, a=atom(t.id,'ledger',kind,path,v,id);
+   origins.push({occurrence,kind:'authorized_context',atom:a});claims.push({occurrence,atom:{...a,normalized:actual}});
+  }
+ }
+ const refAtom=atom(ids[2],compareOwner,'reference',['parameters',values],refs,'chronological_period_operands');
+ origins.push({occurrence:'refs',kind:'registered_policy',atom:refAtom});
+ claims.push({occurrence:'refs',atom:{...refAtom,normalized:(semantic.tasks[2]!.parameters as JsonObject)[values]!}});
+ if(compareRecognitionCoverage({original:text,obligations,claims,origins,issues:[],hard,grammarComplete:true,model:false,
+   readOnlyInterpretation:true,materialAlternative:false},budget).proof!=='true')return unresolved('invalid_context_pair_semantic');
+ const bindings=refs.map(({ref,output},i):RecognitionBinding=>({consumer:ids[2],producer:ref,output,path:['inputs',values,i],
+  proof:{version:'fresh_adjacent_ledger_comparison/1',sourceDigest:source.frame.sourceDigest,basisDigest:source.frame.basisDigest,
+    chainDigest:recognitionDigest(pair.chain),metric,period:periods[i]!,operator,order:'earlier_then_later',unit:'RUB',scope}}));
+ const witness:ComparisonProof=freezeRecognitionValue({status:'proven',frame:source.frame,semantic,periods,metric,nodes,bindings,obligations});
+ known.set(witness,{source,pair});return witness;
+}
+export function recognitionContextPair(proof:ComparisonProof):RecognitionLedgerPeriodPair|null{
+ const g=known.get(proof);return g&&'pair' in g?g.pair:null;
+}
 type PlanProof=Parameters<typeof compileRecognitionPlan>[1];
 type Frame=Parameters<PlanProof['current']>[0];
 type Bound=Parameters<RecognitionPlanPorts['verifyResultBinding']>[1];
@@ -153,7 +209,8 @@ const isLedger=(d:RecognitionExecution)=>d.key===ledgerKey&&d.owner==='ledger';
 export function recognitionLedgerComparisonPorts(witness:ComparisonProof,ledger:ReturnType<typeof recognitionLedgerExecutionPorts>):Combined {
   const grant=known.get(witness);
   if(!grant||!isIssuedRecognitionExtractionSource(grant.source))return declined();
-  const live=(frame:RecognitionSourceFrame)=>matches(frame,witness.frame)&&isIssuedRecognitionExtractionSource(grant.source);
+  const live=(frame:RecognitionSourceFrame)=>matches(frame,witness.frame)&&isIssuedRecognitionExtractionSource(grant.source)&&
+    (!('pair' in grant)||isIssuedRecognitionLedgerPair(grant.pair,frame));
   const scopeOkay=(plan:SealedRecognitionPlan)=>live(plan)&&isDeepStrictEqual(plan.bindings,witness.bindings)&&
     isDeepStrictEqual(plan.nodes,witness.nodes)&&isDeepStrictEqual(plan.visibleRoots,[ids[2]]);
   const recorded=new WeakMap<SealedRecognitionPlan,Map<string,Fact>>(), admitted=new WeakMap<Bound,SealedRecognitionPlan>();
@@ -189,7 +246,8 @@ export function recognitionLedgerComparisonPorts(witness:ComparisonProof,ledger:
   return {
     async verifyNode(node,d,frame,budget){
       if(!live(frame)||d.key!==recognitionExecutionKey(node)||!witness.nodes.some(n=>isDeepStrictEqual(n,node)))return false;
-      if(isLedger(d))return verifyRecognitionLedgerCandidate(grant.first,grant.first.expectedTask,budget);
+      if(isLedger(d))return 'first' in grant?verifyRecognitionLedgerCandidate(grant.first,grant.first.expectedTask,budget):
+        isIssuedRecognitionLedgerPair(grant.pair,frame);
       return isCompare(d);
     },
     async verifyBinding(edge,output,d,frame){

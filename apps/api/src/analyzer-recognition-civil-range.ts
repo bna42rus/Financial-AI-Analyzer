@@ -15,12 +15,13 @@ const horizontal = /[ \t\u00a0\u202f]/u, word = /[\p{L}\p{M}\p{N}_]/u;
 const normalize = (text: string) => text.toLocaleLowerCase('ru-RU').replaceAll('ё','е');
 const dayMs=86_400_000;
 
-/** Two day-of-month endpoints with an explicitly stated ending month/year.
+/** One explicit civil date, or two day-of-month endpoints with an explicitly
+ * stated ending month/year.
  * A left endpoint may omit month only when the right endpoint supplies its
  * unique month in this same interval. Never assume a cross-year roll-over.
  * This only returns candidates; the caller must consume the remainder and
  * perform chronology, UTC/local-midnight, scope and maximum-span checks. */
-export function recognitionCivilRangeCandidates(evidence: Evidence,budget: RecognitionWorkBudget,begin: number,end: number) {
+function candidates(evidence: Evidence,budget: RecognitionWorkBudget,begin: number,end: number,options?:{allowBareDay:boolean}) {
   const {text}=evidence;
   if (begin<0||end>text.length||begin>=end||evidence.syntax.length||evidence.incomplete.length) return [];
   let at=begin;
@@ -57,25 +58,43 @@ export function recognitionCivilRangeCandidates(evidence: Evidence,budget: Recog
     return null;
   }
   function month(){return tag('enum',(key,surface)=>months.has(key)&&calendarMonths.has(surface));}
-  const start=skip();
-  if(!keyword(['со','с']))return [];
-  const left=integer(/^(?:0?[1-9]|[12][0-9]|3[01])$/u);
+  const dayNumber=/^(?:0?[1-9]|[12][0-9]|3[01])$/u,yearNumber=/^[0-9]{4}$/u;
+  const iso=(y:number,m:number,d:number)=>String(y).padStart(4,'0')+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+  function readYearLabel(){
+    const afterYear=at;
+    if(!tag('unit',(key,surface)=>key==='year'&&yearNames.has(surface)))at=afterYear;
+  }
+  const start=skip(),dayPrefix=options&&keyword(['за','в']);
+  if(dayPrefix||!keyword(['со','с'])){
+    if(!dayPrefix&&!options?.allowBareDay)return [];
+    const day=integer(dayNumber);
+    if(day===null||!horizontal.test(text[at]??''))return [];
+    const named=month();
+    if(!named||!horizontal.test(text[at]??''))return [];
+    const year=integer(yearNumber);
+    if(!year)return [];
+    readYearLabel();
+    const from=iso(year,months.get(named.key)!,day);
+    try{
+      dateFact({precision:'day',date:from});
+      const through=new Date(Date.parse(from)+dayMs).toISOString().slice(0,10);
+      dateFact({precision:'day',date:through});
+      return [{start,end:at,period:{start:from,end:through}}];
+    }catch{return [];}
+  }
+  const left=integer(dayNumber);
   if(left===null)return [];
   const leftMonth=month(), join=keyword(['по','до']);
   if(!join)return [];
-  const right=integer(/^(?:0?[1-9]|[12][0-9]|3[01])$/u);
-  const rightMonth=month(), year=integer(/^[0-9]{4}$/u);
+  const right=integer(dayNumber);
+  const rightMonth=month(), year=integer(yearNumber);
   if(right===null||!rightMonth||!year)return [];
-  // try optional year noun; failed optional scans may consume whitespace only.
-  const afterYear=at;
-  const noun=tag('unit',(key,surface)=>key==='year'&&yearNames.has(surface));
-  if(!noun)at=afterYear;
+  readYearLabel();
   const rightEdge=at;
   const inclusion=tag('marker',key=>key==='inclusive'||key==='exclusive');
   if(!inclusion)at=rightEdge;
   if(join==='до'&&!inclusion||join==='по'&&inclusion?.key==='exclusive')return [];
-  const iso=(m:number,d:number)=>String(year).padStart(4,'0')+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
-  const from=iso(months.get(leftMonth?.key??rightMonth.key)!,left), to=iso(months.get(rightMonth.key)!,right);
+  const from=iso(year,months.get(leftMonth?.key??rightMonth.key)!,left), to=iso(year,months.get(rightMonth.key)!,right);
   try{
     dateFact({precision:'day',date:from});dateFact({precision:'day',date:to});
     if(to<from)return [];
@@ -84,4 +103,15 @@ export function recognitionCivilRangeCandidates(evidence: Evidence,budget: Recog
     dateFact({precision:'day',date:through});
     return [{start,end:at,period:{start:from,end:through}}];
   }catch{return [];}
+}
+
+/** Range-only service for the authenticated recurring-history extractor. */
+export function recognitionCivilRangeCandidates(evidence:Evidence,budget:RecognitionWorkBudget,begin:number,end:number){
+  return candidates(evidence,budget,begin,end);
+}
+
+/** An explicit standalone date may include «за» or «в». Only the enclosing
+ * comparison-period parser may supply the meaning for a bare date. */
+export function recognitionExplicitCivilCandidates(evidence:Evidence,budget:RecognitionWorkBudget,begin:number,end:number,allowBareDay=false){
+  return candidates(evidence,budget,begin,end,{allowBareDay});
 }

@@ -59,7 +59,7 @@ import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyze
 import type {RecognitionCoordinatorPorts,RecognitionPlannedObligationC10} from './analyzer-recognition-turn.ts';
 import type {SyntheticPlannedObligationCapability} from './analyzer-recognition-obligation-list-synthetic-capability.ts';
 import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
-import type {Expected,RecognitionCheckpoint,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
+import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
 import {hasExactRecognitionDepositEditScope,loanTermsGapVersion,recognitionDepositEditVersion} from './analyzer-recognition-read-contract.ts';
@@ -113,6 +113,8 @@ type RecognitionDispatchRuntime = Readonly<{
 /** Source-proved C09 operations available on the explicitly composed local API.
  * The transport has no provider, fixture scope or credential. */
 export const deterministicRecognitionOperations = Object.freeze({
+ writeDepositCapitalizationEdit:true,
+ writeLoanTermsClarification:true,
  writeSavingsHorizonClarification:true,
  writeLoanRateCadenceClarification:true,
  writeCashInspectionView:true,
@@ -149,6 +151,11 @@ export type NextRecognitionPublicationReply={id:string;answer:Answer;quota:Quota
 export type RecognitionLedgerHead=Readonly<{
  metric:RecognitionLedgerSumMetric;period:Readonly<{start:string;end:string}>;
 }>;
+const issuedLedgerPairs=new WeakMap<RecognitionLedgerPeriodPair,RecognitionSourceFrame>();
+export function isIssuedRecognitionLedgerPair(pair:RecognitionLedgerPeriodPair,frame:RecognitionSourceFrame){
+ const f=issuedLedgerPairs.get(pair);
+ return !!f&&f.requestId===frame.requestId&&f.sourceDigest===frame.sourceDigest&&f.basisDigest===frame.basisDigest;
+}
 const issuedLedgerHeads=new WeakMap<object,RecognitionSourceFrame>();
 /** A persisted/copyable object is not continuation authority. This witness
  * is only usable within the same current extraction frame and guarded turn. */
@@ -192,6 +199,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readonly permitsSavingsHorizonWriter:boolean;
  readonly permitsLoanRateCadenceWriter:boolean;
  readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
+ readRecognitionLedgerPair?():Promise<RecognitionLedgerPeriodPair|null>;
  readRecognitionCreditModeHead():Promise<CreditModeHead|null>;
  commit(staged:NextRecognitionStaged,answer:Answer,dependencyIds:readonly string[],deadline:number,statementFileIds?:readonly string[],expenseLoanReceipt?:RecognitionExpenseLoanWindowReceipt):Promise<boolean>;
 }>;
@@ -286,9 +294,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
  const writesLoanTerms=!!publication&&transport?.writeLoanTermsClarification===true&&transport.certificate===null&&
-  provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
+  (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
-  provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
+  (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
@@ -483,9 +491,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  let issuedCreditModeHead:CreditModeHead|undefined,creditModeHeadWasIssued=false;
  const retireCreditModeHead=()=>{if(issuedCreditModeHead)issuedCreditModeHeads.delete(issuedCreditModeHead);issuedCreditModeHead=undefined;};
  let issuedLedgerHead:RecognitionLedgerHead|undefined,ledgerHeadWasIssued=false;
+ let issuedLedgerPair:RecognitionLedgerPeriodPair|undefined,ledgerPairWasIssued=false;
+ const retireLedgerPair=()=>{if(issuedLedgerPair)issuedLedgerPairs.delete(issuedLedgerPair);issuedLedgerPair=undefined;};
  const retireLedgerHead=()=>{if(issuedLedgerHead)issuedLedgerHeads.delete(issuedLedgerHead);issuedLedgerHead=undefined;};
  const retireSource=()=>{
-  sourceRetired=true;revokeIssuedHandle?.();revokeSectionChainParent?.();revokeLoanTermsParent?.();retireLedgerHead();retireCreditModeHead();
+  sourceRetired=true;revokeIssuedHandle?.();revokeSectionChainParent?.();revokeLoanTermsParent?.();retireLedgerHead();retireLedgerPair();retireCreditModeHead();
   if(issuedCalculatorContinuation){issuedCalculatorContinuations.delete(issuedCalculatorContinuation);issuedCalculatorContinuation=undefined;}
  };
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
@@ -959,7 +969,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     expected.loanTermsVersion=loanTermsGapVersion;expected.loanTermsTargetDigest=target.digest;
     if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous))return fail('AI_STATE_CHANGED');
     if(loanTermsC10?.kind==='currency'&&count>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
-   }else if(writesLoanTerms&&!checkpoint&&count===0){
+   }else if(writesLoanTerms&&!checkpoint&&count===0&&
+    (await import('./analyzer-recognition-calculator-binding.ts')).possibleRecognitionLoanTermsOpening(body.text)){
     expected.loanTermsVersion=loanTermsGapVersion;
     if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact))delete expected.loanTermsVersion;
    }
@@ -1505,6 +1516,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     }
     return issuedCreditModeHead??null;
    }).catch(error=>{retireCreditModeHead();throw error;});
+   const currentRecognitionLedgerPair=async(db:PoolClient)=>{
+    const previous=await currentRecognitionRecipeHead(db);
+    return previous&&basis?reader!.ledgerPeriodPair(db,previous,basis):null;
+   };
+   const readRecognitionLedgerPair=()=>contextWithin(async db=>{
+    const fresh=await currentRecognitionLedgerPair(db);
+    if(!fresh){retireLedgerPair();return null;}
+    if(!isDeepStrictEqual(fresh,issuedLedgerPair)){
+     retireLedgerPair();issuedLedgerPair=fresh;ledgerPairWasIssued=true;
+     issuedLedgerPairs.set(fresh,Object.freeze({requestId:body.id,sourceDigest,basisDigest}));
+    }
+    return issuedLedgerPair??null;
+   }).catch(error=>{retireLedgerPair();throw error;});
    const currentRecognitionLedgerRecipe=async(db:PoolClient)=>{
     const prior=await currentRecognitionRecipeHead(db);
     if(!prior)return null;
@@ -1593,7 +1617,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     ...(requiresEdit&&editLane&&editAdmission?{savingsTargetEdit:{admission:editAdmission,
      matchesNode:(source:RecognitionExtractionSource,node:VerifiedRecognitionNode)=>!sourceRetired&&!!editAdmission&&
       issuedSource?.status==='issued'&&source===issuedSource.source&&editLane.matchesNode(editAdmission,source,basis,node)}}:{}),
-...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,readRecognitionCreditModeHead,requiresSavedView,readRecognitionSavedView,requiresSectionChainContinuation,readRecognitionSectionChainEdit,
+...(plannedObligationView?{plannedObligationView}:{}),readCanonicalNames,readRecognitionLedgerHead,readRecognitionLedgerPair,readRecognitionCreditModeHead,requiresSavedView,readRecognitionSavedView,requiresSectionChainContinuation,readRecognitionSectionChainEdit,
     ...(calendarTrust?{async readExactLedgerCalendar(db,range,dataset,declared){
      const result=await ledgerCalendar!.readExactRecognitionCalendarWindow(db,calendarBasis,range,calendarTrust,dataset,declared);
      if(!result)return null;
@@ -1762,6 +1786,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         if(!current||!isDeepStrictEqual(current,issuedLedgerHead))return fail('AI_STATE_CHANGED');
        }catch(error){retireSource();throw error;}
       }
+      if(ledgerPairWasIssued&&(!issuedLedgerPair||!isDeepStrictEqual(issuedLedgerPair,await currentRecognitionLedgerPair(db))))
+       return fail('AI_STATE_CHANGED');
       if(creditModeHeadWasIssued&&!issuedCreditModeHead&&staged.planDigest!==null)return fail('AI_STATE_CHANGED');
       if(issuedCreditModeHead){
        try{

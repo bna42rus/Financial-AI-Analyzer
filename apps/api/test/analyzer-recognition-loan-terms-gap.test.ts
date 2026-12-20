@@ -1,13 +1,41 @@
 import {strict as assert} from 'node:assert';
 import test from 'node:test';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {matchesRecognitionCalculatorClarificationShape,bindRecognitionCalculatorOrClarification} from '../src/analyzer-recognition-calculator-binding.ts';
+import {possibleRecognitionLoanTermsOpening,matchesRecognitionCalculatorClarificationShape,bindRecognitionCalculatorOrClarification} from '../src/analyzer-recognition-calculator-binding.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
 import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
 import {isIssuedRecognitionLoanTermsGap,isIssuedRecognitionLoanTermsResolution,loanTermsGapVersion,recognitionLoanTermsGapPrompt,
  matchesRecognitionLoanTermsGapShape,proveRecognitionLoanTermsGap,proposeRecognitionLoanTermsGapReply,recognitionFixedProductGapSlots,reissueRecognitionLoanTermsGapSource}
  from '../src/analyzer-recognition-loan-terms-gap.ts';
+
+import {validLoanTermsExpected} from '../src/analyzer-recognition-loan-terms-c10.ts';
+import type {Expected} from '../src/analyzer-recognition-read-contract.ts';
+
+test('admission prefilter uses registered loan names, and never authorizes or reads other families',()=>{
+ for(const t of ['Кредит на 15 лет','ЗАЁМ: срок 12 месяцев','Займ на 1 год','Потребительский кредит: сумма 1000 рублей',
+  '  Рассчитайте   кредит: сумма кредита: 50000 ₽','Вычисли расчёт кредита: срок кредита: 12 месяцев'])
+  assert.equal(possibleRecognitionLoanTermsOpening(t),true,t);
+ for(const t of ['Рассчитай вклад: сумма 100000 рублей','Сколько я потратил?','Сравни кредит и вклад',
+   'Покажи выплаты по кредиту за октябрь','Пересчитай без капитализации','Рассчитай'])
+  assert.equal(possibleRecognitionLoanTermsOpening(t),false,t);
+ const source='Кредит неизвестно какой';
+ assert.ok(possibleRecognitionLoanTermsOpening(source));assert.notEqual(pendingOrUnresolved(source),'loan_terms_gap');
+});
+
+function pendingOrUnresolved(text:string){
+ const src=source(text,'prior');
+ try{return proveRecognitionLoanTermsGap(src,prior,budget()).status;}finally{retireRecognitionExtractionSource(src);}
+}
+
+test('signed multi-gap scope rejects unknown and mutually exclusive adapters',()=>{
+ const e:Expected={loanTermsVersion:loanTermsGapVersion,checkpointHead:null,checkpointMac:null,recognitionScopeVersion:1,
+  erasureRevision:'0',globalRevision:0,dataRevision:'0',accessRevision:'0',timezone:'Europe/Moscow'};
+ assert.equal(validLoanTermsExpected(e,true),true);
+ assert.equal(validLoanTermsExpected(e,false),false);
+ for(const key of ['depositEdit','expenseCategoryAdapter','recurringHistoryAdapter','futureCapability','clarificationProtocol'])
+  assert.equal(validLoanTermsExpected({...e,[key]:'not-an-authority'},true),false,key);
+});
 
 const budget=(n=65536)=>recognitionWorkBudget(1000,()=>0,n);
 const prior:JsonObject={registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash,globalRevision:2,
