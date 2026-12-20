@@ -170,7 +170,7 @@ export function ServerAnalyzer({visible=true,demo=false,device,state,filter,filt
   if(Object.hasOwn(a,'purchaseList'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionPurchaseList message={m} workspace={state}/></div>;
   // This C04 payload is always detached from every legacy chart, drill-down
   // and mutation control, including when its schema needs a text fallback.
-  if(Object.hasOwn(a,'categoryGroups'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionCategoryGroups message={m} workspace={state}/></div>;
+  if(Object.hasOwn(a,'categoryGroups')||Object.hasOwn(a,'merchantGroups'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionCategoryGroups message={m} workspace={state}/></div>;
   const rawLegacy=!hasRecognitionTranscriptDisplay(m),r=rawLegacy?a.result:undefined,q=rawLegacy?a.query:undefined,
    historical=rawLegacy&&historicalAnalyzerAnswer(a,state);
   const comparisonNumber=q&&a.presentation?.format==='number'?a.analysis?.comparison?.difference:undefined;

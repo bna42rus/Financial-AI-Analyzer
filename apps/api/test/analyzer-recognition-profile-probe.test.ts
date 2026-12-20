@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {recognitionProfileChallenge,recognitionProfileClaimForm,profileProbeBody,inspectRecognitionProfileClaims} from '../src/analyzer-recognition-profile-probe.ts';
 import {recognitionWire} from '../src/analyzer-recognition-wire.ts';
+import {attributePublicProbeBytes,supportedGlossaryProbe,supportedLedgerStyleProbe} from '../src/analyzer-recognition-probe-retention.ts';
 import {baseMonthlyCost,tokenCost} from '../../../packages/analyzer/src/cost.ts';
 const sha='a'.repeat(64),limit=recognitionWire.bytePolicy.semanticMaxRequestBytes;
 function fixture(cap:number=limit,compact=false){
@@ -77,4 +78,33 @@ test('CLI emits exact bytes without newline, rechecks its actual source identity
  x.samples[0]!.wireDigest=sha;const negative=run(['--check-stdin'],JSON.stringify(x));assert.equal(negative.status,2);assert.equal(JSON.parse(negative.stdout).declaredMixCeiling,null);
  const malformed=run(['--check-stdin'],JSON.stringify({apiKey:'MUST_NOT_BE_ECHOED'}));
  assert.equal(malformed.status,2);assert.equal((malformed.stderr+malformed.stdout).includes('MUST_NOT_BE_ECHOED'),false);
+});
+
+test('additive wire attribution preserves all original bytes, broad projections and the source-bound narrow glossary lane',()=>{
+ const m=recognitionProfileChallenge(sha),n=m.samples[0]!.byteBreakdown!,b=m.samples[1]!.byteBreakdown!;
+ for(const p of [n,b])assert.equal(p.fixedEnvelope+p.protocolAndPrompt+p.schemaWithLabel+p.originalBeyondEmpty+p.contextBeyondEmptyArray+p.registryBeyondEmptyObject,p.total);
+ assert.equal(n.contextBeyondEmptyArray,0);assert.equal(b.contextBeyondEmptyArray,0);
+ assert.equal(n.schemaWithLabel,b.schemaWithLabel);assert.equal(n.protocolAndPrompt,b.protocolAndPrompt);
+ assert.ok(b.registryBeyondEmptyObject/b.total>0.90);assert.equal(b.total,m.samples[1]!.utf8Bytes);
+ const reduced=recognitionProfileChallenge(sha,180000,true).samples[1]!;
+ assert.equal(reduced.representation,'registry-compact/1');
+ const rejected=recognitionProfileChallenge(sha,98304,true).samples[1]!;
+ assert.equal(rejected.status,'request_bytes_limit');assert.equal(rejected.utf8Bytes,reduced.utf8Bytes);
+ const g=supportedGlossaryProbe(98304,false);
+ assert.equal(g.status,'SUPPORTED_GLOSSARY_BODY_ONLY');assert.equal(g.admission,'BLOCKED');assert.deepEqual(g.leafCandidates,['family:explanation']);
+ assert.equal(g.publicContextItems,1);assert.ok(g.byteBreakdown!.contextBeyondEmptyArray>0);assert.ok(g.byteBreakdown!.total<20000);
+ assert.equal(g.byteBreakdown!.schemaWithLabel,b.schemaWithLabel);assert.equal(g.byteBreakdown!.protocolAndPrompt,b.protocolAndPrompt);
+ assert.equal(supportedGlossaryProbe(1,true).status,'request_bytes_limit');
+ const full=profileProbeBody('narrow',limit,false);if(full.status!=='encoded')throw Error();
+ const changed=JSON.parse(full.body);changed.messages[0].content='changed';assert.throws(()=>attributePublicProbeBytes(JSON.stringify(changed)),/PROBE_WIRE_FORMAT_CHANGED/);
+});
+
+test('a proved ledger sum plus optional text style has one bounded operation family, without truncating unknown cases',()=>{
+ const r=supportedLedgerStyleProbe(98304,false),full=recognitionProfileChallenge(sha);
+ assert.equal(r.status,'SUPPORTED_LEDGER_STYLE_BODY_ONLY');assert.equal(r.admission,'BLOCKED');assert.equal(r.paidCalls,0);
+ assert.deepEqual(r.leafCandidates,['family:ledger']);assert.equal(r.publicContextItems,1);assert.equal(r.representation,'plain');
+ assert.ok(r.byteBreakdown!.contextBeyondEmptyArray>0);assert.ok(r.byteBreakdown!.total<20000);
+ for(const key of ['protocolAndPrompt','schemaWithLabel'] as const)assert.equal(r.byteBreakdown![key],full.samples[1]!.byteBreakdown![key]);
+ const cap=r.byteBreakdown!.total;assert.equal(supportedLedgerStyleProbe(cap,false).status,r.status);
+ assert.equal(supportedLedgerStyleProbe(cap-1,false).status,'request_bytes_limit');
 });

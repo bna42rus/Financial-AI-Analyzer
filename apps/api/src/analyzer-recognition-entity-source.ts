@@ -172,3 +172,39 @@ export function bindRecognitionCatalogNames(source: RecognitionExtractionSource,
     throw error;
   }
 }
+
+/** Closed metadata pair only. A matching subcategory name under another
+ * parent can never fill this operand. No changes to unqualified name binding. */
+export function bindRecognitionCatalogExpenseSubcategoryPair(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+  const rows=authorizedNames.get(source);
+  if(!rows||!isIssuedRecognitionExtractionSource(source))return null;
+  const names=bindRecognitionCatalogNames(source,source.frame,budget);
+  const [child,parent]=names.mentions;
+  if(!names.scanComplete||names.mentions.length!==2||child?.role!=='subcategory'||parent?.role!=='category'||
+     parent.status!=='bound_name'||parent.parentId!==undefined)return null;
+  const root=rows.get('category')?.get(parent.entityId);
+  if(!root?.exactName||root.financeRole!=='expense'||root.parentId)return null;
+  const subjects=new Map<string,Entity>();
+  const exactParent=new Set<string>();
+  for(const hit of source.evidence.lexical){
+    budget.tick();
+    if(hit.kind!=='entity')continue;
+    if(!hit.quoted||!hit.entityRef)return null;
+    if(hit.start>=child.name.start&&hit.end<=child.name.end){
+      if(hit.start!==child.name.start||hit.end!==child.name.end)continue;
+      if(hit.key!=='subcategory')return null;
+      const entry=rows.get('subcategory')?.get(hit.entityRef);
+      if(entry?.parentId===root.id)subjects.set(entry.id,entry);
+    }else if(hit.start>=parent.name.start&&hit.end<=parent.name.end){
+      if(hit.start===parent.name.start&&hit.end===parent.name.end){
+        if(hit.key!=='category')return null;
+        exactParent.add(hit.entityRef);
+      }
+    }else return null;
+  }
+  if(subjects.size!==1||exactParent.size!==1||!exactParent.has(root.id))return null;
+  const leaf=subjects.values().next().value!;
+  if(!leaf.exactName||leaf.financeRole!=='expense'||source.evidence.text.slice(child.name.start,child.name.end)!==leaf.name)return null;
+  return freezeRecognitionValue({parent:{id:root.id,name:root.name,anchor:parent.anchor,quote:parent.quote},
+    child:{id:leaf.id,name:leaf.name,anchor:child.anchor,quote:child.quote}});
+}

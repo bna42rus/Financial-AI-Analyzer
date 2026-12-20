@@ -86,7 +86,7 @@ export type ObservePurchaseStatistic=(v:Readonly<{metric:'operation_count'|'gros
 export type ExpenseCategoryTerminal=Readonly<{operationId:string;componentId:string|null;allocationId:string|null}>;
 /** Dedicated private selection witness; never widens the period-only port. */
 export type ObserveExpenseCategoryContributors=(value:Readonly<Parameters<ObserveMetricContributors>[0]&
- {metric:'expenses';statistic:'sum';categoryId:string;terminals:readonly ExpenseCategoryTerminal[]}>)=>void;
+ {metric:'expenses';statistic:'sum';categoryId:string;subcategoryId?:string;terminals:readonly ExpenseCategoryTerminal[]}>)=>void;
 export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors,observePurchaseStatistic?:ObservePurchaseStatistic):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
  const selected=select(filter);
@@ -259,10 +259,14 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    Object.keys(filter).every(k=>['from','through','kind','amountBasis','amountFrom','amountThrough'].includes(k))&&
    Object.keys(filter).length===Object.keys(query.filter).length&&
    (Object.keys(filter) as (keyof typeof filter)[]).every(k=>filter[k]===query.filter[k]);
-  const categoryId=observeExpenseCategoryContributors&&metric==='expenses'&&statistic==='sum'&&query.grouping==='none'&&
-   Object.keys(options).length===0&&Object.keys(query.filter).length===3&&Object.keys(filter).length===3&&
-   filter.categoryIds?.length===1&&query.filter.categoryIds?.length===1&&
-   filter.categoryIds[0]===query.filter.categoryIds[0]?filter.categoryIds[0]:undefined;
+  const exactCategory=observeExpenseCategoryContributors&&metric==='expenses'&&statistic==='sum'&&query.grouping==='none'&&
+   Object.keys(options).length===0&&filter.categoryIds?.length===1&&query.filter.categoryIds?.length===1&&
+   filter.categoryIds[0]===query.filter.categoryIds[0];
+  const keys=(n:number)=>Object.keys(query.filter).length===n&&Object.keys(filter).length===n;
+  const subcategoryId=exactCategory&&keys(4)&&filter.subcategoryIds?.length===1&&query.filter.subcategoryIds?.length===1&&
+   filter.subcategoryIds[0]===query.filter.subcategoryIds[0]&&filter.subcategoryIds[0]!==filter.categoryIds![0]?filter.subcategoryIds[0]:undefined;
+  const categoryId=exactCategory&&(keys(3)&&!Object.hasOwn(filter,'subcategoryIds')&&!Object.hasOwn(query.filter,'subcategoryIds')||subcategoryId)?
+   filter.categoryIds![0]:undefined;
   const bankId=observeBankContributors&&statistic==='sum'&&query.grouping==='none'&&Object.keys(options).length===0&&
    Object.keys(query.filter).length===3&&Object.keys(filter).length===3&&filter.bankId===query.filter.bankId?filter.bankId:undefined;
   const receive=calendar?observeContributors:samePurchaseFilter?observePurchaseContributors:undefined;
@@ -279,7 +283,7 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
     }else if(bankId&&observeBankContributors){
      observeBankContributors(Object.freeze({...value,statistic:'sum',bankId}));
     }else if(categoryId&&observeExpenseCategoryContributors&&categoryTerminals&&categoryTerminals.length<=4000){
-     observeExpenseCategoryContributors(Object.freeze({...value,metric:'expenses',statistic:'sum',categoryId,terminals:Object.freeze(categoryTerminals)}));
+     observeExpenseCategoryContributors(Object.freeze({...value,metric:'expenses',statistic:'sum',categoryId,...(subcategoryId?{subcategoryId}:{}),terminals:Object.freeze(categoryTerminals)}));
     }else receive?.(value);
    }
   }

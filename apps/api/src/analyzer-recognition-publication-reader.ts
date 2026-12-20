@@ -361,7 +361,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    }finally{retireRecognitionExtractionSource(refreshed.source);}
   }
   const hasCategory=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-expense-category'))||
-    !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&(o.fact.provenance.locator==='ledger.expense_category_observation/1'||o.fact.provenance.locator==='ledger.expense_category_observation/2')));
+    !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&(o.fact.provenance.locator==='ledger.expense_category_observation/1'||o.fact.provenance.locator==='ledger.expense_category_observation/2'||o.fact.provenance.locator==='ledger.expense_subcategory_observation/1')));
   if(hasCategory!==Object.hasOwn(row.expected,'expenseCategoryAdapter'))return fail('AI_STATE_CHANGED');
   if(hasCategory){
    if(!matchesRecognitionExpenseLoanFixture(categoryFixture,scope,row.id,recordedSourceDigest)||checked.calls.length||

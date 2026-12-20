@@ -23,6 +23,8 @@ import { pgRevision, recognitionObservedPrefixMaxDays } from './analyzer-recogni
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { isIssuedRecognitionExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
 import type { ExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
+import { isIssuedRecognitionExpenseSubcategoryScope } from './analyzer-recognition-expense-subcategory-scope.ts';
+import type { ExpenseSubcategoryScope } from './analyzer-recognition-expense-subcategory-scope.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
@@ -37,7 +39,7 @@ type MetricHit = Span & { key: Metric };
 type MonthReference = Readonly<{ month: number; days?: Readonly<{first:number;last:number}> }>;
 type PeriodRead = Period | MonthReference;
 type BankHit=Span & {key:RecognitionLedgerBank};
-type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span; grouping?: Span; bank?:BankHit }>;
+type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; ownerSummary?:true; dailyDenominator?: Span; grouping?: Span; bank?:BankHit }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
 type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span }>;
 type ObservedPeriod = Readonly<{kind:'today'|'this_week'}>|Readonly<{kind:'last_days';days:number}>;
@@ -46,7 +48,7 @@ type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods:
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
-type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'category_groups'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
+type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'category_groups' | 'merchant_groups' | 'owner_income_summary'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
   semantic: RecognitionSemantic; node: VerifiedRecognitionNode; obligations: readonly Obligation[];
 }>;
 type ProofSource = Readonly<{ source: RecognitionExtractionSource; head?: RecognitionLedgerHead; inheritedYear?: number }>;
@@ -208,15 +210,16 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
 function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed',
-  segment?: RecognitionLedgerSegment, detachedQuote?: Span, permitUnqualifiedCivilWindow=false, feeRoleConflict?:Span): ParsedTurn {
+  segment?: RecognitionLedgerSegment, detachedQuotes:readonly Span[]=[], permitUnqualifiedCivilWindow=false, feeRoleConflict?:Span): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [], observed: [] };
   const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
   // This leaf does not certify quoting/group scope. In particular a pair of
   // delimiters outside the selected span can give the whole span another meaning.
-  if (evidence.incomplete.length || evidence.syntax.length && (!detachedQuote || evidence.syntax.length !== 1 ||
-      evidence.syntax[0]!.kind !== 'quote' || evidence.syntax[0]!.start !== detachedQuote.start ||
-      evidence.syntax[0]!.end !== detachedQuote.end || detachedQuote.start < limit)) return empty;
+  if(evidence.incomplete.length||evidence.syntax.length!==detachedQuotes.length||evidence.syntax.some((token,i)=>{
+    const quote=detachedQuotes[i];
+    return !quote||token.kind!=='quote'||token.start!==quote.start||token.end!==quote.end||quote.start<limit;
+  }))return empty;
   const outside = (s: Span) => s.end <= begin || s.start >= limit;
   const crosses = (s: Span) => s.start < begin || s.end > limit;
   const wordCounts = new Map<number, Evidence['wordNumbers'][number]>();
@@ -297,9 +300,11 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     }
     return out;
   }
-  const groupingAt=(p:number):Span[]=>tokens(p,'enum',categoryGroupingKey)
-    .filter(x=>surface(text.slice(x.start,x.end)).replace(/[ \t\u00a0\u202f]+/gu,' ')==='по категориям')
-    .map(({start,end})=>({start,end}));
+  const groupingAt=(p:number):Span[]=>tokens(p,'enum',ledgerGroupingKeys)
+    .filter(x=>{
+      const v=surface(text.slice(x.start,x.end)).replace(/[ \t\u00a0\u202f]+/gu,' ');
+      return x.key==='analysis.grouping.category'?v==='по категориям':merchantGroupNames.has(v);
+    }).map(({start,end})=>({start,end}));
   // The civil grammar supplies only the named physical field. The initial
   // C04 token/entity exclusions, metric, whole-turn coverage and local
   // midnight checks still own admission; no clock override or data lookup.
@@ -543,6 +548,29 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
         core: { start:coreStart, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}),...(r.bank?{bank:r.bank}:{}) });
     }
   }
+  // The approved S02 convention asks for a summary of the signed-in owner's
+  // income over one complete period. 'Какие' alone is not a summation
+  // operator, nor is 'у меня' a bank, entity, filter or hypothetical source.
+  if(mode==='standalone'&&!segment&&!prefixPeriod&&detachedQuotes.length===0){
+    for(const [which,possessive,noun] of [
+      ['какие','мои','доходы'],['каковы','мои','доходы'],
+      ['какой','мой','доход'],['каков','мой','доход'],
+    ] as const){
+      const q=word(coreStart,which);if(q===null)continue;
+      const prep=word(q,'у');
+      for(const owned of [word(q,possessive),prep===null?null:word(prep,'меня')]){
+        if(owned===null)continue;
+        for(const m of tokens(owned,'metric',metrics)){
+          if(m.key!=='income'||surface(text.slice(m.start,m.end))!==noun)continue;
+          for(const period of candidates(m.end)){
+            budget.tick();
+            out.push({core:{start:coreStart,end:m.end},metric:{key:'income',start:m.start,end:m.end},
+              period:period.period,periodSpan:period.span,ownerSummary:true});
+          }
+        }
+      }
+    }
+  }
   function provesAmount(span: Span) {
     // Look only at issued sum lexemes within the actual span. Generic "всего"
     // means an aggregate, but it does not choose monetary amount over count.
@@ -593,7 +621,8 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   }
   return { ...empty, standalone: out, observed };
 }
-const categoryGroupingKey=new Set(['analysis.grouping.category']);
+const ledgerGroupingKeys=new Set(['analysis.grouping.category','analysis.grouping.merchant']);
+const merchantGroupNames=new Set(['по магазинам','по мерчантам']);
 const yearKey = new Set(['year']);
 const yearLabels = new Set(['год', 'года', 'году', 'г.']);
 const relativeMarkers = new Set(['previous', 'yesterday']);
@@ -621,7 +650,7 @@ const metric = (value: Atom['normalized']) => atom('parameter', ['parameters', '
 const daily = (value: Atom['normalized']) => atom('parameter', ['parameters', dailyLedgerParameter], value, 'calendar_days_denominator');
 const period = (value: Atom['normalized'],scoped=false) => atom('condition', scoped?['conditions','rows','and',0]:['conditions','rows'], value, 'operation_date_interval');
 const bank=(value:Atom['normalized'])=>atom('condition',['conditions','rows','and',1],value,'ledger_bank_scope');
-const grouping=(value:Atom['normalized'])=>atom('parameter',['parameters','analysis.grouping'],value,'partition_by_category');
+const grouping=(value:Atom['normalized'])=>atom('parameter',['parameters','analysis.grouping'],value,value==='merchant'?'partition_by_merchant':'partition_by_category');
 const defaultScope = atom('parameter', ['scope'], scope, 'initial_global_ledger_scope');
 const editMode = atom('intent', ['context', 'mode'], 'edit', 'continue_with_recomputation');
 const editRoot = atom('reference', ['context', 'ref'], headAlias, 'single_visible_compatible_head');
@@ -629,14 +658,14 @@ const editPeriod = (value: Atom['normalized']) => atom('condition', ['context', 
 const editBank=(value:Atom['normalized'])=>atom('condition',['context','changes',0],value,'replace_ledger_bank_scope');
 const calendarAnchor = (year: number) => atom('parameter', ['context', 'calendarAnchor'], year, 'authorized_recipe_year');
 const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
-function makeObligations(p: Omit<Parsed, 'period'> & { period: Period }): Obligation[] {
+function makeObligations(p: Omit<Parsed, 'period'> & { period: Period },dimension:'category'|'merchant'='category'): Obligation[] {
   const o = (id: string, fact: Atom, { start, end }: Span): Obligation => ({ id, atom: fact, start, end });
   return [
     o('intent', intent(signature.action), p.core), o('subject', subject(signature.subject), p.metric),
     o('operation', operation(p.dailyDenominator ? dailyLedgerSignature.operation : signature.operation), p.core),
     o('metric', metric(p.metric.key), p.metric),
     ...(p.dailyDenominator ? [o('daily-denominator', daily(true), p.dailyDenominator)] : []),
-    ...(p.grouping ? [o('grouping',grouping('category'),p.grouping)] : []),
+    ...(p.grouping ? [o('grouping',grouping(dimension),p.grouping)] : []),
     o('period', period({ field: 'period', op: 'eq', value: p.period },!!p.bank), p.periodSpan),
     ...(p.bank?[o('bank',bank({field:'bank',op:'eq',value:p.bank.key}),p.bank)]:[]),
   ];
@@ -721,9 +750,9 @@ function ledgerConditions(p: Period,bankId?:RecognitionLedgerBank): JsonObject {
   const interval={field:'period',op:'eq',value:p};
   return {rows:bankId?{and:[interval,{field:'bank',op:'eq',value:bankId}]}:interval};
 }
-function ledgerNode(m: Metric, p: Period, dailyMean = false, grouped = false,bankId?:RecognitionLedgerBank): VerifiedRecognitionNode {
+function ledgerNode(m: Metric, p: Period, dailyMean = false, grouped:boolean|'merchant' = false,bankId?:RecognitionLedgerBank): VerifiedRecognitionNode {
   return { id: nodeId, ...(dailyMean ? dailyLedgerSignature : signature), visible: true, proof: 'true',
-    parameters: { 'analysis.metric': m, ...(dailyMean ? {[dailyLedgerParameter]:true} : {}), ...(grouped?{'analysis.grouping':'category'}:{}) },
+    parameters: { 'analysis.metric': m, ...(dailyMean ? {[dailyLedgerParameter]:true} : {}), ...(grouped?{'analysis.grouping':grouped==='merchant'?'merchant':'category'}:{}) },
     conditions: ledgerConditions(p,bankId), requestedOutputs: [dailyMean || grouped ? recognitionResultKey : total] };
 }
 function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: JsonObject, node: VerifiedRecognitionNode,
@@ -764,10 +793,10 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   try {
     const today = currentDay(basis);
     const grouped=source.evidence.lexical.some(x=>{
-      budget.tick();return x.kind==='enum'&&categoryGroupingKey.has(x.key)&&(!segment||x.start>=segment.start&&x.end<=segment.end);
+      budget.tick();return x.kind==='enum'&&ledgerGroupingKeys.has(x.key)&&(!segment||x.start>=segment.start&&x.end<=segment.end);
     });
     if(grouped&&periodPolicy==='explicit_or_bound_relative')return unresolved('grouped_operand_not_supported');
-    const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote,
+    const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote?[presentationEnvelope.quote]:undefined,
       !grouped&&!segment&&!presentationEnvelope&&periodPolicy===undefined).standalone
       .filter(row => (periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator) &&
         (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
@@ -775,14 +804,17 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
     const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period, dailyMean: !!p.dailyDenominator,bank:p.bank?.key??null }), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
     const p = unique.values().next().value!;
+    if(p.ownerSummary&&(periodPolicy!==undefined||basis.checkpointHead!=null||basis.checkpointMac!=null||p.bank||p.grouping||p.dailyDenominator))
+      return unresolved('unproved_owner_income_summary_scope');
     const rejected = rejectPeriod(p.period, today, basis.timezone, budget);
     if (rejected) return unresolved(rejected);
-    const node = { ...ledgerNode(p.metric.key, p.period, !!p.dailyDenominator,!!p.grouping,p.bank?.key), id: segment?.id ?? nodeId };
+    const merchant=!!p.grouping&&merchantGroupNames.has(surface(text.slice(p.grouping.start,p.grouping.end)).replace(/[ \t\u00a0\u202f]+/gu,' '));
+    const node = { ...ledgerNode(p.metric.key, p.period, !!p.dailyDenominator,merchant?'merchant':!!p.grouping,p.bank?.key), id: segment?.id ?? nodeId };
     const task = { ...(p.dailyDenominator ? dailyLedgerSignature : signature), ...(segment ? { id: segment.id } : {}),
       parameters: node.parameters!, conditions: ledgerConditions(p.period,p.bank?.key) };
-    const obligations = makeObligations(p).map(o => segment
+    const obligations = makeObligations(p,merchant?'merchant':'category').map(o => segment
       ? { ...o, id: segment.id + ':' + o.id, atom: { ...o.atom, branch: segment.id } } : o);
-    return prove(grouped?'category_groups':'standalone', source, task, node, obligations, budget);
+    return prove(merchant?'merchant_groups':p.ownerSummary?'owner_income_summary':grouped?'category_groups':'standalone', source, task, node, obligations, budget);
   } catch (error) {
     return unresolved(reason(error));
   }
@@ -824,11 +856,25 @@ export function isRecognitionFeeRoleGuide(proof:RecognitionFeeRoleGuide,source:R
  * this yields a period, not an ordinary all-accounts read capability. */
 export function readRecognitionExpenseCategoryPeriod(source:RecognitionExtractionSource,basis:JsonObject,
   scope:ExpenseCategoryScope,budget:RecognitionWorkBudget):Period|null{
-  if(!currentLedgerBasis(source,basis)||!isIssuedRecognitionExpenseCategoryScope(scope,source,basis))return null;
+  if(!isIssuedRecognitionExpenseCategoryScope(scope,source,basis))return null;
+  return readRecognitionExplicitExpensePeriod(source,basis,scope.core,[scope.quote],budget);
+}
+
+/** A verified parent+subcategory source has closed both quoted suffixes.
+ * The common date parser still owns this original prefix and no interpreter
+ * or current recipe fills in an unspecified period. */
+export function readRecognitionExpenseSubcategoryPeriod(source:RecognitionExtractionSource,basis:JsonObject,
+  scope:ExpenseSubcategoryScope,budget:RecognitionWorkBudget):Period|null{
+  if(!isIssuedRecognitionExpenseSubcategoryScope(scope,source,basis))return null;
+  return readRecognitionExplicitExpensePeriod(source,basis,scope.core,scope.quotes,budget);
+}
+function readRecognitionExplicitExpensePeriod(source:RecognitionExtractionSource,basis:JsonObject,
+  core:Span,quotes:readonly Span[],budget:RecognitionWorkBudget):Period|null{
+  if(!currentLedgerBasis(source,basis))return null;
   try{
     const today=currentDay(basis);
-    const candidates=parse(source.evidence,today,budget,'standalone',{...scope.core,id:'expense-category'},scope.quote).standalone
-      .filter((p):p is Parsed&{period:Period}=>p.metric.key==='expenses'&&!p.dailyDenominator&&!p.grouping&&!('month' in p.period));
+    const candidates=parse(source.evidence,today,budget,'standalone',{...core,id:'expense-scope'},quotes).standalone
+      .filter((p):p is Parsed&{period:Period}=>p.metric.key==='expenses'&&!p.dailyDenominator&&!p.grouping&&!p.bank&&!('month' in p.period));
     const unique=new Map(candidates.map(x=>[recognitionDigest(x.period),x.period]));
     if(unique.size!==1)return null;
     const period=unique.values().next().value!;
@@ -990,7 +1036,7 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
       { occurrence: 'metric', atom: metric((actual.parameters as JsonObject)['analysis.metric']!), sourceObligations: ['metric'] },
       { occurrence: 'period', atom: period(rows.window,!!rows.bank), sourceObligations: ['period'] },
       ...(rows.bankCondition?[{occurrence:'bank',atom:bank(rows.bankCondition),sourceObligations:['bank']}]:[]),
-      ...(proof.mode==='category_groups' ? [{
+      ...(proof.mode==='category_groups'||proof.mode==='merchant_groups' ? [{
         occurrence:'grouping',atom:grouping((actual.parameters as JsonObject)['analysis.grouping']!),sourceObligations:['grouping'],
       }] : []),
       ...(actual.operation === dailyLedgerSignature.operation ? [{

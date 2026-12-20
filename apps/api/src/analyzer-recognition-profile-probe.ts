@@ -1,6 +1,7 @@
 /** Offline diagnostic; not imported by main/server. It never uses credentials,
  * instantiates a provider, asks for a budget reservation, or returns a quote. */
 import {isDeepStrictEqual as same} from 'node:util';
+import {attributePublicProbeBytes} from './analyzer-recognition-probe-retention.ts';
 import {baseMonthlyCost,tokenPrice,tokenCost} from '../../../packages/analyzer/src/cost.ts';
 import {candidates,completionEndpoints} from './benchmark-transport.ts';
 import {recognitionWire,recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -40,7 +41,7 @@ export function recognitionProfileChallenge(sourceSha256:string,pathBytes:number
  return {...outer(sourceSha256),pathBytes,compact,metadataSource:'CHECKED_OUT_WEAK_PROVIDER_CATALOGUE_NOT_LIVE',counterStatus:'NO_COUNTER_RECEIPTS',
   requiredClaimsFormat:claimVersion,samples:ids.map(id=>{
    const r=profileProbeBody(id,pathBytes,compact);return r.status==='encoded'?
-    {id,status:'ENCODED',utf8Bytes:r.bytes,wireDigest:r.wireDigest,representation:r.representation}:{id,status:r.status,utf8Bytes:r.bytes};
+    {id,status:'ENCODED',utf8Bytes:r.bytes,wireDigest:r.wireDigest,representation:r.representation,byteBreakdown:attributePublicProbeBytes(r.body)}:{id,status:r.status,utf8Bytes:r.bytes};
   })};
 }
 /** Empty public claim form, deliberately invalid until actual evidence is supplied. */

@@ -129,6 +129,14 @@ export function recognitionGlossaryProjection(offer:RecognitionGlossaryOffer):Js
   return {kind:'public_glossary_term',term:offer.concept,glossaryVersion:financialGlossaryVersion,
     allowedIntent:'explain_one_known_concept_or_abstain'};
 }
+/** Narrowing is earned by one live whole-source offer, never inferred from
+ * a registry family name. The original source itself is retained by C07. */
+export function projectRecognitionGlossaryOffer(offer:RecognitionGlossaryOffer,source:RecognitionExtractionSource,
+ needs:readonly Readonly<{id:string}>[]) {
+ if(needs.length!==1||needs[0]?.id!=='request'||offer.route!=='interpret'||!isLiveRecognitionGlossaryOffer(offer,source))return null;
+ return {candidates:[recognitionGlossaryProjectionCandidate],complete:true,canValidate:true,fullSource:true,
+   context:[recognitionGlossaryProjection(offer)],requiredFeatures:[]};
+}
 export function verifyRecognitionGlossary(offer:RecognitionGlossaryOffer,source:RecognitionExtractionSource,
   candidate:JsonObject|null,budget:RecognitionWorkBudget):RecognitionGlossaryProof|null{
   const scope=offered.get(offer), model=offer.route==='interpret';

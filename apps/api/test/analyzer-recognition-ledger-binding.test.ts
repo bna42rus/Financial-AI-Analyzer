@@ -538,3 +538,32 @@ test('whole civil continuation consults only the live issued head; malformed or 
   assert.equal(r.status,'unresolved',q);
  }
 });
+
+test('a registered merchant grouping is a dimension, not a row list, bank, category or a named merchant',()=>{
+ for(const q of ['Покажи расходы за ноябрь 2026 по магазинам.','Доходы по мерчантам за октябрь 2026']){
+  const s=sample(q),p=bindRecognitionLedgerQuery(s,baseline,b());assert.equal(p.status,'proven',q);
+  assert.equal(p.mode,'merchant_groups');assert.equal(p.node.parameters?.['analysis.grouping'],'merchant');assert.deepEqual(p.node.requestedOutputs,['result.display']);
+  assert.ok(verifyRecognitionLedgerCandidate(p,p.expectedTask,b()));
+  assert.ok(!verifyRecognitionLedgerCandidate(p,{...p.expectedTask,parameters:{...p.node.parameters,'analysis.grouping':'category'}},b()));
+ }
+ for(const q of ['Расходы по магазину А за ноябрь 2026','Расходы за ноябрь 2026 по категориям и по магазинам',
+  'Покажи покупки за ноябрь 2026 по магазинам','Расходы за ноябрь 2026 по магазинам только Т-Банк',
+  'Покажи расходы по магазинам кроме кафе за ноябрь 2026'])assert.equal(result(q).status,'unresolved',q);
+});
+
+test('S02 only interprets a personal income noun as a total when the entire owner-period summary is closed',()=>{
+ for(const q of ['Какие у меня доходы за октябрь 2026?','Каков мой доход за ноябрь 2026?',
+  'Каковы мои доходы за октябрь?','Какой у меня доход за прошлый месяц?']){
+  const p=result(q);assert.equal(p.status,'proven',q);assert.equal(p.mode,'owner_income_summary');
+  assert.deepEqual(p.node.parameters,{'analysis.metric':'income'});assert.deepEqual(p.node.requestedOutputs,['report.total']);
+ }
+ for(const q of ['Какие доходы за октябрь 2026','Какие у меня статьи дохода за октябрь 2026',
+  'Какие у меня доходы за октябрь 2026 по источникам','Какие у меня расходы за октябрь 2026',
+  'Какие у поезда доходы за октябрь 2026','Какие у них доходы за октябрь 2026',
+  'Какие у меня поступления за октябрь 2026','Какие у меня доходы по Т-Банку за октябрь 2026',
+  'Какие у меня доходы по категориям за октябрь 2026','Какие у меня доходы за декабрь 2027','Какие у меня доходы?'])
+  assert.equal(result(q).status,'unresolved',q);
+ const q='Какие у меня доходы за октябрь 2026';
+ assert.equal(result(q,{...baseline,checkpointHead:'a',checkpointMac:'b'}).status,'unresolved');
+ assert.equal(result(q,baseline,[{id:'one',role:'merchant',name:'доходы'}]).status,'unresolved');
+});

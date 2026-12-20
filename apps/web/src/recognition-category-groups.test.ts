@@ -66,3 +66,16 @@ test('stale or unmarked category payload cannot produce a current display or lea
   expect(html).toContain('Этот отчёт недоступен');
  }
 });
+
+test('merchant dimension is a separate read-only table; dual/incorrect keys cannot silently become categories',()=>{
+ const m=recognitionCategoryMessage(workspace);
+ m.answer.merchantGroups={...m.answer.categoryGroups!,version:'cashneuro-merchant-ledger-display/1'};
+ m.answer.query={...m.answer.query!,grouping:'merchant'};
+ m.answer.text='Расчёт по сохранённым названиям продавцов.';
+ expect(render(m)).not.toContain('<table');
+ delete m.answer.categoryGroups;
+ const markup=render(m);expect(markup).toContain('<caption>Расходы по продавцам</caption>');
+ expect(markup).toContain('<th scope="col">Продавец</th>');expect(markup).not.toContain('Категория');
+ expect(markup).not.toMatch(/<button|<a[ >]/u);expect(markup).toContain(m.answer.text);
+ m.answer.query={...m.answer.query!,grouping:'category'};expect(render(m)).not.toContain('<table');
+});

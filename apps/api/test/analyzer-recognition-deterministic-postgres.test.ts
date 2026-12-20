@@ -22,7 +22,7 @@ import {parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixtu
 /** Run the real public entrypoint only against this disposable PostgreSQL.
  * No inherited application env, runtime capabilities, fixtures or real key
  * loaders reach this process. Discard logs rather than exporting credentials. */
-async function withPublicMain<T>(config:Config,run:(url:string)=>Promise<T>){
+async function withPublicMain<T>(config:Config,run:(url:string)=>Promise<T>,probeDraft=false){
  const options=config.pool.options;
  assert.equal(options.host,'127.0.0.1');
  assert.match(options.database??'',/^finance_security_test_[a-f0-9]{16}$/u);
@@ -40,7 +40,10 @@ async function withPublicMain<T>(config:Config,run:(url:string)=>Promise<T>){
  const child=spawn(process.execPath,['--import','tsx','src/main.ts'],{
   cwd:new URL('../',import.meta.url),
   env:{APP_ENV:'development',API_PROFILE:'finance',PORT:String(port),DATABASE_URL:dsn.toString(),
-   API_BASE_URL:config.baseURL,WEB_ORIGIN:config.origin,AUTH_SECRET:config.authSecret,WRAPPING_KEY_BASE64:config.wrappingKey.toString('base64')},
+   API_BASE_URL:config.baseURL,WEB_ORIGIN:config.origin,AUTH_SECRET:config.authSecret,WRAPPING_KEY_BASE64:config.wrappingKey.toString('base64'),
+   ...(probeDraft?{CASHNEURO_RECOGNITION_OPERATIONAL_DRAFT:JSON.stringify({version:'cashneuro-recognition-operational-draft/1',
+     draftStatus:'REFERENCES_COMPATIBLE_UNATTESTED',decision:'APPROVED',deploymentAuthorized:true}),
+     CASHNEURO_RECOGNITION_ENABLED:'1'}:{})},
   stdio:'ignore',
  });
  let exited=false;
@@ -164,6 +167,15 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
    },body:JSON.stringify(payer.body)});
    assert.equal(posted.status,503);assert.equal((await posted.json()).code,'AI_UNAVAILABLE');
   });
+  assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE id=$1',[payer.body.id])).rows[0].n,0);
+ });
+ await t.test('untrusted operational draft and activation hints cannot affect public default main',async()=>{
+  await withPublicMain(config,async base=>{
+   const posted=await fetch(base+route,{method:'POST',signal:AbortSignal.timeout(3000),headers:{
+    origin:config.origin,cookie:payer.cookie,'content-type':'application/json','x-cashneuro-recognition-enabled':'1',
+   },body:JSON.stringify(payer.body)});
+   assert.equal(posted.status,503);assert.equal((await posted.json()).code,'AI_UNAVAILABLE');
+  },true);
   assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE id=$1',[payer.body.id])).rows[0].n,0);
  });
  await t.test('BOOT-02 explicit local composition cannot import old Next email/all selection or Staging config',async()=>{

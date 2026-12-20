@@ -5,7 +5,7 @@ import { financialConceptText,financialGlossaryVersion,findFinancialGlossaryTerm
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { executeRecognitionPlan } from '../src/analyzer-recognition-execute.ts';
 import { issueRecognitionExtractionSource,retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
-import { bindRecognitionGlossary,recognitionGlossaryExecutionKey,recognitionGlossaryPorts,recognitionGlossaryProjection,
+import { bindRecognitionGlossary,recognitionGlossaryExecutionKey,recognitionGlossaryPorts,recognitionGlossaryProjection,projectRecognitionGlossaryOffer,
   verifyRecognitionGlossary } from '../src/analyzer-recognition-glossary.ts';
 import { compileRecognitionPlan } from '../src/analyzer-recognition-plan.ts';
 import { recognitionDigest,recognitionWire } from '../src/analyzer-recognition-wire.ts';
@@ -111,4 +111,19 @@ test('unsupported goals, PII, effects, references or guessing do not qualify for
   const q='Термин: капитализация. О чём речь?';
   assert.equal(bindRecognitionGlossary(issue(q,[{id:'local',name:'Капитализация',role:'account'}]),basis,b()),null);
   assert.equal(bindRecognitionGlossary(issue(q),{...basis,accessRevision:'changed'},b()),null);
+});
+
+test('C07 permits a narrow explanatory slice only for a current, independently bound whole source and one request',()=>{
+ const original='Термин: аннуитетный платёж. О чём тут вообще речь?',source=issue(original),other=issue(original);
+ const offer=bindRecognitionGlossary(source,basis,b())!;assert.equal(offer.route,'interpret');
+ const needs=[{id:'request'}],scope=projectRecognitionGlossaryOffer(offer,source,needs)!;
+ assert.equal(scope.fullSource,true);assert.equal(scope.canValidate,true);assert.equal(scope.complete,true);
+ assert.deepEqual(scope.candidates,['family:explanation']);assert.deepEqual(scope.context,[recognitionGlossaryProjection(offer)]);
+ for(const n of [[],[{id:'other'}],[{id:'request'},{id:'second'}]])assert.equal(projectRecognitionGlossaryOffer(offer,source,n),null);
+ assert.equal(projectRecognitionGlossaryOffer(offer,other,needs),null);
+ assert.equal(projectRecognitionGlossaryOffer(structuredClone(offer),source,needs),null);
+ const local=issue('Что такое капитализация?'),localOffer=bindRecognitionGlossary(local,basis,b())!;
+ assert.equal(localOffer.route,'local');assert.equal(projectRecognitionGlossaryOffer(localOffer,local,needs),null);
+ assert.equal(bindRecognitionGlossary(issue(original+' И рассчитай доход.'),basis,b()),null);
+ retireRecognitionExtractionSource(source);assert.equal(projectRecognitionGlossaryOffer(offer,source,needs),null);
 });

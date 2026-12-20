@@ -39,6 +39,17 @@ export function recognitionLedgerPresentationProjection(pending: Pending): JsonO
   } };
 }
 
+export const recognitionLedgerStyleProjectionCandidate='family:ledger';
+/** The registered family stays intact. The proof already fixes the financial
+ * task and whole source; the model may choose presentation or abstain, never
+ * an account, period, metric, effect, result or another operation. */
+export function projectRecognitionLedgerStyle(pending:Pending,source:RecognitionExtractionSource,needs:readonly Readonly<{id:string}>[]) {
+ if(needs.length!==1||needs[0]?.id!=='request'||pending.envelope.detail!=='interpret'||
+  !recognitionLedgerPresentationLive(pending,source)||pending.core.mode!=='standalone'||pending.core.node.operation!=='sum')return null;
+ return {candidates:[recognitionLedgerStyleProjectionCandidate],complete:true,canValidate:true,fullSource:true,
+  context:[recognitionLedgerPresentationProjection(pending)],requiredFeatures:[]};
+}
+
 /** A missing certificate cannot discard a known financial request for an
  * optional style wish. The core stays proved; no parsed style is claimed.
  * The current deterministic text formatter's ordinary detail is the policy,

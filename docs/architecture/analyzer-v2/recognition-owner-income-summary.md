@@ -1,0 +1,5 @@
+# Owner income summary (S02)
+
+The published S02 default for “Какие у меня доходы за октябрь?” is the aggregate of classified income, **not all physical account credits**. In the approved S-A ledger, salary and cashback are income; an incoming leg of a transfer between the owner's accounts is not. The response says “Общая сумма доходов” and reports the existing coverage qualification.
+
+The rule requires one complete utterance, an agreeing own-income interrogative (singular or plural, explicit first-person owner), a dictionary income noun, the initial unfiltered workspace, and one independently bound completed calendar period. No question beginning with “какие” acquires generic sum semantics. Requests for sources, lists, income kinds, other owners, bank/account/category filters, layered questions, and unspecified or future periods do not enter this rule. It cannot reset a previous bank or inherit a chat filter. Existing ledger lineage, optional independent statement certification, fresh continuation reads, C10 settlement and replay protections are unchanged. No provider, production admission or acceptance waiver.

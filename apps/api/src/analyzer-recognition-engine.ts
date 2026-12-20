@@ -42,10 +42,10 @@ import type { RecognitionSavedViewReceipt } from './analyzer-recognition-saved-v
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
 import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
-import { bindRecognitionLedgerPresentation, defaultRecognitionLedgerPresentation, recognitionLedgerPresentationLive, recognitionLedgerPresentationProjection,
+import { bindRecognitionLedgerPresentation, defaultRecognitionLedgerPresentation, recognitionLedgerPresentationLive, projectRecognitionLedgerStyle, recognitionLedgerStyleProjectionCandidate,
   verifyRecognitionLedgerPresentation } from './analyzer-recognition-ledger-presentation.ts';
 import { bindRecognitionGlossary,isLiveRecognitionGlossaryOffer,recognitionGlossaryDefinitionText,recognitionGlossaryExecutionKey,
-  recognitionGlossaryPorts,recognitionGlossaryProjection,recognitionGlossaryProjectionCandidate,verifyRecognitionGlossary } from './analyzer-recognition-glossary.ts';
+  recognitionGlossaryPorts,projectRecognitionGlossaryOffer,recognitionGlossaryProjectionCandidate,verifyRecognitionGlossary } from './analyzer-recognition-glossary.ts';
 import type { RecognitionGlossaryProof } from './analyzer-recognition-glossary.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 import { isRecognitionLedgerBank, isRecognitionLedgerSumMetric, recognitionLedgerBankLabel, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
@@ -352,15 +352,16 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
     return {label:'Справочное объяснение',answer:{registryVersion,mode,text:proof.node.proof==='model_only'
       ?'Понял это как вопрос о значении термина. '+definition:definition}};
   }
-  if (proof.mode === 'category_groups') {
-    const metadata = recognitionLedgerCategoryMetadata(output);
+  if (proof.mode === 'category_groups'||proof.mode==='merchant_groups') {
+    const merchant=proof.mode==='merchant_groups', cat=merchant?null:recognitionLedgerCategoryMetadata(output), merch=merchant?recognitionLedgerCategoryMetadata(output,'merchant'):null;
+    const metadata=merch??cat;
     if (!singleton || descriptor !== ledgerKey || !metadata)
       throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
     const {query,analysis,display} = metadata;
-    const label = display.metric === 'expenses' ? 'Расходы по категориям' : 'Доходы по категориям';
+    const label=(display.metric==='expenses'?'Расходы':'Доходы')+(merchant?' по продавцам':' по категориям');
     const totalLabel=fact.quality==='exact'?'Итог по сверенным выпискам':'Итог по известным операциям';
     const groupText=display.groups.map(group=>group.label+': '+factDisplay(group.amountMinor,'money')).join('; ');
-    return { label, answer: { registryVersion, mode, query, analysis, categoryGroups:display,
+    return { label, answer: { registryVersion, mode, query, analysis, ...(merch?{merchantGroups:merch.display}:cat?{categoryGroups:cat.display}:{}),
       text:label+' по сохранённым операциям за период '+query.filter.from+' — '+query.filter.through+' включительно. '+
         totalLabel+': '+factDisplay(display.totalMinor,'money')+'. '+(groupText?groupText+'. ':'')+analysis.notes.join(' ') } };
   }
@@ -406,7 +407,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
   }
   const bankId=fact.provenance.bankId;
   if(bankId!==undefined&&!isRecognitionLedgerBank(bankId))throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
-  const label=recognitionLedgerSumLabels[metric]+(bankId?' ('+recognitionLedgerBankLabel(bankId)+')':'');
+  const label=(proof.mode==='owner_income_summary'?'Общая сумма доходов':recognitionLedgerSumLabels[metric])+(bankId?' ('+recognitionLedgerBankLabel(bankId)+')':'');
   const display = singleton ? recognitionLedgerTotalMetadata(output) : null;
   if (singleton && !display) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
   if ('textDetail' in proof) {
@@ -899,15 +900,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     resolve: refused,
     project: async needs => {
-      const currentPresentation=!!presentation && !!source && presentation.envelope.detail==='interpret' &&
-        recognitionLedgerPresentationLive(presentation,source);
-      const currentGlossary=!!glossary&&!!source&&glossary.route==='interpret'&&isLiveRecognitionGlossaryOffer(glossary,source);
+      const style=presentation&&source?projectRecognitionLedgerStyle(presentation,source,needs):null;
+      const glossaryProjection=glossary&&source?projectRecognitionGlossaryOffer(glossary,source,needs):null;
       const deposit=liveDepositIntent();
-      const eligible = needs.length===1 && needs[0]?.id==='request' && (!!mockProof || currentPresentation || currentGlossary||deposit);
-      return { candidates:[deposit?recognitionDepositIntentProjectionCandidate:currentGlossary?recognitionGlossaryProjectionCandidate:'family:ledger'],
-        complete:eligible, canValidate:eligible,
-        fullSource:!!source, context:currentGlossary?[recognitionGlossaryProjection(glossary!)]:
-          currentPresentation?[recognitionLedgerPresentationProjection(presentation!)]:[],requiredFeatures:[] };
+      // Choose a single independently proved lane, never union copied scopes.
+      const one=[style,glossaryProjection,deposit,mockProof].filter(Boolean).length===1;
+      if(one&&style)return style;
+      if(one&&glossaryProjection)return glossaryProjection;
+      const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit);
+      return { candidates:[deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
+        complete:eligible, canValidate:eligible,fullSource:!!source,context:[],requiredFeatures:[] };
     },
     countTokens: runtime.countTokens,
     defaultUnsentOptionalPresentation: async (needs, _source, frame, budget) => {
@@ -959,6 +961,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           fullCoverage:true,localPreserved:true,branches:[interpretationBranch('explain',definition)]};
       }
       if (presentation && !mockProof && presentation.envelope.detail==='interpret') {
+        if(!isDeepStrictEqual(projection.leafCandidates,[recognitionLedgerStyleProjectionCandidate]))return refused();
         const styled=verifyRecognitionLedgerPresentation(presentation,source,row.task,budget);
         if (!styled || proofs.length) return refused();
         proofs=[styled];

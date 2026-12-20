@@ -20,19 +20,21 @@ function day(v:unknown):v is string{
 }
 const displayDay=(v:string)=>v.split('-').reverse().join('.');
 type Row=Readonly<{label:string;amountMinor:string}>;
-type Presentation=Readonly<{caption:string;totalLabel:string;from:string;through:string;totalMinor:string;rows:readonly Row[];notes:readonly string[];extraText:string}>;
+type Presentation=Readonly<{merchant:boolean;caption:string;totalLabel:string;from:string;through:string;totalMinor:string;rows:readonly Row[];notes:readonly string[];extraText:string}>;
 const shape=['version','metric','unit','totalMinor','groups','coverageBasis','sourceCoverage'] as const;
 
 /** Display-only projection. It is never consumed by a query or a finance
  * action. Invalid or changed contracts keep the authoritative text instead. */
 function view(answer:Answer):Presentation|null{
- const d:unknown=answer.categoryGroups,q=answer.query,a=answer.analysis;
+ const merchant=Object.hasOwn(answer,'merchantGroups');
+ if(merchant&&Object.hasOwn(answer,'categoryGroups'))return null;
+ const d:unknown=merchant?answer.merchantGroups:answer.categoryGroups,q=answer.query,a=answer.analysis;
  if((answer.mode!=='deterministic'&&answer.mode!=='ai')||!fields(d,shape)||
-   d.version!=='cashneuro-category-ledger-display/1'||(d.metric!=='income'&&d.metric!=='expenses')||
+   d.version!==(merchant?'cashneuro-merchant-ledger-display/1':'cashneuro-category-ledger-display/1')||(d.metric!=='income'&&d.metric!=='expenses')||
    d.unit!=='RUB'||!(money(d.totalMinor)||d.sourceCoverage==='reconciled'&&d.totalMinor==='0')||d.coverageBasis!=='declared_source_dates'||
    !['unverified','partial','reconciled'].includes(d.sourceCoverage as CategoryDisplay['sourceCoverage'])||
    !Array.isArray(d.groups)||(!d.groups.length&&d.sourceCoverage!=='reconciled')||d.groups.length>50||
-   !q||q.name!=='query_finances'||q.metric!==d.metric||q.grouping!=='category'||q.comparison!=='none'||
+   !q||q.name!=='query_finances'||q.metric!==d.metric||q.grouping!==(merchant?'merchant':'category')||q.comparison!=='none'||
    !fields(q.filter,['from','through'])||!day(q.filter.from)||!day(q.filter.through)||q.filter.from>q.filter.through||
    !a||a.version!=='cashneuro-analysis/1'||a.statistic!=='sum'||a.unit!=='money'||a.sum!==d.totalMinor||a.value!==d.totalMinor||
    !Array.isArray(a.notes)||!a.notes.length||a.notes.length>8||!a.notes.every(n=>boundedText(n,500))||
@@ -49,7 +51,7 @@ function view(answer:Answer):Presentation|null{
  // Conservation is a display validation only, not a financial result; use
  // the issued total and row amounts verbatim as the values shown below.
  if(total.toString()!==d.totalMinor)return null;
- const caption=d.metric==='income'?'Доходы по категориям':'Расходы по категориям', {from,through}=q.filter;
+ const caption=(d.metric==='income'?'Доходы':'Расходы')+(merchant?' по продавцам':' по категориям'), {from,through}=q.filter;
  const listed=rows.map(({label,amountMinor})=>label+': '+factDisplay(amountMinor,'money')).join('; ');
  const totalLabel=d.sourceCoverage==='reconciled'?'Итог по сверенным выпискам':'Итог по известным операциям';
  const narrative=caption+' по сохранённым операциям за период '+from+' — '+through+' включительно. '+
@@ -60,7 +62,7 @@ function view(answer:Answer):Presentation|null{
  const expected=nbsp(narrative),actual=nbsp(answer.text);
  const extraText=actual===expected?'':actual.startsWith(expected)&&/\s/u.test(actual[expected.length]??'')
   ?answer.text.slice(expected.length).trim():answer.text;
- return {caption,totalLabel,from,through,totalMinor:d.totalMinor,rows,notes:a.notes,extraText};
+ return {merchant,caption,totalLabel,from,through,totalMinor:d.totalMinor,rows,notes:a.notes,extraText};
 }
 
 export function RecognitionCategoryGroups({message,workspace}:{message:Message;workspace:Workspace}){
@@ -74,9 +76,9 @@ export function RecognitionCategoryGroups({message,workspace}:{message:Message;w
   <p className={styles.period}>Период: <time dateTime={display.from}>{displayDay(display.from)}</time> — <time dateTime={display.through}>{displayDay(display.through)}</time> включительно.</p>
   <table className={styles.table}>
    <caption>{display.caption}</caption>
-   <thead><tr><th scope="col">Категория</th><th scope="col">Сумма</th></tr></thead>
+   <thead><tr><th scope="col">{display.merchant?'Продавец':'Категория'}</th><th scope="col">Сумма</th></tr></thead>
    <tbody>{display.rows.length?display.rows.map(row=><tr key={row.label}><th scope="row">{row.label}</th><td>{factDisplay(row.amountMinor,'money')}</td></tr>):
-    <tr><td colSpan={2}>Нет категорий с ненулевой суммой.</td></tr>}</tbody>
+    <tr><td colSpan={2}>{display.merchant?'Нет продавцов с ненулевой суммой.':'Нет категорий с ненулевой суммой.'}</td></tr>}</tbody>
    <tfoot><tr><th scope="row">{display.totalLabel}</th><td>{factDisplay(display.totalMinor,'money')}</td></tr></tfoot>
   </table>
   {display.notes.map((note,index)=><p key={index} className={styles.note}>{note}</p>)}

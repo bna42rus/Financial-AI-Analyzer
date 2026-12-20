@@ -15,7 +15,7 @@ import type { NextRecognitionStoreContext } from './analyzer-next-store.ts';
 import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { categoryLedgerDisplayLocator,categoryLedgerGrouping,categoryRecognitionQuery,verifiedCategoryLedgerDisplay } from './analyzer-recognition-ledger-category.ts';
+import { recognitionMerchantCaptionCoverage,merchantLedgerDisplayLocator,categoryLedgerDisplayLocator,categoryLedgerGrouping,categoryRecognitionQuery,verifiedCategoryLedgerDisplay } from './analyzer-recognition-ledger-category.ts';
 import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQuery,
   proveRecognitionDailyCalendarDays, verifiedDailyMeanDisplay } from './analyzer-recognition-ledger-daily.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
@@ -199,24 +199,26 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
            !isDeepStrictEqual(plan.visibleRoots,[stepId]))return unavailable(adapter.expenseCategoryUnavailable);
         const {readRecognitionExpenseCategory}=await import('./analyzer-recognition-expense-category-read.ts');
         const observed=await readRecognitionExpenseCategory(context,budget,category);
-        if(observed.status!=='observed'||!adapter.expenseCategoryGrantCurrent(category,basis)||observed.display.label!==category.scope.category.name)
+        if(observed.status!=='observed'||!adapter.expenseCategoryGrantCurrent(category,basis)||observed.display.label!==(category.scope.subcategory??category.scope.category).name||
+            observed.display.categoryLabel!==(category.scope.subcategory?category.scope.category.name:undefined))
           return unavailable(adapter.expenseCategoryUnavailable);
-        const {label,count,totalMinor}=observed.display;
-        const provenance={locator:adapter.expenseCategoryLocator,owner:'ledger',flow:'expense_category_observation',unit:'RUB',quality:'observed',
+        const {label,count,totalMinor,categoryLabel}=observed.display;
+        const provenance={...adapter.expenseCategoryObservationKind(!!category.scope.subcategory),owner:'ledger',unit:'RUB',quality:'observed',
           period:category.period,queryDigest:observed.queryDigest,scopeDigest:recognitionDigest(category.node.conditions!.rows!),basisDigest,
           planDigest:plan.planDigest,registryHash:plan.registryHash,dependencyDigest:recognitionDigest(observed.dependencies),
           fileDigest:recognitionDigest(observed.statementFiles),contributorDigest:recognitionDigest(observed.contributors),stepId};
         // No current category-scoped independent coverage type exists. Even
         // a duly reconciled unfiltered statement cannot promote this output.
         return emit('partial',{[recognitionResultKey]:{quality:'partial',type:'display_result',role:'display',referenceEligible:false,
-          value:{label,count,totalMinor},provenance}},observed.dependencies,observed.statementFiles);
+          value:{label,count,totalMinor,...(categoryLabel?{categoryLabel}:{})},provenance}},observed.dependencies,observed.statementFiles);
       }
       const stat=statGrant?.()??null;
       const stats=stat&&!inherited&&!referenceWindows&&!purchaseGrant&&!expenseCategoryGrant&&execution.key===recognitionExecutionKey(stat.node)&&
         !sources.length&&selected.size===1&&selected.has(recognitionResultKey)?purchaseStatisticsQuery(stat,extracted.source,plan,stepId,step.inputs,ledgerWindow):null;
       if(stat&&!stats||!stats&&execution.key===medianExecutionKey)return unavailable('ledger_purchase_statistic_unproved');
       const daily = !stats && execution.key === dailyLedgerExecutionKey;
-      const grouped=execution.key===sumKey&&step.inputs[categoryLedgerGrouping]==='category';
+      const groups=step.inputs[categoryLedgerGrouping];
+      const grouped=execution.key===sumKey&&(groups==='category'||groups==='merchant')?groups:null;
       const shared=(input:JsonObject)=>queryFor(input,inherited);
       const grant=purchaseGrant?.();
       const grantIsCurrent=()=>{
@@ -228,7 +230,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         adapter.verifiedPurchaseAmountQuery(grant,extracted.source,basis,plan,stepId,step.inputs,p=>ledgerWindow(p.start,p.end)):null;
       // Explicitly requested authority must never fall back to a broader recipe.
       if((purchaseGrant||Object.hasOwn(basis,'purchaseAmountAdapter'))&&!amount)return unavailable('ledger_purchase_amount_unproved');
-      const entry = stats ?? amount ?? (daily ? dailyRecognitionQuery(step.inputs,shared) : grouped ? categoryRecognitionQuery(step.inputs,shared) : shared(step.inputs));
+      const entry = stats ?? amount ?? (daily ? dailyRecognitionQuery(step.inputs,shared) : grouped ? categoryRecognitionQuery(step.inputs,shared,grouped) : shared(step.inputs));
       if (!entry || sources.length || !selected.size || [...selected].some(key => key !== recognitionResultKey && (daily || grouped || key !== totalKey))) {
         return unavailable('ledger_scope_not_supported');
       }
@@ -312,23 +314,29 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         if(amount&&(!isDeepStrictEqual(answer.result?.filter,query.filter)||answer.result?.comparisonFilter!==null||
            !answer.result||Object.keys(answer.result.totals).length!==1))return unavailable('ledger_purchase_amount_result_scope');
         if(grouped&&value==='0'&&coverage.status!=='reconciled')return unavailable('ledger_unverified_zero');
-        const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status):null;
+        const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status,grouped):null;
         if(grouped&&!groupedDisplay)return unavailable('ledger_category_partition_unavailable');
         // The operations dataset carries live import lineage even when a file
         // lacks statement-period metadata. A cancellation can update a
         // canonical operation without deleting its ID.
         // Unsigned, unrelated declarations are not dependencies of an observed total.
         const sourceFiles = new Set(certified?.manifest.fileIds), dependencies = new Set(dependencyIds);
-        if((amount||stats)&&(dependencies.size>1000||sourceFiles.size>1000))return unavailable('ledger_lineage_not_supported');
+        const merchantCaptions=grouped==='merchant'&&(query.metric==='income'||query.metric==='expenses')?
+          recognitionMerchantCaptionCoverage(answer.result,query.metric):null;
+        if(grouped==='merchant'&&!merchantCaptions)return unavailable('ledger_merchant_partition_unavailable');
+        if((amount||stats||merchantCaptions)&&(dependencies.size>1000||sourceFiles.size>1000))return unavailable('ledger_lineage_not_supported');
         for (const operation of dataset.operations) {
           budget.tick();
           if (!dependencies.has(operation.id)) continue;
+          if(merchantCaptions&&inPeriod(operationDay(operation.date))&&!merchantCaptions.accept(operation))
+            return unavailable('ledger_merchant_caption_ambiguous');
           for (const imported of operation.imports ?? []) {
             budget.tick();
             sourceFiles.add(imported.fileId);
             if (sourceFiles.size > 1000) return unavailable('ledger_lineage_not_supported');
           }
         }
+        if(merchantCaptions&&!merchantCaptions.complete())return unavailable('ledger_merchant_partition_unavailable');
         const statementFileIds = Object.freeze([...sourceFiles].sort());
         budget.tick(statementFileIds.length + 1);
         // No exact zero, daily mean, reusable financial fact, or hidden
@@ -391,12 +399,12 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         const provenance = { basisDigest, planDigest: plan.planDigest, registryHash: plan.registryHash, stepId,
           owner: execution.owner, inputDigest, queryDigest, dataRevision, accessRevision,
           ...(selection?{metricContributorsDigest:selection.digest}:{}),
-          source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: amount?'purchase_amount_threshold':daily ? 'daily_rate' : grouped ? 'category_period_totals' : 'period_total', unit: 'RUB',
+          source: 'workspace_ledger', scope: 'known_workspace_accounts', flow: amount?'purchase_amount_threshold':daily ? 'daily_rate' : grouped ? (grouped==='merchant'?'merchant_period_totals':'category_period_totals') : 'period_total', unit: 'RUB',
           encoding: 'minor_integer_string', metric: query.metric, period, coverage,
           ...(bank?{bankId:bank}:{}),
           ...(amount&&adapter ? {locator:adapter.purchaseAmountDisplayLocator,purchaseAmountAdapter:basis.purchaseAmountAdapter!,
             purchaseAmountView:amount.view,amountPredicate:amount.amountPredicate,...(exact&&certified?{coverageManifestDigest:certified.manifest.digest}:{})} :
-            daily ? {locator:dailyLedgerDisplayLocator} : grouped ? {locator:categoryLedgerDisplayLocator} :
+            daily ? {locator:dailyLedgerDisplayLocator} : grouped ? {locator:grouped==='merchant'?merchantLedgerDisplayLocator:categoryLedgerDisplayLocator} :
             {totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count }}),
           dependencyDigest: recognitionDigest([...dependencyIds].sort()) };
         return emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
