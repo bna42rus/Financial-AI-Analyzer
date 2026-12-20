@@ -9,7 +9,7 @@ import {HttpError} from './types.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 
-/** Shared C10 coordinator for exactly one source-proved, local ledger root.
+/** Shared C10 coordinator for exactly one source-proved, allowlisted ledger root.
  * Passed only by the explicit in-process fixture adapters. It cannot fall
  * back, dispatch a model, connect another node or materialize a Ref. */
 export async function publishRecognitionSingleLedger(context:NextRecognitionPublicationContext,deadline:number,
@@ -17,6 +17,9 @@ export async function publishRecognitionSingleLedger(context:NextRecognitionPubl
  ledger:Pick<ReturnType<typeof recognitionLedgerExecutionPorts>,
   'invoke'|'verifyResult'|'verifyOutput'|'readVerifiedRootLineages'>,project:(stage:Parameters<NextRecognitionPublicationContext['commit']>[0])=>Answer|null,
  before?:()=>Promise<void>){
+ const owner=node.subject==='report'&&node.action==='compute'&&node.operation==='sum'?'ledger':
+  node.subject==='report'&&node.action==='read'&&node.operation==='category_children'?'ledger_source:category_children':null;
+ if(!owner)throw new HttpError(409,'AI_STATE_CHANGED');
  const ticket=Object.freeze({});
  const refused=async():Promise<never>=>{throw new TypeError('RECOGNITION_SINGLE_LEDGER_UNAVAILABLE');};
  const current=async()=>{try{return live()&&performance.now()<deadline&&await context.within(async()=>true);}catch{return false;}};
@@ -33,17 +36,17 @@ export async function publishRecognitionSingleLedger(context:NextRecognitionPubl
   },
   async bind(r){return {...r,partition:'exact_partition',branches:[{id:node.id,nodes:[node],
    facts:{origin:'local',access:'allowed',proof:'true',sourceIntact:true,modelPermitted:false,budgetAvailable:false,
-    proofPossible:true,schemaOK:true,catalogComplete:true,representable:'true',action:'compute'}}]};},
+    proofPossible:true,schemaOK:true,catalogComplete:true,representable:'true',action:node.action}}]};},
   resolve:refused,project:refused,countTokens:refused,dispatch:refused,sourceCase:()=>null,
   verifyCandidate:refused,resolveData:refused,resolveViewsAndCommands:refused,
   async graph(o){if(o.length!==1||o[0]?.status!=='semantic_ready'||o[0].id!==node.id||!same(o[0].nodes,[node])||!live())return refused();
    return {nodes:[node],bindings:[]};},
-  planProof:{current,verifyBinding:async()=>false,verifyNode:async(n,d,f)=>live()&&same(n,node)&&d.owner==='ledger'&&d.key===recognitionExecutionKey(node)&&
+  planProof:{current,verifyBinding:async()=>false,verifyNode:async(n,d,f)=>live()&&same(n,node)&&d.owner===owner&&d.key===recognitionExecutionKey(node)&&
    f.requestId===source.frame.requestId&&f.sourceDigest===source.frame.sourceDigest&&f.basisDigest===source.frame.basisDigest},
   execution:t=>({
    current,async claimExecution(p){if(t!==ticket||plan||!await current()||!same(p.nodes,[node])||p.bindings.length||!same(p.visibleRoots,[node.id]))return false;
     plan=p;return true;},verifyResultBinding:async()=>false,materialize:refused,
-   validateMaterialized:async(s,d,links,p)=>live()&&plan===p&&p.plan.steps.length===1&&same(p.plan.steps[0],s)&&s.id===node.id&&d.owner==='ledger'&&
+   validateMaterialized:async(s,d,links,p)=>live()&&plan===p&&p.plan.steps.length===1&&same(p.plan.steps[0],s)&&s.id===node.id&&d.owner===owner&&
     d.key===recognitionExecutionKey(node)&&!links.length,
    invoke:ledger.invoke,verifyResult:ledger.verifyResult,verifyOutput:ledger.verifyOutput,verifyIndependentOutput:async()=>false,classifyError:async()=>'global',
   }),

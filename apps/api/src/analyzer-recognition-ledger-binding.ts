@@ -25,6 +25,8 @@ import { isIssuedRecognitionExpenseCategoryScope } from './analyzer-recognition-
 import type { ExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
 import { isIssuedRecognitionExpenseSubcategoryScope } from './analyzer-recognition-expense-subcategory-scope.ts';
 import type { ExpenseSubcategoryScope } from './analyzer-recognition-expense-subcategory-scope.ts';
+import {isIssuedRecognitionSubcategoryBreakdownScope} from './analyzer-recognition-subcategory-breakdown-scope.ts';
+import type {ExpenseSubcategoryBreakdownScope} from './analyzer-recognition-subcategory-breakdown-scope.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
@@ -48,7 +50,7 @@ type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods:
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
-type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'category_groups' | 'merchant_groups' | 'owner_income_summary'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
+type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'category_groups' | 'merchant_groups' | 'owner_income_summary' | 'fresh_ledger_metric'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
   semantic: RecognitionSemantic; node: VerifiedRecognitionNode; obligations: readonly Obligation[];
 }>;
 type ProofSource = Readonly<{ source: RecognitionExtractionSource; head?: RecognitionLedgerHead; inheritedYear?: number }>;
@@ -209,7 +211,7 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
 /** All tokens come from the already issued v4 evidence. Only closed grammatical
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
-function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed',
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed' | 'fresh_metric',
   segment?: RecognitionLedgerSegment, detachedQuotes:readonly Span[]=[], permitUnqualifiedCivilWindow=false, feeRoleConflict?:Span): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [], observed: [] };
@@ -218,7 +220,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   // delimiters outside the selected span can give the whole span another meaning.
   if(evidence.incomplete.length||evidence.syntax.length!==detachedQuotes.length||evidence.syntax.some((token,i)=>{
     const quote=detachedQuotes[i];
-    return !quote||token.kind!=='quote'||token.start!==quote.start||token.end!==quote.end||quote.start<limit;
+    return !quote||token.kind!=='quote'||token.start!==quote.start||token.end!==quote.end||quote.start<limit&&quote.end>begin;
   }))return empty;
   const outside = (s: Span) => s.end <= begin || s.start >= limit;
   const crosses = (s: Span) => s.start < begin || s.end > limit;
@@ -484,7 +486,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     }
     const localWindow=civilWindows.get(start);
     if(localWindow)append(localWindow.span.start,localWindow.span.end,localWindow.period);
-    for (const n of recognitionExplicitCivilCandidates(evidence,budget,start,limit,mode==='comparison_period')) append(n.start,n.end,n.period);
+    for (const n of recognitionExplicitCivilCandidates(evidence,budget,start,limit,mode==='comparison_period',detachedQuotes)) append(n.start,n.end,n.period);
     return out;
   }
 
@@ -508,7 +510,15 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   const leading=mode==='standalone'&&!segment?civilWindows.get(start):undefined;
   const colon=leading?skip(leading.span.end):limit;
   const prefixPeriod=leading&&text[colon]===':'?leading:undefined;
-  const coreStart=prefixPeriod?skip(colon+1):start;
+  // A discourse marker can precede a complete new basic report. It does
+  // not change the date anchor, consume an operand or grant a head. Keep
+  // every other lexical, entity, syntax and trailing-coverage check intact.
+  let coreStart=prefixPeriod?skip(colon+1):start;
+  if(mode==='fresh_metric'){
+    const after=word(word(start,'а')??start,'теперь');
+    if(after===null||after>=limit||!horizontal.test(text[after]!))return empty;
+    coreStart=skip(after);
+  }
   const initial = byStart.get(coreStart) ?? [];
   const prefixes = [{ end: coreStart, requiresAmount: false }];
   const personal=mode==='standalone'?word(coreStart,'мои'):null;
@@ -882,6 +892,23 @@ function readRecognitionExplicitExpensePeriod(source:RecognitionExtractionSource
   }catch(error){reason(error);return null;}
 }
 
+/** Only this issued grouping proof can detach the single earlier category
+ * quote and send the remaining original span to the civil period parser. */
+export function readRecognitionSubcategoryBreakdownPeriod(source:RecognitionExtractionSource,basis:JsonObject,
+ scope:ExpenseSubcategoryBreakdownScope,budget:RecognitionWorkBudget):Period|null{
+ if(!currentLedgerBasis(source,basis)||!isIssuedRecognitionSubcategoryBreakdownScope(scope,source,basis)||
+    !safeLexicalCut(source.evidence.text,scope.period.start))return null;
+ try{
+  const today=currentDay(basis);
+  const candidates=parse(source.evidence,today,budget,'comparison_period',{id:'subcategory-period',...scope.period},[scope.quote]).periods
+    .filter((parsed):parsed is ParsedPeriod&{period:Period}=>!('month' in parsed.period));
+  const unique=new Map(candidates.map(p=>[recognitionDigest(p.period),p.period]));
+  if(unique.size!==1)return null;
+  const period=unique.values().next().value!;
+  return rejectPeriod(period,today,basis.timezone,budget)?null:freezeRecognitionValue(period);
+ }catch(error){reason(error);return null;}
+}
+
 /** Exact second comparison operand: a single registered/relative source
  * interval with no carried amount or year. No independent read is authorized
  * here; the caller must prove the enclosing comparison and matching metric. */
@@ -938,7 +965,25 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
     }
     if(!continuation.test(source.evidence.text)&&!civilContinuation.test(source.evidence.text))
       return unresolved('unproved_ledger_continuation');
-    const today = currentDay(basis), { edits } = parse(source.evidence, today, budget, 'edit');
+    const today=currentDay(basis);
+    const { edits } = parse(source.evidence, today, budget, 'edit');
+    const fresh=(edits.length?[]:parse(source.evidence,today,budget,'fresh_metric').standalone)
+      .filter((p):p is Parsed&{period:Period}=>!('month' in p.period)&&!p.bank&&!p.grouping&&!p.dailyDenominator&&!p.ownerSummary);
+    if(fresh.length){
+      const unique=new Map(fresh.map(p=>[recognitionDigest([p.metric.key,p.period]),p]));
+      if(unique.size!==1)return unresolved('ambiguous_fresh_ledger_metric');
+      const p=unique.values().next().value!,rejected=rejectPeriod(p.period,today,basis.timezone,budget);
+      if(rejected)return unresolved(rejected);
+      const head=await readHead();budget.tick();
+      if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame)||
+         head.bankId||Object.keys(head).length!==2||head.metric===p.metric.key)return unresolved('unavailable_fresh_ledger_scope');
+      // It is a new Semantic task, not a period-only edit. The current head
+      // is solely a scope barrier: not a single operand comes from it.
+      const node=ledgerNode(p.metric.key,p.period);
+      const task={...signature,parameters:node.parameters!,conditions:ledgerConditions(p.period)};
+      const obligations=makeObligations(p).map(o=>o.id==='intent'?{...o,start:0}:o);
+      return prove('fresh_ledger_metric',source,task,node,obligations,budget,head);
+    }
     const unique = new Map(edits.map(p => [recognitionDigest(p.period), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_continuation' : 'unproved_ledger_continuation');
     const edit = unique.values().next().value!;
@@ -1027,6 +1072,8 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
         origins.push({ occurrence, atom: value, kind: 'authorized_context' });
       }
     } else {
+      if(proof.mode==='fresh_ledger_metric'&&(!isIssuedRecognitionLedgerHead(head,source.frame)||
+        head.bankId||Object.keys(head).length!==2||head.metric===(actual.parameters as JsonObject)['analysis.metric']))return false;
       const rows=readRecognitionLedgerRows((actual.conditions as JsonObject).rows);
       if(!rows)return false;
       claims.push(

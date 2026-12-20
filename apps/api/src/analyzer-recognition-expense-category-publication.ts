@@ -9,17 +9,24 @@ import type {ExpenseCategoryScope} from './analyzer-recognition-expense-category
 import {bindRecognitionExpenseSubcategoryCandidate,expenseCategoryQuery} from './analyzer-recognition-expense-subcategory-candidate.ts';
 import {isIssuedRecognitionExpenseSubcategoryScope} from './analyzer-recognition-expense-subcategory-scope.ts';
 import type {ExpenseSubcategoryScope} from './analyzer-recognition-expense-subcategory-scope.ts';
-import {readRecognitionExpenseCategoryPeriod} from './analyzer-recognition-ledger-binding.ts';
+import {readRecognitionExpenseCategoryPeriod,readRecognitionSubcategoryBreakdownPeriod} from './analyzer-recognition-ledger-binding.ts';
+import {bindRecognitionSubcategoryBreakdownScope,isIssuedRecognitionSubcategoryBreakdownScope} from './analyzer-recognition-subcategory-breakdown-scope.ts';
+import type {ExpenseSubcategoryBreakdownScope} from './analyzer-recognition-subcategory-breakdown-scope.ts';
+import {verifiedExpenseSubcategoryGroupValues} from './analyzer-recognition-subcategory-breakdown-display.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import type {NextRecognitionStaged} from './analyzer-next-store.ts';
 import {expenseCategoryAdapterVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
+import {activeRecognitionCategoryChildren,bindRecognitionCategoryChildren,categoryChildrenGrantCurrent,categoryChildrenNodeId,
+ recognitionCategoryChildrenAnswer,verifiesCategoryChildrenDependencies} from './analyzer-recognition-category-children.ts';
+import type {CategoryChildrenGrant} from './analyzer-recognition-category-children.ts';
 
 export const expenseCategoryNodeId='ledger-expense-category';
 export const expenseCategoryLocator='ledger.expense_category_observation/2';
 export const expenseSubcategoryLocator='ledger.expense_subcategory_observation/1';
+export const expenseSubcategoryBreakdownLocator='ledger.expense_subcategory_breakdown/1';
 export const expenseCategoryUnavailable='ledger_expense_category_observation_unavailable';
 const displayKey='result.display';
 const amount=/^-?[1-9][0-9]{0,62}$(?![\s\S])/u;
@@ -29,22 +36,34 @@ const obj=(v:JsonValue|undefined):v is JsonObject=>!!v&&typeof v==='object'&&!Ar
 const labelOK=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=120&&!uuid.test(v)&&v===v.trim()&&!/[\p{Cc}\p{Cf}]/u.test(v);
 const format=(v:string)=>{const n=BigInt(v),p=n<0n?-n:n;return (n<0n?'−':'')+(p/100n).toLocaleString('ru-RU')+(p%100n?','+String(p%100n).padStart(2,'0'):'')+' ₽';};
 type Period=Readonly<{start:string;end:string}>;
-const nodeFor=(id:string,period:Period,leaf?:string):VerifiedRecognitionNode=>({id:expenseCategoryNodeId,
- action:'compute',subject:'report',operation:'sum',visible:true,proof:'true',parameters:{'analysis.metric':'expenses'},
+const nodeFor=(id:string,period:Period,leaf?:string,breakdown=false):VerifiedRecognitionNode=>({id:expenseCategoryNodeId,
+ action:'compute',subject:'report',operation:'sum',visible:true,proof:'true',parameters:{'analysis.metric':'expenses',
+  ...(breakdown?{'analysis.grouping':'subcategory'}:{})},
  requestedOutputs:[displayKey],conditions:{rows:{and:[{field:'period',op:'eq',value:period},{field:'category',op:'eq',value:id},
   ...(leaf?[{field:'subcategory',op:'eq',value:leaf}]:[])]}}});
 type NamedScope=Readonly<{category:Readonly<{id:string;name:string}>;subcategory?:Readonly<{id:string;name:string}>}>;
-export type ExpenseCategoryGrant=Readonly<{source:RecognitionExtractionSource;scope:NamedScope;period:Period;node:VerifiedRecognitionNode;
- proof:Readonly<{kind:'category';value:ExpenseCategoryScope}|{kind:'subcategory';value:ExpenseSubcategoryScope}>}>;
-const grants=new WeakSet<ExpenseCategoryGrant>();
-export const expenseCategoryObservationKind=(leaf:boolean)=>leaf?{locator:expenseSubcategoryLocator,flow:'expense_subcategory_observation'}:
+export type ExpenseCategoryObservationGrant=Readonly<{source:RecognitionExtractionSource;scope:NamedScope;period:Period;node:VerifiedRecognitionNode;
+ proof:Readonly<{kind:'category';value:ExpenseCategoryScope}|{kind:'subcategory';value:ExpenseSubcategoryScope}|{kind:'breakdown';value:ExpenseSubcategoryBreakdownScope}>}>;
+export type ExpenseCategoryGrant=ExpenseCategoryObservationGrant|CategoryChildrenGrant;
+export const isCategoryChildrenGrant=(g:ExpenseCategoryGrant):g is CategoryChildrenGrant=>g.proof.kind==='children';
+const grants=new WeakSet<ExpenseCategoryObservationGrant>();
+export const expenseCategoryObservationKind=(leaf:boolean,breakdown=false)=>breakdown?
+ {locator:expenseSubcategoryBreakdownLocator,flow:'expense_subcategory_breakdown'}:leaf?{locator:expenseSubcategoryLocator,flow:'expense_subcategory_observation'}:
  {locator:expenseCategoryLocator,flow:'expense_category_observation'};
 export function bindRecognitionExpenseCategoryGrant(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):ExpenseCategoryGrant|null{
  if(basis.expenseCategoryAdapter!==expenseCategoryAdapterVersion||basis.globalScope!=='unfiltered'||
     basis.checkpointHead!==null||basis.checkpointMac!==null||basis.certificate!==recognitionDigest(null)||source.evidence.incomplete.length)return null;
+ const children=source.evidence.syntax.length===1?bindRecognitionCategoryChildren(source,basis,budget):null;
+ if(children)return children;
  const leaf=source.evidence.syntax.length===2?bindRecognitionExpenseSubcategoryCandidate(source,basis,budget):null;
- let grant:ExpenseCategoryGrant;
- if(leaf){
+ const groups=source.evidence.syntax.length===1&&source.evidence.lexical.some(x=>x.kind==='enum'&&x.key==='analysis.grouping.subcategory')?
+  bindRecognitionSubcategoryBreakdownScope(source,basis,budget):null;
+ let grant:ExpenseCategoryObservationGrant;
+ if(groups){
+  const period=readRecognitionSubcategoryBreakdownPeriod(source,basis,groups,budget);if(!period)return null;
+  grant=freezeRecognitionValue({source,scope:{category:groups.category},proof:{kind:'breakdown',value:groups},period,
+   node:nodeFor(groups.category.id,period,undefined,true)});
+ }else if(leaf){
   const {scope:s,period}=leaf;
   if(!labelOK(s.categoryName)||!labelOK(s.subcategoryName))return null;
   grant=freezeRecognitionValue({source,scope:{category:{id:s.categoryId,name:s.categoryName},subcategory:{id:s.subcategoryId,name:s.subcategoryName}},
@@ -57,11 +76,15 @@ export function bindRecognitionExpenseCategoryGrant(source:RecognitionExtraction
  grants.add(grant);return grant;
 }
 export function expenseCategoryGrantCurrent(g:ExpenseCategoryGrant,basis:JsonObject){
+ if(isCategoryChildrenGrant(g))return categoryChildrenGrantCurrent(g,basis);
  return grants.has(g)&&basis.expenseCategoryAdapter===expenseCategoryAdapterVersion&&
-  (g.proof.kind==='subcategory'?isIssuedRecognitionExpenseSubcategoryScope(g.proof.value,g.source,basis):
+  (g.proof.kind==='breakdown'?isIssuedRecognitionSubcategoryBreakdownScope(g.proof.value,g.source,basis):
+   g.proof.kind==='subcategory'?isIssuedRecognitionExpenseSubcategoryScope(g.proof.value,g.source,basis):
    isIssuedRecognitionExpenseCategoryScope(g.proof.value,g.source,basis));
 }
 export function recognitionExpenseCategoryAnswer(stage:NextRecognitionStaged,expected?:ExpenseCategoryGrant):Answer|null{
+ if(expected&&isCategoryChildrenGrant(expected))return recognitionCategoryChildrenAnswer(stage,expected);
+ if(!expected&&stage.outcomes.some(o=>o.nodes?.some(n=>n.id===categoryChildrenNodeId)))return recognitionCategoryChildrenAnswer(stage);
  const o=stage.outcomes.length===1?stage.outcomes[0]:undefined,n=o?.nodes?.length===1?o.nodes[0]:undefined,e=stage.execution;
  const root=e?.outputs.length===1?e.outputs[0]:undefined,out=root?.outputs.length===1?root.outputs[0]:undefined;
  if(!n||!e||!root||!out||!digest(stage.planDigest)||n.id!==expenseCategoryNodeId||o?.id!==n.id||o.status!=='semantic_ready'||
@@ -72,34 +95,39 @@ export function recognitionExpenseCategoryAnswer(stage:NextRecognitionStaged,exp
  const [p,c,s]=rows.and,subcategory=rows.and.length===3&&obj(s)?s.value:undefined;
  if(!obj(p)||!obj(p.value)||!obj(c)||typeof c.value!=='string'||!uuid.test(c.value)||
     rows.and.length===3&&(typeof subcategory!=='string'||!uuid.test(subcategory)||subcategory===c.value))return null;
- const leaf=typeof subcategory==='string'?subcategory:undefined;
+ const leaf=typeof subcategory==='string'?subcategory:undefined,breakdown=n.parameters?.['analysis.grouping']==='subcategory';
  const {start,end}=p.value;
- if(typeof start!=='string'||typeof end!=='string'||end<=start||!same(n,nodeFor(c.value,{start,end},leaf)))return null;
+ if(typeof start!=='string'||typeof end!=='string'||end<=start||breakdown&&!!leaf||!same(n,nodeFor(c.value,{start,end},leaf,breakdown)))return null;
  const f=out.fact;
  try{
   dateFact({precision:'day',date:start});dateFact({precision:'day',date:end});
-  const predicate=expenseCategoryQuery({start,end},c.value,leaf),through=predicate.filter.through;
+  const predicate=expenseCategoryQuery({start,end},c.value,leaf,breakdown),through=predicate.filter.through;
   if(e.status==='unavailable'&&same(f,{quality:'unavailable',reason:expenseCategoryUnavailable}))
-   return {registryVersion,mode:'unavailable',text:leaf?'Не удалось подтвердить сумму расходов для указанной подкатегории и периода.':'Не удалось подтвердить сумму расходов для указанной категории и периода.'};
+   return {registryVersion,mode:'unavailable',text:breakdown?'Не удалось подтвердить расходы по подкатегориям указанной категории и периода.':leaf?'Не удалось подтвердить сумму расходов для указанной подкатегории и периода.':'Не удалось подтвердить сумму расходов для указанной категории и периода.'};
   if(e.status!=='partial'||f.quality!=='partial'||f.type!=='display_result'||f.role!=='display'||f.referenceEligible||
      !obj(f.value)||!('output' in f)||f.output!==displayKey||!('producer' in f)||f.producer!==n.id)return null;
-  const {label,count,totalMinor,categoryLabel}=f.value;
+  const {label,count,totalMinor,categoryLabel,groups}=f.value;
   if(!labelOK(label)||expected&&label!==(expected.scope.subcategory??expected.scope.category).name||
      leaf&&(!labelOK(categoryLabel)||expected&&categoryLabel!==expected.scope.category.name)||
      typeof count!=='number'||!Number.isSafeInteger(count)||count<=0||count>1000||
-     typeof totalMinor!=='string'||!amount.test(totalMinor)||!same(f.value,{label,count,totalMinor,...(leaf?{categoryLabel}:{})}))return null;
+     typeof totalMinor!=='string'||!amount.test(totalMinor)||!same(f.value,{label,count,totalMinor,...(leaf?{categoryLabel}:{}),...(breakdown?{groups}:{})}))return null;
+  const partition=breakdown?verifiedExpenseSubcategoryGroupValues(groups,totalMinor):null;
+  if(breakdown&&!partition)return null;
   const v=f.provenance;
   if(!digest(v.basisDigest)||!('basisDigest' in f)||f.basisDigest!==v.basisDigest||!digest(v.dependencyDigest)||!digest(v.fileDigest)||!digest(v.contributorDigest)||
-    !same(v,{...expenseCategoryObservationKind(!!leaf),owner:'ledger',unit:'RUB',quality:'observed',
+    !same(v,{...expenseCategoryObservationKind(!!leaf,breakdown),owner:'ledger',unit:'RUB',quality:'observed',
      period:{start,end},queryDigest:recognitionDigest(predicate),scopeDigest:recognitionDigest(rows),basisDigest:v.basisDigest,
      planDigest:stage.planDigest,registryHash:recognitionWire.registryHash,dependencyDigest:v.dependencyDigest,fileDigest:v.fileDigest,
      contributorDigest:v.contributorDigest,stepId:n.id}))return null;
+  if(partition)return {registryVersion,mode:'deterministic',text:`Расходы по подкатегориям категории «${label}» за ${start} – ${through}: `+
+   partition.map(row=>`${row.label}: ${format(row.amountMinor)}`).join('; ')+`. Итого: ${format(totalMinor)}. Полнота выписок не подтверждена.`};
   const scope=leaf?`подкатегории «${label}» категории «${categoryLabel}»`:`категории «${label}»`;
   return {registryVersion,mode:'deterministic',text:`Расходы в ${scope} за ${start} – ${through}: ${format(totalMinor)} по ${count} учтённым операциям. Полнота выписок не подтверждена.`};
  }catch{return null;}
 }
 
 export function verifiesRecognitionExpenseCategoryDependencies(stage:NextRecognitionStaged,transactions:readonly string[],files:readonly string[],basis:JsonObject):boolean{
+ if(stage.outcomes.some(o=>o.nodes?.some(n=>n.id===categoryChildrenNodeId)))return verifiesCategoryChildrenDependencies(stage,transactions,files,basis);
  if(basis.expenseCategoryAdapter!==expenseCategoryAdapterVersion||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis))return false;
  const f=stage.execution?.outputs[0]?.outputs[0]?.fact;
  if(!f)return false;
@@ -110,7 +138,8 @@ export function verifiesRecognitionExpenseCategoryDependencies(stage:NextRecogni
 }
 
 /** A final locked identity check, never a search by user-supplied UUID. */
-export async function activeRecognitionExpenseCategory(db:PoolClient,ownerId:string,g:ExpenseCategoryGrant){
+export async function activeRecognitionExpenseCategory(db:PoolClient,ownerId:string,g:ExpenseCategoryGrant,stage?:NextRecognitionStaged){
+ if(isCategoryChildrenGrant(g))return !!stage&&await activeRecognitionCategoryChildren(db,ownerId,g,stage);
  const {category,subcategory}=g.scope;
  const ids=subcategory?[category.id,subcategory.id]:[category.id];
  const {rows}=await db.query('SELECT id,name,role,hidden,parent_id FROM finance.category WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR SHARE',[ownerId,ids]);

@@ -200,7 +200,7 @@ export async function installPublic10aReadEffectsObserver(owner:Reader){
       const tracked=Object.freeze({...request});
       const before=await transaction(owner,false,snapshot);
       let finished=false;
-      return async (observation:Joined):Promise<ReadAttestation|undefined>=>{
+      const finish=async (observation:Joined):Promise<ReadAttestation|undefined>=>{
         if(finished)return fail();
         finished=true;
         const scope=scopeOf(observation);
@@ -226,6 +226,13 @@ export async function installPublic10aReadEffectsObserver(owner:Reader){
         });
         return {version,scope,inventory:tables,excluded:bookkeeping,before,after,journal};
       };
+      // Refused transport may have no valid proof/Plan to grade. A separate
+      // protected whole-table/event check can still attest no business write.
+      return Object.assign(finish,{async refusalLeftProtectedStateUnchanged(){
+        if(finished)return fail();
+        finished=true;
+        return isDeepStrictEqual(before,await transaction(owner,false,snapshot));
+      }});
     },
   });
 }

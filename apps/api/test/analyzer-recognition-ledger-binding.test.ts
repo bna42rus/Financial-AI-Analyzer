@@ -567,3 +567,22 @@ test('S02 only interprets a personal income noun as a total when the entire owne
  assert.equal(result(q,{...baseline,checkpointHead:'a',checkpointMac:'b'}).status,'unresolved');
  assert.equal(result(q,baseline,[{id:'one',role:'merchant',name:'доходы'}]).status,'unresolved');
 });
+
+
+test('explicit new aggregate behind a discourse marker must independently close the metric and period before reading one head',async()=>{
+ for(const q of ['Теперь расходы за октябрь 2026','А теперь сумма доходов за ноябрь 2026 года',
+   'Теперь посчитай возвраты за прошлый месяц']){
+  let calls=0;
+  const r=await bindRecognitionLedgerPeriodEdit(sample(q),baseline,async()=>{
+   calls++;return {metric:'income',period:{start:'2025-01-01',end:'2025-02-01'}};
+  },b());
+  assert.deepEqual(r,{status:'unresolved',reason:'unavailable_fresh_ledger_scope'},q);assert.equal(calls,1);
+ }
+ for(const q of ['Теперь расходы','Теперь расходы за октябрь','Теперь расходы за октябрь 2026 по магазинам',
+   'Теперь не учитывай доходы за октябрь 2026','Теперь расходы по Т-Банку за ноябрь 2026',
+   'Теперь «доходы за ноябрь 2026»','Теперь расходы за октябрь 2026 на чужом счете',
+   'Теперь расходы за прошлый год и переведи сумму','Теперь расходы за октябрь 2028','Теперь расходы за октябрь 2026 и доходы за ноябрь 2026']){
+  const r=await bindRecognitionLedgerPeriodEdit(sample(q),baseline,async()=>assert.fail('Must not fetch old data for '+q),b());
+  assert.equal(r.status,'unresolved',q);
+ }
+});

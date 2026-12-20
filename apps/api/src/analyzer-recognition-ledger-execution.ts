@@ -1,8 +1,10 @@
-import {medianExecutionKey,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
+import {isIssuedRecognitionPhysicalFlow,observeRecognitionPhysicalFlow,physicalFlowLocator,recognitionPhysicalFlowQuery,type PhysicalFlowProof} from './analyzer-recognition-physical-flow.ts';
+import {projectPurchaseExtrema} from './analyzer-recognition-purchase-extrema.ts';
+import {isPurchaseExtreme,isExtraStatExecution,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
 import type { ObservePurchaseStatistic,ObserveMetricContributors, ObservePurchaseContributors, PurchaseMetricRow } from '../../../packages/analyzer/src/analysis.ts';
 import { metricContributorDigest } from './analyzer-recognition-metric-selection.ts';
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
-import type { ExpenseCategoryGrant } from './analyzer-recognition-expense-category-publication.ts';
+import type { ExpenseCategoryObservationGrant } from './analyzer-recognition-expense-category-publication.ts';
 import type { PurchaseAmountGrant } from './analyzer-recognition-purchase-amount-execution.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { readCapability } from '../../../packages/analyzer/src/registry.ts';
@@ -102,7 +104,7 @@ function ledgerWindow(start:unknown,end:unknown){
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
 export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences: RecognitionExtractionSource | false = false,
-  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryGrant,statGrant?:()=>PurchaseStatProof|null): Ports {
+  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:()=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null): Ports {
   const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -161,7 +163,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
     async invoke(step, execution, sources, plan, budget) {
       const sealedStep = plan.plan.steps.find(candidate => candidate.id === step.id);
       if (!sealedStep || recognitionStepDescriptor(plan, sealedStep) !== execution || !isDeepStrictEqual(step, sealedStep) ||
-          (execution.key !== sumKey && execution.key !== dailyLedgerExecutionKey && execution.key !== medianExecutionKey) || execution.owner !== 'ledger' ||
+          (execution.key !== sumKey && execution.key !== dailyLedgerExecutionKey && !isExtraStatExecution(execution.key)) || execution.owner !== 'ledger' ||
           step.operation !== execution.key || step.action !== 'compute' || plan.basisDigest !== basisDigest ||
           !object(step.inputs)) throw new TypeError('ANALYZER_LEDGER_EXECUTION_MISMATCH');
       const stepId = String(step.id);
@@ -199,23 +201,30 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
            !isDeepStrictEqual(plan.visibleRoots,[stepId]))return unavailable(adapter.expenseCategoryUnavailable);
         const {readRecognitionExpenseCategory}=await import('./analyzer-recognition-expense-category-read.ts');
         const observed=await readRecognitionExpenseCategory(context,budget,category);
+        const breakdown=category.proof.kind==='breakdown';
         if(observed.status!=='observed'||!adapter.expenseCategoryGrantCurrent(category,basis)||observed.display.label!==(category.scope.subcategory??category.scope.category).name||
-            observed.display.categoryLabel!==(category.scope.subcategory?category.scope.category.name:undefined))
+            observed.display.categoryLabel!==(category.scope.subcategory?category.scope.category.name:undefined)||
+            (observed.display.groups!==undefined)!==breakdown)
           return unavailable(adapter.expenseCategoryUnavailable);
-        const {label,count,totalMinor,categoryLabel}=observed.display;
-        const provenance={...adapter.expenseCategoryObservationKind(!!category.scope.subcategory),owner:'ledger',unit:'RUB',quality:'observed',
+        const {label,count,totalMinor,categoryLabel,groups}=observed.display;
+        const provenance={...adapter.expenseCategoryObservationKind(!!category.scope.subcategory,breakdown),owner:'ledger',unit:'RUB',quality:'observed',
           period:category.period,queryDigest:observed.queryDigest,scopeDigest:recognitionDigest(category.node.conditions!.rows!),basisDigest,
           planDigest:plan.planDigest,registryHash:plan.registryHash,dependencyDigest:recognitionDigest(observed.dependencies),
           fileDigest:recognitionDigest(observed.statementFiles),contributorDigest:recognitionDigest(observed.contributors),stepId};
         // No current category-scoped independent coverage type exists. Even
         // a duly reconciled unfiltered statement cannot promote this output.
         return emit('partial',{[recognitionResultKey]:{quality:'partial',type:'display_result',role:'display',referenceEligible:false,
-          value:{label,count,totalMinor,...(categoryLabel?{categoryLabel}:{})},provenance}},observed.dependencies,observed.statementFiles);
+          value:{label,count,totalMinor,...(categoryLabel?{categoryLabel}:{}),...(groups?{groups:[...groups]}:{})},provenance}},observed.dependencies,observed.statementFiles);
       }
+      const physical=physicalGrant?.()??null;
+      const movement=physical&&!inherited&&!referenceWindows&&!purchaseGrant&&!expenseCategoryGrant&&execution.key===sumKey&&
+        !sources.length&&selected.size===1&&selected.has(recognitionResultKey)?
+        recognitionPhysicalFlowQuery(physical,extracted.source,plan,stepId,step.inputs,ledgerWindow):null;
+      if(physical&&!movement)return unavailable('ledger_physical_flow_unproved');
       const stat=statGrant?.()??null;
       const stats=stat&&!inherited&&!referenceWindows&&!purchaseGrant&&!expenseCategoryGrant&&execution.key===recognitionExecutionKey(stat.node)&&
         !sources.length&&selected.size===1&&selected.has(recognitionResultKey)?purchaseStatisticsQuery(stat,extracted.source,plan,stepId,step.inputs,ledgerWindow):null;
-      if(stat&&!stats||!stats&&execution.key===medianExecutionKey)return unavailable('ledger_purchase_statistic_unproved');
+      if(stat&&!stats||!stats&&isExtraStatExecution(execution.key))return unavailable('ledger_purchase_statistic_unproved');
       const daily = !stats && execution.key === dailyLedgerExecutionKey;
       const groups=step.inputs[categoryLedgerGrouping];
       const grouped=execution.key===sumKey&&(groups==='category'||groups==='merchant')?groups:null;
@@ -230,7 +239,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         adapter.verifiedPurchaseAmountQuery(grant,extracted.source,basis,plan,stepId,step.inputs,p=>ledgerWindow(p.start,p.end)):null;
       // Explicitly requested authority must never fall back to a broader recipe.
       if((purchaseGrant||Object.hasOwn(basis,'purchaseAmountAdapter'))&&!amount)return unavailable('ledger_purchase_amount_unproved');
-      const entry = stats ?? amount ?? (daily ? dailyRecognitionQuery(step.inputs,shared) : grouped ? categoryRecognitionQuery(step.inputs,shared,grouped) : shared(step.inputs));
+      const entry = movement ?? stats ?? amount ?? (daily ? dailyRecognitionQuery(step.inputs,shared) : grouped ? categoryRecognitionQuery(step.inputs,shared,grouped) : shared(step.inputs));
       if (!entry || sources.length || !selected.size || [...selected].some(key => key !== recognitionResultKey && (daily || grouped || key !== totalKey))) {
         return unavailable('ledger_scope_not_supported');
       }
@@ -258,7 +267,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         // The supported bank offsets are within ±14h. A wider one-day
         // buffer avoids certifying completeness if the true source day is unknown.
         const earliest = Date.parse(period.start) - 86_400_000, latest = Date.parse(period.end) + 86_400_000;
-        const shiftedListDays=amount?.view==='purchase_list'?new Set<string>():null;
+        const shiftedListDays=amount?.view==='purchase_list'||isPurchaseExtreme(stat?.statistic)?new Set<string>():null;
         for (const operation of dataset.operations) {
           if (operation.date.precision !== 'instant'||scopedAccounts&&!scopedAccounts.has(operation.accountId)) continue;
           budget.tick();
@@ -282,7 +291,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         };
         const { answer, dependencyIds } = await calculateAnalyzerQuery(db, ownerId, query, now,
           { mode: 'deterministic', periodFromQuestion: true, followUp: false, timezone,
-            ...(stats?{observePurchaseStatistic:recordStat}:amount?{observePurchaseContributors:capture,...(amount.view==='purchase_list'?{includePurchaseRows:true as const}:{})}:observeMetricSelection&&!grouped?(bank?{observeBankContributors:({bankId,...value})=>{
+            ...(stats?{observePurchaseStatistic:recordStat}:amount?{observePurchaseContributors:capture,...(amount.view==='purchase_list'?{includePurchaseRows:true as const}:{})}:observeMetricSelection&&!grouped&&!physical?(bank?{observeBankContributors:({bankId,...value})=>{
               if(bankId===bank){observed.bank=bankId;capture(value);}
             }}:{observeMetricContributors:capture}):{}) }, dataset);
         const value = answer.result?.totals[query.metric], analysis = answer.analysis;
@@ -302,17 +311,17 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         // only already observed, nonzero amounts in the source-day basis can display.
         const declared = readExactLedgerCalendar ? await readStatementCoverageWithLineage(db,ownerId,dataset,range) : undefined;
         const certified = declared && readExactLedgerCalendar ? await readExactLedgerCalendar(db,range,dataset,declared) : null;
-        if((amount||stats)&&certified&&(certified.assessment.status!=='reconciled'||certified.manifest.from!==range.from||
+        if((amount||stats||physical)&&certified&&(certified.assessment.status!=='reconciled'||certified.manifest.from!==range.from||
             certified.manifest.through!==range.through||!certified.manifest.fileIds.length||
             certified.manifest.fileIds.length>1000||new Set(certified.manifest.fileIds).size!==certified.manifest.fileIds.length||
-            !/^[a-f0-9]{64}$(?![\s\S])/u.test(certified.manifest.digest)))return unavailable('ledger_purchase_window_unverified');
+            !/^[a-f0-9]{64}$(?![\s\S])/u.test(certified.manifest.digest)))return unavailable(physical?'ledger_physical_window_unverified':'ledger_purchase_window_unverified');
         const knownAccounts=dataset.state.accounts.filter(account=>!account.mergedIntoId).length;
         const coverage = certified?.assessment ?? {...assessStatementCoverage(undefined,range),knownAccounts,
           requiredAccountDays:knownAccounts*((Date.parse(range.through)-Date.parse(range.from))/86_400_000+1)};
         if(bank&&(!isDeepStrictEqual(answer.result?.filter,query.filter)||answer.result?.comparisonFilter!==null))
           return unavailable('ledger_bank_result_scope');
-        if(amount&&(!isDeepStrictEqual(answer.result?.filter,query.filter)||answer.result?.comparisonFilter!==null||
-           !answer.result||Object.keys(answer.result.totals).length!==1))return unavailable('ledger_purchase_amount_result_scope');
+        if((amount||physical)&&(!isDeepStrictEqual(answer.result?.filter,query.filter)||answer.result?.comparisonFilter!==null||
+           !answer.result||Object.keys(answer.result.totals).length!==1))return unavailable(physical?'ledger_physical_result_scope':'ledger_purchase_amount_result_scope');
         if(grouped&&value==='0'&&coverage.status!=='reconciled')return unavailable('ledger_unverified_zero');
         const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status,grouped):null;
         if(grouped&&!groupedDisplay)return unavailable('ledger_category_partition_unavailable');
@@ -324,7 +333,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         const merchantCaptions=grouped==='merchant'&&(query.metric==='income'||query.metric==='expenses')?
           recognitionMerchantCaptionCoverage(answer.result,query.metric):null;
         if(grouped==='merchant'&&!merchantCaptions)return unavailable('ledger_merchant_partition_unavailable');
-        if((amount||stats||merchantCaptions)&&(dependencies.size>1000||sourceFiles.size>1000))return unavailable('ledger_lineage_not_supported');
+        if((amount||stats||physical||merchantCaptions)&&(dependencies.size>1000||sourceFiles.size>1000))return unavailable('ledger_lineage_not_supported');
         for (const operation of dataset.operations) {
           budget.tick();
           if (!dependencies.has(operation.id)) continue;
@@ -352,15 +361,38 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
              seen.operationIds.length!==statsData.analysis.count||!seen.operationIds.every(id=>dependencies.has(id))||
              statGrant?.()!==stat||!isIssuedPurchaseStat(stat,extracted.source))return unavailable('ledger_purchase_statistic_lineage_unverified');
           if(statsData.analysis.value===null)return unavailable(exact?'ledger_no_purchases_for_statistic':'ledger_unverified_zero');
-          const dep=Object.freeze([...dependencies].sort()),data={query,analysis:{...statsData.analysis,
+          const extreme=isPurchaseExtreme(stat.statistic);
+          const purchaseExtrema=extreme&&certified&&shiftedListDays?projectPurchaseExtrema(answer,seen,shiftedListDays,exact):null;
+          if(extreme&&(!purchaseExtrema||!certified))return unavailable('ledger_extreme_rows_require_complete_reconciled_window');
+          const dep=Object.freeze([...dependencies].sort()),data={query,...(purchaseExtrema?{purchaseExtrema}:{}),analysis:{...statsData.analysis,
             notes:exact?[]:['Полнота выписок не подтверждена.']}};
           const provenance={locator:purchaseStatsLocator,owner:'ledger',flow:'purchase_statistic',source:'workspace_ledger',scope:'known_workspace_accounts',
+            ...(purchaseExtrema&&certified?{windowDigest:certified.manifest.digest,displayDigest:recognitionDigest(purchaseExtrema)}:{}),
             unit:stat.statistic==='sum'?'count':'RUB',period,statistic:stat.statistic,metric:query.metric,
             basisDigest,planDigest:plan.planDigest,stepId,registryHash:plan.registryHash,inputDigest,queryDigest:recognitionDigest(query),
             dataRevision,accessRevision,coverage,contributorDigest:recognitionDigest(seen.operationIds),
             dependencyDigest:recognitionDigest(dep),fileDigest:recognitionDigest(statementFileIds)};
           return emit(exact?'ok':'partial',{[recognitionResultKey]:{quality,type:'display_result',role:'display',
             referenceEligible:false,value:data as unknown as JsonObject,provenance}},dep,statementFileIds);
+        }
+        if(physical&&movement){
+          const seen=observeRecognitionPhysicalFlow(dataset.operations,range,physical.direction,budget);
+          if(!seen||seen.sum!==value||seen.operationIds.length!==analysis.count||!seen.operationIds.every(id=>dependencies.has(id))||
+             physicalGrant?.()!==physical||!isIssuedRecognitionPhysicalFlow(physical,extracted.source))
+            return unavailable('ledger_physical_flow_lineage_unverified');
+          const dep=Object.freeze([...dependencies].sort()),queryDigest=recognitionDigest(query);
+          const binding={requestId:plan.requestId,basisDigest,planDigest:plan.planDigest,stepId,queryDigest,
+            metric:'turnover' as const,...range,statistic:'sum' as const,sum:value};
+          const digest=metricContributorDigest(binding,seen.operationIds);
+          if(!digest)return unavailable('ledger_physical_flow_selection_unverified');
+          const selection=observeMetricSelection?freezeRecognitionValue({binding,operationIds:seen.operationIds,digest}):undefined;
+          return emit(exact?'ok':'partial',{[recognitionResultKey]:{quality,type:'display_result',role:'display',
+            referenceEligible:false,value:{amountMinor:value,count:analysis.count},provenance:{
+             locator:physicalFlowLocator,owner:'ledger',flow:'physical_flow',source:'workspace_ledger',scope:'known_workspace_accounts',
+             metric:'turnover',amountBasis:'signed_operation',direction:physical.direction,unit:'RUB',period,coverage,
+             basisDigest,planDigest:plan.planDigest,stepId,registryHash:plan.registryHash,inputDigest,queryDigest,dataRevision,accessRevision,
+             metricContributorsDigest:digest,dependencyDigest:recognitionDigest(dep),fileDigest:recognitionDigest(statementFileIds),
+            }}},dep,statementFileIds,selection);
         }
         const contributorDigest = referenceWindows && certified && exact && query.metric==='expenses' && selected.size === 1 && selected.has(totalKey)
           ? recognitionExpenseLoanContributorDigest(dataset, range, dependencyIds, budget) : null;

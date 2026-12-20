@@ -19,6 +19,11 @@ test('mean and median over purchases and an operation count use distinct registe
   ['Покажи медианную сумму покупок с 1 по 30 ноября 2026','median','gross_expenses'],
   ['Сколько покупок было в октябре 2026?','sum','operation_count'],['Посчитай количество покупок за ноябрь 2026','sum','operation_count'],
   ['За ноябрь 2026 число покупок','sum','operation_count'],
+  ['Самая большая покупка октября 2026','max','gross_expenses'],
+  ['Покажи самую маленькую покупку за ноябрь 2026','min','gross_expenses'],
+  ['За прошлый месяц самую большую покупку','max','gross_expenses'],
+  ['Крупнейшая покупка за ноябрь 2026','max','gross_expenses'],
+  ['Покажите наименьшую покупку за октябрь 2026','min','gross_expenses'],
  ] as const){
   const s=source(text),p=bindRecognitionPurchaseStatistics(s,basis,b());assert.ok(p,text);
   assert.equal(p.node.operation,stat);assert.equal(p.node.parameters?.['analysis.metric'],metric);assert.deepEqual(p.node.requestedOutputs,['result.display']);
@@ -37,7 +42,37 @@ test('partial phrases cannot redefine selector, statistic, owner, or closed hist
   'Средняя сумма трат за октябрь 2026','Средние расходы в день за ноябрь 2026','Медианная сумма всех переводов за ноябрь 2026',
   'Сколько покупок дешевле тысячи за октябрь 2026','Сколько покупок в магазине за ноябрь 2026','Число покупок за декабрь 2027','Средний чек за декабрь',
   'Минимальная сумма покупки за октябрь 2026','Не показывай средний чек за октябрь 2026','Покажи «средний чек» за октябрь 2026',
+  'Самая большая покупка без такси за октябрь 2026','Самая маленькая и большая покупка за октябрь 2026',
+  'Самую большой покупку за октябрь 2026','Самая большая категория за октябрь 2026','Самая маленькая покупка декабря 2035',
   'Средний чек и количество покупок за октябрь 2026','Сколько покупок за ноябрь 2026 и еще доход?'])
   assert.equal(bindRecognitionPurchaseStatistics(source(q),basis,b()),null,q);
  assert.equal(bindRecognitionPurchaseStatistics(source('Средний чек за октябрь 2026',[{id:'one',role:'merchant',name:'Средний чек'}]),basis,b()),null);
+});
+
+test('all tied extremes survive distinct identity checks; the read-only preview gives its full count and no private source fields',async()=>{
+ const {projectPurchaseExtrema,validPurchaseExtrema}=await import('../src/analyzer-recognition-purchase-extrema.ts');
+ const extrema=Array.from({length:51},(_,i)=>({id:String(i),day:'2023-10-12',merchant:i===1?'4081 7890 1222 3344':'Магазин',label:'Физическая покупка № '+i,amountMinor:'125'}));
+ const seen={statistic:'max' as const,metric:'gross_expenses' as const,from:'2023-10-01',through:'2023-10-31',sum:String(51*125),value:'125',operationIds:extrema.map(x=>x.id),extrema};
+ const points=extrema.slice(0,50).map(r=>({key:r.id,operationId:r.id,label:r.label,values:{gross_expenses:'125'},filter:{operationIds:[r.id]}}));
+ const answer={result:{groupCount:51,points}} as unknown as import('../../../packages/analyzer/src/types.ts').Answer;
+ const display=projectPurchaseExtrema(answer,seen,new Set(),true);assert.ok(display);
+ assert.equal(display.matchCount,51);assert.equal(display.rows.length,50);assert.equal(display.rows[0]!.label,'Магазин');
+ assert.equal(display.rows[1]!.label,'Покупка');assert.equal(JSON.stringify(display).includes('4081'),false);
+ assert.ok(validPurchaseExtrema(display,'max',seen.from,seen.through,'125',51));
+ assert.equal(validPurchaseExtrema({...display,matchCount:49},'max',seen.from,seen.through,'125',51),false);
+ assert.equal(validPurchaseExtrema({...display,rows:[{...display.rows[0],operationId:'id'},...display.rows.slice(1)]},'max',seen.from,seen.through,'125',51),false);
+ assert.equal(projectPurchaseExtrema(answer,seen,new Set(['50']),true),null);
+ assert.equal(projectPurchaseExtrema(answer,seen,new Set(),false),null);
+ points[1]!.operationId=points[0]!.operationId;assert.equal(projectPurchaseExtrema(answer,seen,new Set(),true),null);
+});
+
+test('the signed display window must equal the actual current manifest, not just another reconciled month',async()=>{
+ const {purchaseExtremaManifestMatches}=await import('../src/analyzer-recognition-purchase-extrema.ts');
+ const run=(period:unknown,digest:string,from='2025-10-01',through='2025-10-31')=>purchaseExtremaManifestMatches(
+  {outputs:[{outputs:[{fact:{quality:'exact',provenance:{flow:'purchase_statistic',statistic:'min',windowDigest:'a'.repeat(64),period}}}]}]} as never,
+  [{from,through,digest,fileIds:['source']}]);
+ const october={start:'2025-10-01',end:'2025-11-01'};
+ assert.equal(run(october,'a'.repeat(64)),true);assert.equal(run(october,'b'.repeat(64)),false);
+ assert.equal(run(october,'a'.repeat(64),'2025-11-01','2025-11-30'),false);
+ assert.equal(run({...october,end:'2025-10-31'},'a'.repeat(64)),false);
 });

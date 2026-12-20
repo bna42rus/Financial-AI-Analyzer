@@ -6,6 +6,7 @@ import type {RecognitionExtractionSource} from './analyzer-recognition-extractio
 import {readRecognitionExpenseSubcategoryPeriod} from './analyzer-recognition-ledger-binding.ts';
 import {freezeRecognitionValue} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
+import {expenseSubcategoryBreakdownCap} from './analyzer-recognition-subcategory-breakdown-display.ts';
 
 type Candidate=Readonly<{scope:ExpenseSubcategoryScope;period:Readonly<{start:string;end:string}>}>;
 const candidates=new WeakMap<Candidate,RecognitionExtractionSource>();
@@ -19,10 +20,11 @@ export function bindRecognitionExpenseSubcategoryCandidate(source:RecognitionExt
   return candidate;
 }
 
-export const expenseCategoryQuery=(period:Candidate['period'],categoryId:string,subcategoryId?:string)=>readCapability.parse({
- name:'query_finances',grouping:'none',comparison:'none',metric:'expenses',filter:{from:period.start,
+export const expenseCategoryQuery=(period:Candidate['period'],categoryId:string,subcategoryId?:string,breakdown=false)=>readCapability.parse({
+ name:'query_finances',grouping:breakdown?'subcategory':'none',comparison:'none',metric:'expenses',filter:{from:period.start,
   through:new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10),categoryIds:[categoryId],
   ...(subcategoryId?{subcategoryIds:[subcategoryId]}:{})},
+ ...(breakdown?{options:{topN:expenseSubcategoryBreakdownCap}}:{}),
 });
 /** Pure candidate compiler for testing the terminal selector. Not wired to
  * dispatch/C10; possessing the object is insufficient to execute a query. */

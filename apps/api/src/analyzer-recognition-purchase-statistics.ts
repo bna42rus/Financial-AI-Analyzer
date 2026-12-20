@@ -1,3 +1,4 @@
+import {validPurchaseExtrema} from './analyzer-recognition-purchase-extrema.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -12,7 +13,7 @@ import {readRecognitionStandaloneStatisticPeriod} from './analyzer-recognition-l
 import type { VerifiedRecognitionNode, SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,type JsonObject,type JsonValue,type RecognitionSemantic} from './analyzer-recognition-wire.ts';
 
-type Stat='sum'|'mean'|'median';
+type Stat='sum'|'mean'|'median'|'min'|'max';
 type Period=Readonly<{start:string;end:string}>;
 type Span=Readonly<{start:number;end:number}>;
 type Obligation=Parameters<typeof compareRecognitionCoverage>[0]['obligations'][number];
@@ -21,6 +22,9 @@ export type PurchaseStatProof=Readonly<{status:'proven';mode:'purchase_statistic
  statistic:Stat;period:Period}>;
 export const purchaseStatsLocator='ledger.purchase_statistics/1';
 export const medianExecutionKey=recognitionExecutionKey({action:'compute',subject:'report',operation:'median'});
+export const isPurchaseExtreme=(stat:unknown):stat is 'min'|'max'=>stat==='min'||stat==='max';
+const extraStats=new Set(['min','max','median'].map(operation=>recognitionExecutionKey({action:'compute',subject:'report',operation})));
+export const isExtraStatExecution=(key:string)=>extraStats.has(key);
 const nodeId='purchase-statistic';
 const issued=new WeakMap<PurchaseStatProof,RecognitionExtractionSource>();
 const signatures=new Set(recognitionExecutionDescriptors().filter(d=>d.owner==='ledger'&&d.adapter==='ledger').map(d=>recognitionExecutionKey(d.signature)));
@@ -41,7 +45,24 @@ function parseCore(text:string, budget:RecognitionWorkBudget):Core[] {
  const list:Core[]=[];
  const adjacent=(a:Span,b:Span)=>a.end<b.start&&/^[ \t\u00a0\u202f]+$/u.test(text.slice(a.end,b.start));
  for(const [i,t] of words.entries()){
-  budget.tick();const stat=Object.hasOwn(statisticWords,t.w)?statisticWords[t.w]:undefined;if(!stat)continue;
+  budget.tick();
+  // The head is a singular purchase, never a category, a price of one item,
+  // or 'minimum amount' with no request for the purchase itself. Agreeing
+  // analytic and synthetic superlatives share the same operation-level read.
+  const owner=words[i-1],prevStart=owner&&action.has(owner.w)&&adjacent(owner,t)?owner.start:t.start;
+  const consumeExtreme=(stat:'min'|'max',measure:Span,purchase:typeof t|undefined,nom:boolean)=>{
+   if(purchase?.w!==(nom?'покупка':'покупку')||!adjacent(measure,purchase))return;
+   list.push({stat,purchase,measure,core:{start:prevStart,end:purchase.end}});
+  };
+  if(t.w==='самая'||t.w==='самую'){
+    const modifier=words[i+1],nom=t.w==='самая';
+    const high=nom?['большая','крупная']:['большую','крупную'],low=nom?['маленькая','мелкая']:['маленькую','мелкую'];
+    const stat=modifier&&high.includes(modifier.w)?'max':modifier&&low.includes(modifier.w)?'min':null;
+    if(stat&&modifier&&adjacent(t,modifier))consumeExtreme(stat,{start:t.start,end:modifier.end},words[i+2],nom);
+  } else if(['наибольшая','наибольшую','крупнейшая','крупнейшую','наименьшая','наименьшую'].includes(t.w)){
+    consumeExtreme(t.w.startsWith('наименьш')?'min':'max',t,words[i+1],t.w.endsWith('ая'));
+  }
+  const stat=Object.hasOwn(statisticWords,t.w)?statisticWords[t.w]:undefined;if(!stat)continue;
   const before=words[i-1],prev=before&&adjacent(before,t)&&(action.has(before.w)||asks.has(before.w))?before:t;
   const p=words[i+1];if(!p||!adjacent(t,p))continue;
   let purchase=p,last=p;
@@ -73,15 +94,18 @@ export function bindRecognitionPurchaseStatistics(source:RecognitionExtractionSo
    if(residual.length!==1)continue;
    const span=residual[0]!,time=readRecognitionStandaloneStatisticPeriod(source,basis,{id:nodeId,...span},budget);
    if(time.status!=='proved_period'||time.span.start!==span.start||time.span.end!==span.end)continue;
-   const {stat}=core,metric=purchaseStatsMetric(stat),signature={action:'compute',subject:'report',operation:stat} as const;
+   const {stat}=core;
+   if(isPurchaseExtreme(stat)&&(basis.checkpointHead!=null||basis.checkpointMac!=null))continue;
+   const metric=purchaseStatsMetric(stat),signature={action:'compute',subject:'report',operation:stat} as const;
    if(!signatures.has(recognitionExecutionKey(signature)))continue;
-   const task={id:nodeId,...signature,parameters:{'analysis.metric':metric},conditions:rows(time.period)};
+   const task={id:nodeId,...signature,parameters:{'analysis.metric':metric,...(isPurchaseExtreme(stat)?{'analysis.grouping':'operation'}:{})},conditions:rows(time.period)};
    const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]})),expectedTask=semantic.tasks[0]!;
    if(!isDeepStrictEqual(task,expectedTask))continue;
    const mk=(id:string,at:Span,kind:Obligation['atom']['kind'],path:Obligation['atom']['path'],v:JsonValue):Obligation=>(
     {id,start:at.start,end:at.end,atom:{branch:nodeId,owner:'ledger',role:id,kind,path,normalized:v,unit:null,polarity:'positive',scope:'known_workspace_accounts'}});
    const obligations=[mk('intent',core.measure,'intent',['action'],'compute'),mk('subject',core.purchase,'subject',['subject'],'report'),
     mk('statistic',core.measure,'operation',['operation'],stat),mk('metric',core.purchase,'parameter',['parameters','analysis.metric'],metric),
+    ...(isPurchaseExtreme(stat)?[mk('group',core.purchase,'parameter',['parameters','analysis.grouping'],'operation')]:[]),
     mk('kind',core.purchase,'condition',['conditions','rows','and',1,'value'],'purchase'),mk('period',span,'condition',['conditions','rows','and',0,'value'],time.period)];
    const at=(path:Obligation['atom']['path']):JsonValue=>path.reduce<JsonValue>((v,k)=>(v as JsonObject)[String(k)]!,expectedTask);
    if(compareRecognitionCoverage({original:text,obligations,claims:obligations.map(o=>({occurrence:o.id,
@@ -102,20 +126,20 @@ export function purchaseStatisticsQuery(proof:PurchaseStatProof,source:Recogniti
    plan.bindings.length||!isDeepStrictEqual(plan.visibleRoots,[stepId])||!isDeepStrictEqual(input,{...proof.node.parameters,...proof.node.conditions}))return null;
  const w=window(proof.period.start,proof.period.end);if(!w)return null;
  const s=proof.statistic;
- return {...w,query:readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(s),grouping:'none',comparison:'none',filter:{...w.range,kind:'purchase'},
-   ...(s==='sum'?{}:{options:{statistic:s}})})};
+ return {...w,query:readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(s),grouping:isPurchaseExtreme(s)?'operation':'none',comparison:'none',filter:{...w.range,kind:'purchase'},
+   ...(s==='sum'?{}:{options:{statistic:s,...(isPurchaseExtreme(s)?{topN:1}:{})}})})};
 }
 export function purchaseStatisticsAnswerData(answer:Answer,query:ReturnType<typeof readCapability.parse>,stat:Stat){
  const a=answer.analysis,value=answer.result?.totals[query.metric];
  if(!a||query.metric!==purchaseStatsMetric(stat)||!isDeepStrictEqual(query,answer.query)||!isDeepStrictEqual(query.filter,answer.result?.filter)||
     answer.result?.comparisonFilter!==null||Object.keys(answer.result.totals).length!==1||a.statistic!==stat||
     a.unit!==(stat==='sum'?'count':'money')||typeof value!=='string'||!/^(?:0|[1-9][0-9]*)$/u.test(value)||a.sum!==value||
-    !Number.isSafeInteger(a.count)||a.count<0||a.count>1000||!['sum','mean','median'].includes(stat)||a.value!==a[stat]||
+    !Number.isSafeInteger(a.count)||a.count<0||a.count>1000||!['sum','mean','median','min','max'].includes(stat)||a.value!==a[stat==='min'?'minimum':stat==='max'?'maximum':stat]||
     (stat==='sum'?(a.sum!==String(a.count)):a.value===null?a.count!==0:a.count===0||!/^(?:0|[1-9][0-9]*)$/u.test(a.value)))return null;
  // Only disclose the requested statistic, total/denominator and provenance. Do
  // not call a count an amount or expose unasked extreme individual purchases.
  return {query,analysis:{version:a.version,statistic:stat,unit:a.unit,sum:a.sum,value:a.value,count:a.count,
-   mean:stat==='mean'?a.mean:null,median:stat==='median'?a.median:null,minimum:null,maximum:null,notes:[] as string[]}};
+   mean:stat==='mean'?a.mean:null,median:stat==='median'?a.median:null,minimum:stat==='min'?a.minimum:null,maximum:stat==='max'?a.maximum:null,notes:[] as string[]}};
 }
 
 type Execution=Awaited<ReturnType<typeof import('./analyzer-recognition-execute.ts').executeRecognitionPlan>>;
@@ -125,30 +149,34 @@ const unsigned=(x:JsonValue|undefined):x is string=>typeof x==='string'&&x.lengt
 /** Decodes only an existing authenticated, non-referenceable display fact, never a request.
  * Counts are whole operations; the mean/median is gross expense before linked refunds.
  * A median cannot be reconstructed from total and count: it was witnessed during selection. */
-export function recognitionPurchaseStatisticMetadata(out:ActualOutput):Required<Pick<Answer,'query'|'analysis'>>|null{
+export function recognitionPurchaseStatisticMetadata(out:ActualOutput):(Required<Pick<Answer,'query'|'analysis'>>&Pick<Answer,'purchaseExtrema'>)|null{
  const f=out.fact;
  if(f.quality==='unavailable')return null;const p=f.provenance;
  if(out.key!==recognitionResultKey||f.type!=='display_result'||f.role!=='display'||f.referenceEligible||
   p.locator!==purchaseStatsLocator||p.owner!=='ledger'||p.scope!=='known_workspace_accounts'||p.source!=='workspace_ledger'||
   p.flow!=='purchase_statistic'||!object(p.period)||Object.keys(p.period).length!==2||!object(p.coverage)||
-  (p.coverage.status==='reconciled')!==(f.quality==='exact')||!object(f.value)||Object.keys(f.value).length!==2||
+  (p.coverage.status==='reconciled')!==(f.quality==='exact')||!object(f.value)||Object.keys(f.value).length!==(isPurchaseExtreme(p.statistic)?3:2)||
   !object(f.value.analysis)||!object(f.value.query))return null;
  const stat=p.statistic;
- if(stat!=='sum'&&stat!=='mean'&&stat!=='median'||p.metric!==purchaseStatsMetric(stat)||p.unit!==(stat==='sum'?'count':'RUB')||
+ if(stat!=='sum'&&stat!=='mean'&&stat!=='median'&&!isPurchaseExtreme(stat)||p.metric!==purchaseStatsMetric(stat)||p.unit!==(stat==='sum'?'count':'RUB')||
   ![p.contributorDigest,p.dependencyDigest,p.fileDigest].every(h=>typeof h==='string'&&/^[a-f0-9]{64}$(?![\s\S])/u.test(h)))return null;
  const {start,end}=p.period, a=f.value.analysis,{version,statistic,unit,sum,value,count,mean,median,minimum,maximum,notes}=a;
  if(typeof start!=='string'||typeof end!=='string'||start>=end||Object.keys(a).length!==11||version!=='cashneuro-analysis/1'||
   statistic!==stat||unit!==(stat==='sum'?'count':'money')||!unsigned(sum)||!unsigned(value)||typeof count!=='number'||
-  !Number.isSafeInteger(count)||count<0||count>1000||minimum!==null||maximum!==null||
+  !Number.isSafeInteger(count)||count<0||count>1000||minimum!==(stat==='min'?value:null)||maximum!==(stat==='max'?value:null)||
   mean!==(stat==='mean'?value:null)||median!==(stat==='median'?value:null)||!isDeepStrictEqual(notes,f.quality==='partial'?['Полнота выписок не подтверждена.']:[])||
   f.quality==='partial'&&sum==='0'||(stat==='sum'?sum!==String(count)||value!==sum:!count||BigInt(value)>BigInt(sum)))return null;
  try{
   dateFact({precision:'day',date:start});dateFact({precision:'day',date:end});
   if(stat==='mean'&&String(roundSignedRatio(BigInt(sum),BigInt(count)))!==value)return null;
-  const query=readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(stat),grouping:'none',comparison:'none',
-   filter:{from:start,through:new Date(Date.parse(end)-86400000).toISOString().slice(0,10),kind:'purchase'},...(stat==='sum'?{}:{options:{statistic:stat}})});
+  const extreme=isPurchaseExtreme(stat);
+  const through=new Date(Date.parse(end)-86400000).toISOString().slice(0,10),display=f.value.purchaseExtrema;
+  if(extreme&&(f.quality!=='exact'||typeof p.windowDigest!=='string'||!/^[a-f0-9]{64}$/u.test(p.windowDigest)||
+    p.displayDigest!==recognitionDigest(display??null)||!validPurchaseExtrema(display,stat,start,through,value,count)))return null;
+  const query=readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(stat),grouping:extreme?'operation':'none',comparison:'none',
+   filter:{from:start,through:new Date(Date.parse(end)-86400000).toISOString().slice(0,10),kind:'purchase'},...(stat==='sum'?{}:{options:{statistic:stat,...(extreme?{topN:1}:{})}})});
   if(p.queryDigest!==recognitionDigest(query)||!isDeepStrictEqual(f.value.query,query))return null;
-  return {query,analysis:{version,statistic:stat,unit:stat==='sum'?'count':'money',sum,count,value,
-   mean:stat==='mean'?value:null,median:stat==='median'?value:null,minimum:null,maximum:null,notes:f.quality==='partial'?['Полнота выписок не подтверждена.']:[]}};
+  return {query,...(extreme&&validPurchaseExtrema(display,stat,start,through,value,count)?{purchaseExtrema:display}:{}),analysis:{version,statistic:stat,unit:stat==='sum'?'count':'money',sum,count,value,
+   mean:stat==='mean'?value:null,median:stat==='median'?value:null,minimum:stat==='min'?value:null,maximum:stat==='max'?value:null,notes:f.quality==='partial'?['Полнота выписок не подтверждена.']:[]}};
  }catch{return null;}
 }

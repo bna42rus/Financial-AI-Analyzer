@@ -77,7 +77,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      }else if(verified.expected.depositEdit){
       // A child is not standalone: reopening verifies the parent's current authority and exact one-field delta.
-      if(await reader.depositEditPredecessorLive(db,verified)){
+      if(await reader.exactNativeEditPredecessorLive(db,verified)){
        await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
        view=verified.stored.reply.answer;
       }

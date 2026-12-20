@@ -3,6 +3,7 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 
 type Evidence = RecognitionExtractionSource['evidence'];
+type Span = Readonly<{start:number;end:number}>;
 const months = new Map([
   'january','february','march','april','may','june','july','august','september','october','november','december',
 ].map((m,i)=>['calendar.month.'+m,i+1]));
@@ -21,9 +22,12 @@ const dayMs=86_400_000;
  * unique month in this same interval. Never assume a cross-year roll-over.
  * This only returns candidates; the caller must consume the remainder and
  * perform chronology, UTC/local-midnight, scope and maximum-span checks. */
-function candidates(evidence: Evidence,budget: RecognitionWorkBudget,begin: number,end: number,options?:{allowBareDay:boolean}) {
+function candidates(evidence: Evidence,budget: RecognitionWorkBudget,begin: number,end: number,options?:{allowBareDay:boolean;detachedQuotes?:readonly Span[]}) {
   const {text}=evidence;
-  if (begin<0||end>text.length||begin>=end||evidence.syntax.length||evidence.incomplete.length) return [];
+  const detached=options?.detachedQuotes??[];
+  if(begin<0||end>text.length||begin>=end||evidence.incomplete.length||evidence.syntax.length!==detached.length||
+     evidence.syntax.some((token,i)=>token.kind!=='quote'||token.start!==detached[i]?.start||token.end!==detached[i]?.end||
+      token.start<end&&token.end>begin))return [];
   let at=begin;
   function skip(){while(at<end&&horizontal.test(text[at]!)){budget.tick();at++;}return at;}
   function keyword(options: readonly string[]){
@@ -112,6 +116,7 @@ export function recognitionCivilRangeCandidates(evidence:Evidence,budget:Recogni
 
 /** An explicit standalone date may include «за» or «в». Only the enclosing
  * comparison-period parser may supply the meaning for a bare date. */
-export function recognitionExplicitCivilCandidates(evidence:Evidence,budget:RecognitionWorkBudget,begin:number,end:number,allowBareDay=false){
-  return candidates(evidence,budget,begin,end,{allowBareDay});
+export function recognitionExplicitCivilCandidates(evidence:Evidence,budget:RecognitionWorkBudget,begin:number,end:number,allowBareDay=false,
+ detachedQuotes?:readonly Span[]){
+  return candidates(evidence,budget,begin,end,{allowBareDay,detachedQuotes});
 }

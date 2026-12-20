@@ -16,10 +16,12 @@ import type {Config} from '../src/types.ts';
 import {postgresFixture} from './postgres.ts';
 import {beginLocalRecognitionHttpObservation} from './recognition-independent-http-evidence.ts';
 import {installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
-import {readPublicCandidateInputs,selectedPublicCandidates,candidateDataset,candidateArchiveCalendarSupported,originalArchiveCalendarCase,publicCandidatesDatasetPin,publicCandidatesFactsPin} from './recognition-public-10a-candidate-input.ts';
+import {readPublicCandidateInputs,selectedPublicCandidates,selectedPublicReadDialogues,candidateDataset,candidateArchiveCalendarSupported,originalArchiveCalendarCase,publicCandidatesDatasetPin,publicCandidatesFactsPin} from './recognition-public-10a-candidate-input.ts';
 import {public10aCandidates,public10aCaseAddress,public10aSignInAddress} from './recognition-public-10a-selection.ts';
 import {inspectArchiveCalendar} from './recognition-public-10a-archive-calendar.ts';
 import {provisionPublicCandidate} from './recognition-public-10a-candidate-seed.ts';
+import {observePublicCandidateDialogue} from './recognition-public-10a-candidate-dialogue.ts';
+import {deterministicRecognitionOperations} from '../src/analyzer-next-store.ts';
 import {inspectPublicCandidateLiteralPercent,literalPercentDiagnosticLane} from './recognition-public-10a-candidate-percent.ts';
 const fail=(reason:string):never=>{throw Error(reason);};
 const metadata={version:'cashneuro-public-candidate-local/1',admission:'BLOCKED',paidCalls:0,grader:'NOT_RUN',
@@ -75,12 +77,12 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
    rows:source.cases.map(({id,dataset,family,turns,lane})=>({id,dataset,family,turns:turns.length,lane,status:'NOT_RUN'}))};
  }
  const dataset=datasetFlag?.slice(10);
- if((mode!=='--observe'&&mode!=='--archived-calendar')||!candidateDataset(dataset))return fail('PUBLIC_10A_CANDIDATE_INPUT_CHANGED');
- const archived=mode==='--archived-calendar';
+ if((mode!=='--observe'&&mode!=='--archived-calendar'&&mode!=='--observe-dialogue')||!candidateDataset(dataset))return fail('PUBLIC_10A_CANDIDATE_INPUT_CHANGED');
+ const archived=mode==='--archived-calendar',dialogue=mode==='--observe-dialogue';
  if(archived&&(ids.length<1||ids.length>6||new Set(ids).size!==ids.length||
     ids.some(id=>!candidateArchiveCalendarSupported(id)||!originalArchiveCalendarCase(source,dataset,id))))
     return fail('ARCHIVE_SCOPE_DENIED');
- const selected=archived?[]:selectedPublicCandidates(source,dataset,ids);
+ const selected=archived?[]:dialogue?selectedPublicReadDialogues(source,dataset,ids):selectedPublicCandidates(source,dataset,ids);
  await isolated();
  const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),foreign='public-candidate-foreign-'+randomUUID(),password=token()+'!Aa';
  const email=actor+'@example.test',fixture=source.datasets[dataset];
@@ -110,9 +112,9 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
   const stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
   server=await createServer(config,createRecognitionHttpTestRuntime(undefined,undefined,rows=>{
    const id=rows[0]?.requestId;if(id)stages.set(id,rows);
-  }));
+  },dialogue?deterministicRecognitionOperations:undefined));
   const app=server;
-  const literalTcp=selected[0]?.lane===literalPercentDiagnosticLane;
+  const literalTcp=dialogue||selected[0]?.lane===literalPercentDiagnosticLane;
   if(literalTcp)await app.fastify.listen({host:loopback,port:0});
   const address=literalTcp?app.fastify.server.address():null;
   if(literalTcp&&(!address||typeof address==='string'||address.address!==loopback||address.family!=='IPv4'||address.port<1))
@@ -145,6 +147,27 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
     authenticatedWorkspace:true,foreignRowsExcludedByRls:true,analyzerRequests:0,model:'NOT_RUN',outcomes};
   }
   const readEffects=await installPublic10aReadEffectsObserver(pg.owner);
+  if(dialogue){
+   const observed=[];
+   for(const [ordinal,row] of selected.entries()){
+    const addr=public10aCaseAddress(ordinal),chat=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},addr,cookie);
+    if(chat.statusCode!==200)return fail('HTTP_UNAVAILABLE');
+    const {id:chatId,chatEpoch}=chat.json();
+    observed.push(...await observePublicCandidateDialogue({caseId:row.id,turns:row.turns,actor,key:config.wrappingKey,clock:fixture.clock,
+     timezone:fixture.timezone,readEffects,begin:p=>beginLocalRecognitionHttpObservation(pg.owner,actor,p),
+     request:text=>({id:randomUUID(),chatId,chatEpoch,generation:seal.generation,globalRevision:0,text}),
+     send:p=>call('/finance/analyzer-task',p,addr,cookie),stages:id=>{const out=stages.get(id);stages.delete(id);return out;},
+     within:fn=>within(actor,fn),scope,checkProvider:()=>{if(attempts)fail('PROVIDER_FORBIDDEN');},
+     inHome:id=>home.labelsByOperation.has(id),inOther:id=>away.labelsByOperation.has(id)}));
+   }
+   await scope();
+   return {...metadata,status:'DIALOGUE_DIAGNOSTIC_NOT_ACCEPTED',dataset,transport:'LOOPBACK_HTTP_TCP',
+    workspaceRowsBound:true,foreignRowsExcludedByRls:true,coverage:'ARCHIVED_INTERVAL_NOT_ATTESTED',exactClock:'NOT_ATTESTED',
+    authoredTurns:selected.length*4,submittedTurns:observed.filter(r=>r.status!=='PREDECESSOR_NOT_VERIFIED').length,
+    observedTurns:observed.filter(r=>r.status==='SIGNED_LOCAL_ROUTE_NOT_GRADED').length,model:'NOT_RUN',
+    runtimePins:{registry:recognitionWire.registryHash,plan:recognitionWire.planHash,semantic:recognitionWire.semanticHash,prompt:recognitionWire.promptHash},
+    outcomes:observed};
+  }
   const outcomes=[];
   for(const [ordinal,row] of selected.entries()){
    const address=public10aCaseAddress(ordinal),result=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},address,cookie);

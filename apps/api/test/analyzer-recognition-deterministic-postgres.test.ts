@@ -123,8 +123,8 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
  await assert.rejects(composeRecognitionLocalServer({...config,analyzerNextAll:true},explicitLocal),/ANALYZER_DETERMINISTIC_CONFIGURATION_DENIED/u);
  const defaultApp=await composeRecognitionLocalServer(config);const app=await composeRecognitionLocalServer(config,structuredClone(explicitLocal));
  t.after(async()=>{await app.close();await defaultApp.close();});
- const request=(server:typeof app,url:string,payload:object,cookie?:string,extra:Record<string,string>={})=>server.fastify.inject({method:'POST',url,payload,
-  headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{}),...extra}});
+ const request=(server:typeof app,url:string,payload:object,cookie?:string,extra:Record<string,string>={},remoteAddress?:string)=>server.fastify.inject({method:'POST',url,payload,
+  headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{}),...extra},...(remoteAddress?{remoteAddress}:{})});
  const password='synthetic-current-customer-secret-1';
  async function actor(user:string,entitled:boolean){
   const email=user+'@example.test';
@@ -227,6 +227,48 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
   assert.equal(opened.statusCode,200,opened.body);
   return {...payer.body,chatId:opened.json().id,chatEpoch:opened.json().chatEpoch};
  }
+ await t.test('signed percentage edit reuses only the original literal amount and revokes replay or reload when the parent goes away',async()=>{
+  for(const [text,change,rubles,percent,share] of [
+   ['Посчитай 15% от 14000 рублей.','А теперь 25% от той же суммы.','14000','25','350000'],
+   ['Посчитай 15% от 28000 рублей.','А теперь 25% от той же суммы.','28000','25','700000'],
+   ['Рассчитай 6% от 1500 рублей.','Пересчитайте 12,5% от прежней базы.','1500','12.5','18750'],
+  ] as const){
+   const chat=await openPayerChat(),turn=(text:string)=>({...chat,id:randomUUID(),text});
+   // This new synthetic cohort has its own test address, not the
+   // shared 60/minute budget of the existing BOOT scenarios.
+   const post=(body:ReturnType<typeof turn>,cookie=payer.cookie)=>request(app,route,body,cookie,{},'192.0.2.17');
+   const child=turn(change),missing=await post(child);
+   assert.equal(missing.statusCode,409,missing.body);
+   assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.analyzer_task_request WHERE id=$1',[child.id])).rows[0].n,0);
+   const parent=turn(text),first=await post(parent);
+   assert.equal(first.statusCode,200,first.body);
+   const denied=await post(child,entitledButRetired.cookie);
+   assert.equal(denied.statusCode,409,denied.body);
+   const accepted=await post(child);
+   assert.equal(accepted.statusCode,200,accepted.body);
+   const answer=accepted.json().answer,result=accepted.json().result;
+   assert.equal(result.status,'ok');assert.equal(result.understandingCalls,0);
+   assert.equal(answer.mode,'deterministic');
+   assert.deepEqual(answer.calculation.input,{kind:'percentage',baseRubles:rubles,percent});
+   assert.equal(answer.calculation.metrics.find((m:{metricId:string})=>m.metricId==='share').value,share);
+   assert.equal(Object.hasOwn(answer,'proposal'),false);
+   const row=await pg.owner.query("SELECT expected->>'depositEdit' AS version,expected->>'checkpointHead' AS parent FROM finance.analyzer_task_request WHERE id=$1",[child.id]);
+   assert.deepEqual(row.rows,[{version:'cashneuro-recognition-percentage-base-edit/1',parent:parent.id}]);
+   const open=async()=>{
+    const r=await request(app,'/finance/analyzer-state',{chatId:chat.chatId},payer.cookie);assert.equal(r.statusCode,200,r.body);
+    return r.json().chats.find((row:{id:string})=>row.id===chat.chatId).messages.find((m:{id:string})=>m.id===child.id);
+   };
+   assert.deepEqual((await open()).answer.calculation,answer.calculation);
+   const retry=await post(child);assert.equal(retry.statusCode,200,retry.body);assert.equal(retry.json().result.replayed,true);assert.deepEqual(retry.json().answer,answer);
+   const chained=await post(turn('А теперь 30% от той же суммы.'));assert.equal(chained.statusCode,409,chained.body);
+   const changedText=await post({...child,text:'А теперь 25% от результата.'});assert.equal(changedText.statusCode,409,changedText.body);
+   for(const table of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
+    assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM '+table+' WHERE request_id IN ($1,$2)',[parent.id,child.id])).rows[0].n,0);
+   await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['recognition-payer',parent.id]);
+   assert.equal((await post(child)).statusCode,409);
+   const unavailable=await open();assert.equal(unavailable.recognitionDisplay.kind,'historical_unavailable');assert.equal(unavailable.answer.calculation,undefined);
+  }
+ });
  await t.test('a local deposit edit pins one signed parent through recalculation, reload, replay and withdrawal',async()=>{
   const chat=await openPayerChat();
   const turn=(text:string)=>({...chat,id:randomUUID(),text});

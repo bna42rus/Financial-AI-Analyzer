@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {candidateDiagnosticSupported,selectedPublicCandidates} from './recognition-public-10a-candidate-input.ts';
+import {candidateReadDialogueSupported,publicCandidateDialogueLane,selectedPublicReadDialogues,candidateDiagnosticSupported,selectedPublicCandidates} from './recognition-public-10a-candidate-input.ts';
 import {literalPercentDiagnosticLane,publicCandidateLiteralPercent} from './recognition-public-10a-candidate-percent.ts';
 import {parsePublicCandidateArguments} from '../../../scripts/run-recognition-public-candidate.mjs';
 test('only fixed single-turn public diagnostic excerpts cannot be relabelled to alternate dataset',()=>{
@@ -55,4 +55,19 @@ test('candidate batches keep one transport without changing either homogeneous l
  for(const ids of [[legacyA.id,tcpA.id],[tcpA.id,legacyA.id],[legacyA.id,legacyB.id,tcpA.id]])
   assert.throws(()=>selectedPublicCandidates(input,dataset,ids),/^Error: MIXED_TRANSPORT$/u);
  assert.throws(()=>selectedPublicCandidates(input,dataset,[tcpA.id,other.id]),/INPUT_CHANGED/u);
+});
+
+test('read-dialogue operator keeps frozen corpus, sequence and single dataset, not an arbitrary supplied four-turn script',()=>{
+ const ids=['CAN-D07-01-1','CAN-D07-02-1','CAN-D07-03-1'];
+ assert.ok([...ids,'CAN-D05-03-1'].every(candidateReadDialogueSupported));
+ assert.equal(candidateReadDialogueSupported('CAN-D05-02-1'),false);
+ for(const id of ['CAN-D07-04-1','CAN-D09-01-1','CAN-O07-01-1','CAN-D07-01-3','CAN-D07-01-1\n'])assert.equal(candidateReadDialogueSupported(id),false);
+ const ok=['--observe-dialogue','--package','/tmp/approved.zip','a'.repeat(40),'--dataset=candidate-1',...ids];
+ assert.deepEqual(parsePublicCandidateArguments(ok)?.rest,ok.slice(3));
+ for(const id of ['CAN-D09-01-1','CAN-O07-01-1','--clock','CAN-D07-01-1']){
+  assert.throws(()=>parsePublicCandidateArguments([...ok.slice(0,-1),id]),/USAGE/u);
+ }
+ const forged={cases:[{id:ids[0]!,dataset:'candidate-1' as const,family:7,turns:['fake1','fake2','fake3','fake4'],lane:publicCandidateDialogueLane}],
+  datasets:{} as Parameters<typeof selectedPublicReadDialogues>[0]['datasets'],factSources:{}};
+ assert.throws(()=>selectedPublicReadDialogues(forged,'candidate-1',[ids[0]!]),/INPUT_CHANGED/u);
 });

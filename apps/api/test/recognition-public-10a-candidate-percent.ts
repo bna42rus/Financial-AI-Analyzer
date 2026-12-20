@@ -19,7 +19,19 @@ export function publicCandidateLiteralPercent(source:string){
 }
 
 export function inspectPublicCandidateLiteralPercent(source:string,evidence:Evidence,effectsCaptured:boolean){
- const expected=publicCandidateLiteralPercent(source);
+ return inspectBoundPercentage(source,evidence,effectsCaptured,publicCandidateLiteralPercent(source));
+}
+
+// Independent checker for the public whole-unit dialogue slice. It receives
+// both unchanged utterances after publication; neither is rewritten into a
+// server request, and the archive oracle is not loaded by this function.
+export function inspectPublicCandidateSameBasePercent(original:string,edit:string,evidence:Evidence,effectsCaptured:boolean,priorBound:boolean){
+ const prior=publicCandidateLiteralPercent(original),m=/^(?:а )?теперь (0|[1-9][0-9]{0,2})% от (?:той же|этой же|прежней|исходной) (?:суммы|базы)[.?!]?$(?![\s\S])/iu.exec(edit);
+ if(!prior||!m||BigInt(m[1]!)>100n)return null;
+ if(!priorBound)return 'ORIGINAL_BASE_PREDECESSOR_NOT_BOUND' as const;
+ return inspectBoundPercentage(edit,evidence,effectsCaptured,{...prior,percent:m[1]!,shareMinor:String(BigInt(prior.baseMinor)*BigInt(m[1]!)/100n)});
+}
+function inspectBoundPercentage(source:string,evidence:Evidence,effectsCaptured:boolean,expected:ReturnType<typeof publicCandidateLiteralPercent>){
  const {execution,plan,semantic,stageJournal,request,visibleResponse,selectionCoverage}=evidence;
  if(!expected||!execution||!plan||!semantic||!stageJournal.localRouteTrace)
   return 'TYPED_LITERAL_EVIDENCE_NOT_CAPTURED' as const;

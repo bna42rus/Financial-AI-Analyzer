@@ -208,3 +208,30 @@ export function bindRecognitionCatalogExpenseSubcategoryPair(source:RecognitionE
   return freezeRecognitionValue({parent:{id:root.id,name:root.name,anchor:parent.anchor,quote:parent.quote},
     child:{id:leaf.id,name:leaf.name,anchor:child.anchor,quote:child.quote}});
 }
+
+/** A generic metadata request for a category may also name a leaf. It does
+ * not select financial rows. A full-span collision across these roles (or
+ * with another entity role) stays unresolved, even if one spelling is exact. */
+export function bindRecognitionCategoryChildrenTarget(source:RecognitionExtractionSource,quote:Span,budget:RecognitionWorkBudget){
+ const table=authorizedNames.get(source);
+ if(!table||!isIssuedRecognitionExtractionSource(source)||source.evidence.syntax.length!==1)return null;
+ const syntax=source.evidence.syntax[0];
+ if(syntax?.kind!=='quote'||syntax.start!==quote.start||syntax.end!==quote.end)return null;
+ const start=quote.start+1,end=quote.end-1,original=source.evidence.text.slice(start,end);
+ const hits=new Map<string,Entity>();
+ for(const row of source.evidence.lexical){
+  budget.tick();
+  if(row.kind!=='entity')continue;
+  if(!row.quoted||row.start<start||row.end>end||!row.entityRef)return null;
+  if(row.start!==start||row.end!==end)continue;
+  if(row.key!=='category'&&row.key!=='subcategory')return null;
+  const entity=table.get(row.key)?.get(row.entityRef);
+  if(!entity)return null;
+  hits.set(row.key+'|'+entity.id,entity);
+ }
+ if(hits.size!==1)return null;
+ const item=hits.values().next().value!;
+ if(!item.exactName||item.name!==original||item.role==='subcategory'&&(!item.parentId||!table.get('category')?.has(item.parentId))||
+  item.role==='category'&&item.parentId)return null;
+ return freezeRecognitionValue({id:item.id,name:item.name,parentId:item.parentId??null});
+}

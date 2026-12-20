@@ -15,7 +15,7 @@ export type CandidateRow=Readonly<{id:string;day:string;bank:Bank;category:Categ
 export type CandidateInput=Readonly<{clock:string;timezone:'Europe/Moscow';currency:'RUB';coverage:readonly [string];accounts:Readonly<Record<Bank,string>>;
  initialBalance:'unknown';rows:readonly CandidateRow[];links:{transfer:readonly [string,string];refund:Readonly<Record<string,string>>};
  otherOwnerRows:readonly CandidateRow[]}>;
-type Candidate=Readonly<{id:string;family:number;dataset:CandidateDataset;turns:readonly {text:string;expect:{facts:{period?:unknown}}}[]}>;
+type Candidate=Readonly<{id:string;family:number;dataset:CandidateDataset;turns:readonly {text:string;expect:{facts:{period?:unknown};sideEffects?:unknown}}[]}>;
 type OriginalCalendarCase=Readonly<{id:string;dataset:CandidateDataset;text:string;clock:string;timezone:'Europe/Moscow';period:readonly [string,string]|null}>;
 const approvedDatasets=new WeakMap<CandidateInput,CandidateDataset>();
 export const isPinnedPublicCandidateDataset=(value:CandidateInput,dataset:CandidateDataset)=>approvedDatasets.get(value)===dataset;
@@ -25,6 +25,9 @@ function deepFreeze<T>(value:T):T{
  }
  return value;
 }
+export const publicCandidateDialogueLane='LOCAL_READ_CONTINUITY_HTTP_DIAGNOSTIC_ONLY';
+export const candidateReadDialogueSupported=(id:string)=>/^CAN-D(?:07-0[1-3]|05-03)-[12]$/u.test(id);
+const verifiedDialogueSource=new WeakMap<object,ReadonlySet<string>>();
 const verifiedClockCases=new WeakMap<object,ReadonlyMap<string,OriginalCalendarCase>>();
 const day=/^\d{4}-\d{2}-\d{2}$/u;
 export function originalArchiveCalendarCase(source:object,dataset:CandidateDataset,id:string):OriginalCalendarCase|null{
@@ -58,9 +61,14 @@ export function readPublicCandidateInputs(directory:string){
   c.turns.length!==(c.id.startsWith('CAN-O')?1:4)))return invalid();
  // Export utterances and archived metadata only. Expectations never cross
  // into the runner's HTTP input or its asserted observation artefact.
+ const dialogueCandidates=corpus.dialogues.filter(c=>[5,7].includes(c.family)&&candidateReadDialogueSupported(c.id));
+ if(dialogueCandidates.length!==8||dialogueCandidates.some(c=>c.turns.some(t=>!t.text||t.text.length>2000||
+    !Array.isArray(t.expect.sideEffects)||t.expect.sideEffects.length!==0)))return invalid();
+ const eligibleDialogues=new Set(dialogueCandidates.map(c=>c.id));
  const cases=all.map(c=>({id:c.id,dataset:c.dataset,family:c.family,turns:c.turns.map(t=>t.text),
   lane:candidateDiagnosticSupported(c.id)?'LOCAL_HTTP_DIAGNOSTIC_ONLY':
     c.id.startsWith('CAN-O')&&c.turns.length===1&&publicCandidateLiteralPercent(c.turns[0]!.text)?literalPercentDiagnosticLane:
+    eligibleDialogues.has(c.id)?publicCandidateDialogueLane:
     c.id.startsWith('CAN-D')?'HOLD_DIALOGUE_DRIVER':c.family===10?'HOLD_ADVERSARIAL_FAULT_DRIVER':
     c.family===3?'HOLD_FROZEN_CLOCK_AND_SOURCE': 'HOLD_OUTCOME_FACT_AND_EFFECT_ORACLE'}));
  const archiveCases=new Map<string,OriginalCalendarCase>();
@@ -73,8 +81,9 @@ export function readPublicCandidateInputs(directory:string){
  }
  if(archiveCases.size!==12)return invalid();
  for(const d of ['candidate-1','candidate-2'] as const)approvedDatasets.set(deepFreeze(datasets[d]),d);
- const source={datasets:Object.freeze(datasets),cases,factSources:Object.fromEntries(Object.entries(factMap.facts).map(([field,x])=>[field,x.source]))};
- verifiedClockCases.set(source,archiveCases);
+ const source={datasets:Object.freeze(datasets),cases:deepFreeze(cases),factSources:Object.fromEntries(Object.entries(factMap.facts).map(([field,x])=>[field,x.source]))};
+ verifiedClockCases.set(source,archiveCases);verifiedDialogueSource.set(source,eligibleDialogues);
+ Object.freeze(source);
  return source;
 }
 export function selectedPublicCandidates(input:ReturnType<typeof readPublicCandidateInputs>,dataset:CandidateDataset,ids:readonly string[]){
@@ -87,5 +96,14 @@ export function selectedPublicCandidates(input:ReturnType<typeof readPublicCandi
  // Switching transport would also change login/setup and the legacy cases'
  // per-case address. Refuse mixed batches before creating a synthetic actor.
  if(selected.some(c=>c.lane!==selected[0]!.lane))throw Error('MIXED_TRANSPORT');
+ return selected;
+}
+
+export function selectedPublicReadDialogues(input:ReturnType<typeof readPublicCandidateInputs>,dataset:CandidateDataset,ids:readonly string[]){
+ const authorized=verifiedDialogueSource.get(input);
+ if(!authorized||!candidateDataset(dataset)||ids.length===0||ids.length>4||new Set(ids).size!==ids.length||
+   ids.some(id=>!candidateReadDialogueSupported(id)||!authorized.has(id)))return invalid();
+ const selected=input.cases.filter(c=>c.dataset===dataset&&ids.includes(c.id)&&c.turns.length===4&&c.lane===publicCandidateDialogueLane);
+ if(selected.length!==ids.length)return invalid();
  return selected;
 }

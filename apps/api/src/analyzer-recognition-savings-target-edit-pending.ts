@@ -5,9 +5,9 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionSavingsTargetEditVersion}
+import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionSavingsTargetEditVersion}
  from './analyzer-recognition-read-contract.ts';
-import type {Expected} from './analyzer-recognition-read-contract.ts';
+import type {Expected,RecognitionExactNativeEditVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {stableJSON} from './finance-history.ts';
@@ -16,10 +16,10 @@ import {HttpError} from './types.ts';
 type Scope=Parameters<typeof recognitionPublicationReader>[0];
 type Reader=ReturnType<typeof recognitionPublicationReader>;
 type DepositRetirement=Readonly<{reader:Reader;triggerId:string;triggerGlobalRevision:number;checkSession:(db:PoolClient)=>Promise<void>;
- originalBinding:unknown}>;
+ originalBinding:unknown;version?:RecognitionExactNativeEditVersion}>;
 type EditRetirement=
  Readonly<{marker:'savingsTargetEdit';version:typeof recognitionSavingsTargetEditVersion;writerOff:boolean}>|
- Readonly<{marker:'depositEdit';version:typeof recognitionDepositEditVersion;request:DepositRetirement;
+ Readonly<{marker:'depositEdit';version:RecognitionExactNativeEditVersion;request:DepositRetirement;
   acceptsText:(text:string)=>boolean}>;
 // Pending expected/cycle fields were never licensed by a completed receipt.
 // Deposit cleanup relies on the same installed immutable INSERT boundary.
@@ -88,9 +88,10 @@ export function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Scope,id:
 export async function retireStaleRecognitionDepositEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,request:DepositRetirement){
  if(!isUuid(request.triggerId)||request.triggerId===id||!Number.isSafeInteger(request.triggerGlobalRevision)||request.triggerGlobalRevision<0)
   return false;
- const {potentialRecognitionDepositEdit}=await import('./analyzer-recognition-deposit-edit.ts');
- return retireStaleEditLocked(db,scope,id,key,{marker:'depositEdit',version:recognitionDepositEditVersion,
-  request,acceptsText:potentialRecognitionDepositEdit});
+ const version=request.version??recognitionDepositEditVersion;
+ const acceptsText=version===recognitionPercentageEditVersion?(await import('./analyzer-recognition-percentage-edit.ts')).potentialRecognitionPercentageEdit:
+  (await import('./analyzer-recognition-deposit-edit.ts')).potentialRecognitionDepositEdit;
+ return retireStaleEditLocked(db,scope,id,key,{marker:'depositEdit',version,request,acceptsText});
 }
 async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,policy:EditRetirement){
  if(!isUuid(id)||!isUuid(scope.chatId)||!isUuid(scope.chatEpoch)||!isUuid(scope.generation))return false;
@@ -139,7 +140,7 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
    const prior=await reader.readPublicationHead(db,active);
    if(deposit){
     const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());
-    stale=!prior||!await reader.depositEditParent(db,active,prior,recorded,budget);
+    stale=!prior||!await reader.exactNativeEditParent(db,active,prior,recorded,budget);
    }else stale=!prior||!prior.currentLedgerWindowPolicy||!prior.currentPeriodComparisonPolicy||prior.hasDependencies||
     prior.callState!==undefined||Object.hasOwn(prior.expected,'savingsTargetEdit')||
     ['dataRevision','accessRevision','erasureRevision','globalRevision','globalScope','globalSnapshotDigest','timezone','anchorAt',

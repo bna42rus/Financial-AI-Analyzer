@@ -62,7 +62,7 @@ import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarif
 import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
-import {hasExactRecognitionDepositEditScope,loanTermsGapVersion,recognitionDepositEditVersion} from './analyzer-recognition-read-contract.ts';
+import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,loanTermsGapVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion} from './analyzer-recognition-read-contract.ts';
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
 
@@ -97,6 +97,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeLoanRateCadenceClarification?:true;
  writeLoanTermsClarification?:true;
  writeDepositCapitalizationEdit?:true;
+ writePercentageBaseEdit?:true;
  allowFreshCalculatorTopic?:true;
  writeCashInspectionView?:true;
  writeLoanScheduleView?:true;
@@ -116,6 +117,7 @@ type RecognitionDispatchRuntime = Readonly<{
 export const deterministicRecognitionOperations = Object.freeze({
  allowFreshCalculatorTopic:true,
  writeDepositCapitalizationEdit:true,
+ writePercentageBaseEdit:true,
  writeLoanTermsClarification:true,
  writeSavingsHorizonClarification:true,
  writeLoanRateCadenceClarification:true,
@@ -186,7 +188,8 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readonly independentFreshCalculator?:IndependentFreshCalculator;
  readonly requiresSavedView:boolean;
  readonly loanTermsC10?:RecognitionLoanTermsC10;
- readonly depositEdit?:import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
+ readonly depositEdit?:import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit|
+  import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
  readonly requiresSectionChainContinuation:boolean;
  readRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,budget:Parameters<BindNames>[2]):
   Promise<import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null>;
@@ -303,10 +306,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture);
+ const writesPercentageEdit=!!publication&&transport?.writePercentageBaseEdit===true&&transport.certificate===null&&
+  (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
- const selectedDepositEdit=depositModule?.potentialRecognitionDepositEdit(body.text)===true;
+ // Conservative cheap filter before loading the separate C04 interpreter.
+ const percentageModule=writesPercentageEdit&&body.text.length<=140&&body.text.includes('%')?
+  await import('./analyzer-recognition-percentage-edit.ts'):undefined;
+ const selectedExactEditVersion=percentageModule?.potentialRecognitionPercentageEdit(body.text)?recognitionPercentageEditVersion:
+  depositModule?.potentialRecognitionDepositEdit(body.text)?recognitionDepositEditVersion:undefined;
+ const selectedDepositEdit=selectedExactEditVersion!==undefined;
+ const exactEditProofLive=(proof:NonNullable<NextRecognitionPublicationContext['depositEdit']>,source:RecognitionExtractionSource)=>
+  proof.mode==='percentage_base_edit'?percentageModule?.recognitionPercentageEditLive(proof,source):depositModule?.recognitionDepositEditLive(proof,source);
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
  const selectedEdit=!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
   transport.savingsTargetEditFixtureRequestId===body.id;
@@ -374,12 +386,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  };
  const prepareDepositEditAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string,
    previous:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>)=>{
-  if(!selectedDepositEdit||!recognitionOriginalPreserved||expected.depositEdit!==recognitionDepositEditVersion)
+  if(!selectedDepositEdit||!recognitionOriginalPreserved||expected.depositEdit!==selectedExactEditVersion)
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
-  const pin=depositModule?.depositEditPin(a.basis);
+  const pin=expected.depositEdit===recognitionPercentageEditVersion?percentageModule?.percentageEditPin(a.basis):depositModule?.depositEditPin(a.basis);
   if(!pin||a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
-  depositEdit=await reader!.prepareDepositEdit(db,pin,previous,a.issued.source,a.basis,a.budget,a.catalogSource)??undefined;
+  depositEdit=await reader!.prepareExactNativeEdit(db,pin,previous,a.issued.source,a.basis,a.budget,a.catalogSource)??undefined;
   if(!depositEdit)return fail('AI_STATE_CHANGED');
   admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
@@ -647,7 +659,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
      return fail('AI_REQUEST_CHANGED');
     if(old.state==='cancelled')fail('AI_REQUEST_CANCELLED');
-    if(markedDepositEdit&&(!selectedDepositEdit||old.chat_id!==scope.chatId||
+    if(markedDepositEdit&&(old.expected.depositEdit!==selectedExactEditVersion||old.chat_id!==scope.chatId||
       old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation)||
       selectedDepositEdit&&!markedDepositEdit)return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedLoanTerms=!!old.expected&&(Object.hasOwn(old.expected,'loanTermsVersion')||Object.hasOwn(old.expected,'loanTermsTargetDigest'));
@@ -775,7 +787,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       if(!cycle||cycle.startExact!==old.periodExact||cycle.anchorExact!==old.anchorExact||
        !isDeepStrictEqual(verified.checkpoint,head)||old.expected.dataRevision!==now.workspace.revision||
        old.expected.erasureRevision!==now.erasureRevision||old.expected.accessRevision!==now.accessRevision||
-       old.expected.timezone!==now.timezone||!await reader!.depositEditPredecessorLive(db,verified))return fail('AI_STATE_CHANGED');
+       old.expected.timezone!==now.timezone||!await reader!.exactNativeEditPredecessorLive(db,verified))return fail('AI_STATE_CHANGED');
       await guardGlobal(db,old.expected,old.input.global);
       return {row:old,now};
      }
@@ -899,20 +911,21 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
    // The ordinary pending lookup also finds the isolated edit lane. Read
    // it before attempting to open a possibly erased or corrupt active head.
-   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;category:boolean;recurring:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean;depositEdit:boolean}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
-    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'expenseCategoryAdapter' AS category,expected ? 'recurringHistoryAdapter' AS recurring,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore",expected ? 'depositEdit' AS "depositEdit"
+   const pendingRows=(await db.query<{id:string;planned:boolean;edit:boolean;expense:boolean;amount:boolean;category:boolean;recurring:boolean;loanView:boolean;sectionEdit:boolean;sectionRestore:boolean;depositEdit:boolean;exactEditVersion:string|null}>(`SELECT id,expected ? 'plannedObligationView' AS planned,
+    expected ? 'savingsTargetEdit' AS edit,expected ? 'expenseLoanFixture' AS expense,expected ? 'purchaseAmountAdapter' AS amount,expected ? 'expenseCategoryAdapter' AS category,expected ? 'recurringHistoryAdapter' AS recurring,expected ? 'loanScheduleView' AS "loanView",expected ? 'sectionChainEdit' AS "sectionEdit",expected ? 'sectionChainRestore' AS "sectionRestore",expected ? 'depositEdit' AS "depositEdit",expected->>'depositEdit' AS "exactEditVersion"
     FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending' LIMIT 2`,[userId,body.chatId])).rows;
    if(pendingRows.some(row=>row.recurring))return fail('AI_REQUEST_IN_PROGRESS');
    const solePending=pendingRows.length===1?pendingRows[0]:undefined;
    // An unrelated fresh POST is only a wakeup for this already owned stale
    // claim. Retire before trying to open a lost head, and do not execute the
    // fresh POST in the transaction that creates the retirement tombstone.
-   if(writesDepositEdit&&reader&&finalSession&&solePending?.depositEdit){
+   if(reader&&finalSession&&solePending?.depositEdit&&isRecognitionExactNativeEditVersion(solePending.exactEditVersion)&&
+     (solePending.exactEditVersion===recognitionDepositEditVersion?writesDepositEdit:writesPercentageEdit)){
     if(solePending.planned||solePending.edit||solePending.expense||solePending.amount||solePending.category||solePending.loanView||
      solePending.sectionEdit||solePending.sectionRestore)return fail('AI_REQUEST_IN_PROGRESS');
     const {retireStaleRecognitionDepositEditLocked}=await import('./analyzer-recognition-savings-target-edit-pending.ts');
     if(await retireStaleRecognitionDepositEditLocked(db,scope,solePending.id,key,{reader,triggerId:body.id,
-     triggerGlobalRevision:body.globalRevision,originalBinding:binding,checkSession:finalSession}))return {isolatedViewCancelled:true as const};
+     triggerGlobalRevision:body.globalRevision,originalBinding:binding,checkSession:finalSession,version:solePending.exactEditVersion}))return {isolatedViewCancelled:true as const};
     return fail('AI_REQUEST_IN_PROGRESS');
    }
    const pendingEdit=solePending?.edit&&!solePending.depositEdit&&!solePending.planned&&!solePending.expense&&!solePending.amount&&!solePending.category&&!solePending.loanView&&!solePending.sectionEdit&&!solePending.sectionRestore?solePending:null;
@@ -967,7 +980,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(selectedDepositEdit){
     if(!checkpoint||!previous||!sameClarificationBasis||gap||!pgRevision(expected.erasureRevision))
      return fail('AI_STATE_CHANGED');
-    expected.depositEdit=recognitionDepositEditVersion;
+    expected.depositEdit=selectedExactEditVersion;
     await prepareDepositEditAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous);
    }
    if(previous?.expected.loanTermsVersion){
@@ -1213,8 +1226,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const prepareSavedView=requiresLoanScheduleView?reader?.prepareLoanScheduleView:reader?.prepareCashInspection;
   const requiresLoanTermsC10=expected.loanTermsVersion===loanTermsGapVersion;
   const requiresStrictCalculatorReply=isStrictCalculatorProtocol(expected.clarificationProtocol);
-  const requiresDepositEdit=expected.depositEdit===recognitionDepositEditVersion;
-  if(Object.hasOwn(expected,'depositEdit')&&(!requiresDepositEdit||!selectedDepositEdit))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  const requiresDepositEdit=isRecognitionExactNativeEditVersion(expected.depositEdit);
+  if(Object.hasOwn(expected,'depositEdit')&&(!requiresDepositEdit||expected.depositEdit!==selectedExactEditVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const requiresExactClaim=requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||!!recurringFixture;
   const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
@@ -1696,6 +1709,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      const exactWindows=requiredWindows.map(r=>ledgerWindowReads.get(ledgerCalendar!.recognitionLedgerWindowKey(r)));
      if(exactWindows.some(m=>!m||m.fileIds.some(id=>!statementFiles.includes(id))))return fail('DEPENDENCY_UNAVAILABLE');
      const ledgerWindows=exactWindows.length?(exactWindows as RecognitionLedgerWindows):undefined;
+     if(answerInput.purchaseExtrema&&!(await import('./analyzer-recognition-purchase-extrema.ts')).purchaseExtremaManifestMatches(staged.execution,ledgerWindows))return fail('DEPENDENCY_UNAVAILABLE');
      if(selectedAmount&&!(await import('./analyzer-recognition-purchase-amount-display.ts')).verifiesPurchaseAmountDependencies(
       staged,dependencies,statementFiles,ledgerWindows,basisDigest,expected.dataRevision,expected.accessRevision))
       return fail('DEPENDENCY_UNAVAILABLE');
@@ -1722,13 +1736,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       if(!savedEdit)return fail('NEXT_RESULT_INVALID');
      }
      if(requiresDepositEdit){
-      if(!depositModule||!depositEdit||issuedSource?.status!=='issued'||
-       !depositModule.recognitionDepositEditLive(depositEdit,issuedSource.source)||
+      if(!depositEdit||issuedSource?.status!=='issued'||!exactEditProofLive(depositEdit,issuedSource.source)||
        dependencies.length||statementFiles.length||ledgerWindows||receipt.calls.length||receipt.route||
-       !isDeepStrictEqual(Object.keys(answerInput).sort(),['calculation','mode','registryVersion','text'])||
-       !isDeepStrictEqual(depositModule.exactRecognitionDeposit(staged,answerInput,basisDigest,false,
-        recognitionWorkBudget(deadline,()=>performance.now()))?.node,depositEdit.node))
+       !isDeepStrictEqual(Object.keys(answerInput).sort(),['calculation','mode','registryVersion','text']))
        return fail('NEXT_RESULT_INVALID');
+      const budget=recognitionWorkBudget(deadline,()=>performance.now());
+      const checked=depositEdit.mode==='percentage_base_edit'?percentageModule?.exactRecognitionPercentage(staged,answerInput,basisDigest,budget):
+       depositModule?.exactRecognitionDeposit(staged,answerInput,basisDigest,false,budget);
+      if(!checked||!isDeepStrictEqual(checked.node,depositEdit.node))return fail('NEXT_RESULT_INVALID');
      }
      const pending=staged.outcomes.find(outcome=>outcome.pendingClarification)?.pendingClarification;
      if(requiresLoanTermsC10){
@@ -1788,7 +1803,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         dependencies,statementFiles,recurringAdmission.observed.lineageDigest,recognitionWorkBudget(deadline,()=>performance.now()))))
         return fail('DEPENDENCY_UNAVAILABLE');
       if(selectedCategory&&(!categoryModule||!categoryAdmission||issuedSource?.status!=='issued'||categoryAdmission.source!==issuedSource.source||
-        !categoryModule.expenseCategoryGrantCurrent(categoryAdmission,basis)||!await categoryModule.activeRecognitionExpenseCategory(db,userId,categoryAdmission)||
+        !categoryModule.expenseCategoryGrantCurrent(categoryAdmission,basis)||!await categoryModule.activeRecognitionExpenseCategory(db,userId,categoryAdmission,staged)||
         !await recognitionHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
       if(selectedAmount&&(!amountAdmission||issuedSource?.status!=='issued'||amountAdmission.source!==issuedSource.source||
        !await recognitionExpenseLoanHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
@@ -1856,15 +1871,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        consumed=fresh.active;visibleSavedPresentation=fresh.presentation;
       }
       if(requiresDepositEdit){
-       if(!depositModule||!depositEdit||issuedSource?.status!=='issued'||
-        !depositModule.recognitionDepositEditLive(depositEdit,issuedSource.source)||
+       if(!depositEdit||issuedSource?.status!=='issued'||!exactEditProofLive(depositEdit,issuedSource.source)||
         !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
        const active=await savedContext(db);
        if(!active||!isDeepStrictEqual(active,depositEdit.parent.pin))return fail('AI_STATE_CHANGED');
        const prior=await reader!.readPublicationHead(db,active);
-       const fresh=prior&&await reader!.depositEditParent(db,active,prior,basis,recognitionWorkBudget(deadline,()=>performance.now()));
-       if(!fresh||fresh.planDigest!==depositEdit.parent.planDigest||
-        !isDeepStrictEqual(depositModule.depositEditDelta(fresh.node),depositEdit.node))return fail('AI_STATE_CHANGED');
+       const fresh=prior&&await reader!.exactNativeEditParent(db,active,prior,basis,recognitionWorkBudget(deadline,()=>performance.now()));
+       const edit=fresh&&(depositEdit.mode==='percentage_base_edit'?
+        percentageModule?.percentageEditDelta(fresh.node,depositEdit.node.parameters?.['scenario.percent']):
+        depositModule?.depositEditDelta(fresh.node));
+       if(!fresh||fresh.planDigest!==depositEdit.parent.planDigest||!isDeepStrictEqual(edit,depositEdit.node))return fail('AI_STATE_CHANGED');
        consumed=active;
       }
       if(requiresLoanTermsC10){
