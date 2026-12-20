@@ -49,3 +49,9 @@ node --import tsx --test test/analyzer-recognition-loan-payment-pair.test.ts \
 Используются явные синтетические термы на входе C09, реальные компилятор,
 native codec, исполнитель и арифметика, независимые эталоны копеек. Это не
 проверка выпуска нового C04 доказательства, C10 или полной исходной реплики.
+
+## A10-07/A12-01/A12-10: two directly stated alternatives in one request
+
+This separate C04 envelope compares two self-contained hypothetical RUB loans of the same principal in the existing native report, without inferring the payment scheme, currency, rate cadence, shared fields, or real contractual terms. Each option retains its own original spans and explicit terms. For prepayment comparisons both base contracts and the matched prepayment amounts must agree, with exactly one axis changed: timing or strategy. The engine executes both existing native leaves in one sealed plan, uses no refs, ledger, or model, and does not publish or privately sign half a comparison if either result cannot be certified. Question-mark variants are rejected in the stated input envelope before the common loan binder can strip terminal punctuation. Report totals exclude fees and insurance and are not an offer recommendation. A fresh request does not authenticate any later continuation, rate transition, or graph.
+
+Of the twelve original paired loan/prepayment cases, the three exact-zero boundary cases are source-complete (zero is cadence-invariant under the existing fixed-product rule). The other nine use unqualified nonzero rates and therefore remain unavailable instead of assuming annual charges. Positive tests with stated annual rates verify the same generic comparison logic. No acceptance fixture, default route, selection policy, registry, contract, or public deployment was changed.

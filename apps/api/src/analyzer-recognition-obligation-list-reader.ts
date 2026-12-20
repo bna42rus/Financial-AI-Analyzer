@@ -21,11 +21,10 @@ import { HttpError } from './types.ts';
 // acquire an unlocked snapshot, begin/commit, initialize, or repair here.
 // This is an internal seam, not an authorizer: the caller must have checked
 // the server session, workspace entitlement and analyzer capability first.
-const pinnedScope=`
- SELECT w.generation,w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",
+const scopeStamps=`SELECT w.generation,w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",
    chat.epoch AS "chatEpoch",chat.erasure_revision::text AS "erasureRevision",p.timezone,
-   g.generation AS "globalGeneration",g.revision::text AS "globalRevision",g.snapshot,g.invalidated,clock_timestamp() AS "observedAt"
- FROM finance.workspace w
+   g.generation AS "globalGeneration",g.revision::text AS "globalRevision",g.snapshot,g.invalidated`;
+const scopeRelations=`FROM finance.workspace w
  JOIN identity.auth_user u ON u.id=w.user_id
  JOIN identity.security_state s ON s.user_id=w.user_id
  LEFT JOIN commerce.access_cycle a ON a.user_id=w.user_id
@@ -33,18 +32,26 @@ const pinnedScope=`
  JOIN finance.assistant_profile p ON p.user_id=w.user_id
  JOIN finance.analyzer_globals g ON g.user_id=w.user_id
  WHERE w.user_id=$1 AND (${plannedObligationLockedOwnerSql})
-   AND w.marketplace_catalog_initialized AND w.bank_events_repaired AND w.classifier_dictionary_initialized
+   AND w.marketplace_catalog_initialized AND w.bank_events_repaired AND w.classifier_dictionary_initialized`;
+const pinnedScope=`${scopeStamps},clock_timestamp() AS "observedAt" ${scopeRelations}
    AND u.email_verified AND s.status='active'
    AND CASE WHEN a.user_id IS NOT NULL THEN a.indefinite OR a.access_end>clock_timestamp()
        ELSE s.indefinite OR s.access_end>clock_timestamp() END`;
-
+// A repeatable snapshot opened before acquiring the caller's advisory locks
+// must not expose rows withdrawn in that gap. Lock current stamps before
+// sampling time, then compare entitlement against that one sample.
+const pinnedCurrentScope=`WITH owned AS MATERIALIZED(${scopeStamps},w.config_revision::text AS "configRevision",u.email_verified,s.status,
+ CASE WHEN a.user_id IS NOT NULL THEN a.indefinite ELSE s.indefinite END AS indefinite,
+ CASE WHEN a.user_id IS NOT NULL THEN a.access_end ELSE s.access_end END AS access_end
+ ${scopeRelations} FOR SHARE OF w,u,s,chat,p,g), fixed AS MATERIALIZED(SELECT *,clock_timestamp() AS "observedAt" FROM owned)
+ SELECT * FROM fixed WHERE email_verified AND status='active' AND (indefinite OR access_end>"observedAt")`;
 type Stamps={generation:string;dataRevision:string;accessRevision:string;chatEpoch:string;erasureRevision:string;timezone:string;
-  globalGeneration:string;globalRevision:string;snapshot:unknown;invalidated:boolean;observedAt:unknown};
+  globalGeneration:string;globalRevision:string;snapshot:unknown;invalidated:boolean;observedAt:unknown;configRevision?:string};
 
 /** Common bounded input. Same-transaction tenant and existing lock checks
  * precede the single schedule-table read. Nothing here issues display rights. */
 export async function readRecognitionPlannedObligationBookLocked(db:PoolClient,scope:Readonly<TaskScope>,
-  basis:JsonObject,budget:RecognitionWorkBudget):Promise<Readonly<{read:PlannedObligationBookRead;observedAt:unknown}>|null>{
+  basis:JsonObject,budget:RecognitionWorkBudget,lockCurrentRows?:true):Promise<Readonly<{read:PlannedObligationBookRead;observedAt:unknown;configRevision?:string}>|null>{
   if(basis.globalScope!=='unfiltered'||scope.ownerId!==basis.ownerId||scope.chatId!==basis.chatId||
     scope.chatEpoch!==basis.chatEpoch||scope.generation!==basis.generation||!pgRevision(basis.dataRevision)||
     !pgRevision(basis.accessRevision)||!pgRevision(basis.erasureRevision))return null;
@@ -52,9 +59,9 @@ export async function readRecognitionPlannedObligationBookLocked(db:PoolClient,s
     budget.tick();
     if(typeof scope.ownerId!=='string'||!scope.ownerId||scope.ownerId.length>256||/[\x00-\x1f\x7f]/u.test(scope.ownerId)||
       uuid(scope.chatId)!==scope.chatId||uuid(scope.chatEpoch)!==scope.chatEpoch||uuid(scope.generation)!==scope.generation)return null;
-    const {rows}=await db.query<Stamps>(pinnedScope,[scope.ownerId,scope.chatId]);
+    const {rows}=await db.query<Stamps>(lockCurrentRows?pinnedCurrentScope:pinnedScope,[scope.ownerId,scope.chatId]);
     const current=rows.length===1?rows[0]:undefined;
-    if(!current||current.invalidated!==false||current.generation!==scope.generation||current.globalGeneration!==scope.generation||
+    if(!current||lockCurrentRows&&!pgRevision(current.configRevision)||current.invalidated!==false||current.generation!==scope.generation||current.globalGeneration!==scope.generation||
       current.chatEpoch!==scope.chatEpoch||current.dataRevision!==basis.dataRevision||current.accessRevision!==basis.accessRevision||
       current.erasureRevision!==basis.erasureRevision||current.timezone!==basis.timezone||!pgRevision(current.globalRevision))return null;
     const globalRevision=Number(current.globalRevision);
@@ -65,7 +72,7 @@ export async function readRecognitionPlannedObligationBookLocked(db:PoolClient,s
     if(book.entries.length>120)return null;
     return {read:{complete:true,book,pin:{...scope,globalRevision,globalSnapshotDigest:global.globalSnapshotDigest,
       dataRevision:current.dataRevision,accessRevision:current.accessRevision,erasureRevision:current.erasureRevision,timezone:current.timezone}},
-      observedAt:current.observedAt};
+      observedAt:current.observedAt,...(lockCurrentRows?{configRevision:current.configRevision!}:{})};
   }catch(error){
     if(error instanceof RecognitionWorkLimit||error instanceof TypeError||error instanceof HttpError&&error.code==='AI_CONTEXT_CHANGED')return null;
     throw error;

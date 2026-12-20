@@ -3854,6 +3854,38 @@ test('authenticated hypothetical goal budget keeps monthly flows distinct from a
   assert.equal(await financeHash(),before);
 });
 
+test('N28 source-only income confirmation leaves the default authenticated route fail-closed',async t=>{
+ const user='n28-dormant-budget-income',owner=await seedHttpActor(user,undefined,true,true);
+ const cookie=await signIn(user),before=await financeHash(user),providers=[legacyCalls,mockCalls];
+ const server=await createServer({...config,assistantProvider:fixtureProvider('test/recognition-n28-dormant'),
+  analyzerNextEmails:[user+'@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ t.after(()=>server.close());
+ const named='Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; месячный доход: 100000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 5000 рублей в месяц';
+ const fresh=(text:string)=>request(server,text,cookie,owner.generation);
+ const unqualified=await fresh(named);
+ const frozen=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-budget-natural-scenarios.json',import.meta.url),'utf8'))
+  .scenarios.find(s=>s.id==='natural-goal-budget-baseline')!.turns[0]!.text;
+ for(const body of [unqualified,nextTurn(unqualified,'Доход на руки: 100000 рублей в месяц'),await fresh(frozen)]){
+  const res=await route(server,body,cookie);assert.equal(res.statusCode,200,res.body);
+  const {answer,result}=res.json() as NextRecognitionPublicationReply;
+  assert.equal(answer.mode,'unavailable');assert.equal(answer.calculation,undefined);
+  assert.notEqual(answer.notice?.kind,'clarification');assert.equal(result.planDigest,null);assert.equal(result.understandingCalls,0);
+  assert.equal(observedStages.has(body.id),false);assert.equal(await reservations(body.id),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[body.id]),0);
+ }
+ const qualified=await fresh(named.replace('месячный доход','доход на руки'));
+ const res=await route(server,qualified,cookie);assert.equal(res.statusCode,200,res.body);
+ const {answer,result}=res.json() as NextRecognitionPublicationReply;
+ assert.equal(answer.mode,'deterministic');assert.equal(result.understandingCalls,0);
+ const calculation=answer.calculation;
+ assert.ok(calculation?.kind==='goal_budget_gap');
+ assert.deepEqual(Object.fromEntries(calculation.metrics.map(m=>[m.metricId,m.value])),{
+  target:'12000000',monthly_addition:'1000000',ending:'12000000',cashflow:'2500000',shortfall:'0',after_goal:'1500000',
+ });
+ assert.equal(await reservations(qualified.id),0);
+ assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
 test('R38 publishes a proved native calculation beside a separately typed missing horizon, in source order',async()=>{
   const revision=await ensureUnfilteredRecognitionScope();
   const before=await financeHash(), sends=[legacyCalls,mockCalls];
@@ -5486,6 +5518,86 @@ test('N32 authenticated one stated base keeps all three expense alternatives iso
   }
   const old=await request(ordinary,q,cookie,actor.generation),oldReply=await route(ordinary,old,cookie);
   assert.equal(oldReply.statusCode,200,oldReply.body);assert.equal(oldReply.json().answer.calculation.kind,'savings_alternatives');
+  assert.equal(observedStages.has(old.id),false);
+  assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),before);
+});
+
+test('B067 compares two explicit loans once without household data, and never shows a one-sided or inherited comparison',async t=>{
+  const user='deep-loan-comparison',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+  const isolated={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(isolated,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  const ordinary=await createServer(isolated);
+  t.after(()=>Promise.all([server.close(),ordinary.close()]).then(()=>undefined));
+  const actor={user,cookie,generation:owner.generation,server},before=await financeHash(user),sends=[legacyCalls,mockCalls];
+  const fromArchive=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url),'utf8'));
+  const cases=fromArchive.scenarios.filter(x=>/^(?:loan-different-offers|prepayment-two-strategies|prepayment-timing)-boundary$/u.test(x.id));
+  assert.equal(cases.length,3);
+  const head='Сопоставь два варианта кредита: первый вариант: ';
+  const terms='Кредит: сумма 12000 рублей; ставка 12% годовых; срок 3 месяца; схема дифференцированная';
+  const natural=head+terms+'; второй вариант: '+terms.replace('3 месяца','4 месяца');
+  for(const [text,checks] of [...cases.map(c=>[c.turns[0]!.text,c.turns[0]!.checks] as const),[natural,[]] as const]){
+    const {requestBody,reply,artifacts}=await checkedLocal(text,0,actor);
+    assert.equal(reply.result.status,'ok');assert.equal(reply.answer.calculation,undefined);assert.equal(reply.answer.proposal,undefined);
+    assert.equal(reply.answer.report.sections.length,2);
+    assert.match(reply.answer.text,/без банковских комиссий и страховок/u);
+    assert.deepEqual(evaluateChecks(reply,checks),[],text);
+    if(text===natural)assert.deepEqual(reply.answer.report.sections.map((x:{calculation:{totalPaidMinor:string}})=>x.calculation.totalPaidMinor),['1224000','1230000']);
+    assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:2,materializations:0});
+    assert.deepEqual(artifacts.evidence.plan!.bindings,[]);
+    for(const result of artifacts.evidence.execution!.outputs){
+      const f=result.outputs[0]?.fact;assert.ok(f?.quality==='exact');assert.equal(f.referenceEligible,false);assert.deepEqual(f.provenance.sourceReceipts,[]);
+    }
+    for(const table of ['analyzer_dependency','analyzer_statement_dependency']){
+      assert.equal(await count('SELECT count(*) AS n FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2',[user,requestBody.id]),0);
+    }
+    const replay=await route(server,requestBody,cookie);assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+    assert.equal(stageDeliveries.get(requestBody.id),1);
+    if(text===natural){
+      for(const question of ['Теперь изменения ставки 2:5% годовых','Посчитай 10% от итога первого варианта']){
+        const continuation=nextTurn(requestBody,question),denied=await route(server,continuation,cookie);
+        assert.equal(denied.statusCode,200,denied.body);assert.equal(denied.json().result.planDigest,null,question);
+        assert.equal(denied.json().answer.calculation,undefined);assert.equal(denied.json().answer.report,undefined);
+        assert.equal(await reservations(continuation.id),0);
+      }
+      const independent=nextTurn(requestBody,'Посчитай 10% от 100 рублей');
+      const allowed=await route(server,independent,cookie);assert.equal(allowed.statusCode,200,allowed.body);
+      assert.equal(allowed.json().answer.calculation.kind,'percentage');
+      assert.equal(allowed.json().result.understandingCalls,0);
+    }
+  }
+  const unopened=terms+'; досрочные взносы 1:13000 рублей уменьшить срок и 2:100 рублей уменьшить срок';
+  const noHalf=head+unopened+'; второй вариант: '+unopened.replaceAll('уменьшить срок','уменьшить платеж');
+  for(const text of [natural.replace('12% годовых','12%'),natural.replace('12000 рублей','моей задолженности'),
+    natural+'; отдельно: посчитай 10% от 100 рублей',natural+'; оформи кредит',
+    natural.replace('дифференцированная; второй','дифференцированная?; второй'),natural+'？',
+    noHalf,'Теперь изменения ставки 2:5% годовых']){
+    const body=await request(server,text,cookie,actor.generation),deny=await route(server,body,cookie);
+    if(text.endsWith('？')){
+      assert.equal(deny.statusCode,409,deny.body);assert.equal(deny.json().code,'ANALYZER_SOURCE_TEXT_UNAVAILABLE');
+      assert.equal(deny.json().answer,undefined);assert.equal(await messages(body.id),0);assert.equal(await reservations(body.id),0);
+      continue;
+    }
+    assert.equal(deny.statusCode,200,deny.body);
+    if(text===noHalf){assert.ok(deny.json().result.planDigest);assert.match(deny.json().answer.text,/Сравнение не выполнено/u);}
+    else assert.equal(deny.json().result.planDigest,null,text);
+    assert.equal(deny.json().answer.calculation,undefined);assert.equal(deny.json().answer.report,undefined);assert.equal(deny.json().answer.proposal,undefined);
+    assert.equal(await reservations(body.id),0);
+  }
+  const fixed='Кредит: сумма 12000 рублей; ставка 0%; срок 12 месяцев; схема аннуитетная';
+  const earlyPayoff=fixed+'; досрочные взносы 6:7000 рублей уменьшить срок и 7:500 рублей уменьшить срок';
+  const bothApplied=fixed+'; досрочные взносы 2:7000 рублей уменьшить срок и 4:500 рублей уменьшить срок';
+  const asym=await request(server,head+earlyPayoff+'; второй вариант: '+bothApplied,cookie,actor.generation);
+  for(let i=0;i<2;i++){
+    const denied=await route(server,asym,cookie);
+    assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().answer,undefined);
+    assert.equal(await messages(asym.id),0);assert.equal(await reservations(asym.id),0);
+    const privateState=await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1 AND user_id=$2',[asym.id,user]);
+    assert.ok(privateState.rows.every(row=>row.receipt===null||!Object.hasOwn(row.receipt,'result')),'no successful sibling in a private receipt');
+    assert.equal(observedStages.has(asym.id),false);
+  }
+  const old=await request(ordinary,cases[0]!.turns[0]!.text,cookie,actor.generation),oldReply=await route(ordinary,old,cookie);
+  assert.equal(oldReply.statusCode,200,oldReply.body);assert.equal(oldReply.json().answer.report.sections.length,2);
   assert.equal(observedStages.has(old.id),false);
   assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(user),before);
 });

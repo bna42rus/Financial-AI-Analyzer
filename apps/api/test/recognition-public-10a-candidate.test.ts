@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {candidateDiagnosticSupported,selectedPublicCandidates} from './recognition-public-10a-candidate-input.ts';
+import {literalPercentDiagnosticLane,publicCandidateLiteralPercent} from './recognition-public-10a-candidate-percent.ts';
 import {parsePublicCandidateArguments} from '../../../scripts/run-recognition-public-candidate.mjs';
 test('only fixed single-turn public diagnostic excerpts cannot be relabelled to alternate dataset',()=>{
  assert.equal(candidateDiagnosticSupported('CAN-O01-02-1'),true);
@@ -19,4 +20,39 @@ test('candidate operator does not accept a URL, relative archive, more than seve
   ok.map(a=>a.replace('/tmp/approved.zip','https://invalid.test/archive.zip')),ok.map(a=>a.replace('candidate-1','credit_ledger')),
   ok.map(a=>a.replace('CAN-O01-02-1','CAN-D01-02-1')),['--inventory','--package','/tmp/approved.zip','--emit-expectations']])
    assert.throws(()=>parsePublicCandidateArguments(argv),/USAGE/u);
+});
+
+test('literal percentage diagnostic admits complete source text, not an ID, expectation or omitted context',()=>{
+ const literal='Рассчитай 17% от 23001 рубля.';
+ assert.deepEqual(publicCandidateLiteralPercent(literal),{percent:'17',rubles:'23001',baseMinor:'2300100',shareMinor:'391017'});
+ assert.equal(publicCandidateLiteralPercent('Посчитай 0% от 0 рублей')?.shareMinor,'0');
+ assert.equal(publicCandidateLiteralPercent('Посчитай 100% от 9999999999999 рублей')?.shareMinor,'999999999999900');
+ for(const bad of [
+  'Посчитай 101% от 100 рублей','Посчитай -1% от 100 рублей','Посчитай 10% от 100','Посчитай 10% от 100 USD',
+  'Посчитай 10% от 100 рублей в месяц','Посчитай 10% от 100 рублей. Установи лимит.',
+  'Посчитай 10% от расходов','Теперь новый вопрос: 10% от 9000 ₽.','Не используй нейросеть. 10% от 10000 ₽.',
+  'Посчитай 10% от 100 рублей\n',
+ ])assert.equal(publicCandidateLiteralPercent(bad),null,bad);
+ const row={id:'CAN-O05-06-1',dataset:'candidate-1' as const,family:5,turns:[literal],lane:literalPercentDiagnosticLane};
+ const input={datasets:{} as Parameters<typeof selectedPublicCandidates>[0]['datasets'],cases:[row],factSources:{}};
+ assert.deepEqual(selectedPublicCandidates(input,'candidate-1',[row.id]),[row]);
+ for(const rejected of [{...row,turns:['неподдержанный источник']},{...row,turns:[literal,literal]},
+  {...row,lane:'HOLD_OUTCOME_FACT_AND_EFFECT_ORACLE'},{...row,dataset:'candidate-2' as const}]){
+  assert.throws(()=>selectedPublicCandidates({...input,cases:[rejected]},'candidate-1',[row.id]),/INPUT_CHANGED/u);
+ }
+});
+
+test('candidate batches keep one transport without changing either homogeneous lane',()=>{
+ const dataset='candidate-1' as const;
+ const legacy=(id:string)=>({id,dataset,family:1,turns:['frozen legacy'],lane:'LOCAL_HTTP_DIAGNOSTIC_ONLY'});
+ const literal=(id:string)=>({id,dataset,family:5,turns:['Посчитай 15% от 2000 рублей.'],lane:literalPercentDiagnosticLane});
+ const [legacyA,legacyB]=[legacy('CAN-O01-02-1'),legacy('CAN-O02-01-1')];
+ const [tcpA,tcpB]=[literal('CAN-O05-05-1'),literal('CAN-O05-06-1')];
+ const other={...tcpB,id:'CAN-O05-05-2',dataset:'candidate-2' as const};
+ const input={datasets:{} as Parameters<typeof selectedPublicCandidates>[0]['datasets'],cases:[legacyA,legacyB,tcpA,tcpB,other],factSources:{}};
+ assert.deepEqual(selectedPublicCandidates(input,dataset,[legacyA.id,legacyB.id]),[legacyA,legacyB]);
+ assert.deepEqual(selectedPublicCandidates(input,dataset,[tcpA.id,tcpB.id]),[tcpA,tcpB]);
+ for(const ids of [[legacyA.id,tcpA.id],[tcpA.id,legacyA.id],[legacyA.id,legacyB.id,tcpA.id]])
+  assert.throws(()=>selectedPublicCandidates(input,dataset,ids),/^Error: MIXED_TRANSPORT$/u);
+ assert.throws(()=>selectedPublicCandidates(input,dataset,[tcpA.id,other.id]),/INPUT_CHANGED/u);
 });

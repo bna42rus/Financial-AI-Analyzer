@@ -28,7 +28,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
    if(child.status!==0){
     let failure;try{failure=JSON.parse((child.stderr??'').trim().split('\n').at(-1));}catch{}
     err(['INPUT_CHANGED','ISOLATED_PG_REQUIRED','AUTH_FAILED','DATASET_CHANGED','HTTP_UNAVAILABLE','UNEXPECTED_EFFECT','PROVIDER_FORBIDDEN','HARNESS_FAILED',
-     'ARCHIVE_SCOPE_DENIED','PUBLIC_10A_EFFECTS_OBSERVER_UNAVAILABLE','OFFLINE_RECOGNITION_HTTP_OBSERVATION_INVALID'].includes(failure?.reason)?failure.reason:'RUNNER_UNAVAILABLE');
+     'ARCHIVE_SCOPE_DENIED','MIXED_TRANSPORT','LOOPBACK_HTTP_REQUIRED','PUBLIC_10A_EFFECTS_OBSERVER_UNAVAILABLE','OFFLINE_RECOGNITION_HTTP_OBSERVATION_INVALID'].includes(failure?.reason)?failure.reason:'RUNNER_UNAVAILABLE');
    }
    const parsed=JSON.parse(child.stdout);
    if(parsed?.version!=='cashneuro-public-candidate-local/1'||parsed.admission!=='BLOCKED'||parsed.paidCalls!==0||

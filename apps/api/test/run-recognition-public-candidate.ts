@@ -2,6 +2,7 @@
  * 10B artifacts are not read here; runtime observation is never PASS. */
 import {randomBytes,randomUUID} from 'node:crypto';
 import {lstatSync,realpathSync} from 'node:fs';
+import {request as httpRequest} from 'node:http';
 import {Pool} from 'pg';
 import type {PoolClient} from 'pg';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
@@ -19,6 +20,7 @@ import {readPublicCandidateInputs,selectedPublicCandidates,candidateDataset,cand
 import {public10aCandidates,public10aCaseAddress,public10aSignInAddress} from './recognition-public-10a-selection.ts';
 import {inspectArchiveCalendar} from './recognition-public-10a-archive-calendar.ts';
 import {provisionPublicCandidate} from './recognition-public-10a-candidate-seed.ts';
+import {inspectPublicCandidateLiteralPercent,literalPercentDiagnosticLane} from './recognition-public-10a-candidate-percent.ts';
 const fail=(reason:string):never=>{throw Error(reason);};
 const metadata={version:'cashneuro-public-candidate-local/1',admission:'BLOCKED',paidCalls:0,grader:'NOT_RUN',
  closed10B:'NOT_ACCESSED_SEPARATE_OPERATOR_ONLY',pins:{candidates:public10aCandidates,datasets:publicCandidatesDatasetPin,factMap:publicCandidatesFactsPin}};
@@ -37,6 +39,31 @@ async function isolated(){
     return fail('ISOLATED_PG_REQUIRED');
  }catch{return fail('ISOLATED_PG_REQUIRED');}
  finally{await pool.end();}
+}
+type CandidateResponse=Readonly<{statusCode:number;json():unknown;cookies:readonly string[]}>;
+type CandidatePath='/auth/sign-in/email'|'/finance/analyzer-context'|'/finance/analyzer-chat'|'/finance/analyzer-task';
+const loopback='127.0.0.1';
+function loopbackCandidatePost(port:number,path:CandidatePath,payload:Record<string,unknown>,origin:string,cookie?:string){
+ return new Promise<CandidateResponse>((resolve,reject)=>{
+  const raw=JSON.stringify(payload);
+  const localFailure=()=>Error('LOOPBACK_HTTP_REQUIRED');
+  // node:http with a fixed numeric host and no proxy, redirects, or reused agent.
+  const call=httpRequest({hostname:loopback,port,path,method:'POST',agent:false,timeout:30_000,
+   headers:{origin,'content-type':'application/json','content-length':Buffer.byteLength(raw),...(cookie?{cookie}:{})}},response=>{
+   if(response.socket.remoteAddress!==loopback||response.socket.remotePort!==port)return call.destroy(localFailure());
+   const chunks:Buffer[]=[];let size=0;
+   response.on('data',(chunk:Buffer)=>{
+    size+=chunk.length;
+    if(size>1_048_576)call.destroy(localFailure());else chunks.push(chunk);
+   });
+   response.once('error',()=>reject(localFailure()));
+   response.once('end',()=>resolve({statusCode:response.statusCode??0,json:()=>JSON.parse(Buffer.concat(chunks).toString('utf8')),
+    cookies:(response.headers['set-cookie']??[]).map(c=>c.split(';',1)[0]!)}));
+  });
+  call.once('timeout',()=>call.destroy(localFailure()));
+  call.once('error',()=>reject(localFailure()));
+  call.end(raw);
+ });
 }
 async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
  if(!inputDir)return fail('PUBLIC_10A_CANDIDATE_INPUT_CHANGED');
@@ -85,11 +112,21 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
    const id=rows[0]?.requestId;if(id)stages.set(id,rows);
   }));
   const app=server;
-  const call=(url:string,payload:Record<string,unknown>,address:string,cookie?:string)=>app.fastify.inject({method:'POST',url,
-   payload,remoteAddress:address,headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
+  const literalTcp=selected[0]?.lane===literalPercentDiagnosticLane;
+  if(literalTcp)await app.fastify.listen({host:loopback,port:0});
+  const address=literalTcp?app.fastify.server.address():null;
+  if(literalTcp&&(!address||typeof address==='string'||address.address!==loopback||address.family!=='IPv4'||address.port<1))
+   return fail('LOOPBACK_HTTP_REQUIRED');
+  const tcpPort=typeof address==='object'?address?.port:undefined;
+  const call=async(url:CandidatePath,payload:Record<string,unknown>,address:string,cookie?:string)=>{
+   if(tcpPort)return loopbackCandidatePost(tcpPort,url,payload,config.origin,cookie);
+   const injected=await app.fastify.inject({method:'POST',url,payload,remoteAddress:address,
+    headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
+   return {statusCode:injected.statusCode,json:()=>injected.json(),cookies:injected.cookies.map(c=>c.name+'='+c.value)};
+  };
   const signedIn=await call('/auth/sign-in/email',{email,password},public10aSignInAddress);
   if(signedIn.statusCode!==200||!signedIn.cookies.length)return fail('AUTH_FAILED');
-  const cookie=signedIn.cookies.map(c=>c.name+'='+c.value).join('; ');
+  const cookie=signedIn.cookies.join('; ');
   const load=await call('/finance/analyzer-context',{generation:seal.generation},public10aSignInAddress,cookie);
   const isNeutral=(r:Awaited<ReturnType<typeof call>>)=>{if(r.statusCode!==200)return false;
    const body=r.json();return body.revision===0&&body.filter&&Object.keys(body.filter).length===0&&body.touched&&Object.keys(body.touched).length===0;};
@@ -118,7 +155,11 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
    const response=await call('/finance/analyzer-task',payload,address,cookie);
    if(attempts!==0)return fail('PROVIDER_FORBIDDEN');
    await scope();
-   if(response.statusCode!==200){outcomes.push({caseId:row.id,status:'HTTP_NOT_CAPTURED',httpStatus:response.statusCode});continue;}
+   const literal=row.lane===literalPercentDiagnosticLane;
+   if(response.statusCode!==200){
+    outcomes.push({caseId:row.id,status:'HTTP_NOT_CAPTURED',httpStatus:response.statusCode,
+     ...(literal?{literalEvidence:'TYPED_LITERAL_EVIDENCE_NOT_CAPTURED'}:{})});continue;
+   }
    const observed=await finish(response,stages.get(payload.id));stages.delete(payload.id);
    const effects=await finishEffects(observed.evidence);
    if(observed.financialAfterHash!==observed.financialBeforeHash)return fail('UNEXPECTED_EFFECT');
@@ -130,11 +171,12 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
     httpStatus:response.statusCode,publicationBound:true,sourceClockMatched:frozenClockMatches,
     structuralEvidenceCaptured:!!observed.evidence.semantic&&!!observed.evidence.plan,executionCaptured:execution!==undefined,
     contributorEvidence:contributorIds?'ACTUAL_AUTHORIZED_ROWS_ONLY':'NOT_CAPTURED',
-    contributorCount:contributorIds?.length??null,financialTablesUnchanged:true,readEffectsCaptured:!!effects});
+    contributorCount:contributorIds?.length??null,financialTablesUnchanged:true,readEffectsCaptured:!!effects,
+    ...(literal?{literalEvidence:inspectPublicCandidateLiteralPercent(text,observed.evidence,!!effects),usesArchivedClock:false}:{})});
   }
   return {...metadata,status:'DIAGNOSTIC_NOT_ACCEPTED',dataset,rows:{actor:seal.rows,foreign:otherSeal.rows},
    coverage:'ARCHIVED_INTERVAL_NOT_ATTESTED',exactClock:'NOT_ATTESTED',workspaceRowsBound:true,foreignRowsExcludedByRls:true,
-   admittedCases:selected.length,observedTurns:outcomes.filter(o=>o.publicationBound).length,model:'NOT_RUN',
+   transport:tcpPort?'LOOPBACK_HTTP_TCP':'FASTIFY_IN_PROCESS',admittedCases:selected.length,observedTurns:outcomes.filter(o=>'publicationBound' in o&&o.publicationBound).length,model:'NOT_RUN',
    runtimePins:{registry:recognitionWire.registryHash,plan:recognitionWire.planHash,semantic:recognitionWire.semanticHash,prompt:recognitionWire.promptHash},outcomes};
  }finally{try{await server?.close();}finally{await pg.close();}}
 }

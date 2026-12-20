@@ -5,6 +5,8 @@ import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recog
 import { readRecognitionReconcileLiveInputsLocked as read } from '../src/analyzer-recognition-obligation-reconcile-live-inputs.ts';
 import type { RecognitionObligationReconcilePin as Pin } from '../src/analyzer-recognition-obligation-reconcile-candidate.ts';
 import { snapshotProof } from '../src/analyzer-recognition-publication-reader.ts';
+import {storedSettlements} from '../src/obligations.ts';
+import type {Obligation} from '../../../packages/analyzer/src/obligations.ts';
 
 const id=(n:number)=>'aaaa0000-0000-4000-8000-'+String(n).padStart(12,'0'),
  snapshot={revision:0,filter:{},touched:{}};
@@ -26,7 +28,7 @@ function fixture(overrides:Partial<{scope:unknown[];physical:unknown[];paths:unk
  const db={async query(sql:string,params:unknown[]){
   calls.push({sql,params});assert.match(sql,/^\s*(SELECT|WITH observations)\b/u);
   assert.doesNotMatch(sql,/\b(INSERT|UPDATE|DELETE|set_config)\b/u);
-  if(sql.includes('pg_catalog.pg_locks'))return {rows:overrides.scope??[stamped]};
+  if(sql.includes('FROM finance.workspace w')&&sql.includes('pg_catalog.pg_locks'))return {rows:overrides.scope??[stamped]};
   if(sql.includes('FROM finance.obligation WHERE'))return {rows:[{id:termId,revision:'0',enabled:true,entry}]};
   if(sql.includes('FROM finance.obligation_settlement'))return {rows:overrides.settlements??[settlement]};
   if(sql.includes('WITH observations'))return {rows:overrides.paths??[source]};
@@ -52,7 +54,7 @@ test('direct-only boundary checks actual owned locks and includes due OR actual,
  assert.deepEqual(f.calls[0]!.params,[pin.ownerId,pin.chatId,pin.chatEpoch,pin.generation,pin.dataRevision,pin.accessRevision,pin.erasureRevision]);
  assert.match(f.calls[2]!.sql,/due_date BETWEEN .* OR actual_date BETWEEN .*LIMIT 4001/u);
  assert.deepEqual(f.calls[2]!.params,[pin.ownerId,[termId],window.from,window.through]);
- assert.match(f.calls[3]!.sql,/merged_into_id IS NULL.*FROM finance\.link l.*FOR SHARE OF t/su);
+ assert.match(f.calls[3]!.sql,/current_user='finance_api'.*merged_into_id IS NULL.*FROM finance\.link l.*FOR SHARE OF t/su);
  assert.match(f.calls[4]!.sql,/r\.id=o\.import_row_id OR r\.observation_id=o\.id/u);
  for(const call of f.calls)assert.equal(call.params[0],pin.ownerId);
  const linkedByActual=fixture({settlements:[{...settlement,due_date:'2026-01-29',actual_date:'2026-02-05'}]});
@@ -73,4 +75,16 @@ test('direct proof denies missing/cancelled/inconsistent provenance, unknown gra
  assert.deepEqual(empty.operations,[]);assert.equal(noLinks.calls.length,3);
  const owned=await go(fixture({paths:[noSource]}));
  assert.equal(owned?.operations[0]?.observations[0]?.source,'no_import_edges');
+});
+
+
+test('new due-only N39 reader stops at sentinel 129 before any occurrence selection; ordinary due-or-actual keeps its cap',async()=>{
+ let query:string='';
+ const stub=(n:number)=>({query:async(sql:string)=>{query=sql;return {rows:Array.from({length:n},()=>settlement)};}}) as unknown as PoolClient;
+ const terms=[{id:termId}] as Obligation[];
+ assert.equal((await storedSettlements(stub(128),pin.ownerId,terms,window.from,window.through,true)).length,128);
+ assert.match(query,/due_date BETWEEN .*LIMIT 129$/u);assert.doesNotMatch(query,/OR actual_date/u);
+ await assert.rejects(storedSettlements(stub(129),pin.ownerId,terms,window.from,window.through,true),{status:400});
+ assert.equal((await storedSettlements(stub(129),pin.ownerId,terms,window.from,window.through)).length,129);
+ assert.match(query,/due_date BETWEEN .* OR actual_date BETWEEN .*LIMIT 4001$/u);
 });

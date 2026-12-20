@@ -55,9 +55,9 @@
       }
     },
     "PrefixInput": {
-      "type": "object", "additionalProperties": false, "required": ["metric", "window", "cutoffAt"],
+      "type": "object", "additionalProperties": false, "required": ["metric", "window"],
       "properties": {
-        "metric": { "$ref": "#/$defs/Metric" }, "cutoffAt": { "$ref": "#/$defs/UtcMicrosecond" },
+        "metric": { "const": "expenses" },
         "window": {
           "oneOf": [
             {
@@ -76,26 +76,61 @@
       "type": "object", "additionalProperties": false, "required": ["scope", "horizonDays"],
       "properties": { "scope": { "enum": ["mandatory_outgoing", "all_outgoing"] }, "horizonDays": { "$ref": "#/$defs/HorizonDays" } }
     },
-    "Outcome": {
-      "description": "Envelope for private current C09 proof, not a financial display DTO or an authorization.",
+    "ScheduleRowAxes": {
+      "description": "Review-only projection slice: kind governs selection, independently certainty governs the display section.",
+      "type": "object", "additionalProperties": false, "required": ["kind", "certainty"],
+      "properties": { "kind": { "enum": ["mandatory", "discretionary"] }, "certainty": { "enum": ["confirmed", "conditional"] } }
+    },
+    "RatioProof": {
       "type": "object", "additionalProperties": false,
-      "required": ["operation", "snapshotDigest", "referenceEligible", "quality", "sourceProof"],
+      "required": ["kind", "intervalDigest", "windowAttestationDigest", "denominatorTerminalsDigest", "numeratorTerminalsDigest",
+        "allocationDependenciesDigest", "attestedStatementSetDigest", "retirementStatementSetDigest"],
       "properties": {
-        "operation": { "type": "string" }, "snapshotDigest": { "$ref": "#/$defs/Digest" },
-        "referenceEligible": { "const": false }, "quality": { "type": "string" }, "sourceProof": { "type": "string" }
+        "kind": { "const": "same_scope_closed_statement" },
+        "intervalDigest": { "$ref": "#/$defs/Digest" }, "windowAttestationDigest": { "$ref": "#/$defs/Digest" },
+        "denominatorTerminalsDigest": { "$ref": "#/$defs/Digest" }, "numeratorTerminalsDigest": { "$ref": "#/$defs/Digest" },
+        "allocationDependenciesDigest": { "$ref": "#/$defs/Digest" }, "attestedStatementSetDigest": { "$ref": "#/$defs/Digest" },
+        "retirementStatementSetDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "PrefixProof": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "cutoffAt", "temporalMembershipDigest", "timedContributorsDigest", "causalDependenciesDigest"],
+      "properties": {
+        "kind": { "const": "current_event_prefix" }, "cutoffAt": { "$ref": "#/$defs/UtcMicrosecond" },
+        "temporalMembershipDigest": { "$ref": "#/$defs/Digest" }, "timedContributorsDigest": { "$ref": "#/$defs/Digest" },
+        "causalDependenciesDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "ScheduleProof": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "scope", "planRevisionSetDigest", "recurrencePolicyDigest", "shownSlotSetDigest", "retirementEdgesDigest"],
+      "properties": {
+        "kind": { "const": "current_authorized_plan_revision" }, "scope": { "enum": ["mandatory_outgoing", "all_outgoing"] },
+        "planRevisionSetDigest": { "$ref": "#/$defs/Digest" }, "recurrencePolicyDigest": { "$ref": "#/$defs/Digest" },
+        "shownSlotSetDigest": { "$ref": "#/$defs/Digest" }, "retirementEdgesDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "Outcome": {
+      "description": "Private current C09 proof shape; its distinct witnesses must be verified against actual sources, never taken from input or used as authority.",
+      "type": "object", "additionalProperties": false,
+      "required": ["operation", "claim", "stepDigest", "referenceEligible", "quality", "sourceProof"],
+      "properties": {
+        "operation": { "type": "string" }, "claim": { "$ref": "#/$defs/Claim" }, "stepDigest": { "$ref": "#/$defs/Digest" },
+        "referenceEligible": { "const": false }, "quality": { "type": "string" }, "sourceProof": { "type": "object" }
       },
       "oneOf": [
         { "properties": {
           "operation": { "const": "exec:compute:report:top_category_share" },
-          "quality": { "const": "complete_for_selector" }, "sourceProof": { "const": "same_scope_closed_statement" }
+          "quality": { "const": "complete_for_selector" }, "sourceProof": { "$ref": "#/$defs/RatioProof" }
         } },
         { "properties": {
           "operation": { "const": "exec:compute:report:observed_expense_prefix" },
-          "quality": { "const": "observed_partial" }, "sourceProof": { "const": "current_event_prefix" }
+          "quality": { "const": "observed_partial" }, "sourceProof": { "$ref": "#/$defs/PrefixProof" }
         } },
         { "properties": {
           "operation": { "const": "exec:compute:report:upcoming_saved_plans" },
-          "quality": { "const": "plan_only" }, "sourceProof": { "const": "current_authorized_plan_revision" }
+          "quality": { "const": "plan_only" }, "sourceProof": { "$ref": "#/$defs/ScheduleProof" }
         } }
       ]
     }

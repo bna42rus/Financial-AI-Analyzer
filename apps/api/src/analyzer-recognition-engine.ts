@@ -21,6 +21,7 @@ import { isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHea
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
+  bindRecognitionExplicitLoanComparison, isIssuedRecognitionExplicitLoanComparison,
   bindRecognitionCalculatorNewTopic, isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt,
   admitRecognitionDepositIntentCandidate,isLiveRecognitionDepositIntentOffer,proveRecognitionDepositIntentOffer,recognitionDepositIntentProjectionCandidate } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionIsolatedLocalBranches, bindRecognitionLocalCalculatorExtent, isRecognitionIsolatedLocalBranches, recognitionLocalDisplayGroupLimit } from './analyzer-recognition-isolated-local-branches.ts';
@@ -68,6 +69,7 @@ type Staged = Parameters<RecognitionCoordinatorPorts<object>['commit']>[1];
 type Branch = Awaited<ReturnType<RecognitionCoordinatorPorts<object>['bind']>>['branches'][number];
 type PositiveLedgerProof = Extract<ReturnType<typeof bindRecognitionLedgerQuery>, { status: 'proven' }>;
 type PositiveCalculatorProof = Extract<ReturnType<typeof bindRecognitionCalculatorQuery>, { status: 'proven' }>;
+type ExplicitLoanComparison=Extract<ReturnType<typeof bindRecognitionExplicitLoanComparison>,{status:'comparison'}>['pair'];
 type PositiveReference = Extract<ReturnType<typeof bindRecognitionMoneyResultPercentage>, { status: 'proven' }>;
 type PositiveFormulaProof = Extract<ReturnType<typeof bindRecognitionFormula>, { status: 'proven' }>;
 type PositiveComparison = Extract<ReturnType<typeof bindRecognitionLedgerComparison>, { status: 'proven' }>;
@@ -557,6 +559,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let sectionChainCurrent:(()=>boolean)|null=null;
   let reference: PositiveReference | null = null;
   let comparison: PositiveComparison | null = null;
+  let loanComparison:ExplicitLoanComparison|null=null;
   let creditHead:Awaited<ReturnType<NextRecognitionPublicationContext['readRecognitionCreditModeHead']>>=null;
   let creditPorts: ReturnType<typeof recognitionCreditModePorts> | null = null;
   let registeredGraphPorts: RegisteredGraphPorts | null = null;
@@ -574,6 +577,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let savedView: RecognitionSavedViewReceipt | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
     (!sectionChain || !!sectionChainCurrent?.()) &&
+    (!loanComparison || isIssuedRecognitionExplicitLoanComparison(loanComparison,source)) &&
     (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
@@ -712,7 +716,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const freshTopic=!continuation&&!creditHead&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
           ? bindRecognitionNewTopic(issuedSource,budget):null;
         glossary=continuation||freshTopic||creditHead?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
-        const segments=continuation||freshTopic||glossary||creditHead?null:independentSegments(issuedSource,budget);
+        const loanPair=continuation||freshTopic||glossary||creditHead||context.requiresSectionChainContinuation?null:
+          bindRecognitionExplicitLoanComparison(issuedSource,frame.basis,budget);
+        const segments=continuation||freshTopic||glossary||creditHead||loanPair&&loanPair.status!=='absent'?null:independentSegments(issuedSource,budget);
         const activateChain=async(chain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain)=>{
           const {isIssuedRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');
           if(chain.source!==issuedSource||!isIssuedRecognitionSectionChain(chain))return refused();
@@ -743,6 +749,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(!definition)return refused();
             proofs=[definition];glossaryPorts=recognitionGlossaryPorts(definition);registeredGraphPorts=glossaryPorts;
           }
+        } else if(loanPair&&loanPair.status!=='absent'){
+          if(loanPair.status==='comparison'){loanComparison=loanPair.pair;proofs=[...loanComparison.proofs];}
         } else if (issuedSource.evidence.syntax.length>=3&&/из\s+раздела/iu.test(issuedSource.evidence.text)) {
           // A graph-shaped source either proves all scoped nodes/edges, or stays unresolved; never render guessed independent totals.
           if (!segments && frame.basis.checkpointHead===null && frame.basis.checkpointMac===null && !context.requiresStrictCalculatorReply) {
@@ -981,6 +989,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       verifyIndependentOutput: async () => false,
       claimExecution: async envelope => {
         if (ticket !== localTicket || plan || !await current() || !sourceProofCurrent()) return false;
+        if(loanComparison){
+          const roots=loanComparison.proofs.map(proof=>proof.node);
+          if(envelope.bindings.length||envelope.blocked.length||envelope.pruned.length||envelope.plan.steps.length!==2||
+             !isDeepStrictEqual(envelope.nodes,roots)||!isDeepStrictEqual(envelope.visibleRoots,roots.map(node=>node.id))||
+             !isDeepStrictEqual(envelope.plan.outputs,roots.map(node=>({ref:node.id,output:recognitionResultKey}))))return false;
+        }
         // Reconfirm the same private head at the execution fence; C10 also
         // checks it in the final guarded publication transaction.
         if (proofs.some(p => p.mode === 'edit') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
@@ -1054,6 +1068,25 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         // typed gap or a sibling value to durable C06, a Ref or a control.
         answer={registryVersion,mode:parts.some(p=>p.mode==='deterministic')?'deterministic':'unavailable',
           text:parts.map((p,i)=>(i+1)+'. '+p.text).join('\n')};
+      }else if(loanComparison){
+        const rows=staged.execution?.outputs;
+        if(!plan||dispatched||!sourceProofCurrent()||transactions.size||files.size||plan.bindings.length||
+           staged.execution?.metrics.invocations!==2||staged.execution.metrics.materializations!==0||
+           !rows||!isDeepStrictEqual(rows.map(row=>row.id),loanComparison.proofs.map(p=>p.node.id)))return false;
+        if(rows.some(row=>row.outputs.length!==1||row.outputs[0]!.key!==recognitionResultKey))return false;
+        const qualities=rows.map(row=>row.outputs[0]!.fact.quality);
+        // If only one option survived, do not persist a half comparison in
+        // the private C10 receipt either. When both are unavailable there is
+        // no surviving financial value to disclose or reuse.
+        if(qualities.every(q=>q==='unavailable')&&staged.execution.status==='unavailable'){
+          answer={registryVersion,mode:'unavailable',text:'Не удалось подтвердить оба варианта кредита. Сравнение не выполнено.'};
+        }else{
+          if(staged.execution.status!=='ok'||qualities.some(q=>q!=='exact'))return false;
+          answer=answerFrom(staged,false,proofs);
+          if(answer.mode!=='deterministic'||answer.report?.sections.length!==2||
+             !answer.report.sections.every(row=>row.calculation?.kind==='loan'))return false;
+          answer={...answer,text:answer.text+'\nСравнение по указанным условиям, без банковских комиссий и страховок.'};
+        }
       }else if (comparison) {
         const rows=staged.execution?.outputs, root=rows?.length===1?rows[0]:undefined;
         const output=root?.outputs.length===1?root.outputs[0]:undefined, fact=output?.fact;
