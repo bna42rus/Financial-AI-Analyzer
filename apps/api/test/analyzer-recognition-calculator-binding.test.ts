@@ -573,3 +573,52 @@ test('registered named deposit proves a RUB amount and its explicit monthly role
   cadenceRoleSpan:{start,end:start+'ежемесячное пополнение'.length}},b(),
   {start:value,end:value+'200 рублей'.length}).status,'unresolved');
 });
+
+
+const rangeTerms='Кредит: сумма 12000 рублей; ставка 12% годовых; срок 12 месяцев; схема дифференцированные; ';
+const explicitSeries='досрочные взносы: ежемесячно с месяца 2 по месяц 4 включительно после обычного платежа по 250,25 рублей уменьшить срок';
+test('an explicit finite contract-month series expands one complete array claim and nothing is treated as an actual payment',()=>{
+  const question=rangeTerms+explicitSeries+'.',src=source(question),w=bindRecognitionCalculatorQuery(src,basis,b());
+  assert.equal(w.status,'proven',JSON.stringify(w));assert.ok(verifyRecognitionCalculatorCandidate(w,w.expectedTask,b()));
+  const rows=w.node.parameters?.['loan.prepayments'];
+  const expected=['2','3','4'].map(month=>({'loan.prepayments.month':month,'loan.prepayments.amount':'25025','loan.prepayments.strategy':'reduce_term'}));
+  assert.deepEqual(rows,expected);assert.deepEqual(w.node.requestedOutputs,['result.display']);
+  const series=w.obligations.find(o=>o.id.endsWith(':monthly-range'))!;
+  assert.equal(question.slice(series.start,series.end),explicitSeries.split(': ')[1]);assert.deepEqual(series.atom.normalized,expected);
+  assert.equal(w.obligations.filter(o=>o.atom.path.includes('loan.prepayments')&&o.atom.path.length>2).length,0,'no claimed month literals for computed indices');
+  const altered=structuredClone(w.expectedTask);(altered.parameters as JsonObject)['loan.prepayments']=expected.slice(1);
+  assert.equal(verifyRecognitionCalculatorCandidate(w,altered,b()),false);
+  const c=invokeRecognitionCalculator('exec:compute:loan:loan','registered',w.node.parameters!,b());
+  assert.equal(c.kind,'loan');assert.deepEqual(c.rows.slice(0,5).map(r=>[r.interestMinor,r.extraMinor]),[
+     ['12000','0'],['11000','25025'],['9750','25025'],['8500','25025'],['7249','0']]);
+  assert.equal(c.rows.at(-1)?.closingMinor,'0');assert.deepEqual(c.unappliedPrepayments,[]);
+  for(const [first,last,money] of [[1,1,'0,01'],[3,5,'20'],[5,7,'11,05']] as const){
+    const text=rangeTerms+explicitSeries.replace('ежемесячно','каждый месяц').replace('месяца 2','месяца '+first)
+      .replace('месяц 4','месяц '+last).replace('250,25',money).replace('уменьшить срок','уменьшить платёж');
+    const p=val(text);assert.equal(p.status,'proven',JSON.stringify(p));
+    const r=invokeRecognitionCalculator('exec:compute:loan:loan','registered',p.node.parameters!,b());
+    assert.equal(r.kind,'loan');assert.deepEqual(r.rows.filter(x=>x.extraMinor!=='0').map(x=>x.month),Array.from({length:last-first+1},(_,i)=>i+first));
+  }
+  // The same independently owned clauses may be reordered. No new list of archive prompts.
+  const parts=['по 250,25 рублей','раз в месяц','со 2-го по 4-й месяц включительно','после обычного платежа','уменьшить срок'];
+  for(let i=0;i<parts.length;i++){
+    const order=[...parts.slice(i),...parts.slice(0,i)],p=val(rangeTerms+'досрочные взносы: '+order.join(' '));
+    assert.equal(p.status,'proven',JSON.stringify(p));assert.deepEqual(p.node.parameters?.['loan.prepayments'],expected);
+  }
+  assert.equal(val(rangeTerms+'досрочные взносы: '+parts.slice(0,-1).concat(parts[0]!).join(' ')).status,'unresolved');
+  retireRecognitionExtractionSource(src);assert.equal(verifyRecognitionCalculatorCandidate(w,w.expectedTask,b()),false);
+});
+test('a repeating prepayment does not infer a rate, month range, payoff timing, currency or annual conversion',()=>{
+ for(const bad of [
+   rangeTerms.replace('12% годовых','0%')+explicitSeries,rangeTerms.replace('12% годовых','12% в месяц')+explicitSeries,
+   rangeTerms.replace('12000 рублей','12000')+explicitSeries,rangeTerms.replace('12 месяцев','1 год')+explicitSeries,
+   rangeTerms.replace('схема дифференцированные; ','')+explicitSeries,rangeTerms+explicitSeries+'?',
+   ...[['ежемесячно','регулярно'],['ежемесячно','ежеквартально'],['месяц 4','месяц 1'],['месяц 4','месяц 13'],
+    ['месяц 4','месяц 123'],['месяца 2','месяца 02'],['месяца 2','месяца 0'],['месяц 4','месяц 4,5'],
+    ['по месяц 4 включительно','до погашения'],['по месяц 4 включительно','по месяц 4'],
+    ['после обычного платежа','до обычного платежа'],['после обычного платежа ',''],
+    ['250,25','0'],['250,25','250,255'],['250,25 рублей','250,25'],['250,25 рублей','250,25 евро'],
+    ['уменьшить срок',''],['уменьшить срок','уменьшить срок и уменьшить платёж']].map(([a,b])=>rangeTerms+explicitSeries.replace(a!,b!)),
+    rangeTerms+explicitSeries+' и спиши со счёта',rangeTerms+explicitSeries+'; '+explicitSeries,
+ ])assert.equal(val(bad).status,'unresolved',bad);
+});

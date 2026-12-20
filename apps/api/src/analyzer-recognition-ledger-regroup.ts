@@ -1,4 +1,6 @@
 import {isDeepStrictEqual as same} from 'node:util';
+import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
+import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {merchantLedgerDisplayLocator,recognitionLedgerCategoryMetadata} from './analyzer-recognition-ledger-category.ts';
 import {ledgerRefreshParentPin,ledgerRefreshSameReadBasis} from './analyzer-recognition-ledger-refresh.ts';
@@ -24,7 +26,15 @@ export function ledgerMerchantRegroupSource(text:string){
   dimension:{start:s.dimension[0],end:s.dimension[1]}};
 }
 
-export type RecognitionMerchantPopulation=Readonly<{partitionDigest:string;transactionsDigest:string;statementFilesDigest:string}>;
+// A grouped report contains multiple displayed sums. A numeric demonstrative
+// («эту сумму») is not its whole-population reference. A dimension-only
+// continuation, or an explicit whole report/total, does not select a bucket.
+export function ledgerMerchantRegroupWholeReport(text:string,parsed=ledgerMerchantRegroupSource(text)){
+ return !!parsed&&(!parsed.target||/(?:итог|отч[её]т)$/iu.test(text.slice(parsed.target.start,parsed.target.end)));
+}
+
+export type RecognitionMerchantPopulation=Readonly<{partitionDigest:string;transactionsDigest:string;statementFilesDigest:string;
+ fromCategoryReport?:true}>;
 export function ledgerMerchantPopulation(quality:unknown,status:unknown,value:unknown,count:unknown){
  if((quality!=='exact'&&quality!=='partial')||
     (quality==='exact'?status!=='reconciled':status!=='partial'&&status!=='unverified')||
@@ -32,6 +42,39 @@ export function ledgerMerchantPopulation(quality:unknown,status:unknown,value:un
     typeof count!=='number'||!Number.isSafeInteger(count)||count<0||
     value!=='0'&&count===0||quality==='partial'&&value==='0')return null;
  return recognitionDigest({quality,status,value,count});
+}
+type GroupedReadStamps=Readonly<{basisDigest:string;generation:string;dataRevision:string;accessRevision:string;
+ computedAt:string;registryHash:string;transactionsDigest:string;statementFilesDigest:string}>;
+/** Read-only interpretation of an already authenticated standalone report.
+ * A complete partition proves one population, not a row, category ID, amount
+ * operand, cross-window comparison, or an independent query capability. */
+export function ledgerCategoryRegroupParent(staged:NextRecognitionStaged,answer:Answer,status:string,stamps:GroupedReadStamps):RecognitionLedgerHead|null{
+ const branch=staged.outcomes[0],node=branch?.nodes?.[0],execution=staged.execution,root=execution?.outputs[0];
+ const output=root?.outputs[0],fact=output?.fact;
+ if(!staged.planDigest||staged.outcomes.length!==1||branch?.status!=='semantic_ready'||branch.nodes?.length!==1||
+  !node||node.proof!=='true'||node.visible!==true||node.internal||node.variant||node.blocked||
+  node.action!=='compute'||node.subject!=='report'||node.operation!=='sum'||!same(node.requestedOutputs,[recognitionResultKey])||
+  !node.conditions||Object.keys(node.conditions).length!==1||!execution||execution.outputs.length!==1||execution.status!==status||
+  (status!=='ok'&&status!=='partial')||root?.id!==node.id||root.status!==status||root.outputs.length!==1||
+  !same(execution.nodeStates,[[node.id,status]])||execution.metrics.invocations!==1||execution.metrics.materializations!==0||
+  !output||output.key!==recognitionResultKey||!fact||fact.quality!==(status==='ok'?'exact':'partial'))return null;
+ const read=readRecognitionLedgerRows(node.conditions.rows),p=fact.provenance,period=p.period;
+ if(!read||read.bank||p.bankId!==undefined||!period||typeof period!=='object'||Array.isArray(period)||
+  typeof period.start!=='string'||typeof period.end!=='string'||!same(read.period,period)||
+  fact.producer!==node.id||fact.output!==recognitionResultKey||fact.basisDigest!==stamps.basisDigest||
+  p.basisDigest!==stamps.basisDigest||p.planDigest!==staged.planDigest||p.registryHash!==stamps.registryHash||p.stepId!==node.id||
+  p.dataRevision!==stamps.dataRevision||p.accessRevision!==stamps.accessRevision||p.dependencyDigest!==stamps.transactionsDigest)return null;
+ const proof=recognitionLedgerCategoryMetadata(output,'category');
+ if(!proof||!same(node.parameters,{'analysis.metric':proof.display.metric,[ledgerMerchantSlot]:'category'})||
+  answer.mode!=='deterministic'||answer.registryVersion!==registryVersion||answer.generation!==stamps.generation||
+  answer.revision!==stamps.dataRevision||answer.computedAt!==stamps.computedAt||!same(answer.query,proof.query)||
+  !same(answer.analysis,proof.analysis)||!same(answer.categoryGroups,proof.display)||
+  !same(Object.keys(answer).sort(),['analysis','categoryGroups','computedAt','generation','mode','query','registryVersion','revision','text']))
+  return null;
+ const partitionDigest=ledgerMerchantPopulation(fact.quality,proof.display.sourceCoverage,proof.display.totalMinor,proof.analysis.count);
+ return partitionDigest?Object.freeze({metric:proof.display.metric,period:Object.freeze({start:period.start,end:period.end}),
+  merchantRegroup:Object.freeze({partitionDigest,transactionsDigest:stamps.transactionsDigest,
+   statementFilesDigest:stamps.statementFilesDigest,fromCategoryReport:true as const})}):null;
 }
 export function ledgerMerchantRegroupKeepsBasis(parent:JsonObject,child:JsonObject){
  return !!ledgerRefreshParentPin(child)&&ledgerRefreshSameReadBasis(parent,child)&&parent.dataRevision===child.dataRevision;

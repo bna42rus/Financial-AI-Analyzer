@@ -242,6 +242,7 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    filter.from&&filter.through&&filter.kind==='purchase'&&Object.keys(filter).length===3&&
    Object.keys(query.filter).length===3&&query.filter.from===filter.from&&query.filter.through===filter.through&&query.filter.kind===filter.kind&&
    (metric==='operation_count'&&statistic==='sum'&&!Object.keys(options).length||
+    metric==='gross_expenses'&&statistic==='sum'&&query.grouping==='none'&&!Object.keys(options).length||
     metric==='gross_expenses'&&(statistic==='mean'||statistic==='median')&&Object.keys(options).length===1&&options.statistic===statistic||
     metric==='gross_expenses'&&operationExtremum(query)&&Object.keys(options).length===2)){
    const operationIds=qualifying.map(o=>o.id).sort();

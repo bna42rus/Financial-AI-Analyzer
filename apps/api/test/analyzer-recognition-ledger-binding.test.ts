@@ -1,4 +1,4 @@
-import {ledgerMerchantPopulation,ledgerMerchantRegroupSource} from '../src/analyzer-recognition-ledger-regroup.ts';
+import {ledgerCategoryRegroupParent,ledgerMerchantPopulation,ledgerMerchantRegroupSource,ledgerMerchantRegroupWholeReport} from '../src/analyzer-recognition-ledger-regroup.ts';
 import {ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans} from '../src/analyzer-recognition-ledger-refresh.ts';
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
@@ -8,6 +8,9 @@ import { issueRecognitionCatalogSource } from '../src/analyzer-recognition-entit
 import { bindRecognitionLedgerOutputChoice,isRecognitionLedgerOutputChoice,recognitionLedgerOutputChoiceQuestion, readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
+import type { NextRecognitionStaged } from '../src/analyzer-next-store.ts';
+import {readCapability,registryVersion} from '../../../packages/analyzer/src/registry.ts';
+import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { RecognitionLedgerSumMetric } from '../src/analyzer-recognition-read-contract.ts';
 
 const baseline: JsonObject = { ownerId: 'owner', generation: 'generation', chatId: 'chat', chatEpoch: 'epoch',
@@ -488,6 +491,59 @@ test('category projection refuses truncated, reordered, ambiguously named or fin
   (x:typeof raw)=>{x.result.points[1]!.label='Корм'+String.fromCharCode(10)+'кошкам';},
  ]){
   const copy=structuredClone(raw);mutate(copy);assert.equal(check(copy),null);
+ }
+});
+
+test('a category-to-merchant source is a whole report, not any displayed monetary number',()=>{
+ for(const yes of ['А по магазинам?','Разбей тот же отчёт по магазинам','Сгруппируйте этот итог по мерчантам'])
+  assert.equal(ledgerMerchantRegroupWholeReport(yes),true,yes);
+ for(const no of ['Покажи эту сумму по магазинам','Разбей ту же сумму по магазинам','Разбей тот же отчёт только по магазину А',
+  'А по магазинам без Такси','А по магазинам после 23 часов','А по магазинам за ноябрь 2026'])
+  assert.equal(ledgerMerchantRegroupWholeReport(no),false,no);
+ assert.ok(ledgerMerchantRegroupSource('Разбей ту же сумму по магазинам'),'still valid when the parent is a single scalar total');
+});
+
+test('the category parent accepts exactly a verified singleton partition with scoped source lineage',()=>{
+ const period={start:'2025-03-01',end:'2025-04-01'},range={from:'2025-03-01',through:'2025-03-31'};
+ const query=readCapability.parse({name:'query_finances',grouping:'category',comparison:'none',metric:'income',filter:range,options:{topN:50}});
+ const categoryGroups={version:'cashneuro-category-ledger-display/1',metric:'income',unit:'RUB',totalMinor:'2400',
+  groups:[{label:'Премия',amountMinor:'1450'},{label:'Кэшбэк',amountMinor:'950'}],sourceCoverage:'unverified',coverageBasis:'declared_source_dates'} as const;
+ const analysis={version:'cashneuro-analysis/1',statistic:'sum',unit:'money',value:'2400',sum:'2400',count:2,
+  mean:null,median:null,minimum:null,maximum:null,notes:['Показаны только сохранённые операции по датам источника. Группы с нулевым итогом не показаны. Полнота выписок в часовом поясе профиля не подтверждена.']} as const;
+ const stamps={basisDigest:'cert-basis',generation:'gen',dataRevision:'4',accessRevision:'1',computedAt:'2026-03-10T00:00:00Z',
+  registryHash:recognitionWire.registryHash,transactionsDigest:recognitionDigest(['known-link-dependency']),statementFilesDigest:recognitionDigest([])};
+ const answer:Answer={registryVersion,mode:'deterministic',text:'Отчёт по категориям',query,analysis:{...analysis,notes:[...analysis.notes]},
+  categoryGroups,generation:stamps.generation,revision:stamps.dataRevision,computedAt:stamps.computedAt};
+ const id='source-group',key='result.display',planDigest='test-plan';
+ const node={id,action:'compute',subject:'report',operation:'sum',visible:true,proof:'true' as const,requestedOutputs:[key],
+  parameters:{'analysis.metric':'income','analysis.grouping':'category'},conditions:{rows:{field:'period',op:'eq',value:period}}};
+ const fact={quality:'partial' as const,value:{display:JSON.parse(JSON.stringify(categoryGroups)),analysis:answer.analysis!,query},
+  type:'display_result',role:'display',referenceEligible:false,basisDigest:stamps.basisDigest,producer:id,output:key,
+  provenance:{locator:'ledger_category_period_sum',owner:'ledger',scope:'known_workspace_accounts',source:'workspace_ledger',flow:'category_period_totals',
+   unit:'RUB',encoding:'minor_integer_string',metric:'income',period,queryDigest:recognitionDigest(query),coverage:{...range,status:'unverified'},
+   basisDigest:stamps.basisDigest,planDigest,registryHash:stamps.registryHash,stepId:id,dataRevision:stamps.dataRevision,
+   accessRevision:stamps.accessRevision,dependencyDigest:stamps.transactionsDigest}};
+ const root={id,status:'partial',outputs:[{key,fact}]},outcome={id:'category',status:'semantic_ready' as const,nodes:[node]};
+ const execution={status:'partial',outputs:[root],nodeStates:[[id,'partial'] as [string,string]],metrics:{invocations:1,materializations:0}};
+ const staged:NextRecognitionStaged={planDigest,outcomes:[outcome],execution};
+ const prove=(s=staged,a=answer,status='partial',stamp=stamps)=>ledgerCategoryRegroupParent(s,a,status,stamp);
+ assert.deepEqual(prove(),{metric:'income',period,merchantRegroup:{
+  partitionDigest:ledgerMerchantPopulation('partial','unverified','2400',2),transactionsDigest:stamps.transactionsDigest,
+  statementFilesDigest:stamps.statementFilesDigest,fromCategoryReport:true}});
+ assert.equal(prove(staged,answer,'ok'),null);
+ assert.equal(prove(staged,answer,'partial',{...stamps,dataRevision:'5'}),null);
+ assert.equal(prove(staged,answer,'partial',{...stamps,transactionsDigest:'other'}),null);
+ assert.equal(prove(staged,{...answer,revision:'3'}),null);
+ assert.equal(prove(staged,{...answer,categoryGroups:undefined}),null);
+ assert.equal(prove(staged,{...answer,report:{} as never}),null);
+ const narrowed={...node,conditions:{rows:{and:[node.conditions.rows,{field:'bank',op:'eq',value:'tbank'}]}}};
+ assert.equal(prove({...staged,outcomes:[{...outcome,nodes:[narrowed]}]}),null);
+ assert.equal(prove({...staged,outcomes:[outcome,outcome]}),null);
+ const changes:JsonObject[]=[{locator:'ledger_merchant_period_sum'},{metric:'expenses'},{period:{...period,end:'2025-04-02'}},
+  {bankId:'tbank'},{dependencyDigest:'other'}];
+ for(const changed of changes){
+  assert.equal(prove({...staged,execution:{...execution,outputs:[{...root,outputs:[{
+   key,fact:{...fact,provenance:{...fact.provenance,...changed}}}]}]}}),null);
  }
 });
 

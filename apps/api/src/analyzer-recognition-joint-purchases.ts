@@ -8,7 +8,7 @@ import {factDisplay} from '../../../packages/analyzer/src/fact-display.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {ReportSection} from '../../../packages/analyzer/src/report.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
-import {jointPurchaseCountId,jointPurchaseMeanId,purchaseWindowBaseId,purchaseWindowCurrentId,recognitionPurchaseStatisticMetadata} from './analyzer-recognition-purchase-statistics.ts';
+import {explicitPurchaseContributionBasis,jointPurchaseCountId,jointPurchaseMeanId,purchaseWindowBaseId,purchaseWindowCurrentId,recognitionPurchaseStatisticMetadata} from './analyzer-recognition-purchase-statistics.ts';
 
 /** Native count includes every classified purchase; native gross mean
  * includes only those with an observed included negative expense part.
@@ -75,21 +75,28 @@ function purchaseWindowComparisonAnswer(execution:Execution):Answer|null{
    measures.push(undefined);continue;
   }
   const m=recognitionPurchaseStatisticMetadata(out),p=f.provenance;
-  if(!m||(m.analysis.statistic!=='mean'&&m.analysis.statistic!=='median')||m.analysis.value===null||
+  const explicit=p.amountBasis===explicitPurchaseContributionBasis;
+  if(!m||(m.analysis.statistic!=='mean'&&m.analysis.statistic!=='median'&&!(explicit&&m.analysis.statistic==='sum'))||
+   m.query.metric!=='gross_expenses'||m.analysis.unit!=='money'||m.analysis.value===null||
    !m.query.filter.from||!m.query.filter.through||p.stepId!==row.id||f.producer!==row.id||f.referenceEligible||
    row.status!==(f.quality==='exact'?'ok':'partial')||!p.coverage||typeof p.coverage!=='object'||
    (p.coverage as Record<string,unknown>).from!==m.query.filter.from||(p.coverage as Record<string,unknown>).through!==m.query.filter.through||
    (f.quality==='exact'?(typeof p.windowDigest!=='string'||!/^[a-f0-9]{64}$(?![\s\S])/u.test(p.windowDigest)):p.windowDigest!==undefined))return null;
   const period=m.query.filter.from+' — '+m.query.filter.through;
-  const metric=m.analysis.statistic==='mean'?'Средняя сумма покупки':'Медианная сумма покупки';
+  const metric=explicit?(m.analysis.statistic==='mean'?'Средний вклад одной покупки в расходы до возвратов':
+   m.analysis.statistic==='median'?'Медианный вклад одной покупки в расходы до возвратов':'Суммарный вклад покупок в расходы до возвратов'):
+   m.analysis.statistic==='mean'?'Средняя сумма покупки':'Медианная сумма покупки';
   sections.push({index:i+1,label,answer:{registryVersion,mode:'deterministic',...m,text:metric+' за '+period+': '+factDisplay(m.analysis.value,'money')+
+   (explicit?'. Учитываются покупки с включённым расходом, а не полная сумма операции':'')+
    (f.quality==='exact'?'. Сверено по выпискам известных счетов.':'. Только по сохранённым покупкам; полнота выписок не подтверждена.')}});
   measures.push(m);verified.push(f);
  }
  if(execution.status!==(verified.length===2&&verified.every(f=>f.quality==='exact')?'ok':verified.length?'partial':'unavailable'))return null;
  if(verified.length===2){
   const [a,b]=verified,[base,current]=measures;
-  if(!base||!current||base.analysis.statistic!==current.analysis.statistic||a!.provenance.planDigest!==b!.provenance.planDigest||
+  if(!base||!current||base.analysis.statistic!==current.analysis.statistic||base.analysis.unit!==current.analysis.unit||
+   base.query.metric!==current.query.metric||base.query.filter.kind!==current.query.filter.kind||
+   a!.provenance.amountBasis!==b!.provenance.amountBasis||a!.provenance.planDigest!==b!.provenance.planDigest||
    a!.provenance.basisDigest!==b!.provenance.basisDigest||a!.provenance.dataRevision!==b!.provenance.dataRevision||
    a!.provenance.accessRevision!==b!.provenance.accessRevision||a!.provenance.registryHash!==b!.provenance.registryHash||
    !(base.query.filter.through!<current.query.filter.from!||current.query.filter.through!<base.query.filter.from!))return null;

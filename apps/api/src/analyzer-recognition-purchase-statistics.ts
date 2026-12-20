@@ -14,12 +14,14 @@ import type { VerifiedRecognitionNode, SealedRecognitionPlan } from './analyzer-
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,type JsonObject,type JsonValue,type RecognitionSemantic} from './analyzer-recognition-wire.ts';
 
 type Stat='sum'|'mean'|'median'|'min'|'max';
+export const explicitPurchaseContributionBasis='included_gross_expense_contribution' as const;
+type PurchaseAmountBasis=typeof explicitPurchaseContributionBasis;
 type Period=Readonly<{start:string;end:string}>;
 type Span=Readonly<{start:number;end:number}>;
 type Obligation=Parameters<typeof compareRecognitionCoverage>[0]['obligations'][number];
 export type PurchaseStatProof=Readonly<{status:'proven';mode:'purchase_statistics';frame:RecognitionExtractionSource['frame'];
  expectedTask:JsonObject;semantic:RecognitionSemantic;node:VerifiedRecognitionNode;obligations:readonly Obligation[];
- statistic:Stat;period:Period}>;
+ statistic:Stat;period:Period;amountBasis?:PurchaseAmountBasis}>;
 export const purchaseStatsLocator='ledger.purchase_statistics/1';
 export const medianExecutionKey=recognitionExecutionKey({action:'compute',subject:'report',operation:'median'});
 export const isPurchaseExtreme=(stat:unknown):stat is 'min'|'max'=>stat==='min'||stat==='max';
@@ -29,7 +31,8 @@ const nodeId='purchase-statistic';
 const issued=new WeakMap<PurchaseStatProof,RecognitionExtractionSource>();
 const signatures=new Set(recognitionExecutionDescriptors().filter(d=>d.owner==='ledger'&&d.adapter==='ledger').map(d=>recognitionExecutionKey(d.signature)));
 const rows=(period:Period)=>({rows:{and:[{field:'period',op:'eq',value:period},{field:'kind',op:'eq',value:'purchase'}]}});
-export const purchaseStatsMetric=(s:Stat)=>s==='sum'?'operation_count':'gross_expenses';
+export const isPurchaseStatCount=(s:Stat,basis?:PurchaseAmountBasis)=>s==='sum'&&basis===undefined;
+export const purchaseStatsMetric=(s:Stat,basis?:PurchaseAmountBasis)=>isPurchaseStatCount(s,basis)?'operation_count':'gross_expenses';
 const norm=(s:string)=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е');
 const ws=/[ \t\u00a0\u202f]/u;
 const hard={schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',presentation:'pass',effects:'pass'} as const;
@@ -39,7 +42,7 @@ const statisticWords:Record<string,Stat>={средняя:'mean',среднюю:'
  количество:'sum',число:'sum',сколько:'sum'};
 const action=new Set(['покажи','покажите','выведи','выведите','посчитай','посчитайте','рассчитай','рассчитайте','подсчитай','вычисли']);
 const asks=new Set(['какая','какова','какой','каков','какое','каково']);
-type Core={stat:Stat;measure:Span;purchase:Span;core:Span};
+type Core={stat:Stat;measure:Span;purchase:Span;core:Span;includedContribution?:Span};
 function parseCore(text:string, budget:RecognitionWorkBudget):Core[] {
  const words=Array.from(text.matchAll(/[\p{L}\p{M}]+/gu),m=>({start:m.index,end:m.index+m[0].length,w:norm(m[0])}));
  const list:Core[]=[];
@@ -78,19 +81,39 @@ function parseCore(text:string, budget:RecognitionWorkBudget):Core[] {
  }
  return list;
 }
+/** A specific money measure, not the physical amount of one debit. The
+ * aggregation, purchase population and gross-included contribution role each
+ * have independent source spans. This grammar is shared across the two
+ * periods; a second measure, filter or group is not silently discarded. */
+function explicitContributionCores(text:string,budget:RecognitionWorkBudget):Core[]{
+ const found:Core[]=[];
+ const nominal=/(?<![\p{L}\p{M}\p{N}_])(?<measure>суммарный|общий|средний|медианный)[ \t\u00a0\u202f]+вклад[ \t\u00a0\u202f]+(?<purchase>покупки|покупок)[ \t\u00a0\u202f]+(?<included>в[ \t\u00a0\u202f]+расходы[ \t\u00a0\u202f]+до[ \t\u00a0\u202f]+возвратов)(?![\p{L}\p{M}\p{N}_])/dgiu;
+ for(const hit of text.matchAll(nominal)){
+  budget.tick();
+  const g=hit.indices!.groups!,form=norm(hit.groups!.measure!),population=norm(hit.groups!.purchase!);
+  const stat=form==='средний'?'mean':form==='медианный'?'median':'sum';
+  // A mean/median needs the per-operation denominator, not a row grouping.
+  if((stat==='sum'?'покупок':'покупки')!==population)continue;
+  const span=([start,end]:[number,number])=>({start,end});
+  found.push({stat,measure:span(g.measure!),purchase:span(g.purchase!),core:span(hit.indices![0]!),
+   includedContribution:span(g.included!)});
+ }
+ return found;
+}
+const coreAmountBasis=(core:Core)=>core.includedContribution?explicitPurchaseContributionBasis:undefined;
 const joint=new WeakMap<PurchaseStatProof,readonly [PurchaseStatProof,PurchaseStatProof]>();
 export const jointPurchaseCountId='joint-purchase-period-count';
 export const jointPurchaseMeanId='joint-purchase-period-mean';
 export const isJointPurchaseStat=(proof:PurchaseStatProof)=>joint.has(proof);
 export const purchaseWindowBaseId='joint-purchase-period-comparison-base';
 export const purchaseWindowCurrentId='joint-purchase-period-comparison-current';
-export const isJointPurchaseCountMean=(proof:PurchaseStatProof)=>joint.get(proof)?.[0].statistic==='sum';
+export const isJointPurchaseCountMean=(proof:PurchaseStatProof)=>joint.get(proof)?.[0].node.id===jointPurchaseCountId;
 export const isPurchaseWindowComparisonStat=(proof:PurchaseStatProof)=>joint.get(proof)?.[0].node.id===purchaseWindowBaseId;
 
 const jointRoot=(row:VerifiedRecognitionNode)=>({ref:row.id,output:recognitionResultKey});
-function statTask(id:string,stat:Stat,period:Period){
+function statTask(id:string,stat:Stat,period:Period,amountBasis?:PurchaseAmountBasis){
  const signature={action:'compute',subject:'report',operation:stat} as const;
- return signatures.has(recognitionExecutionKey(signature))?{id,...signature,parameters:{'analysis.metric':purchaseStatsMetric(stat),
+ return signatures.has(recognitionExecutionKey(signature))?{id,...signature,parameters:{'analysis.metric':purchaseStatsMetric(stat,amountBasis),
   ...(isPurchaseExtreme(stat)?{'analysis.grouping':'operation'}:{})},conditions:rows(period)}:null;
 }
 function statObligations(id:string,core:Core,period:Period,span:Span){
@@ -98,7 +121,7 @@ function statObligations(id:string,core:Core,period:Period,span:Span){
  const mk=(role:string,at:Span,kind:Obligation['atom']['kind'],path:Obligation['atom']['path'],v:JsonValue):Obligation=>(
   {id:id===nodeId?role:id+':'+role,start:at.start,end:at.end,atom:{branch:id,owner:'ledger',role,kind,path,normalized:v,unit:null,polarity:'positive',scope:'known_workspace_accounts'}});
  return [mk('intent',core.measure,'intent',['action'],'compute'),mk('subject',core.purchase,'subject',['subject'],'report'),
-  mk('statistic',core.measure,'operation',['operation'],stat),mk('metric',core.purchase,'parameter',['parameters','analysis.metric'],purchaseStatsMetric(stat)),
+  mk('statistic',core.measure,'operation',['operation'],stat),mk('metric',core.includedContribution??core.purchase,'parameter',['parameters','analysis.metric'],purchaseStatsMetric(stat,coreAmountBasis(core))),
   ...(isPurchaseExtreme(stat)?[mk('group',core.purchase,'parameter',['parameters','analysis.grouping'],'operation')]:[]),
   mk('kind',core.purchase,'condition',['conditions','rows','and',1,'value'],'purchase'),mk('period',span,'condition',['conditions','rows','and',0,'value'],period)];
 }
@@ -106,7 +129,8 @@ function statLeaf(source:RecognitionExtractionSource,semantic:RecognitionSemanti
  const expectedTask=semantic.tasks[i]!,id=String(expectedTask.id);
  return {status:'proven',mode:'purchase_statistics',frame:source.frame,node:{id,action:'compute',subject:'report',operation:core.stat,
     parameters:expectedTask.parameters as JsonObject,conditions:expectedTask.conditions as JsonObject,
-    visible:true,proof:'true',requestedOutputs:[recognitionResultKey]},semantic,expectedTask,obligations:statObligations(id,core,period,span),statistic:core.stat,period};
+    visible:true,proof:'true',requestedOutputs:[recognitionResultKey]},semantic,expectedTask,obligations:statObligations(id,core,period,span),statistic:core.stat,period,
+    ...(core.includedContribution?{amountBasis:explicitPurchaseContributionBasis}:{})};
 }
 function provesStatLeaves(source:RecognitionExtractionSource,leaves:readonly PurchaseStatProof[],budget:RecognitionWorkBudget){
  const obligations=leaves.flatMap(l=>l.obligations);
@@ -160,7 +184,8 @@ function bindRecognitionPurchaseWindowComparison(source:RecognitionExtractionSou
  if(!comparison)return null;
  const operator={start:whole.start,end:whole.start+comparison[0].length},from=crop(operator.end,max).start;
  if(!lexical.some(x=>x.kind==='operation'&&x.key==='compare'&&x.start===operator.start&&x.end===operator.end))return null;
- const cores=parseCore(text,budget).filter(c=>(c.stat==='mean'||c.stat==='median')&&c.core.start===from);
+ const cores=[...parseCore(text,budget).filter(c=>c.stat==='mean'||c.stat==='median'),...explicitContributionCores(text,budget)]
+  .filter(c=>c.core.start===from);
  if(cores.length!==1)return null;
  const core=cores[0]!,tail=text.slice(core.core.end,max),matches=[...tail.matchAll(/[ \t\u00a0\u202f]+(?<sep>и|относительно)[ \t\u00a0\u202f]+/giu)];
  if(!matches.length||matches.length>8)return null;
@@ -175,7 +200,8 @@ function bindRecognitionPurchaseWindowComparison(source:RecognitionExtractionSou
   if(p.status!=='proved_period'||q.status!=='proved_period'||!isDeepStrictEqual(p.span,left)||!isDeepStrictEqual(q.span,right)||
      !(p.period.end<=q.period.start||q.period.end<=p.period.start))continue;
   const [base,current]=norm(match.groups!.sep!)==='и'&&p.period.start<q.period.start?[p,q]:[q,p];
-  const tasks=[statTask(purchaseWindowBaseId,core.stat,base.period),statTask(purchaseWindowCurrentId,core.stat,current.period)];
+  const amountBasis=coreAmountBasis(core);
+  const tasks=[statTask(purchaseWindowBaseId,core.stat,base.period,amountBasis),statTask(purchaseWindowCurrentId,core.stat,current.period,amountBasis)];
   if(!tasks[0]||!tasks[1])continue;
   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks}));
   if(!isDeepStrictEqual(tasks,semantic.tasks))continue;
@@ -247,16 +273,17 @@ export function purchaseStatisticsQuery(proof:PurchaseStatProof,source:Recogniti
    !isDeepStrictEqual(input,{...proof.node.parameters,...proof.node.conditions}))return null;
  const w=window(proof.period.start,proof.period.end);if(!w)return null;
  const s=proof.statistic;
- return {...w,query:readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(s),grouping:isPurchaseExtreme(s)?'operation':'none',comparison:'none',filter:{...w.range,kind:'purchase'},
+ return {...w,query:readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(s,proof.amountBasis),grouping:isPurchaseExtreme(s)?'operation':'none',comparison:'none',filter:{...w.range,kind:'purchase'},
    ...(s==='sum'?{}:{options:{statistic:s,...(isPurchaseExtreme(s)?{topN:1}:{})}})})};
 }
-export function purchaseStatisticsAnswerData(answer:Answer,query:ReturnType<typeof readCapability.parse>,stat:Stat){
- const a=answer.analysis,value=answer.result?.totals[query.metric];
- if(!a||query.metric!==purchaseStatsMetric(stat)||!isDeepStrictEqual(query,answer.query)||!isDeepStrictEqual(query.filter,answer.result?.filter)||
+export function purchaseStatisticsAnswerData(answer:Answer,query:ReturnType<typeof readCapability.parse>,stat:Stat,amountBasis?:PurchaseAmountBasis){
+ const a=answer.analysis,value=answer.result?.totals[query.metric],count=isPurchaseStatCount(stat,amountBasis);
+ if(!a||query.metric!==purchaseStatsMetric(stat,amountBasis)||!isDeepStrictEqual(query,answer.query)||!isDeepStrictEqual(query.filter,answer.result?.filter)||
     answer.result?.comparisonFilter!==null||Object.keys(answer.result.totals).length!==1||a.statistic!==stat||
-    a.unit!==(stat==='sum'?'count':'money')||typeof value!=='string'||!/^(?:0|[1-9][0-9]*)$/u.test(value)||a.sum!==value||
+    a.unit!==(count?'count':'money')||typeof value!=='string'||!/^(?:0|[1-9][0-9]*)$/u.test(value)||a.sum!==value||
     !Number.isSafeInteger(a.count)||a.count<0||a.count>1000||!['sum','mean','median','min','max'].includes(stat)||a.value!==a[stat==='min'?'minimum':stat==='max'?'maximum':stat]||
-    (stat==='sum'?(a.sum!==String(a.count)):a.value===null?a.count!==0:a.count===0||!/^(?:0|[1-9][0-9]*)$/u.test(a.value)))return null;
+    (count?a.sum!==String(a.count):stat==='sum'?a.value!==a.sum||(a.sum==='0')!==(a.count===0):
+     a.value===null?a.count!==0:a.count===0||!/^(?:0|[1-9][0-9]*)$/u.test(a.value)))return null;
  // Only disclose the requested statistic, total/denominator and provenance. Do
  // not call a count an amount or expose unasked extreme individual purchases.
  return {query,analysis:{version:a.version,statistic:stat,unit:a.unit,sum:a.sum,value:a.value,count:a.count,
@@ -279,14 +306,20 @@ export function recognitionPurchaseStatisticMetadata(out:ActualOutput):(Required
   (p.coverage.status==='reconciled')!==(f.quality==='exact')||!object(f.value)||Object.keys(f.value).length!==(isPurchaseExtreme(p.statistic)?3:2)||
   !object(f.value.analysis)||!object(f.value.query))return null;
  const stat=p.statistic;
- if(stat!=='sum'&&stat!=='mean'&&stat!=='median'&&!isPurchaseExtreme(stat)||p.metric!==purchaseStatsMetric(stat)||p.unit!==(stat==='sum'?'count':'RUB')||
+ if(stat!=='sum'&&stat!=='mean'&&stat!=='median'&&!isPurchaseExtreme(stat))return null;
+ const amountBasis=p.amountBasis===explicitPurchaseContributionBasis?explicitPurchaseContributionBasis:undefined;
+ if(Object.hasOwn(p,'amountBasis')&&(!amountBasis||isPurchaseExtreme(stat)||
+    (p.stepId!==purchaseWindowBaseId&&p.stepId!==purchaseWindowCurrentId)))return null;
+ const countUnit=isPurchaseStatCount(stat,amountBasis);
+ if(p.metric!==purchaseStatsMetric(stat,amountBasis)||p.unit!==(countUnit?'count':'RUB')||
   ![p.contributorDigest,p.dependencyDigest,p.fileDigest].every(h=>typeof h==='string'&&/^[a-f0-9]{64}$(?![\s\S])/u.test(h)))return null;
  const {start,end}=p.period, a=f.value.analysis,{version,statistic,unit,sum,value,count,mean,median,minimum,maximum,notes}=a;
  if(typeof start!=='string'||typeof end!=='string'||start>=end||Object.keys(a).length!==11||version!=='cashneuro-analysis/1'||
-  statistic!==stat||unit!==(stat==='sum'?'count':'money')||!unsigned(sum)||!unsigned(value)||typeof count!=='number'||
+  statistic!==stat||unit!==(countUnit?'count':'money')||!unsigned(sum)||!unsigned(value)||typeof count!=='number'||
   !Number.isSafeInteger(count)||count<0||count>1000||minimum!==(stat==='min'?value:null)||maximum!==(stat==='max'?value:null)||
   mean!==(stat==='mean'?value:null)||median!==(stat==='median'?value:null)||!isDeepStrictEqual(notes,f.quality==='partial'?['Полнота выписок не подтверждена.']:[])||
-  f.quality==='partial'&&sum==='0'||(stat==='sum'?sum!==String(count)||value!==sum:!count||BigInt(value)>BigInt(sum)))return null;
+  f.quality==='partial'&&sum==='0'||(countUnit?sum!==String(count)||value!==sum:
+   stat==='sum'?value!==sum||(sum==='0')!==(count===0):!count||BigInt(value)>BigInt(sum)))return null;
  try{
   dateFact({precision:'day',date:start});dateFact({precision:'day',date:end});
   if(stat==='mean'&&String(roundSignedRatio(BigInt(sum),BigInt(count)))!==value)return null;
@@ -294,10 +327,10 @@ export function recognitionPurchaseStatisticMetadata(out:ActualOutput):(Required
   const through=new Date(Date.parse(end)-86400000).toISOString().slice(0,10),display=f.value.purchaseExtrema;
   if(extreme&&(f.quality!=='exact'||typeof p.windowDigest!=='string'||!/^[a-f0-9]{64}$/u.test(p.windowDigest)||
     p.displayDigest!==recognitionDigest(display??null)||!validPurchaseExtrema(display,stat,start,through,value,count)))return null;
-  const query=readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(stat),grouping:extreme?'operation':'none',comparison:'none',
+  const query=readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(stat,amountBasis),grouping:extreme?'operation':'none',comparison:'none',
    filter:{from:start,through:new Date(Date.parse(end)-86400000).toISOString().slice(0,10),kind:'purchase'},...(stat==='sum'?{}:{options:{statistic:stat,...(extreme?{topN:1}:{})}})});
   if(p.queryDigest!==recognitionDigest(query)||!isDeepStrictEqual(f.value.query,query))return null;
-  return {query,...(extreme&&validPurchaseExtrema(display,stat,start,through,value,count)?{purchaseExtrema:display}:{}),analysis:{version,statistic:stat,unit:stat==='sum'?'count':'money',sum,count,value,
+  return {query,...(extreme&&validPurchaseExtrema(display,stat,start,through,value,count)?{purchaseExtrema:display}:{}),analysis:{version,statistic:stat,unit:countUnit?'count':'money',sum,count,value,
    mean:stat==='mean'?value:null,median:stat==='median'?value:null,minimum:stat==='min'?value:null,maximum:stat==='max'?value:null,notes:f.quality==='partial'?['Полнота выписок не подтверждена.']:[]}};
  }catch{return null;}
 }

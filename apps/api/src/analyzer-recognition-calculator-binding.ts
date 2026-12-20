@@ -875,6 +875,11 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(categoryShadow&&!bound.some(x=>x.dischargesCategoryShadow))return unresolved('ambiguous_source');
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
     if(prepayments&&missing.length)return unresolved('loan_prepayment_requires_complete_terms');
+    if(prepayments?.kind==='monthly_range'&&(e.incomplete.length||/[?¿՞؟⁇⁈⁉？]/u.test(t.slice(extent.start,extent.end))||
+      !bound.some(x=>x.key===loanAnnualRate&&x.sourceUnit==='percent_per_year')||
+      !bound.some(x=>x.key===loanPrincipal&&x.sourceUnit==='RUB')||
+      !bound.some(x=>x.key==='loan.months'&&x.sourceUnit==='month')))
+      return unresolved('monthly_prepayment_requires_explicit_fixed_rub_monthly_terms');
     const gapKey=missing[0]?.[0], loanRate=unqualifiedRates.length===1?unqualifiedRates[0]:undefined;
     const frequency=unqualifiedDepositFrequency[0],designDepositFrequency=guideDepositFrequency&&owner==='deposit'&&
       meta.variant==='registered'&&!!frequency&&unqualifiedDepositFrequency.length===1&&missing.length===1&&gapKey==='deposit.capitalization'&&
@@ -986,7 +991,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(prepayments){
       const path=['parameters',loanPrepaymentListKey];
       add(loanPrepaymentListKey+':role','parameter',path,parameters[loanPrepaymentListKey]!,loanPrepaymentListKey,null,prepayments.label);
-      for(const [i,row] of prepayments.rows.entries()){
+      if(prepayments.kind==='monthly_range'){
+        add(loanPrepaymentListKey+':monthly-range','parameter',path,parameters[loanPrepaymentListKey]!,
+          loanPrepaymentListKey,null,prepayments.series);
+      }else for(const [i,row] of prepayments.rows.entries()){
         for(const [role,span,unit] of [
           ['loan.prepayments.month',row.month,'schedule_month_index'],
           ['loan.prepayments.amount',row.amount,'RUB'],

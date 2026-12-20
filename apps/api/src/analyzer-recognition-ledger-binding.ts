@@ -1,5 +1,5 @@
 import {ledgerRefreshParentPin,ledgerRefreshRoot,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
-import {ledgerMerchantRegroupRoot,ledgerMerchantRegroupSource,ledgerMerchantSlot} from './analyzer-recognition-ledger-regroup.ts';
+import {ledgerMerchantRegroupRoot,ledgerMerchantRegroupSource,ledgerMerchantSlot,ledgerMerchantRegroupWholeReport} from './analyzer-recognition-ledger-regroup.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { civilDayWindow,civilDayWindowSurfaces,completedCivilMonthWindow } from '../../../packages/analyzer/src/civil-day-window.ts';
 import { profileCalendar } from '../../../packages/analyzer/src/assistant-plan.ts';
@@ -1035,7 +1035,9 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
         return unresolved('unproved_ledger_merchant_grouping');
       const head=await readHead();
       if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame)||
-       !head.merchantRegroup||head.bankId||head.metric!=='income'&&head.metric!=='expenses')return unresolved('unavailable_ledger_merchant_head');
+       !head.merchantRegroup||head.bankId||head.metric!=='income'&&head.metric!=='expenses'||
+       head.merchantRegroup.fromCategoryReport&&!ledgerMerchantRegroupWholeReport(source.evidence.text,regroup))
+        return unresolved('unavailable_ledger_merchant_head');
       const rejected=rejectPeriod(head.period,currentDay(basis),basis.timezone,budget);
       if(rejected)return unresolved(rejected);
       const change={op:'set',target:ledgerMerchantSlot,value:'merchant'};
@@ -1163,6 +1165,7 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
     const origins: Coverage['origins'][number][] = [{ occurrence: 'scope', kind: 'registered_policy', atom: defaultScope }];
     if(proof.mode==='merchant_regroup'){
       if(!isIssuedRecognitionLedgerHead(head,source.frame)||!head.merchantRegroup||head.bankId||proof.node.id!==ledgerMerchantRegroupRoot||
+       head.merchantRegroup.fromCategoryReport&&!ledgerMerchantRegroupWholeReport(source.evidence.text)||
        !isDeepStrictEqual(proof.node,{...ledgerNode(head.metric,head.period,false,'merchant'),id:ledgerMerchantRegroupRoot}))return false;
       const edit=actual.context as JsonObject,change=(edit.changes as JsonObject[])[0]!;
       claims.push(

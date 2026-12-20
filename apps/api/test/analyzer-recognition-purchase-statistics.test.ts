@@ -129,3 +129,52 @@ test('closed purchase-amount comparison binds separately sourced periods and exa
     {...pairBasis,checkpointMac:'c'.repeat(64)}])assert.equal(bindRecognitionJointPurchasePeriod(source(asked,[],denied),denied,b()),null);
  assert.equal(bindRecognitionJointPurchasePeriod(source(asked,[{role:'merchant',name:'средний чек',id:'merchant'}],pairBasis),pairBasis,b()),null);
 });
+
+test('one explicit included gross contribution supports the same money statistic across two complete independent periods',()=>{
+ const period=[{start:'2024-01-01',end:'2024-02-01'},{start:'2024-03-01',end:'2024-04-01'}];
+ const window=(start:string,end:string)=>({range:{from:start,through:new Date(Date.parse(end)-86400000).toISOString().slice(0,10)},period:{start,end}});
+ for(const [text,stat] of [
+  ['Сравни суммарный вклад покупок в расходы до возвратов за январь 2024 и за март 2024','sum'],
+  ['Сопоставь медианный вклад покупки в расходы до возвратов за март 2024 относительно января 2024','median'],
+  ['Сравни средний вклад покупки в расходы до возвратов с 1 по 31 января 2024 и с 1 по 31 марта 2024','mean'],
+ ] as const){
+  const issuedSource=source(text,[],pairBasis),pair=bindRecognitionJointPurchasePeriod(issuedSource,pairBasis,b());
+  assert.ok(pair,text);assert.ok(pair.every(isPurchaseWindowComparisonStat));assert.ok(pair.every(p=>!isJointPurchaseCountMean(p)));
+  const plan={...issuedSource.frame,nodes:pair.map(p=>p.node),bindings:[],blocked:[],pruned:[],visibleRoots:pair.map(p=>p.node.id),
+   plan:{outputs:pair.map(p=>({ref:p.node.id,output:'result.display'}))}} as unknown as SealedRecognitionPlan;
+  for(const [i,p] of pair.entries()){
+   assert.equal(p.amountBasis,'included_gross_expense_contribution');
+   assert.equal(p.statistic,stat);assert.deepEqual(p.period,period[i]);
+   assert.equal(p.node.parameters?.['analysis.metric'],'gross_expenses');
+   assert.equal(text.slice(p.obligations.find(x=>x.atom.role==='metric')!.start,p.obligations.find(x=>x.atom.role==='metric')!.end),'в расходы до возвратов');
+   const input={...p.node.parameters,...p.node.conditions};
+   const query=purchaseStatisticsQuery(p,issuedSource,plan,p.node.id,input,window)?.query;
+   assert.equal(query?.metric,'gross_expenses');assert.equal(query.filter.kind,'purchase');
+   assert.equal(query.options?.statistic,stat==='sum'?undefined:stat);
+   assert.equal(purchaseStatisticsQuery(p,issuedSource,plan,p.node.id,{...input,'analysis.metric':'operation_count'},window),null);
+  }
+  retireRecognitionExtractionSource(issuedSource);
+  assert.equal(isIssuedPurchaseStat(pair[0],issuedSource),false);
+ }
+});
+test('retaining the same purchase measure refuses alternative definitions, unverified scope and mixed statistics',()=>{
+ for(const text of [
+  'Сравни средний вклад покупки в расходы до возвратов за январь 2024 и медианный вклад покупки в расходы до возвратов за март 2024',
+  'Сравни суммарный вклад покупок в расходы до возвратов за январь 2024 и полную сумму покупок за март 2024',
+  'Сравни суммарный вклад покупок в расходы после возвратов за январь 2024 и за март 2024',
+  'Сравни суммарный вклад покупок в расходы за январь 2024 и за март 2024',
+  'Сравни суммарный вклад покупок в расходы до возвратов за январь 2024 и за март 2024 по Т-Банку',
+  'Сравни «суммарный вклад покупок в расходы до возвратов» за январь 2024 и за март 2024',
+  'Сравни сумму всей операции покупки за январь 2024 и за март 2024',
+  'Сравни суммарный вклад покупок в расходы до возвратов за январь 2024 и с 15 января по 1 марта 2024',
+  'Сравни средний вклад покупок в расходы до возвратов за январь 2024 и за март 2024',
+  'Сравни суммарный вклад покупок в расходы до возвратов за январь 2024 относительно моего прошлого отчёта',
+ ]){
+  assert.equal(bindRecognitionJointPurchasePeriod(source(text,[],pairBasis),pairBasis,b()),null,text);
+ }
+ const clean='Сравни суммарный вклад покупок в расходы до возвратов за январь 2024 и за март 2024';
+ for(const altered of [{...pairBasis,globalScope:'restricted'},{...pairBasis,checkpointHead:'older-chat-head'},
+    {...pairBasis,checkpointMac:'c'.repeat(64)}]){
+  assert.equal(bindRecognitionJointPurchasePeriod(source(clean,[],altered),altered,b()),null);
+ }
+});

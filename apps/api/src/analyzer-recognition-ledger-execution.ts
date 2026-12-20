@@ -3,7 +3,7 @@ import {jointEligiblePurchaseUniverse} from './analyzer-recognition-joint-purcha
 import {isSharedLedgerPeriodStep} from './analyzer-recognition-shared-ledger-period.ts';
 import {isIssuedRecognitionPhysicalFlow,observeRecognitionPhysicalFlow,physicalFlowLocator,recognitionPhysicalFlowQuery,type PhysicalFlowProof} from './analyzer-recognition-physical-flow.ts';
 import {projectPurchaseExtrema} from './analyzer-recognition-purchase-extrema.ts';
-import {isPurchaseExtreme,isExtraStatExecution,isJointPurchaseCountMean,isPurchaseWindowComparisonStat,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
+import {isPurchaseExtreme,isExtraStatExecution,isPurchaseStatCount,isJointPurchaseCountMean,isPurchaseWindowComparisonStat,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
 import type { ObservePurchaseStatistic,ObserveMetricContributors, ObservePurchaseContributors, PurchaseMetricRow } from '../../../packages/analyzer/src/analysis.ts';
 import { metricContributorDigest } from './analyzer-recognition-metric-selection.ts';
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
@@ -307,11 +307,11 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
               if(bankId===bank){observed.bank=bankId;capture(value);}
             }}:{observeMetricContributors:capture}):{}) }, dataset);
         const value = answer.result?.totals[query.metric], analysis = answer.analysis;
-        const statsData=stats&&stat?purchaseStatisticsAnswerData(answer,query,stat.statistic):null;
+        const statsData=stats&&stat?purchaseStatisticsAnswerData(answer,query,stat.statistic,stat.amountBasis):null;
         const dailyDisplay = daily ? verifiedDailyMeanDisplay(answer,range) : null;
         const weekpartDisplay=weekpart?weekpartAnswerWitness(answer,query,weekpart):null;
         if (answer.generation !== generation || answer.revision !== dataRevision ||
-            typeof value !== 'string' || !integer.test(value) || readCapability.factUnit(query.metric) !== (stats&&stat?.statistic==='sum'?'operation_count':'minor_rub') ||
+            typeof value !== 'string' || !integer.test(value) || readCapability.factUnit(query.metric) !== (stats&&stat&&isPurchaseStatCount(stat.statistic,stat.amountBasis)?'operation_count':'minor_rub') ||
             !analysis || !isDeepStrictEqual(answer.query, query) ||
             (weekpart ? !weekpartDisplay : stats ? !statsData : daily ? !dailyDisplay || dailyDisplay.analysis.calendarDays!==verifiedDays :
               analysis.statistic !== 'sum' || analysis.unit !== 'money' || analysis.value !== value ||
@@ -384,7 +384,8 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
           const provenance={locator:purchaseStatsLocator,owner:'ledger',flow:'purchase_statistic',source:'workspace_ledger',scope:'known_workspace_accounts',
             ...(certified&&(purchaseExtrema||isPurchaseWindowComparisonStat(stat))?{windowDigest:certified.manifest.digest}:{}),
             ...(purchaseExtrema?{displayDigest:recognitionDigest(purchaseExtrema)}:{}),
-            unit:stat.statistic==='sum'?'count':'RUB',period,statistic:stat.statistic,metric:query.metric,
+            ...(stat.amountBasis?{amountBasis:stat.amountBasis}:{}),
+            unit:isPurchaseStatCount(stat.statistic,stat.amountBasis)?'count':'RUB',period,statistic:stat.statistic,metric:query.metric,
             basisDigest,planDigest:plan.planDigest,stepId,registryHash:plan.registryHash,inputDigest,queryDigest:recognitionDigest(query),
             dataRevision,accessRevision,coverage,contributorDigest:recognitionDigest(seen.operationIds),
             dependencyDigest:recognitionDigest(dep),fileDigest:recognitionDigest(statementFileIds)};

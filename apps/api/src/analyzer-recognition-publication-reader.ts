@@ -1,5 +1,5 @@
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
-import {hasLedgerMerchantRegroup,ledgerMerchantPopulation,ledgerMerchantRegroupKeepsBasis,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
+import {hasLedgerMerchantRegroup,ledgerCategoryRegroupParent,ledgerMerchantPopulation,ledgerMerchantRegroupKeepsBasis,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource,ledgerMerchantRegroupWholeReport} from './analyzer-recognition-ledger-regroup.ts';
 import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
@@ -627,9 +627,19 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const ledgerMerchantRegroupRecipeFromPublication=(prior:Awaited<ReturnType<typeof readRawPublication>>,basis:JsonObject):RecognitionLedgerHead|null=>{
   if(prior.callState||prior.stored.reply.result.understandingCalls!==0||prior.stored.reply.answer.mode!=='deterministic'||
-   !prior.currentLedgerWindowPolicy||ledgerRefreshRows.has(prior)||!ledgerMerchantRegroupKeepsBasis(prior.recordedBasis,basis))return null;
+   !prior.currentLedgerWindowPolicy||ledgerRefreshRows.has(prior)||!ledgerMerchantRegroupKeepsBasis(prior.recordedBasis,basis)||
+   prior.checkpoint.head!==basis.checkpointHead||prior.checkpoint.mac!==basis.checkpointMac)return null;
   const recipe=ledgerRecipeFromPublication(prior);
-  if(!recipe||recipe.bankId||recipe.metric!=='income'&&recipe.metric!=='expenses')return null;
+  if(!recipe){
+   // Non-deterministic publication here is the explicitly mounted,
+   // certificate-free Recognition HTTP test path, not the ordinary analyzer.
+   if(deterministic||prior.recordedBasis.checkpointHead!==null||prior.recordedBasis.checkpointMac!==null)return null;
+   return ledgerCategoryRegroupParent(prior.stored.staged,prior.stored.reply.answer,prior.stored.reply.result.status,{
+    basisDigest:prior.recordedBasisDigest,generation:scope.generation,dataRevision:prior.expected.dataRevision,
+    accessRevision:prior.expected.accessRevision,computedAt:prior.recordedAt,registryHash:recognitionWire.registryHash,
+    transactionsDigest:prior.transactionDependencyDigest,statementFilesDigest:prior.statementDependencyDigest});
+  }
+  if(recipe.bankId||recipe.metric!=='income'&&recipe.metric!=='expenses')return null;
   const fact=prior.stored.staged.execution?.outputs[0]?.outputs[0]?.fact;
   if(!fact||fact.quality==='unavailable')return null;
   const analysis=fact.provenance.totalAnalysis,coverage=fact.provenance.coverage;
@@ -827,8 +837,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     !ledgerMerchantRegroupSource(row.request.body.text))return fail('AI_STATE_CHANGED');
    const parent=await readAtCheckpoint(db,pin,false,true);
    const recipe=parent&&ledgerMerchantRegroupRecipeFromPublication(parent,verified.recordedBasis);
-   if(!recipe||!ledgerMerchantRegroupKeepsPopulation(staged,recipe,{transactionsDigest:verified.transactionDependencyDigest,
-    statementFilesDigest:verified.statementDependencyDigest,hasDependencies:verified.hasDependencies}))return fail('AI_STATE_CHANGED');
+   if(!recipe||recipe.merchantRegroup?.fromCategoryReport&&!ledgerMerchantRegroupWholeReport(row.request.body.text)||
+    !ledgerMerchantRegroupKeepsPopulation(staged,recipe,{transactionsDigest:verified.transactionDependencyDigest,
+     statementFilesDigest:verified.statementDependencyDigest,hasDependencies:verified.hasDependencies}))return fail('AI_STATE_CHANGED');
   }
   if(verified.stored.reply.answer.followUp===true&&staged.outcomes.length===3&&
      staged.outcomes.some(o=>o.nodes?.some(n=>n.operation==='compare'))){
