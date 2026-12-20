@@ -132,7 +132,7 @@ function cli(args) {
   // failure also exits 2, so the parsed, signed-source joined report matters.
   if(child.status!==2||!child.stdout?.trim()) {
    let reason;try{reason=JSON.parse(child.stderr.trim()).reason;}catch{}
-   if(/^PUBLIC_10A_[A-Z0-9_]+$/.test(reason??''))throw Error(reason);
+   if(/^(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+$/u.test(reason??''))throw Error(reason);
    fail('RUNNER_UNAVAILABLE');
   }
   const report=JSON.parse(child.stdout),receipt={version:'cashneuro-public-10a-batch-observation/1',target:t,
@@ -149,5 +149,5 @@ function cli(args) {
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{const value=cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--next','--run-local'].includes(process.argv[2]))process.exitCode=2;}
  catch(e){console.error(JSON.stringify({version:'cashneuro-public-10a-plan-error/1',status:'NOT_RUN',admission:'BLOCKED',
-  reason:/^PUBLIC_10A_[A-Z0-9_]+$/.test(e?.message)?e.message:'PUBLIC_10A_PREPARATION_FAILED'}));process.exitCode=2;}
+  reason:/^(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+$/u.test(e?.message)?e.message:'PUBLIC_10A_PREPARATION_FAILED'}));process.exitCode=2;}
 }

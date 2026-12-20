@@ -62,7 +62,8 @@ export async function inspectAuthenticSavedView(db:PoolClient,key:Uint8Array,inp
  view:RecognitionSavedView;stagesForChild:number;
 }){
  const {scope,body,priorBody,parentBody,visible,parentVisible,view}=input;
- if(!scope.ownerId.startsWith('public-cash-')&&!scope.ownerId.startsWith('synthetic-loan-chart-'))return denied();
+ if(!scope.ownerId.startsWith('public-cash-')&&!scope.ownerId.startsWith('synthetic-loan-chart-')&&
+   !scope.ownerId.startsWith('public-10a-'))return denied();
  if(![body,priorBody,parentBody].every(p=>id.test(p.id)&&id.test(p.chatId)&&id.test(p.chatEpoch)&&id.test(p.generation)&&
    p.chatId===scope.chatId&&p.chatEpoch===scope.chatEpoch&&p.generation===scope.generation&&p.globalRevision===body.globalRevision&&
    typeof p.text==='string'&&p.text.length>0&&p.text.length<=2000)||[priorBody.id,parentBody.id].includes(body.id)||input.stagesForChild!==0)

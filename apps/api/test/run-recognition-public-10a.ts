@@ -17,6 +17,8 @@ import { createRecognitionHttpTestRuntime } from '../src/analyzer-recognition-en
 import type { RecognitionHttpStageObservation } from '../src/analyzer-recognition-engine.ts';
 import { deterministicRecognitionOperations } from '../src/analyzer-next-store.ts';
 import { recognitionWire } from '../src/analyzer-recognition-wire.ts';
+import { inspectRecognitionSavedViewStaging } from '../src/analyzer-recognition-saved-view-receipt.ts';
+import type { NextRecognitionPublicationReply } from '../src/analyzer-next-store.ts';
 import { hashPassword, token } from '../src/crypto.ts';
 import { financeProfile } from '../src/finance-profile.ts';
 import { inspectPublic10aEmpty } from './recognition-public-10a-empty.ts';
@@ -26,6 +28,7 @@ import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
 import { beginLocalRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
+import { inspectAuthenticSavedView } from './recognition-saved-view-diagnostic.ts';
 import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSealedDataset, public10aSignInAddress } from './recognition-public-10a-selection.ts';
 
 const repo=realpathSync(fileURLToPath(new URL('../../../',import.meta.url)));
@@ -133,6 +136,8 @@ async function run(args:string[]){
       if(chat.statusCode!==200)throw Error('PUBLIC_10A_CHAT_UNAVAILABLE');
       const c=chat.json() as {id:string;chatEpoch:string};
       let priorBlocked=false;
+      const seen=new Map<string,{body:Parameters<typeof beginLocalRecognitionHttpObservation>[2];reply:NextRecognitionPublicationReply}>();
+      let prior:Parameters<typeof beginLocalRecognitionHttpObservation>[2]|undefined;
       for(const row of entry.turns){
         if(priorBlocked){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'PRIOR_TURN_UNAVAILABLE'});continue;}
         // The application receives only the frozen utterance and authenticated
@@ -143,7 +148,21 @@ async function run(args:string[]){
         const response=await call('/finance/analyzer-task',payload,address,cookie);
         if(attempts)throw Error('PUBLIC_10A_PROVIDER_DISALLOWED');
         if(response.statusCode!==200){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'HTTP_UNAVAILABLE',httpStatus:response.statusCode});priorBlocked=true;continue;}
-        const completed=await finish(response,stages.get(payload.id));stages.delete(payload.id);
+        const completed=await finish(response,stages.get(payload.id),async(stored,publication,visible,stageCount)=>{
+          const marked=inspectRecognitionSavedViewStaging(stored.staged,publication);
+          const parent=marked.status==='marked_view'?seen.get(marked.receipt.parent.head):undefined;
+          if(!prior||!parent||marked.status!=='marked_view')return false;
+          const scope={ownerId:actor,chatId:c.id,chatEpoch:c.chatEpoch,generation:workspace.generation},priorBody=prior;
+          try{
+            await within(db=>inspectAuthenticSavedView(db,config.wrappingKey,{scope,body:payload,priorBody,
+              parentBody:parent.body,visible,parentVisible:parent.reply,view:marked.receipt.view,stagesForChild:stageCount}));
+          }catch(error){
+            if(error instanceof Error&&error.message==='SAVED_VIEW_DIAGNOSTIC_UNVERIFIED')
+              throw Error('PUBLIC_10A_SAVED_VIEW_UNVERIFIED');
+            throw error;
+          }
+          return true;
+        });stages.delete(payload.id);
         const readOnlyAttestation=await finishEffects(completed.evidence);
         const actualSeal=await inspect();
         if(actualSeal?.sealSha256!==workspace.sealSha256||completed.financialBeforeHash!==completed.financialAfterHash)
@@ -159,12 +178,15 @@ async function run(args:string[]){
           ...(selection&&seal&&row.expected.selection!==undefined?{selectionCoverage:{selection,seal}}:{})}});
         observedTurns++;
         const route=completed.evidence.stageJournal.localRouteTrace;
-        if(!route){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}
-        localRouteTurns++;
+        const view=completed.evidence.stageJournal.verifiedSavedView===true;
+        if(!route&&!view){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}
+        if(route)localRouteTurns++;
+        prior=payload;
+        seen.set(payload.id,{body:payload,reply:completed.evidence.visibleResponse.body});
         const checks=recognitionLegacyAssertions(row,completed.evidence.visibleResponse.body);
         const failed=checks.filter(check=>check.status==='FAIL').map(check=>check.id);
         notes.push({caseId:entry.caseId,turn:row.turn,outcome:failed.length?'LEGACY_ASSERTIONS_FAIL':'CAPTURED_NOT_GRADED',
-          route:route.path,oldChecks:checks.length,failed});
+          ...(route?{route:route.path}:{reason:'VERIFIED_SAVED_VIEW_PRESENTATION_ONLY'}),oldChecks:checks.length,failed});
       }
     }
     const index=capture.finish();

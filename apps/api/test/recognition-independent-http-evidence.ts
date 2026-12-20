@@ -49,6 +49,8 @@ async function financeSnapshot(owner: Pick<Pool, 'query'>, actor: string) {
 }
 
 type ObservedLane = 'local' | 'synthetic_parser';
+type VerifyView = (stored: Committed['stored'], publication: RecognitionPublicationReceipt,
+ observed: NextRecognitionPublicationReply, stageCount: number) => Promise<boolean>;
 
 function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane: ObservedLane,
  publication: RecognitionPublicationReceipt, staged: NextRecognitionStaged) {
@@ -105,7 +107,7 @@ async function beginRecognitionHttpObservation(
  const financialBeforeHash = await financeSnapshot(owner, actor);
  let finished = false;
  const start = performance.now(); // after before-state collection, immediately before the fixture sends HTTP
- return async (response: HttpObservation, stages: readonly RecognitionHttpStageObservation[] = []) => {
+ return async (response: HttpObservation, stages: readonly RecognitionHttpStageObservation[] = [], verifyView?: VerifyView) => {
   const durationMs = performance.now()-start; // before any post-response DB reads
   if (finished || response.statusCode !== 200) return invalid();
   finished = true;
@@ -126,11 +128,15 @@ async function beginRecognitionHttpObservation(
   const row = rows[0], staged = row?.stored?.staged, publication = row?.publication;
   if (rows.length !== 1 || row?.state !== 'completed' || !row.clock || !row.timezone ||
       row.callCount !== dispatches || row.reservationCount !== dispatches ||
-      !staged || !isDeepStrictEqual(row.reply, observed) || !isDeepStrictEqual(row.stored.reply, observed) ||
+      !staged || !isDeepStrictEqual(row.reply, row.stored.reply) ||
       publication?.version !== recognitionPublicationVersion || publication.requestId !== request.id ||
       publication.sourceDigest !== recognitionDigest(request.text) ||
       publication.resultDigest !== recognitionDigest(row.stored) ||
       publication.planDigest !== observed.result.planDigest || staged.planDigest !== observed.result.planDigest) return invalid();
+  // Saved views return a current projection of a signed parent. The child's
+  // own signed receipt stores a descriptor and a redacted answer.
+  const savedView = !isDeepStrictEqual(row.reply, observed);
+  if(savedView&&(lane!=='local'||!verifyView||!await verifyView(row.stored,publication,observed,stages.length)))return invalid();
 
   const {coordinatorTrace,...artifacts} = matchingStages(stages, lane, publication, staged);
   const localRouteTrace=lane==='local'&&artifacts.plan&&artifacts.semantic&&coordinatorTrace?
@@ -146,6 +152,7 @@ async function beginRecognitionHttpObservation(
     visibleResponse: { httpStatus: response.statusCode, body: observed },
     stageJournal: { requestState: row.state, observedCallReceipts: row.callCount, observedReservations: row.reservationCount,
      publication, outcomes: staged.outcomes, observedLane: lane,
+     ...(savedView ? { verifiedSavedView:true as const } : {}),
      ...(coordinatorTrace?{coordinatorTrace}:{}), ...(localRouteTrace?{localRouteTrace}:{}),
      ...(lane==='synthetic_parser' ? { simulationUsage: { tokenIn: null, tokenOut: null, costRub: null } } : {}) },
     ...artifacts,
