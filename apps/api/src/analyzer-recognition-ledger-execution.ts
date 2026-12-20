@@ -20,6 +20,9 @@ import type { NextRecognitionStoreContext } from './analyzer-next-store.ts';
 import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import { compareCompleteRecognitionCategoryPartitions } from './analyzer-recognition-category-comparison-evidence.ts';
+import { createOperationSelector } from '../../../packages/finance-core/src/operations.ts';
+import type { RecognitionCategoryIdentityRow } from './analyzer-recognition-ledger-category.ts';
 import { recognitionMerchantCaptionCoverage,merchantLedgerDisplayLocator,categoryLedgerDisplayLocator,categoryLedgerGrouping,categoryRecognitionQuery,verifiedCategoryLedgerDisplay } from './analyzer-recognition-ledger-category.ts';
 import { dailyLedgerDisplayLocator, dailyLedgerExecutionKey, dailyRecognitionQuery,
   proveRecognitionDailyCalendarDays, verifiedDailyMeanDisplay } from './analyzer-recognition-ledger-daily.ts';
@@ -42,6 +45,10 @@ type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutpu
   readVerifiedRootLineages(plan: SealedRecognitionPlan, ids: readonly string[]): Promise<ReadonlyMap<string, RootLineage> | null>;
   readVerifiedDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
   readVerifiedStatementDependencies(plan: SealedRecognitionPlan): Promise<readonly string[] | null>;
+  /** Nonactive comparison evidence. No active runtime supplies the private observation option. */
+  readVerifiedExactCategoryComparison(plan:SealedRecognitionPlan,budget:RecognitionWorkBudget):
+    Promise<ReturnType<typeof compareCompleteRecognitionCategoryPartitions>>;
+
 };
 type Context = Pick<NextRecognitionStoreContext, 'basis' | 'within' | 'readRecognitionExtraction' | 'readExactLedgerCalendar'>;
 const sumKey = recognitionExecutionKey({ action: 'compute', subject: 'report', operation: 'sum' });
@@ -107,7 +114,8 @@ function ledgerWindow(start:unknown,end:unknown){
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
 export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences: RecognitionExtractionSource | false = false,
-  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:(stepId:string)=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null,weekpartGrant?:(stepId:string)=>RecognitionWeekpartLeaf|null): Ports {
+  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:(stepId:string)=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null,weekpartGrant?:(stepId:string)=>RecognitionWeekpartLeaf|null,
+  observeExactCategoryComparison?:RecognitionExtractionSource): Ports {
   const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -132,9 +140,21 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
   // The exact window is retained only for an explicitly enabled reference issuer.
   const referenceWindows = certifyExactReferences && readExactLedgerCalendar
     ? new WeakMap<Receipt, Readonly<{ range: DayRange; evidence: ExactReferenceEvidence }>>() : null;
-  const exactInvocations = referenceWindows ? new WeakMap<SealedRecognitionPlan, Set<string>>() : null;
   const exactChecked = referenceWindows ? new WeakMap<Receipt, Receipt>() : null;
   const exactLineage = referenceWindows ? new WeakMap<Receipt, RootLineage>() : null;
+  const groupWitnesses=observeExactCategoryComparison&&readExactLedgerCalendar&&!certifyExactReferences&&!inherited?
+    new WeakMap<Receipt,Readonly<{window:DayRange;certified:ExactCalendar;contributorDigest:string;metric:'income'|'expenses';
+      totalMinor:string;rows:readonly RecognitionCategoryIdentityRow[]}>>():null;
+  const exactInvocations=referenceWindows||groupWitnesses?new WeakMap<SealedRecognitionPlan,Set<string>>():null;
+  const verifiedGroupReceipts=groupWitnesses?new WeakSet<Receipt>():null;
+
+  const categoryPopulationDigest=(data:Awaited<ReturnType<typeof operationsDataset>>,range:DayRange,ids:readonly string[],work:RecognitionWorkBudget)=>{
+    if(ids.length)return recognitionExpenseLoanContributorDigest(data,range,ids,work);
+    // Exact empty is a proof of an empty scoped population, not a null
+    // dependency list produced by refusal or a missing statement.
+    work.tick(data.operations.length+1);
+    return createOperationSelector(data.operations,data.state)(range).length?null:recognitionDigest([]);
+  };
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
   const verified = new WeakMap<SealedRecognitionPlan, Map<string, RootLineage>>();
   const ports: Ports = {
@@ -163,6 +183,49 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       if (!byStep) return null;
       return within(async () => Object.freeze([...new Set([...byStep.values()].flatMap(row => row.statements))].sort()));
     },
+    async readVerifiedExactCategoryComparison(plan,budget){
+      if(!groupWitnesses||!observeExactCategoryComparison||!readExactLedgerCalendar||
+        !isIssuedRecognitionExtractionSource(observeExactCategoryComparison)||
+        plan.basisDigest!==basisDigest||plan.requestId!==observeExactCategoryComparison.frame.requestId||
+        plan.sourceDigest!==observeExactCategoryComparison.frame.sourceDigest||
+        plan.plan.steps.length!==2||plan.bindings.length||plan.blocked.length||plan.pruned.length||
+        plan.visibleRoots.length!==2||plan.plan.outputs.length!==2)return null;
+      const records=plan.visibleRoots.map((id,i)=>{
+        const record=issued.get(plan)?.get(id),witness=record&&groupWitnesses.get(record.receipt);
+        const fact=record?.receipt.outputs[recognitionResultKey],lineage=verified.get(plan)?.get(id),step=plan.plan.steps[i];
+        return step?.id===id&&record&&witness&&verifiedGroupReceipts?.has(record.receipt)&&lineage&&fact?.quality==='exact'&&!fact.referenceEligible&&
+          fact.provenance.dependencyDigest===recognitionDigest(lineage.transactions)&&
+          isDeepStrictEqual(record.dependencyIds,lineage.transactions)&&isDeepStrictEqual(record.statementFileIds,lineage.statements)&&
+          isDeepStrictEqual(plan.plan.outputs[i],{ref:id,output:recognitionResultKey})?{record,witness,lineage}:null;
+      });
+      const [a,b]=records;
+      if(!a||!b||a.witness.metric!==b.witness.metric||
+        !(a.witness.window.through<b.witness.window.from||b.witness.window.through<a.witness.window.from))return null;
+      return within(async db=>{
+        const current=await operationsDataset(db,ownerId);
+        if(current.state.generation!==generation||current.state.revision!==dataRevision)return null;
+        // Supplementary import dependencies need the same current check as
+        // the statement windows. Provenance digests alone do not authorize a file.
+        const files=[...new Set([...a.lineage.statements,...b.lineage.statements])].sort();
+        if(!files.length||files.length>2000)return null;
+        budget.tick(files.length);
+        const liveFiles=await db.query(`SELECT f.id FROM finance.ingestion_file f JOIN finance.ingestion_batch b
+          ON (b.user_id,b.id)=(f.user_id,f.batch_id)
+          WHERE f.user_id=$1 AND f.id=ANY($2::uuid[]) AND b.generation=$3 AND NOT f.blocked AND f.cancelled_at IS NULL
+          AND b.status IN ('completed','partial') ORDER BY f.id FOR SHARE OF f,b`,[ownerId,files,generation]);
+        if(liveFiles.rowCount!==files.length)return null;
+        for(const {record,witness,lineage} of [a,b]){
+          budget.tick();
+          if(issued.get(plan)?.get(record.receipt.stepId)!==record||
+            categoryPopulationDigest(current,witness.window,lineage.transactions,budget)!==witness.contributorDigest)return null;
+          const declared=await readStatementCoverageWithLineage(db,ownerId,current,witness.window);
+          const again=await readExactLedgerCalendar(db,witness.window,current,declared);
+          if(!again||!isDeepStrictEqual(witness.certified,again))return null;
+        }
+        if(!isIssuedRecognitionExtractionSource(observeExactCategoryComparison))return null;
+        return compareCompleteRecognitionCategoryPartitions(a.witness,b.witness,budget);
+      });
+    },
     async invoke(step, execution, sources, plan, budget) {
       const sealedStep = plan.plan.steps.find(candidate => candidate.id === step.id);
       if (!sealedStep || recognitionStepDescriptor(plan, sealedStep) !== execution || !isDeepStrictEqual(step, sealedStep) ||
@@ -179,6 +242,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       const extracted = await readRecognitionExtraction(budget);
       if (extracted.status !== 'issued' || !isIssuedRecognitionExtractionSource(extracted.source) ||
           referenceWindows && extracted.source !== certifyExactReferences ||
+          groupWitnesses && extracted.source !== observeExactCategoryComparison ||
           extracted.source.frame.requestId !== plan.requestId || extracted.source.frame.sourceDigest !== plan.sourceDigest ||
           extracted.source.frame.basisDigest !== plan.basisDigest) throw new TypeError('ANALYZER_LEDGER_SOURCE_MISMATCH');
       const selected = new Set([...plan.plan.outputs.filter(row => row.ref === stepId).map(row => row.output),
@@ -336,7 +400,10 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         if((amount||physical)&&(!isDeepStrictEqual(answer.result?.filter,query.filter)||answer.result?.comparisonFilter!==null||
            !answer.result||Object.keys(answer.result.totals).length!==1))return unavailable(physical?'ledger_physical_result_scope':'ledger_purchase_amount_result_scope');
         if(grouped&&value==='0'&&coverage.status!=='reconciled')return unavailable('ledger_unverified_zero');
-        const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status,grouped):null;
+        let identityRows:readonly RecognitionCategoryIdentityRow[]|undefined;
+        const captureGroups=groupWitnesses&&grouped==='category'&&certified&&selected.size===1&&selected.has(recognitionResultKey)
+          ?(rows:readonly RecognitionCategoryIdentityRow[])=>{identityRows=rows;}:undefined;
+        const groupedDisplay=grouped?verifiedCategoryLedgerDisplay(answer,range,coverage.status,grouped,captureGroups):null;
         if(grouped&&!groupedDisplay)return unavailable('ledger_category_partition_unavailable');
         // The operations dataset carries live import lineage even when a file
         // lacks statement-period metadata. A cancellation can update a
@@ -468,7 +535,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             daily ? {locator:dailyLedgerDisplayLocator} : grouped ? {locator:grouped==='merchant'?merchantLedgerDisplayLocator:categoryLedgerDisplayLocator} :
             {totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count }}),
           dependencyDigest: recognitionDigest([...dependencyIds].sort()) };
-        return emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
+        const receipt=emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
           { quality, value, type: 'money', role: 'money', referenceEligible: exact&&!bank&&!isSharedLedgerPeriodStep(stepId), provenance } :
           { quality, value: amount&&adapter ? {query,analysis:{version:'cashneuro-analysis/1',statistic:'sum',unit:'money',
              value,sum:value,count:analysis.count,mean:null,median:null,minimum:null,maximum:null,
@@ -477,6 +544,13 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             { metric: query.metric, totalMinor: value, period, coverage, scope: 'known_workspace_accounts' },
             type: 'display_result', role: 'display', referenceEligible: false, provenance }])),
           Object.freeze([...dependencyIds]), statementFileIds, selection, exactWindow);
+        if(groupWitnesses&&identityRows&&exact&&certified&&certified.manifest.fileIds.length&&
+          (query.metric==='income'||query.metric==='expenses')){
+          const contributorDigest=categoryPopulationDigest(dataset,range,dependencyIds,budget);
+          if(contributorDigest)groupWitnesses.set(receipt,freezeRecognitionValue({window:range,certified,metric:query.metric,
+            totalMinor:value,rows:identityRows,contributorDigest}));
+        }
+        return receipt;
       });
     },
     async verifyResult(result, step, execution, plan) {
@@ -498,6 +572,8 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         if (!verified.has(plan)) verified.set(plan, new Map());
         const lineage = Object.freeze({ transactions: record.dependencyIds, statements: record.statementFileIds, selection:record.selection });
         verified.get(plan)!.set(result.stepId, lineage);
+        if(groupWitnesses?.has(record.receipt)&&descriptor.key===recognitionResultKey&&fact.quality==='exact')
+          verifiedGroupReceipts?.add(record.receipt);
         if (exactLineage && referenceWindows?.has(record.receipt) && descriptor.key === totalKey && fact.quality === 'exact')
           exactLineage.set(record.receipt, lineage);
       }

@@ -9539,3 +9539,106 @@ test('grouped-period edit preserves the authenticated dimension, recomputes only
   assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
  assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
 });
+
+test('draft exact category comparison joins private keys in two owned windows and publishes nothing through ordinary HTTP',async t=>{
+ const {proveCategoryComparisonCandidate,inspectCandidateCategoryComparison}=await import('./recognition-category-comparison-candidate.ts');
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const user='draft-category-period-comparison',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/draft-category-period-comparison'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const server=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>server.close());
+ const out=await createServer({...realm,analyzerNextEmails:['second@example.test']},createRecognitionHttpTestRuntime());t.after(()=>out.close());
+ const fixture=await within(user,async db=>{
+  const jan=await seedSyntheticMetricStatementMonth(db,user,authority,'01','all',[
+    {amountMinor:'-60000',kind:'purchase',role:'expense',merchantText:'Одна касса'},
+    {amountMinor:'10000',kind:'refund',role:'expense',merchantText:'Частичный возврат'},
+    {amountMinor:'-60000',kind:'purchase',role:'expense',merchantText:'Та же касса'},
+  ]);
+  const mar=await seedSyntheticMetricStatementMonth(db,user,authority,'03','all',[
+    {amountMinor:'-80000',kind:'purchase',role:'expense',merchantText:'Другая касса'},
+    {amountMinor:'-20000',kind:'purchase',role:'expense',merchantText:'Одна касса'},
+  ]);
+  const may=await seedSyntheticMetricStatementMonth(db,user,authority,'05','one',[
+    {amountMinor:'-6700',kind:'purchase',role:'expense',merchantText:'Только май'},
+  ]);
+  const labels=['Общая категория','Только январь','Только март','Только май'];
+  const ids=labels.map(()=>randomUUID());
+  for(const [i,id] of ids.entries())await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense')",[user,id,labels[i]]);
+  for(const [id,index] of [...jan.transactionIds.map((id,i)=>[id,i<2?0:1] as const),
+    ...mar.transactionIds.map((id,i)=>[id,i===0?0:2] as const),[may.transactionId,3] as const]){
+   const w=await financeView(db,user);
+   await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+    intent:{kind:'operation',id,patch:{categoryId:ids[index]!,subcategoryId:null}}});
+  }
+  return {jan,mar,may,ids};
+ });
+ const zeroFiles=await seedEmptyCoverage('2024-06-01','2024-06-30',true,user);
+ const sessions=await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user]);
+ assert.equal(sessions.rows.length,1);
+ const authorize=withNextPublicationSession(async db=>{
+  const guard=nextPublicationSessionGuard(authorize,user);assert.ok(guard);await guard(db);
+ },user,sessions.rows[0]!.id);
+ const j='январь 2024 года',m='март 2024 года',a='апрель 2024 года',y='май 2024 года',z='июнь 2024 года';
+ const question=(first:string,second:string)=>'Сравни расходы по категориям за '+first+' и за '+second+'.';
+ const ownBefore=await financeHash(user),foreignBefore=await financeHash('second'),providerBefore=[legacyCalls,mockCalls],seen:string[]=[];
+ async function stage(text:string,after?:()=>void){
+  const body=await request(server,text,cookie,actor.generation);seen.push(body.id);
+  let recorded:Readonly<{
+   execution:NonNullable<Awaited<ReturnType<typeof inspectCandidateCategoryComparison>>>['execution'];
+   comparison:Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof inspectCandidateCategoryComparison>>>['readVerified']>>;
+  }>|undefined;
+  const finish=Error('DRAFT_C28_NO_PUBLICATION');
+  await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,user,body,realm.assistantProvider!,randomBytes(32),
+   authorize,{certificate:null,credentials:undefined,fetcher:async()=>assert.fail('provider forbidden')},async context=>{
+    const budget=recognitionWorkBudget(performance.now()+20_000);
+    const issued=await context.readRecognitionExtraction(budget);assert.equal(issued.status,'issued');
+    const proved=proveCategoryComparisonCandidate(issued.source,context.basis,budget);assert.ok(proved,text);
+    const prepared=await inspectCandidateCategoryComparison(proved,issued.source,context,budget);assert.ok(prepared);
+    after?.();
+    recorded={execution:prepared.execution,comparison:await prepared.readVerified()};
+    throw finish;
+   }),error=>error===finish);
+  assert.ok(recorded);return recorded;
+ }
+ const full=await stage(question(j,m));
+ assert.equal(full.execution.status,'ok');assert.deepEqual(full.execution.metrics,{invocations:2,materializations:0});
+ assert.ok(full.comparison);assert.equal(full.comparison.metric,'expenses');
+ assert.equal(full.comparison.baseTotalMinor,'110000');assert.equal(full.comparison.currentTotalMinor,'100000');
+ assert.equal(full.comparison.totalDifferenceMinor,'-10000');
+ assert.deepEqual(full.comparison.rows,[
+  {label:'Общая категория',baseMinor:'50000',currentMinor:'80000',differenceMinor:'30000'},
+  {label:'Только март',baseMinor:'0',currentMinor:'20000',differenceMinor:'20000'},
+  {label:'Только январь',baseMinor:'60000',currentMinor:'0',differenceMinor:'-60000'},
+ ]);
+ for(const id of [...fixture.ids,...fixture.jan.files,...fixture.jan.transactionIds,...fixture.mar.files,...fixture.mar.transactionIds,...zeroFiles])
+  assert.ok(!JSON.stringify(full).includes(id));
+ assert.doesNotMatch(JSON.stringify(full.comparison),/percent|percentage|ref/iu);
+
+ const reverse=await stage('Сопоставь расходы по категориям за '+j+' относительно периода с 2024-03-01 по 2024-03-31.');
+ assert.equal(reverse.comparison?.base.from,'2024-03-01');assert.equal(reverse.comparison?.totalDifferenceMinor,'10000');
+ const zero=await stage(question(z,m));
+ assert.equal(zero.comparison?.baseTotalMinor,'0');assert.ok(zero.comparison?.rows.every(r=>r.baseMinor==='0'));
+ for(const period of [a,y]){
+  const rejected=await stage(question(j,period));
+  assert.equal(rejected.execution.status,'partial');assert.equal(rejected.comparison,null);
+  assert.equal(rejected.execution.outputs[0]!.outputs[0]!.fact.quality,'exact');
+  assert.equal(rejected.execution.outputs[1]!.outputs[0]!.fact.quality,period===a?'unavailable':'partial');
+ }
+ const revoked=await stage(question(j,m),()=>authority.forget(fixture.jan.files[0]!));
+ assert.equal(revoked.execution.status,'ok','C09 recorded two exact windows before the independent current read');
+ assert.equal(revoked.comparison,null,'revocation after staging must prevent the joined value');
+ const http=await request(server,question(j,m),cookie,actor.generation),normal=await route(server,http,cookie);
+ assert.equal(normal.statusCode,200,normal.body);
+ assert.equal(normal.json().result.planDigest,null);assert.equal(normal.json().answer.analysis,undefined);
+ assert.equal(normal.json().answer.report,undefined);assert.equal(normal.json().result.understandingCalls,0);
+ assert.equal((await route(out,http,foreignCookie)).statusCode,409);
+ assert.equal((await call(out,'/finance/analyzer-state',{chatId:http.chatId},foreignCookie)).statusCode,404);
+ for(const id of seen){
+  assert.equal(await messages(id),0);
+  for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+   assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+ }
+ assert.equal(await financeHash(user),ownBefore);assert.equal(await financeHash('second'),foreignBefore);
+ assert.deepEqual([legacyCalls,mockCalls],providerBefore);
+});

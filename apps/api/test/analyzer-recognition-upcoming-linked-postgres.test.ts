@@ -54,14 +54,17 @@ async function seed(scope:TaskScope){
 async function add(scope:TaskScope,key:string,entry:object){
  await tx(scope,db=>obligationChange(db,scope.ownerId,{kind:'save',generation:scope.generation,id:key,revision:null,enabled:true,entry}));
 }
-async function operation(scope:TaskScope,n:number,date:BankDate,minor:string,imported=false,kind:Kind='purchase'){
+async function operation(scope:TaskScope,n:number,date:BankDate,minor:string,imported=false,kind:Kind='purchase',
+ original?:{minor:string;currency:string}){
  const uid=scope.ownerId,operationId=id(n),obs=id(n+200),row=id(n+300),file=id(n+400),batch=id(n+500);
  await tx(scope,async db=>{
   await db.query('INSERT INTO finance.transaction(user_id,id,source_observation_id,semantics) VALUES($1,$2,$3,$4)',
    [uid,operationId,obs,initialSemantics(kind,'Private synthetic operation '+n,minor)]);
   await db.query(`INSERT INTO finance.source_observation(user_id,id,transaction_id,account_id,operation_date,posted_date,amount_minor,currency,
-   source_kind,merchant_text,description,bank_category,versions,import_row_id) VALUES($1,$2,$3,$4,$5,NULL,$6,'RUB',$9,'Private raw','Sensitive raw','', $7,$8)`,
-   [uid,obs,operationId,account,date,minor,{parser:'synthetic',normalizer:'synthetic',sanitizer:'synthetic'},imported?row:null,kind]);
+   source_kind,merchant_text,description,bank_category,versions,import_row_id,operation_amount_minor,operation_currency)
+   VALUES($1,$2,$3,$4,$5,NULL,$6,'RUB',$9,'Private raw','Sensitive raw','', $7,$8,$10,$11)`,
+   [uid,obs,operationId,account,date,minor,{parser:'synthetic',normalizer:'synthetic',sanitizer:'synthetic'},imported?row:null,kind,
+    original?.minor??null,original?.currency??null]);
   await db.query('INSERT INTO finance.observation_account(user_id,observation_id,account_id) VALUES($1,$2,$3)',[uid,obs,account]);
   if(imported){
    await db.query(`INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status)
@@ -173,6 +176,74 @@ test('current locked N39 plan binds verified partial and overpayment only to the
  for(const change of changedBasis)
   assert.deepEqual(await go(own,await basis(own,change)),fail('current_snapshot_unavailable'));
  assert.deepEqual(await state(),saved);
+});
+
+test('multiple RUB-booked links stay with the exact same-day due, not its equal-value sibling or future recurrence',async()=>{
+ const split=actor('independent-due-links',170),uid=split.ownerId,next=dd(today,1);
+ await seed(split);
+ const alpha='Первый план',beta='Второй план';
+ for(const [id,label] of [[term,alpha],[excess,beta]] as const)
+  await add(split,id,{...one(label,'1000.01',today),repeat:'days',interval:1,endDate:next});
+ // The imported payment happened on an earlier day. Its original foreign
+ // amount is metadata, not the booked RUB contribution or a new FX estimate.
+ const first=await operation(split,175,instant(+now-35*60*60_000),'-40007',true,'purchase',{minor:'-777',currency:'USD'});
+ const second=await operation(split,176,instant(+now-1000),'-34994');
+ const over=await operation(split,177,instant(+now-2000),'-100015');
+ const unrelated=await operation(split,178,instant(+now-3000),'-25000');
+ await link(split,term,today,first.operationId);
+ await link(split,term,today,second.operationId);
+ await link(split,excess,today,over.operationId);
+ const booked=(await pg.owner.query(`SELECT currency,amount_minor,operation_currency,operation_amount_minor FROM
+   finance.source_observation WHERE (user_id,id)=($1,$2)`,[uid,first.obs])).rows[0];
+ assert.deepEqual(booked,{currency:'RUB',amount_minor:'-40007',operation_currency:'USD',operation_amount_minor:'-777'});
+ const snapshot=async()=>({effects:await state(),rows:(await pg.owner.query(`SELECT revision::text,
+   (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM finance.obligation o WHERE o.user_id=w.user_id) AS schedules,
+   (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM finance.obligation_settlement s WHERE s.user_id=w.user_id) AS links,
+   (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM finance.transaction t WHERE t.user_id=w.user_id) AS operations,
+   (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM finance.source_observation o WHERE o.user_id=w.user_id) AS observations
+   FROM finance.workspace w WHERE w.user_id=$1`,[uid])).rows[0]});
+ const checked=async(p:JsonObject)=>{
+  const before=await snapshot(),result=await go(split,p,strictText);
+  assert.deepEqual(await snapshot(),before,'temporary read neither writes finance nor generates analyzer/commercial state');
+  assert.equal(result.status,'ephemeral_linked_payments_only');
+  assert.deepEqual(result.display.window,{from:today,through:dd(today,13)});
+  assert.equal(result.display.quality,'partial');assert.equal(result.display.referenceEligible,false);
+  assert.equal(result.display.historicalForecast,'not_evaluated');
+  assert.match(result.display.notice,/не означает долг; отсутствие связи не означает неоплату/u);
+  assert.equal(result.display.rows.length,4);
+  for(const label of [alpha,beta]){
+   assert.equal(byLabel(result.display.rows,label).plannedMinor,'100001');
+   assert.equal(byLabel(result.display.rows,label,next).plannedMinor,'100001');
+   assert.deepEqual(byLabel(result.display.rows,label,next).payment,{kind:'no_verified_link'});
+  }
+  assert.deepEqual(byLabel(result.display.rows,beta).payment,
+   {kind:'verified_links_only',observedMinor:'100015',uncoveredByVerifiedPaymentsMinor:'0',overpaymentOnLinksMinor:'14'});
+  for(const raw of [uid,term,excess,first.operationId,second.operationId,over.operationId,unrelated.operationId,
+   first.obs,first.file,first.batch,'Private raw','USD','"-777"','"777"','totalMinor','amountDue'])
+   assert.equal(JSON.stringify(result.display).includes(raw),false);
+  return result;
+ };
+ const beforeUnlink=await basis(split),full=await checked(beforeUnlink);
+ assert.deepEqual(byLabel(full.display.rows,alpha).payment,
+  {kind:'verified_links_only',observedMinor:'75001',uncoveredByVerifiedPaymentsMinor:'25000'});
+ const firstDate=calendarDay(new Date(+now-35*60*60_000),timezone);
+ assert.ok(firstDate<today);
+ assert.deepEqual(full.lineage.settlements.map(({id,obligationId,dueDate,verified})=>[id,obligationId,dueDate,verified]),
+  [[first.operationId,term,today,true],[second.operationId,term,today,true],[over.operationId,excess,today,true]]);
+ assert.equal(full.lineage.settlements[0]?.actualDate,firstDate);
+ assert.deepEqual(full.lineage.operations.map(o=>o.id).sort(),[first.operationId,second.operationId,over.operationId]);
+ const unlink=(operationId:string)=>tx(split,db=>obligationChange(db,uid,{kind:'unlink',generation:split.generation,id:term,revision:'0',dueDate:today,operationId}));
+ await unlink(first.operationId);
+ assert.deepEqual(await go(split,beforeUnlink,strictText),fail('current_snapshot_unavailable'));
+ const afterFirst=await checked(await basis(split));
+ assert.deepEqual(byLabel(afterFirst.display.rows,alpha).payment,
+  {kind:'verified_links_only',observedMinor:'34994',uncoveredByVerifiedPaymentsMinor:'65007'});
+ assert.deepEqual(afterFirst.lineage.settlements.map(s=>s.id),[second.operationId,over.operationId]);
+ await unlink(second.operationId);
+ const afterBoth=await checked(await basis(split));
+ assert.deepEqual(byLabel(afterBoth.display.rows,alpha).payment,{kind:'no_verified_link'});
+ assert.deepEqual(afterBoth.lineage.settlements.map(s=>s.id),[over.operationId]);
+ assert.deepEqual(afterBoth.lineage.operations.map(o=>o.id),[over.operationId]);
 });
 
 test('actual date alone cannot certify day-only or same-day future instant; stale matches and unlink never mean unpaid',async()=>{

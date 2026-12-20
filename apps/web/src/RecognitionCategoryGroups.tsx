@@ -54,14 +54,25 @@ function view(answer:Answer):Presentation|null{
  const caption=(d.metric==='income'?'Доходы':'Расходы')+(merchant?' по продавцам':' по категориям'), {from,through}=q.filter;
  const listed=rows.map(({label,amountMinor})=>label+': '+factDisplay(amountMinor,'money')).join('; ');
  const totalLabel=d.sourceCoverage==='reconciled'?'Итог по сверенным выпискам':'Итог по известным операциям';
- const narrative=caption+' по сохранённым операциям за период '+from+' — '+through+' включительно. '+
-  totalLabel+': '+factDisplay(d.totalMinor,'money')+'. '+(listed?listed+'. ':'')+a.notes.join(' ');
- // The UI can replace an exact v1 narrative (ordinary/narrow NBSP may
- // differ by ICU implementation). Never discard a newly added warning or
- // free-form text simply because some amount or labels are recognizable.
- const expected=nbsp(narrative),actual=nbsp(answer.text);
- const extraText=actual===expected?'':actual.startsWith(expected)&&/\s/u.test(actual[expected.length]??'')
-  ?answer.text.slice(expected.length).trim():answer.text;
+ const suffix=totalLabel+': '+factDisplay(d.totalMinor,'money')+'. '+(listed?listed+'. ':'')+a.notes.join(' ');
+ const narratives=[caption+' по сохранённым операциям за период '+from+' — '+through+' включительно. '+suffix];
+ // The period-edit answer uses an exclusive endpoint in its signed prose;
+ // the table displays the same validated window with an inclusive last day.
+ if(answer.followUp===true&&through<'9999-12-31'){
+  const end=new Date(Date.parse(through)+86_400_000).toISOString().slice(0,10);
+  narratives.push(caption+' за период с '+from+' до '+end+' (не включая). '+suffix);
+ }
+ // Replace only exact known narratives (ICU may use a different NBSP).
+ // Preserve any attached warning, and keep unknown or mismatched prose whole.
+ const actual=nbsp(answer.text);
+ let extraText=answer.text;
+ for(const narrative of narratives){
+  const expected=nbsp(narrative);
+  if(actual===expected){extraText='';break;}
+  if(actual.startsWith(expected)&&/\s/u.test(actual[expected.length]??'')){
+   extraText=answer.text.slice(expected.length).trim();break;
+  }
+ }
  return {merchant,caption,totalLabel,from,through,totalMinor:d.totalMinor,rows,notes:a.notes,extraText};
 }
 

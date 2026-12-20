@@ -15,6 +15,9 @@ type Metric='income'|'expenses';
 type Dimension='category'|'merchant';
 const versions={category:'cashneuro-category-ledger-display/1',merchant:'cashneuro-merchant-ledger-display/1'} as const;
 type Extent=Readonly<{from:string;through:string}>;
+/** Private complete point membership, never a public DTO, Ref or drill. */
+export type RecognitionCategoryIdentityRow=Readonly<{key:string;label:string;amountMinor:string}>;
+
 type SharedRead=Readonly<{range:Extent;period:Readonly<{start:string;end:string}>;query:ReturnType<typeof readCapability.parse>}>;
 type LedgerCategoryDisplay<D extends Dimension='category'>=Readonly<{
   version:(typeof versions)[D];metric:Metric;unit:'RUB';totalMinor:string;
@@ -58,7 +61,9 @@ export function categoryRecognitionQuery(input:JsonObject,shared:(input:JsonObje
 /** Read the actual shared category buckets, never create a new aggregate or
  * misrepresent the chart preview as a complete group list. The total check
  * is conservation of terminal partitions, not a financial calculation. */
-export function verifiedCategoryLedgerDisplay<D extends Dimension='category'>(answer:Answer,extent:Extent,coverage:StatementCoverageStatus,dimension:D='category' as D){
+export function verifiedCategoryLedgerDisplay<D extends Dimension='category'>(answer:Answer,extent:Extent,coverage:StatementCoverageStatus,
+  dimension:D='category' as D,observeExactCategoryIdentity?:(rows:readonly RecognitionCategoryIdentityRow[])=>void){
+
   const {query,analysis,result}=answer, metric=query?.metric;
   const exact=coverage==='reconciled';
   if((metric!=='income'&&metric!=='expenses')||
@@ -69,6 +74,7 @@ export function verifiedCategoryLedgerDisplay<D extends Dimension='category'>(an
      (!exact&&(analysis.sum==='0'||result.points.length===0))||result.totals[metric]!==analysis.sum||Object.keys(result.totals).length!==1||
      !Number.isSafeInteger(analysis.count)||analysis.count<0||(analysis.count===0&&analysis.sum!=='0'))return null;
   const keys=new Set<string>(), labels=new Set<string>(), groups: {label:string;amountMinor:string}[]=[];
+  const identities=dimension==='category'&&exact&&observeExactCategoryIdentity?[] as RecognitionCategoryIdentityRow[]:null;
   let sum=0n, prev:bigint|undefined, priorKey='';
   for(const point of result.points){
     const value=point.values?.[metric], unclassified=point.key==='uncategorized';
@@ -89,8 +95,10 @@ export function verifiedCategoryLedgerDisplay<D extends Dimension='category'>(an
     // known parts. Do not present them as absence/zero in an unproved
     // calendar, but still conserve all observed group amounts.
     if(n!==0n)groups.push({label:point.label,amountMinor:value});
+    identities?.push(Object.freeze({key:point.key,label:point.label,amountMinor:value}));
   }
   if(sum.toString()!==analysis.sum)return null;
+  if(identities)observeExactCategoryIdentity!(Object.freeze(identities));
   const display:LedgerCategoryDisplay<D>={version:versions[dimension],metric,unit:'RUB',totalMinor:analysis.sum,
     groups,coverageBasis:'declared_source_dates',sourceCoverage:coverage};
   return {query,analysis:sumAnalysis(analysis.sum,analysis.count,coverage,dimension),display};

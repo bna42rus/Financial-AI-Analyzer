@@ -119,6 +119,29 @@ test('reconciliation distinguishes valid links, stale rows, unlink, overpay and 
   {linkedOperations:1,reflectedBeforeOpening:1,actualWithinWindow:0,staleLinks:0,dependencyIds:[valid.id]});
  assert.throws(()=>read([valid,{...stale,id:valid.id}]));
 });
+test('fixed-base calendar neither repeats pre-opening cash nor carries one occurrence overpay to a same-day schedule',()=>{
+ const due='2024-06-02',next='2024-06-03';
+ const entry={label:'Один договор',amountRubles:'1000.01',kind:'mandatory',certainty:'confirmed',firstDate:due,
+  endDate:next,repeat:'days',interval:1,} as const;
+ const a={id:'a',revision:'0',enabled:true,entry},b={id:'b',revision:'0',enabled:true,entry:{...entry,label:'Другой договор'}};
+ const actuals:ObligationSettlement[]=[
+  {id:'early-a',obligationId:a.id,dueDate:due,actualDate:'2024-06-01',amountMinor:'40007',valid:true},
+  {id:'same-day-a',obligationId:a.id,dueDate:due,actualDate:due,amountMinor:'34994',valid:true},
+  {id:'same-day-b',obligationId:b.id,dueDate:due,actualDate:due,amountMinor:'100015',valid:true},
+ ];
+ const matches=obligationOccurrences([a,b],due,next,actuals);
+ assert.deepEqual(matches.map(r=>[r.obligationId,r.dueDate,r.actualMinor,r.remainingMinor,r.status]).sort(),
+  [['a',due,'75001','25000','partial'],['a',next,'0','100001','unmatched'],
+   ['b',due,'100015','0','overpaid'],['b',next,'0','100001','unmatched']]);
+ const plan=calculateObligationPlan({initialRubles:'5000',reserveRubles:'0',asOf:due,through:next,planCoverage:'partial'},[a,b],actuals);
+ const r=plan.result;if(!('metrics'in r)||!r.calendar)assert.fail('calendar');
+ // The selected day contains the current cash movements plus the remaining
+ // plan only: 349.94 + 1000.15 + 250.00. The earlier 400.07 is in opening.
+ assert.deepEqual(r.calendar.rows.map(row=>[row.date,row.mandatoryMinor]),[[due,'160009'],[next,'200002']]);
+ assert.equal(plan.settlementSummary.reflectedBeforeOpening,1);
+ assert.equal(plan.settlementSummary.actualWithinWindow,2);
+});
+
 test('reconciliation has inclusive civil dates with a hard finite bound',()=>{
  const row={id:'rent',revision:'0',enabled:true,entry:{label:'Аренда',kind:'mandatory',certainty:'confirmed',
   amountRubles:'100',firstDate:'2024-01-01',repeat:'once',} as const};

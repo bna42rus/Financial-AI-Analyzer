@@ -79,3 +79,29 @@ test('merchant dimension is a separate read-only table; dual/incorrect keys cann
  expect(markup).not.toMatch(/<button|<a[ >]/u);expect(markup).toContain(m.answer.text);
  m.answer.query={...m.answer.query!,grouping:'category'};expect(render(m)).not.toContain('<table');
 });
+
+
+test('a signed grouped period follow-up keeps updated values and an added warning without repeating the table',()=>{
+ const m=recognitionCategoryMessage(workspace);
+ const closed='Расходы по категориям по сохранённым операциям за период 2026-10-01 — 2026-10-31 включительно.';
+ const halfOpen='Расходы по категориям за период с 2026-10-01 до 2026-11-01 (не включая).';
+ const warning='Дополнительная оговорка источника.';
+ expect(m.answer.text).toContain(closed);
+ m.answer.followUp=true;
+ m.answer.categoryGroups={...m.answer.categoryGroups!,sourceCoverage:'partial'};
+ m.answer.text=m.answer.text.replace(closed,halfOpen)+' '+warning;
+ const markup=render(m);
+ expect(markup).toContain('<time dateTime="2026-10-31">31.10.2026</time>');
+ expect(markup.match(/Продукты/g)).toHaveLength(1);
+ expect(markup.match(/Итог по известным операциям/g)).toHaveLength(1);
+ expect(markup.match(/Полнота выписок в часовом поясе профиля не подтверждена\./g)).toHaveLength(1);
+ expect(markup).not.toContain('Итог по сверенным выпискам');
+ expect(markup).not.toContain(halfOpen);
+ expect(markup).toContain(warning);
+ // An unexplained window mismatch or a non-follow-up is not an exact duplicate.
+ m.answer.followUp=false;
+ expect(render(m)).toContain(halfOpen);
+ m.answer.followUp=true;
+ m.answer.text=m.answer.text.replace('до 2026-11-01','до 2026-11-02');
+ expect(render(m)).toContain('до 2026-11-02');
+});

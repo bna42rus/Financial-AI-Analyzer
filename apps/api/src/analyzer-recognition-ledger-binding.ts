@@ -809,7 +809,7 @@ function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: 
  * future are out of this date-only leaf (the adapter has no asOf clipping).
  * This function can neither read financial data, authorize a lease, nor execute. */
 export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, basis: JsonObject, budget: RecognitionWorkBudget,
-  segment?: RecognitionLedgerSegment, periodPolicy?: 'explicit_or_bound_relative' | 'explicit_daily_comparison', presentationEnvelope?: RecognitionPresentationEnvelope) {
+  segment?: RecognitionLedgerSegment, periodPolicy?: 'explicit_or_bound_relative' | 'explicit_daily_comparison' | 'explicit_grouped_comparison', presentationEnvelope?: RecognitionPresentationEnvelope) {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
   const text = source.evidence.text;
   // The coordinator owns proof of the complete partition and branch independence;
@@ -831,7 +831,8 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
     const grouped=source.evidence.lexical.some(x=>{
       budget.tick();return x.kind==='enum'&&ledgerGroupingKeys.has(x.key)&&(!segment||x.start>=segment.start&&x.end<=segment.end);
     });
-    if(grouped&&periodPolicy!==undefined)return unresolved('grouped_operand_not_supported');
+    if(grouped&&periodPolicy!==undefined&&periodPolicy!=='explicit_grouped_comparison'||
+      periodPolicy==='explicit_grouped_comparison'&&!grouped)return unresolved('grouped_operand_not_supported');
     const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote?[presentationEnvelope.quote]:undefined,
       !grouped&&!segment&&!presentationEnvelope&&periodPolicy===undefined).standalone
       .filter(row => (periodPolicy === undefined || (periodPolicy === 'explicit_daily_comparison') === !!row.dailyDenominator) &&
