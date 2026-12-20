@@ -1,0 +1,15 @@
+# S-C public-development scenarios through the isolated Recognition candidate
+
+The driver reads only the pinned open `credit-ledger-{accounting-modes,open-dialogues,variants}.json` fixtures, keeps their exact case IDs, order, utterances, values and check operators, and never opens independent 10B or the original 10A classifier. This is diagnostic evidence for the existing dedicated S-C capability, not a deployment switch or substitute for formal acceptance.
+
+From `apps/api` on the **clean exact Git SHA**, run with a fresh private PostgreSQL 18 (loopback only, no socket, a process-owned `/tmp/cn-pg.*` or `/tmp/cn-pg-ci.*` root, no existing application roles or DBs):
+
+```sh
+node --import tsx test/run-recognition-synthetic-credit-cohort.ts "$(git rev-parse HEAD)" accounting-modes
+```
+
+Allowable complete cohorts: `accounting-modes` (4 scenarios / 6 turns / 54 original checks), `open-dialogues` (1 / 5 / 26), or `variants` (10 / 30 / 184). Separate runs need separate disposable databases. A clean run exits **2** with its measured report because it never grants release admission; **1** means the harness could not establish its boundary. Reports contain case/check IDs, status/counts and digests, not user texts, cookies, physical source IDs, tool prompts or expected values.
+
+Two independent synthetic owners receive equal signed amounts but distinct account, transaction and observation identities. The driver mints the isolated no-model candidate for only one owner, signs in both via ordinary HTTP, refuses the second owner's attempt on every scenario, and opens an independent chat for each scenario. It independently opens the current signed C10 head with the exact request binding, compares HTTP result and original utterance, verifies the source dependency set belongs to that owner (and tests original selected labels where provided), confirms no statement dependency or commercial row, and checks committed protected tables across the run. There is no injected model, fake coverage, control operation, readiness toggle or ad-hoc response normalization.
+
+`SIGNED_LOCAL_RESULT`, `SIGNED_LOCAL_UNAVAILABLE`, `SIGNED_PLANLESS`, `HTTP_WITHOUT_FRESH_SIGNED_HEAD`, `HTTP_REFUSED` and `NOT_RUN_PREDECESSOR` are distinct observations. Assertions are evaluated only for actual well-formed response envelopes, even if they fail. A refused, held, or blank envelope cannot accrue an `absent` success. An unverified predecessor holds the rest of that scenario rather than fabricating context; relative bank continuations additionally require the exact previous signed head. Reported legacy status and actual native status are separate; an observed partial sum is not renamed a completed legacy or fully reconciled value. In particular, if the original boundary expects a certified zero while the source only establishes observed rows, the original predicates fail and the runtime may correctly return unavailable. Original contributor selections are counted separately as matched, mismatched, or not evaluated, never inferred from numerical coincidence or from an unsigned response. No public assertions or expected strings are changed to hide any difference.

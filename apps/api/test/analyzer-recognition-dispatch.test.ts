@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { isRecognitionQuotedReply, partitionRecognitionQuotedReply, partitionRecognitionReply } from '../src/analyzer-recognition-cases.ts';
 import { projectRecognition } from '../src/analyzer-recognition-catalogue.ts';
 import { preparePublishedRecognitionQuestion } from '../src/analyzer-recognition-source-admission.ts';
 import { prepareRecognitionDispatch, recognitionContract, recognitionDispatchBody } from '../src/analyzer-recognition-dispatch.ts';
@@ -89,6 +90,44 @@ test('semantic body binds the complete input, one prompt, original schema and ce
   assert.equal(quote.representation, 'plain');
   assert.throws(() => recognitionDispatchBody({ ...quote, body: quote.body + ' ' }, certificate), /ANALYZER_DISPATCH_MISMATCH/);
   assert.throws(() => recognitionDispatchBody(quote, { ...certificate, revision: 'other' }), /ANALYZER_DISPATCH_MISMATCH/);
+});
+
+test('one quote closes one immutable reply under the exact projected catalogue and current frame', async () => {
+  const ready = await prepare();
+  assert.equal(ready.status, 'ready');
+  const same = projectRecognition({ candidates: ['calc:fee_assessment'], complete: true }, basis, context, maxBytes);
+  assert.equal(same.status, 'projection_ready');
+  assert.equal(same.projection.payload, narrow.projection.payload);
+  const raw = JSON.stringify({ tasks: [{
+    action: 'compute', subject: 'fee', operation: 'fee_assessment', parameters: { 'scenario.base': '100000 рублей' }
+  }] });
+  const work = { tick() {} };
+  assert.throws(() => partitionRecognitionQuotedReply(raw, ready.quote, same.projection, work),
+    /ANALYZER_REPLY_QUOTE_MISMATCH/u);
+  assert.throws(() => partitionRecognitionQuotedReply(raw, { ...ready.quote }, narrow.projection, work),
+    /ANALYZER_REPLY_QUOTE_MISMATCH/u);
+  const closed = partitionRecognitionQuotedReply(raw, ready.quote, narrow.projection, work, () => 'fee_tariff_bounded');
+  const structural = partitionRecognitionReply(raw, narrow.projection, basis, work, () => 'fee_tariff_bounded');
+  assert.deepEqual(closed, structural);
+  assert.equal(isRecognitionQuotedReply(closed, narrow.projection, basis), true);
+  assert.equal(isRecognitionQuotedReply(structural, narrow.projection, basis), false);
+  assert.equal(isRecognitionQuotedReply(structuredClone(closed), narrow.projection, basis), false);
+  assert.equal(isRecognitionQuotedReply(closed, same.projection, basis), false);
+  for (const key of ['requestId', 'sourceDigest', 'basisDigest'] as const) {
+    assert.equal(isRecognitionQuotedReply(closed, narrow.projection, { ...basis, [key]: 'different' }), false);
+  }
+  for (const obj of [closed.frame, closed.frame.tasks, closed.rows, closed.rows[0], closed.candidateTasks,
+    closed.blocked, closed.rows[0]!.task.parameters]) assert.equal(Object.isFrozen(obj), true);
+  assert.throws(() => { closed.frame.tasks[0]!.parameters = {}; }, TypeError);
+  assert.throws(() => partitionRecognitionQuotedReply(raw, ready.quote, narrow.projection, work),
+    /ANALYZER_REPLY_QUOTE_MISMATCH/u);
+
+  const other = await prepare();
+  assert.equal(other.status, 'ready');
+  assert.throws(() => partitionRecognitionQuotedReply('not JSON', other.quote, narrow.projection, work),
+    /ANALYZER_WIRE_JSON_INVALID/u);
+  assert.throws(() => partitionRecognitionQuotedReply(raw, other.quote, narrow.projection, work),
+    /ANALYZER_REPLY_QUOTE_MISMATCH/u);
 });
 
 test('byte and profile guards run before counting; compact is only used when necessary and certified', async () => {

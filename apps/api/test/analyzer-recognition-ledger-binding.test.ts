@@ -1,3 +1,4 @@
+import {ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans} from '../src/analyzer-recognition-ledger-refresh.ts';
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -584,5 +585,31 @@ test('explicit new aggregate behind a discourse marker must independently close 
    'Теперь расходы за прошлый год и переведи сумму','Теперь расходы за октябрь 2028','Теперь расходы за октябрь 2026 и доходы за ноябрь 2026']){
   const r=await bindRecognitionLedgerPeriodEdit(sample(q),baseline,async()=>assert.fail('Must not fetch old data for '+q),b());
   assert.equal(r.status,'unresolved',q);
+ }
+});
+
+test('ledger refresh grammar means a fresh same-scope read, not redisplay or a change to the original request',()=>{
+ for(const s of ['Обнови этот расчёт.', 'Пересчитай тот же отчёт.', 'А обнови предыдущий отчёт по актуальным данным',
+  'Повтори сохранённый анализ с текущими данными','Заново посчитай отчёт']){
+  const p=ledgerRefreshSourceSpans(s);assert.ok(p,s);assert.ok(s.slice(p.target.start,p.target.end));
+ }
+ for(const s of ['Повтори сохранённый анализ','Пересчитай за ноябрь','Обнови расчёт только по Сберу',
+  'Что изменилось в расчёте?','Покажи прошлый отчёт','Не пересчитывай отчёт','Обнови отчёт и отправь его',
+  'Обнови отчёт по категории «Продукты»']){
+  assert.equal(ledgerRefreshSourceSpans(s),null,s);
+ }
+});
+
+test('same canonical refresh scope advances only the attested data revision and observation time',()=>{
+ const parent:JsonObject={ownerId:'owner',generation:'gen',chatId:'chat',chatEpoch:'epoch',accessRevision:'1',erasureRevision:'0',
+  globalRevision:2,globalScope:'unfiltered',globalSnapshotDigest:recognitionDigest({}),registryHash:'reg',registryVersion:'v11',
+  timezone:'Europe/Moscow',policyVersion:'policy',anchorAt:'anchor',periodStart:'start',certificate:recognitionDigest(null),
+  dataRevision:'8',asOf:'2025-11-01T10:00:00.000Z'};
+ const fresh={...parent,dataRevision:'9',asOf:'2025-11-02T10:00:00.000Z'};
+ assert.equal(ledgerRefreshSameReadBasis(parent,fresh),true);
+ assert.equal(ledgerRefreshSameReadBasis(fresh,parent),false);
+ for(const [key,val] of [['ownerId','other'],['chatEpoch','other'],['globalRevision',3],['erasureRevision','1'],
+  ['accessRevision','2'],['timezone','UTC'],['certificate','model']] as const){
+  assert.equal(ledgerRefreshSameReadBasis(parent,{...fresh,[key]:val}),false,key);
  }
 });

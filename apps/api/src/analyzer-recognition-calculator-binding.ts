@@ -1,4 +1,5 @@
-import type {partitionRecognitionReply} from './analyzer-recognition-cases.ts';
+import {isRecognitionQuotedReply} from './analyzer-recognition-cases.ts';
+import type {RecognitionQuotedReply} from './analyzer-recognition-cases.ts';
 import type {RecognitionProjection} from './analyzer-recognition-catalogue.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {proveRecognitionHypotheticalTaxSource} from './analyzer-recognition-tax-by-rules-source.ts';
@@ -1174,11 +1175,11 @@ export const isLiveRecognitionDepositIntentOffer=(offer:RecognitionDepositIntent
  * independently decoded deposit fields. Registry partition, exact candidate
  * signature, no extra task/conditions/output controls, and original literal
  * roles are all checked. This method never treats model output as money. */
-export function admitRecognitionDepositIntentCandidate(offer:RecognitionDepositIntentOffer,decoded:ReturnType<typeof partitionRecognitionReply>,
+export function admitRecognitionDepositIntentCandidate(offer:RecognitionDepositIntentOffer,decoded:RecognitionQuotedReply,
  projection:RecognitionProjection,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
  const original=depositIntentOffers.get(offer);
  if(!original||original.source!==source||!isIssuedRecognitionExtractionSource(source)||
-    offer.frame.basisDigest!==recognitionDigest(basis))return null;
+    offer.frame.basisDigest!==recognitionDigest(basis)||!isRecognitionQuotedReply(decoded,projection,source.frame))return null;
  depositIntentOffers.delete(offer);
  try{
   verifyRecognitionProjection(projection,{...offer.frame,contextDigest:recognitionDigest([])});

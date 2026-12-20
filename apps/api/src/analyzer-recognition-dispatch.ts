@@ -70,6 +70,14 @@ export type RecognitionDispatch = Readonly<{
   tailMs: number;
 }>;
 
+// Preserve the actual issued projection through C07. A structurally identical
+// projection in the same frame has not necessarily been the quoted catalogue.
+const quotedProjections = new WeakMap<RecognitionDispatch, RecognitionProjection>();
+export function isRecognitionQuotedProjection(quote: RecognitionDispatch, projection: RecognitionProjection): boolean {
+  const issued = quotedProjections.get(quote);
+  return !!issued && issued === projection;
+}
+
 // Encoding creates bytes, never permission to send. This is the single exact
 // serializer shared by live-shaped dispatch preparation and the offline probe.
 function renderRecognitionEnvelope(original:string,context:readonly JsonValue[],projection:RecognitionProjection,
@@ -178,12 +186,14 @@ export async function prepareRecognitionDispatch(
   const quote = { basis, certificate: snapshot, representation, body, bytes, wireDigest, bound,
     reserveAtoms: tokenCost(snapshot.price, bound.inputTokens, bound.outputTokens), deadline, tailMs };
   Object.defineProperty(quote, quoteIssuer, { value: true });
-  return { status: 'ready', quote: Object.freeze(quote) as RecognitionDispatch } as const;
+  const issued = Object.freeze(quote) as RecognitionDispatch;
+  quotedProjections.set(issued, projection);
+  return { status: 'ready', quote: issued } as const;
 }
 
 /** Final byte/certificate guard for the HTTP boundary. Use the original body. */
 export function recognitionDispatchBody(quote: RecognitionDispatch, active: RecognitionCertificate): string {
-  if (quote[quoteIssuer] !== true || recognitionDigest(quote.certificate) !== recognitionDigest(active) ||
+  if (!quotedProjections.has(quote) || quote[quoteIssuer] !== true || recognitionDigest(quote.certificate) !== recognitionDigest(active) ||
       quote.bytes !== Buffer.byteLength(quote.body, 'utf8') || hash(quote.body) !== quote.wireDigest ||
       quote.bytes > quote.certificate.maxRequestBytes) throw new TypeError('ANALYZER_DISPATCH_MISMATCH');
   return quote.body;

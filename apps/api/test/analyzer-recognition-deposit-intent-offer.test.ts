@@ -7,8 +7,8 @@ import {admitRecognitionDepositIntentCandidate,bindRecognitionCalculatorQuery,pr
  verifyRecognitionCalculatorCandidate} from '../src/analyzer-recognition-calculator-binding.ts';
 import {recognitionCalculatorExecutionPorts} from '../src/analyzer-recognition-calculator-execution.ts';
 import {projectRecognition,recognitionExecutionKey,recognitionResultKey} from '../src/analyzer-recognition-catalogue.ts';
-import {partitionRecognitionReply} from '../src/analyzer-recognition-cases.ts';
-import {recognitionContract,recognitionDispatchBody} from '../src/analyzer-recognition-dispatch.ts';
+import {partitionRecognitionQuotedReply,partitionRecognitionReply} from '../src/analyzer-recognition-cases.ts';
+import {prepareRecognitionDispatch,recognitionContract,recognitionDispatchBody} from '../src/analyzer-recognition-dispatch.ts';
 import type {RecognitionCertificate} from '../src/analyzer-recognition-dispatch.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from '../src/analyzer-recognition-extraction-source.ts';
@@ -207,7 +207,7 @@ test('the mock can select only the offered interpretation or decline; protocol m
  const expired=harness(question,makeWire(),{denyAfterSend:true}),r=await expired.run();assert.equal(r.status,'blocked');
  assert.equal(expired.events.dispatches,1);assert.equal(expired.events.verified,0);assert.equal(expired.events.executed,0);assert.equal(expired.events.commits,0);
 });
-test('offer is a current frame, is not an executable node and cannot be copied, widened or consumed a second time',()=>{
+test('offer is a current frame, is not an executable node and cannot be copied, widened or consumed a second time',async()=>{
  const frame={requestId:'offer',basisDigest:recognitionDigest(basis),sourceDigest:recognitionDigest(question)};
  const s=extract(question,frame),b=budget(),offer=proveRecognitionDepositIntentOffer(s,basis,b);
  assert.ok(offer);assert.equal('node' in offer,false);
@@ -219,14 +219,29 @@ test('offer is a current frame, is not an executable node and cannot be copied, 
  const pb={...frame,contextDigest:recognitionDigest([])};
  const project=projectRecognition({candidates:['calc:deposit'],complete:true},pb,[],recognitionWire.bytePolicy.semanticMaxRequestBytes);
  assert.equal(project.status,'projection_ready');
- const partition=partitionRecognitionReply(makeWire(),project.projection,pb,b,()=> 'deposit');
+ const qualify=async(projection:typeof project.projection)=>{
+  const prepared=await prepareRecognitionDispatch({original:question,context:[],projection,basis:pb,deadline:performance.now()+12000,
+    tailMs:1000,primaryProfileId:certificate.primaryProfileId,deploymentScope:'test',requiredFeatures:[],maxOutputTokens:200},
+    certificate,{now:()=>performance.now(),current:async()=>true,
+    countTokens:async(_body,wireDigest)=>({wireDigest,model:certificate.model,method:'exact',
+      counterId:certificate.counterId,templateHash:certificate.templateHash,inputBound:1600})});
+  assert.equal(prepared.status,'ready');
+  return partitionRecognitionQuotedReply(makeWire(),prepared.quote,projection,b,()=> 'deposit');
+ };
+ const parsedOnly=partitionRecognitionReply(makeWire(),project.projection,pb,b,()=> 'deposit');
+ const partition=await qualify(project.projection);
  assert.equal(partition.rows[0]?.status,'candidate');
+ assert.deepEqual(parsedOnly,partition);
+ assert.equal(admitRecognitionDepositIntentCandidate(offer,parsedOnly,project.projection,s,basis,b),null);
+ assert.equal(admitRecognitionDepositIntentCandidate(offer,structuredClone(partition),project.projection,s,basis,b),null);
  assert.equal(admitRecognitionDepositIntentCandidate(structuredClone(offer),partition,project.projection,s,basis,b),null);
  assert.equal(admitRecognitionDepositIntentCandidate(offer,partition,project.projection,extract(question,frame),basis,b),null);
  const broader=projectRecognition({candidates:['calc:deposit_projection'],complete:true},pb,[],recognitionWire.bytePolicy.semanticMaxRequestBytes);
  assert.equal(broader.status,'projection_ready');assert.ok(broader.projection.allowedCases['calc:deposit_projection']!.length>1);
  const broadSource=extract(question,frame),broadOffer=proveRecognitionDepositIntentOffer(broadSource,basis,b)!;
  assert.equal(admitRecognitionDepositIntentCandidate(broadOffer,partition,broader.projection,broadSource,basis,b),null);
+ const broadPartition=await qualify(broader.projection);
+ assert.equal(admitRecognitionDepositIntentCandidate(broadOffer,broadPartition,broader.projection,broadSource,basis,b),null);
  assert.equal(admitRecognitionDepositIntentCandidate(broadOffer,partition,project.projection,broadSource,basis,b),null);
 
  assert.ok(admitRecognitionDepositIntentCandidate(offer,partition,project.projection,s,basis,b));

@@ -6,7 +6,9 @@ import {
   verifyRecognitionProjection,
 } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionProjection, RecognitionProjectionBasis } from './analyzer-recognition-catalogue.ts';
-import { decodeRecognitionSemantic } from './analyzer-recognition-wire.ts';
+import { isRecognitionQuotedProjection } from './analyzer-recognition-dispatch.ts';
+import type { RecognitionDispatch } from './analyzer-recognition-dispatch.ts';
+import { decodeRecognitionSemantic, freezeRecognitionValue } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 import { blockRecognitionConsumers } from './analyzer-recognition-dependencies.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
@@ -115,6 +117,42 @@ export function partitionRecognitionReply(
     blocked: [...blocked],
     candidateTasks: rows.filter(row => !blocked.has(row.id)).map(row => row.task),
   };
+}
+
+export type RecognitionQuotedReply = Readonly<{
+  frame: Readonly<{ tasks: readonly JsonObject[]; issues?: readonly JsonObject[] }>;
+  rows: readonly Readonly<ReturnType<typeof partitionRecognitionReply>['rows'][number]>[];
+  blocked: readonly string[];
+  candidateTasks: readonly JsonObject[];
+}>;
+const usedQuotes = new WeakSet<RecognitionDispatch>();
+const quotedReplies = new WeakMap<RecognitionQuotedReply, Readonly<{
+  projection: RecognitionProjection; basis: RecognitionProjectionBasis;
+}>>();
+
+/** Exactly one closed Semantic partition per C07 quote. The coordinator calls
+ * this only after its dispatch port returns and its same-frame current check
+ * passes. The seal is not a delivery receipt, source proof or command grant.
+ * Diagnostic partitions never carry it. A rejected reply consumes the quote. */
+export function partitionRecognitionQuotedReply(
+  text: string, quote: RecognitionDispatch, projection: RecognitionProjection, budget: WorkBudget,
+  sourceCaseFor?: (taskId: string) => string | null,
+): RecognitionQuotedReply {
+  if (!isRecognitionQuotedProjection(quote, projection) || usedQuotes.has(quote))
+    throw new TypeError('ANALYZER_REPLY_QUOTE_MISMATCH');
+  usedQuotes.add(quote);
+  const closed = freezeRecognitionValue(partitionRecognitionReply(text, projection, quote.basis, budget, sourceCaseFor));
+  quotedReplies.set(closed, Object.freeze({ projection, basis: quote.basis }));
+  return closed;
+}
+
+export function isRecognitionQuotedReply(
+  value: RecognitionQuotedReply, projection: RecognitionProjection,
+  frame: Pick<RecognitionProjectionBasis, 'requestId' | 'sourceDigest' | 'basisDigest'>,
+): boolean {
+  const proof = quotedReplies.get(value);
+  return !!proof && proof.projection === projection && proof.basis.requestId === frame.requestId &&
+    proof.basis.sourceDigest === frame.sourceDigest && proof.basis.basisDigest === frame.basisDigest;
 }
 
 /** Additional C04 edit addresses, for an already authorized historical leaf. */

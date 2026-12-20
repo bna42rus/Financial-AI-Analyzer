@@ -1,4 +1,6 @@
 import {quarterScopeSyntax} from './analyzer-recognition-quarter-scope.ts';
+import {isRecognitionQuotedReply} from './analyzer-recognition-cases.ts';
+import type {RecognitionQuotedReply} from './analyzer-recognition-cases.ts';
 import {bindRecognitionQuarterCoverage,bindRecognitionQuarterCoverageScopeEdit,isIssuedRecognitionQuarterCoverage,quarterCoverageAnswer,quarterCoverageKey,quarterCoverageOwner,type QuarterCoverageProof} from './analyzer-recognition-quarter-coverage.ts';
 import {recognitionQuarterCoveragePorts} from './analyzer-recognition-quarter-execution.ts';
 import {bindRecognitionWeekpart,isIssuedRecognitionWeekpart,recognitionWeekpartAnswer,type RecognitionWeekpartLeaf} from './analyzer-recognition-weekpart.ts';
@@ -111,7 +113,7 @@ export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
   { stage: 'verified_model_glossary'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_deposit_intent'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_presentation'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
-  { stage: 'verified_synthetic_semantic'; semantic: RecognitionSemantic; taskId: string; sourceProof: ObservedSourceProof } |
+  { stage: 'verified_synthetic_semantic'; semantic: RecognitionQuotedReply['frame']; taskId: string; sourceProof: ObservedSourceProof } |
   { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']; sourceProof: ObservedSourceProof } |
   ({ stage: 'compiled_plan'; sourceProof: ObservedSourceProof } & Pick<SealedRecognitionPlan, 'plan' | 'planDigest' | 'registryHash' |
     'nodes' | 'bindings' | 'visibleRoots' | 'blocked' | 'pruned'>)
@@ -458,8 +460,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       : label+' по сохранённым операциям за период '+dates+': '+factDisplay(fact.value,'money')+'. '+coverage+interpretation} };
   }
   return { label, answer: { registryVersion, mode, ...(display ?? {}),
-    ...(singleton && proof.mode === 'edit' ? {followUp:true} : {}),
-    text: label + ' по сохранённым операциям за период с ' + period.start + ' до ' + period.end + ' (не включая): ' +
+    ...(singleton && (proof.mode === 'edit'||proof.mode==='ledger_refresh') ? {followUp:true} : {}),
+    text: (proof.mode==='ledger_refresh'?'Пересчитано по текущим данным без изменения области. ':'') + label + ' по сохранённым операциям за период с ' + period.start + ' до ' + period.end + ' (не включая): ' +
       factDisplay(fact.value, 'money') + (fact.quality === 'partial' ? '. Полнота выписок не подтверждена.' :
         '. Сверено по известным счетам в рабочем пространстве.') } };
 }
@@ -688,7 +690,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'physical_flow' || isIssuedRecognitionPhysicalFlow(p,source!)) &&
       (p.mode !== 'purchase_statistics' || isIssuedPurchaseStat(p,source!)) &&
       ((p.mode!=='deposit_capitalization_edit'&&p.mode!=='percentage_base_edit'&&p.mode!=='percentage_history_difference')||!!exactEditLive(p,source!)) &&
-      (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
+      (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' && p.mode!=='ledger_refresh' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
   const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedBranches ? 'request' : proof.node.id;
@@ -1037,11 +1039,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     sourceCase: () => liveDepositIntent()?'deposit':null,
     verifyCandidate: async (decoded, projection, needs, _source, _local, frame, budget) => {
       const row = decoded.rows[0];
-      if (!source || !isIssuedRecognitionExtractionSource(source) || needs.length!==1 || needs[0]?.id!=='request' ||
-          projection.requestId!==source.frame.requestId || projection.sourceDigest!==source.frame.sourceDigest ||
-          projection.basisDigest!==source.frame.basisDigest) return refused();
+      if (!dispatched || !source || !isIssuedRecognitionExtractionSource(source) ||
+          needs.length!==1 || needs[0]?.id!=='request' ||
+          !isRecognitionQuotedReply(decoded,projection,source.frame)) return refused();
       if(depositIntentSelected){
-        if(!depositIntent||!dispatched||proofs.length)return refused();
+        if(!depositIntent||proofs.length)return refused();
         const interpreted=admitRecognitionDepositIntentCandidate(depositIntent,decoded,projection,source,frame.basis,budget);
         if(!interpreted||interpreted.node.proof!=='model_only')return refused();
         proofs=[interpreted];
@@ -1143,7 +1145,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         // Reconfirm the same private head at the execution fence; C10 also
         // checks it in the final guarded publication transaction.
         if(comparison){const pair=recognitionContextPair(comparison);if(pair&&await context.readRecognitionLedgerPair?.()!==pair)return false;}
-        if (proofs.some(p => p.mode === 'edit' || p.mode === 'fresh_ledger_metric') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
+        if (proofs.some(p => p.mode === 'edit' || p.mode === 'fresh_ledger_metric' || p.mode==='ledger_refresh') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
         plan = envelope;
         if (captureStage && proofs[0]) {
           const { requestId, sourceDigest, basisDigest, plan: compiled, planDigest, registryHash,

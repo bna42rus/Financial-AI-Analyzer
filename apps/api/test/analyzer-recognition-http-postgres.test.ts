@@ -3372,6 +3372,7 @@ test('public glossary natural parser receives one public term and exact safe inq
         usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
     },
   },undefined,rememberStages));
+  const noModel=await createServer(configOnly,createRecognitionHttpTestRuntime());
   const once=(q:string)=>request(server,q,cookie,seeded.generation);
   const task=(text:string)=>({action:'explain',subject:'financial_concept',parameters:{financial_question:text}});
   replace=text=>({tasks:[task(text)]});
@@ -3381,6 +3382,15 @@ test('public glossary natural parser receives one public term and exact safe inq
     assert.equal(base.json().result.understandingCalls,0);
     assert.equal(calls,0);assert.equal(counts,0);
     for(const text of ['Термин: аннуитетный платёж. О чём тут вообще речь?','Капитализация — какой смысл скрывается за этим словом?']){
+      // A genuine natural-meaning lane: local grammar proves the one public
+      // term, not its speech act. No certificate means no invented definition.
+      const unsent=await request(noModel,text,cookie,seeded.generation);
+      const localOnly=await route(noModel,unsent,cookie);
+      assert.equal(localOnly.statusCode,200,localOnly.body);
+      assert.equal(localOnly.json().answer.mode,'unavailable');
+      assert.equal(localOnly.json().result.understandingCalls,0);
+      assert.equal(localOnly.json().result.planDigest,null);
+      assert.equal(await reservations(unsent.id),0);
       const body=await once(text), response=await route(server,body,cookie);
       assert.equal(response.statusCode,200,response.body);
       const {answer,result}=response.json();
@@ -3403,6 +3413,7 @@ test('public glossary natural parser receives one public term and exact safe inq
     assert.equal(calls,2);assert.equal(counts,2);
     const text='Термин: аннуитетный платёж. О чём тут речь?';
     for(const tamper of [
+      {tasks:[task('Термин: аннуитетный платёж. О чём тут вообще речь?')]},
       {tasks:[task('Термин: капитализация. О чём речь?')]},
       {tasks:[{...task(text),parameters:{financial_question:text,definition:'injected text'}}]},
       {tasks:[{...task(text),action:'propose_change'}]},
@@ -3413,6 +3424,10 @@ test('public glossary natural parser receives one public term and exact safe inq
       assert.equal(refused.json().result.understandingCalls,1);
       assert.equal(refused.json().result.planDigest,null);
       assert.equal(refused.json().answer.mode,'unavailable');
+      assert.equal(observedStages.has(body.id),false);
+      const replay=await route(server,body,cookie);
+      assert.equal(replay.json().result.replayed,true);
+      assert.deepEqual(replay.json().answer,refused.json().answer);
       assert.doesNotMatch(refused.body,/injected text/u);
     }
     for(const invalid of ['Термин: капитализация. О чём речь, Сергей Петров?',
@@ -3425,10 +3440,10 @@ test('public glossary natural parser receives one public term and exact safe inq
       if(denied.statusCode===200)assert.equal(denied.json().result.planDigest,null);
       assert.equal(await reservations(body.id),0);
     }
-    assert.equal(calls,5);assert.equal(counts,5);
+    assert.equal(calls,6);assert.equal(counts,6);
     assert.equal(legacyCalls,legacyBefore);
     assert.equal(await financeHash(user),before);
-  }finally{await server.close();}
+  }finally{await server.close();await noModel.close();}
 });
 
 test('S02 sums only earned ledger income in a closed owner-period summary, never all account credits or an assumed bank',async t=>{
@@ -3878,6 +3893,68 @@ test('quarter scope edits always bind the immediate signed parent and recompute 
  for(const b of saved)assert.equal((await route(server,b,cookie)).statusCode,409);
  await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,tFile[0]]));
  assert.equal((await route(server,exact,cookie)).statusCode,409);
+});
+
+test('saved ledger refresh after a data change recomputes the signed recipe under a new ID without reviving stale answers',async t=>{
+ const user='owner-ledger-refresh-proof',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+ const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const ask=(q:string)=>request(server,q,cookie,owner.generation);
+ const completed=async(b:Awaited<ReturnType<typeof request>>)=>{
+  const reply=await route(server,b,cookie);assert.equal(reply.statusCode,200,reply.body);return reply.json();
+ };
+ const prior=await ask('Расходы за октябрь 2026'),saved=await completed(prior);
+ assert.equal(saved.result.status,'partial');assert.equal(saved.answer.analysis.value,'610000');
+ const signedOld=await seedEmptyCoverage('2024-01-01','2024-01-31',true,user);
+ const exactRoot=await ask('Расходы за январь 2024'),exactOld=await completed(exactRoot);
+ assert.equal(exactOld.result.status,'ok');assert.equal(exactOld.answer.analysis.value,'0');
+ const first=await addCashflow('2026-10-30','-220000',user,'expense');
+ const outside=await addCashflow('2026-11-01','-991000',user,'expense');
+ const before=await financeHash(user),refresh=nextTurn(prior,'Обнови этот расчёт.');
+ const stale=await route(server,prior,cookie);assert.equal(stale.statusCode,409,stale.body);
+ const seen=await beginLocalRecognitionHttpObservation(pg.owner,user,refresh);
+ const r=await route(server,refresh,cookie),v=r.json();assert.equal(r.statusCode,200,r.body);
+ assert.equal(v.result.status,'partial',r.body);assert.equal(v.answer.analysis.value,'830000',r.body);
+ assert.deepEqual(v.answer.query,saved.answer.query);assert.equal(v.answer.followUp,true);
+ assert.match(v.answer.text,/Пересчитано по текущим данным/u);
+ assert.equal(v.result.historical,false);assert.equal(v.result.understandingCalls,0);assert.equal(await reservations(refresh.id),0);
+ assert.ok(!r.body.includes(first)&&!r.body.includes(outside));assert.equal(await financeHash(user),before);
+ const {evidence}=await seen(r,observedStages.get(refresh.id));
+ assert.equal(evidence.plan?.bindings.length,0);assert.deepEqual(evidence.plan?.nodes.map(n=>n.id),['ledger-refresh']);
+ assert.equal(evidence.execution?.metrics.invocations,1);
+ const semantic=observedStages.get(refresh.id)?.find(stage=>stage.stage==='verified_local_semantic');
+ assert.ok(semantic&&semantic.semantic.tasks[0]?.context);assert.deepEqual(semantic.semantic.tasks[0].context,{mode:'reuse',ref:'h1'});
+ const readDeps=async(id:string)=>(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1 ORDER BY transaction_id',[id])).rows.map(d=>d.transaction_id);
+ const initialDeps=await readDeps(prior.id),firstDeps=await readDeps(refresh.id);
+ assert.deepEqual(firstDeps,[...initialDeps,first].sort());assert.ok(!firstDeps.includes(outside));
+ const replay=await completed(refresh);assert.equal(replay.result.replayed,true);assert.deepEqual(replay.answer,v.answer);
+ assert.notEqual((await route(server,refresh,foreignCookie)).statusCode,200);
+ const next=await addCashflow('2026-10-31','-70000',user,'expense');
+ const second=nextTurn(refresh,'Пересчитай тот же отчёт.'),round2=await completed(second);
+ assert.equal(round2.answer.analysis.value,'900000');assert.deepEqual(round2.answer.query,saved.answer.query);
+ assert.deepEqual(await readDeps(second.id),[...firstDeps,next].sort());
+ assert.equal((await completed(second)).result.replayed,true);
+ assert.deepEqual((await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,prior.id])).rows[0].answer,saved.answer);
+ assert.deepEqual((await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,refresh.id])).rows[0].answer,v.answer);
+ const bank=await ask('Расходы по Т-Банку за октябрь 2026'),bankAnswer=await completed(bank);
+ const sameBank=await completed(nextTurn(bank,'Повтори сохранённый анализ с текущими данными'));
+ assert.equal(sameBank.answer.query.filter.bankId,'tbank');assert.deepEqual(sameBank.answer.query,bankAnswer.answer.query);
+ assert.equal(sameBank.answer.analysis.value,bankAnswer.answer.analysis.value);
+ const archived=await completed(exactRoot);assert.equal(archived.result.historical,true);
+ assert.equal(archived.answer.query,undefined);assert.match(archived.answer.text,/расчёт не выполнялся заново/u);
+ const exactRefresh=nextTurn(exactRoot,'Обнови предыдущий отчёт по актуальным данным'),zero=await completed(exactRefresh);
+ assert.equal(zero.result.status,'ok');assert.equal(zero.result.historical,false);assert.equal(zero.answer.analysis.value,'0');
+ assert.deepEqual(zero.answer.query,exactOld.answer.query);
+ const missing=await completed(await ask('Обнови этот расчёт'));assert.equal(missing.result.planDigest,null);
+ const invalid=await completed(nextTurn(second,'Обнови расчёт за ноябрь 2026'));assert.equal(invalid.result.planDigest,null);
+ // A current refresh still requires its own live source and an authenticated
+ // unbroken recipe chain. An older copy is not a replacement for a removed answer.
+ await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,prior.id]);
+ assert.equal((await route(server,second,cookie)).statusCode,409);
+ await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,signedOld[0]]));
+ const revoked=await route(server,nextTurn(exactRefresh,'Обнови этот отчёт'),cookie);
+ assert.equal(revoked.statusCode,409,revoked.body);assert.ok(!revoked.body.includes('0,00 ₽'));
+ assert.equal((await route(server,exactRefresh,cookie)).statusCode,409);
 });
 
 test('reconciled and observed accounting-flow metrics keep gross, net, returns, transfers and unsigned zeros distinct',async t=>{

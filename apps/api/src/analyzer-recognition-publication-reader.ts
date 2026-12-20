@@ -1,3 +1,4 @@
+import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
 import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
@@ -227,6 +228,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(owned.rowCount!==dependencies.length)fail('DEPENDENCY_UNAVAILABLE');
  };
  const quarterSources=new WeakMap<object,{text:string;frame:RecognitionSourceFrame}>();
+ const ledgerRefreshRows=new WeakSet<object>(),ledgerRefreshDepths=new WeakMap<object,number>();
+
  const readRawPublication=async(db:PoolClient,row:{
   id:string;chat_id:string;chat_epoch:string;generation:string;state:string;
   request:{body:{id:string;text:string};binding?:unknown;recognition?:{publication?:string;certificate?:string}};
@@ -467,6 +470,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
       !isDeepStrictEqual(stored.reply.answer,{...view,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
     return fail('AI_STATE_CHANGED');
   }
+  const refreshed=hasLedgerRefresh(stored.staged);
+  if(refreshed&&(!currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
+    stored.reply.result.status!==stored.staged.execution?.status||!ledgerRefreshSourceSpans(row.request.body.text)||
+    !ledgerRefreshParentPin(recordedBasis)))return fail('AI_STATE_CHANGED');
   const scopedMulti=stored.staged.execution?.outputs.find(root=>root.id.startsWith('shared-ledger-period-')||root.id.startsWith('joint-purchase-period-')||root.id.startsWith('weekpart-ledger-'));
   if(scopedMulti){
    const expected=scopedMulti.id.startsWith('weekpart-ledger-')?
@@ -485,6 +492,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    transactionDependencyDigest:recognitionDigest(deps),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
   if(quarterPublication)quarterSources.set(verified,{text:row.request.body.text,frame:recordedFrame});
+  if(refreshed)ledgerRefreshRows.add(verified);
   if(marked.status==='marked_view')(marked.receipt.view===recognitionLoanScheduleView?loanSources:cashSources)
    .set(verified,{receipt:marked.receipt,text:row.request.body.text});
   if(row.expected.clarificationProtocol===loanRateCadenceClarificationVersion||
@@ -544,6 +552,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    if(coverage.through!==new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10))return null;
   }catch{return null;}
   return Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end}),...(rows.bank?{bankId:rows.bank}:{})});
+ };
+ const ledgerRefreshRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>,basis:JsonObject):RecognitionLedgerHead|null=>{
+  if(prior.callState||prior.stored.reply.result.understandingCalls!==0||
+   prior.stored.reply.answer.mode!=='deterministic'||!prior.currentLedgerWindowPolicy||
+   !ledgerRefreshSameReadBasis(prior.recordedBasis,basis))return null;
+  if(ledgerRefreshRows.has(prior)&&(!ledgerRefreshDepths.has(prior)||ledgerRefreshDepths.get(prior)!>=ledgerRefreshDepthLimit))return null;
+  return ledgerRecipeFromPublication(prior);
  };
  /** Interpret exactly one already authenticated planless question. Returned
   * data are only a target to be re-reserved in the current authorization
@@ -648,11 +663,32 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   return false;
  };
+ const verifyLedgerRefreshParents=async(db:PoolClient,child:Awaited<ReturnType<typeof readRawPublication>>)=>{
+  const checked=new Set<string>();let current=child;
+  for(let n=1;n<=ledgerRefreshDepthLimit;n++){
+   const pin=ledgerRefreshParentPin(current.recordedBasis);
+   if(!pin||pin.head===current.checkpoint.head||checked.has(pin.head))return null;
+   checked.add(pin.head);
+   const parent=await readAtCheckpoint(db,pin,false,true);
+   if(!parent||parent.callState||parent.stored.reply.result.understandingCalls!==0||
+    parent.stored.reply.answer.mode!=='deterministic'||!parent.currentLedgerWindowPolicy||
+    !ledgerRefreshSameReadBasis(parent.recordedBasis,current.recordedBasis))return null;
+   const recipe=ledgerRecipeFromPublication(parent);
+   if(!recipe||!ledgerRefreshKeepsRecipe(current.stored.staged,recipe))return null;
+   if(!ledgerRefreshRows.has(parent))return n;
+   current=parent;
+  }
+  return null;
+ };
  const readPublication=async(db:PoolClient,row:Parameters<typeof readRawPublication>[1]):Promise<Awaited<ReturnType<typeof readRawPublication>>>=>{
   const verified=await readRawPublication(db,row);
   if(quarterSources.has(verified))try{
    if(!await quarterPredecessorsLive(db,verified))return fail('AI_STATE_CHANGED');
   }catch(error){if(error instanceof RecognitionWorkLimit)return fail('AI_STATE_CHANGED');throw error;}
+  if(ledgerRefreshRows.has(verified)){
+   const depth=await verifyLedgerRefreshParents(db,verified);if(!depth)return fail('AI_STATE_CHANGED');
+   ledgerRefreshDepths.set(verified,depth);
+  }
   const staged=verified.stored.staged;
   if(verified.stored.reply.answer.followUp===true&&staged.outcomes.length===3&&
      staged.outcomes.some(o=>o.nodes?.some(n=>n.operation==='compare'))){
@@ -985,5 +1021,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(error){close();throw error;}
   close();return null;
  };
- return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

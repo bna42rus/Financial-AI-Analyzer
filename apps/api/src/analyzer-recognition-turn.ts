@@ -5,7 +5,8 @@ import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recog
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionLoanTermsGap } from './analyzer-recognition-loan-terms-gap.ts';
 import type { RecognitionPendingCalculatorClarification } from './analyzer-recognition-calculator-binding.ts';
-import { partitionRecognitionReply } from './analyzer-recognition-cases.ts';
+import { partitionRecognitionQuotedReply } from './analyzer-recognition-cases.ts';
+import type { RecognitionQuotedReply } from './analyzer-recognition-cases.ts';
 import { projectRecognition } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionProjection } from './analyzer-recognition-catalogue.ts';
 import { prepareRecognitionDispatch } from './analyzer-recognition-dispatch.ts';
@@ -102,7 +103,7 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
     budget: RecognitionWorkBudget) => Promise<Bound | null>;
   dispatch: (quote: RecognitionDispatch, ticket: Ticket) => Promise<{ value: string }>;
   sourceCase: (taskId: string, source: Source, frame: Frame) => string | null;
-  verifyCandidate: (decoded: ReturnType<typeof partitionRecognitionReply>, projection: RecognitionProjection,
+  verifyCandidate: (decoded: RecognitionQuotedReply, projection: RecognitionProjection,
     needs: readonly Branch[], source: Source, local: readonly Branch[], frame: Frame, budget: RecognitionWorkBudget) =>
     Promise<Bound & { fullCoverage: boolean; localPreserved: boolean }>;
   resolveData: (branches: readonly Branch[], source: Source, frame: Frame, budget: RecognitionWorkBudget) => Promise<readonly Terminal[]>;
@@ -315,7 +316,7 @@ export async function coordinateRecognitionTurn<Ticket>(
           const reply = await ports.dispatch(prepared.quote, ticket);
           mark('dispatch_port_returned');
           if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');
-          const normalized = partitionRecognitionReply(reply.value, projection, projectionBasis, budget,
+          const normalized = partitionRecognitionQuotedReply(reply.value, prepared.quote, projection, budget,
             id => ports.sourceCase(id, source, frame));
           const checked = snapshot(await ports.verifyCandidate(normalized, projection, needs, source, local.branches, frame, budget));
           if (!sameReceipt(checked) || !checked.fullCoverage || !checked.localPreserved || !rowsMatch(checked.branches, needs)) {
