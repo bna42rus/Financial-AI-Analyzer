@@ -1,5 +1,5 @@
 import {lazy,Suspense} from 'react';
-import type {ReportResult} from '../../../packages/analyzer/src/report';
+import type {ReportResult,ReportSection} from '../../../packages/analyzer/src/report';
 import type {RecurringFlow} from '../../../packages/analyzer/src/recurring-flows';
 import type {OperationsFilter} from '../../../packages/finance-core/src/operations';
 import type {FinanceState} from './finance-client';
@@ -14,14 +14,38 @@ import {formatMoney} from './demo/overview';
 import base from './App.module.css';
 import styles from './ServerAnalyzer.module.css';
 const Chart=lazy(()=>import('./OverviewChart'));
-export function AnalyzerReport({id,value,state,onOpen,onConfirmFlow,showCharts=true,showTables=true,historical=false}:{showCharts?:boolean;showTables?:boolean;historical?:boolean;id:string;value:ReportResult;state:FinanceState;onOpen:(filter:OperationsFilter,name:string)=>void;onConfirmFlow?:(flow:RecurringFlow)=>void}){
+type ReportWorkspace=Readonly<{generation:string;revision:string}>;
+const plainVerifiedFields=new Set(['mode','registryVersion','text','query','analysis','generation','revision','computedAt','timezone']);
+function verifiedReportSectionText(s:ReportSection,state:ReportWorkspace):string|undefined{
+ const a=s.answer;
+ if(!a||s.error||a.mode!=='deterministic'||typeof a.text!=='string'||!a.text.trim()||
+  Object.keys(s).some(k=>k!=='index'&&k!=='label'&&k!=='answer')||Object.keys(a).some(k=>!plainVerifiedFields.has(k))||
+  a.generation!==undefined&&a.generation!==state.generation||a.revision!==undefined&&a.revision!==state.revision)return;
+ return a.text;
+}
+
+/** A verified report might repeat its exact section bodies as a flat lead.
+ * Remove only that exact prefix after ensuring every section will render.
+ * Any extra conclusion/limit and any nonmatching lead remain verbatim. */
+export function verifiedReportLead(text:string,report:ReportResult,state:ReportWorkspace){
+ if(!report.sections.length)return text;
+ const blocks=report.sections.map(s=>{
+  const body=verifiedReportSectionText(s,state)??(s.error&&!s.answer&&Object.keys(s).every(k=>k==='index'||k==='label'||k==='error')?s.error.text:undefined);
+  return typeof body==='string'&&body.trim()?s.label+': '+body:null;
+ });
+ if(blocks.some(b=>b===null))return text;
+ const exact=blocks.join('\n');
+ return text===exact?'':text.startsWith(exact+'\n')?text.slice(exact.length+1):text;
+}
+export function AnalyzerReport({id,value,state,onOpen,onConfirmFlow,showCharts=true,showTables=true,historical=false,verifiedSections=false}:{showCharts?:boolean;showTables?:boolean;historical?:boolean;verifiedSections?:boolean;id:string;value:ReportResult;state:FinanceState;onOpen:(filter:OperationsFilter,name:string)=>void;onConfirmFlow?:(flow:RecurringFlow)=>void}){
  const loans=value.sections.flatMap(s=>s.calculation?.kind==='loan'?[{label:s.label,value:s.calculation}]:[]);
  // Only the server can prove comparability and select the criterion.
  return <section className={styles.analysis} aria-label="Связанный финансовый ответ">
   {value.narrative.map((b,i)=><p key={i} className={b.kind==='limitation'?styles.analysisNote:undefined}>{b.text}</p>)}
   {showTables&&loans.length>1&&<><div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Сравнение кредитных расчётов"><table><thead><tr><th>Расчёт</th><th>Первый обычный платёж</th><th>Последний обычный платёж</th><th>Проценты за весь срок</th><th>Всего выплат</th><th>Месяцев</th></tr></thead><tbody>{loans.map((s,i)=><tr key={i}><th scope="row">{s.label}</th><td>{formatMoney(s.value.regularPaymentMinor)}</td><td>{formatMoney(s.value.rows.at(-1)!.paymentMinor)}</td><td>{formatMoney(s.value.interestMinor)}</td><td>{formatMoney(s.value.totalPaidMinor)}</td><td>{s.value.months}</td></tr>)}</tbody></table></div></>}
-  {value.sections.filter(s=>s.budgets||s.answer||s.calculation||s.derived||s.sources||s.error).map(s=>{const a=s.answer,q=a?.query,r=a?.result,sectionFormat=a?.presentation?.format,sectionHistorical=historical||!!(a?.revision&&a.revision!==state.revision)||!!(a?.generation&&a.generation!==state.generation);return <section key={s.index} className={styles.reportSection} aria-label={s.label}><h3>{s.label}</h3>
+  {value.sections.filter(s=>s.budgets||s.answer||s.calculation||s.derived||s.sources||s.error).map(s=>{const a=s.answer,q=a?.query,r=a?.result,sectionFormat=a?.presentation?.format,sectionHistorical=historical||!!(a?.revision&&a.revision!==state.revision)||!!(a?.generation&&a.generation!==state.generation),verifiedText=verifiedSections&&!sectionHistorical?verifiedReportSectionText(s,state):undefined;return <section key={s.index} className={styles.reportSection} aria-label={s.label}><h3>{s.label}</h3>
    {s.error&&<p className={base.error} role="alert">{s.error.text}</p>}
+   {verifiedText&&<p>{verifiedText}</p>}
    {s.budgets&&<>{!s.budgets.items.length?<p>По условиям бюджетов нет.</p>:
     <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="План и факт бюджетов">
      <table><thead><tr><th>Бюджет</th><th>Лимит</th><th>Учтено</th><th>Остаток</th>

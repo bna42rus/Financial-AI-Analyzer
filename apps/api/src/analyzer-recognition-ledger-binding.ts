@@ -45,7 +45,7 @@ type MetricHit = Span & { key: Metric };
 type MonthReference = Readonly<{ month: number; days?: Readonly<{first:number;last:number}> }>;
 type PeriodRead = Period | MonthReference;
 type BankHit=Span & {key:RecognitionLedgerBank};
-type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; ownerSummary?:true; dailyDenominator?: Span; grouping?: Span; bank?:BankHit }>;
+type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; ownerSummary?:true; dailyDenominator?: Span; grouping?: Span; bank?:BankHit; choiceOperator?:Span }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
 type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span }>;
 type ObservedPeriod = Readonly<{kind:'today'|'this_week'}>|Readonly<{kind:'last_days';days:number}>;
@@ -215,7 +215,7 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
 /** All tokens come from the already issued v4 evidence. Only closed grammatical
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
-function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed' | 'fresh_metric',
+function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed' | 'fresh_metric' | 'output_choice',
   segment?: RecognitionLedgerSegment, detachedQuotes:readonly Span[]=[], permitUnqualifiedCivilWindow=false, feeRoleConflict?:Span): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [], observed: [] };
@@ -524,19 +524,8 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     coreStart=skip(after);
   }
   const initial = byStart.get(coreStart) ?? [];
-  const prefixes = [{ end: coreStart, requiresAmount: false }];
-  const personal=mode==='standalone'?word(coreStart,'мои'):null;
-  if(personal!==null)prefixes.push({end:personal,requiresAmount:false});
-  for (const action of tokens(coreStart, 'action', computeKey)) {
-    const form = surface(text.slice(action.start, action.end));
-    const readCollision = initial.some(x => x.end === action.end && x.kind === 'action' && x.key === 'read');
-    const conflict = initial.some(x => x.end >= action.end &&
-      (x.kind === 'operation' && x.key !== 'sum' || x.kind === 'action' && !actionKeys.has(x.key)));
-    if (!conflict && (readCollision || arithmeticRequests.has(form)))
-      prefixes.push({ end: action.end, requiresAmount: readCollision&&mode!=='category_groups' });
-  }
   const out: Parsed[] = [],observed:ParsedObserved[]=[];
-  function consumeMetric(m: Lexical) {
+  function consumeMetric(m: Lexical,choiceOperator?:Span) {
     budget.tick();
     if (m.kind !== 'metric' || !metrics.has(m.key) ||
         (byStart.get(m.start) ?? []).some(x => x.kind === 'metric' && x.key !== m.key && x.end >= m.end)) return;
@@ -559,8 +548,34 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       budget.tick();
       if (out.length >= 64) throw new RecognitionWorkLimit();
       out.push({ metric: { start: m.start, end: m.end, key: m.key as Metric },
-        core: { start:coreStart, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}),...(r.bank?{bank:r.bank}:{}) });
+        core: { start:coreStart, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}),...(r.bank?{bank:r.bank}:{}),...(choiceOperator?{choiceOperator}:{}) });
     }
+  }
+  if(mode==='output_choice'){
+    // The operator must independently carry both issued dictionary roles at
+    // exactly one span. Only a bare report noun and a whole closed period
+    // may follow it; numbers, lists, sums, filters and drilldown don't qualify.
+    for(const operator of tokens(coreStart,'action',computeKey)){
+      budget.tick(initial.length+1);
+      if(!horizontal.test(text[operator.end]??'')||!initial.some(x=>x.end===operator.end&&x.kind==='action'&&x.key==='read')||
+       initial.some(x=>x.end>=operator.end&&(x.kind==='operation'||x.kind==='action'&&!actionKeys.has(x.key))))continue;
+      for(const m of tokens(operator.end,'metric',metrics)){
+        const nouns=m.key==='expenses'?expenseChoiceNouns:m.key==='income'?incomeChoiceNouns:null;
+        if(nouns?.has(surface(text.slice(m.start,m.end))))consumeMetric(m,{start:operator.start,end:operator.end});
+      }
+    }
+    return {...empty,standalone:out};
+  }
+  const prefixes = [{ end: coreStart, requiresAmount: false }];
+  const personal=mode==='standalone'?word(coreStart,'мои'):null;
+  if(personal!==null)prefixes.push({end:personal,requiresAmount:false});
+  for (const action of tokens(coreStart, 'action', computeKey)) {
+    const form = surface(text.slice(action.start, action.end));
+    const readCollision = initial.some(x => x.end === action.end && x.kind === 'action' && x.key === 'read');
+    const conflict = initial.some(x => x.end >= action.end &&
+      (x.kind === 'operation' && x.key !== 'sum' || x.kind === 'action' && !actionKeys.has(x.key)));
+    if (!conflict && (readCollision || arithmeticRequests.has(form)))
+      prefixes.push({ end: action.end, requiresAmount: readCollision&&mode!=='category_groups' });
   }
   // The approved S02 convention asks for a summary of the signed-in owner's
   // income over one complete period. 'Какие' alone is not a summation
@@ -652,6 +667,8 @@ const completedMonthParticiples=[['закончившийся','закончив
 const inclusionMarkers = new Set(['inclusive', 'exclusive']);
 const actionKeys = new Set(['compute', 'read']);
 const computeKey = new Set(['compute']);
+const expenseChoiceNouns=new Set(['расходы','траты']);
+const incomeChoiceNouns=new Set(['доходы','доход']);
 const sumKey = new Set(['sum']);
 const quantityKey = new Set(['request_quantity']);
 
@@ -836,6 +853,42 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
   } catch (error) {
     return unresolved(reason(error));
   }
+}
+
+type RecognitionLedgerOutputChoice=Readonly<{
+  frame:RecognitionSourceFrame;metric:'expenses'|'income';operator:Span;mention:Span;periodSpan:Span;period:Period;
+}>;
+const outputChoiceSources=new WeakMap<RecognitionLedgerOutputChoice,RecognitionExtractionSource>();
+/** A sealed, in-process question only. Neither dimension of the choice is
+ * accepted as a Plan, a C06 pending slot, a signed reference, or a read. */
+export function bindRecognitionLedgerOutputChoice(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionLedgerOutputChoice|null{
+  if(!currentLedgerBasis(source,basis))return null;
+  try{
+    const {lexical,text}=source.evidence;
+    if(!lexical.length)return null;
+    budget.tick(lexical.length);
+    if(!lexical.some(x=>x.kind==='action'&&x.key==='read'&&!x.quoted)||/[\p{Cf}\r\n\v\f]/u.test(text))return null;
+    const today=currentDay(basis);
+    const parsed=parse(source.evidence,today,budget,'output_choice',undefined,undefined,true).standalone;
+    const choices=new Map(parsed.map(p=>[recognitionDigest(p),p]));
+    if(choices.size!==1)return null;
+    const p=choices.values().next().value!;
+    if(!p.choiceOperator||p.metric.key!=='expenses'&&p.metric.key!=='income')return null;
+    const window=standalonePeriod(p.period,today);
+    if(rejectPeriod(window,today,basis.timezone,budget))return null;
+    const proof=freezeRecognitionValue({frame:source.frame,metric:p.metric.key,operator:p.choiceOperator,
+      mention:{start:p.metric.start,end:p.metric.end},periodSpan:p.periodSpan,period:window});
+    outputChoiceSources.set(proof,source);
+    return proof;
+  }catch(error){reason(error);return null;}
+}
+export function isRecognitionLedgerOutputChoice(proof:RecognitionLedgerOutputChoice,source:RecognitionExtractionSource){
+  return isIssuedRecognitionExtractionSource(source)&&outputChoiceSources.get(proof)===source&&proof.frame===source.frame;
+}
+export function recognitionLedgerOutputChoiceQuestion(proof:RecognitionLedgerOutputChoice){
+  const noun=proof.metric==='expenses'?'расходов':'доходов';
+  return 'Нужна общая сумма '+noun+' или список операций? Повторите период вместе с выбранным форматом. '+
+    'Например: «Покажи сумму '+noun+' за …».';
 }
 
 type RecognitionFeeRoleGuide=Readonly<{frame:RecognitionSourceFrame;mention:Span;

@@ -35,3 +35,14 @@ There is no change to registry, corpus, formal acceptance or ordinary startup.
 The archived `mean-purchase-comparison-*` expects some legacy widget fields and
 positive changes without exact coverage; satisfying the new safe route is not
 relabelled as meeting those original predicates.
+
+## Реальный браузер: разделы раздельных наблюдений
+
+На чистом checkout с одноразовой loopback PostgreSQL 18 и уже установленным Chromium, из `apps/api`:
+
+```sh
+PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/absolute/path/to/local/chromium \
+node --import tsx test/run-recognition-ledger-xv-browser-diagnostic.ts "$(git rev-parse HEAD)" desktop all
+```
+
+`stat` и `merchant` запускают только свою группу, `mobile` — эмуляция Chromium, не реальный Safari. Вопросы в этом прогоне авторские синтетические: он не оценивает и не заменяет оригинальные публичные ожидания. Проверяются отдельно среднее и медиана по сохранённым покупкам, смешанная степень сверки двух периодов, неподтверждённое пустое окно без подстановки нуля, а также перегруппировка по продавцам после явного подписанного итога. Проверка сверяет точные ответы с текущим подписанным C10, значения и оговорки в правильных разделах, отсутствие дублирующего абзаца и старых виджетов/действий, свежую загрузку и отзыв основания. Чужой синтетический владелец входит в собственный отдельно допущенный test-инстанс. Внешних вызовов и изменений финансовых таблиц нет; отдельная формальная T8 и 10A/10B здесь не проводятся.

@@ -5,7 +5,7 @@ import type {PoolClient} from 'pg';
 import {analyzerCycle} from '../src/analyzer.ts';
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionDepositExplanationView} from '../src/analyzer-recognition-read-contract.ts';
 import {inspectRecognitionSavedViewStaging,recognitionSavedViewPlaceholder,recognitionSavedViewShape} from '../src/analyzer-recognition-saved-view-receipt.ts';
 import type {RecognitionSavedView} from '../src/analyzer-recognition-saved-view-receipt.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
@@ -109,9 +109,10 @@ export async function inspectAuthenticSavedView(db:PoolClient,key:Uint8Array,inp
   native.stored.staged.execution.metrics.invocations!==1||native.stored.staged.execution.metrics.materializations!==0||
   native.stored.staged.execution.outputs.length!==1||!compareSavedViewOverlay(child.stored.reply,visible,parentVisible,view))return denied();
  if(predecessor.checkpoint.head!==native.checkpoint.head){
-  if(view!=='cash_minimum_opening')return denied();
+  if(view!=='cash_minimum_opening'&&!isRecognitionDepositExplanationView(view))return denied();
   const prior=inspectRecognitionSavedViewStaging(predecessor.stored.staged,frame(predecessor));
-  if(prior.status!=='marked_view'||prior.receipt.view!=='cash_shortage_days'||!same(prior.receipt.parent,native.checkpoint)||
+  if(prior.status!=='marked_view'||(view==='cash_minimum_opening'?prior.receipt.view!=='cash_shortage_days':
+   !isRecognitionDepositExplanationView(prior.receipt.view))||!same(prior.receipt.parent,native.checkpoint)||
     prior.receipt.parentPlanDigest!==receipt.parentPlanDigest||predecessor.hasDependencies||predecessor.callState!==undefined||
     predecessor.expected.checkpointHead!==native.checkpoint.head||predecessor.expected.checkpointMac!==native.checkpoint.mac)return denied();
  }

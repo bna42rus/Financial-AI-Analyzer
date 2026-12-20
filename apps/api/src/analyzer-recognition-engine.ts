@@ -1,3 +1,4 @@
+import {isRecognitionDepositExplanationView} from './analyzer-recognition-read-contract.ts';
 import {bindRecognitionMatchedMonth,isIssuedRecognitionMatchedMonth,potentialRecognitionMatchedMonth,recognitionMatchedMonthAnswer,
  recognitionMatchedMonthGuide,readMatchedMonthInput,matchedMonthId,type MatchedMonthProof} from './analyzer-recognition-matched-month.ts';
 import {recognitionMatchedMonthPorts} from './analyzer-recognition-matched-month-execution.ts';
@@ -56,7 +57,8 @@ import { decodeRecognitionSavedViewReceipt, inspectRecognitionSavedViewStaging, 
   from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionSavedViewReceipt } from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
-import { bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
+import { bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate,
+  bindRecognitionLedgerOutputChoice,isRecognitionLedgerOutputChoice,recognitionLedgerOutputChoiceQuestion } from './analyzer-recognition-ledger-binding.ts';
 import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { bindRecognitionLedgerPresentation, defaultRecognitionLedgerPresentation, recognitionLedgerPresentationLive, projectRecognitionLedgerStyle, recognitionLedgerStyleProjectionCandidate,
   verifyRecognitionLedgerPresentation } from './analyzer-recognition-ledger-presentation.ts';
@@ -139,7 +141,7 @@ type Runtime = Readonly<{
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-  writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
+  writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
   writePlannedObligationFixture?:true;
@@ -172,7 +174,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-    writeCashInspectionView?:true;writeLoanScheduleView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
+    writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
@@ -192,6 +194,9 @@ export function createRecognitionHttpTestRuntime(
   if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&!deterministicOperations&&'writeDepositExplanationView' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeDepositExplanationView')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&'writeLoanScheduleView' in options&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeLoanScheduleView'&&key!=='writeLoanRateCadenceClarification'||
@@ -229,6 +234,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeSectionChainRestore===true?{writeSectionChainRestore:true as const}:{}),
     ...(otherOptions?.writeSectionChainEdit===true?{writeSectionChainEdit:true as const}:{}),
     ...(otherOptions?.writeLoanScheduleView===true?{writeLoanScheduleView:true as const}:{}),
+    ...(otherOptions?.writeDepositExplanationView===true?{writeDepositExplanationView:true as const}:{}),
     ...(otherOptions?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
     ...(otherOptions?.writePlannedObligationFixture===true?{writePlannedObligationFixture:true as const}:{}),
     ...(otherOptions?.plannedObligationFixture?{plannedObligationFixture:otherOptions.plannedObligationFixture}:{}),
@@ -661,6 +667,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
   let clarification: RecognitionPendingCalculatorClarification | null = null;
+  let ledgerOutputChoice:ReturnType<typeof bindRecognitionLedgerOutputChoice>=null;
   let feeRoleGuide:ReturnType<typeof bindRecognitionFeeRoleGuide>=null;
   let loanResult:ReturnType<typeof bindRecognitionLoanResultQuery>=null;
   let zeroBase:ReturnType<typeof bindRecognitionZeroBaseChange>=null;
@@ -797,12 +804,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       if (context.requiresSavedView) {
         // A saved view is a read-only C10 operation. Never
         // degrade it to a new calculation, an unrelated reply or model routing.
-        if ((runtime.writeCashInspectionView!==true&&runtime.writeLoanScheduleView!==true) || !source || !isIssuedRecognitionExtractionSource(source) ||
+        if ((runtime.writeCashInspectionView!==true&&runtime.writeLoanScheduleView!==true&&runtime.writeDepositExplanationView!==true) || !source || !isIssuedRecognitionExtractionSource(source) ||
           source.frame.requestId!==frame.requestId || source.frame.sourceDigest!==frame.sourceDigest ||
           source.frame.basisDigest!==frame.basisDigest) return refused();
         const raw=await context.readRecognitionSavedView(source,frame.basis,budget);
         const receipt=decodeRecognitionSavedViewReceipt(raw,source.frame);
-        if(!receipt || (receipt.view==='loan_payment_interest_chart'?runtime.writeLoanScheduleView!==true:runtime.writeCashInspectionView!==true))return refused();
+        if(!receipt || (receipt.view==='loan_payment_interest_chart'?runtime.writeLoanScheduleView!==true:
+          isRecognitionDepositExplanationView(receipt.view)?runtime.writeDepositExplanationView!==true:runtime.writeCashInspectionView!==true))return refused();
         savedView=receipt;
         return {...sourceReceipt,partition:'exact_partition',branches:[{id:'request',mode:'view',nodes:[],facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'true',sourceIntact:true,effect:false,
@@ -952,7 +960,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(movement)proofs=[movement];
             else if(stat)proofs=[stat];
             else if (read.status === 'proven') { proofs = [read]; if (read.mode==='standalone' && read.node.operation==='sum' && certificate && counterfactualParserProbes.has(runtime)) mockProof = read; }
-            else if(!(feeRoleGuide=bindRecognitionFeeRoleGuide(issuedSource,frame.basis,budget))) {
+            else if(!(ledgerOutputChoice=bindRecognitionLedgerOutputChoice(issuedSource,frame.basis,budget))&&
+              !(feeRoleGuide=bindRecognitionFeeRoleGuide(issuedSource,frame.basis,budget))) {
               const calc = context.permitsSavingsHorizonWriter?
                 bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget):
                 bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget);
@@ -1011,7 +1020,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           basisDigest: frame.basisDigest, semantic, mode: reference ? 'same_turn_reference' : first.mode, sourceProof: observedSourceProof(first),
           sourceProofs: proofs.map(observedSourceProof) });
       }
-      if((feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))||
+      if((ledgerOutputChoice&&source&&isRecognitionLedgerOutputChoice(ledgerOutputChoice,source))||
+         (feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))||
          (loanResult?.status==='guide'&&source&&isIssuedRecognitionLoanResult(loanResult,source))||
          (month?.status==='guide'&&source&&isIssuedRecognitionMatchedMonth(month,source)))return {
         ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],facts:{
@@ -1272,6 +1282,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(!source||!isIssuedRecognitionLoanResult(loanResult,source)||proofs.length||plan||dispatched||transactions.size||files.size||
           staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;
         answer={registryVersion,mode:'unavailable',text:recognitionLoanResultGuideText(loanResult)};
+      }else if(ledgerOutputChoice){
+        const row=staged.outcomes[0];
+        if(!source||!isRecognitionLedgerOutputChoice(ledgerOutputChoice,source)||proofs.length||plan||dispatched||transactions.size||files.size||
+          staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;
+        // This is a question, not a persisted option. The user must issue a
+        // complete new request. No prior money, rows or read role was chosen.
+        answer={registryVersion,mode:'unavailable',text:recognitionLedgerOutputChoiceQuestion(ledgerOutputChoice)};
       }else if(feeRoleGuide){
         const row=staged.outcomes[0];
         if(!source||!isRecognitionFeeRoleGuide(feeRoleGuide,source)||proofs.length||plan||dispatched||transactions.size||files.size||

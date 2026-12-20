@@ -5,7 +5,7 @@ import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { issueRecognitionCatalogSource } from '../src/analyzer-recognition-entity-source.ts';
-import { readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
+import { bindRecognitionLedgerOutputChoice,isRecognitionLedgerOutputChoice,recognitionLedgerOutputChoiceQuestion, readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
 import type { RecognitionLedgerSumMetric } from '../src/analyzer-recognition-read-contract.ts';
@@ -239,6 +239,40 @@ test('partial, non-amount, filtered, grouped, mixed or competing source meanings
   }
   assert.equal(result('расходы за октябрь', { ...baseline, globalRevision:1 }).status, 'unresolved');
   assert.equal(result('расходы за октябрь', baseline, [{ id:'known', name:'Октябрь', role:'account' }]).status, 'unresolved');
+});
+
+test('a proved C04 report output choice has a current source and no executable meaning or pending slot',()=>{
+ const yes=[
+  ['Покажи расходы за октябрь 2026','expenses','2026-10-01','2026-11-01'],
+  ['Покажи доходы за вчера','income','2026-12-17','2026-12-18'],
+  ['Покажи траты за предыдущий календарный месяц','expenses','2026-11-01','2026-12-01'],
+  ['Покажи доход за 10 октября 2026 года','income','2026-10-10','2026-10-11'],
+  ['Покажи расходы с 2026-10-01 по 2026-10-14','expenses','2026-10-01','2026-10-15'],
+ ] as const;
+ const guide=(q:string,basis=baseline)=>bindRecognitionLedgerOutputChoice(sample(q,basis),basis,b());
+ for(const [q,metric,start,end] of yes){
+  const source=sample(q),p=bindRecognitionLedgerOutputChoice(source,baseline,b());assert.ok(p,q);
+  assert.deepEqual(p.period,{start,end});assert.equal(p.metric,metric);
+  assert.equal(q.slice(p.operator.start,p.operator.end),'Покажи');
+  assert.ok(isRecognitionLedgerOutputChoice(p,source));
+  assert.ok(!isRecognitionLedgerOutputChoice({...p},source));
+  assert.ok(!isRecognitionLedgerOutputChoice(p,sample(q)));
+  assert.match(recognitionLedgerOutputChoiceQuestion(p),/общая сумма .* или список операций\?/u);
+  assert.equal(result(q).status,'unresolved',q);
+  assert.equal(Object.hasOwn(p,'node'),false);assert.equal(Object.hasOwn(p,'pendingClarification'),false);
+  assert.equal(bindRecognitionLedgerOutputChoice(source,{...baseline,dataRevision:'1'},b()),null);
+ }
+ for(const q of [
+  'Доходы за ноябрь 2026','Покажи сумму расходов за октябрь 2026','Покажи список операций за октябрь 2026',
+  'Покажи количество расходов за октябрь 2026','Посчитай доходы за октябрь 2026','Покажи расходы за декабрь 2026',
+  'Покажи расходы за 31 сентября 2026','Покажи расходы за ноябрь 2026 по магазинам','Покажи расходы по Т-Банку за ноябрь 2026',
+  'Покажи расходы за октябрь 2026 без возвратов','Покажи доходы и расходы за октябрь 2026','Покажи расходы или список за октябрь 2026',
+  'Покажи чужие расходы за октябрь 2026','Покажи расходы за октябрь 2026; продай','Покажи расходы за «октябрь 2026»',
+  'Покажи\nрасходы за октябрь 2026','Покажи расходы','Первый вариант','Сумму','А теперь по магазинам?',
+ ])assert.equal(guide(q),null,q);
+ const q=yes[0][0];
+ assert.equal(guide(q,{...baseline,globalRevision:2}),null);
+ assert.equal(bindRecognitionLedgerOutputChoice(sample(q,baseline,[{id:'one',name:'Расходы',role:'account'}]),baseline,b()),null);
 });
 
 test('independent source witness checks both directions, uses exact frame and rejects stale or altered candidates', () => {
