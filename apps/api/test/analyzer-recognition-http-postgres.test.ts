@@ -10237,6 +10237,94 @@ test('draft protected expense savings partitions only exact owned eligible and p
  assert.deepEqual([legacyCalls,mockCalls],providers);
 });
 
+test('draft owned-expense savings lowers only current typed eligible expense into a private exact counterfactual',async t=>{
+ const {bindDraftProtectedExpenseSavings,inspectDraftProtectedExpenseSavings}=await import('./recognition-protected-expense-savings-candidate.ts');
+ const {draftOwnedExpenseSavingsCompositionVersion,draftOwnedExpenseSavingsTarget}=await import('./recognition-owned-expense-savings-math.ts');
+ const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+ const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+ const user='draft-owned-expense-savings',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/draft-owned-expense-savings'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+ const eligible=randomUUID(),protectedId=randomUUID(),a='Учебные перекусы',b='Семейный резерв';
+ const second=await within(user,async db=>{
+  await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense'),($1,$4,$5,'expense')",[user,eligible,a,protectedId,b]);
+  const seed=async(month:'01'|'03'|'05'|'07'|'08',debit:string,refund:string,protectedDebit:string,protectedRefund:string|null,other:string,signed:'all'|'one'='all')=>{
+   const from='2024-'+month+'-01',through='2024-'+month+'-31',day='2024-'+month+'-15';
+   const known=await seedSyntheticMetricStatementWindow(db,user,authority,{from,through,day},signed,[
+    {kind:'purchase',role:'expense',amountMinor:debit},{kind:'refund',role:'expense',amountMinor:refund},
+    {kind:'purchase',role:'expense',amountMinor:protectedDebit},
+    ...(protectedRefund?[{kind:'refund' as const,role:'expense' as const,amountMinor:protectedRefund}]:[]),
+    {kind:'purchase',role:'expense',amountMinor:other},{kind:'transfer_in',role:'income',amountMinor:'50000'},
+   ]);
+   for(const [index,id] of [[0,eligible],[1,eligible],[2,protectedId],...(protectedRefund?[[3,protectedId] as const]:[])] as const){
+    const w=await financeView(db,user);
+    await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+     intent:{kind:'operation',id:known.transactionIds[index]!,patch:{role:'expense',categoryId:id,subcategoryId:null}}});
+   }
+   return known;
+  };
+  await seed('01','-126','23','-390','390','-700');
+  const visible=await seed('03','-100007','123','-73211',null,'-2012');
+  await seed('05','-126','126','-390',null,'-700');await seed('07','-126','127','-390',null,'-700');
+  await seed('08','-126','23','-390',null,'-700','one');return visible;
+ });
+ const session=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user])).rows[0]!;
+ const authorize=withNextPublicationSession(async db=>{const guard=nextPublicationSessionGuard(authorize,user);assert.ok(guard);await guard(db);},user,session.id);
+ const text=(month:string,percent='первый процент: 0%; второй процент: 50%; третий процент: 100%')=>
+  `Расходы по категориям за ${month} 2024 года; для условной экономии: допустимая категория: ${a}; защищенная категория: ${b}; ${percent}`;
+ type Composition=Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof inspectDraftProtectedExpenseSavings>>>['verifyHypotheticalComposition']>>;
+ const baseline=await financeHash(user),providers=[legacyCalls,mockCalls],seen:string[]=[];
+ const probe=async(question:string,mode:'compose'|'no_exact'|'expired_session'='compose',before?:()=>Promise<void>):Promise<Composition>=>{
+  const requestBody=await request(server,question,cookie,actor.generation);seen.push(requestBody.id);
+  let result:Composition=null;const stop=Error('DRAFT_C36_NO_PUBLICATION');
+  await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,user,requestBody,realm.assistantProvider!,realm.wrappingKey,authorize,
+   {certificate:null,credentials:undefined,fetcher:async()=>assert.fail('provider forbidden')},async context=>{
+    const work=recognitionWorkBudget(performance.now()+12_000),source=await context.readRecognitionExtraction(work);assert.equal(source.status,'issued');
+    const candidate=bindDraftProtectedExpenseSavings(source.source,context.basis,work);assert.ok(candidate,question);
+    const stage=await inspectDraftProtectedExpenseSavings(candidate,source.source,context,work);
+    if(mode==='no_exact'){assert.equal(stage,null);throw stop;}
+    assert.ok(stage,question);assert.deepEqual(stage.metrics,{invocations:1,materializations:0});
+    assert.equal(await stage.verifyHypotheticalComposition(structuredClone(draftOwnedExpenseSavingsTarget),source.source,context),null);
+    assert.equal(await stage.verifyHypotheticalComposition({...draftOwnedExpenseSavingsTarget,destination:'scenario.base'},source.source,context),null);
+    assert.equal(await stage.verifyHypotheticalComposition(draftOwnedExpenseSavingsTarget,structuredClone(source.source),context),null);
+    assert.equal(await stage.verifyHypotheticalComposition(draftOwnedExpenseSavingsTarget,source.source,{...context}),null);
+    await before?.();
+    const calc=()=>stage.verifyHypotheticalComposition(draftOwnedExpenseSavingsTarget,source.source,context);
+    const [first,repeat]=await Promise.all([calc(),calc()]);assert.equal(repeat,null);
+    result=first;assert.equal(await stage.verifyPartition(),null,'cannot separately issue another proof');throw stop;
+   }),e=>e===stop);
+  assert.equal(await messages(requestBody.id),0);return result;
+ };
+ const exact=await probe(text('январь'));assert.equal(exact?.status,'prototype_calculated_not_published');
+ assert.deepEqual(exact?.result.opening,{eligibleMinor:'103',protectedMinor:'0',unassignedMinor:'700',totalMinor:'803'});
+ assert.deepEqual(exact?.result.alternatives.map(x=>[x.savingMinor,x.remainingEligibleMinor,x.remainingTotalMinor]),
+  [['0','103','803'],['52','51','751'],['103','0','700']]);
+ const varied=await probe(text('март','третий процент: 100%; второй процент: 0,01%; первый процент: 33,33%'));
+ assert.deepEqual(varied?.result.alternatives.map(x=>[x.index,x.rateBasisPoints,x.savingMinor,x.remainingEligibleMinor,x.remainingTotalMinor]),
+  [[0,'3333','33291','66593','141816'],[1,'1','10','99874','175097'],[2,'10000','99884','0','75223']]);
+ assert.doesNotMatch(JSON.stringify(varied),new RegExp(eligible+'|'+protectedId+'|scenario.base','u'));
+ assert.match(varied?.sourceReceiptDigest??'',/^[a-f0-9]{64}$/u);assert.match(varied?.compositionDigest??'',/^[a-f0-9]{64}$/u);
+ assert.equal(await probe(text('май')),null,'net-zero eligible after own refund');
+ assert.equal(await probe(text('июль')),null,'refund larger than own debit cannot become positive expense source');
+ assert.equal(await probe(text('август'),'no_exact'),null,'incomplete statement packet');
+ assert.equal(await probe(text('март'),'compose',async()=>{authority.forget(second.files[0]!);}),null,'no late revoked source or stale result');
+ const ordinary=await request(server,text('январь'),cookie,actor.generation);seen.push(ordinary.id);
+ const response=await route(server,ordinary,cookie);assert.equal(response.statusCode,200,response.body);
+ assert.equal(response.json().result.planDigest,null);assert.equal(response.json().answer.calculation,undefined);
+ assert.ok(!response.body.includes(draftOwnedExpenseSavingsCompositionVersion));assert.ok((await route(server,ordinary,foreignCookie)).statusCode!==200);
+ assert.equal(await probe(text('январь'),'expired_session',async()=>{
+  await pg.owner.query("UPDATE identity.auth_session SET expires_at=clock_timestamp()-interval '1 second' WHERE user_id=$1 AND id=$2",[user,session.id]);
+ }),null,'actual owner session expired after the single ledger invocation');
+ for(const id of seen){
+  for(const name of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+   assert.equal(await count('SELECT count(*) AS n FROM commerce.'+name+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+  for(const name of ['analyzer_dependency','analyzer_statement_dependency'])
+   assert.equal(await count('SELECT count(*) AS n FROM finance.'+name+' WHERE user_id=$1 AND message_id=$2',[user,id]),0);
+ }
+ assert.equal(await financeHash(user),baseline);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
 test('draft comparison-year guidance has a real authenticated source but no active continuation receipt or ledger read',async t=>{
  const {bindDraftYearQuestion,draftMonthYearVersion,draftYearQuestionText}=await import('./recognition-comparison-year-clarification-candidate.ts');
  const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');

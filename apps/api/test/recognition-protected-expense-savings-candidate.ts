@@ -23,6 +23,9 @@ import {freezeRecognitionValue,recognitionDigest} from '../src/analyzer-recognit
 import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
 import {HttpError} from '../src/types.ts';
 
+import {calculateDraftOwnedExpenseAlternatives,draftOwnedExpenseSavingsCompositionVersion,draftOwnedExpenseSavingsTarget} from './recognition-owned-expense-savings-math.ts';
+import type {ProposedExpenseComponents} from './recognition-owned-expense-savings-math.ts';
+
 export const draftProtectedExpenseVersion='cashneuro-proposal-protected-expense-savings/1' as const;
 const blockers=Object.freeze(['NATIVE_SAVINGS_ALTERNATIVES_LITERAL_ONLY','C09_PROTECTED_EXPENSE_REF_NOT_ADMITTED','C10_SOURCED_SAVINGS_NOT_ADMITTED'] as const);
 const root='draft-protected-expense-report', ledgerKey=recognitionExecutionKey({action:'compute',subject:'report',operation:'sum'});
@@ -141,7 +144,11 @@ export async function inspectDraftProtectedExpenseSavings(candidate:Candidate,so
   const fact=observed.outputs[0]?.outputs[0]?.fact;
   if(observed.status!=='ok'||observed.metrics.invocations!==1||observed.metrics.materializations!==0||fact?.quality!=='exact'||fact.referenceEligible)return null;
   let attempted=false;
-  return Object.freeze({metrics:observed.metrics,async verifyPartition(){
+  // Both projections use exactly the same once-only transaction. Selection,
+  // exact manifest and source facts never leave it as executable operands.
+  const finish=async<T>(project:(proof:Readonly<{receiptDigest:string;evidence:Readonly<{
+   period:Candidate['period'];eligibleDigest:string;protectedDigest:string;unassignedDigest:string;totalDigest:string;manifestDigest:string;
+  }>}>,partition:ProposedExpenseComponents)=>T)=>{
    if(attempted||!live())return null;
    attempted=true;
    try{
@@ -159,13 +166,34 @@ export async function inspectDraftProtectedExpenseSavings(candidate:Candidate,so
      if(!partition)return null;
      const evidence={period:candidate.period,eligibleDigest:recognitionDigest(partition.eligibleMinor),protectedDigest:recognitionDigest(partition.protectedMinor),
       unassignedDigest:recognitionDigest(partition.unassignedMinor),totalDigest:recognitionDigest(partition.totalMinor),manifestDigest:p.manifestDigest};
-     return freezeRecognitionValue({version:draftProtectedExpenseVersion,status:'partition_confirmed_calculation_held' as const,blockers,evidence,
-      receiptDigest:recognitionDigest({version:draftProtectedExpenseVersion,frame:source.frame,plan:envelope.planDigest,roles:candidate.roles,
+     const receiptDigest=recognitionDigest({version:draftProtectedExpenseVersion,frame:source.frame,plan:envelope.planDigest,roles:candidate.roles,
        rates:candidate.savingsRates,selectedCategoryDigest:recognitionDigest([g.eligible.id,g.protected.id]),partition:evidence,
-       contributor:p.contributorDigest,transactions:p.transactionsDigest,files:p.statementFilesDigest})});
+       contributor:p.contributorDigest,transactions:p.transactionsDigest,files:p.statementFilesDigest});
+     budget.tick();
+     const value=project({evidence,receiptDigest},partition);
+     budget.tick();return live()?value:null;
     }));
     budget.tick();return live()?result:null;
    }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof HttpError&&[401,403,404,409].includes(error.status))return null;throw error;}
-  }});
+  };
+  return Object.freeze({metrics:observed.metrics,
+   verifyPartition:()=>finish(({evidence,receiptDigest})=>freezeRecognitionValue({version:draftProtectedExpenseVersion,
+    status:'partition_confirmed_calculation_held' as const,blockers,evidence,receiptDigest})),
+   async verifyHypotheticalComposition(destination:unknown,activeSource:RecognitionExtractionSource,activeContext:Context){
+    if(destination!==draftOwnedExpenseSavingsTarget||activeSource!==source||activeContext!==context)return null;
+    return finish(({evidence,receiptDigest},partition)=>{
+     // This role is issued only here, by the current exact D35 C09 receipt in
+     // the guarded transaction. It cannot be constructed from a string,
+     // result.display, current bank balance, or a previous/copyable proof.
+     const operand=Object.freeze({format:draftOwnedExpenseSavingsTarget,partition,receiptDigest});
+     const result=calculateDraftOwnedExpenseAlternatives(operand.partition,candidate.savingsRates,budget);
+     if(!result)return null;
+     return freezeRecognitionValue({version:draftOwnedExpenseSavingsCompositionVersion,status:'prototype_calculated_not_published' as const,
+      destination:operand.format,period:evidence.period,sourceReceiptDigest:operand.receiptDigest,
+      compositionDigest:recognitionDigest({version:draftOwnedExpenseSavingsCompositionVersion,source:operand.receiptDigest,
+       destination:operand.format,frame:source.frame,rates:candidate.savingsRates,result}),result});
+    });
+   },
+  });
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof HttpError&&[401,403,404,409].includes(error.status))return null;throw error;}
 }
