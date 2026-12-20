@@ -8,22 +8,21 @@ import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/re
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {NextRecognitionPublicationContext,NextRecognitionStaged} from './analyzer-next-store.ts';
-import {recognitionExecutionKey,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
+import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import type {RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
+import {exactLedgerSubjectPorts} from './analyzer-recognition-exact-ledger-subject.ts';
 import {pinnedLedgerSubjectBasis} from './analyzer-recognition-ledger-subject-fixture.ts';
 import {operationDatesId,readOperationDatesObservation,verifiedOperationDatesDay} from './analyzer-recognition-operation-dates-read.ts';
 import type {OperationDatesScope} from './analyzer-recognition-operation-dates-read.ts';
-import {recognitionStepDescriptor} from './analyzer-recognition-plan.ts';
-import type {SealedRecognitionPlan,VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
+import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 
 export const operationDatesNodeId='ledger-operation-dates';
 export const operationDatesLocator='ledger_subject.operation_dates/1';
 const signature={action:'read',subject:'report',operation:'operation_dates'} as const;
-const key=recognitionExecutionKey(signature),owner='ledger_source:operation_dates',unconfirmed='ledger_operation_dates_unconfirmed';
+const owner='ledger_source:operation_dates',unconfirmed='ledger_operation_dates_unconfirmed';
 const dateRole='analysis.source.dateQuote',amountRole='analysis.source.amountQuote';
 const money=/^([0-9][0-9 ]{0,31}(?:[.,][0-9]{1,2})?)\s*(?:₽|рубл(?:ей|я|ь))$(?![\s\S])/iu;
 const digest=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$(?![\s\S])/u.test(v);
@@ -37,8 +36,6 @@ function rubles(value:unknown){
 }
 export type OperationDatesGrant=Readonly<{source:RecognitionExtractionSource;scope:OperationDatesScope;node:VerifiedRecognitionNode;
  proof:Readonly<{kind:'dates'}>}>;
-type Observation=NonNullable<Awaited<ReturnType<typeof readOperationDatesObservation>>>;
-type Receipt=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 const grants=new WeakSet<OperationDatesGrant>();
 const current=(source:RecognitionExtractionSource,basis:JsonObject)=>pinnedLedgerSubjectBasis(basis)&&isIssuedRecognitionExtractionSource(source)&&
  source.frame.basisDigest===recognitionDigest(basis);
@@ -117,40 +114,6 @@ export async function activeRecognitionOperationDates(db:PoolClient,ownerId:stri
   fact.dependencyDigest===recognitionDigest(live.transactions)&&fact.fileDigest===recognitionDigest(live.statements);
 }
 export function operationDatesExecutionPorts(context:NextRecognitionPublicationContext,g:OperationDatesGrant){
- const basis=context.basis;
- const read=new WeakMap<SealedRecognitionPlan,{receipt:Receipt;observation:Observation|null}>(),verified=new WeakMap<Receipt,SealedRecognitionPlan>(),published=new WeakSet<SealedRecognitionPlan>();
- const fail=()=>{throw new TypeError('ANALYZER_OPERATION_DATES_PROOF_REQUIRED');};
- const accepts=(plan:SealedRecognitionPlan)=>operationDatesGrantCurrent(g,basis)&&same(plan.nodes,[g.node])&&!plan.bindings.length&&
-  same(plan.visibleRoots,[g.node.id])&&plan.requestId===g.source.frame.requestId&&plan.basisDigest===g.source.frame.basisDigest&&
-  plan.sourceDigest===g.source.frame.sourceDigest;
- const ports:Pick<RecognitionPlanPorts,'invoke'|'verifyResult'|'verifyOutput'>={
-  async invoke(step,d,links,plan,budget){
-   if(!accepts(plan)||d.key!==key||d.owner!==owner||links.length||plan.plan.steps.length!==1||
-      !same(plan.plan.steps[0],step)||recognitionStepDescriptor(plan,plan.plan.steps[0]!)!==d||read.has(plan)||typeof basis.ownerId!=='string')return fail();
-   const ownerId=basis.ownerId,observation=await context.within(db=>readOperationDatesObservation(db,ownerId,g.scope,basis,budget));
-   if(!accepts(plan))return fail();
-   const base={stepId:g.node.id,executionKey:key,basisDigest:plan.basisDigest};
-   const receipt:Receipt=freezeRecognitionValue(observation?{...base,status:'ok',outputs:{[recognitionResultKey]:{
-    quality:'exact',type:'display_result',role:'display',referenceEligible:false,value:observation.value,
-    provenance:{locator:operationDatesLocator,owner,source:'current_owned_operation_dates',planDigest:plan.planDigest,
-     registryHash:plan.registryHash,basisDigest:plan.basisDigest,stepId:g.node.id,sourceFactDigest:observation.sourceFactDigest,
-     dependencyDigest:recognitionDigest(observation.transactions),fileDigest:recognitionDigest(observation.statements)}}}}:
-    {...base,status:'unavailable',outputs:{[recognitionResultKey]:{quality:'unavailable',reason:unconfirmed}}});
-   read.set(plan,{receipt,observation});return receipt;
-  },
-  async verifyResult(receipt,step,d,plan){
-   if(!accepts(plan)||!same(read.get(plan)?.receipt,receipt)||d.key!==key||!same(step,plan.plan.steps[0]))return false;
-   verified.set(receipt,plan);return true;
-  },
-  async verifyOutput(fact,descriptor,receipt,d,plan){
-   if(!accepts(plan)||verified.get(receipt)!==plan||d.key!==key||descriptor.key!==recognitionResultKey||
-      descriptor.reference!==false||descriptor.type!=='display_result'||receipt.outputs[descriptor.key]!==fact)return false;
-   published.add(plan);return true;
-  },
- };
- return {...ports,async readVerifiedRootLineages(plan:SealedRecognitionPlan,ids:readonly string[]){
-  const o=read.get(plan)?.observation;
-  if(!o||!accepts(plan)||!same(ids,[g.node.id])||!published.has(plan))return null;
-  return await context.within(async()=>new Map([[g.node.id,{transactions:o.transactions,statements:o.statements}]]));
- }};
+ return exactLedgerSubjectPorts(context,g.source,g.node,{owner,locator:operationDatesLocator,sourceLabel:'current_owned_operation_dates',unconfirmed,
+  current:()=>operationDatesGrantCurrent(g,context.basis),read:(db,userId,budget)=>readOperationDatesObservation(db,userId,g.scope,context.basis,budget)});
 }

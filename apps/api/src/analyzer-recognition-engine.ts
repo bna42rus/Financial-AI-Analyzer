@@ -1,3 +1,5 @@
+import {bindRecognitionQuarterCoverage,isIssuedRecognitionQuarterCoverage,quarterCoverageAnswer,quarterCoverageKey,quarterCoverageOwner,type QuarterCoverageProof} from './analyzer-recognition-quarter-coverage.ts';
+import {recognitionQuarterCoveragePorts} from './analyzer-recognition-quarter-execution.ts';
 import {bindRecognitionWeekpart,isIssuedRecognitionWeekpart,recognitionWeekpartAnswer,type RecognitionWeekpartLeaf} from './analyzer-recognition-weekpart.ts';
 import {recognitionJointPurchasePeriodAnswer} from './analyzer-recognition-joint-purchases.ts';
 import {bindRecognitionSharedLedgerPeriod,isIssuedRecognitionSharedPeriodLeaf,recognitionSharedLedgerPeriodAnswer,type SharedPeriodLeaf} from './analyzer-recognition-shared-ledger-period.ts';
@@ -95,10 +97,10 @@ type SavingsTargetEditMeaning = Readonly<{
 type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
 type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
 type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
-type Meaning = HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type Meaning = QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
-type RegisteredGraphPorts = ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
+type RegisteredGraphPorts = ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
@@ -462,6 +464,12 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
 }
 
 function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
+  if(proofs.some(p=>p.mode==='quarter_coverage')){
+    const view=quarterCoverageAnswer(staged.execution);
+    if(usedMock||!view||proofs.length!==1||proofs[0]?.mode!=='quarter_coverage')
+      throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return view;
+  }
   if(staged.execution?.outputs.length&&proofs.some(p=>p.mode==='weekpart')){
     const view=recognitionWeekpartAnswer(staged.execution);
     if(usedMock||!view||proofs.length!==2||proofs.some(p=>p.mode!=='weekpart'))
@@ -602,11 +610,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   if(context.expenseCategoryProof||runtime.expenseCategoryFixture?.requestId===requestId){
     const grant=context.expenseCategoryProof;
     if(!grant||runtime.expenseCategoryFixture?.requestId!==requestId||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
-    const {expenseCategoryGrantCurrent,isCategoryChildrenGrant,isCategoryOriginGrant,isOperationDatesGrant,recognitionExpenseCategoryAnswer}=await import('./analyzer-recognition-expense-category-publication.ts');
+    const {expenseCategoryGrantCurrent,isCategoryChildrenGrant,isCategoryOriginGrant,isOperationDatesGrant,isRefundOriginGrant,recognitionExpenseCategoryAnswer}=await import('./analyzer-recognition-expense-category-publication.ts');
     const {publishRecognitionSingleLedger}=await import('./analyzer-recognition-single-ledger-publication.ts');
     const ports=isCategoryChildrenGrant(grant)?(await import('./analyzer-recognition-category-children.ts')).categoryChildrenExecutionPorts(context,grant):
       isCategoryOriginGrant(grant)?(await import('./analyzer-recognition-category-origin.ts')).categoryOriginExecutionPorts(context,grant):
       isOperationDatesGrant(grant)?(await import('./analyzer-recognition-operation-dates.ts')).operationDatesExecutionPorts(context,grant):
+      isRefundOriginGrant(grant)?(await import('./analyzer-recognition-refund-origin.ts')).refundOriginExecutionPorts(context,grant):
       recognitionLedgerExecutionPorts(context,false,false,undefined,grant);
     return publishRecognitionSingleLedger(context,deadline,grant.source,grant.node,()=>expenseCategoryGrantCurrent(grant,context.basis),
       ports,s=>recognitionExpenseCategoryAnswer(s,grant),beforePublication);
@@ -648,6 +657,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let loanComparison:ExplicitLoanComparison|null=null;
   let creditHead:Awaited<ReturnType<NextRecognitionPublicationContext['readRecognitionCreditModeHead']>>=null;
   let creditPorts: ReturnType<typeof recognitionCreditModePorts> | null = null;
+  let quarterPorts: ReturnType<typeof recognitionQuarterCoveragePorts> | null = null;
   let registeredGraphPorts: RegisteredGraphPorts | null = null;
   // The explicitly counterfactual parser fixture applies only to the same
   // independently proved whole-source ledger query as before.
@@ -670,6 +680,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'hypothetical_savings_schedule' ||
         savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
+      (p.mode !== 'quarter_coverage' || isIssuedRecognitionQuarterCoverage(p,source!)) &&
       (p.mode !== 'weekpart' || isIssuedRecognitionWeekpart(p,source!)) &&
       (p.mode !== 'shared_ledger_period' || isIssuedRecognitionSharedPeriodLeaf(p,source!)) &&
       (p.mode!=='zero_base_relative_change'||isIssuedZeroBaseProof(p,source!))&&
@@ -878,13 +889,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(isolatedBranches)proofs=[...isolatedBranches.ready];
           }
         } else {
-          const weekpart=bindRecognitionWeekpart(issuedSource,frame.basis,budget);
-          const sharedPeriod=weekpart?null:bindRecognitionSharedLedgerPeriod(issuedSource,frame.basis,budget);
-          const jointPurchase=weekpart||sharedPeriod?null:bindRecognitionJointPurchasePeriod(issuedSource,frame.basis,budget);
-          const independent=weekpart||sharedPeriod||jointPurchase;
+          const quarter=bindRecognitionQuarterCoverage(issuedSource,frame.basis,budget);
+          const weekpart=quarter?null:bindRecognitionWeekpart(issuedSource,frame.basis,budget);
+          const sharedPeriod=quarter||weekpart?null:bindRecognitionSharedLedgerPeriod(issuedSource,frame.basis,budget);
+          const jointPurchase=quarter||weekpart||sharedPeriod?null:bindRecognitionJointPurchasePeriod(issuedSource,frame.basis,budget);
+          const independent=quarter||weekpart||sharedPeriod||jointPurchase;
           const explicit=independent?null:bindRecognitionLedgerComparison(issuedSource,frame.basis,budget);
           const compared=independent?null:explicit?.status==='proven'?explicit:await bindRecognitionLedgerPairComparison(issuedSource,frame.basis,context.readRecognitionLedgerPair,budget);
-          if(weekpart)proofs=[...weekpart];
+          if(quarter){
+            proofs=[quarter];quarterPorts=recognitionQuarterCoveragePorts(quarter,issuedSource,context);registeredGraphPorts=quarterPorts;
+          }else if(weekpart)proofs=[...weekpart];
           else if(sharedPeriod)proofs=[...sharedPeriod.leaves];
           else if(jointPurchase)proofs=[...jointPurchase];
           else if (compared?.status === 'proven') {
@@ -1094,6 +1108,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           handledLedger(descriptor.key) && descriptor.owner === 'ledger' ||
           !!comparison && descriptor.key === recognitionLedgerComparisonKey && descriptor.owner === 'compare_values' ||
           !!glossaryPorts && descriptor.key===recognitionGlossaryExecutionKey && descriptor.owner==='explanation' ||
+          !!quarterPorts && descriptor.key===quarterCoverageKey && descriptor.owner===quarterCoverageOwner &&
+            descriptor.adapter==='purchase_analysis' ||
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
             descriptor.adapter === 'purchase_analysis' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
@@ -1171,6 +1187,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if (!deps || row.outputs.some(x => x.fact.quality === 'exact') && !deps.statements.length) return false;
         for (const id of deps.transactions) transactions.add(id);
         for (const id of deps.statements) files.add(id);
+      }
+      if(quarterPorts){
+        const root=staged.execution?.outputs.length===1?staged.execution.outputs[0]:undefined;
+        const output=root?.outputs.length===1?root.outputs[0]:undefined;
+        if(!plan||dispatched||!sourceProofCurrent()||root?.id!==proofs[0]?.node.id||output?.key!==recognitionResultKey)return false;
+        if(output.fact.quality!=='unavailable'){
+          const deps=await quarterPorts.readVerifiedLineage(plan);if(!deps)return false;
+          for(const id of deps.transactions)transactions.add(id);
+          for(const id of deps.statements)files.add(id);
+        }
       }
       if(creditPorts){
         const root=staged.execution?.outputs.length===1?staged.execution.outputs[0]:undefined;

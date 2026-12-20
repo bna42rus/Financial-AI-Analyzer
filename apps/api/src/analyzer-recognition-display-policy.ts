@@ -1,3 +1,4 @@
+import {isQuarterCoverageExecution,quarterCoverageAnswer} from './analyzer-recognition-quarter-coverage.ts';
 import {hasRecognitionWeekpart,recognitionWeekpartAnswer} from './analyzer-recognition-weekpart.ts';
 import {hasRecognitionJointPurchasePeriod,recognitionJointPurchasePeriodAnswer} from './analyzer-recognition-joint-purchases.ts';
 import {hasRecognitionSharedLedgerPeriod,recognitionSharedLedgerPeriodAnswer} from './analyzer-recognition-shared-ledger-period.ts';
@@ -31,6 +32,10 @@ const compatibility = new Map<string, readonly MetadataAdapter[]>([
  * query/analysis is simply an exact projection of its one verified fact. */
 export function verifiesRecognitionDisplayMetadata(answer: Answer, execution: Execution | null): boolean {
   if (answer.proposal !== undefined || answer.widget !== undefined || answer.result !== undefined) return false;
+  if(isQuarterCoverageExecution(execution)){
+    const expected=quarterCoverageAnswer(execution);
+    return !!expected&&isDeepStrictEqual(answer,expected);
+  }
   if(hasRecognitionWeekpart(execution)){
     const expected=recognitionWeekpartAnswer(execution);
     return !!expected&&isDeepStrictEqual(answer,expected);

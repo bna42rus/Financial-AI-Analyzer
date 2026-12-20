@@ -53,8 +53,12 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
     assert.equal(info.git.revision,checkout);
     assert.equal(info.git.clean,true);
     assert.ok(info.blockers.includes('APPROVED_PACKAGE_NOT_PROVIDED'));
-    assert.deepEqual(info.bootPins,pins(boot));
-    assert.ok(info.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
+    // The local synthetic prototype changes these two boot paths. A clean
+    // checkout alone must not replace the independently reviewed route pins.
+    const pendingBootReview=new Set([boot[1],boot[5]]);
+    assert.deepEqual(info.bootPins,boot.map(file=>({file,matches:!pendingBootReview.has(file)})));
+    assert.ok(info.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
+    assert.ok(!info.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
     assert.equal(info.deploymentAuthorized,false);
     assert.equal(git('status','--porcelain'),'');
     const untracked=join(base,'private-fixture.bin');
@@ -77,7 +81,9 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
     await cp(new URL('../'+boot[1],import.meta.url),server);
     const policy=join(base,boot[4]);
     await writeFile(policy,'// synthetic unreviewed local policy');
-    assert.ok(JSON.parse(preflight().stdout).blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
+    const changedPolicy=JSON.parse(preflight().stdout);
+    assert.ok(changedPolicy.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
+    assert.deepEqual(changedPolicy.bootPins,boot.map(file=>({file,matches:!pendingBootReview.has(file)&&file!==boot[4]})));
     await rm(policy);
     const missing=preflight();
     assert.equal(missing.status,2,missing.stderr);

@@ -27,7 +27,7 @@ import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assi
 import {nextReceiptPhases,strongDispatchIndex,understandingIndex,weakRecoveryRoute,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
-import {deterministicRecognitionBinding,isRecognitionDeterministicRuntime,requireDeterministicRecognitionAccess}
+import {isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess}
  from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
@@ -284,7 +284,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const deterministic=isRecognitionDeterministicRuntime(authority,pool)?authority:undefined;
  if(!provider&&(!deterministic||!publicationExecute||transport!==deterministicRecognitionTransport))throw new HttpError(503,'AI_UNAVAILABLE');
  const modelProvider=()=>provider??fail('ASSISTANT_CALL_LIMIT');
- const binding=deterministic?deterministicRecognitionBinding:provider!.binding;
+ const deterministicBinding=deterministic&&recognitionDeterministicRequestBinding(deterministic);
+ const binding=deterministicBinding||provider!.binding;
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const rawText=b.text;
  const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),
@@ -309,7 +310,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesPercentageEdit=!!publication&&transport?.writePercentageBaseEdit===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
  // Conservative cheap filter before loading the separate C04 interpreter.
@@ -729,6 +730,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // Every completed-ID return below is disclosure; pending recovery does
     // not take the final session lock or create a new authorization probe.
     if(finalSession&&old.state==='completed')await finalSession(db);
+    if(old.state==='completed'&&deterministic&&isSyntheticRecognitionCandidateRuntime(deterministic))
+     await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
     if(markedPlanned){
      if(cancellation)return fail('AI_REQUEST_CANCELLED');
      if(!publication||old.expected.plannedObligationView!=='planned_obligation_list'||old.expected.recognitionScopeVersion!==1||
@@ -1710,6 +1713,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        !isDeepStrictEqual(statementFiles,recurringAdmission.observed.statements)||
        !isDeepStrictEqual(answerInput,recurringPublication.historicalRecurringDisplay(staged,recurringAdmission.grant,recurringAdmission.observed)?.answer)))
        return fail('NEXT_RESULT_INVALID');
+     if(staged.execution?.outputs.some(row=>row.id==='quarter-coverage-ledger')){
+      const q=await import('./analyzer-recognition-quarter-coverage.ts');
+      if(receipt.calls.length||receipt.route||!q.validatesQuarterCoveragePublication(staged,basis,body.text,dependencies,statementFiles)||
+        !isDeepStrictEqual(answerInput,q.quarterCoverageAnswer(staged.execution)))return fail('NEXT_RESULT_INVALID');
+     }
      const requiredWindows=expenseRange?[expenseRange]:ledgerCalendar!.requiredRecognitionLedgerWindows(staged.execution);
      if(!requiredWindows)return fail('NEXT_RESULT_INVALID');
      const exactWindows=requiredWindows.map(r=>ledgerWindowReads.get(ledgerCalendar!.recognitionLedgerWindowKey(r)));
@@ -1988,6 +1996,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        [userId,body.id,JSON.stringify(next),token]);
       if(finished.rowCount!==1||performance.now()>=deadline)return fail('AI_STATE_CHANGED');
       await db.query('UPDATE finance.analyzer_chat SET modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[userId,body.chatId]);
+      // Candidate authority can expire/revoke while writing; rollback all C10
+      // effects rather than releasing an already retired synthetic answer.
+      if(deterministic&&isSyntheticRecognitionCandidateRuntime(deterministic)){
+       await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
+       if(performance.now()>=deadline)return fail('AI_STATE_CHANGED');
+      }
       return savedEdit?{...next,answer:{...answerInput,generation:body.generation,revision:expected.dataRevision,computedAt:claim.row.input.now},
        result:{...next.result,status,planDigest:staged.planDigest}}:
        // The transaction/receipt/message above always use the fixed placeholder.

@@ -1,4 +1,5 @@
 import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
+import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
 import {purchaseAmountAdapterVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,isRecognitionExactNativeEditVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import {matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
@@ -121,7 +122,7 @@ export function isAuthenticatedRecognitionPublication(value:unknown){
  return !!value&&typeof value==='object'&&authenticatedPublicationHandles.has(value);
 }
 
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -233,7 +234,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(row.state!=='completed'||row.request.recognition?.publication!==recognitionCheckpointVersion||
    row.chat_id!==scope.chatId||row.chat_epoch!==scope.chatEpoch||row.generation!==scope.generation||row.request.body.id!==row.id)return fail('AI_STATE_CHANGED');
   const markedDeterministic=!!row.request.binding&&typeof row.request.binding==='object'&&Object.hasOwn(row.request.binding,'deterministicRecognition');
-  if(markedDeterministic!==deterministic||deterministic&&(!isDeepStrictEqual(row.request.binding,deterministicRecognitionBinding)||
+  if(markedDeterministic!==deterministic||deterministic&&(!isDeepStrictEqual(row.request.binding,activeDeterministicBinding)||
     row.request.recognition?.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(row.expected,'plannedObligationView'))return fail('AI_STATE_CHANGED');
   const rowText=(row.reply as {answer?:{text?:unknown}}|null)?.answer?.text;
@@ -380,8 +381,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     recurringAnswer={...stored.reply.answer,text:inverse.answer.text};
    }finally{retireRecognitionExtractionSource(refreshed.source);}
   }
-  const hasCategory=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-expense-category'||n.id==='ledger-category-children'||n.id==='ledger-category-origin'||n.id==='ledger-operation-dates'))||
-    !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&(o.fact.provenance.locator==='ledger.expense_category_observation/1'||o.fact.provenance.locator==='ledger.expense_category_observation/2'||o.fact.provenance.locator==='ledger.expense_subcategory_observation/1'||o.fact.provenance.locator==='ledger.expense_subcategory_breakdown/1'||o.fact.provenance.locator==='ledger_subject.category_children/1'||o.fact.provenance.locator==='ledger_subject.category_origin/1'||o.fact.provenance.locator==='ledger_subject.operation_dates/1')));
+  const hasCategory=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-expense-category'||n.id==='ledger-category-children'||n.id==='ledger-category-origin'||n.id==='ledger-operation-dates'||n.id==='ledger-refund-origin'))||
+    !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&(o.fact.provenance.locator==='ledger.expense_category_observation/1'||o.fact.provenance.locator==='ledger.expense_category_observation/2'||o.fact.provenance.locator==='ledger.expense_subcategory_observation/1'||o.fact.provenance.locator==='ledger.expense_subcategory_breakdown/1'||o.fact.provenance.locator==='ledger_subject.category_children/1'||o.fact.provenance.locator==='ledger_subject.category_origin/1'||o.fact.provenance.locator==='ledger_subject.operation_dates/1'||o.fact.provenance.locator==='ledger_subject.refund_origin/1')));
   if(hasCategory!==Object.hasOwn(row.expected,'expenseCategoryAdapter'))return fail('AI_STATE_CHANGED');
   if(hasCategory){
    if(!matchesRecognitionExpenseLoanFixture(categoryFixture,scope,row.id,recordedSourceDigest)||checked.calls.length||
@@ -457,6 +458,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
+  if(stored.staged.execution?.outputs.some(root=>root.id==='quarter-coverage-ledger')){
+   const q=await import('./analyzer-recognition-quarter-coverage.ts'),view=q.quarterCoverageAnswer(stored.staged.execution);
+   if(!view||!currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
+      !q.validatesQuarterCoveragePublication(stored.staged,recordedBasis,row.request.body.text,deps,statementFiles)||
+      !isDeepStrictEqual(stored.reply.answer,{...view,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
+    return fail('AI_STATE_CHANGED');
+  }
   const scopedMulti=stored.staged.execution?.outputs.find(root=>root.id.startsWith('shared-ledger-period-')||root.id.startsWith('joint-purchase-period-')||root.id.startsWith('weekpart-ledger-'));
   if(scopedMulti){
    const expected=scopedMulti.id.startsWith('weekpart-ledger-')?

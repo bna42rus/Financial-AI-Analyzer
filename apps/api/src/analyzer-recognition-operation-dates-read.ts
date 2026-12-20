@@ -20,7 +20,7 @@ type Source=Readonly<{id:string;operationDate:BankDate;postedDate:BankDate|null;
 
 /** Only current canonical-operation observations, never a match by amount or
  * chosen bank. Resolve conflicting offsets with the same authority as Finance. */
-async function readOperationDateSources(db:PoolClient,ownerId:string,ids:readonly string[],budget:RecognitionWorkBudget){
+export async function readOperationDateSources(db:PoolClient,ownerId:string,ids:readonly string[],budget:RecognitionWorkBudget){
  const {rows}=await db.query<SourceRow>(`SELECT o.id,c.operation_id AS "operationId",o.operation_date AS "operationDate",o.posted_date AS "postedDate",f.id AS "fileId",
   CASE WHEN o.import_row_id IS NULL THEN NOT EXISTS (SELECT 1 FROM finance.ingestion_row i WHERE i.user_id=o.user_id AND i.observation_id=o.id)
     ELSE r.observation_id=o.id AND r.status='imported' AND NOT f.blocked AND f.cancelled_at IS NULL AND b.status IN ('completed','partial') END AS eligible

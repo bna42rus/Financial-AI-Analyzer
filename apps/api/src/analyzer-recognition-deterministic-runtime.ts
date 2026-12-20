@@ -1,4 +1,7 @@
 import type {Pool,PoolClient} from 'pg';
+import {isDeepStrictEqual as same} from 'node:util';
+import type {Config} from './types.ts';
+import type {SyntheticCandidateSettings} from './analyzer-recognition-synthetic-candidate-policy.ts';
 import {hasCustomerAnalyzerEntitlement} from './analyzer-access.ts';
 import {isRecognitionLocalDatabase,matchesRecognitionLocalPool,recognitionLocalConnectionSql} from './analyzer-recognition-local-policy.ts';
 import {HttpError} from './types.ts';
@@ -6,8 +9,13 @@ import {HttpError} from './types.ts';
 /** Explicit application-composition authority. Nothing in env, an HTTP
  * request, a pending journal, or a customer plan can issue this handle. */
 export const deterministicRecognitionVersion='cashneuro-recognition-deterministic/1';
-export type RecognitionDeterministicRuntime=Readonly<{pool:Pool;version:typeof deterministicRecognitionVersion;database:string}>;
+export const recognitionSyntheticCandidateVersion='cashneuro-recognition-synthetic-candidate/1' as const;
+export type RecognitionDeterministicRuntime=Readonly<{pool:Pool;version:typeof deterministicRecognitionVersion|typeof recognitionSyntheticCandidateVersion;database:string}>;
 const active=new WeakSet<RecognitionDeterministicRuntime>();
+// TEST issuance only: a permit is single-use in this process, even after
+// its runtime is retired. The bounded set grants no durable Staging authority.
+const usedSyntheticPermits=new Map<string,number>();
+const syntheticCandidates=new WeakMap<RecognitionDeterministicRuntime,Readonly<{permit:SyntheticCandidateSettings;binding:RecognitionDeterministicBinding;verify:typeof import('./analyzer-recognition-synthetic-candidate-policy.ts').verifySyntheticCandidateOwner}>>();
 export function isRecognitionDeterministicRuntime(value:unknown,pool:Pool):value is RecognitionDeterministicRuntime{
  return !!value&&typeof value==='object'&&active.has(value as RecognitionDeterministicRuntime)&&
   (value as RecognitionDeterministicRuntime).pool===pool;
@@ -17,6 +25,12 @@ export function isRecognitionDeterministicRuntime(value:unknown,pool:Pool):value
  * checks application object ownership; this capability checks it as well
  * because the same executor is reusable by another authorized entry point. */
 export async function issueRecognitionDeterministicRuntime(pool:Pool,expectedDatabase?:string):Promise<RecognitionDeterministicRuntime>{
+ const database=await verifyRecognitionDeterministicPool(pool,expectedDatabase);
+ const runtime=Object.freeze({pool,version:deterministicRecognitionVersion,database});
+ active.add(runtime);return runtime;
+}
+
+async function verifyRecognitionDeterministicPool(pool:Pool,expectedDatabase?:string){
  if(!matchesRecognitionLocalPool(pool,expectedDatabase))throw new TypeError('ANALYZER_DETERMINISTIC_DATABASE_DENIED');
  const result=await pool.query<{valid:boolean;local:boolean;database:string}>(`SELECT current_database() AS database,
    ${recognitionLocalConnectionSql} AS local, r.rolname='finance_api' AND r.rolname=session_user
@@ -29,11 +43,42 @@ export async function issueRecognitionDeterministicRuntime(pool:Pool,expectedDat
  if(row?.valid!==true)throw new TypeError('ANALYZER_DETERMINISTIC_ROLE_DENIED');
  if(row.local!==true||!isRecognitionLocalDatabase(row.database)||expectedDatabase!==undefined&&row.database!==expectedDatabase)
   throw new TypeError('ANALYZER_DETERMINISTIC_DATABASE_DENIED');
- const runtime=Object.freeze({pool,version:deterministicRecognitionVersion,database:row.database});
- active.add(runtime);return runtime;
+ return row.database;
+}
+
+/** Only an explicitly composed disposable TEST process can issue this. No
+ * standard env, browser, release JSON or staging owner can obtain a handle. */
+export async function issueSyntheticRecognitionCandidateRuntime(config:Config,settings:unknown):Promise<RecognitionDeterministicRuntime>{
+ if(config.environment!=='test')throw new TypeError('ANALYZER_SYNTHETIC_CANDIDATE_DENIED');
+ const {assertSyntheticCandidateComposition,inspectSyntheticCandidateArtifact,readSyntheticCandidateSettings,syntheticCandidateNamespace,verifySyntheticCandidateOwner}=
+  await import('./analyzer-recognition-synthetic-candidate-policy.ts');
+ assertSyntheticCandidateComposition(config);
+ const permit=readSyntheticCandidateSettings(settings),pool=config.pool;
+ if(usedSyntheticPermits.has(permit.permitId))throw new TypeError('ANALYZER_SYNTHETIC_CANDIDATE_PERMIT_USED');
+ if(!same(await inspectSyntheticCandidateArtifact(),permit.artifact))throw new TypeError('ANALYZER_SYNTHETIC_CANDIDATE_ARTIFACT_DENIED');
+ const database=await verifyRecognitionDeterministicPool(pool,permit.database.name);
+ const db=await pool.connect();
+ try{
+  await db.query('BEGIN READ ONLY');
+  await db.query("SELECT set_config('app.user_id',$1,true)",[permit.owner.id]);
+  if(!await verifySyntheticCandidateOwner(db,permit,permit.owner.id)||!await hasCustomerAnalyzerEntitlement(db,permit.owner.id,database))
+   throw new TypeError('ANALYZER_SYNTHETIC_CANDIDATE_OWNER_DENIED');
+  await db.query('COMMIT');
+ }catch(error){try{await db.query('ROLLBACK');}catch{db.release(true);throw error;}db.release();throw error;}
+ db.release();
+ if(!same(await inspectSyntheticCandidateArtifact(),permit.artifact)||Date.now()>=permit.validUntilMs)
+  throw new TypeError('ANALYZER_SYNTHETIC_CANDIDATE_ARTIFACT_DENIED');
+ const now=Date.now();
+ for(const [id,expiry] of usedSyntheticPermits)if(expiry<=now)usedSyntheticPermits.delete(id);
+ if(usedSyntheticPermits.size>=128||usedSyntheticPermits.has(permit.permitId)||now>=permit.validUntilMs)
+  throw new TypeError('ANALYZER_SYNTHETIC_CANDIDATE_PERMIT_USED');
+ usedSyntheticPermits.set(permit.permitId,permit.validUntilMs);
+ const runtime=Object.freeze({pool,version:recognitionSyntheticCandidateVersion,database});
+ const binding=Object.freeze({deterministicRecognition:recognitionSyntheticCandidateVersion,candidateNamespace:syntheticCandidateNamespace(permit)});
+ syntheticCandidates.set(runtime,Object.freeze({permit,binding,verify:verifySyntheticCandidateOwner}));active.add(runtime);return runtime;
 }
 export function retireRecognitionDeterministicRuntime(runtime:RecognitionDeterministicRuntime):void{
- active.delete(runtime);
+ active.delete(runtime);syntheticCandidates.delete(runtime);
 }
 
 /** Server-owned authorizer is the existing signed-session check, not a
@@ -42,7 +87,19 @@ export function retireRecognitionDeterministicRuntime(runtime:RecognitionDetermi
 export async function requireDeterministicRecognitionAccess(db:PoolClient,runtime:RecognitionDeterministicRuntime,pool:Pool,
  userId:string):Promise<void>{
  if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
+ const candidate=syntheticCandidates.get(runtime);
+ if(runtime.version===recognitionSyntheticCandidateVersion&&(!candidate||!await candidate.verify(db,candidate.permit,userId)))
+  throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
  if(!await hasCustomerAnalyzerEntitlement(db,userId,runtime.database))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
- if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
+ if(!isRecognitionDeterministicRuntime(runtime,pool)||candidate&&Date.now()>=candidate.permit.validUntilMs)throw new HttpError(503,'AI_UNAVAILABLE');
 }
 export const deterministicRecognitionBinding=Object.freeze({deterministicRecognition:deterministicRecognitionVersion});
+
+export type RecognitionDeterministicBinding=typeof deterministicRecognitionBinding|Readonly<{
+ deterministicRecognition:typeof recognitionSyntheticCandidateVersion;candidateNamespace:string;
+}>;
+export const isSyntheticRecognitionCandidateRuntime=(runtime:RecognitionDeterministicRuntime)=>runtime.version===recognitionSyntheticCandidateVersion;
+export function recognitionDeterministicRequestBinding(runtime:RecognitionDeterministicRuntime):RecognitionDeterministicBinding{
+ if(!isRecognitionDeterministicRuntime(runtime,runtime.pool))throw new HttpError(503,'AI_UNAVAILABLE');
+ return syntheticCandidates.get(runtime)?.binding??deterministicRecognitionBinding;
+}

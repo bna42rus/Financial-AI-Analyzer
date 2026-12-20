@@ -5,6 +5,7 @@ import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion} from '.
 import {HttpError} from './types.ts';
 import {analyzerMessageProtocolJoins,isRecognitionMessageSql,retiredRecognitionHeadSql} from './analyzer-message-protocol.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
+import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
@@ -21,7 +22,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
  * return unchecked saved recognition values, including at the same revision. */
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
  db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,
- testLoanTerms?:Readonly<{readSyntheticLoanTerms:true}>,
+ testLoanTerms?:Readonly<{readSyntheticLoanTerms:true}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -62,7 +63,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
   const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
   const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic);
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){

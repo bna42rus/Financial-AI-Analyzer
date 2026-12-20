@@ -1,3 +1,4 @@
+import {inspectQuarterCoverageExecution,isQuarterCoverageExecution,quarterCoverageUnavailable} from './analyzer-recognition-quarter-coverage.ts';
 import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
@@ -85,6 +86,18 @@ export const recognitionLedgerWindowKey=(r:DayRange)=>r.from+'/'+r.through;
  * have distinct output owners/keys; they do not depend on statements. */
 export function requiredRecognitionLedgerWindows(execution:NextRecognitionStaged['execution']):readonly DayRange[]|null{
  const required=new Map<string,DayRange>();
+ if(isQuarterCoverageExecution(execution)){
+  const decoded=inspectQuarterCoverageExecution(execution);
+  // A partial report can contain an exact quarter. Do not ignore its source.
+  if(decoded){
+   for(const period of decoded.verified){
+    const range=readRange(period);if(!range)return null;
+    required.set(recognitionLedgerWindowKey(range),range);
+   }
+   return [...required.values()].sort(order);
+  }
+  return quarterCoverageUnavailable(execution)?[]:null;
+ }
  for(const row of execution?.outputs??[])for(const {key,fact} of row.outputs){
   if(fact.quality!=='exact')continue;
   const p=fact.provenance;

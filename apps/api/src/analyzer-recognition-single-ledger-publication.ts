@@ -20,7 +20,8 @@ export async function publishRecognitionSingleLedger(context:NextRecognitionPubl
  const owner=node.subject==='report'&&node.action==='compute'&&node.operation==='sum'?'ledger':
   node.subject==='report'&&node.action==='read'&&node.operation==='category_children'?'ledger_source:category_children':
   node.subject==='report'&&node.action==='read'&&node.operation==='category_origin'?'ledger_source:category_origin':
-  node.subject==='report'&&node.action==='read'&&node.operation==='operation_dates'?'ledger_source:operation_dates':null;
+  node.subject==='report'&&node.action==='read'&&node.operation==='operation_dates'?'ledger_source:operation_dates':
+  node.subject==='report'&&node.action==='read'&&node.operation==='refund_origin'?'ledger_source:refund_origin':null;
  if(!owner)throw new HttpError(409,'AI_STATE_CHANGED');
  const ticket=Object.freeze({});
  const refused=async():Promise<never>=>{throw new TypeError('RECOGNITION_SINGLE_LEDGER_UNAVAILABLE');};

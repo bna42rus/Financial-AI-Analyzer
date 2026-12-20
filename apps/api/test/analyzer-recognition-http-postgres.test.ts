@@ -3738,6 +3738,73 @@ test('weekday and weekend sections retain their disjoint native calendar counts,
   assert.ok(shifted.json().answer.report.sections.every((s:{answer?:unknown})=>s.answer===undefined));
 });
 
+test('quarter statement coverage distinguishes observed expenses, clipped quarters, certified zero and replay revocation',async t=>{
+  const user='owner-quarter-coverage',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+  const ask=(q:string)=>request(server,q,cookie,owner.generation);
+  const january=await seedEmptyCoverage('2023-01-01','2023-01-31',true,user);
+  const withAmount=await comparisonFixture('02','-7250','2023',true,user,'expense');
+  const march=await seedEmptyCoverage('2023-03-01','2023-03-31',true,user);
+  const zero=await seedEmptyCoverage('2024-01-01','2024-03-31',true,user);
+  await seedEmptyCoverage('2023-04-01','2023-06-30',false,user);
+  const before=await financeHash(user),held=[];
+  const samples=[
+   {text:'Покажи расходы по кварталам с покрытием выписками с 2025-01-01 по 2026-11-30',status:'partial',length:8,
+    exact:[],last:['2026 Q4','observed','1350000'],shown:/2026 Q4.*Сохранённые расходы 13\s500,00 ₽; полный квартальный итог неизвестен/u},
+   {text:'Разбей расходы по кварталам и укажи пробелы с 2026-07-01 по 2026-11-30',status:'partial',length:2,
+    exact:[],last:['2026 Q4','observed','1350000'],shown:/2026 Q3.*Подтверждённой суммы нет; полный квартальный итог неизвестен/u},
+   {text:'Сравни квартальные расходы с проверкой покрытия с 2026-10-01 по 2026-10-31',status:'partial',length:1,
+    exact:[],last:['2026 Q4','observed','610000'],shown:/неполный календарный квартал/u},
+   {text:'Посчитай траты по кварталам с проверкой покрытия с 2023-01-01 по 2023-03-31',status:'ok',length:1,
+    exact:[{from:'2023-01-01',through:'2023-03-31'}],last:['2023 Q1','verified','7250'],shown:/Расходы по сверенным выпискам 72,50 ₽/u},
+   {text:'Разбей расходы по кварталам с учётом полноты данных с 2023-01-01 по 2023-06-30',status:'partial',length:2,
+    exact:[{from:'2023-01-01',through:'2023-03-31'}],last:['2023 Q2','unknown',null],shown:/2023 Q2.*Подтверждённой суммы нет/u},
+   {text:'Покажи расходы по кварталам с учётом полноты данных с 2024-01-01 по 2024-03-31',status:'ok',length:1,
+    exact:[{from:'2024-01-01',through:'2024-03-31'}],last:['2024 Q1','verified','0'],shown:/Расходы по сверенным выпискам 0,00 ₽/u},
+   {text:'Покажи расходы по кварталам с учётом полноты данных с 2024-02-01 по 2024-03-31',status:'partial',length:1,
+    exact:[],last:['2024 Q1','unknown',null],shown:/неполный календарный квартал/u},
+  ] as const;
+  const {requiredRecognitionLedgerWindows}=await import('../src/analyzer-recognition-ledger-window.ts');
+  for(const sample of samples){
+   const b=await ask(sample.text),seen=await beginLocalRecognitionHttpObservation(pg.owner,user,b);
+   const r=await route(server,b,cookie),v=r.json();
+   assert.equal(r.statusCode,200,r.body);assert.equal(v.result.status,sample.status,r.body);
+   assert.match(v.answer.text,sample.shown);assert.ok(v.answer.text.includes('Кварталов: '+sample.length+'.'));
+   if(sample.status==='partial')assert.match(v.answer.text,/Нулевой сохранённый итог не означает нулевые расходы/u);
+   for(const field of ['query','analysis','result','widget','proposal','report'])assert.equal(v.answer[field],undefined);
+   assert.equal(await reservations(b.id),0);assert.equal(v.result.understandingCalls,0);
+   assert.ok([...january,...withAmount.files,...march,...zero,withAmount.operation].every(id=>!r.body.includes(id)));
+   const {evidence}=await seen(r,observedStages.get(b.id));
+   assert.equal(evidence.plan?.bindings.length,0);assert.equal(evidence.plan?.nodes[0]?.operation,'quarter_coverage');
+   const execution=evidence.execution!,fact=execution.outputs[0]!.outputs[0]!.fact;
+   assert.ok(fact.quality!=='unavailable');assert.equal(fact.referenceEligible,false);
+   const rows=(fact.value as {rows:{key:string;status:string;minor:string|null}[]}).rows;
+   assert.equal(rows.length,sample.length);const last=rows.at(-1)!;
+   assert.deepEqual([last.key,last.status,last.minor],sample.last);
+   assert.deepEqual(requiredRecognitionLedgerWindows(execution),sample.exact);
+   const answer=structuredClone(v.answer);delete answer.generation;delete answer.revision;delete answer.computedAt;
+   assert.equal(verifiesRecognitionDisplayMetadata(answer,execution),true);
+   assert.equal(verifiesRecognitionDisplayMetadata({...answer,text:answer.text+' итог 100 ₽'},execution),false);
+   const replay=await route(server,b,cookie);assert.equal(replay.statusCode,200,replay.body);
+   assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,v.answer);
+   assert.notEqual((await route(server,b,foreignCookie)).statusCode,200);
+   if(sample.exact.length&&sample.exact[0]?.from==='2023-01-01')held.push(b);
+  }
+  for(const text of ['Покажи расходы по кварталам с покрытием выписками за декабрь 2026',
+   'Покажи расходы по кварталам с покрытием выписками с 2023-01-01 по 2023-03-31 только по Т-Банку',
+   'Разбей расходы по кварталам и укажи пробелы с 2010-01-01 по 2023-12-31',
+   'Покажи расходы по кварталам с покрытием выписками за следующий месяц']){
+   const b=await ask(text),r=await route(server,b,cookie);assert.equal(r.statusCode,200,r.body);
+   assert.equal(r.json().result.planDigest,null,r.body);assert.equal(r.json().result.understandingCalls,0);
+  }
+  const bank=await ask('Расходы по Т-Банку за октябрь 2026');assert.ok((await route(server,bank,cookie)).json().result.planDigest);
+  const blocked=await route(server,nextTurn(bank,samples[0].text),cookie);assert.equal(blocked.json().result.planDigest,null,blocked.body);
+  assert.equal(await financeHash(user),before);
+  await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,march[0]]));
+  for(const b of held)assert.equal((await route(server,b,cookie)).statusCode,409);
+});
+
 test('reconciled and observed accounting-flow metrics keep gross, net, returns, transfers and unsigned zeros distinct',async t=>{
   const user='registered-period-flows',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
   const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
@@ -5975,6 +6042,139 @@ test('A02 canonical clocks reconcile same-operation observations and revoke conf
  assert.equal(await messages(staged.body.id),0);assert.equal((await route(verify.server,verify.body,cookie)).statusCode,409);
  const postConflict=await pin('2026-11-30','198,02'),held=await route(postConflict.server,postConflict.body,cookie);
  assert.equal(held.statusCode,200,held.body);assert.equal(held.json().result.status,'unavailable');assert.doesNotMatch(held.json().answer.text,/Дата проводки —/u);
+ for(const id of ids){assert.equal(await reservations(id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[id]),0);}
+ assert.deepEqual([legacyCalls,mockCalls],sends);
+});
+
+test('unchanged refund-origin questions read one authenticated confirmed allocation and replay without an ordinary mount',async t=>{
+ const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-followups.json',import.meta.url));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'ea105868678adaa2baeb55d226a90ec4459851810407096fa2efa155979b46aa');
+ const cases=(JSON.parse(raw.toString()).scenarios as {id:string;turns:{text:string;checks:{op:string;value?:string;path:string}[]}[]}[])
+  .filter(s=>/^refund.*origin/u.test(s.id));assert.equal(cases.length,3);
+ const user='refund-origin-frozen',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/refund-origin-frozen'),analyzerNextEmails:[user+'@example.test']};
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const sends=[legacyCalls,mockCalls],financeBefore=await financeHash(user);
+ const ordinary=await route(off,await request(off,cases[0]!.turns[0]!.text,cookie,actor.generation),cookie);
+ assert.equal(ordinary.statusCode,200,ordinary.body);assert.equal(ordinary.json().result.planDigest,null);assert.doesNotMatch(ordinary.json().answer.text,/Подтверждена связь/u);
+ for(const [i,c] of cases.entries()){
+  const q=c.turns[0]!,body=await request(off,q.text,cookie,actor.generation);
+  const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,undefined,{expenseCategoryFixture:{ownerId:user,
+   chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)}}));
+  t.after(()=>server.close());
+  const response=await route(server,body,cookie);assert.equal(response.statusCode,200,c.id+' '+response.body);
+  const r=response.json();assert.equal(r.result.status,i===0?'ok':'unavailable',c.id+' '+response.body);assert.equal(r.result.understandingCalls,0);
+  assert.deepEqual(Object.keys(r.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+  for(const check of q.checks){
+   if(check.op==='contains')assert.ok(r.answer.text.includes(check.value!),c.id+' '+response.body);
+   else if(check.op==='absent')assert.equal(r.answer[check.path.split('.').at(-1)!],undefined);
+   else assert.fail('Unexpected frozen refund-origin predicate');
+  }
+  const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,body.id])).rows[0].receipt;
+  const stage=saved.result.staged,node=stage.outcomes[0].nodes[0],fact=stage.execution.outputs[0].outputs[0].fact;
+  assert.equal(node.action,'read');assert.equal(node.operation,'refund_origin');assert.deepEqual(Object.keys(node.parameters).sort(),
+   ['analysis.source.purchaseQuote','analysis.source.refundQuote']);
+  assert.deepEqual(saved.calls,[]);assert.ok(saved.conversation.publication.mac);assert.equal(saved.result.ledgerWindows,undefined);
+  const deps=(await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id',[user,body.id])).rows;
+  if(i===0){
+   assert.equal(fact.quality,'exact');assert.equal(fact.referenceEligible,false);assert.equal(fact.provenance.locator,'ledger_subject.refund_origin/1');
+   assert.ok(fact.provenance.sourceFactDigest);assert.deepEqual(fact.value,{purchaseDay:'2026-10-02',refundDay:'2026-11-10',reductionMinor:'40000'});
+   assert.deepEqual(deps,[actor.seeded.get(1)!,actor.seeded.get(13)!].sort().map(id=>({id})));
+  }else{assert.deepEqual(deps,[]);assert.equal(fact.quality,'unavailable');}
+  assert.doesNotMatch(r.answer.text,/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/u);
+  const replay=await route(server,body,cookie);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);
+  assert.deepEqual(replay.json().answer,r.answer);assert.equal((await route(off,body,cookie)).statusCode,409);
+  assert.equal(await reservations(body.id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[body.id]),0);
+ }
+ assert.equal(await financeHash(user),financeBefore);assert.deepEqual([legacyCalls,mockCalls],sends);
+});
+
+test('refund origin charges only linked terminal effect and revokes source or edge without guessing or widening',async t=>{
+ const user='refund-origin-authority',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/refund-origin-authority'),analyzerNextEmails:[user+'@example.test']};
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const sends=[legacyCalls,mockCalls],ids:string[]=[];
+ const seed=async(date:string|{precision:'instant';instant:string;sourceOffsetMinutes:number|null},amountMinor:string,kind:'purchase'|'refund',source=false)=>{
+  const f=source?randomUUID():null,b=randomUUID(),r=randomUUID();
+  const row=await within(user,async db=>{
+   const w=await financeView(db,user),a=w.accounts.find(x=>x.bankId==='tbank');assert.ok(a);
+   const day=typeof date==='string'?{precision:'day' as const,date}:date;
+   const row=await acceptObservation(db,user,importEpoch(w),randomUUID(),null,{
+    accountId:a.id,operationDate:day,postedDate:day,amountMinor,currency:'RUB',merchantText:'Учебный продавец',description:'Синтетический возврат',
+    bankCategory:'Учебный импорт',bankRefHmac:null,versions:{parser:'synthetic-refund-origin',normalizer:'1',sanitizer:'1'},
+   },kind);
+   if(f){
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('b',64),'{}','completed')",
+     [user,b,w.generation,randomUUID()]);
+    await db.query("INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked) VALUES($1,$2,$3,1,'tbank',$4,1,false)",
+     [user,f,b,f.replace(/-/gu,'').repeat(2)]);
+    await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
+     VALUES($1,$2,$3,1,'imported','existing',$4,'bank_account',repeat('c',64),'debit')`,[user,r,f,row.observationId]);
+   }
+   return row;
+  });
+  if(f)assert.equal((await pg.owner.query('UPDATE finance.source_observation SET import_row_id=$3 WHERE user_id=$1 AND id=$2',[user,row.observationId,r])).rowCount,1);
+  return {...row,fileId:f};
+ };
+ const connect=async(sourceId:string,targetId:string,kind:'refund'|'expense_reimbursement',amountMinor:string)=>within(user,async db=>{
+  const w=await financeView(db,user),actionId=randomUUID();
+  await previewFinance(db,user,{actionId,generation:w.generation,revision:w.revision,intent:{kind:'link',link:{sourceId,targetId,kind,amountMinor,status:'confirmed'}}});
+  await commitFinance(db,user,{actionId});
+  const {rows:[row]}=await db.query('SELECT id FROM finance.link WHERE user_id=$1 AND source_id=$2 AND target_id=$3 AND kind=$4',[user,sourceId,targetId,kind]);
+  assert.ok(row);return row.id as string;
+ });
+ const q='Почему возврат за покупку в январе 2024 уменьшил расходы в феврале 2024?';
+ const pin=async(text=q,beforePublication?:()=>Promise<void>,cfg=realm)=>{
+  const body=await request(off,text,cookie,actor.generation);ids.push(body.id);
+  const server=await createServer(cfg,createRecognitionHttpTestRuntime(undefined,beforePublication,undefined,{expenseCategoryFixture:{ownerId:user,
+   chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,requestId:body.id,sourceDigest:recognitionDigest(body.text)}}));
+  t.after(()=>server.close());return {server,body};
+ };
+ const check=async(p:Awaited<ReturnType<typeof pin>>,status:'ok'|'unavailable')=>{
+  const response=await route(p.server,p.body,cookie);
+  assert.equal(response.statusCode,200,response.body);assert.equal(response.json().result.status,status,response.body);
+  assert.equal(response.json().result.understandingCalls,0);assert.equal(response.json().answer.proposal,undefined);return response.json().answer.text as string;
+ };
+ const target=await seed('2024-01-29','-100000','purchase',true),refund=await seed('2024-02-02','70000','refund');
+ const other=await seed('2024-01-27','-90000','purchase'),reimbursement=await seed('2024-02-04','43000','refund');
+ await connect(reimbursement.transactionId,other.transactionId,'expense_reimbursement','43000');
+ assert.match(await check(await pin(),'unavailable'),/без подтверждённой связи/u);
+ const confirmed=await connect(refund.transactionId,target.transactionId,'refund','50000');
+ const initial=await pin(),positive=await check(initial,'ok');
+ assert.match(positive,/покупка от 2024-01-29, возврат от 2024-02-02.*на 500 ₽/u);assert.doesNotMatch(positive,/700 ₽|430 ₽/u);
+ assert.deepEqual((await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2',[user,initial.body.id])).rows,[{file_id:target.fileId}]);
+ const otherConfig=await createServer({...realm,analyzerNextEmails:['second@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,undefined,{expenseCategoryFixture:{ownerId:user,
+  chatId:initial.body.chatId,chatEpoch:initial.body.chatEpoch,generation:initial.body.generation,requestId:initial.body.id,sourceDigest:recognitionDigest(initial.body.text)}}));
+ t.after(()=>otherConfig.close());assert.equal((await route(otherConfig,initial.body,foreignCookie)).statusCode,409);
+ assert.equal((await route(initial.server,{...initial.body,text:q.replace('январе','марте')},cookie)).statusCode,409);
+ assert.equal((await route(initial.server,initial.body,cookie)).json().result.replayed,true);
+ const revision=(await within(user,db=>financeView(db,user))).revision;
+ assert.equal((await pg.owner.query("UPDATE finance.link SET status='rejected' WHERE user_id=$1 AND id=$2",[user,confirmed])).rowCount,1);
+ assert.equal((await within(user,db=>financeView(db,user))).revision,revision);
+ assert.equal((await route(initial.server,initial.body,cookie)).statusCode,409);assert.match(await check(await pin(),'unavailable'),/без подтверждённой связи/u);
+ // New confirmed link plus a second genuine pair is ambiguous, not a
+ // decision by amount, date, label or account order.
+ await pg.owner.query("UPDATE finance.link SET status='confirmed' WHERE user_id=$1 AND id=$2",[user,confirmed]);
+ const target2=await seed('2024-01-15','-60000','purchase'),refund2=await seed('2024-02-17','17000','refund');
+ const second=await connect(refund2.transactionId,target2.transactionId,'refund','17000');
+ assert.match(await check(await pin(),'unavailable'),/Не удалось однозначно подтвердить/u);
+ await pg.owner.query("UPDATE finance.link SET status='rejected' WHERE user_id=$1 AND id=$2",[user,second]);
+ let cancelled=false;
+ const staged=await pin(q,async()=>{
+  assert.equal((await pg.owner.query('UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[user,target.fileId])).rowCount,1);
+  cancelled=true;
+ });
+ const absent=await route(staged.server,staged.body,cookie);assert.equal(absent.statusCode,409,absent.body);assert.equal(cancelled,true);
+ assert.equal(await messages(staged.body.id),0);assert.match(await check(await pin(),'unavailable'),/без подтверждённой связи/u);
+ // Each role needs its own known canonical civil day even if a real
+ // financial link exists and its terminal amount is otherwise eligible.
+ const unknown=(day:string)=>({precision:'instant' as const,instant:`${day}T22:30:00.000Z`,sourceOffsetMinutes:null});
+ const jul=await seed('2024-07-14','-82000','purchase'),aug=await seed(unknown('2024-08-03'),'20100','refund');
+ await connect(aug.transactionId,jul.transactionId,'refund','20100');
+ assert.match(await check(await pin('Почему возврат за покупку в июле 2024 уменьшил расходы в августе 2024?'),'unavailable'),/без подтверждённой связи/u);
+ const sep=await seed(unknown('2024-09-10'),'-83000','purchase'),oct=await seed('2024-10-04','20200','refund');
+ await connect(oct.transactionId,sep.transactionId,'refund','20200');
+ assert.match(await check(await pin('Почему возврат за покупку в сентябре 2024 уменьшил расходы в октябре 2024?'),'unavailable'),/без подтверждённой связи/u);
  for(const id of ids){assert.equal(await reservations(id),0);assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[id]),0);}
  assert.deepEqual([legacyCalls,mockCalls],sends);
 });
