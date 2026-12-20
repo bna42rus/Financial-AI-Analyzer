@@ -11,6 +11,7 @@ import { recognitionExecutionKey, recognitionResultKey } from '../src/analyzer-r
 import { executeRecognitionPlan } from '../src/analyzer-recognition-execute.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { recognitionNativeCalculator } from '../src/analyzer-recognition-native-calculators.ts';
+import { recognitionNativePublicText } from '../src/analyzer-recognition-display-policy.ts';
 import { compileRecognitionPlan, recognitionStepDescriptor } from '../src/analyzer-recognition-plan.ts';
 import type { VerifiedRecognitionNode } from '../src/analyzer-recognition-plan.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
@@ -68,8 +69,11 @@ test('complete manual cash schedule uses the real local binder and native C09 po
     assert.deepEqual(fact.provenance.sourceReceipts,[]);
     const calculation=fact.value as unknown as CalculatorResult, cap=recognitionNativeCalculator('cash_schedule')!;
     assert.equal(cap.displayOnly,true);
-    const answer={calculation,text:cap.render(calculation)};
+    const answer={calculation,text:recognitionNativePublicText(cap,calculation)};
     assert.match(answer.text,/^По введённому плану/u);
+    assert.equal(answer.text.match(/Реальные счета и сохранённые платежи не использованы\./gu)?.length,1);
+    assert.throws(()=>recognitionNativePublicText(recognitionNativeCalculator('deposit')!,calculation),
+      /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
     assert.match(answer.text,/Внутридневной порядок поступлений и списаний не задан. Учтены только указанные события./u);
     assert.deepEqual(evaluateChecks({answer},first.checks),[],scenario.id);
     retireRecognitionExtractionSource(source);

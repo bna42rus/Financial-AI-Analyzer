@@ -1,4 +1,4 @@
-import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
+import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {hasLedgerMerchantRegroup,ledgerMerchantPopulation,ledgerMerchantRegroupKeepsBasis,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
 import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
@@ -32,7 +32,7 @@ import {retireRecognitionExtractionSource} from './analyzer-recognition-extracti
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {issueRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
 import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
-import {isCashInspectionMode,isRecognitionDepositExplanationView,recognitionLoanScheduleView,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
+import {isCashInspectionMode,isRecognitionResultExplanationView,isRecognitionLoanExplanationView,recognitionResultExplanationOwner,recognitionLoanScheduleView,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionPublicationReceipt} from './analyzer-recognition-publication.ts';
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
 import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
@@ -136,7 +136,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const percentageSources=new WeakMap<object,string>();
  const cashSources=new WeakMap<object,{receipt:RecognitionSavedViewReceipt;text:string}>();
  const loanSources=new WeakMap<object,{receipt:RecognitionSavedViewReceipt;text:string}>();
- const depositExplanationSources=new WeakMap<object,{receipt:RecognitionSavedViewReceipt;text:string}>();
+ const resultExplanationSources=new WeakMap<object,{receipt:RecognitionSavedViewReceipt;text:string}>();
+ const nativeLoanExplanationSources=new WeakMap<object,{frame:RecognitionSourceFrame;text:string}>();
  const cadenceTexts=new WeakMap<object,{frame:RecognitionSourceFrame;text:string}>();
  const loanTermsParents=new WeakMap<object,LoanTermsParent>();
  const ownedChoiceParents=new WeakMap<object,RecognitionOwnedChoiceParent>();
@@ -191,7 +192,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     ['purchaseAmountAdapter','expenseLoanFixture','cashInspectionView','savingsTargetEdit','plannedObligationView',
      'clarificationTargetDigest','clarificationProtocol','legacyReadSettingsRevision'].some(k=>Object.hasOwn(expected,k))))
    return fail('AI_STATE_CHANGED');
-  if(Object.hasOwn(expected,'depositExplanationView')&&(!publication||!isRecognitionDepositExplanationView(expected.depositExplanationView)||
+  if(Object.hasOwn(expected,'depositExplanationView')&&(!publication||!isRecognitionResultExplanationView(expected.depositExplanationView)||
     row.request.recognition.certificate!==recognitionDigest(null)||expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||
     !expected.checkpointHead||!expected.checkpointMac||Object.keys(expected).some(k=>!['depositExplanationView','checkpointHead','checkpointMac',
      'recognitionScopeVersion','erasureRevision','globalRevision','dataRevision','accessRevision','timezone'].includes(k))))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -335,7 +336,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    if(marked.status!=='marked_view'||!savedKind||marked.receipt.view!==savedKind||
     recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
     hasDependencies||checked.calls.length||Object.keys(stored).length!==2||Object.keys(checked).length!==4||
-    isRecognitionDepositExplanationView(savedKind)&&!await recognitionHasNoCommercialRows(db,userId,row.id)||
+    isRecognitionResultExplanationView(savedKind)&&!await recognitionHasNoCommercialRows(db,userId,row.id)||
     Object.keys(authenticated).length!==2||!isDeepStrictEqual(reply,{id:row.id,quota:q,
      answer:{registryVersion,mode:'deterministic',text:recognitionSavedViewPlaceholder(savedKind),generation:scope.generation,
       revision:row.expected.dataRevision,computedAt:row.input.now},
@@ -528,9 +529,14 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     return fail('AI_STATE_CHANGED');
   }
   const refreshed=hasLedgerRefresh(stored.staged);
-  if(refreshed&&(!currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
+  if(refreshed){
+   const answer=recognitionLedgerRefreshAnswer(stored.staged.execution);
+   if(!answer||!currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
     stored.reply.result.status!==stored.staged.execution?.status||!ledgerRefreshSourceSpans(row.request.body.text)||
-    !ledgerRefreshParentPin(recordedBasis)))return fail('AI_STATE_CHANGED');
+    !ledgerRefreshParentPin(recordedBasis)||
+    !isDeepStrictEqual(stored.reply.answer,{...answer,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
+    return fail('AI_STATE_CHANGED');
+  }
   const scopedMulti=stored.staged.execution?.outputs.find(root=>root.id.startsWith('shared-ledger-period-')||root.id.startsWith('joint-purchase-period-')||root.id.startsWith('weekpart-ledger-'));
   if(scopedMulti){
    const expected=scopedMulti.id.startsWith('weekpart-ledger-')?
@@ -551,7 +557,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(quarterPublication)quarterSources.set(verified,{text:row.request.body.text,frame:recordedFrame});
   if(refreshed)ledgerRefreshRows.add(verified);
   if(marked.status==='marked_view')(marked.receipt.view===recognitionLoanScheduleView?loanSources:
-   isRecognitionDepositExplanationView(marked.receipt.view)?depositExplanationSources:cashSources)
+   isRecognitionResultExplanationView(marked.receipt.view)?resultExplanationSources:cashSources)
    .set(verified,{receipt:marked.receipt,text:row.request.body.text});
   if(row.expected.clarificationProtocol===loanRateCadenceClarificationVersion||
    (Array.isArray(stored.staged.outcomes)&&stored.staged.outcomes.length===1&&
@@ -566,6 +572,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(termsOpen)loanTermsParents.set(verified,{gap:termsOpen,digest:recognitionDigest(termsOpen),basis:recordedBasis,
     text:row.request.body.text,checkpoint:authenticated.checkpoint});
   if(savedEdit)editSources.set(verified,{receipt:savedEdit,text:row.request.body.text});
+  if(stored.reply.answer.calculation?.kind==='loan'&&stored.staged.execution?.status==='ok')
+   nativeLoanExplanationSources.set(verified,{frame:recordedFrame,text:row.request.body.text});
   if(depositEditEnabled&&!row.expected.depositEdit&&stored.reply.answer.calculation?.kind==='deposit'&&recordedBasis.checkpointHead===null)
    depositSources.set(verified,row.request.body.text);
   if(percentageEditEnabled&&stored.reply.answer.calculation?.kind==='percentage'&&
@@ -1030,33 +1038,48 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!p)return fail('AI_STATE_CHANGED');
   return {...verified.stored.reply.answer,...p.presentation};
  };
- const readSavedDepositExplanation=async(db:PoolClient,previous:Verified,native:Verified,budget:Budget)=>{
-  const saved=depositExplanationSources.get(previous);if(!saved||depositExplanationSources.has(native))return null;
-  const original=issueRecognitionCatalogSource(saved.receipt.frame,saved.text,await yandexCatalogWithNameEvidence(db,userId),budget);
+ const projectResultExplanation=async(db:PoolClient,source:RecognitionExtractionSource,basis:JsonObject,pin:RecognitionCheckpoint,
+  native:Verified,budget:Budget,catalog?:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>)=>{
+  if(isRecognitionLoanExplanationView(basis.depositExplanationView)){
+   const original=nativeLoanExplanationSources.get(native);
+   if(!original)return null;
+   const rebound=issueRecognitionCatalogSource(original.frame,original.text,catalog??await yandexCatalogWithNameEvidence(db,userId),budget);
+   if(rebound.status!=='issued')return null;
+   try{
+    const {prepareRecognitionLoanExplanation}=await import('./analyzer-recognition-loan-explanation.ts');
+    return prepareRecognitionLoanExplanation(source,basis,pin,native,rebound.source,budget);
+   }finally{retireRecognitionExtractionSource(rebound.source);}
+  }
+  const {prepareRecognitionDepositExplanation}=await import('./analyzer-recognition-deposit-explanation.ts');
+  return prepareRecognitionDepositExplanation(source,basis,pin,native,budget,verifiedOwnedChoiceChildren.has(native));
+ };
+ const readSavedResultExplanation=async(db:PoolClient,previous:Verified,native:Verified,budget:Budget,
+  catalog:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>)=>{
+  const saved=resultExplanationSources.get(previous);if(!saved||resultExplanationSources.has(native))return null;
+  const original=issueRecognitionCatalogSource(saved.receipt.frame,saved.text,catalog,budget);
   if(original.status!=='issued')return null;
   try{
-   const {prepareRecognitionDepositExplanation}=await import('./analyzer-recognition-deposit-explanation.ts');
-   const fresh=prepareRecognitionDepositExplanation(original.source,previous.recordedBasis,saved.receipt.parent,native,budget,verifiedOwnedChoiceChildren.has(native));
+   const fresh=await projectResultExplanation(db,original.source,previous.recordedBasis,saved.receipt.parent,native,budget,catalog);
    return fresh&&isDeepStrictEqual(fresh.receipt,saved.receipt)?fresh:null;
   }finally{retireRecognitionExtractionSource(original.source);}
  };
  // A repeat may cross exactly one verified read-only view to the same
  // directly pinned native root. There is no history scan or traversal.
- const prepareDepositExplanationView=async(db:PoolClient,active:RecognitionCheckpoint,previous:Verified,
+ const prepareResultExplanationView=async(db:PoolClient,active:RecognitionCheckpoint,previous:Verified,
   source:RecognitionExtractionSource,basis:JsonObject,budget:Budget)=>{
   if(!isAuthenticatedRecognitionPublication(previous)||!isDeepStrictEqual(active,previous.checkpoint)||
    active.head!==basis.checkpointHead||active.mac!==basis.checkpointMac||!previous.currentLedgerWindowPolicy||!previous.currentPeriodComparisonPolicy||
-   previous.recordedAt>String(basis.asOf)||!isRecognitionDepositExplanationView(basis.depositExplanationView))return null;
-  const {prepareRecognitionDepositExplanation}=await import('./analyzer-recognition-deposit-explanation.ts');
-  const saved=depositExplanationSources.get(previous);
-  if(!saved)return prepareRecognitionDepositExplanation(source,basis,active,previous,budget,verifiedOwnedChoiceChildren.has(previous));
-  const parent=await readPublicationHead(db,saved.receipt.parent);
-  if(!parent||!await readSavedDepositExplanation(db,previous,parent,budget))return null;
-  return prepareRecognitionDepositExplanation(source,basis,saved.receipt.parent,parent,budget,verifiedOwnedChoiceChildren.has(parent));
+   previous.recordedAt>String(basis.asOf)||!isRecognitionResultExplanationView(basis.depositExplanationView))return null;
+  const saved=resultExplanationSources.get(previous);
+  if(!saved)return projectResultExplanation(db,source,basis,active,previous,budget);
+  if(recognitionResultExplanationOwner(saved.receipt.view)!==recognitionResultExplanationOwner(basis.depositExplanationView))return null;
+  const parent=await readPublicationHead(db,saved.receipt.parent),catalog=await yandexCatalogWithNameEvidence(db,userId);
+  if(!parent||!await readSavedResultExplanation(db,previous,parent,budget,catalog))return null;
+  return projectResultExplanation(db,source,basis,saved.receipt.parent,parent,budget,catalog);
  };
- const depositExplanationAnswer=async(db:PoolClient,active:RecognitionCheckpoint,verified:Verified,
+ const resultExplanationAnswer=async(db:PoolClient,active:RecognitionCheckpoint,verified:Verified,
   now:{workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string})=>{
-  const saved=depositExplanationSources.get(verified),b=verified.recordedBasis,e=verified.expected;
+  const saved=resultExplanationSources.get(verified),b=verified.recordedBasis,e=verified.expected;
   if(!saved||!isDeepStrictEqual(active,verified.checkpoint)||!verified.currentPeriodComparisonPolicy||!verified.currentLedgerWindowPolicy||
    e.dataRevision!==now.workspace.revision||e.timezone!==now.timezone||e.accessRevision!==now.accessRevision||
    e.erasureRevision!==now.erasureRevision)return fail('AI_STATE_CHANGED');
@@ -1064,7 +1087,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const cycle=await analyzerCycle(db,userId);
   if(!cycle||cycle.anchorExact!==b.anchorAt||cycle.startExact!==b.periodStart)return fail('AI_STATE_CHANGED');
   const parent=await readPublicationHead(db,saved.receipt.parent);
-  const display=parent&&await readSavedDepositExplanation(db,verified,parent,recognitionWorkBudget(performance.now()+3000,()=>performance.now()));
+  const display=parent&&await readSavedResultExplanation(db,verified,parent,recognitionWorkBudget(performance.now()+3000,()=>performance.now()),
+    await yandexCatalogWithNameEvidence(db,userId));
   if(!display)return fail('AI_STATE_CHANGED');
   return {...verified.stored.reply.answer,...display.presentation};
  };
@@ -1191,5 +1215,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(error){close();throw error;}
   close();return null;
  };
- return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareDepositExplanationView,depositExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ return {recognitionBasis,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

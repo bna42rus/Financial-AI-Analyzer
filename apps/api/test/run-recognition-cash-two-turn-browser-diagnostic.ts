@@ -49,7 +49,7 @@ const oracles={
  baseline:{shortage:/2026-12-10: −1\s000,00 ₽/u,minimum:'6 000,00 ₽'},
  conversational:{shortage:/2026-12-12: −1\s000,00 ₽/u,minimum:'11 000,00 ₽'},
  structural:{shortage:/2026-12-13: −1\s500,00 ₽/u,minimum:'9 500,00 ₽'},
- boundary:{shortage:/На конец каждого указанного дня дефицита нет/u,minimum:'1 000,00 ₽'},
+ boundary:{shortage:/^По введённому плану на конец каждого указанного дня дефицита нет\./u,minimum:'1 000,00 ₽'},
 } as const;
 type Variant=keyof typeof oracles;
 const selected=process.argv[3],extended=selected!==undefined;

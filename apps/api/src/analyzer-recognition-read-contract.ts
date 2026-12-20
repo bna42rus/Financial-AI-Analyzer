@@ -92,12 +92,20 @@ export const recurringHistoryAdapterVersion='cashneuro-recognition-recurring-his
 export type RecognitionDepositExplanationView='deposit_result_plain'|'deposit_result_formula';
 export const isRecognitionDepositExplanationView=(v:unknown):v is RecognitionDepositExplanationView=>
  v==='deposit_result_plain'||v==='deposit_result_formula';
+export type RecognitionLoanExplanationView='loan_result_plain'|'loan_result_formula';
+export type RecognitionResultExplanationView=RecognitionDepositExplanationView|RecognitionLoanExplanationView;
+export const isRecognitionLoanExplanationView=(v:unknown):v is RecognitionLoanExplanationView=>
+ v==='loan_result_plain'||v==='loan_result_formula';
+export const isRecognitionResultExplanationView=(v:unknown):v is RecognitionResultExplanationView=>
+ isRecognitionDepositExplanationView(v)||isRecognitionLoanExplanationView(v);
+export const recognitionResultExplanationOwner=(v:unknown)=>
+ isRecognitionDepositExplanationView(v)?'deposit':isRecognitionLoanExplanationView(v)?'loan':null;
 export const recognitionDepositCapitalizationChoice='cashneuro-recognition-deposit-capitalization-gap/1' as const;
 export const recognitionLedgerOutputChoice='cashneuro-recognition-ledger-output-choice/1' as const;
 export type RecognitionOwnedChoiceVersion=typeof recognitionDepositCapitalizationChoice|typeof recognitionLedgerOutputChoice;
 export const isRecognitionOwnedChoiceVersion=(x:unknown):x is RecognitionOwnedChoiceVersion=>
  x===recognitionDepositCapitalizationChoice||x===recognitionLedgerOutputChoice;
-export type Expected={ownedChoiceVersion?:RecognitionOwnedChoiceVersion;ownedChoiceTargetDigest?:string;ownedChoiceStandalone?:true;recurringHistoryAdapter?:typeof recurringHistoryAdapterVersion;expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:RecognitionExactNativeEditVersion;loanTermsVersion?:typeof loanTermsGapVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;depositExplanationView?:RecognitionDepositExplanationView;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export type Expected={ownedChoiceVersion?:RecognitionOwnedChoiceVersion;ownedChoiceTargetDigest?:string;ownedChoiceStandalone?:true;recurringHistoryAdapter?:typeof recurringHistoryAdapterVersion;expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:RecognitionExactNativeEditVersion;loanTermsVersion?:typeof loanTermsGapVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:typeof recognitionExpenseLoanWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;depositExplanationView?:RecognitionResultExplanationView;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const recognitionObservedPrefixMaxDays=3660;
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */

@@ -1,3 +1,4 @@
+import {ledgerRefreshRoot,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {isRecognitionMatchedMonthExecution,recognitionMatchedMonthAnswer} from './analyzer-recognition-matched-month.ts';
 import {isQuarterCoverageExecution,quarterCoverageAnswer} from './analyzer-recognition-quarter-coverage.ts';
 import {hasRecognitionWeekpart,recognitionWeekpartAnswer} from './analyzer-recognition-weekpart.ts';
@@ -6,12 +7,27 @@ import {hasRecognitionSharedLedgerPeriod,recognitionSharedLedgerPeriodAnswer} fr
 import {recognitionPhysicalFlowMetadata} from './analyzer-recognition-physical-flow.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
+import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
+import type { recognitionNativeCalculator, recognitionSavingsScheduleFixtureCapability } from './analyzer-recognition-native-calculators.ts';
 import type { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
 import { recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
 import {recognitionPurchaseStatisticMetadata} from './analyzer-recognition-purchase-statistics.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
+
+type NativePresentation = NonNullable<ReturnType<typeof recognitionNativeCalculator>> |
+  ReturnType<typeof recognitionSavingsScheduleFixtureCapability>;
+
+/** A public Answer projects an already verified native result. The native
+ * renderer checks both kinds and stays unchanged; only the cash Answer
+ * labels the entered source. Persist this projection verbatim for replay. */
+export function recognitionNativePublicText(native: NativePresentation, result: CalculatorResult): string {
+  const rendered = native.render(result);
+  return native.owner === 'cash_schedule'
+    ? 'По введённому плану. '+rendered+' Реальные счета и сохранённые платежи не использованы.'
+    : rendered;
+}
 
 type Execution = Awaited<ReturnType<typeof executeRecognitionPlan>>;
 type Output = Execution['outputs'][number]['outputs'][number];
@@ -33,6 +49,10 @@ const compatibility = new Map<string, readonly MetadataAdapter[]>([
  * query/analysis is simply an exact projection of its one verified fact. */
 export function verifiesRecognitionDisplayMetadata(answer: Answer, execution: Execution | null): boolean {
   if (answer.proposal !== undefined || answer.widget !== undefined || answer.result !== undefined) return false;
+  if(execution?.outputs.some(root=>root.id===ledgerRefreshRoot)){
+    const expected=recognitionLedgerRefreshAnswer(execution);
+    return !!expected&&isDeepStrictEqual(answer,expected);
+  }
   if(isRecognitionMatchedMonthExecution(execution)){
     const expected=recognitionMatchedMonthAnswer(execution);
     return !!expected&&isDeepStrictEqual(answer,expected);

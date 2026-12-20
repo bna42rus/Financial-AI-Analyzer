@@ -1,7 +1,11 @@
 import {isDeepStrictEqual as same} from 'node:util';
+import {factDisplay} from '../../../packages/analyzer/src/fact-display.ts';
+import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
+import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {RecognitionLedgerHead,NextRecognitionStaged} from './analyzer-next-store.ts';
-import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,readRecognitionLedgerRows} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,readRecognitionLedgerRows,isRecognitionLedgerBank,isRecognitionLedgerSumMetric,recognitionLedgerBankLabel,recognitionLedgerSumLabels} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
+import {recognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 
 export const ledgerRefreshRoot='ledger-refresh';
 export const ledgerRefreshDepthLimit=8;
@@ -51,5 +55,39 @@ export function ledgerRefreshKeepsRecipe(staged:NextRecognitionStaged,recipe:Rec
   output.outputs[0]?.key!=='report.total'||execution.metrics.invocations!==1||execution.metrics.materializations!==0||
   !same(execution.nodeStates,[[node.id,execution.status]]))return false;
  const read=readRecognitionLedgerRows(node.conditions.rows);
- return !!read&&read.bank===recipe.bankId&&same(read.period,recipe.period);
+ if(!read||read.bank!==recipe.bankId||!same(read.period,recipe.period))return false;
+ const fact=output.outputs[0].fact;
+ if(execution.status==='unavailable')return fact.quality==='unavailable';
+ if((execution.status!=='ok'&&execution.status!=='partial')||fact.quality!==(execution.status==='ok'?'exact':'partial'))return false;
+ // The recipe attached to the visible node is not enough: the issued current
+ // fact itself must use that exact scope. Never display an otherwise valid
+ // total for a different bank, period or metric.
+ return fact.producer===node.id&&fact.output==='report.total'&&fact.provenance.metric===recipe.metric&&
+  fact.provenance.bankId===recipe.bankId&&same(fact.provenance.period,recipe.period);
+}
+
+/** Derive the entire public refresh answer from its one verified current
+ * result. The authenticated predecessor supplies recipe scope, never money
+ * or text. C10 uses the same projection at write and read boundaries. */
+export function recognitionLedgerRefreshAnswer(execution:NextRecognitionStaged['execution']):Answer|null{
+ if(execution?.outputs.length!==1)return null;
+ const [root]=execution.outputs,output=root?.outputs[0];
+ if(root?.id!==ledgerRefreshRoot||root.status!==execution.status||root.outputs.length!==1||
+  output?.key!=='report.total')return null;
+ const fact=output.fact;
+ if(execution.status==='unavailable')return fact.quality==='unavailable'?
+  {registryVersion,mode:'unavailable',text:'Не могу подтвердить сумму по доступным выпискам за этот период.'}:null;
+ if((execution.status!=='ok'&&execution.status!=='partial')||
+  fact.quality!==(execution.status==='ok'?'exact':'partial'))return null;
+ const display=recognitionLedgerTotalMetadata(output);
+ if(!display||display.analysis.value===null)return null;
+ const {metric,period,bankId}=fact.provenance;
+ if(!isRecognitionLedgerSumMetric(metric)||!period||typeof period!=='object'||Array.isArray(period)||
+  typeof period.start!=='string'||typeof period.end!=='string'||bankId!==undefined&&!isRecognitionLedgerBank(bankId))return null;
+ const label=recognitionLedgerSumLabels[metric]+(bankId?' ('+recognitionLedgerBankLabel(bankId)+')':'');
+ return {registryVersion,mode:'deterministic',...display,followUp:true,
+  text:'Пересчитано по текущим данным без изменения области. '+label+
+   ' по сохранённым операциям за период с '+period.start+' до '+period.end+' (не включая): '+
+   factDisplay(display.analysis.value,'money')+(fact.quality==='partial'?'. Полнота выписок не подтверждена.':
+    '. Сверено по известным счетам в рабочем пространстве.')};
 }

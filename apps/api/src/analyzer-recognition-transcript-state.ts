@@ -79,7 +79,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
       view=await reader.cashInspectionAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      }else if(verified.expected.depositExplanationView){
-      view=await reader.depositExplanationAnswer(db,head.conversation,verified,
+      view=await reader.resultExplanationAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
       // Set only after the signed, currently authorized parent reopens.
       depositExplanationText=view.calculation?.kind==='deposit';

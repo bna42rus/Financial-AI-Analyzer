@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {recognitionCheckpointVersion,savingsHorizonClarificationVersion} from '../src/analyzer-recognition-read-contract.ts';
-import {decodeRecognitionSavedViewReceipt,inspectRecognitionSavedViewStaging,recognitionSavedCashViewPlaceholder, recognitionSavedDepositExplanationPlaceholder,
+import {decodeRecognitionSavedViewReceipt,inspectRecognitionSavedViewStaging,recognitionSavedCashViewPlaceholder, recognitionSavedDepositExplanationPlaceholder,recognitionSavedLoanExplanationPlaceholder,
  recognitionSavedViewReadBlocked,recognitionSavedViewShape,recognitionSavedViewVersion} from '../src/analyzer-recognition-saved-view-receipt.ts';
 import type {RecognitionSavedView} from '../src/analyzer-recognition-saved-view-receipt.ts';
 
@@ -15,6 +15,7 @@ test('the closed saved-view descriptor carries only a view, its own frame, the d
  for(const [view,owner,format] of [
   ['loan_payment_interest_chart','loan','chart'],['cash_shortage_days','cash_schedule','table'],['cash_minimum_opening','cash_schedule','number'],
   ['deposit_result_plain','deposit','text'],['deposit_result_formula','deposit','text'],
+  ['loan_result_plain','loan','text'],['loan_result_formula','loan','text'],
  ] as const){
   const copy=structuredClone({...chart,view});
   const result=decodeRecognitionSavedViewReceipt(copy,frame);
@@ -62,7 +63,7 @@ test('malformed markers cannot fall through as ordinary text or generic commands
   const ordinary={...staged,outcomes:[{id:'request',status:'clarify',nodes:[],pendingClarification:{version}}]};
   assert.deepEqual(inspectRecognitionSavedViewStaging(ordinary,frame),{status:'not_view'});
   assert.equal(recognitionSavedViewReadBlocked(ordinary,'Обычное уточнение',frame),false);
-  for(const placeholder of [recognitionSavedCashViewPlaceholder,recognitionSavedDepositExplanationPlaceholder])
+  for(const placeholder of [recognitionSavedCashViewPlaceholder,recognitionSavedDepositExplanationPlaceholder,recognitionSavedLoanExplanationPlaceholder])
    assert.equal(recognitionSavedViewReadBlocked(ordinary,placeholder,frame),true);
  }
 });

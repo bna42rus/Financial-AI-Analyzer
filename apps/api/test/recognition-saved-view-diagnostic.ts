@@ -5,7 +5,7 @@ import type {PoolClient} from 'pg';
 import {analyzerCycle} from '../src/analyzer.ts';
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,isRecognitionDepositExplanationView} from '../src/analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionLoanExplanationView,recognitionResultExplanationOwner} from '../src/analyzer-recognition-read-contract.ts';
 import {inspectRecognitionSavedViewStaging,recognitionSavedViewPlaceholder,recognitionSavedViewShape} from '../src/analyzer-recognition-saved-view-receipt.ts';
 import type {RecognitionSavedView} from '../src/analyzer-recognition-saved-view-receipt.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
@@ -34,10 +34,10 @@ function frame(row:Verified){
 }
 
 export function compareSavedViewOverlay(stored:Stored,visible:NextRecognitionPublicationReply,parent:NextRecognitionPublicationReply,view:RecognitionSavedView){
- const {owner,presentation}=recognitionSavedViewShape(view),loan=view==='loan_payment_interest_chart';
+ const {owner,presentation}=recognitionSavedViewShape(view),loan=view==='loan_payment_interest_chart',textOnly=isRecognitionLoanExplanationView(view);
  if(!stored||!visible||!parent||!same(Object.keys(visible).sort(),safeReplyKeys)||
    !same(Object.keys(stored.answer).sort(),safeBaseAnswer)||stored.answer.text!==recognitionSavedViewPlaceholder(view)||
-   !same(Object.keys(visible.answer).sort(),[...safeBaseAnswer,'calculation',...(loan?['presentation']:[])].sort())||
+   !same(Object.keys(visible.answer).sort(),[...safeBaseAnswer,...(textOnly?[]:['calculation']),...(loan?['presentation']:[])].sort())||
    visible.id!==stored.id||visible.id===parent.id||!same(stored.result,visible.result)||!same(stored.quota,visible.quota)||
    stored.result.status!=='planless'||stored.result.planDigest!==null||stored.result.historical!==false||
    stored.result.replayed!==false||stored.result.understandingCalls!==0||
@@ -46,7 +46,7 @@ export function compareSavedViewOverlay(stored:Stored,visible:NextRecognitionPub
    typeof visible.answer.text!=='string'||!visible.answer.text.trim()||visible.answer.text===stored.answer.text||
    ['computedAt','generation','mode','registryVersion','revision'].some(k=>!same(Reflect.get(visible.answer,k),Reflect.get(stored.answer,k)))||
    parent.answer.generation!==visible.answer.generation||parent.answer.revision!==visible.answer.revision||
-   parent.answer.calculation?.kind!==owner||!same(visible.answer.calculation,parent.answer.calculation)||
+   parent.answer.calculation?.kind!==owner||(textOnly?visible.answer.calculation!==undefined:!same(visible.answer.calculation,parent.answer.calculation))||
    (loan?!same(visible.answer.presentation,presentation):visible.answer.presentation!==undefined))return false;
  return true;
 }
@@ -108,11 +108,14 @@ export async function inspectAuthenticSavedView(db:PoolClient,key:Uint8Array,inp
   native.stored.staged.planDigest!==receipt.parentPlanDigest||native.stored.staged.execution?.status!=='ok'||
   native.stored.staged.execution.metrics.invocations!==1||native.stored.staged.execution.metrics.materializations!==0||
   native.stored.staged.execution.outputs.length!==1||!compareSavedViewOverlay(child.stored.reply,visible,parentVisible,view))return denied();
+ if(isRecognitionLoanExplanationView(view)&&!same(visible.answer,await reader.resultExplanationAnswer(db,active,child,
+  {workspace:{revision:current.data},accessRevision:current.access,erasureRevision:current.erasure,timezone:current.timezone})))return denied();
  if(predecessor.checkpoint.head!==native.checkpoint.head){
-  if(view!=='cash_minimum_opening'&&!isRecognitionDepositExplanationView(view))return denied();
+  const explained=recognitionResultExplanationOwner(view);
+  if(view!=='cash_minimum_opening'&&!explained)return denied();
   const prior=inspectRecognitionSavedViewStaging(predecessor.stored.staged,frame(predecessor));
   if(prior.status!=='marked_view'||(view==='cash_minimum_opening'?prior.receipt.view!=='cash_shortage_days':
-   !isRecognitionDepositExplanationView(prior.receipt.view))||!same(prior.receipt.parent,native.checkpoint)||
+   recognitionResultExplanationOwner(prior.receipt.view)!==explained)||!same(prior.receipt.parent,native.checkpoint)||
     prior.receipt.parentPlanDigest!==receipt.parentPlanDigest||predecessor.hasDependencies||predecessor.callState!==undefined||
     predecessor.expected.checkpointHead!==native.checkpoint.head||predecessor.expected.checkpointMac!==native.checkpoint.mac)return denied();
  }

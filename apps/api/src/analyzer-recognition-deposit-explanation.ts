@@ -4,46 +4,24 @@ import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/re
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {factDisplay} from '../../../packages/analyzer/src/fact-display.ts';
 import {exactRecognitionDepositReply} from './analyzer-recognition-deposit-edit.ts';
-import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {matchesCurrentRecognitionNativeParentBasis} from './analyzer-recognition-native-view-parent.ts';
 import {isAuthenticatedRecognitionPublication} from './analyzer-recognition-publication-reader.ts';
 import type {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionDepositExplanationView,recognitionHasUnfilteredLedgerScope,type RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionDepositExplanationView,type RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import {potentialRecognitionResultExplanation,recognitionResultExplanationIntent} from './analyzer-recognition-explanation-intent.ts';
 import {recognitionSavedViewVersion,type RecognitionSavedViewReceipt} from './analyzer-recognition-saved-view-receipt.ts';
-import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject} from './analyzer-recognition-wire.ts';
+import {freezeRecognitionValue,recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
 
 type Deposit=Extract<CalculatorResult,{kind:'deposit'}>;
 type Prior=NonNullable<Awaited<ReturnType<ReturnType<typeof recognitionPublicationReader>['readPublicationHead']>>>;
-const h='[ \\t\\u00a0\\u202f]';
-const result='(?:(?:этот|данный|последний|сохран[её]нный)'+h+'+)?(?:расч[её]т|результат)(?:'+h+'+вклада)?';
-const method='(?:формулу(?:'+h+'+расч[её]та)?|метод'+h+'+расч[её]та)';
-const noChange='(?:без'+h+'+пересч[её]та|не'+h+'+пересчитывай(?:те)?'+h+'+и'+h+'+не'+h+'+меняй(?:те)?'+h+'+данные)';
-const grammar=new RegExp('^'+h+'*(?<action>объясни(?:те)?|поясни(?:те)?)'+h+'+(?:(?<plain>'+result+')'+
- '(?:'+h+'+(?:без'+h+'+формул|простыми'+h+'+словами))?|(?<formula>'+method+'))'+
- '(?:'+h+'*(?:[,;]'+h+'*|'+h+'+)'+noChange+')?'+h+'*[.!?]?'+h+'*$(?![\\s\\S])','diu');
-const rights=recognitionWire.registry.canonicalFamilies as Record<string,{signatures?:unknown;slots?:Record<string,{type?:string;required?:boolean}>;rules?:string[]} >|undefined;
-const declared=rights?.explanation;
-const registered=Array.isArray(declared?.signatures)&&declared.signatures.some(s=>same(s,{action:'explain',subject:'financial_concept'}))&&
- declared.slots?.financial_question?.type==='source_literal'&&declared.slots.financial_question.required===true&&
- declared.rules?.includes('dedicated_result_context_view')&&declared.rules.includes('exact_financial_clause')&&declared.rules.includes('no_new_data_or_effect');
-const speech=(text:string)=>text.length>256||/[\p{Cf}\p{Cs}\r\n]/u.test(text)?null:grammar.exec(text);
-/** Only a closed affirmative view request. A 'why changed', new number,
- * financial object, condition, edit, or proposed action never becomes a view. */
 export function potentialRecognitionDepositExplanation(text:string){
- const m=speech(text);
- return m?m.groups?.formula?'deposit_result_formula' as const:'deposit_result_plain' as const:null;
+ const view=potentialRecognitionResultExplanation(text,'deposit');
+ return isRecognitionDepositExplanationView(view)?view:null;
 }
 export function recognitionDepositExplanationIntent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
- if(!registered||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
-  !recognitionHasUnfilteredLedgerScope(basis)||basis.registryVersion!==recognitionWire.registry.version||basis.registryHash!==recognitionWire.registryHash)return null;
- const {text,lexical,syntax,numbers,wordNumbers,incomplete}=source.evidence,m=speech(text),action=m?.indices?.groups?.action;
- if(!m||!action||syntax.length||numbers.length||wordNumbers.length||incomplete.length)return null;
- try{
-  budget.tick(text.length+lexical.length);
-  if(lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined)||
-   !lexical.some(x=>x.kind==='action'&&x.key==='explain'&&x.start===action[0]&&x.end===action[1]))return null;
-  return m.groups?.formula?'deposit_result_formula' as const:'deposit_result_plain' as const;
- }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+ const view=recognitionResultExplanationIntent(source,basis,budget,'deposit');
+ return isRecognitionDepositExplanationView(view)?view:null;
 }
 const decimal=(v:unknown):v is string=>typeof v==='string'&&/^(?:0|[1-9][0-9]{0,15})(?:\.[0-9]{1,2})?$(?![\s\S])/u.test(v);
 const minor=(v:unknown):v is string=>typeof v==='string'&&/^(?:0|[1-9][0-9]{0,20})$(?![\s\S])/u.test(v);

@@ -1,4 +1,5 @@
-import {isRecognitionDepositExplanationView} from './analyzer-recognition-read-contract.ts';
+import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
+import {isRecognitionResultExplanationView} from './analyzer-recognition-read-contract.ts';
 import {bindRecognitionMatchedMonth,isIssuedRecognitionMatchedMonth,potentialRecognitionMatchedMonth,recognitionMatchedMonthAnswer,
  recognitionMatchedMonthGuide,readMatchedMonthInput,matchedMonthId,type MatchedMonthProof} from './analyzer-recognition-matched-month.ts';
 import {recognitionMatchedMonthPorts} from './analyzer-recognition-matched-month-execution.ts';
@@ -20,6 +21,7 @@ import type { CalculatorResult } from '../../../packages/analyzer/src/calculator
 import { recognitionNativeCalculator, recognitionNativeCalculatorForExecution, recognitionNativeCalculatorVariant,
   recognitionSavingsScheduleFixtureCapability, resolveRecognitionSavingsScheduleFixture }
   from './analyzer-recognition-native-calculators.ts';
+import { recognitionNativePublicText } from './analyzer-recognition-display-policy.ts';
 import { proveRecognitionSavingsScheduleSource, verifyRecognitionSavingsScheduleSource }
   from './analyzer-recognition-savings-schedule-source.ts';
 import type { RecognitionSavingsScheduleSource } from './analyzer-recognition-savings-schedule-source.ts';
@@ -447,7 +449,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
     if (native) {
       const interpretation=native.owner==='deposit'&&proof.node.proof==='model_only'
         ?'Понял вопрос как расчёт остатка вклада к концу срока. ':'';
-      return { label: native.label, answer: { registryVersion, mode, calculation, text: interpretation+native.render(calculation) } };
+      const text=interpretation+recognitionNativePublicText(native,calculation);
+      return { label: native.label, answer: { registryVersion, mode, calculation, text } };
     }
     // Formula's separate adapter already authenticated text from the same
     // exact rational result. Do not recalculate it a second time to render.
@@ -479,13 +482,19 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       : label+' по сохранённым операциям за период '+dates+': '+factDisplay(fact.value,'money')+'. '+coverage+interpretation} };
   }
   return { label, answer: { registryVersion, mode, ...(display ?? {}),
-    ...(singleton && (proof.mode === 'edit'||proof.mode==='ledger_refresh') ? {followUp:true} : {}),
-    text: (proof.mode==='ledger_refresh'?'Пересчитано по текущим данным без изменения области. ':'') + label + ' по сохранённым операциям за период с ' + period.start + ' до ' + period.end + ' (не включая): ' +
+    ...(singleton && proof.mode === 'edit' ? {followUp:true} : {}),
+    text: label + ' по сохранённым операциям за период с ' + period.start + ' до ' + period.end + ' (не включая): ' +
       factDisplay(fact.value, 'money') + (fact.quality === 'partial' ? '. Полнота выписок не подтверждена.' :
         '. Сверено по известным счетам в рабочем пространстве.') } };
 }
 
 function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
+  if(proofs.some(p=>p.mode==='ledger_refresh')){
+    const view=recognitionLedgerRefreshAnswer(staged.execution);
+    if(usedMock||!view||proofs.length!==1)
+      throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return view;
+  }
   if(proofs.some(p=>p.mode==='quarter_coverage')){
     const view=quarterCoverageAnswer(staged.execution);
     if(usedMock||!view||proofs.length!==1||proofs[0]?.mode!=='quarter_coverage')
@@ -820,7 +829,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const raw=await context.readRecognitionSavedView(source,frame.basis,budget);
         const receipt=decodeRecognitionSavedViewReceipt(raw,source.frame);
         if(!receipt || (receipt.view==='loan_payment_interest_chart'?runtime.writeLoanScheduleView!==true:
-          isRecognitionDepositExplanationView(receipt.view)?runtime.writeDepositExplanationView!==true:runtime.writeCashInspectionView!==true))return refused();
+          isRecognitionResultExplanationView(receipt.view)?runtime.writeDepositExplanationView!==true:runtime.writeCashInspectionView!==true))return refused();
         savedView=receipt;
         return {...sourceReceipt,partition:'exact_partition',branches:[{id:'request',mode:'view',nodes:[],facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'true',sourceIntact:true,effect:false,
