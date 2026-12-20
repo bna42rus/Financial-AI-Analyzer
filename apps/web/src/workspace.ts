@@ -10,12 +10,12 @@ export function financialFilter(filters:WorkspaceFilters,accounts:FinanceState['
   ...(filters.accountIds!==undefined?{accountIds:filters.accountIds}:filters.accountId?{accountIds:[filters.accountId]}:filters.bankId?{accountIds:accounts.filter(a=>a.bankId===filters.bankId).map(a=>a.id)}:{}),
   ...(filters.categoryIds.length?{categoryIds:filters.categoryIds}:{})};
 }
-export type FinanceRoute={screen:'overview'|'operations'|'analyzer'|'settings';section:string|null};
+export type FinanceRoute={screen:'overview'|'operations'|'analyzer'|'settings'|'payment-plan';section:string|null};
 export const settingIds=['accounts','imports','categories','rules','counterparties','budgets','analytics','interface','privacy','history'] as const;
 export function financeRoute(hash:string):FinanceRoute{
  const [screen,section]=hash.replace(/^#/,'').split('/');
  if(screen==='settings')return {screen,section:settingIds.includes(section as typeof settingIds[number])?section!:null};
- return {screen:screen==='operations'||screen==='analyzer'?screen:'overview',section:null};
+ return {screen:screen==='operations'||screen==='analyzer'||screen==='payment-plan'?screen:'overview',section:null};
 }
 const appearanceKey='finance-appearance-v1';
 // Only an opaque interface epoch is persisted, never financial records or import context.

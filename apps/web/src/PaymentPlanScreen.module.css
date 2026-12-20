@@ -1,0 +1,39 @@
+.screen{display:grid;gap:14px}
+.toolbar,.actions,.month,.listHead,.meta,.legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.toolbar,.listHead,.month{justify-content:space-between}
+.screen h2{font-size:calc(16px * var(--text-scale,1));font-weight:550;margin:0}
+.content{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:14px}
+.calendar{padding-inline:clamp(8px,2vw,20px)}
+.month{flex-wrap:nowrap;margin-bottom:12px}
+.month h2::first-letter{text-transform:uppercase}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.weekday{text-align:center;color:var(--color-secondary-text);font-size:calc(12px * var(--text-scale,1));padding-bottom:5px}
+.day{min-width:0;min-height:44px;display:grid;align-content:center;justify-items:center;gap:1px;
+ padding:3px 0;border:1px solid transparent;border-radius:8px;background:var(--color-background,var(--color-surface));color:inherit;
+ font-variant-numeric:tabular-nums}
+.day:hover,.day[aria-pressed=true]{background:var(--color-soft);border-color:var(--color-primary)}
+.day[aria-current=date]{font-weight:700}
+.marks{display:flex;gap:1px;height:15px;justify-content:center}
+.marks span,.meta span,.legend span{display:inline-flex}
+.outflow{color:var(--color-danger,#b42339)}
+.inflow{color:var(--color-success,#187344)}
+.legend,.meta,.empty,.comment,.editor small{color:var(--color-secondary-text);font-size:calc(13px * var(--text-scale,1))}
+.legend,.empty{margin-top:12px}
+.entries{display:grid;list-style:none;padding:0;margin:6px 0 0}
+.entries li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px 10px;padding:12px 0;border-bottom:1px solid var(--color-border)}
+.entries li:last-child{border-bottom:0}
+.entries strong,.comment{overflow-wrap:anywhere}
+.entries li>strong{max-width:16ch}
+.entries .actions{grid-column:1/-1}
+.editor{max-width:640px}
+.editor fieldset{margin:0;padding:0;min-width:0;border:0}
+.editor h2,.editor p,.scope,.fields{margin-bottom:12px}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.fields label{display:grid;gap:4px;align-content:start;color:var(--color-secondary-text);font-size:calc(13px * var(--text-scale,1))}
+.fields :is(input,select){min-width:0;width:100%;min-height:42px;border:1px solid var(--color-border);border-radius:8px;
+ padding:8px;background:var(--color-surface);color:var(--color-text);font:inherit;font-size:calc(16px * var(--text-scale,1))}
+.fields small,.full{grid-column:1/-1}
+.scope label{display:inline-flex;align-items:center;gap:5px;padding:8px 10px 8px 0}
+.scope small{display:block;margin-bottom:8px}
+@media(max-width:720px){.content{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:360px){.fields{grid-template-columns:minmax(0,1fr)}.grid{gap:1px}}

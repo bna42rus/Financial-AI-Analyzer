@@ -61,8 +61,8 @@ const bool=(v:unknown)=>{if(typeof v!=='boolean')throw new TypeError('INVALID_BO
 const ref=(v:unknown)=>v===null?null:uuid(v);
 function stable(value:unknown):string {return JSON.stringify(value,(_key,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);}
 function revision(v:unknown){if(typeof v!=='string'||!/^(0|[1-9]\d*)$/.test(v))throw new TypeError('INVALID_REVISION');return v;}
-export async function prepareFinance(db:PoolClient,userId:string){
- await refreshMerchantDictionary();
+// Authenticate and serialize workspace access without repairing the ledger.
+export async function lockFinanceWorkspace(db:PoolClient,userId:string){
  await db.query("SELECT set_config('app.user_id',$1,true)",[userId]);
  // Stable lock order shared with access mutations. No entitlement can change during this stage.
  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['access-cycle:'+userId]);
@@ -76,7 +76,11 @@ export async function prepareFinance(db:PoolClient,userId:string){
   const parent=randomUUID();await db.query('INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,$4)',[userId,parent,names[0],role]);
   for(const name of names.slice(1))await db.query('INSERT INTO finance.category(user_id,id,parent_id,name,role) VALUES($1,$2,$3,$4,$5)',[userId,randomUUID(),parent,name,role]);
  }
- let workspace=(await db.query('SELECT * FROM finance.workspace WHERE user_id=$1 FOR UPDATE',[userId])).rows[0];
+ return (await db.query('SELECT * FROM finance.workspace WHERE user_id=$1 FOR UPDATE',[userId])).rows[0];
+}
+export async function prepareFinance(db:PoolClient,userId:string){
+ await refreshMerchantDictionary();
+ let workspace=await lockFinanceWorkspace(db,userId);
  if(!workspace.marketplace_catalog_initialized){
   const categories=(await db.query("SELECT name FROM finance.category WHERE user_id=$1 AND role IN ('expense','both')",[userId])).rows;
   const missing=!categories.some(c=>isMarketplaceName(c.name));

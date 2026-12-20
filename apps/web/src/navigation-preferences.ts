@@ -13,7 +13,7 @@ export function saveNavigationPreferences(value:NavigationPreferences){try{const
 export function resetNavigationPreferences(){try{localStorage.removeItem(key);localStorage.removeItem(lastKey);}catch{/* Memory state can still reset. */}}
 export function rememberMainScreen(value:NavigationPreferences,screen:string){if(value.startScreen!=='last'||!mainScreens.includes(screen as typeof mainScreens[number]))return;try{localStorage.setItem(lastKey,screen);}catch{/* No financial values are persisted. */}}
 export function initialFinanceHash(hash:string,value:NavigationPreferences,last?:string|null){
- if(/^#(?:overview|operations|analyzer|settings)(?:\/|$)/u.test(hash))return hash;
+ if(/^#(?:overview|operations|analyzer|settings|payment-plan)(?:\/|$)/u.test(hash))return hash;
  let target=value.startScreen;
  if(target==='last'){if(last===undefined)try{last=localStorage.getItem(lastKey);}catch{/* Overview fallback. */}target=mainScreens.includes(last as typeof mainScreens[number])?last as typeof mainScreens[number]:'overview';}
  return '#'+target;

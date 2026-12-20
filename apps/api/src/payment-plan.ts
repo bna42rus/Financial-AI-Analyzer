@@ -1,0 +1,170 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { PoolClient } from 'pg';
+import { calendarDay } from '../../../packages/finance-core/src/budgets.ts';
+import { choice, dateFact, object, uuid } from '../../../packages/finance-core/src/model.ts';
+import { parsePersistedMinor } from '../../../packages/finance-core/src/money.ts';
+import { paymentKinds, paymentRecurrences, paymentOccurrences } from '../../../packages/analyzer/src/payment-plan.ts';
+import type { PaymentFields, PaymentPlan, PaymentPlanEntry, PaymentPlanEvent } from '../../../packages/analyzer/src/payment-plan.ts';
+import { financialTimezone } from './finance-profile.ts';
+import { HttpError } from './types.ts';
+
+type Series = Omit<PaymentPlanEntry, 'date'> & {
+  id: string; revision: string; anchor: string; start: string; cutoff: string | null;
+};
+type Exception = { id: string; occurrenceDate: string; date: string | null } & PaymentFields;
+const dayMillis = 86_400_000;
+const upcomingLimit = 12;
+const lastDay = '9999-12-31';
+const fields = 'kind,amount_minor::text AS "amountMinor",title,comment';
+const columns = `id,revision::text,${fields},anchor_day::text AS anchor,start_day::text AS start,
+ recurrence AS repeat,end_day::text AS "endDate",cutoff_day::text AS cutoff`;
+const invalid = (): never => { throw new HttpError(400, 'INVALID_INPUT'); };
+const changed = (): never => { throw new HttpError(409, 'PAYMENT_PLAN_CHANGED'); };
+const maxDate = (a: string, b: string) => a > b ? a : b;
+const eventKey = (id: string, date: string) => id + ':' + date;
+
+function day(value: unknown): string {
+  const parsed = dateFact({ precision: 'day', date: value });
+  if (parsed.precision !== 'day' || parsed.date.startsWith('0000-')) return invalid();
+  return parsed.date;
+}
+
+function text(value: unknown, limit: number, optional = false): string {
+  if (typeof value !== 'string' || value.length > limit || /[\p{Cc}\p{Cf}]/u.test(value)) return invalid();
+  const trimmed = value.trim();
+  if (!trimmed && !optional) return invalid();
+  return trimmed;
+}
+
+function entry(value: unknown, single = false): PaymentPlanEntry {
+  const row = object(value, ['kind', 'amountMinor', 'title', 'comment', 'date', 'repeat', 'endDate']);
+  if (typeof row.amountMinor !== 'string' || !/^[1-9]\d{0,18}$/u.test(row.amountMinor) || /\D/u.test(row.amountMinor)) return invalid();
+  const amountMinor = String(parsePersistedMinor(row.amountMinor));
+  const date = day(row.date), repeat = choice(row.repeat, paymentRecurrences);
+  const endDate = row.endDate == null ? null : day(row.endDate);
+  if ((single && repeat !== 'once') || (endDate && (repeat === 'once' || endDate < date))) return invalid();
+  return { kind: choice(row.kind, paymentKinds), amountMinor, title: text(row.title, 80),
+    comment: text(row.comment ?? '', 240, true), date, repeat, endDate };
+}
+
+async function localToday(db: PoolClient, userId: string): Promise<string> {
+  const { rows: [row] } = await db.query<{ now: Date }>('SELECT transaction_timestamp() AS now');
+  return calendarDay(row!.now, await financialTimezone(db, userId) ?? 'Etc/UTC');
+}
+
+function event(series: Series, date: string, occurrenceDate: string, value: PaymentFields = series): PaymentPlanEvent {
+  return { id: series.id, revision: series.revision, occurrenceDate, date, repeat: series.repeat, endDate: series.endDate,
+    kind: value.kind, title: value.title, amountMinor: value.amountMinor, comment: value.comment };
+}
+
+export async function readPaymentPlan(db: PoolClient, userId: string, generation: string, raw: unknown): Promise<PaymentPlan> {
+  const range = object(raw, ['from', 'through']);
+  const from = day(range.from), through = day(range.through);
+  if (through < from || Date.parse(through) - Date.parse(from) >= 42 * dayMillis) return invalid();
+  const today = await localToday(db, userId);
+  const { rows: exceptions } = await db.query<Exception>(`SELECT series_id AS id,occurrence_day::text AS "occurrenceDate",
+   event_day::text AS date,${fields} FROM finance.payment_plan_exception
+   WHERE user_id=$1 AND (occurrence_day BETWEEN $2 AND $3 OR event_day BETWEEN $2 AND $3 OR occurrence_day >= $4 OR event_day >= $4)`,
+  [userId, from, through, today]);
+  const { rows: series } = await db.query<Series>(`SELECT ${columns} FROM finance.payment_plan_series
+   WHERE user_id=$1 AND ((start_day <= $3 AND (end_day IS NULL OR end_day >= $2) AND (cutoff_day IS NULL OR cutoff_day > $2))
+     OR (COALESCE(end_day, DATE '9999-12-31') >= $4 AND (cutoff_day IS NULL OR cutoff_day > $4)
+       AND (recurrence <> 'once' OR start_day >= $4)) OR id=ANY($5::uuid[]))`,
+  [userId, from, through, today, [...new Set(exceptions.map(row => row.id))]]);
+
+  const suppressed = new Set(exceptions.map(row => eventKey(row.id, row.occurrenceDate)));
+  const byId = new Map(series.map(row => [row.id, row]));
+  const events: PaymentPlanEvent[] = [], upcoming: PaymentPlanEvent[] = [];
+  for (const row of series) {
+    for (const date of paymentOccurrences(row, from, through)) {
+      if (!suppressed.has(eventKey(row.id, date))) events.push(event(row, date, date));
+    }
+    let remaining = upcomingLimit;
+    for (const date of paymentOccurrences(row, today, lastDay)) {
+      if (suppressed.has(eventKey(row.id, date))) continue;
+      upcoming.push(event(row, date, date));
+      if (--remaining === 0) break;
+    }
+  }
+  for (const row of exceptions) {
+    const parent = byId.get(row.id);
+    if (!parent || !row.date) continue;
+    const shown = event(parent, row.date, row.occurrenceDate, row);
+    if (row.date >= from && row.date <= through) events.push(shown);
+    if (row.date >= today) upcoming.push(shown);
+  }
+  const order = (a: PaymentPlanEvent, b: PaymentPlanEvent) => a.date.localeCompare(b.date) ||
+    a.title.localeCompare(b.title, 'ru') || a.id.localeCompare(b.id) || a.occurrenceDate.localeCompare(b.occurrenceDate);
+  return { generation, today, events: events.sort(order), upcoming: upcoming.sort(order).slice(0, upcomingLimit) };
+}
+
+/** The finance HTTP handler owns the authenticated transaction and locks the workspace. */
+export async function changePaymentPlan(db: PoolClient, userId: string, generation: string, raw: unknown) {
+  const r = object(raw, ['kind', 'generation', 'id', 'revision', 'occurrenceDate', 'scope', 'entry', 'newId']);
+  if (uuid(r.generation) !== generation) throw new HttpError(409, 'GENERATION_CHANGED');
+  const id = uuid(r.id);
+  const { rows: [old] } = await db.query<Series>(`SELECT ${columns} FROM finance.payment_plan_series WHERE user_id=$1 AND id=$2 FOR UPDATE`, [userId, id]);
+
+  async function insert(seriesId: string, value: PaymentPlanEntry, anchor = value.date) {
+    const result = await db.query(`INSERT INTO finance.payment_plan_series
+      (user_id,id,kind,amount_minor,title,comment,anchor_day,start_day,recurrence,end_day)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(user_id,id) DO NOTHING`,
+    [userId, seriesId, value.kind, value.amountMinor, value.title, value.comment, anchor, value.date, value.repeat, value.endDate]);
+    if (!result.rowCount) return changed();
+    return { ok: true };
+  }
+
+  if (r.kind === 'create') {
+    object(raw, ['kind', 'generation', 'id', 'entry']);
+    const value = entry(r.entry);
+    if (!old) return insert(id, value);
+    return old.revision === '0' && old.anchor === old.start && old.cutoff === null &&
+      isDeepStrictEqual(value, { kind: old.kind, amountMinor: old.amountMinor, title: old.title, comment: old.comment,
+        date: old.start, repeat: old.repeat, endDate: old.endDate }) ? { ok: true } : changed();
+  }
+  const kind = choice(r.kind, ['edit', 'delete']);
+  object(raw, kind === 'edit' ? ['kind', 'generation', 'id', 'revision', 'occurrenceDate', 'scope', 'entry', 'newId'] :
+    ['kind', 'generation', 'id', 'revision', 'occurrenceDate', 'scope']);
+  const occurrence = day(r.occurrenceDate), scope = choice(r.scope, ['single', 'following']);
+  if (!old || old.revision !== r.revision) return changed();
+  const value = kind === 'edit' ? entry(r.entry, old.repeat !== 'once' && scope === 'single') : null;
+  const baseExists = !paymentOccurrences(old, occurrence, occurrence).next().done;
+  if (old.repeat === 'once') {
+    if (!baseExists || scope !== 'single' || r.newId !== undefined) return invalid();
+    if (value) {
+      await db.query(`UPDATE finance.payment_plan_series SET kind=$3,amount_minor=$4,title=$5,comment=$6,
+        anchor_day=$7,start_day=$7,recurrence=$8,end_day=$9 WHERE user_id=$1 AND id=$2`,
+      [userId, id, value.kind, value.amountMinor, value.title, value.comment, value.date, value.repeat, value.endDate]);
+    } else await db.query('DELETE FROM finance.payment_plan_series WHERE user_id=$1 AND id=$2', [userId, id]);
+    return { ok: true };
+  }
+  const { rows: [override] } = await db.query<{ date: string | null }>(`SELECT event_day::text AS date FROM finance.payment_plan_exception
+    WHERE user_id=$1 AND series_id=$2 AND occurrence_day=$3`, [userId, id, occurrence]);
+  if ((override ? !override.date : !baseExists)) return changed();
+  if (scope === 'single') {
+    if (r.newId !== undefined) return invalid();
+    if (!baseExists && !value) {
+      await db.query('DELETE FROM finance.payment_plan_exception WHERE user_id=$1 AND series_id=$2 AND occurrence_day=$3', [userId, id, occurrence]);
+    } else {
+      await db.query(`INSERT INTO finance.payment_plan_exception(user_id,series_id,occurrence_day,event_day,kind,amount_minor,title,comment)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(user_id,series_id,occurrence_day) DO UPDATE SET
+        event_day=excluded.event_day,kind=excluded.kind,amount_minor=excluded.amount_minor,title=excluded.title,comment=excluded.comment`,
+      [userId, id, occurrence, value?.date ?? null, value?.kind ?? null, value?.amountMinor ?? null, value?.title ?? null, value?.comment ?? null]);
+    }
+    await db.query('UPDATE finance.payment_plan_series SET revision=revision+1 WHERE user_id=$1 AND id=$2', [userId, id]);
+    return { ok: true };
+  }
+
+  const today = await localToday(db, userId);
+  const displayedDay = override?.date ?? occurrence;
+  if (!baseExists || occurrence < today || displayedDay < today || (value && value.date < today))
+    throw new HttpError(409, 'PAYMENT_PLAN_PAST_SERIES');
+  await db.query('UPDATE finance.payment_plan_series SET cutoff_day=$3 WHERE user_id=$1 AND id=$2', [userId, id, occurrence]);
+  await db.query(`DELETE FROM finance.payment_plan_exception WHERE user_id=$1 AND series_id=$2
+    AND occurrence_day >= $3 AND (event_day IS NULL OR event_day >= $4)`, [userId, id, occurrence, today]);
+  if (!value) return { ok: true };
+  // Editing amounts in a clamped February occurrence must keep the original
+  // day number even though this new segment starts in February.
+  const keepAnchor = value.repeat === old.repeat && value.date === occurrence;
+  return insert(uuid(r.newId), value, keepAnchor ? old.anchor : value.date);
+}

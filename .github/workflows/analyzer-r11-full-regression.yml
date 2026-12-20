@@ -108,6 +108,7 @@ jobs:
           - analyzer-ledger-plan-postgres
           - analyzer-statement-dependencies-postgres
           - obligations
+          - payment-plan
           - import-ingestion
           - classification-integration
           - analyzer-assistant-integration
@@ -204,10 +205,10 @@ jobs:
         run: bash .github/scripts/install-playwright-chromium.sh @finance/api
       - name: Start isolated PostgreSQL 18
         run: bash .github/scripts/start-isolated-postgres.sh
-      - name: Verify user-confirmed obligations in desktop and mobile
+      - name: Verify the payment plan on desktop and mobile
         env:
           SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
-        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='obligations panel' test/analyzer-browser.test.ts
+        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='payment plan' test/analyzer-browser.test.ts
 
   analyzer-browser:
     # Pin a supported Chromium dependency base rather than follow rolling runner images.

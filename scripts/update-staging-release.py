@@ -603,6 +603,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         ("SELECT to_regprocedure('control.analyzer_cash_view_recorded(uuid,uuid,jsonb,jsonb,jsonb,jsonb)') IS NOT NULL", '0072_analyzer_recorded_cash_views.sql'),
         ("SELECT to_regclass('finance.analyzer_obligation_dependency') IS NOT NULL AND "
          "to_regprocedure('finance.assert_analyzer_planned_obligation_publication()') IS NOT NULL", '0073_analyzer_planned_obligation_dependencies.sql'),
+        ("SELECT to_regclass('finance.payment_plan_series') IS NOT NULL AND "
+         "to_regclass('finance.payment_plan_exception') IS NOT NULL", '0075_payment_plan.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
