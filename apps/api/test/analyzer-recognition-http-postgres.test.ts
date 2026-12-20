@@ -520,8 +520,15 @@ test('ambiguous admission COMMIT is a cost reconciliation block, not clarificati
     throw new Error('Legacy provider must not run while reconciling');
   }, { projectId: 'test/recognition-http-admission-ack', projectPeriodStart: '2020-01-01T00:00:00Z',
     projectPeriodEnd: '2100-01-01T00:00:00Z', projectLimitRub: '45' });
+  const card=certificate();
+  let quotes=0;
   const second = await createServer({ ...config, assistantProvider: provider, analyzerNextEmails: ['second@example.test'] },
-    mockRuntime(certificate()));
+    createRecognitionHttpCounterfactualParserProbe({certificate:card,complete,
+     async countTokens(_body,wireDigest,active){
+      quotes++;
+      return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
+     },
+    },undefined,rememberStages));
   try {
     assert.equal((await call(second, '/finance/assistant-profile', { timezone: 'Europe/Moscow' }, foreignCookie)).statusCode, 200);
     const body = await request(second, localQuestion, foreignCookie), calls = mockCalls;
@@ -537,6 +544,7 @@ test('ambiguous admission COMMIT is a cost reconciliation block, not clarificati
     assert.equal(await reservations(body.id), 1);
     assert.equal(await messages(body.id), 0);
     assert.equal(mockCalls, calls);
+    assert.equal(quotes,1,'a durable SENT slot retains the same hold without a second quote');
   } finally { await second.close(); }
 });
 
@@ -3922,6 +3930,108 @@ test('synthetic deposit intent HTTP: uncertain delivery is not retried and C10 r
  assert.deepEqual(await depositIntentHold(body.id),[{state:'settled',settled_atoms:'0',reported_input_tokens:0,reported_output_tokens:0}]);
  await depositIntentNoLineage(body.id);
  assert.equal(legacyCalls,legacy);assert.equal(await financeHash(actor.user),stable);
+});
+
+const questionFirstDepositTerms='Депозит: срок 8 месяцев; ставка 15% годовых; капитализация нет; сумма 84000 рублей';
+const questionFirstDeposit='Каков же итог в конце срока? '+questionFirstDepositTerms+'.';
+const questionFirstDepositWire={action:'compute',subject:'deposit',operation:'deposit_projection',
+ parameters:{'deposit.principal':'84000 рублей','deposit.annualRate':'15% годовых',
+  'deposit.months':'8 месяцев','deposit.capitalization':'нет'}};
+async function questionFirstDepositSocket(t:TestContext,actor:DepositIntentActor,body:DepositIntentBody,output:unknown,
+ options:Parameters<typeof depositIntentHttpFixture>[3]={}){
+ const fixture=depositIntentHttpFixture(actor,body,output,options);
+ const server=await createServer(actor.realm,fixture.runtime);
+ t.after(()=>server.close());
+ const address=await server.fastify.listen({host:'127.0.0.1',port:0});
+ return {...fixture,call:(query=body,cookie=actor.cookie)=>fetch(address+'/finance/analyzer-task',{method:'POST',
+  headers:{origin:config.origin,'content-type':'application/json',cookie},body:JSON.stringify(query)})};
+}
+
+test('question-first deposit intent TCP: current signed server calculation matches exact local and reopens without another mock call',async t=>{
+ const actor=await depositIntentTestActor('question-first-socket'),before=await financeHash(actor.user),legacy=legacyCalls;
+ const newChat=(q:string)=>request(local,q,actor.cookie,actor.generation);
+ const direct=await newChat('Рассчитай '+questionFirstDepositTerms+'.');
+ const directSocket=await questionFirstDepositSocket(t,actor,direct,{tasks:[questionFirstDepositWire]});
+ const localResponse=await directSocket.call(),exact=await localResponse.json() as NextRecognitionPublicationReply;
+ assert.equal(localResponse.status,200,JSON.stringify(exact));
+ assert.equal(exact.answer.mode,'deterministic');assert.equal(exact.result.understandingCalls,0);
+ assert.equal(directSocket.sends.length,0);assert.equal(directSocket.quotes.n,0);assert.equal(await reservations(direct.id),0);
+
+ const natural=await newChat(questionFirstDeposit);
+ const dormant=await directSocket.call(natural),noGate=await dormant.json() as NextRecognitionPublicationReply;
+ assert.equal(dormant.status,200,JSON.stringify(noGate));assert.equal(noGate.answer.mode,'unavailable');
+ assert.equal(noGate.result.planDigest,null);assert.equal(noGate.result.understandingCalls,0);
+ assert.equal(await reservations(natural.id),0);
+ // A different fresh ID, never the dormant request's durable signed record.
+ const offered=await newChat(questionFirstDeposit);
+ const once=await questionFirstDepositSocket(t,actor,offered,{tasks:[questionFirstDepositWire]});
+ const accepted=await once.call(),{answer,result}=await accepted.json() as NextRecognitionPublicationReply;
+ assert.equal(accepted.status,200,JSON.stringify({answer,result}));assert.equal(answer.mode,'ai');
+ assert.equal(result.understandingCalls,1);assert.deepEqual(answer.calculation,exact.answer.calculation);
+ assert.ok(answer.calculation?.kind==='deposit');
+ assert.equal(answer.calculation.endingMinor,'9240000');assert.equal(answer.calculation.interestMinor,'840000');
+ assert.ok(!answer.sources&&!answer.proposal&&!answer.widget);
+ const verified=observedStages.get(offered.id)?.find(s=>s.stage==='verified_model_deposit_intent');
+ assert.equal(verified?.sourceDigest,recognitionDigest(offered.text));
+ assert.deepEqual(verified?.sourceProof.expectedTask.parameters,{'deposit.principal':'8400000',
+  'deposit.annualRate':'15','deposit.months':'8','deposit.capitalization':false});
+ const signed=await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[actor.user,offered.id]);
+ const staged=signed.rows[0].receipt.result.staged;
+ assert.deepEqual(staged.execution.metrics,{invocations:1,materializations:0});
+ assert.equal(staged.execution.outputs[0].outputs[0].fact.referenceEligible,false);
+ const replay=await once.call(),reopened=await replay.json() as NextRecognitionPublicationReply;
+ assert.equal(replay.status,200,JSON.stringify(reopened));assert.deepEqual(reopened.answer,answer);
+ assert.equal(reopened.result.replayed,true);assert.equal(await messages(offered.id),1);
+ assert.equal(stageDeliveries.get(offered.id),1);assert.equal(once.quotes.n,1);assert.equal(once.sends.length,1);
+ assert.deepEqual(await depositIntentHold(offered.id),[{state:'settled',settled_atoms:'0',reported_input_tokens:0,reported_output_tokens:0}]);
+ assert.deepEqual((await pg.owner.query('SELECT input_tokens,output_tokens FROM commerce.analyzer_usage WHERE request_id=$1',[offered.id])).rows,
+  [{input_tokens:0,output_tokens:0}]);
+ await depositIntentNoLineage(offered.id);
+ assert.equal(legacyCalls,legacy);assert.equal(await financeHash(actor.user),before);
+});
+
+test('question-first deposit intent TCP: changed values and unknown tail cannot become execution',async t=>{
+ const actor=await depositIntentTestActor('question-first-declines'),before=await financeHash(actor.user),legacy=legacyCalls;
+ for(const [text,output,sent] of [
+  [questionFirstDeposit,{tasks:[{...questionFirstDepositWire,
+    parameters:{...questionFirstDepositWire.parameters,'deposit.months':'12 месяцев'}}]},1],
+  [questionFirstDeposit+' И открой вклад.',{tasks:[questionFirstDepositWire]},0],
+  [questionFirstDeposit.replace('15% годовых','15% годовых?'),{tasks:[questionFirstDepositWire]},0],
+ ] as const){
+  const body=await request(local,text,actor.cookie,actor.generation);
+  const channel=await questionFirstDepositSocket(t,actor,body,output);
+  const response=await channel.call(),{answer,result}=await response.json() as NextRecognitionPublicationReply;
+  assert.equal(response.status,200,JSON.stringify({answer,result}));
+  assert.equal(answer.mode,'unavailable');assert.equal(answer.calculation,undefined);
+  assert.equal(result.planDigest,null);assert.equal(result.understandingCalls,sent);
+  assert.equal(channel.sends.length,sent);assert.equal(channel.quotes.n,sent);
+  assert.equal(observedStages.has(body.id),false);await depositIntentNoLineage(body.id);
+  if(!sent)assert.equal(await reservations(body.id),0);
+  else assert.deepEqual(await depositIntentHold(body.id),[{state:'settled',settled_atoms:'0',reported_input_tokens:0,reported_output_tokens:0}]);
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[body.id]),0);
+ }
+ assert.equal(legacyCalls,legacy);assert.equal(await financeHash(actor.user),before);
+});
+
+test('question-first deposit intent TCP: durable UNKNOWN refuses a second preflight or completion',async t=>{
+ const actor=await depositIntentTestActor('question-first-unknown'),before=await financeHash(actor.user),legacy=legacyCalls;
+ const uncertain=await request(local,questionFirstDeposit,actor.cookie,actor.generation);
+ const unknown=await questionFirstDepositSocket(t,actor,uncertain,{tasks:[questionFirstDepositWire]},{
+  async onSend(){throw new Error('test delivery not confirmed after the guarded send');},
+ });
+ for(let i=0;i<2;i++){
+  const response=await unknown.call();
+  assert.equal(response.status,409);
+  const error=await response.json();
+  assert.match(JSON.stringify(error),/ASSISTANT_DELIVERY_UNKNOWN/u);assert.ok(!error.answer);
+ }
+ assert.equal(unknown.sends.length,1);
+ assert.equal(unknown.quotes.n,1,'an ambiguous durable attempt also forbids quoting/counting it a second time');
+ assert.equal(await messages(uncertain.id),0);
+ assert.deepEqual(await depositIntentHold(uncertain.id),[{state:'unknown',settled_atoms:null,reported_input_tokens:null,reported_output_tokens:null}]);
+ assert.equal(await count('SELECT count(*) AS n FROM commerce.analyzer_usage WHERE request_id=$1',[uncertain.id]),0);
+ assert.equal(observedStages.has(uncertain.id),false);
+ assert.equal(legacyCalls,legacy);assert.equal(await financeHash(actor.user),before);
 });
 
 test('public glossary route executes original one-term definitions locally on an empty workspace',async()=>{

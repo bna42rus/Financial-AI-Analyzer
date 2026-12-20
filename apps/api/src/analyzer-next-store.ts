@@ -1528,6 +1528,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     receipt.route&&(weakRecoveryRoute(receipt)?provider?.weakRecovery!==true||!!strong:!strong)||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
+  // This is a current authenticated pending request with its durable
+  // commercial/receipt pair already checked. Do not even quote the model
+  // again when the only permitted send may already have reached it. Completed
+  // publication replay returned earlier; received/failed slots are unchanged.
+  if(recognition&&publication&&(receipt.calls[0]?.state==='sent'||receipt.calls[0]?.state==='unknown'))
+   return fail('ASSISTANT_DELIVERY_UNKNOWN');
   // Compare the exact existing slots under their row lock before an
   // append/settlement. The SQL trigger prevents shrinking a journal and
   // editing a completed result, not rewriting an individual pending slot.

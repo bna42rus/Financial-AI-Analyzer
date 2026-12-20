@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import type {Pool} from 'pg';
-import {applySyntheticPreArchiveErasure,assertSyntheticRestoredErasureWriterACL,readSyntheticRestoredEdges,
+import {applySyntheticPreArchiveErasure,assertSyntheticRestoredErasureWriterACL,readSyntheticRestoredEdges,readSyntheticRestoredCacheDigests,
  signSyntheticErasureWindow} from './recognition-pre-archive-erasure-fixture.ts';
 import type {SyntheticErasureMark} from './recognition-pre-archive-erasure-fixture.ts';
 
@@ -39,17 +39,17 @@ test('incomplete, untrusted or overbroad synthetic erasure marks cannot start a 
  );
 });
 
-function fakeTarget(options:{open?:boolean;badSecond?:boolean}){
+function fakeTarget(options:{open?:boolean;badSecond?:boolean;marks?:readonly SyntheticErasureMark[];badChat?:string}){
  let attemptedDelete=0,released=false;
  const events:string[]=[];
- const affected=[first.chatId,second.chatId];
+ const affected=(options.marks??[first,second]).map(mark=>mark.chatId);
  let working=[...affected];
  const target={connect:async()=>({release(){released=true;},async query(sql:string,params:unknown[]=[]){
   if(sql==='BEGIN'||sql==='COMMIT'||sql==='ROLLBACK'){
    events.push(sql);if(sql==='ROLLBACK')working=[...affected];return {rows:[],rowCount:0};
   }
   if(sql.includes('pg_roles'))return {rows:[{closed:!options.open}],rowCount:1};
-  if(sql.includes('FOR UPDATE'))return {rows:[],rowCount:options.badSecond&&params[1]===second.chatId?0:1};
+  if(sql.includes('FOR UPDATE'))return {rows:[],rowCount:(options.badSecond&&params[1]===second.chatId||params[1]===options.badChat)?0:1};
   if(sql.includes('AS requests'))return {rows:[{requests:[],messages:[]}],rowCount:1};
   if(sql.startsWith('DELETE FROM finance.analyzer_chat')){
    attemptedDelete++;assert.ok(working.includes(params[1] as string));
@@ -71,6 +71,16 @@ test('open runtime role or mismatch refuses cleanup; second mark mismatch rolls 
  const valid=fakeTarget({});
  assert.deepEqual(await applySyntheticPreArchiveErasure(valid.target,signed,window,window.archiveSha256,fixtureKey),{applied:2,runtime:'closed'});
  assert.deepEqual(valid.status(),{attemptedDelete:2,released:true,remaining:0,events:['BEGIN','COMMIT']});
+});
+
+test('a late mismatch in a three-mark batch rolls back both earlier chat deletes',async()=>{
+ const last={...second,sequence:73,chatId:randomUUID(),chatEpoch:randomUUID(),erasedAt:'2026-10-01T10:00:50.000Z'};
+ const marks=[first,second,last],extended={...window,through:73};
+ const proof=signSyntheticErasureWindow({...extended,version:'synthetic-recognition-erasure/1',marks},fixtureKey);
+ const mismatch=fakeTarget({marks,badChat:last.chatId});
+ await assert.rejects(applySyntheticPreArchiveErasure(mismatch.target,proof,extended,extended.archiveSha256,fixtureKey),
+  /SYNTHETIC_RESTORE_ERASURE_SCOPE_CHANGED/u);
+ assert.deepEqual(mismatch.status(),{attemptedDelete:2,released:true,remaining:3,events:['BEGIN','ROLLBACK']});
 });
 
 test('restored erasure-writer ACL needs a positive read-only catalog witness',async()=>{
@@ -105,4 +115,22 @@ test('scoped restored edge evidence keeps exact bounded ids without caching priv
   {transactions:[],statements:[],cache:[]});
  for(const rows of [[],[{...source,statements:[file,file]}],[{...source,cache:['other']}],[{...source,transactions:Array.from({length:129},()=>randomUUID())}]])
   await assert.rejects(readSyntheticRestoredEdges(evidence(rows),first.ownerId,first.chatId),/SYNTHETIC_RESTORE_ERASURE_EDGE_EVIDENCE_INVALID/u);
+});
+
+test('private parser cache evidence keeps a bounded SQL digest but never a payload',async()=>{
+ const good={step:'gate',digest:'b'.repeat(64),privateValue:'not returned from witness'};
+ const port=(rows:unknown[])=>({async query(sql:string,params:unknown[]){
+  assert.match(sql,/SELECT step,encode\(sha256\(convert_to\(payload::text,'UTF8'\)\),'hex'\) AS digest/u);
+  assert.match(sql,/WHERE user_id=\$1 AND request_id=\$2 ORDER BY step LIMIT 3/u);
+  assert.deepEqual(params,[first.ownerId,first.chatId]);return {rows};
+ }}) as unknown as Pick<Pool,'query'>;
+ const capture=(rows:unknown[])=>readSyntheticRestoredCacheDigests(port(rows),first.ownerId,first.chatId);
+ assert.deepEqual(await capture([]),[]);
+ const witnessed=await capture([good]);
+ assert.deepEqual(witnessed,[{step:'gate',digest:good.digest}]);
+ assert.ok(Object.isFrozen(witnessed)&&Object.isFrozen(witnessed[0]));
+ for(const rows of [[good,good],[{step:'invented',digest:good.digest}],[{step:'plan',digest:'none'}],
+  [good,{...good,step:'plan'},{...good,step:'plan'}]]){
+  await assert.rejects(capture(rows),/SYNTHETIC_RESTORE_ERASURE_EDGE_EVIDENCE_INVALID/u);
+ }
 });

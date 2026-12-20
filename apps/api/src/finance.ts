@@ -62,7 +62,7 @@ const ref=(v:unknown)=>v===null?null:uuid(v);
 function stable(value:unknown):string {return JSON.stringify(value,(_key,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);}
 function revision(v:unknown){if(typeof v!=='string'||!/^(0|[1-9]\d*)$/.test(v))throw new TypeError('INVALID_REVISION');return v;}
 // Authenticate and serialize workspace access without repairing the ledger.
-export async function lockFinanceWorkspace(db:PoolClient,userId:string){
+async function lockFinanceWorkspaceAccess(db:PoolClient,userId:string){
  await db.query("SELECT set_config('app.user_id',$1,true)",[userId]);
  // Stable lock order shared with access mutations. No entitlement can change during this stage.
  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['access-cycle:'+userId]);
@@ -71,12 +71,22 @@ export async function lockFinanceWorkspace(db:PoolClient,userId:string){
  FROM identity.auth_user u JOIN identity.security_state s ON s.user_id=u.id LEFT JOIN commerce.access_cycle c ON c.user_id=u.id WHERE u.id=$1 FOR SHARE OF u,s`,[userId])).rows[0];
  if(!state?.email_verified||state.status!=='active'||!state.indefinite&&!(state.access_end>state.now))throw new HttpError(403,'FINANCE_ACCESS_REQUIRED');
  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['finance-workspace:'+userId]);
+}
+const lockedFinanceWorkspace=(db:PoolClient,userId:string)=>db.query('SELECT * FROM finance.workspace WHERE user_id=$1 FOR UPDATE',[userId]);
+// A read-only consumer must not initialize an absent workspace or categories.
+export async function lockExistingFinanceWorkspace(db:PoolClient,userId:string){
+ await lockFinanceWorkspaceAccess(db,userId);
+ return (await db.query<{generation:string;revision:string}>(
+  'SELECT generation::text,revision::text FROM finance.workspace WHERE user_id=$1 FOR UPDATE',[userId])).rows[0];
+}
+export async function lockFinanceWorkspace(db:PoolClient,userId:string){
+ await lockFinanceWorkspaceAccess(db,userId);
  const created=await db.query('INSERT INTO finance.workspace(user_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING generation',[userId]);
  if(created.rowCount)for(const role of ['expense','income']as const)for(const names of starterCategories[role]){
   const parent=randomUUID();await db.query('INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,$4)',[userId,parent,names[0],role]);
   for(const name of names.slice(1))await db.query('INSERT INTO finance.category(user_id,id,parent_id,name,role) VALUES($1,$2,$3,$4,$5)',[userId,randomUUID(),parent,name,role]);
  }
- return (await db.query('SELECT * FROM finance.workspace WHERE user_id=$1 FOR UPDATE',[userId])).rows[0];
+ return (await lockedFinanceWorkspace(db,userId)).rows[0];
 }
 export async function prepareFinance(db:PoolClient,userId:string){
  await refreshMerchantDictionary();

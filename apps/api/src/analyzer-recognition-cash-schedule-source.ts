@@ -15,6 +15,7 @@ type Field = keyof typeof cashScheduleLexical.fields;
 type Event = Readonly<{ date:Value; kind:Value<'income'|'expense'>; amount:Money }>;
 const initialTask = /^(?:(посчитай|рассчитай|покажи) )?([^:]+): */du;
 const explicitTitles=new Set<string>([...cashScheduleLexical.titles,'прогноз по введенному плану','ручной план поступлений и списаний']);
+const savedTitles=new Set(['прогноз по сохраненному плану платежей','кассовый сценарий по сохраненному плану платежей','по сохраненному плану платежей']);
 const fieldLabels:Readonly<Record<Field,readonly string[]>>={
  initialRubles:['остаток на начало плана','стартовый остаток',cashScheduleLexical.fields.initialRubles],
  asOf:['с даты','начало плана',cashScheduleLexical.fields.asOf],
@@ -28,21 +29,22 @@ const eventRow = /^(\d{4}-\d{2}-\d{2}|\d{1,2} [а-я]+ \d{4}(?: года| год
 const maxText = 1000, maxEvents = 64;
 const rubles = /^(?:руб(?:ль|ля|лей)?\.?|р\.?|₽)$/u;
 
-/** Only the existing complete hypothetical notation, never an actual payment
- * list, calendar registry or date inferred from the request clock. Every raw
- * field owns its original UTF-16 span, including repeated same-day events. */
-export function proveExplicitCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget) {
+/** Each explicit scalar retains its original UTF-16 span. Manual events
+ * must be separately stated; the saved-only heading proves selection without
+ * claiming the request contains or proves any saved events. No clock defaults. */
+function proveCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,mode:'manual'|'saved') {
+  const titles=mode==='manual'?explicitTitles:savedTitles;
   if(!isIssuedRecognitionExtractionSource(source))return null;
   const {text,syntax,lexical,incomplete}=source.evidence;
   const colon=text.indexOf(':');
   if(text.length>maxText||syntax.length||incomplete.length||colon<1||colon>70)return null;
   budget.tick(colon+1);
   const heading=initialTask.exec(foldRecognitionText(text.slice(0,colon+1)).value);
-  if(!heading||!explicitTitles.has(heading[2]!.trimEnd()))return null;
+  if(!heading||!titles.has(heading[2]!.trimEnd()))return null;
   budget.tick(text.length+lexical.length);
   const {value,spans}=foldRecognitionText(text);
   const head=initialTask.exec(value);
-  if(!head||!explicitTitles.has(head[2]!.trimEnd())||
+  if(!head||!titles.has(head[2]!.trimEnd())||
      lexical.some(x=>x.kind==='entity'))return null;
   const sourceSpan=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
   const trim=(a:number,b:number):Span=>{
@@ -116,10 +118,15 @@ export function proveExplicitCashScheduleSource(source:RecognitionExtractionSour
     if(!assignment(cursor,index))return null;
     cursor=index+separator[0].length;
   }
-  if(!assignment(cursor,end)||fields.size!==4)return null;
-  const starting=fields.get('initialRubles')!, from=fields.get('asOf')!, through=fields.get('through')!, schedule=fields.get('events')!;
+  const explicitFields:readonly Field[]=mode==='manual'?['initialRubles','asOf','through','events']:['initialRubles','asOf','through'];
+  if(!assignment(cursor,end)||fields.size!==explicitFields.length||explicitFields.some(key=>!fields.has(key)))return null;
+  const starting=fields.get('initialRubles')!, from=fields.get('asOf')!, through=fields.get('through')!;
   const opening=money(starting.rhs.start,starting.rhs.end), first=date(from.rhs.start,from.rhs.end), last=date(through.rhs.start,through.rhs.end);
   if(!opening||!first||!last)return null;
+  const closed={operation,intent,verb:!!verb,starting:{label:starting.label,value:opening},
+    from:{label:from.label,value:first} satisfies Assigned,through:{label:through.label,value:last} satisfies Assigned};
+  if(mode==='saved')return {...closed,scope:'saved_payment_plan' as const};
+  const schedule=fields.get('events')!;
   const rows:Event[]=[];
   cursor=schedule.rhs.start;
   function addEvent(left:number,right:number) {
@@ -139,7 +146,18 @@ export function proveExplicitCashScheduleSource(source:RecognitionExtractionSour
     cursor=index+1;
   }
   if(!addEvent(cursor,schedule.rhs.end))return null;
-  return { operation,intent, verb:!!verb, starting:{label:starting.label,value:opening},
-    from:{label:from.label,value:first} satisfies Assigned, through:{label:through.label,value:last} satisfies Assigned,
-    events:{label:schedule.label,rows} };
+  return {...closed,events:{label:schedule.label,rows}};
+}
+
+export function proveExplicitCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+  const proof=proveCashScheduleSource(source,budget,'manual');
+  return proof&&'events' in proof?proof:null;
+}
+// Only a candidate source selection and scalar literals. Unlike the native
+// manual C04 proof, this cannot claim saved events were written in the turn.
+export function proveSelectedSavedPaymentPlanScenarioSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+  const proof=proveCashScheduleSource(source,budget,'saved');
+  if(!proof||!('scope' in proof)||proof.scope!=='saved_payment_plan')return null;
+  const from=proof.from.value.value,through=proof.through.value.value;
+  return through>=from&&Date.parse(through)-Date.parse(from)<42*86_400_000?proof:null;
 }

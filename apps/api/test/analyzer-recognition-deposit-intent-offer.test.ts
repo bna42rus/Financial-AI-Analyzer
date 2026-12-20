@@ -146,6 +146,34 @@ test('exact local deposit dispatches zero; a genuinely ambiguous outcome has one
   assert.deepEqual(h.events,{projects:1,dispatches:1,verified:1,executed:1,commits:1,releases:0});
  }
 });
+test('question-first requires a complete stated deposit and preserves the exact original question and amounts',async()=>{
+ const premises='Депозит: срок 8 месяцев; ставка 15% годовых; капитализация нет; сумма 84000 рублей';
+ const wire=makeWire({...family,parameters:{'deposit.principal':'84000 рублей','deposit.annualRate':'15% годовых',
+   'deposit.months':'8 месяцев','deposit.capitalization':'нет'}});
+ const heading='Каков же итог в конце срока?';
+ const original=heading+'\u00a0'+premises+'.';
+ const h=harness(original,wire),a=amount(await h.run());
+ assert.equal((a.fact.value as JsonObject).endingMinor,'9240000');
+ assert.equal(a.fact.referenceEligible,false);
+ const witness=h.proof()?.obligations.find(o=>o.atom.role==='interpreted_same_deposit_ending');
+ assert.deepEqual(witness&&[witness.start,witness.end],[0,heading.length]);
+ for(const obligation of h.proof()?.obligations.filter(o=>o.atom.kind==='parameter')??[])
+  assert.ok(obligation.start>heading.length&&obligation.end<=original.length,obligation.id);
+ assert.deepEqual(h.events,{projects:1,dispatches:1,verified:1,executed:1,commits:1,releases:0});
+
+ for(const bad of [
+  'Для моего счета. '+original, 'Не '+original, heading+premises, original+' Переведи деньги.',
+  original+' Какой будет итог?', 'И '+original, original.replace('15% годовых','15%'),
+  original.replace('15% годовых','15% годовых?'), original.replace('8 месяцев','8 месяцев？'),
+  original.replace('84000 рублей','84000 рублей?'), original.replace('\u00a0','\u200b'),
+  original.replace('Депозит:','Рассчитай депозит:'), original.replace('Депозит:','Кредит:'),
+  original.replace('Каков же итог в конце срока?', 'Сколько составят проценты?'),
+ ]){
+  const n=harness(bad,wire),declined=await n.run();
+  assert.equal(declined.status,'committed',bad);assert.equal(declined.result.planDigest,null,bad);
+  assert.equal(n.events.projects,0,bad);assert.equal(n.events.dispatches,0,bad);assert.equal(n.events.executed,0,bad);
+ }
+});
 test('incomplete terms, clearly different outcomes, extra conditions and user/account lookalikes offer no model',async()=>{
  for(const bad of [
   question.replace('12% годовых','12%'),question.replace('12% годовых','0%'),question.replace('12% годовых','12% в месяц'),

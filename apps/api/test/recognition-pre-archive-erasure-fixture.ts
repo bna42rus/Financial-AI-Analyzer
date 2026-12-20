@@ -100,6 +100,17 @@ export async function readSyntheticRestoredEdges(db:Pick<Pool,'query'>,ownerId:s
 }
 
 
+/** Compare the private durable parser cache across the quarantined restore
+ * without selecting its payload into the test runtime or evidence log. This
+ * table is distinct from the process-local Next calculation cache. */
+export async function readSyntheticRestoredCacheDigests(db:Pick<Pool,'query'>,ownerId:string,requestId:string){
+ const {rows}=await db.query<{step:'gate'|'plan';digest:string}>(`SELECT step,encode(sha256(convert_to(payload::text,'UTF8')),'hex') AS digest
+  FROM finance.analyzer_task_cache WHERE user_id=$1 AND request_id=$2 ORDER BY step LIMIT 3`,[ownerId,requestId]);
+ if(rows.length>2||rows.some(r=>!r||(r.step!=='gate'&&r.step!=='plan')||typeof r.digest!=='string'||!hex.test(r.digest))||new Set(rows.map(r=>r.step)).size!==rows.length)
+  return failure('SYNTHETIC_RESTORE_ERASURE_EDGE_EVIDENCE_INVALID');
+ return Object.freeze(rows.map(r=>Object.freeze({step:r.step,digest:r.digest})));
+}
+
 /** Apply the bounded signed fixture window in one transaction. Runtime roles
  * remain closed even after success: access/accounting watermarks are external
  * and deliberately not asserted by this fixture. */

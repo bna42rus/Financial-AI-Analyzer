@@ -12,6 +12,27 @@ type Series = Omit<PaymentPlanEntry, 'date'> & {
   id: string; revision: string; family: string | null; depth: number; splitDay: string | null; chainStop: string | null; anchor: string; start: string; cutoff: string | null;
 };
 type Exception = { id: string; occurrenceDate: string; date: string | null } & PaymentFields;
+type CalendarSeries = Pick<Series, 'id'|'anchor'|'start'|'repeat'|'endDate'|'cutoff'>;
+type CalendarException = Pick<Exception, 'id'|'occurrenceDate'|'date'>;
+
+// Both the calendar and the bounded scenario read use the same physical
+// occurrence identities. A moved override suppresses its original day;
+// distinct same-day rows remain distinct and are never deduplicated by amount.
+function calendarOccurrences<S extends CalendarSeries,E extends CalendarException>(series:S[],exceptions:E[]){
+  const suppressed=new Set(exceptions.map(row=>eventKey(row.id,row.occurrenceDate)));
+  const byId=new Map(series.map(row=>[row.id,row]));
+  function* between(from:string,through:string){
+    for(const row of series)for(const date of paymentOccurrences(row,from,through))
+      if(!suppressed.has(eventKey(row.id,date)))yield {series:row,date,occurrenceDate:date,override:undefined};
+    for(const row of exceptions){
+      const parent=byId.get(row.id);
+      if(parent&&row.date&&row.date>=from&&row.date<=through)
+        yield {series:parent,date:row.date,occurrenceDate:row.occurrenceDate,override:row};
+    }
+  }
+  return {between,suppressed,byId};
+}
+
 const dayMillis = 86_400_000;
 const upcomingLimit = 12;
 const lastDay = '9999-12-31';
@@ -80,13 +101,10 @@ export async function readPaymentPlan(db: PoolClient, userId: string, generation
        AND (recurrence <> 'once' OR start_day >= $4)) OR id=ANY($5::uuid[]))`,
   [userId, from, through, today, [...new Set(exceptions.map(row => row.id))]]);
 
-  const suppressed = new Set(exceptions.map(row => eventKey(row.id, row.occurrenceDate)));
-  const byId = new Map(series.map(row => [row.id, row]));
-  const events: PaymentPlanEvent[] = [], upcoming: PaymentPlanEvent[] = [];
+  const {between,suppressed,byId}=calendarOccurrences(series,exceptions);
+  const events=[...between(from,through)].map(row=>event(row.series,row.date,row.occurrenceDate,row.override));
+  const upcoming: PaymentPlanEvent[] = [];
   for (const row of series) {
-    for (const date of paymentOccurrences(row, from, through)) {
-      if (!suppressed.has(eventKey(row.id, date))) events.push(event(row, date, date));
-    }
     let remaining = upcomingLimit;
     for (const date of paymentOccurrences(row, today, lastDay)) {
       if (suppressed.has(eventKey(row.id, date))) continue;
@@ -98,12 +116,40 @@ export async function readPaymentPlan(db: PoolClient, userId: string, generation
     const parent = byId.get(row.id);
     if (!parent || !row.date) continue;
     const shown = event(parent, row.date, row.occurrenceDate, row);
-    if (row.date >= from && row.date <= through) events.push(shown);
     if (row.date >= today) upcoming.push(shown);
   }
   const order = (a: PaymentPlanEvent, b: PaymentPlanEvent) => a.date.localeCompare(b.date) ||
     a.title.localeCompare(b.title, 'ru') || a.id.localeCompare(b.id) || a.occurrenceDate.localeCompare(b.occurrenceDate);
   return { generation, today, events: events.sort(order), upcoming: upcoming.sort(order).slice(0, upcomingLimit) };
+}
+
+const scenarioSourceLimit=128;
+export const scenarioPaymentEventLimit=64;
+/** Internal candidate only. Caller must hold the same owned workspace lock
+ * as the real calendar; no titles, comments, upcoming list or other tables. */
+export async function readBoundedPaymentScenarioWindow(db:PoolClient,userId:string,start:string,end:string){
+  const from=day(start),through=day(end);
+  if(through<from||Date.parse(through)-Date.parse(from)>=42*dayMillis)return invalid();
+  type SourceSeries=CalendarSeries&Pick<Series,'revision'|'kind'|'amountMinor'>;
+  type SourceException=CalendarException&{kind:PaymentFields['kind']|null;amountMinor:string|null};
+  const {rows:exceptions}=await db.query<SourceException>(`SELECT series_id AS id,occurrence_day::text AS "occurrenceDate",
+   event_day::text AS date,kind,amount_minor::text AS "amountMinor" FROM finance.payment_plan_exception
+   WHERE user_id=$1 AND (occurrence_day BETWEEN $2 AND $3 OR event_day BETWEEN $2 AND $3)
+   ORDER BY series_id,occurrence_day LIMIT $4`,[userId,from,through,scenarioSourceLimit+1]);
+  if(exceptions.length>scenarioSourceLimit)return null;
+  const {rows:series}=await db.query<SourceSeries>(`SELECT id,revision::text,kind,amount_minor::text AS "amountMinor",
+   anchor_day::text AS anchor,start_day::text AS start,recurrence AS repeat,end_day::text AS "endDate",cutoff_day::text AS cutoff
+   FROM finance.payment_plan_series WHERE user_id=$1 AND ((start_day<=$3 AND (end_day IS NULL OR end_day>=$2)
+   AND (cutoff_day IS NULL OR cutoff_day>$2)) OR id=ANY($4::uuid[])) ORDER BY id LIMIT $5`,
+  [userId,from,through,[...new Set(exceptions.map(row=>row.id))],scenarioSourceLimit+1]);
+  if(series.length>scenarioSourceLimit||exceptions.some(row=>!series.some(parent=>parent.id===row.id)))return null;
+  const events:{date:string;kind:PaymentFields['kind'];amountMinor:string}[]=[];
+  for(const row of calendarOccurrences(series,exceptions).between(from,through)){
+    const value=row.override??row.series;
+    if(!value.kind||!value.amountMinor||events.length>=scenarioPaymentEventLimit)return null;
+    events.push({date:row.date,kind:value.kind,amountMinor:value.amountMinor});
+  }
+  return {events,source:{series,exceptions}};
 }
 
 /** The finance HTTP handler owns the authenticated transaction and locks the workspace. */

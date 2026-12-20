@@ -1235,6 +1235,18 @@ export function proveRecognitionDepositIntentOffer(source:RecognitionExtractionS
    const end=m.index!+Number(text[m.index!]==='.'&&lexical.some(x=>x.kind==='unit'&&x.end===m.index!+1));
    return [{extent:trim(text,extent.start,end),question}];
   });
+  // A standalone question may also introduce its stated premises. Unlike
+  // a trailing «и …?», a leading conjunction would imply omitted context.
+  // Partition the same source, not a rewritten substring: the sole prefix
+  // question and the complete named product must exhaust the original.
+  const opening=/\?[ \u00a0\u202f]+/u.exec(text.slice(extent.start,extent.end));
+  if(opening){
+   const start=extent.start+opening.index,question={start:extent.start,end:start+1};
+   const opener=labelFold(text.slice(question.start,question.end));
+   const premises={start:start+opening[0].length,end:extent.end};
+   if(premises.start<premises.end&&!opener.startsWith('и ')&&depositOutcomeQuestion.test(opener))
+    candidates.push({extent:premises,question});
+  }
   if(candidates.length!==1)return null;
   const pick=candidates[0]!;
   // The financial premise must be stated, not asked about. The ordinary
