@@ -11,7 +11,7 @@ export type PaymentFields = {
   comment: string;
 };
 export type PaymentPlanEntry = PaymentFields & { date: string; repeat: PaymentRecurrence; endDate: string | null };
-export type PaymentPlanEvent = PaymentPlanEntry & { id: string; revision: string; occurrenceDate: string };
+export type PaymentPlanEvent = PaymentPlanEntry & { id: string; revision: string; occurrenceDate: string; repeatFrom: string | null; repeatLocked: boolean; seriesThrough: string | null };
 export type PaymentPlan = { generation: string; today: string; events: PaymentPlanEvent[]; upcoming: PaymentPlanEvent[] };
 type Schedule = {
   anchor: string;

@@ -134,6 +134,14 @@ for(const mobile of [false,true])test(`payment plan: separate screen, persistent
    await page.getByRole('button',{name:'Изменить Регулярная подписка',exact:true}).click();
    await editor.getByRole('radio',{name:'Этот и следующие',exact:true}).check();
    await editor.getByLabel('Сумма, ₽',{exact:true}).fill('200');
+   const date=editor.getByLabel('Дата',{exact:true});
+   await expect(date).toHaveAttribute('min',month+'-22');
+   await expect(editor.locator('#plan-series-date-limit')).toContainText('исходной даты выбранного повтора');
+   await date.fill(month+'-15');
+   assert.equal(await date.evaluate(input=>(input as HTMLInputElement).validity.rangeUnderflow),true);
+   await editor.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await expect(editor).toBeVisible();
+   await date.fill(month+'-22');
    await editor.getByRole('button',{name:'Сохранить',exact:true}).click();
    await expect(page.getByText('−200 ₽',{exact:true})).toBeVisible();
    await page.getByRole('button',{name:/^15 .*, Списание, Поступление$/}).click();
@@ -143,6 +151,24 @@ for(const mobile of [false,true])test(`payment plan: separate screen, persistent
    await expect(page.getByRole('button',{name:/^22 .* г\.$/})).toBeVisible();
    await page.getByRole('button',{name:/^8 .*, Списание$/}).click();
    await expect(page.getByText('−150 ₽',{exact:true})).toBeVisible();
+   await page.getByRole('button',{name:'Изменить Регулярная подписка',exact:true}).click();
+   await editor.getByRole('radio',{name:'Этот и следующие',exact:true}).check();
+   await editor.getByLabel('Повторение',{exact:true}).selectOption('once');
+   await editor.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await expect(editor).toHaveCount(0);
+   await page.getByRole('button',{name:'Изменить Регулярная подписка',exact:true}).click();
+   await editor.getByLabel('Повторение',{exact:true}).selectOption('monthly');
+   const end=editor.getByLabel('Повторять до (необязательно)',{exact:true});
+   await expect(end).toHaveAttribute('max',month+'-14');
+   await expect(editor.getByLabel('Дата',{exact:true})).toHaveAttribute('min',month+'-08');
+   await expect(editor.getByLabel('Дата',{exact:true})).toHaveAttribute('max',month+'-14');
+   await expect(editor.locator('#plan-series-date-limit')).toContainText('Последний день этой серии');
+   await end.fill(month+'-22');
+   assert.equal(await end.evaluate(input=>(input as HTMLInputElement).validity.rangeOverflow),true);
+   await end.fill(month+'-14');
+   await editor.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await expect(editor).toHaveCount(0);
+
   }
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.getByRole('button',{name:'К анализатору',exact:true}).click();

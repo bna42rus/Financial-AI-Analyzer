@@ -80,6 +80,18 @@ test('authenticated exact independent storage, isolation, migration and reset',a
   `INSERT INTO finance.payment_plan_series(user_id,id,kind,amount_minor,title,comment,anchor_day,start_day,recurrence,cutoff_day)
     VALUES($1,$2,'outflow',1000,'Аренда','',$3,$3,'monthly',$4)`,[v75,id75,day75,stop75]);
  await pg.owner.query(await readFile(new URL('../../../packages/database/migrations/0076_payment_plan_lineage.sql',import.meta.url),'utf8'));
+ const ambiguous=randomUUID(), movedOnce=year+'-08-05';
+ await pg.owner.query(`INSERT INTO finance.payment_plan_series
+  (user_id,id,kind,amount_minor,title,comment,anchor_day,start_day,recurrence,family_id,segment_depth)
+  VALUES($1,$2,'outflow',3200,'Старое разовое продолжение','',$3,$3,'once',$4,1)`,[v75,ambiguous,movedOnce,randomUUID()]);
+ await pg.owner.query(await readFile(new URL('../../../packages/database/migrations/0077_payment_plan_split_floor.sql',import.meta.url),'utf8'));
+ const ambiguousEvent=(await plan(movedOnce,movedOnce,cookie75)).events.find(e=>e.id===ambiguous)!;
+ assert.equal(ambiguousEvent.repeatFrom,null);assert.equal(ambiguousEvent.repeatLocked,true);
+ const oldEdit={kind:'edit',id:ambiguous,occurrenceDate:movedOnce,scope:'single',revision:'0',generation:generation75};
+ const unknown=await change({...oldEdit,entry:{...item,date:movedOnce,repeat:'monthly'}},cookie75);
+ assert.equal(unknown.statusCode,409,unknown.body);assert.match(unknown.body,/PAYMENT_PLAN_REPEAT_HISTORY_UNKNOWN/u);
+ const canEditOnce=await change({...oldEdit,entry:{...item,date:movedOnce,repeat:'once',title:'Обновление старой записи'}},cookie75);
+ assert.equal(canEditOnce.statusCode,200,canEditOnce.body);
  const legacyPlan=await plan(may,may,cookie75);
  assert.equal(legacyPlan.events[0]?.endDate,year+'-07-04');assert.equal(legacyPlan.events[0]?.revision,'0');
  const edit75={kind:'edit',id:a75,occurrenceDate:may,scope:'following',revision:'0',generation:generation75,newId:new75};
@@ -194,4 +206,102 @@ test('earlier edits and deletion replace all later segments of only the selected
   entry:{...item,date:at('02'),repeat:'monthly',amountMinor:'5000'}});
  assert.ok((await plan(at('02'),at('02'))).events.some(e=>e.id===final));
  assert.ok(!(await plan(at('03'),at('03'))).events.some(e=>e.id===final),'an earlier amount change cannot resurrect cancelled dates');
+});
+
+
+test('an entire future segment cannot start before its original occurrence, but one entry can move',async()=>{
+ const y=newYear()+6, at=(m:string)=>y+'-'+m+'-05';
+ const id=randomUUID(), later=randomUUID(), {generation}=await plan(at('04'),at('04'));
+ const entry={...item,date:at('04'),repeat:'monthly',amountMinor:'500'};
+ await ok({kind:'create',generation,id,entry});
+ const readDate=async(date:string)=>(await plan(date,date)).events.filter(e=>e.id===id||e.id===later);
+ const july={generation,id,occurrenceDate:at('07')};
+ const moveTail={...july,kind:'edit',scope:'following',newId:later,entry:{...entry,date:at('05')}};
+ async function assertEarlierRejected(revision:string, date:string){
+  const before=await readDate(date);
+  const out=await change({...moveTail,revision});
+  assert.equal(out.statusCode,409,out.body);
+  assert.match(out.body,/PAYMENT_PLAN_BEFORE_OCCURRENCE/u);
+  assert.deepEqual(await readDate(date),before);
+  assert.deepEqual((await readDate(at('05'))).map(e=>[e.id,e.occurrenceDate]),[[id,at('05')]]);
+ }
+ await assertEarlierRejected('0',at('07'));
+ const single={...july,kind:'edit',scope:'single'};
+ const moved=y+'-06-30';
+ await ok({...single,revision:'0',entry:{...entry,date:moved,repeat:'once'}});
+ assert.deepEqual((await readDate(moved)).map(e=>[e.date,e.occurrenceDate]),[[moved,at('07')]]);
+ await assertEarlierRejected('1',moved);
+ const tooEarly=await change({...moveTail,revision:'1',entry:{...entry,date:moved}});
+ assert.equal(tooEarly.statusCode,409,tooEarly.body);
+ assert.match(tooEarly.body,/PAYMENT_PLAN_BEFORE_OCCURRENCE/u);
+ // Deleting that moved occurrence only is still allowed and does not
+ // affect a subsequent scheduled entry.
+ await ok({...july,kind:'delete',scope:'single',revision:'1'});
+ assert.deepEqual(await readDate(moved),[]);
+ assert.deepEqual((await readDate(at('08'))).map(e=>e.id),[id]);
+ const september={...july,occurrenceDate:at('09')};
+ const movedLater=y+'-10-01';
+ await ok({...september,kind:'edit',scope:'single',revision:'2',entry:{...entry,date:movedLater,repeat:'once'}});
+ // Returning the new series to September is valid: October is only the
+ // display date of the one-off override, not the actual split boundary.
+ await ok({...september,kind:'edit',scope:'following',revision:'3',newId:later,entry:{...entry,date:at('09')}});
+ assert.deepEqual((await readDate(at('08'))).map(e=>e.id),[id]);
+ assert.deepEqual((await readDate(at('09'))).map(e=>e.id),[later]);
+ assert.deepEqual(await readDate(movedLater),[]);
+ assert.deepEqual((await readDate(at('10'))).map(e=>e.id),[later]);
+ await ok({kind:'delete',generation,id:later,occurrenceDate:at('10'),scope:'following',revision:'0'});
+ assert.deepEqual((await readDate(at('09'))).map(e=>e.id),[later]);
+ assert.deepEqual(await readDate(at('10')),[]);
+});
+
+
+test('a one-time replacement reports its inherited end and cannot extend the recurring series past it',async()=>{
+ const y=newYear()+8, at=(m:string)=>y+'-'+m+'-05';
+ const id=randomUUID(), once=randomUUID(), {generation}=await plan(at('06'),at('06'));
+ const entry={...item,date:at('06'),repeat:'monthly',amountMinor:'500'};
+ await ok({kind:'create',generation,id,entry});
+ await ok({kind:'delete',generation,id,revision:'0',occurrenceDate:at('10'),scope:'following'});
+ await ok({kind:'edit',generation,id,revision:'1',occurrenceDate:at('07'),scope:'following',newId:once,
+  entry:{...entry,date:at('07'),repeat:'once'}});
+ const seriesEnd=y+'-10-04';
+ const row=(await plan(at('07'),at('07'))).events.find(e=>e.id===once)!;
+ assert.equal(row.seriesThrough,seriesEnd);assert.equal(row.endDate,null);assert.equal(row.repeatFrom,at('07'));
+ const edit={kind:'edit',generation,id:once,revision:row.revision,occurrenceDate:at('07'),scope:'single'};
+ const attempt=await change({...edit,entry:{...entry,date:at('07'),endDate:at('12')}});
+ assert.equal(attempt.statusCode,409,attempt.body);
+ assert.match(attempt.body,/PAYMENT_PLAN_SERIES_BOUNDARY/u);
+ assert.deepEqual((await plan(at('07'),at('07'))).events.find(e=>e.id===once),row);
+ const moved=y+'-06-30';
+ await ok({...edit,entry:{...entry,date:moved,repeat:'once'}});
+ const movedRow=(await plan(moved,moved)).events.find(e=>e.id===once)!;
+ assert.equal(movedRow.date,moved);assert.equal(movedRow.repeatFrom,at('07'));
+ const afterMove={...edit,revision:movedRow.revision,occurrenceDate:moved};
+ const beforeSplit=await change({...afterMove,entry:{...entry,date:moved,endDate:seriesEnd}});
+ assert.equal(beforeSplit.statusCode,409,beforeSplit.body);
+ assert.match(beforeSplit.body,/PAYMENT_PLAN_BEFORE_OCCURRENCE/u);
+ assert.equal((await plan(at('06'),at('06'))).events.find(e=>e.id===id)?.amountMinor,'500');
+ await ok({...afterMove,entry:{...entry,date:at('07'),endDate:seriesEnd}});
+ assert.equal((await plan(at('09'),at('09'))).events.find(e=>e.id===once)?.endDate,seriesEnd);
+ assert.ok(!(await plan(at('10'),at('10'))).events.some(e=>e.id===once));
+});
+
+
+test('a once occurrence retained as history respects the effective cutoff of its segment',async()=>{
+ const id=randomUUID(), firstDay='2025-01-05', cutoff='2025-02-05';
+ const {generation}=await plan(firstDay,firstDay);
+ await pg.owner.query(`INSERT INTO finance.payment_plan_series
+  (user_id,id,kind,amount_minor,title,comment,anchor_day,start_day,recurrence,
+   family_id,segment_depth,chain_stop,cutoff_day,split_day)
+  VALUES($1,$2,'outflow',500,'Историческая запись','',$3,$3,'once',$4,1,'2025-06-05',$5,$3)`,
+  [first,id,firstDay,randomUUID(),cutoff]);
+ const row=(await plan(firstDay,firstDay)).events.find(e=>e.id===id)!;
+ assert.equal(row.seriesThrough,'2025-02-04');
+ const edit={kind:'edit',generation,id,revision:row.revision,occurrenceDate:firstDay,scope:'single'};
+ const tooLate=await change({...edit,entry:{...item,date:cutoff}});
+ assert.equal(tooLate.statusCode,409,tooLate.body);
+ assert.match(tooLate.body,/PAYMENT_PLAN_SERIES_BOUNDARY/u);
+ const tooLong=await change({...edit,entry:{...item,date:firstDay,repeat:'monthly',endDate:cutoff}});
+ assert.equal(tooLong.statusCode,409,tooLong.body);
+ assert.match(tooLong.body,/PAYMENT_PLAN_SERIES_BOUNDARY/u);
+ assert.deepEqual((await plan(firstDay,firstDay)).events.find(e=>e.id===id),row);
 });

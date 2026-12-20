@@ -109,6 +109,12 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
  const recurring=!!occurrence&&occurrence.repeat!=='once';
  const seriesScope=!!occurrence&&!!data&&occurrence.date>=data.today&&occurrence.occurrenceDate>=data.today;
  const showRepeat=!recurring||draft?.scope==='following';
+ const minimumEditedTail=draft?.scope==='following'?occurrence?.occurrenceDate:null;
+ const minimumExpandedSeries=draft?.kind==='edit'&&draft.values.repeat!=='once'?occurrence?.repeatFrom:null;
+ const earliestSeriesDate=minimumEditedTail??minimumExpandedSeries;
+ const latestSeriesDate=showRepeat?occurrence?.seriesThrough:null;
+ const seriesDateHint=!!(earliestSeriesDate||latestSeriesDate);
+ const repeatLocked=draft?.kind==='edit'&&occurrence?.repeatLocked;
 
  async function save(e:FormEvent<HTMLFormElement>){
   e.preventDefault();
@@ -135,6 +141,10 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
     close();setNotice('Запись уже изменилась. Выберите её ещё раз.');reloadPlan(n=>n+1);
    }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_PAST_SERIES'){
     setFormError('Выберите будущую дату для изменения серии или измените только эту запись.');
+   }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_BEFORE_OCCURRENCE'){
+    setFormError('Серия не может начаться раньше указанной в форме даты.');
+   }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_REPEAT_HISTORY_UNKNOWN'){
+    setFormError('Для этой старой разовой записи создайте отдельную серию: исходная дата разделения не сохранилась.');
    }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_SERIES_BOUNDARY'){
     setFormError('Эта серия заканчивается раньше. Выберите дату в пределах серии или создайте отдельную запись.');
    }else setFormError(error instanceof Error&&!(error instanceof ApiError)?error.message:'Не удалось сохранить изменение. Проверьте сумму, даты и название или повторите попытку.');
@@ -162,12 +172,19 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
       <option value="outflow">Списание</option><option value="inflow">Поступление</option>
      </select></label>
      <label>Сумма, ₽<input inputMode="decimal" required maxLength={20} value={draft.values.amount} onChange={e=>field('amount',e.target.value)}/></label>
-     <label>Дата<input type="date" required min={draft.scope==='following'?data?.today:'0001-01-01'} max="9999-12-31" value={draft.values.date} onChange={e=>field('date',e.target.value)}/></label>
+     <label>Дата<input type="date" required min={earliestSeriesDate??'0001-01-01'} max={latestSeriesDate??'9999-12-31'} value={draft.values.date}
+      aria-describedby={seriesDateHint?'plan-series-date-limit':undefined} onChange={e=>field('date',e.target.value)}/></label>
+     {seriesDateHint&&<small id="plan-series-date-limit">
+      {minimumEditedTail&&<>Не раньше {dayNames.format(new Date(minimumEditedTail))}, исходной даты выбранного повтора. </>}
+      {minimumExpandedSeries&&<>Начало новой серии не раньше {dayNames.format(new Date(minimumExpandedSeries))}. </>}
+      {latestSeriesDate&&<>Последний день этой серии: {dayNames.format(new Date(latestSeriesDate))}.</>}
+     </small>}
      <label>Название<input required maxLength={80} value={draft.values.title} onChange={e=>field('title',e.target.value)}/></label>
-     {showRepeat&&<label>Повторение<select aria-label="Повторение" value={draft.values.repeat} onChange={e=>field('repeat',e.target.value as PaymentRecurrence)}>
+     {showRepeat&&<label>Повторение<select aria-label="Повторение" disabled={repeatLocked} value={draft.values.repeat} onChange={e=>field('repeat',e.target.value as PaymentRecurrence)}>
       {Object.entries(repeats).map(([key,title])=><option key={key} value={key}>{title}</option>)}
      </select></label>}
-     {showRepeat&&draft.values.repeat!=='once'&&<label>Повторять до (необязательно)<input type="date" min={draft.values.date} max="9999-12-31" value={draft.values.endDate} onChange={e=>field('endDate',e.target.value)}/></label>}
+     {repeatLocked&&<small>Для повторений создайте отдельную серию: исходная дата разделения этой старой записи не сохранилась.</small>}
+     {showRepeat&&draft.values.repeat!=='once'&&<label>Повторять до (необязательно)<input type="date" min={draft.values.date} max={latestSeriesDate??'9999-12-31'} aria-describedby={latestSeriesDate?'plan-series-date-limit':undefined} value={draft.values.endDate} onChange={e=>field('endDate',e.target.value)}/></label>}
      {showRepeat&&['monthly','yearly'].includes(draft.values.repeat)&&<small>Если такого числа в месяце нет, запись появится в последний день месяца. Когда число снова есть, запись вернётся на исходное число. 29 февраля в невисокосный год переносится на 28 февраля.</small>}
      <label className={styles.full}>Комментарий (необязательно)<input maxLength={240} value={draft.values.comment} onChange={e=>field('comment',e.target.value)}/></label>
     </div>}

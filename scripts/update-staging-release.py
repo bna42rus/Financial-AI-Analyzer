@@ -606,6 +606,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         ("SELECT to_regclass('finance.payment_plan_series') IS NOT NULL AND "
          "to_regclass('finance.payment_plan_exception') IS NOT NULL", '0075_payment_plan.sql'),
         ("SELECT to_regclass('finance.payment_plan_family_segments') IS NOT NULL", '0076_payment_plan_lineage.sql'),
+        ("""SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='finance.payment_plan_series'::regclass
+            AND attname='split_day' AND atttypid='date'::regtype AND NOT attisdropped)""", '0077_payment_plan_split_floor.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')

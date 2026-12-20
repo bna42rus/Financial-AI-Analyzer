@@ -9,19 +9,22 @@ import { financialTimezone } from './finance-profile.ts';
 import { HttpError } from './types.ts';
 
 type Series = Omit<PaymentPlanEntry, 'date'> & {
-  id: string; revision: string; family: string | null; depth: number; chainStop: string | null; anchor: string; start: string; cutoff: string | null;
+  id: string; revision: string; family: string | null; depth: number; splitDay: string | null; chainStop: string | null; anchor: string; start: string; cutoff: string | null;
 };
 type Exception = { id: string; occurrenceDate: string; date: string | null } & PaymentFields;
 const dayMillis = 86_400_000;
 const upcomingLimit = 12;
 const lastDay = '9999-12-31';
 const fields = 'kind,amount_minor::text AS "amountMinor",title,comment';
-const columns = `id,revision::text,family_id AS family,segment_depth AS depth,chain_stop::text AS "chainStop",${fields},anchor_day::text AS anchor,start_day::text AS start,
+const columns = `id,revision::text,family_id AS family,segment_depth AS depth,split_day::text AS "splitDay",chain_stop::text AS "chainStop",${fields},anchor_day::text AS anchor,start_day::text AS start,
  recurrence AS repeat,end_day::text AS "endDate",cutoff_day::text AS cutoff`;
 const invalid = (): never => { throw new HttpError(400, 'INVALID_INPUT'); };
 const changed = (): never => { throw new HttpError(409, 'PAYMENT_PLAN_CHANGED'); };
 const maxDate = (a: string, b: string) => a > b ? a : b;
 const eventKey = (id: string, date: string) => id + ':' + date;
+const earlier = (a: string | null, b: string | null) => a && b ? (a < b ? a : b) : a ?? b;
+const outsideSeries = (value: PaymentPlanEntry | null, stop: string | null) =>
+  !!value && !!stop && (value.date >= stop || (!!value.endDate && value.endDate >= stop));
 
 function day(value: unknown): string {
   const parsed = dateFact({ precision: 'day', date: value });
@@ -53,10 +56,12 @@ async function localToday(db: PoolClient, userId: string): Promise<string> {
 }
 
 function event(series: Series, date: string, occurrenceDate: string, value: PaymentFields = series): PaymentPlanEvent {
-  const stop = series.family ? series.chainStop : series.cutoff;
+  const stop = series.repeat === 'once' ? earlier(series.chainStop, series.cutoff) :
+    series.family ? series.chainStop : series.cutoff;
   const last = stop ? new Date(Date.parse(stop) - dayMillis).toISOString().slice(0, 10) : null;
   const endDate = series.repeat === 'once' ? null : last && (!series.endDate || last < series.endDate) ? last : series.endDate;
-  return { id: series.id, revision: series.revision, occurrenceDate, date, repeat: series.repeat, endDate,
+  return { id: series.id, revision: series.revision, occurrenceDate, date, repeat: series.repeat, endDate, repeatFrom: series.repeat === 'once' ? series.splitDay : null,
+    repeatLocked: series.repeat === 'once' && !!series.family && series.depth > 0 && !series.splitDay, seriesThrough: last,
     kind: value.kind, title: value.title, amountMinor: value.amountMinor, comment: value.comment };
 }
 
@@ -109,11 +114,11 @@ export async function changePaymentPlan(db: PoolClient, userId: string, generati
   const { rows: [old] } = await db.query<Series>(`SELECT ${columns} FROM finance.payment_plan_series WHERE user_id=$1 AND id=$2 FOR UPDATE`, [userId, id]);
 
   async function insert(seriesId: string, value: PaymentPlanEntry, anchor = value.date,
-    family = seriesId, depth = 0, chainStop: string | null = null) {
+    family = seriesId, depth = 0, chainStop: string | null = null, splitDay: string | null = null) {
     const result = await db.query(`INSERT INTO finance.payment_plan_series
-      (user_id,id,kind,amount_minor,title,comment,anchor_day,start_day,recurrence,end_day,family_id,segment_depth,chain_stop,cutoff_day)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13) ON CONFLICT(user_id,id) DO NOTHING`,
-    [userId, seriesId, value.kind, value.amountMinor, value.title, value.comment, anchor, value.date, value.repeat, value.endDate, family, depth, chainStop]);
+      (user_id,id,kind,amount_minor,title,comment,anchor_day,start_day,recurrence,end_day,family_id,segment_depth,chain_stop,cutoff_day,split_day)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14) ON CONFLICT(user_id,id) DO NOTHING`,
+    [userId, seriesId, value.kind, value.amountMinor, value.title, value.comment, anchor, value.date, value.repeat, value.endDate, family, depth, chainStop, splitDay]);
     if (!result.rowCount) return changed();
     return { ok: true };
   }
@@ -144,7 +149,13 @@ export async function changePaymentPlan(db: PoolClient, userId: string, generati
 
   if (old.repeat === 'once') {
     if (!baseExists || scope !== 'single' || r.newId !== undefined) return invalid();
-    if (value && old.chainStop && value.date >= old.chainStop) throw new HttpError(409, 'PAYMENT_PLAN_SERIES_BOUNDARY');
+    if (outsideSeries(value, earlier(old.chainStop, old.cutoff))) throw new HttpError(409, 'PAYMENT_PLAN_SERIES_BOUNDARY');
+    // A linked one-time entry can be moved by itself. That move must not
+    // change the original floor if it is later expanded back to a series.
+    if (value && value.repeat !== 'once') {
+      if (old.family && old.depth > 0 && !old.splitDay) throw new HttpError(409, 'PAYMENT_PLAN_REPEAT_HISTORY_UNKNOWN');
+      if (old.splitDay && value.date < old.splitDay) throw new HttpError(409, 'PAYMENT_PLAN_BEFORE_OCCURRENCE');
+    }
     if (value) {
       await db.query(`UPDATE finance.payment_plan_series SET kind=$3,amount_minor=$4,title=$5,comment=$6,
         anchor_day=$7,start_day=$7,recurrence=$8,end_day=$9 WHERE user_id=$1 AND id=$2`,
@@ -173,6 +184,10 @@ export async function changePaymentPlan(db: PoolClient, userId: string, generati
   const displayedDay = override?.date ?? occurrence;
   if (!baseExists || occurrence < today || displayedDay < today || (value && value.date < today))
     throw new HttpError(409, 'PAYMENT_PLAN_PAST_SERIES');
+  // The cut is at the original scheduled occurrence even if a one-time
+  // override displays it on another day. A replacement starting before the
+  // cut would overlap the retained part of the old series.
+  if (value && value.date < occurrence) throw new HttpError(409, 'PAYMENT_PLAN_BEFORE_OCCURRENCE');
   const family = old.family ?? old.id;
   // A pre-0076 segment may have an unknown successor or cancellation. Never
   // extend a replacement past that known boundary or guess a relationship.
@@ -180,7 +195,7 @@ export async function changePaymentPlan(db: PoolClient, userId: string, generati
   // A prior 'delete this and following' is also an intentional boundary:
   // an amount-only edit on an earlier occurrence must not restore deleted dates.
   const chainStop = closingTail && (!inheritedStop || closingTail < inheritedStop) ? closingTail : inheritedStop;
-  if (value && chainStop && (value.date >= chainStop || (value.endDate && value.endDate >= chainStop))) throw new HttpError(409, 'PAYMENT_PLAN_SERIES_BOUNDARY');
+  if (outsideSeries(value, chainStop)) throw new HttpError(409, 'PAYMENT_PLAN_SERIES_BOUNDARY');
   // Supersede all known successor segments of this same user's schedule.
   // Leave their past base occurrences and past display overrides unchanged.
   await db.query(`UPDATE finance.payment_plan_exception e SET event_day=NULL,kind=NULL,amount_minor=NULL,title=NULL,comment=NULL
@@ -197,5 +212,5 @@ export async function changePaymentPlan(db: PoolClient, userId: string, generati
   // Editing amounts in a clamped February occurrence must keep the original
   // day number even though this new segment starts in February.
   const keepAnchor = value.repeat === old.repeat && value.date === occurrence;
-  return insert(uuid(r.newId), value, keepAnchor ? old.anchor : value.date, family, old.depth + 1, chainStop);
+  return insert(uuid(r.newId), value, keepAnchor ? old.anchor : value.date, family, old.depth + 1, chainStop, occurrence);
 }
