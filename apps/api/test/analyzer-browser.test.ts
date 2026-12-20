@@ -82,6 +82,9 @@ for(const mobile of [false,true])test(`payment plan: separate screen, persistent
   await expect(chat).toHaveCount(0);
   await expect(page.getByRole('heading',{name:'План платежей',exact:true})).toBeVisible();
   await expect(page.getByText('Пока нет ближайших запланированных записей.',{exact:true})).toBeVisible();
+  const calendarBox=await page.getByRole('region',{name:await page.locator('#plan-month').innerText()}).boundingBox();
+  const listBox=await page.getByRole('region',{name:'Ближайшие записи'}).boundingBox();
+  assert.ok(calendarBox&&listBox&&listBox.y>=calendarBox.y+calendarBox.height,'list follows the calendar on all viewport sizes');
   const current=await page.locator('#plan-month').textContent();
   await page.getByRole('button',{name:'Следующий месяц',exact:true}).click();
   await expect(page.locator('#plan-month')).not.toHaveText(current!);
@@ -127,6 +130,13 @@ for(const mobile of [false,true])test(`payment plan: separate screen, persistent
    await expect(page.getByText('−150 ₽',{exact:true})).toBeVisible();
    await page.getByRole('button',{name:/^15 .*, Списание, Поступление$/}).click();
    await expect(page.getByText('−100 ₽',{exact:true})).toBeVisible();
+   await page.getByRole('button',{name:/^22 .*, Списание$/}).click();
+   await page.getByRole('button',{name:'Изменить Регулярная подписка',exact:true}).click();
+   await editor.getByRole('radio',{name:'Этот и следующие',exact:true}).check();
+   await editor.getByLabel('Сумма, ₽',{exact:true}).fill('200');
+   await editor.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await expect(page.getByText('−200 ₽',{exact:true})).toBeVisible();
+   await page.getByRole('button',{name:/^15 .*, Списание, Поступление$/}).click();
    await page.getByRole('button',{name:'Удалить Регулярная подписка',exact:true}).click();
    await editor.getByRole('radio',{name:'Этот и следующие',exact:true}).check();
    await editor.getByRole('button',{name:'Удалить запись',exact:true}).click();

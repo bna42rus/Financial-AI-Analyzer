@@ -187,12 +187,12 @@ const reservations = (id: string) => count('SELECT count(*) AS n FROM commerce.a
 const messages = (id: string) => count('SELECT count(*) AS n FROM finance.analyzer_message WHERE id=$1', [id]);
 const nextTurn = (head: Awaited<ReturnType<typeof request>>, text: string) => ({ ...head, id: randomUUID(), text });
 
-async function seedEmptyCoverage(from: string, through: string, signed=true) {
-  return within('first', async db => {
-    const workspace = await financeView(db, 'first');
+async function seedEmptyCoverage(from: string, through: string, signed=true, user='first') {
+  return within(user, async db => {
+    const workspace = await financeView(db, user);
     const batch = randomUUID();
-    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES('first',$1,$2,$3,repeat('b',64),'{}','completed')",
-      [batch, workspace.generation, randomUUID()]);
+    await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('b',64),'{}','completed')",
+      [user, batch, workspace.generation, randomUUID()]);
     const files: string[] = [];
     const synthetic:Parameters<ReturnType<typeof syntheticRecognitionCalendar>['record']>[3][number][]=[];
     assert.equal(workspace.accounts.length, 2);
@@ -201,11 +201,11 @@ async function seedEmptyCoverage(from: string, through: string, signed=true) {
       files.push(file);
       await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
          statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
-         VALUES('first',$1,$2,$3,'tbank',$4,0,false,$5,$6,'operation',0,true,$7)`,
-        [file, batch, i + 1, file.replace(/-/gu, '').repeat(2), from, through, account.id]);
+         VALUES($1,$2,$3,$4,'tbank',$5,0,false,$6,$7,'operation',0,true,$8)`,
+        [user, file, batch, i + 1, file.replace(/-/gu, '').repeat(2), from, through, account.id]);
       synthetic.push({fileId:file,accountId:account.id,from,through,rows:[]});
     }
-    if(signed)await syntheticRecognitionCalendar(config.assistantProvider!).record(db,'first',workspace.generation,synthetic);
+    if(signed)await syntheticRecognitionCalendar(config.assistantProvider!).record(db,user,workspace.generation,synthetic);
     return files.sort();
   });
 }
@@ -3729,11 +3729,15 @@ test('authenticated credit accounting scenarios use the same observed book and l
  }finally{await server.close();}
 });
 
-test('credit mode comparison publishes zero only for an authenticated empty window',async()=>{
- const revision=await ensureUnfilteredRecognitionScope();
- const files=await seedEmptyCoverage('2020-10-01','2020-10-31');
+test('credit mode comparison publishes zero only for an authenticated empty window',async t=>{
+ // A dedicated actor keeps this test independent of other cases' chat and source inventories.
+ const user='credit-modes-empty',seed=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const server=await createServer({...config,analyzerNextEmails:[user+'@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ t.after(()=>server.close());
+ const actor={user,cookie,generation:seed.generation,server};
+ const files=await seedEmptyCoverage('2020-10-01','2020-10-31',true,user);
  const text=(month:string)=>'Сравни кредитные платежи в кассовом и экономическом режимах за '+month+' 2020';
- const exact=await checkedLocal(text('октябрь'),revision);
+ const exact=await checkedLocal(text('октябрь'),0,actor);
  assert.equal(exact.reply.result.status,'ok');
  assert.equal(exact.reply.result.understandingCalls,0);
  assert.match(exact.reply.answer.text,/Кредитные платежи в выбранной области: 0,00 ₽/u);
@@ -3742,21 +3746,23 @@ test('credit mode comparison publishes zero only for an authenticated empty wind
  assert.equal(exactFact.quality,'exact');
  assert.equal(exactFact.referenceEligible,false);
  const linked=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
-  ['first',exact.requestBody.id])).rows.map(r=>r.file_id);
+  [user,exact.requestBody.id])).rows.map(r=>r.file_id);
  assert.deepEqual(linked,files);
- const narrow=await route(local,nextTurn(exact.requestBody,'Только по Т-Банку'));
+ const narrow=await route(server,nextTurn(exact.requestBody,'Только по Т-Банку'),cookie);
  assert.equal(narrow.statusCode,200,narrow.body);
  assert.equal(narrow.json().result.status,'ok');
  assert.match(narrow.json().answer.text,/Банк: Т-Банк/u);
+ assert.match(narrow.json().answer.text,/выпискам известных счетов выбранного банка за этот период операций нет/u);
+ assert.doesNotMatch(narrow.json().answer.text,/пустые выписки известных счетов/u);
  assert.equal(narrow.json().result.understandingCalls,0);
 
- const unverified=await checkedLocal(text('ноябрь'),revision);
+ const unverified=await checkedLocal(text('ноябрь'),0,actor);
  assert.equal(unverified.reply.result.status,'unavailable');
  assert.doesNotMatch(unverified.reply.answer.text,/0,00 ₽/u);
- await seedEmptyCoverage('2020-09-01','2020-09-30');
- const costsBody={...await request(local,'Сравни затраты по кредиту за сентябрь 2020 и октябрь 2020'),globalRevision:revision};
- const observeCosts=await beginLocalRecognitionHttpObservation(pg.owner,'first',costsBody);
- const costs=await route(local,costsBody);
+ await seedEmptyCoverage('2020-09-01','2020-09-30',true,user);
+ const costsBody=await request(server,'Сравни затраты по кредиту за сентябрь 2020 и октябрь 2020',cookie,seed.generation);
+ const observeCosts=await beginLocalRecognitionHttpObservation(pg.owner,user,costsBody);
+ const costs=await route(server,costsBody,cookie);
  assert.equal(costs.statusCode,200,costs.body);
  const costsReply=costs.json();
  assert.equal(costsReply.result.status,'ok');
@@ -3767,8 +3773,8 @@ test('credit mode comparison publishes zero only for an authenticated empty wind
  const costsFact=costsEvidence.execution!.outputs[0]!.outputs[0]!.fact;
  assert.equal(costsFact.quality,'exact');
  assert.equal(costsFact.provenance.metric,'loan_costs');
- await within('first',db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",['first',files[0]]));
- const stale=await route(local,exact.requestBody);
+ await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,files[0]]));
+ const stale=await route(server,exact.requestBody,cookie);
  assert.equal(stale.statusCode,409);
  assert.doesNotMatch(stale.body,/0,00 ₽/u);
 });

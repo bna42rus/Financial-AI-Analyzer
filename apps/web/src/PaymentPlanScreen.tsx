@@ -135,6 +135,8 @@ export function PaymentPlanScreen({timezone,disabled,onBack,onAccessError}:{
     close();setNotice('Запись уже изменилась. Выберите её ещё раз.');reloadPlan(n=>n+1);
    }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_PAST_SERIES'){
     setFormError('Выберите будущую дату для изменения серии или измените только эту запись.');
+   }else if(error instanceof ApiError&&error.code==='PAYMENT_PLAN_SERIES_BOUNDARY'){
+    setFormError('Эта серия заканчивается раньше. Выберите дату в пределах серии или создайте отдельную запись.');
    }else setFormError(error instanceof Error&&!(error instanceof ApiError)?error.message:'Не удалось сохранить изменение. Проверьте сумму, даты и название или повторите попытку.');
   }finally{requesting.current=false;setSaving(false);}
  }

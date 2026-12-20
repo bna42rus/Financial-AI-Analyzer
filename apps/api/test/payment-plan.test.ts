@@ -69,6 +69,26 @@ test('authenticated exact independent storage, isolation, migration and reset',a
   (SELECT count(*)::int FROM commerce.ai_cost_reservation WHERE user_id=$1) AS reservations`,[first]).then(result=>result.rows[0]);
  const snapshot=await unchanged();
  await pg.owner.query(await readFile(new URL('../../../packages/database/migrations/0075_payment_plan.sql',import.meta.url),'utf8'));
+ // 0075 had no evidence linking look-alike segments. Verify a real populated
+ // upgrade does not merge them or extend a replacement beyond the old stop.
+ const v75='plan-before-lineage',cookie75=await seed(v75);
+ const b75=await post('/finance/obligations',{kind:'list'},cookie75);
+ assert.equal(b75.statusCode,200,b75.body);
+ const generation75=b75.json().generation, a75=randomUUID(), b75id=randomUUID(), new75=randomUUID();
+ const jan=year+'-01-05',may=year+'-05-05',jul=year+'-07-05';
+ for(const [id75,day75,stop75] of [[a75,jan,jul],[b75id,jul,null]])await pg.owner.query(
+  `INSERT INTO finance.payment_plan_series(user_id,id,kind,amount_minor,title,comment,anchor_day,start_day,recurrence,cutoff_day)
+    VALUES($1,$2,'outflow',1000,'Аренда','',$3,$3,'monthly',$4)`,[v75,id75,day75,stop75]);
+ await pg.owner.query(await readFile(new URL('../../../packages/database/migrations/0076_payment_plan_lineage.sql',import.meta.url),'utf8'));
+ const legacyPlan=await plan(may,may,cookie75);
+ assert.equal(legacyPlan.events[0]?.endDate,year+'-07-04');assert.equal(legacyPlan.events[0]?.revision,'0');
+ const edit75={kind:'edit',id:a75,occurrenceDate:may,scope:'following',revision:'0',generation:generation75,newId:new75};
+ const outOfBounds=await change({...edit75,entry:{...item,date:jul,repeat:'monthly'}},cookie75);
+ assert.equal(outOfBounds.statusCode,409);
+ const inside=await change({...edit75,entry:{...item,date:may,repeat:'monthly',amountMinor:'2000'}},cookie75);
+ assert.equal(inside.statusCode,200,inside.body);
+ assert.deepEqual((await plan(may,may,cookie75)).events.map(e=>[e.id,e.amountMinor]),[[new75,'2000']]);
+ assert.deepEqual((await plan(jul,jul,cookie75)).events.map(e=>[e.id,e.amountMinor]),[[b75id,'1000']]);
  assert.deepEqual(await unchanged(),snapshot);
  const {events,upcoming}=await plan(day,day);
  assert.deepEqual(events,[]);assert.deepEqual(upcoming,[]);
@@ -136,4 +156,42 @@ test('one occurrence can move or disappear, a split retains history and calendar
  assert.deepEqual((await plan(mar,apr)).events.map(event=>event.date),[mar]);
  assert.deepEqual((await plan('2024-02-01','2024-03-01')).events.map(({date,amountMinor})=>({date,amountMinor})),original.map(({date,amountMinor})=>({date,amountMinor})));
  assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.payment_plan_series WHERE user_id=$1',[first])).rows[0].n,2);
+});
+
+test('earlier edits and deletion replace all later segments of only the selected schedule',async()=>{
+ const y=newYear()+4, at=(m:string)=>y+'-'+m+'-05';
+ const a=randomUUID(), later=randomUUID(), replacement=randomUUID(), unrelated=randomUUID();
+ const {generation}=await plan(at('01'),at('01'));
+ const create=(id:string)=>ok({kind:'create',generation,id,entry:{...item,date:at('01'),repeat:'monthly',amountMinor:'1000'}});
+ await create(a);await create(unrelated);
+ const tracked=new Set<string>([a,later,replacement,unrelated]);
+ const rows=async(date:string)=>(await plan(date,date)).events.filter(e=>tracked.has(e.id));
+ const picked=async(id:string,date:string)=>(await rows(date)).find(e=>e.id===id)!;
+ const split=async(id:string,date:string,newId:string,amountMinor:string)=>{
+  const e=await picked(id,date);
+  await ok({kind:'edit',generation,id,revision:e.revision,occurrenceDate:e.occurrenceDate,scope:'following',newId,
+   entry:{...item,date,repeat:'monthly',amountMinor}});
+ };
+ await split(a,at('07'),later,'2000');
+ const earlier=await picked(a,at('05')), aug=await picked(later,at('08'));
+ // Already displayed in the past: a later change to the future must not erase it.
+ const past='2020-06-05';
+ await ok({kind:'edit',generation,id:later,revision:aug.revision,occurrenceDate:at('08'),scope:'single',
+  entry:{...item,date:past,amountMinor:'2500'}});
+ const stale=await change({kind:'delete',generation,id:a,revision:earlier.revision,occurrenceDate:at('05'),scope:'following'});
+ assert.equal(stale.statusCode,409,'earlier editor must refresh after a later linked edit');
+ await split(a,at('05'),replacement,'3000');
+ assert.deepEqual((await rows(at('07'))).map(e=>e.amountMinor).sort(),['1000','3000']);
+ assert.equal((await picked(a,at('04'))).amountMinor,'1000');
+ const mar=await picked(a,at('03'));
+ await ok({kind:'delete',generation,id:a,revision:mar.revision,occurrenceDate:at('03'),scope:'following'});
+ for(const m of ['03','05','07','08','12'])assert.deepEqual((await rows(at(m))).map(e=>e.id),[unrelated]);
+ assert.deepEqual((await rows(at('01'))).map(e=>e.id).sort(),[a,unrelated].sort());
+ assert.equal((await picked(later,past)).amountMinor,'2500');
+ const feb=await picked(a,at('02')), final=randomUUID();
+ assert.equal(feb.endDate,y+'-03-04','show the effective end of a cancelled series');
+ await ok({kind:'edit',generation,id:a,revision:feb.revision,occurrenceDate:at('02'),scope:'following',newId:final,
+  entry:{...item,date:at('02'),repeat:'monthly',amountMinor:'5000'}});
+ assert.ok((await plan(at('02'),at('02'))).events.some(e=>e.id===final));
+ assert.ok(!(await plan(at('03'),at('03'))).events.some(e=>e.id===final),'an earlier amount change cannot resurrect cancelled dates');
 });

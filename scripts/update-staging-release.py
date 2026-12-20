@@ -605,6 +605,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
          "to_regprocedure('finance.assert_analyzer_planned_obligation_publication()') IS NOT NULL", '0073_analyzer_planned_obligation_dependencies.sql'),
         ("SELECT to_regclass('finance.payment_plan_series') IS NOT NULL AND "
          "to_regclass('finance.payment_plan_exception') IS NOT NULL", '0075_payment_plan.sql'),
+        ("SELECT to_regclass('finance.payment_plan_family_segments') IS NOT NULL", '0076_payment_plan_lineage.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
