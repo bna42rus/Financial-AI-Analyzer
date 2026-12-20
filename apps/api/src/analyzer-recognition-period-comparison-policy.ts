@@ -1,3 +1,6 @@
+import {isDeepStrictEqual as same} from 'node:util';
+import {isRecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
+import type {RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 /** Stage 7 comparative change: second minus first IN REQUEST ORDER, even
  * when the dates run backwards. This is not explicit subtraction in a
  * formula or the separate credit cashflow-minus-economic operator. */
@@ -26,4 +29,17 @@ export function verifiedRecognitionPeriodDeltaOperands(fact:PeriodDeltaFact):rea
 export function hasCurrentRecognitionPeriodComparisonPolicy(execution:VisibleExecution|null):boolean{
  return execution===null||execution.outputs.every(row=>row.outputs.every(({key,fact})=>
   key!=='comparison.delta'||fact.quality!=='exact'||verifiedRecognitionPeriodDeltaOperands(fact)!==null));
+}
+
+type Operand=Readonly<{metric:RecognitionLedgerSumMetric;period:Readonly<{start:string;end:string}>}>;
+const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+/** Shape only, after source authorization. A new named bank, category, field,
+ * grouping, or selected scope must not disappear when converting a signed
+ * single-total recipe into a fresh unfiltered comparison operand. */
+export function hasUnfilteredRecognitionComparisonOperand(recipe:unknown,node:Readonly<{parameters?:unknown;conditions?:unknown}>|undefined):recipe is Operand{
+ if(!node||!record(recipe)||!isRecognitionLedgerSumMetric(recipe.metric)||!record(recipe.period))return false;
+ const {metric,period:{start,end}}=recipe;
+ return typeof start==='string'&&typeof end==='string'&&start<end&&
+  same(recipe,{metric,period:{start,end}})&&same(node.parameters,{'analysis.metric':metric})&&
+  same(node.conditions,{rows:{field:'period',op:'eq',value:{start,end}}});
 }

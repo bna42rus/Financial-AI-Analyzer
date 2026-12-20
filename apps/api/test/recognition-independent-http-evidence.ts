@@ -86,6 +86,7 @@ function matchingStages(stages: readonly RecognitionHttpStageObservation[], lane
    stages.indexOf(selectionStage)>=stages.indexOf(coordinator)||!root||!output||!fact||fact.quality==='unavailable'||
    b.requestId!==publication.requestId||b.basisDigest!==publication.basisDigest||b.planDigest!==publication.planDigest||
    b.stepId!==root.id||b.queryDigest!==fact.provenance.queryDigest||b.metric!==fact.provenance.metric||
+   b.bankId!==fact.provenance.bankId||
    fact.provenance.metricContributorsDigest!==selectionStage.selection.digest||
    metricContributorDigest(b,selectionStage.selection.operationIds)!==selectionStage.selection.digest)return invalid();
  }

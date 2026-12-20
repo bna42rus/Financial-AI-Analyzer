@@ -6,6 +6,9 @@ import {createRecognitionHttpTestRuntime} from '../src/analyzer-recognition-engi
 import {hashPassword,token} from '../src/crypto.ts';
 import {financeView,prepareFinance} from '../src/finance.ts';
 import {createServer} from '../src/server.ts';
+import type {PoolClient} from 'pg';
+import {inspectPublic10aClarification} from './recognition-public-10a-clarification.ts';
+import {beginLocalRecognitionHttpObservation} from './recognition-independent-http-evidence.ts';
 import {postgresFixture} from './postgres.ts';
 
 /** Ordinary disposable PostgreSQL 18, real Fastify auth/HTTP and durable
@@ -60,6 +63,11 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    const sql=['account','transaction','obligation','action','budget'].map(t=>`SELECT count(*)::int FROM finance.${t} WHERE user_id=$1`).join(' UNION ALL ');
    return (await db.query(sql,[actor])).rows;
   };
+  const verified=async<T>(run:(c:PoolClient)=>Promise<T>)=>{
+   const c=await pg.finance.connect();
+   try{await c.query('BEGIN');await prepareFinance(c,actor);return await run(c);}
+   finally{try{await c.query('ROLLBACK');}finally{c.release();}}
+  };
   const initialRows=await financeRows();
   const defaultAsk={...await open(),id:randomUUID(),text:'Кредит на 15 лет'};
   const off=await submit(defaultAsk,actor,disabled);assert.ok(off.statusCode===409||off.json().answer.notice?.code!=='ANALYZER_LOAN_TERMS_REQUIRED',off.body);
@@ -73,7 +81,13 @@ test('a current signed loan draft requests explicit currency, consumes its exact
     explicit:'Исправь срок на 24 месяца, сумма кредита 120000 рублей, ставка 0%',principal:'12000000',months:24},
   ]){
    const scope=await open(),opening={...scope,id:randomUUID(),text:scenario.question};
+   const measure=await beginLocalRecognitionHttpObservation(db,actor,opening);
    const p=await submit(opening);assert.equal(p.statusCode,200,p.body);
+   const firstCapture=await measure(p);
+   const inspected=await verified(c=>inspectPublic10aClarification(c,config.wrappingKey,firstCapture,null));assert.ok(inspected);
+   await assert.rejects(verified(c=>inspectPublic10aClarification(c,config.wrappingKey,
+    {...firstCapture,financialAfterHash:'changed'},null)),/CLARIFICATION_UNVERIFIED/u);
+   await assert.rejects(verified(c=>inspectPublic10aClarification(c,config.wrappingKey,firstCapture,inspected)),/CLARIFICATION_UNVERIFIED/u);
    assert.equal(p.json().answer.mode,'clarification');assert.equal(p.json().answer.notice.code,'ANALYZER_LOAN_TERMS_REQUIRED');
    assert.match(p.json().answer.text,/сумма кредита в рублях.*ставка/u);
    assert.equal(p.json().answer.calculation,undefined);assert.equal(p.json().result.understandingCalls,0);
@@ -83,7 +97,15 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    assert.equal(pAgain.json().result.replayed,true);assert.deepEqual(pAgain.json().answer,p.json().answer);
    assert.equal((await submit(opening,actor,disabled)).statusCode,409);
    const needCurrency={...scope,id:randomUUID(),text:scenario.bare};
+   const measureCurrency=await beginLocalRecognitionHttpObservation(db,actor,needCurrency);
    const c=await submit(needCurrency);assert.equal(c.statusCode,200,c.body);
+   const currencyCapture=await measureCurrency(c);
+   assert.deepEqual(await verified(db=>inspectPublic10aClarification(db,config.wrappingKey,currencyCapture,inspected)),inspected);
+   for(const prior of [null,{...inspected,globalRevision:inspected.globalRevision+1},
+    {...inspected,scope:{...inspected.scope,chatId:randomUUID()}},{...inspected,checkpoint:{...inspected.checkpoint,head:randomUUID()}},
+    {...inspected,sourceDigest:'f'.repeat(64)}]){
+    await assert.rejects(verified(db=>inspectPublic10aClarification(db,config.wrappingKey,currencyCapture,prior)),/CLARIFICATION_UNVERIFIED/u);
+   }
    assert.equal(c.json().answer.notice.code,'ANALYZER_LOAN_CURRENCY_REQUIRED');assert.equal(c.json().answer.report,undefined);
    assert.match(c.json().answer.text,/валют/u);assert.deepEqual(await head(scope.chatId),pin);
    const cAgain=await submit(needCurrency);assert.equal(cAgain.statusCode,200,cAgain.body);

@@ -1,14 +1,16 @@
 import { isDeepStrictEqual } from 'node:util';
 import { civilDayWindow,civilDayWindowSurfaces,completedCivilMonthWindow } from '../../../packages/analyzer/src/civil-day-window.ts';
 import { profileCalendar } from '../../../packages/analyzer/src/assistant-plan.ts';
+import { literalReadFilter } from '../../../packages/analyzer/src/next/read-filters.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import { isIssuedRecognitionLedgerHead, recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { RecognitionLedgerHead } from './analyzer-next-store.ts';
-import { recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
-import type { RecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
+import { isRecognitionLedgerBank, readRecognitionLedgerRows, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
+import { recognitionBankScopeEdit } from './analyzer-recognition-bank-scope.ts';
+import type { RecognitionLedgerBank, RecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 import { recognitionExecutionDescriptors, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { dailyLedgerParameter, dailyLedgerSignature, recognitionDailyMeanCores } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionExplicitCivilCandidates } from './analyzer-recognition-civil-range.ts';
@@ -34,7 +36,8 @@ type Period = Readonly<{ start: string; end: string }>;
 type MetricHit = Span & { key: Metric };
 type MonthReference = Readonly<{ month: number; days?: Readonly<{first:number;last:number}> }>;
 type PeriodRead = Period | MonthReference;
-type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span; grouping?: Span }>;
+type BankHit=Span & {key:RecognitionLedgerBank};
+type Parsed = Readonly<{ metric: MetricHit; core: Span; period: PeriodRead; periodSpan: Span; dailyDenominator?: Span; grouping?: Span; bank?:BankHit }>;
 type PeriodEdit = Readonly<{ marker: Span; period: PeriodRead; periodSpan: Span }>;
 type ParsedPeriod = Readonly<{ span: Span; period: PeriodRead; grouping?: Span }>;
 type ObservedPeriod = Readonly<{kind:'today'|'this_week'}>|Readonly<{kind:'last_days';days:number}>;
@@ -66,7 +69,7 @@ const scope = 'known_workspace_accounts';
 // One authenticated recipe with one visible root and one registered scalar
 // period value slot. Aliases are local to the authenticated turn; nothing
 // historical is put in the expanded Plan or carried to another turn.
-const headAlias = 'h1', periodSlotAlias = 's1';
+const headAlias = 'h1', periodSlotAlias = 's1', bankSlotAlias='s2';
 const contextEditKey = new Set(['context.mode.edit']);
 // These registered operator forms continue a read. Other edit lexemes
 // ("измени", "а если") do not prove a read/recomputation in this slice.
@@ -123,13 +126,10 @@ const arithmeticRequests = new Set([
 ]);
 const amountNouns = new Set(['сумма', 'суммы', 'сумму']);
 const moneyInterrogatives = new Set(['сколько', 'сколько всего']);
-const moneyPredicates: Readonly<Record<Metric, ReadonlySet<string>>> = {
+const moneyPredicates: Readonly<Partial<Record<Metric, ReadonlySet<string>>>> = {
   expenses: new Set(['потрачено', 'потратил', 'потратила', 'потратили', 'истратил', 'истратил деньги']),
   income: new Set(['заработал', 'заработала', 'заработано']),
   loan_payments: new Set(['выплатил по кредитам']),
-  loan_principal: new Set(),
-  loan_costs: new Set(),
-  fees: new Set(),
 };
 
 // A first-person singular pronoun qualifies the signed-in speaker, not a
@@ -276,6 +276,20 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
   function complete(p: number) {
     const at = skip(p);
     return at === limit || (at < limit && terminal.test(text[at] ?? '') && skip(at + 1) === limit);
+  }
+  function banksAt(p:number):BankHit[]{
+    const start=skip(p),only=word(start,'только'),prefix=word(only??start,'по');
+    if(prefix===null)return [];
+    const at=skip(prefix),out:BankHit[]=[];
+    const allowed=/^[\p{L}\p{M} \t\u00a0\u202f-]$/u;
+    for(let end=at+1;end<=Math.min(limit,at+60);end++){
+      budget.tick();
+      if(!allowed.test(text[end-1]!))break;
+      if(horizontal.test(text[end-1]!)||wordChar.test(text[end]??''))continue;
+      const bank=literalReadFilter('bank',text.slice(at,end))?.bankId;
+      if(isRecognitionLedgerBank(bank))out.push({start,end,key:bank});
+    }
+    return out;
   }
   const groupingAt=(p:number):Span[]=>tokens(p,'enum',categoryGroupingKey)
     .filter(x=>surface(text.slice(x.start,x.end)).replace(/[ \t\u00a0\u202f]+/gu,' ')==='по категориям')
@@ -513,11 +527,14 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
       return;
     }
     const grouped=mode==='category_groups'?groupingAt(m.end).flatMap(grouping=>candidates(grouping.end,grouping)):[];
-    for (const r of prefixPeriod?(complete(m.end)?[prefixPeriod]:[]):[...candidates(m.end),...grouped]) {
+    const bankScoped=mode==='standalone'&&!segment&&!prefixPeriod?banksAt(m.end).flatMap(bank=>
+      candidates(bank.end).map(period=>({...period,bank}))):[];
+    const ordinary=(prefixPeriod?(complete(m.end)?[prefixPeriod]:[]):[...candidates(m.end),...grouped]);
+    for (const r of [...ordinary.map(row=>({...row,bank:undefined})),...bankScoped]) {
       budget.tick();
       if (out.length >= 64) throw new RecognitionWorkLimit();
       out.push({ metric: { start: m.start, end: m.end, key: m.key as Metric },
-        core: { start:coreStart, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}) });
+        core: { start:coreStart, end: m.end }, period: r.period, periodSpan: r.span, ...(r.grouping?{grouping:r.grouping}:{}),...(r.bank?{bank:r.bank}:{}) });
     }
   }
   function provesAmount(span: Span) {
@@ -552,12 +569,12 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
         const only=word(speaker,'всего');
         for(const m of tokens(only??speaker,'metric',metrics)){
           const predicate=surface(text.slice(m.start,m.end));
-          if(speakerMoneyPredicates.has(predicate)&&moneyPredicates[m.key as Metric].has(predicate))consumeMetric(m);
+          if(speakerMoneyPredicates.has(predicate)&&moneyPredicates[m.key as Metric]?.has(predicate))consumeMetric(m);
         }
       }
       for (const m of [...tokens(q.end, 'metric', metrics), ...tokens(q.start, 'metric', metrics).filter(m => m.end > q.end)]) {
         const predicate = surface(text.slice(m.start === q.start ? skip(q.end) : m.start, m.end));
-        if (moneyPredicates[m.key as Metric].has(predicate)) consumeMetric(m);
+        if (moneyPredicates[m.key as Metric]?.has(predicate)) consumeMetric(m);
       }
     }
   }
@@ -596,12 +613,14 @@ const subject = (value: Atom['normalized']) => atom('subject', ['subject'], valu
 const operation = (value: Atom['normalized']) => atom('operation', ['operation'], value, 'money_aggregation');
 const metric = (value: Atom['normalized']) => atom('parameter', ['parameters', 'analysis.metric'], value, 'ledger_metric');
 const daily = (value: Atom['normalized']) => atom('parameter', ['parameters', dailyLedgerParameter], value, 'calendar_days_denominator');
-const period = (value: Atom['normalized']) => atom('condition', ['conditions', 'rows'], value, 'operation_date_interval');
+const period = (value: Atom['normalized'],scoped=false) => atom('condition', scoped?['conditions','rows','and',0]:['conditions','rows'], value, 'operation_date_interval');
+const bank=(value:Atom['normalized'])=>atom('condition',['conditions','rows','and',1],value,'ledger_bank_scope');
 const grouping=(value:Atom['normalized'])=>atom('parameter',['parameters','analysis.grouping'],value,'partition_by_category');
 const defaultScope = atom('parameter', ['scope'], scope, 'initial_global_ledger_scope');
 const editMode = atom('intent', ['context', 'mode'], 'edit', 'continue_with_recomputation');
 const editRoot = atom('reference', ['context', 'ref'], headAlias, 'single_visible_compatible_head');
 const editPeriod = (value: Atom['normalized']) => atom('condition', ['context', 'changes', 0], value, 'replace_operation_date_interval');
+const editBank=(value:Atom['normalized'])=>atom('condition',['context','changes',0],value,'replace_ledger_bank_scope');
 const calendarAnchor = (year: number) => atom('parameter', ['context', 'calendarAnchor'], year, 'authorized_recipe_year');
 const unresolved = (reason: string) => ({ status: 'unresolved' as const, reason });
 function makeObligations(p: Omit<Parsed, 'period'> & { period: Period }): Obligation[] {
@@ -612,7 +631,8 @@ function makeObligations(p: Omit<Parsed, 'period'> & { period: Period }): Obliga
     o('metric', metric(p.metric.key), p.metric),
     ...(p.dailyDenominator ? [o('daily-denominator', daily(true), p.dailyDenominator)] : []),
     ...(p.grouping ? [o('grouping',grouping('category'),p.grouping)] : []),
-    o('period', period({ field: 'period', op: 'eq', value: p.period }), p.periodSpan),
+    o('period', period({ field: 'period', op: 'eq', value: p.period },!!p.bank), p.periodSpan),
+    ...(p.bank?[o('bank',bank({field:'bank',op:'eq',value:p.bank.key}),p.bank)]:[]),
   ];
 }
 
@@ -691,13 +711,14 @@ function reason(error: unknown): string {
       ['ASSISTANT_TIMEZONE_INVALID', 'INVALID_DATE'].includes(error.message)) return 'invalid_ledger_calendar';
   throw error;
 }
-function ledgerConditions(p: Period): JsonObject {
-  return { rows: { field: 'period', op: 'eq', value: p } };
+function ledgerConditions(p: Period,bankId?:RecognitionLedgerBank): JsonObject {
+  const interval={field:'period',op:'eq',value:p};
+  return {rows:bankId?{and:[interval,{field:'bank',op:'eq',value:bankId}]}:interval};
 }
-function ledgerNode(m: Metric, p: Period, dailyMean = false, grouped = false): VerifiedRecognitionNode {
+function ledgerNode(m: Metric, p: Period, dailyMean = false, grouped = false,bankId?:RecognitionLedgerBank): VerifiedRecognitionNode {
   return { id: nodeId, ...(dailyMean ? dailyLedgerSignature : signature), visible: true, proof: 'true',
     parameters: { 'analysis.metric': m, ...(dailyMean ? {[dailyLedgerParameter]:true} : {}), ...(grouped?{'analysis.grouping':'category'}:{}) },
-    conditions: ledgerConditions(p), requestedOutputs: [dailyMean || grouped ? recognitionResultKey : total] };
+    conditions: ledgerConditions(p,bankId), requestedOutputs: [dailyMean || grouped ? recognitionResultKey : total] };
 }
 function prove(mode: Proven['mode'], source: RecognitionExtractionSource, task: JsonObject, node: VerifiedRecognitionNode,
   obligations: readonly Obligation[], budget: RecognitionWorkBudget, head?: RecognitionLedgerHead, inheritedYear?: number) {
@@ -745,14 +766,14 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
       .filter(row => (periodPolicy !== 'explicit_or_bound_relative' || !row.dailyDenominator) &&
         (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
-    const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period, dailyMean: !!p.dailyDenominator }), p]));
+    const unique = new Map(matches.map(p => [recognitionDigest({ metric: p.metric.key, ...p.period, dailyMean: !!p.dailyDenominator,bank:p.bank?.key??null }), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_source' : 'unproved_ledger_source');
     const p = unique.values().next().value!;
     const rejected = rejectPeriod(p.period, today, basis.timezone, budget);
     if (rejected) return unresolved(rejected);
-    const node = { ...ledgerNode(p.metric.key, p.period, !!p.dailyDenominator,!!p.grouping), id: segment?.id ?? nodeId };
+    const node = { ...ledgerNode(p.metric.key, p.period, !!p.dailyDenominator,!!p.grouping,p.bank?.key), id: segment?.id ?? nodeId };
     const task = { ...(p.dailyDenominator ? dailyLedgerSignature : signature), ...(segment ? { id: segment.id } : {}),
-      parameters: node.parameters!, conditions: ledgerConditions(p.period) };
+      parameters: node.parameters!, conditions: ledgerConditions(p.period,p.bank?.key) };
     const obligations = makeObligations(p).map(o => segment
       ? { ...o, id: segment.id + ':' + o.id, atom: { ...o.atom, branch: segment.id } } : o);
     return prove(grouped?'category_groups':'standalone', source, task, node, obligations, budget);
@@ -806,9 +827,24 @@ export function readRecognitionLedgerComparisonPeriod(source: RecognitionExtract
 export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtractionSource, basis: JsonObject,
   readHead: () => Promise<RecognitionLedgerHead | null>, budget: RecognitionWorkBudget) {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
-  if (!continuation.test(source.evidence.text)&&!civilContinuation.test(source.evidence.text))
-    return unresolved('unproved_ledger_continuation');
   try {
+    const bankEdit=recognitionBankScopeEdit(source,budget);
+    if(bankEdit){
+      const head=await readHead();
+      budget.tick();
+      if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame)||
+         (bankEdit.op==='remove'&&!head.bankId))return unresolved('unavailable_ledger_head');
+      const rejected=rejectPeriod(head.period,currentDay(basis),basis.timezone,budget);
+      if(rejected)return unresolved(rejected);
+      const change:JsonObject=bankEdit.op==='set'?{op:'set',target:bankSlotAlias,value:bankEdit.bankId}:{op:'remove',target:bankSlotAlias};
+      const task={context:{mode:'edit',ref:headAlias,changes:[change]}};
+      const extent={start:0,end:source.evidence.text.length};
+      return prove('edit',source,task,ledgerNode(head.metric,head.period,false,false,bankEdit.op==='set'?bankEdit.bankId:undefined),[
+        {id:'edit-mode',atom:editMode,...extent},{id:'edit-root',atom:editRoot,...extent},{id:'edit-bank',atom:editBank(change),...extent},
+      ],budget,head);
+    }
+    if(!continuation.test(source.evidence.text)&&!civilContinuation.test(source.evidence.text))
+      return unresolved('unproved_ledger_continuation');
     const today = currentDay(basis), { edits } = parse(source.evidence, today, budget, 'edit');
     const unique = new Map(edits.map(p => [recognitionDigest(p.period), p]));
     if (unique.size !== 1) return unresolved(unique.size ? 'ambiguous_ledger_continuation' : 'unproved_ledger_continuation');
@@ -853,7 +889,7 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
     // C05: rebuild the same singleton read recipe with only its registered
     // period value replaced; the head cannot carry a prior amount or another
     // optional surface. The result is a fresh read against the current basis.
-    return prove('edit', source, task, ledgerNode(head.metric, installed), obligations, budget, head, inheritedYear);
+    return prove('edit', source, task, ledgerNode(head.metric, installed,false,false,head.bankId), obligations, budget, head, inheritedYear);
   } catch (error) {
     return unresolved(reason(error));
   }
@@ -877,27 +913,36 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
     if (proof.mode === 'edit') {
       if (!isIssuedRecognitionLedgerHead(head, source.frame)) return false;
       const edit = actual.context as JsonObject;
+      const change=(edit.changes as JsonObject[])[0]!,bankChange=change.target===bankSlotAlias;
       claims.push(
         { occurrence: 'edit-mode', atom: atom('intent', ['context', 'mode'], edit.mode!, 'continue_with_recomputation'), sourceObligations: ['edit-mode'] },
         { occurrence: 'edit-root', atom: atom('reference', ['context', 'ref'], edit.ref!, 'single_visible_compatible_head'), sourceObligations: ['edit-root'] },
-        { occurrence: 'edit-period', atom: editPeriod((edit.changes as JsonObject[])[0]!), sourceObligations: ['edit-period'] },
+        bankChange?{occurrence:'edit-bank',atom:editBank(change),sourceObligations:['edit-bank']}:
+         {occurrence:'edit-period',atom:editPeriod(change),sourceObligations:['edit-period']},
       );
       // The exact head is the independent authorized origin for preserved
       // semantics, not the current text, nor a model's proposed numbers.
       const inherited = {
         intent: intent(signature.action), subject: subject(signature.subject), operation: operation(signature.operation),
-        metric: metric(head.metric), ...(inheritedYear === undefined ? {} : { calendarAnchor: calendarAnchor(inheritedYear) }),
+        metric: metric(head.metric),
+        ...(bankChange?{period:period({field:'period',op:'eq',value:head.period},change.op==='set')}:
+          head.bankId?{bank:bank({field:'bank',op:'eq',value:head.bankId})}:{}),
+        ...(inheritedYear === undefined ? {} : { calendarAnchor: calendarAnchor(inheritedYear) }),
       };
       for (const [occurrence, value] of Object.entries(inherited)) {
         claims.push({ occurrence, atom: value });
         origins.push({ occurrence, atom: value, kind: 'authorized_context' });
       }
-    } else claims.push(
+    } else {
+      const rows=readRecognitionLedgerRows((actual.conditions as JsonObject).rows);
+      if(!rows)return false;
+      claims.push(
       { occurrence: 'intent', atom: intent(actual.action!), sourceObligations: ['intent'] },
       { occurrence: 'subject', atom: subject(actual.subject!), sourceObligations: ['subject'] },
       { occurrence: 'operation', atom: operation(actual.operation!), sourceObligations: ['operation'] },
       { occurrence: 'metric', atom: metric((actual.parameters as JsonObject)['analysis.metric']!), sourceObligations: ['metric'] },
-      { occurrence: 'period', atom: period((actual.conditions as JsonObject).rows!), sourceObligations: ['period'] },
+      { occurrence: 'period', atom: period(rows.window,!!rows.bank), sourceObligations: ['period'] },
+      ...(rows.bankCondition?[{occurrence:'bank',atom:bank(rows.bankCondition),sourceObligations:['bank']}]:[]),
       ...(proof.mode==='category_groups' ? [{
         occurrence:'grouping',atom:grouping((actual.parameters as JsonObject)['analysis.grouping']!),sourceObligations:['grouping'],
       }] : []),
@@ -905,7 +950,8 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
         occurrence:'daily-denominator', atom:daily((actual.parameters as JsonObject)[dailyLedgerParameter]!),
         sourceObligations:['daily-denominator'],
       }] : []),
-    );
+      );
+    }
     claims.push({ occurrence: 'scope', atom: defaultScope });
     const key = (name: string) => proof.node.id + ':' + name;
     return compareRecognitionCoverage({ original: source.evidence.text, obligations: proof.obligations,

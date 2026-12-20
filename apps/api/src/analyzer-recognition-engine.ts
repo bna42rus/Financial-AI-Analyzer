@@ -48,7 +48,7 @@ import { bindRecognitionGlossary,isLiveRecognitionGlossaryOffer,recognitionGloss
   recognitionGlossaryPorts,recognitionGlossaryProjection,recognitionGlossaryProjectionCandidate,verifyRecognitionGlossary } from './analyzer-recognition-glossary.ts';
 import type { RecognitionGlossaryProof } from './analyzer-recognition-glossary.ts';
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
-import { isRecognitionLedgerSumMetric, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
+import { isRecognitionLedgerBank, isRecognitionLedgerSumMetric, recognitionLedgerBankLabel, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
 import { dailyLedgerExecutionKey, recognitionLedgerDailyMetadata } from './analyzer-recognition-ledger-daily.ts';
 import { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import { bindRecognitionCreditScopeEdit,bindRecognitionLoanModes,creditModeDisplay,creditModeExecutionKey,
@@ -392,7 +392,9 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       typeof period.start !== 'string' || typeof period.end !== 'string') {
     throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
   }
-  const label = recognitionLedgerSumLabels[metric];
+  const bankId=fact.provenance.bankId;
+  if(bankId!==undefined&&!isRecognitionLedgerBank(bankId))throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+  const label=recognitionLedgerSumLabels[metric]+(bankId?' ('+recognitionLedgerBankLabel(bankId)+')':'');
   const display = singleton ? recognitionLedgerTotalMetadata(output) : null;
   if (singleton && !display) throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
   if ('textDetail' in proof) {

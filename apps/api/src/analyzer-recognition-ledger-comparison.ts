@@ -11,7 +11,7 @@ import type { recognitionLedgerExecutionPorts } from './analyzer-recognition-led
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import type { compileRecognitionPlan, RecognitionBinding, RecognitionExecution, SealedRecognitionPlan, VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
-import { isRecognitionPeriodMinor, recognitionPeriodDelta as periodDelta, recognitionPeriodDeltaOrder as deltaOrder,
+import { hasUnfilteredRecognitionComparisonOperand, isRecognitionPeriodMinor, recognitionPeriodDelta as periodDelta, recognitionPeriodDeltaOrder as deltaOrder,
   verifiedRecognitionPeriodDeltaOperands } from './analyzer-recognition-period-comparison-policy.ts';
 import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import { isRecognitionLedgerSumMetric, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
@@ -82,9 +82,10 @@ export function bindRecognitionLedgerComparison(source:RecognitionExtractionSour
     }
     if(found.length!==1)return unresolved('unproved_comparison_operands');
     const {left,right,sp,connector}=found[0]!;
-    const condition=left.node.conditions?.rows as JsonObject, primary=condition.value as Period;
-    const metric=left.node.parameters?.['analysis.metric'];
-    if(!isRecognitionLedgerSumMetric(metric))return unresolved('unregistered_comparison_metric');
+    const condition=left.node.conditions?.rows;
+    const operand={metric:left.node.parameters?.['analysis.metric'],period:object(condition)?condition.value:undefined};
+    if(!hasUnfilteredRecognitionComparisonOperand(operand,left.node))return unresolved('unproved_comparison_scope');
+    const {metric,period:primary}=operand;
     if(!(primary.end<=right.start||right.end<=primary.start))return unresolved('overlapping_comparison_periods');
     const periods=[primary,right] as const;
     const refs=ids.slice(0,2).map(ref=>({ref,output:total}));

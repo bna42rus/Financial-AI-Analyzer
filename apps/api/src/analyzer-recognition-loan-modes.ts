@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
-import {purchaseClearEvidence} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
-import {recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {recognitionBankScopeEdit} from './analyzer-recognition-bank-scope.ts';
+import {isRecognitionLedgerBank,recognitionHasUnfilteredLedgerScope,recognitionLedgerBankLabel} from './analyzer-recognition-read-contract.ts';
 import {isIssuedRecognitionCreditModeHead} from './analyzer-next-store.ts';
 import { connectedDependencies } from '../../../packages/analyzer/src/dependencies.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -163,25 +162,11 @@ const closedPeriod=(value:unknown):value is Period=>{
  if(typeof start!=='string'||typeof end!=='string'||end<=start||start<'0001-01-01')return false;
  try{dateFact({precision:'day',date:start});dateFact({precision:'day',date:end});return true;}catch{return false;}
 };
-const bankLabels={tbank:'Т-Банк',sber:'Сбербанк',ozon:'Ozon Банк'} as const;
-const knownBank=(value:unknown):value is keyof typeof bankLabels=>typeof value==='string'&&Object.hasOwn(bankLabels,value);
 const scopeConditions=(period:Period,bankId?:string)=>{
  const window={field:'period',op:'eq',value:period};
  return {rows:bankId?{and:[window,{field:'bank',op:'eq',value:bankId}]}:window};
 };
-/** Only a standalone bank narrowing/removal. Reuse shared read vocabulary,
- * and accept no unconsumed clauses, bank product, mutation or implicit default. */
-export function recognitionCreditScopeEdit(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
- const {text,lexical,syntax}=source.evidence;
- if(!isIssuedRecognitionExtractionSource(source)||text.length>180||syntax.length||lexical.some(x=>x.quoted||x.kind==='entity'))return null;
- budget.tick(text.length+lexical.length+1);
- const unpunctuated=fold(text.trim()).replace(/[.?!]$/u,'').trimEnd();
- const phrase=unpunctuated.replace(/^(?:а(?:[ \t]+теперь)?|теперь)[ \t]+/u,'').replace(/[ \t\u00a0\u202f]+/gu,' ');
- if(purchaseClearEvidence({field:'bank',op:'clear',quote:phrase}))return {op:'clear' as const};
- const m=/^(?:только )?по ([\p{L} -]{1,60})$/u.exec(phrase);
- const bankId=m&&literalReadFilter('bank',m[1]!)?.bankId;
- return knownBank(bankId)?{op:'set' as const,bankId}:null;
-}
+export const recognitionCreditScopeEdit=recognitionBankScopeEdit;
 /** Reuse the authenticated recipe, not its monetary values. The normalized
  * operation-date window is now physically part of the one sealed read node. */
 export function bindRecognitionCreditScopeEdit(source:RecognitionExtractionSource,basis:JsonObject,head:CreditModeHead,budget:RecognitionWorkBudget){
@@ -343,10 +328,10 @@ function creditModeResultText(output:Output,period:Period,basisDigest:string,ban
     (exact?paymentCount!==0||[payments,cashflow,economic,difference,principal,unresolved].some(n=>n!=='0'):
      paymentCount<1||BigInt(payments)<=0n))return null;
  return renderCreditModeAmounts({payments,cashflow,economic,difference,principal,unresolved})+
-  (knownBank(bankId)?' Банк: '+bankLabels[bankId]+'.':'')+
+  (isRecognitionLedgerBank(bankId)?' Банк: '+recognitionLedgerBankLabel(bankId)+'.':'')+
   ' Период по датам сохранённых операций: '+from+' — '+through+'. Для сравнения режим каждого счёта заменён только в расчёте; ручные назначения сохранены. '+
   'Настройки и операции не изменены. '+
-  (exact?(knownBank(bankId)?'По сверенным выпискам известных счетов выбранного банка за этот период операций нет.':
+  (exact?(isRecognitionLedgerBank(bankId)?'По сверенным выпискам известных счетов выбранного банка за этот период операций нет.':
     'За этот период сверены пустые выписки известных счетов.'):'Полнота выписок не подтверждена; неизвестный состав платежей не восстановлен.');
 }
 
@@ -367,7 +352,7 @@ export function creditModeHeadFromPublication(staged:NextRecognitionStaged,recor
  const p=output.fact.provenance,period=p.period,bank=p.bankId;
  if(!closedPeriod(period)||p.planDigest!==planDigest||p.dependencyDigest!==dependencyDigest||
    p.dataRevision!==dataRevision||p.accessRevision!==accessRevision||
-   (bank!==undefined&&!knownBank(bank)))return null;
+   (bank!==undefined&&!isRecognitionLedgerBank(bank)))return null;
  const literal=n.parameters?.[periodKey];
  if(!Array.isArray(literal)||literal.length!==1||typeof literal[0]!=='string'||!literal[0].length||literal[0].length>256||
    !isDeepStrictEqual(n,{id:rootId,...signature,parameters:{[periodKey]:literal,[targetKey]:'compare'},

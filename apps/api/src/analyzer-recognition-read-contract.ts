@@ -1,6 +1,6 @@
 import type {recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
 import {uuid} from '../../../packages/finance-core/src/model.ts';
-import type {JsonObject} from './analyzer-recognition-wire.ts';
+import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 export const nextStoreVersion='cashneuro-next-store/1';
 export const recognitionCheckpointVersion='cashneuro-recognition-checkpoint/1';
 export const recognitionLedgerSumLabels=Object.freeze({
@@ -10,10 +10,39 @@ export const recognitionLedgerSumLabels=Object.freeze({
  loan_principal:'Погашение основного долга',
  loan_costs:'Затраты по кредитам',
  fees:'Комиссии',
-} as const);
+ difference:'Доходы за вычетом расходов',
+ gross_expenses:'Валовые расходы до возвратов',
+ expense_reductions:'Уменьшение расходов возвратами и возмещениями',
+ refunds:'Возвраты за покупки',
+ reimbursements:'Возмещения расходов',
+ own_transfers:'Исходящие суммы между своими счетами',
+ turnover:'Оборот по операциям',
+ unresolved:'Сумма с неопределённым финансовым смыслом',
+} as const satisfies Partial<Record<import('../../../packages/finance-core/src/metrics.ts').Metric,string>>);
 export type RecognitionLedgerSumMetric=keyof typeof recognitionLedgerSumLabels;
 export function isRecognitionLedgerSumMetric(value:unknown):value is RecognitionLedgerSumMetric{
  return typeof value==='string'&&Object.hasOwn(recognitionLedgerSumLabels,value);
+}
+const recognitionLedgerBanks=Object.freeze({tbank:'Т-Банк',sber:'Сбербанк',ozon:'Ozon Банк'} as const);
+export type RecognitionLedgerBank=keyof typeof recognitionLedgerBanks;
+export const isRecognitionLedgerBank=(value:unknown):value is RecognitionLedgerBank=>
+ typeof value==='string'&&Object.hasOwn(recognitionLedgerBanks,value);
+export const recognitionLedgerBankLabel=(bank:RecognitionLedgerBank)=>recognitionLedgerBanks[bank];
+const json=(value:JsonValue|undefined):value is JsonObject=>!!value&&typeof value==='object'&&!Array.isArray(value);
+/** Decode only a closed period optionally intersected with exactly one bank.
+ * This is a structural check of a sealed condition, not any source/row authority. */
+export function readRecognitionLedgerRows(rows:JsonValue|undefined){
+ if(!json(rows))return null;
+ const and=rows.and;
+ if(and!==undefined&&(!Array.isArray(and)||and.length!==2||Object.keys(rows).length!==1))return null;
+ const window=Array.isArray(and)?and[0]:rows;
+ if(!json(window)||Object.keys(window).length!==3||window.field!=='period'||window.op!=='eq'||
+    !json(window.value)||Object.keys(window.value).length!==2)return null;
+ if(!Array.isArray(and))return {window,period:window.value,bank:undefined,bankCondition:undefined};
+ const bankCondition=and[1];
+ if(!json(bankCondition)||Object.keys(bankCondition).length!==3||bankCondition.field!=='bank'||bankCondition.op!=='eq'||
+    !isRecognitionLedgerBank(bankCondition.value))return null;
+ return {window,period:window.value,bank:bankCondition.value,bankCondition};
 }
 export type RecognitionCheckpoint=Readonly<{version:typeof recognitionCheckpointVersion;head:string;mac:string}>;
 /** Metadata only from the last two adjacent signed, single-total publications.

@@ -150,6 +150,7 @@ export type NextRecognitionPublicationReply={id:string;answer:Answer;quota:Quota
  * or a capability to bind a historical Ref. */
 export type RecognitionLedgerHead=Readonly<{
  metric:RecognitionLedgerSumMetric;period:Readonly<{start:string;end:string}>;
+ bankId?:import('./analyzer-recognition-read-contract.ts').RecognitionLedgerBank;
 }>;
 const issuedLedgerPairs=new WeakMap<RecognitionLedgerPeriodPair,RecognitionSourceFrame>();
 export function isIssuedRecognitionLedgerPair(pair:RecognitionLedgerPeriodPair,frame:RecognitionSourceFrame){

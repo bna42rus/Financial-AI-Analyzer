@@ -33,11 +33,11 @@ import {isCashInspectionMode,recognitionLoanScheduleView,recognitionSectionChain
 import type {RecognitionPublicationReceipt} from './analyzer-recognition-publication.ts';
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
 import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
-import {hasCurrentRecognitionPeriodComparisonPolicy} from './analyzer-recognition-period-comparison-policy.ts';
+import {hasCurrentRecognitionPeriodComparisonPolicy,hasUnfilteredRecognitionComparisonOperand} from './analyzer-recognition-period-comparison-policy.ts';
 import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
 import {requiredRecognitionLedgerWindows,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
-import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,isStrictCalculatorProtocol,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,isStrictCalculatorProtocol,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
 import {matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
@@ -476,8 +476,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    !isDeepStrictEqual(nodeState,[node.id,status])||selected?.key!=='report.total'||!fact||
    (fact.quality!=='exact'&&fact.quality!=='partial')||fact.quality!==(status==='ok'?'exact':'partial')||
    fact.type!=='money'||fact.role!=='money'||fact.producer!==node.id||fact.output!=='report.total'||
-   fact.basisDigest!==prior.recordedBasisDigest||fact.referenceEligible!==(status==='ok'))return null;
-  const p=fact.provenance,metric=p.metric,period=p.period;
+   fact.basisDigest!==prior.recordedBasisDigest)return null;
+  const p=fact.provenance,metric=p.metric,period=p.period,rows=readRecognitionLedgerRows(node.conditions?.rows);
+  if(!rows||rows.bank!==p.bankId||!isDeepStrictEqual(rows.period,period)||Object.keys(node.conditions??{}).length!==1||
+   fact.referenceEligible!==(status==='ok'&&!rows.bank))return null;
   if(!isRecognitionLedgerSumMetric(metric)||!period||typeof period!=='object'||Array.isArray(period)||
    typeof period.start!=='string'||typeof period.end!=='string'||period.start>=period.end||
    p.source!=='workspace_ledger'||p.scope!=='known_workspace_accounts'||p.flow!=='period_total'||p.unit!=='RUB'||
@@ -485,8 +487,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    p.registryHash!==recognitionWire.registryHash||p.stepId!==node.id||
    p.dataRevision!==prior.expected.dataRevision||p.accessRevision!==prior.expected.accessRevision||
    p.dependencyDigest!==prior.transactionDependencyDigest||
-   !isDeepStrictEqual(node.parameters,{'analysis.metric':metric})||
-   !isDeepStrictEqual(node.conditions,{rows:{field:'period',op:'eq',value:{start:period.start,end:period.end}}}))return null;
+   !isDeepStrictEqual(node.parameters,{'analysis.metric':metric}))return null;
   const coverage=p.coverage;
   if(!coverage||typeof coverage!=='object'||Array.isArray(coverage)||coverage.from!==period.start||
    (status==='ok'?coverage.status!=='reconciled':coverage.status!=='partial'&&coverage.status!=='unverified'))return null;
@@ -494,7 +495,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
    if(coverage.through!==new Date(Date.parse(period.end)-86_400_000).toISOString().slice(0,10))return null;
   }catch{return null;}
-  return Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end})});
+  return Object.freeze({metric,period:Object.freeze({start:period.start,end:period.end}),...(rows.bank?{bankId:rows.bank}:{})});
  };
  /** Interpret exactly one already authenticated planless question. Returned
   * data are only a target to be re-reserved in the current authorization
@@ -549,12 +550,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    typeof basis.asOf==='string'&&Date.parse(r.recordedAt)<=Date.parse(basis.asOf);
   const recent=eligible(edited)&&ledgerRecipeFromPublication(edited);
   const pin={version:recognitionCheckpointVersion,head:edited.recordedBasis.checkpointHead,mac:edited.recordedBasis.checkpointMac};
-  if(!recent||!isRecognitionCheckpoint(pin)||pin.head===edited.checkpoint.head)return null;
+  if(!hasUnfilteredRecognitionComparisonOperand(recent,edited.stored.staged.outcomes[0]?.nodes?.[0])||
+     !isRecognitionCheckpoint(pin)||pin.head===edited.checkpoint.head)return null;
   const initial=await readAtCheckpoint(db,pin,false,true);
   if(!initial||!eligible(initial)||Date.parse(initial.recordedAt)>Date.parse(edited.recordedAt)||
      initial.stored.reply.answer.followUp!==undefined)return null;
   const first=ledgerRecipeFromPublication(initial);
-  if(!first||first.metric!==recent.metric)return null;
+  if(!hasUnfilteredRecognitionComparisonOperand(first,initial.stored.staged.outcomes[0]?.nodes?.[0])||first.metric!==recent.metric)return null;
   const [a,b]=first.period.start<recent.period.start?[first.period,recent.period]:[recent.period,first.period];
   if(a.end>b.start)return null;
   return Object.freeze({metric:recent.metric,periods:Object.freeze([a,b] as const),
@@ -767,7 +769,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    !pgRevision(verified.expected.dataRevision)||!pgRevision(now.workspace.revision)||BigInt(verified.expected.dataRevision)>=BigInt(now.workspace.revision)||
    !recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||typeof verified.recordedBasis.erasureRevision!=='string'||
    verified.recordedBasis.erasureRevision!==now.erasureRevision||
-   verified.stored.staged.execution?.status!=='ok'||!ledgerRecipeFromPublication(verified))return fail('AI_STATE_CHANGED');
+   verified.stored.staged.execution?.status!=='ok')return fail('AI_STATE_CHANGED');
+  const recipe=ledgerRecipeFromPublication(verified);
+  if(!recipe||recipe.bankId)return fail('AI_STATE_CHANGED');
   await guardGlobal(db,verified.expected,verified.inputGlobal);
   const readAt=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
   const signed=verified.recordedBasis;

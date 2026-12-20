@@ -6,7 +6,7 @@ import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
 import { recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
-import { isRecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
+import { isRecognitionLedgerBank, isRecognitionLedgerSumMetric } from './analyzer-recognition-read-contract.ts';
 
 type Execution = Awaited<ReturnType<typeof executeRecognitionPlan>>;
 type Output = Execution['outputs'][number]['outputs'][number];
@@ -23,12 +23,12 @@ export function recognitionLedgerTotalMetadata(output: Output): Metadata | null 
   const fact = output.fact;
   if (output.key !== 'report.total' || fact.quality === 'unavailable' || fact.type !== 'money' ||
       fact.role !== 'money' || !money(fact.value)) return null;
-  const { owner, scope, source, flow, unit, encoding, metric, period, queryDigest, totalAnalysis } = fact.provenance;
+  const { owner, scope, source, flow, unit, encoding, metric, period, queryDigest, totalAnalysis, bankId } = fact.provenance;
   if (owner !== 'ledger' || scope !== 'known_workspace_accounts' || source !== 'workspace_ledger' ||
       flow !== 'period_total' || unit !== 'RUB' || encoding !== 'minor_integer_string' ||
       !isRecognitionLedgerSumMetric(metric) || !object(period) ||
       typeof period.start !== 'string' || typeof period.end !== 'string' || period.start >= period.end ||
-      !object(totalAnalysis)) return null;
+      !object(totalAnalysis)||bankId!==undefined&&!isRecognitionLedgerBank(bankId)) return null;
   const { statistic, unit: analysisUnit, sum, count } = totalAnalysis;
   if (statistic !== 'sum' || analysisUnit !== 'money' || sum !== fact.value ||
       typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || Object.keys(totalAnalysis).length !== 4) return null;
@@ -37,7 +37,7 @@ export function recognitionLedgerTotalMetadata(output: Output): Metadata | null 
     dateFact({ precision:'day', date:period.end });
     const through = new Date(Date.parse(period.end) - msPerDay).toISOString().slice(0, 10);
     const query = readCapability.parse({ name:'query_finances', metric, grouping:'none', comparison:'none',
-      filter:{ from:period.start, through } });
+      filter:{ from:period.start, through, ...(bankId?{bankId}:{}) } });
     if (recognitionDigest(query) !== queryDigest) return null;
     const analysis: AnalysisResult = { version:'cashneuro-analysis/1', statistic, unit:analysisUnit, value:sum, sum, count,
       // Actual count is the count of observed rows only. Other statistics were

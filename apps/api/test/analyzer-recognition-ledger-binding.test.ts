@@ -81,6 +81,44 @@ test('closed ledger periods compose a named civil day with registered accounting
     assert.equal(result(text).status,'unresolved',text);
 });
 
+test('a whole registered bank phrase narrows a named aggregate, not a row list or an account label',()=>{
+ for(const [text,bank,metric] of [
+  ['Покажи сумму расходов по Т-Банку за октябрь 2026','tbank','expenses'],
+  ['Посчитай выплаты по кредиту только по Сберу за октябрь 2026','sber','loan_payments'],
+  ['Сумма комиссий по Ozon Банку за октябрь 2026','ozon','fees'],
+ ] as const){
+  const proof=result(text);
+  assert.equal(proof.status,'proven',text);
+  assert.deepEqual(proof.node.parameters,{'analysis.metric':metric});
+  assert.deepEqual(proof.node.conditions,{rows:{and:[
+   {field:'period',op:'eq',value:{start:'2026-10-01',end:'2026-11-01'}},{field:'bank',op:'eq',value:bank}]}});
+  assert.equal(proof.obligations.filter(row=>row.atom.role==='ledger_bank_scope').length,1);
+ }
+ for(const text of ['Покажи расходы по Т-Банку за октябрь','Покажи список комиссий по Т-Банку за октябрь',
+   'Сумма расходов по Т-Банку и Сберу за октябрь','Сумма расходов кроме Т-Банка за октябрь',
+   'Сумма расходов по неизвестному банку за октябрь','Сумма расходов по Т-Банку за октябрь без возвратов',
+   'Сумма расходов по «Т-Банку» за октябрь','Сумма расходов по Т-Банку за октябрь по категориям'])
+  assert.equal(result(text).status,'unresolved',text);
+ assert.equal(result('Сумма расходов по Т-Банку за октябрь',baseline,[{id:'account-1',name:'Т-Банку',role:'account'}]).status,'unresolved');
+});
+
+test('registered flow totals keep monetary roles separate from counts, row lists, labels, and unproved filters',()=>{
+  const forms=[
+   ['Валовые расходы за октябрь','gross_expenses'],['Сумма возвратов за октябрь','refunds'],
+   ['Уменьшение расходов возвратами за октябрь','expense_reductions'],['Компенсации расходов за октябрь','reimbursements'],
+   ['доход за вычетом расходов за октябрь','difference'],['Оборот по счету за октябрь','turnover'],
+   ['Исходящие собственные переводы за октябрь','own_transfers'],['Сумма неопределённых операций за октябрь','unresolved'],
+  ] as const;
+  for(const [text,metric] of forms)expectPeriod(text,metric,'2026-10-01','2026-11-01');
+  for(const text of ['Сколько возвратов за октябрь','Покажи список возвратов за октябрь',
+    'Сколько переводов между своими счетами за октябрь','Оборот по счету друга за октябрь',
+    'Возвраты кроме одежды за октябрь','Валовые расходы по категориям за октябрь',
+    'Сколько поступило за октябрь','Средний оборот по операциям за октябрь',
+    'Покажи некатегоризированные операции за октябрь','Доходы за вычетом расходов и налогов за октябрь'])
+    assert.equal(result(text).status,'unresolved',text);
+  assert.equal(result('Возвраты за октябрь',baseline,[{id:'one',role:'category',name:'Возвраты'}]).status,'unresolved');
+});
+
 test('half-open operation-date periods preserve inclusivity and a single anchored local calendar', () => {
   expectPeriod('итого расходов с 2026-10-01 по 2026-10-14', 'expenses', '2026-10-01', '2026-10-15');
   expectPeriod('доходы с 01.10.2026 до 2026-10-15 не включая', 'income', '2026-10-01', '2026-10-15');
@@ -162,7 +200,7 @@ test('partial, non-amount, filtered, grouped, mixed or competing source meanings
     'доходы за предыдущую месяц', 'доходы за прошлом месяце', 'расходы в прошлый год',
     'расходы в вчера', 'расходы за за вчера',
     'сравни расходы за октябрь', 'не считай расходы за октябрь', 'не расходы за октябрь',
-    'расходы за октябрь без возвратов', 'расходы по бюджету за октябрь', 'доход за вычетом расходов за октябрь',
+    'расходы за октябрь без возвратов', 'расходы по бюджету за октябрь', 'доход за вычетом расходов и комиссий за октябрь',
     'вычисли траты за октябрь с карты', 'расходы за октябрь по категориям', 'расходы за октябрь, а теперь кредиты',
     '«расходы» за октябрь', '(расходы за октябрь)', 'расходы за октябрь 2026 27']) {
     assert.equal(result(q).status, 'unresolved', q);
@@ -222,6 +260,22 @@ test('only an exact store-issued current head can fill the period edit recipe', 
       async () => assert.fail('Forged source must fail before reading context'), b())).status,'unresolved');
   }
   assert.equal(accesses, 5);
+});
+
+test('a bank-only edit cannot use copied head fields or read history for an unconsumed clause',async()=>{
+ let reads=0;
+ const fakeHead={metric:'expenses' as const,period:{start:'2026-10-01',end:'2026-11-01'},bankId:'tbank' as const};
+ const readHead=async()=>{reads++;return fakeHead;};
+ for(const source of ['По Сберу','По всем банкам']){
+  const proof=await bindRecognitionLedgerPeriodEdit(sample(source),baseline,readHead,b());
+  assert.deepEqual(proof,{status:'unresolved',reason:'unavailable_ledger_head'});
+ }
+ assert.equal(reads,2);
+ for(const source of ['По Сберу и Т-Банку','По Сберу без переводов','По Сберу за октябрь','По «Сберу»','Измени мой банк на Сбер']){
+  const proof=await bindRecognitionLedgerPeriodEdit(sample(source),baseline,readHead,b());
+  assert.equal(proof.status,'unresolved',source);
+ }
+ assert.equal(reads,2);
 });
 
 test('two segment proofs retain original absolute UTF-16 spans, disjoint IDs and source authority', () => {

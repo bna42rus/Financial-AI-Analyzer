@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {recognitionResultKey} from '../src/analyzer-recognition-catalogue.ts';
-import {hasCurrentRecognitionPeriodComparisonPolicy,verifiedRecognitionPeriodDeltaOperands} from '../src/analyzer-recognition-period-comparison-policy.ts';
+import {hasUnfilteredRecognitionComparisonOperand,hasCurrentRecognitionPeriodComparisonPolicy,verifiedRecognitionPeriodDeltaOperands} from '../src/analyzer-recognition-period-comparison-policy.ts';
 
 const proven={ quality:'exact',value:'7500',provenance:{owner:'compare_values',
  source:'fresh_ledger_comparison',orderedMinor:['12500','20000'],deltaOrder:'second_minus_first'} };
@@ -40,4 +40,16 @@ test('the period display gate does not reinterpret planless or uncomputed result
  assert.equal(hasCurrentRecognitionPeriodComparisonPolicy(receipt({quality:'partial',value:{difference:'-7500'},
   provenance:{owner:'loan_modes',locator:'same_observed_loan_payments_two_hypothetical_modes'}},recognitionResultKey)),true);
  assert.equal(hasCurrentRecognitionPeriodComparisonPolicy(receipt({...proven,value:'-7500'},'report.total')),true);
+});
+
+test('comparison never strips unknown selectors from an authenticated leaf or its recipe',()=>{
+ const period={start:'2026-01-01',end:'2026-02-01'},metric='expenses',recipe={metric,period};
+ const row={field:'period',op:'eq',value:period},node={parameters:{'analysis.metric':metric},conditions:{rows:row}};
+ assert.equal(hasUnfilteredRecognitionComparisonOperand(recipe,node),true);
+ for(const changed of [{...recipe,bankId:'tbank'},{...recipe,category:'x'},{...recipe,period:{...period,account:'x'}}])
+  assert.equal(hasUnfilteredRecognitionComparisonOperand(changed,node),false);
+ for(const changed of [{...node,parameters:{...node.parameters,'analysis.grouping':'category'}},
+   {...node,conditions:{rows:{and:[row,{field:'bank',op:'eq',value:'tbank'}]}}},
+   {...node,conditions:{...node.conditions,account:'x'}},{...node,conditions:{}},undefined])
+  assert.equal(hasUnfilteredRecognitionComparisonOperand(recipe,changed),false);
 });

@@ -210,7 +210,7 @@ async function seedEmptyCoverage(from: string, through: string, signed=true, use
   });
 }
 
-async function addIncome(day: string, value: string, actor='first') {
+async function addCashflow(day:string,value:string,actor:string,role:'income'|'expense') {
   return within(actor, async db => {
     const workspace = await financeView(db, actor);
     const accountId = workspace.accounts[0]!.id;
@@ -219,13 +219,14 @@ async function addIncome(day: string, value: string, actor='first') {
       accountId, operationDate: date, postedDate: date, amountMinor: value, currency: 'RUB',
       merchantText: 'Учебное поступление', description: 'Проверка периода', bankCategory: 'Учебная категория',
       bankRefHmac: null, versions: { parser: 'synthetic-period-edit-1', normalizer: '1', sanitizer: '1' },
-    }, 'transfer_in');
+    }, role==='income'?'transfer_in':'purchase');
     const current = await financeView(db,actor);
     await editFinance(db,actor, { actionId: randomUUID(), generation: current.generation, revision: current.revision,
-      intent: { kind: 'operation', id: transactionId, patch: { role: 'income', categoryId: null, subcategoryId: null } } });
+      intent: { kind: 'operation', id: transactionId, patch: { role, categoryId: null, subcategoryId: null } } });
     return transactionId;
   });
 }
+const addIncome=(day:string,value:string,actor='first')=>addCashflow(day,value,actor,'income');
 
 async function financeHash(user: string | null = null) {
   const { rows } = await pg.owner.query(`SELECT
@@ -1644,8 +1645,8 @@ test('the explicit formula route cannot infer undeclared variables or silently d
   }
 });
 
-async function comparisonFixture(month:'10'|'11'|'02',minor:string,year='2023',signed=true,user='first') {
-  const operation=await addIncome(year+'-'+month+'-15',minor,user);
+async function comparisonFixture(month:'10'|'11'|'02',minor:string,year='2023',signed=true,user='first',role:'income'|'expense'='income') {
+  const operation=await addCashflow(year+'-'+month+'-15',minor,user,role);
   const from=year+'-'+month+'-01',through=year+'-'+month+'-'+(month==='10'?'31':month==='02'?'28':'30');
   const files=await within(user,async db=>{
     const workspace=await financeView(db,user),batch=randomUUID(),files:string[]=[];
@@ -1660,7 +1661,7 @@ async function comparisonFixture(month:'10'|'11'|'02',minor:string,year='2023',s
         VALUES($9,$1,$2,$3,'tbank',$4,$5,false,$6,$7,'operation',$5,true,$8)`,
         [file,batch,i+1,file.replace(/-/gu,'').repeat(2),used,from,through,used?null:account.id,user]);
       if(used)await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
-        VALUES($4,$1,$2,1,'imported','existing',$3,'bank_account',repeat('d',64),'credit')`,[randomUUID(),file,row.id,user]);
+        VALUES($4,$1,$2,1,'imported','existing',$3,'bank_account',repeat('d',64),$5)`,[randomUUID(),file,row.id,user,role==='income'?'credit':'debit']);
       const date={precision:'day',date:year+'-'+month+'-15'};
       synthetic.push({fileId:file,accountId:account.id,from,through,
        rows:used?[{ordinal:1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:minor}]:[]});
@@ -3346,6 +3347,59 @@ test('public glossary natural parser receives one public term and exact safe inq
   }finally{await server.close();}
 });
 
+test('reconciled and observed accounting-flow metrics keep gross, net, returns, transfers and unsigned zeros distinct',async t=>{
+  const user='registered-period-flows',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const ownConfig={...config,analyzerNextEmails:[user+'@example.test']};
+  const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+  t.after(()=>server.close());
+  const ask=(text:string)=>request(server,text,cookie,owner.generation);
+  const observed=[
+   ['Доходы минус расходы за октябрь 2026','difference','3920000'],
+   ['Покажи сумму абсолютных движений за ноябрь 2026','turnover','5520000'],
+   ['Посчитай сумму возвратов за ноябрь 2026','refunds','40000'],
+   ['Валовые расходы за ноябрь 2026','gross_expenses','780000'],
+   ['Расходы за ноябрь 2026','expenses','740000'],
+   ['Возвраты и возмещения за ноябрь 2026','expense_reductions','40000'],
+   ['Покажи исходящие собственные переводы за октябрь 2026','own_transfers','500000'],
+   ['Покажи сумму с неопределённым финансовым смыслом с 1 по 3 декабря 2026','unresolved','70000'],
+  ] as const;
+  // Independent S-A fixture labels, not expected rows calculated from the
+  // query result. Distinguish the one own debit from the other account's credit.
+  const expectedContributors={difference:[1,2,3,4,5,8,9],turnover:[10,11,12,13,14,15,16,17],refunds:[13],
+    gross_expenses:[10,11,12,15,16,17],expenses:[10,11,12,13,15,16,17],expense_reductions:[13],own_transfers:[6],unresolved:[20]};
+  for(const [text,metric,v] of observed){
+   const b=await ask(text),r=await route(server,b,cookie);assert.equal(r.statusCode,200,r.body);
+   const v1=r.json();assert.equal(v1.result.status,'partial',text);assert.equal(v1.answer.query.metric,metric);
+   assert.equal(v1.answer.analysis.sum,v);assert.equal(v1.result.understandingCalls,0);assert.equal(v1.answer.proposal,undefined);
+   const selection=observedStages.get(b.id)?.find(stage=>stage.stage==='verified_metric_selection')?.selection;
+   assert.ok(selection,text);assert.equal(selection.binding.metric,metric);assert.equal(selection.binding.sum,v);
+   assert.deepEqual(selection.operationIds,expectedContributors[metric].map(id=>owner.seeded.get(id)!).sort());
+   assert.match(v1.answer.text,/Полнота выписок не подтверждена/u);
+   assert.equal((await route(server,b,cookie)).json().result.replayed,true);assert.equal(await reservations(b.id),0);
+  }
+  for(const metric of ['Возмещения расходов','Возвраты','Оборот','Исходящие собственные переводы']){
+   const b=await ask(metric+' за январь 2022'),r=await route(server,b,cookie);assert.equal(r.statusCode,200,r.body);
+   assert.equal(r.json().result.status,'unavailable');assert.equal(r.json().answer.analysis,undefined);
+  }
+  await seedEmptyCoverage('2022-01-01','2022-01-31',true,user);
+  for(const [q,metric] of [['Оборот','turnover'],['Валовые расходы','gross_expenses'],['Возмещения расходов','reimbursements'],
+    ['Переводы между своими счетами','own_transfers'],['Разница между доходами и расходами','difference']]){
+   const b=await ask(q+' за январь 2022'),r=await route(server,b,cookie);assert.equal(r.statusCode,200,r.body);
+   const v=r.json();assert.equal(v.result.status,'ok',q);assert.equal(v.answer.query.metric,metric);
+   assert.equal(v.answer.analysis.sum,'0');assert.equal(v.answer.analysis.count,0);assert.equal(v.result.understandingCalls,0);
+   assert.notEqual((await route(server,b,foreignCookie)).statusCode,200);
+  }
+  // The bank debit is signed. The same receipt has opposite signs as net
+  // cashflow (negative) and as gross expense/absolute turnover (positive).
+  await comparisonFixture('11','-7250','2023',true,user,'expense');
+  for(const [text,metric,v] of [['Доходы минус расходы','difference','-7250'],
+    ['Оборот','turnover','7250'],['Валовые расходы','gross_expenses','7250'],['Возвраты','refunds','0']]){
+   const b=await ask(text+' за ноябрь 2023'),r=await route(server,b,cookie);assert.equal(r.statusCode,200,r.body);
+   const v1=r.json();assert.equal(v1.result.status,'ok',text);assert.equal(v1.answer.query.metric,metric);
+   assert.equal(v1.answer.analysis.sum,v);assert.equal(v1.result.understandingCalls,0);
+  }
+});
+
 test('adjacent authorized totals recompute chronologically and both signed parents remain mandatory',async t=>{
   // Isolate the quota for this diagnostic: no user-facing limit is relaxed.
   const user='adjacent-period-test',owner=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
@@ -3833,6 +3887,52 @@ test('credit terminal parts give distinct day sums and fee zero requires signed 
   assert.equal(selection.binding.sum,value);
   assert.equal(await reservations(requestBody.id),0);
  }
+ for(const [name,bank,index,value] of [['Т-Банку','tbank',1,'2000000'],['Сберу','sber',2,'500000']] as const){
+  const scoped=await checkedLocal('Покажи сумму расходов по '+name+' за 10 октября 2026',0,actor);
+  assert.equal(scoped.reply.result.status,'partial');
+  assert.deepEqual(scoped.reply.answer.query.filter,{from:'2026-10-10',through:'2026-10-10',bankId:bank});
+  assert.equal(scoped.reply.answer.analysis.value,value);
+  const fact=scoped.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+  assert.equal(fact.quality,'partial');
+  assert.equal(fact.provenance.bankId,bank);
+  assert.equal(fact.referenceEligible,false);
+  assert.deepEqual(scoped.artifacts.evidence.selectionCoverage?.operationIds,[ids.get(index)]);
+  assert.equal(await reservations(scoped.requestBody.id),0);
+  const periodEdit=nextTurn(scoped.requestBody,'А теперь за октябрь 2026?');
+  const narrowedHead=await route(server,periodEdit,cookie);
+  assert.equal(narrowedHead.statusCode,200,narrowedHead.body);
+  assert.equal(narrowedHead.json().result.status,'partial');
+  assert.equal(narrowedHead.json().answer.followUp,true);
+  assert.deepEqual(narrowedHead.json().answer.query.filter,{from:'2026-10-01',through:'2026-10-31',bankId:bank});
+  assert.equal(narrowedHead.json().answer.analysis.value,value);
+  const pair=await route(server,nextTurn(periodEdit,'Сравни их'),cookie);
+  assert.equal(pair.statusCode,200,pair.body);
+  assert.equal(pair.json().result.planDigest,null,'a multi-period feature must not silently drop either bank condition');
+ }
+ const allBanks=await checkedLocal('Покажи сумму расходов за 10 октября 2026',0,actor);
+ let head=allBanks.requestBody;
+ for(const [text,op,bank,value] of [['По Т-Банку','set','tbank','2000000'],['Теперь только по Сберу','set','sber','500000'],
+  ['По всем банкам','remove',undefined,'2500000']] as const){
+  head=nextTurn(head,text);
+  const changed=await route(server,head,cookie);
+  assert.equal(changed.statusCode,200,changed.body);
+  assert.equal(changed.json().result.status,'partial');
+  assert.equal(changed.json().result.understandingCalls,0);
+  assert.equal(changed.json().answer.followUp,true);
+  assert.equal(changed.json().answer.query.metric,'expenses');
+  assert.deepEqual(changed.json().answer.query.filter,{from:'2026-10-10',through:'2026-10-10',...(bank?{bankId:bank}:{})});
+  assert.equal(changed.json().answer.analysis.value,value);
+  const changes=observedStages.get(head.id)?.find(stage=>stage.stage==='verified_local_semantic')?.semantic.tasks[0]?.context;
+  assert.deepEqual(changes,{mode:'edit',ref:'h1',changes:[{op,target:'s2',...(bank?{value:bank}:{})}]});
+  assert.equal(await reservations(head.id),0);
+ }
+ const noParent=await request(server,'По Сберу',cookie,seed.generation);
+ const orphan=await route(server,noParent,cookie);
+ assert.equal(orphan.statusCode,200,orphan.body);
+ assert.equal(orphan.json().result.planDigest,null);
+ const missingBank=await checkedLocal('Сумма расходов по Озон Банку за 10 октября 2026',0,actor);
+ assert.equal(missingBank.reply.result.status,'unavailable');
+ assert.equal(missingBank.reply.answer.analysis,undefined);
  const ambiguous=await request(server,'Покажи комиссии за 10 октября 2026',cookie,seed.generation);
  const refused=await route(server,ambiguous,cookie);
  assert.equal(refused.statusCode,200,refused.body);
@@ -3854,6 +3954,24 @@ test('credit terminal parts give distinct day sums and fee zero requires signed 
  const linked=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
   [user,reconciled.requestBody.id])).rows.map(r=>r.file_id);
  assert.deepEqual(linked,files);
+ const scopedZero=await checkedLocal('Сумма комиссий по Сберу за 29 февраля 2020',0,actor);
+ assert.equal(scopedZero.reply.result.status,'ok');
+ assert.equal(scopedZero.reply.answer.analysis.value,'0');
+ assert.equal(scopedZero.reply.answer.query.filter.bankId,'sber');
+ const bankFact=scopedZero.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+ assert.equal(bankFact.quality,'exact');
+ assert.equal(bankFact.referenceEligible,false);
+ const replay=await route(server,scopedZero.requestBody,cookie);
+ assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().result.replayed,true);
+ assert.deepEqual(replay.json().answer.query.filter,scopedZero.reply.answer.query.filter);
+ const foreign=await route(server,scopedZero.requestBody,foreignCookie);
+ assert.notEqual(foreign.statusCode,200);
+ assert.doesNotMatch(foreign.body,/0,00 ₽/u);
+ await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,files[0]]));
+ const stale=await route(server,scopedZero.requestBody,cookie);
+ assert.equal(stale.statusCode,409);
+ assert.doesNotMatch(stale.body,/0,00 ₽/u);
  assert.equal(await financeHash(user),before);
 });
 

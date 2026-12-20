@@ -27,6 +27,7 @@ import { prepareFinance } from '../src/finance.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
+import {inspectPublic10aClarification,possiblePublic10aClarification,type ObservedQuestion} from './recognition-public-10a-clarification.ts';
 import { beginLocalRecognitionHttpObservation } from './recognition-independent-http-evidence.ts';
 import { inspectAuthenticSavedView } from './recognition-saved-view-diagnostic.ts';
 import { loadPublic10ALedgerCases, public10aMigration, public10aCandidates, public10aCaseAddress, public10aSealedDataset, public10aSignInAddress } from './recognition-public-10a-selection.ts';
@@ -60,11 +61,11 @@ async function run(args:string[]){
   const source=(await assistantRuntimeManifest()).sourceSha256;
   const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=token()+'!Aa';
   let attempts=0,app:Awaited<ReturnType<typeof createServer>>|undefined;
-  const within=async<T>(fn:(db:PoolClient)=>Promise<T>)=>{
+  const within=async<T>(fn:(db:PoolClient)=>Promise<T>,discard=false)=>{
     const db=await pg.finance.connect();
     try{
       await db.query('BEGIN');await prepareFinance(db,actor);
-      const value=await fn(db);await db.query('COMMIT');return value;
+      const value=await fn(db);await db.query(discard?'ROLLBACK':'COMMIT');return value;
     }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
   };
   try{
@@ -135,7 +136,7 @@ async function run(args:string[]){
       const chat=await call('/finance/analyzer-chat',{id:randomUUID(),create:true},address,cookie);
       if(chat.statusCode!==200)throw Error('PUBLIC_10A_CHAT_UNAVAILABLE');
       const c=chat.json() as {id:string;chatEpoch:string};
-      let priorBlocked=false;
+      let priorBlocked=false,pendingQuestion:ObservedQuestion|null=null;
       const seen=new Map<string,{body:Parameters<typeof beginLocalRecognitionHttpObservation>[2];reply:NextRecognitionPublicationReply}>();
       let prior:Parameters<typeof beginLocalRecognitionHttpObservation>[2]|undefined;
       for(const row of entry.turns){
@@ -179,14 +180,17 @@ async function run(args:string[]){
         observedTurns++;
         const route=completed.evidence.stageJournal.localRouteTrace;
         const view=completed.evidence.stageJournal.verifiedSavedView===true;
-        if(!route&&!view){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}
+        const question=!route&&!view&&possiblePublic10aClarification(completed)?
+          await within(db=>inspectPublic10aClarification(db,config.wrappingKey,completed,pendingQuestion),true):null;
+        if(!route&&!view&&!question){notes.push({caseId:entry.caseId,turn:row.turn,outcome:'BLOCKED',reason:'NO_VERIFIED_LOCAL_ROUTE'});priorBlocked=true;continue;}
+        pendingQuestion=question;
         if(route)localRouteTurns++;
         prior=payload;
         seen.set(payload.id,{body:payload,reply:completed.evidence.visibleResponse.body});
         const checks=recognitionLegacyAssertions(row,completed.evidence.visibleResponse.body);
         const failed=checks.filter(check=>check.status==='FAIL').map(check=>check.id);
         notes.push({caseId:entry.caseId,turn:row.turn,outcome:failed.length?'LEGACY_ASSERTIONS_FAIL':'CAPTURED_NOT_GRADED',
-          ...(route?{route:route.path}:{reason:'VERIFIED_SAVED_VIEW_PRESENTATION_ONLY'}),oldChecks:checks.length,failed});
+          ...(route?{route:route.path}:{reason:question?'VERIFIED_CLARIFICATION_ONLY':'VERIFIED_SAVED_VIEW_PRESENTATION_ONLY'}),oldChecks:checks.length,failed});
       }
     }
     const index=capture.finish();
