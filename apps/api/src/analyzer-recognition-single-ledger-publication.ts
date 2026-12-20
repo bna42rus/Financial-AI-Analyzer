@@ -18,7 +18,8 @@ export async function publishRecognitionSingleLedger(context:NextRecognitionPubl
   'invoke'|'verifyResult'|'verifyOutput'|'readVerifiedRootLineages'>,project:(stage:Parameters<NextRecognitionPublicationContext['commit']>[0])=>Answer|null,
  before?:()=>Promise<void>){
  const owner=node.subject==='report'&&node.action==='compute'&&node.operation==='sum'?'ledger':
-  node.subject==='report'&&node.action==='read'&&node.operation==='category_children'?'ledger_source:category_children':null;
+  node.subject==='report'&&node.action==='read'&&node.operation==='category_children'?'ledger_source:category_children':
+  node.subject==='report'&&node.action==='read'&&node.operation==='category_origin'?'ledger_source:category_origin':null;
  if(!owner)throw new HttpError(409,'AI_STATE_CHANGED');
  const ticket=Object.freeze({});
  const refused=async():Promise<never>=>{throw new TypeError('RECOGNITION_SINGLE_LEDGER_UNAVAILABLE');};

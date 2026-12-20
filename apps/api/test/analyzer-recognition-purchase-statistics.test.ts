@@ -2,7 +2,7 @@ import {strict as assert} from 'node:assert';
 import test from 'node:test';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {bindRecognitionPurchaseStatistics,isIssuedPurchaseStat,purchaseStatisticsQuery} from '../src/analyzer-recognition-purchase-statistics.ts';
+import {bindRecognitionJointPurchasePeriod,bindRecognitionPurchaseStatistics,isJointPurchaseStat,isIssuedPurchaseStat,purchaseStatisticsQuery} from '../src/analyzer-recognition-purchase-statistics.ts';
 import type {SealedRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
 import {recognitionDigest,recognitionWire,type JsonObject} from '../src/analyzer-recognition-wire.ts';
 const b=()=>recognitionWorkBudget(1000,()=>0,65536);
@@ -75,4 +75,30 @@ test('the signed display window must equal the actual current manifest, not just
  assert.equal(run(october,'a'.repeat(64)),true);assert.equal(run(october,'b'.repeat(64)),false);
  assert.equal(run(october,'a'.repeat(64),'2025-11-01','2025-11-30'),false);
  assert.equal(run({...october,end:'2025-10-31'},'a'.repeat(64)),false);
+});
+
+
+test('count and average can share the explicitly stated purchase subject and one completed period without a numeric reference',()=>{
+ for(const q of ['Сколько покупок я сделал и какова средняя сумма за октябрь 2026?',
+  'Сколько покупок сделала и какова средняя сумма с 1 по 30 ноября 2026?',
+  'Покажи количество покупок и среднюю сумму покупок за прошлый месяц','Покажи число покупок и средний чек в ноябре 2026']){
+  const s=source(q),pair=bindRecognitionJointPurchasePeriod(s,basis,b());assert.ok(pair,q);
+  assert.deepEqual(pair.map(p=>p.statistic),['sum','mean']);assert.ok(pair.every(isJointPurchaseStat));
+  const plan={...s.frame,nodes:pair.map(p=>p.node),bindings:[],blocked:[],pruned:[],visibleRoots:pair.map(p=>p.node.id),
+   plan:{outputs:pair.map(p=>({ref:p.node.id,output:'result.display'}))}} as unknown as SealedRecognitionPlan;
+  const window=(start:string,end:string)=>({range:{from:start,through:new Date(Date.parse(end)-86400000).toISOString().slice(0,10)},period:{start,end}});
+  for(const p of pair){
+   const input={...p.node.parameters,...p.node.conditions};
+   assert.ok(purchaseStatisticsQuery(p,s,plan,p.node.id,input,window));
+   assert.equal(purchaseStatisticsQuery(p,s,{...plan,visibleRoots:[p.node.id]},p.node.id,input,window),null);
+   assert.equal(purchaseStatisticsQuery(p,s,{...plan,nodes:[p.node]},p.node.id,input,window),null);
+   assert.ok(p.obligations.every(o=>o.end>o.start&&q.slice(o.start,o.end)));
+  }
+  retireRecognitionExtractionSource(s);assert.ok(!isIssuedPurchaseStat(pair[0],s));
+ }
+ for(const q of ['Сколько покупок я сделал и какова средняя сумма за ноябрь без такси','Сколько покупок в октябре 2026 и какова средняя сумма за ноябрь 2026',
+  'Сколько покупок я сделал или какова средняя сумма за октябрь 2026?','Сколько покупок я сделал и какова средняя сумма каждого дня за октябрь 2026?',
+  'Сколько покупок мы сделали и какова средняя сумма за октябрь 2026?','Сколько покупок я сделал и какова средняя сумма доходов за октябрь 2026?',
+  'Сколько покупок я сделал и какова средняя сумма за декабрь 2026?','Сколько покупок я сделал и какова средняя сумма за октябрь?'])
+  assert.equal(bindRecognitionJointPurchasePeriod(source(q),basis,b()),null,q);
 });

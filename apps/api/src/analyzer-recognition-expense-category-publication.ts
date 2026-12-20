@@ -22,6 +22,9 @@ import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 import {activeRecognitionCategoryChildren,bindRecognitionCategoryChildren,categoryChildrenGrantCurrent,categoryChildrenNodeId,
  recognitionCategoryChildrenAnswer,verifiesCategoryChildrenDependencies} from './analyzer-recognition-category-children.ts';
 import type {CategoryChildrenGrant} from './analyzer-recognition-category-children.ts';
+import {activeRecognitionCategoryOrigin,bindRecognitionCategoryOrigin,categoryOriginGrantCurrent,categoryOriginNodeId,
+ recognitionCategoryOriginAnswer,verifiesCategoryOriginDependencies} from './analyzer-recognition-category-origin.ts';
+import type {CategoryOriginGrant} from './analyzer-recognition-category-origin.ts';
 
 export const expenseCategoryNodeId='ledger-expense-category';
 export const expenseCategoryLocator='ledger.expense_category_observation/2';
@@ -44,8 +47,9 @@ const nodeFor=(id:string,period:Period,leaf?:string,breakdown=false):VerifiedRec
 type NamedScope=Readonly<{category:Readonly<{id:string;name:string}>;subcategory?:Readonly<{id:string;name:string}>}>;
 export type ExpenseCategoryObservationGrant=Readonly<{source:RecognitionExtractionSource;scope:NamedScope;period:Period;node:VerifiedRecognitionNode;
  proof:Readonly<{kind:'category';value:ExpenseCategoryScope}|{kind:'subcategory';value:ExpenseSubcategoryScope}|{kind:'breakdown';value:ExpenseSubcategoryBreakdownScope}>}>;
-export type ExpenseCategoryGrant=ExpenseCategoryObservationGrant|CategoryChildrenGrant;
+export type ExpenseCategoryGrant=ExpenseCategoryObservationGrant|CategoryChildrenGrant|CategoryOriginGrant;
 export const isCategoryChildrenGrant=(g:ExpenseCategoryGrant):g is CategoryChildrenGrant=>g.proof.kind==='children';
+export const isCategoryOriginGrant=(g:ExpenseCategoryGrant):g is CategoryOriginGrant=>g.proof.kind==='origin';
 const grants=new WeakSet<ExpenseCategoryObservationGrant>();
 export const expenseCategoryObservationKind=(leaf:boolean,breakdown=false)=>breakdown?
  {locator:expenseSubcategoryBreakdownLocator,flow:'expense_subcategory_breakdown'}:leaf?{locator:expenseSubcategoryLocator,flow:'expense_subcategory_observation'}:
@@ -55,6 +59,8 @@ export function bindRecognitionExpenseCategoryGrant(source:RecognitionExtraction
     basis.checkpointHead!==null||basis.checkpointMac!==null||basis.certificate!==recognitionDigest(null)||source.evidence.incomplete.length)return null;
  const children=source.evidence.syntax.length===1?bindRecognitionCategoryChildren(source,basis,budget):null;
  if(children)return children;
+ const origin=source.evidence.syntax.length===2?bindRecognitionCategoryOrigin(source,basis,budget):null;
+ if(origin)return origin;
  const leaf=source.evidence.syntax.length===2?bindRecognitionExpenseSubcategoryCandidate(source,basis,budget):null;
  const groups=source.evidence.syntax.length===1&&source.evidence.lexical.some(x=>x.kind==='enum'&&x.key==='analysis.grouping.subcategory')?
   bindRecognitionSubcategoryBreakdownScope(source,basis,budget):null;
@@ -77,6 +83,7 @@ export function bindRecognitionExpenseCategoryGrant(source:RecognitionExtraction
 }
 export function expenseCategoryGrantCurrent(g:ExpenseCategoryGrant,basis:JsonObject){
  if(isCategoryChildrenGrant(g))return categoryChildrenGrantCurrent(g,basis);
+ if(isCategoryOriginGrant(g))return categoryOriginGrantCurrent(g,basis);
  return grants.has(g)&&basis.expenseCategoryAdapter===expenseCategoryAdapterVersion&&
   (g.proof.kind==='breakdown'?isIssuedRecognitionSubcategoryBreakdownScope(g.proof.value,g.source,basis):
    g.proof.kind==='subcategory'?isIssuedRecognitionExpenseSubcategoryScope(g.proof.value,g.source,basis):
@@ -84,6 +91,8 @@ export function expenseCategoryGrantCurrent(g:ExpenseCategoryGrant,basis:JsonObj
 }
 export function recognitionExpenseCategoryAnswer(stage:NextRecognitionStaged,expected?:ExpenseCategoryGrant):Answer|null{
  if(expected&&isCategoryChildrenGrant(expected))return recognitionCategoryChildrenAnswer(stage,expected);
+ if(expected&&isCategoryOriginGrant(expected))return recognitionCategoryOriginAnswer(stage,expected);
+ if(!expected&&stage.outcomes.some(o=>o.nodes?.some(n=>n.id===categoryOriginNodeId)))return recognitionCategoryOriginAnswer(stage);
  if(!expected&&stage.outcomes.some(o=>o.nodes?.some(n=>n.id===categoryChildrenNodeId)))return recognitionCategoryChildrenAnswer(stage);
  const o=stage.outcomes.length===1?stage.outcomes[0]:undefined,n=o?.nodes?.length===1?o.nodes[0]:undefined,e=stage.execution;
  const root=e?.outputs.length===1?e.outputs[0]:undefined,out=root?.outputs.length===1?root.outputs[0]:undefined;
@@ -127,6 +136,7 @@ export function recognitionExpenseCategoryAnswer(stage:NextRecognitionStaged,exp
 }
 
 export function verifiesRecognitionExpenseCategoryDependencies(stage:NextRecognitionStaged,transactions:readonly string[],files:readonly string[],basis:JsonObject):boolean{
+ if(stage.outcomes.some(o=>o.nodes?.some(n=>n.id===categoryOriginNodeId)))return verifiesCategoryOriginDependencies(stage,transactions,files,basis);
  if(stage.outcomes.some(o=>o.nodes?.some(n=>n.id===categoryChildrenNodeId)))return verifiesCategoryChildrenDependencies(stage,transactions,files,basis);
  if(basis.expenseCategoryAdapter!==expenseCategoryAdapterVersion||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis))return false;
  const f=stage.execution?.outputs[0]?.outputs[0]?.fact;
@@ -138,7 +148,8 @@ export function verifiesRecognitionExpenseCategoryDependencies(stage:NextRecogni
 }
 
 /** A final locked identity check, never a search by user-supplied UUID. */
-export async function activeRecognitionExpenseCategory(db:PoolClient,ownerId:string,g:ExpenseCategoryGrant,stage?:NextRecognitionStaged){
+export async function activeRecognitionExpenseCategory(db:PoolClient,ownerId:string,g:ExpenseCategoryGrant,stage?:NextRecognitionStaged,basis?:JsonObject){
+ if(isCategoryOriginGrant(g))return !!stage&&!!basis&&await activeRecognitionCategoryOrigin(db,ownerId,g,basis,stage);
  if(isCategoryChildrenGrant(g))return !!stage&&await activeRecognitionCategoryChildren(db,ownerId,g,stage);
  const {category,subcategory}=g.scope;
  const ids=subcategory?[category.id,subcategory.id]:[category.id];

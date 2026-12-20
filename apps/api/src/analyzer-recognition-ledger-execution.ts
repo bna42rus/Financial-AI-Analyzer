@@ -1,6 +1,8 @@
+import {jointEligiblePurchaseUniverse} from './analyzer-recognition-joint-purchases.ts';
+import {isSharedLedgerPeriodStep} from './analyzer-recognition-shared-ledger-period.ts';
 import {isIssuedRecognitionPhysicalFlow,observeRecognitionPhysicalFlow,physicalFlowLocator,recognitionPhysicalFlowQuery,type PhysicalFlowProof} from './analyzer-recognition-physical-flow.ts';
 import {projectPurchaseExtrema} from './analyzer-recognition-purchase-extrema.ts';
-import {isPurchaseExtreme,isExtraStatExecution,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
+import {isPurchaseExtreme,isExtraStatExecution,isJointPurchaseStat,purchaseStatisticsAnswerData,purchaseStatisticsQuery,purchaseStatsLocator,isIssuedPurchaseStat,type PurchaseStatProof} from './analyzer-recognition-purchase-statistics.ts';
 import type { ObservePurchaseStatistic,ObserveMetricContributors, ObservePurchaseContributors, PurchaseMetricRow } from '../../../packages/analyzer/src/analysis.ts';
 import { metricContributorDigest } from './analyzer-recognition-metric-selection.ts';
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
@@ -104,7 +106,7 @@ function ledgerWindow(start:unknown,end:unknown){
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
 export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences: RecognitionExtractionSource | false = false,
-  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:()=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null): Ports {
+  purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:(stepId:string)=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null): Ports {
   const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -221,7 +223,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         !sources.length&&selected.size===1&&selected.has(recognitionResultKey)?
         recognitionPhysicalFlowQuery(physical,extracted.source,plan,stepId,step.inputs,ledgerWindow):null;
       if(physical&&!movement)return unavailable('ledger_physical_flow_unproved');
-      const stat=statGrant?.()??null;
+      const stat=statGrant?.(stepId)??null;
       const stats=stat&&!inherited&&!referenceWindows&&!purchaseGrant&&!expenseCategoryGrant&&execution.key===recognitionExecutionKey(stat.node)&&
         !sources.length&&selected.size===1&&selected.has(recognitionResultKey)?purchaseStatisticsQuery(stat,extracted.source,plan,stepId,step.inputs,ledgerWindow):null;
       if(stat&&!stats||!stats&&isExtraStatExecution(execution.key))return unavailable('ledger_purchase_statistic_unproved');
@@ -283,6 +285,9 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             return unavailable('ledger_calendar_basis_not_supported');
           }
         }
+        const isJoint=!!stat&&isJointPurchaseStat(stat);
+        const commonPurchases=isJoint?jointEligiblePurchaseUniverse(dataset.operations,range,budget):null;
+        if(isJoint&&!commonPurchases)return unavailable('ledger_joint_purchases_cohort_unproved');
         const observed: {value?:Parameters<ObserveMetricContributors>[0];bank?:string; rows?:readonly PurchaseMetricRow[]; repeated?:true} = {};
         const statSelection:{seen?:Parameters<ObservePurchaseStatistic>[0];repeated?:true}={};
         const recordStat:ObservePurchaseStatistic=v=>{if(statSelection.seen)statSelection.repeated=true;else statSelection.seen=v;};
@@ -359,7 +364,9 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
           if(!seen||statSelection.repeated||!statsData||seen.statistic!==stat.statistic||seen.metric!==query.metric||
              seen.from!==range.from||seen.through!==range.through||seen.sum!==statsData.analysis.sum||seen.value!==statsData.analysis.value||
              seen.operationIds.length!==statsData.analysis.count||!seen.operationIds.every(id=>dependencies.has(id))||
-             statGrant?.()!==stat||!isIssuedPurchaseStat(stat,extracted.source))return unavailable('ledger_purchase_statistic_lineage_unverified');
+             commonPurchases&&(!isDeepStrictEqual(commonPurchases.operationIds,seen.operationIds)||
+              stat.statistic==='mean'&&commonPurchases.grossMinor!==seen.sum)||
+             statGrant?.(stepId)!==stat||!isIssuedPurchaseStat(stat,extracted.source))return unavailable('ledger_purchase_statistic_lineage_unverified');
           if(statsData.analysis.value===null)return unavailable(exact?'ledger_no_purchases_for_statistic':'ledger_unverified_zero');
           const extreme=isPurchaseExtreme(stat.statistic);
           const purchaseExtrema=extreme&&certified&&shiftedListDays?projectPurchaseExtrema(answer,seen,shiftedListDays,exact):null;
@@ -440,7 +447,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             {totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count }}),
           dependencyDigest: recognitionDigest([...dependencyIds].sort()) };
         return emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
-          { quality, value, type: 'money', role: 'money', referenceEligible: exact&&!bank, provenance } :
+          { quality, value, type: 'money', role: 'money', referenceEligible: exact&&!bank&&!isSharedLedgerPeriodStep(stepId), provenance } :
           { quality, value: amount&&adapter ? {query,analysis:{version:'cashneuro-analysis/1',statistic:'sum',unit:'money',
              value,sum:value,count:analysis.count,mean:null,median:null,minimum:null,maximum:null,
              notes:exact?[]:[adapter.partialPurchaseAmountNote]},...(purchaseList?{purchaseList}:{})} as unknown as JsonObject : groupedDisplay ? groupedDisplay as unknown as JsonObject : dailyDisplay ? {query:dailyDisplay.query,analysis:{...dailyDisplay.analysis,
@@ -460,7 +467,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
     },
     async verifyOutput(fact, descriptor, result, execution, plan) {
       const valid = checked.get(result) === plan && result.outputs[descriptor.key] === fact && fact.provenance.owner === execution.owner &&
-        fact.provenance.basisDigest === basisDigest && fact.referenceEligible === (descriptor.key === totalKey && fact.quality === 'exact' && fact.provenance.bankId===undefined) &&
+        fact.provenance.basisDigest === basisDigest && fact.referenceEligible === (descriptor.key === totalKey && fact.quality === 'exact' && fact.provenance.bankId===undefined&&!isSharedLedgerPeriodStep(result.stepId)) &&
         (descriptor.key === totalKey ? descriptor.type === 'quantity_from_metric' && fact.type === 'money' && fact.role === 'money' :
           descriptor.key === recognitionResultKey && fact.type === 'display_result' && fact.role === 'display');
       if (valid) {

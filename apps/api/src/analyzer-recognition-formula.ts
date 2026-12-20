@@ -144,42 +144,54 @@ const mapWire=(value:unknown,budget:RecognitionWorkBudget):JsonValue=>{
 export function recognitionFormulaPorts(proof:FormulaProof):Ports{
   const source=witnesses.get(proof);
   if(!source||!isIssuedRecognitionExtractionSource(source))throw new TypeError('ANALYZER_UNISSUED_FORMULA');
-  const compiled=new WeakMap<SealedRecognitionPlan,Receipt>();
+  return recognitionFormulaGraphPorts(source,[proof.node],(_node,budget)=>verifyRecognitionFormulaCandidate(proof,proof.expectedTask,budget));
+}
+
+/** The registered expression adapter, not an authority to accept arbitrary
+ * values. Each caller must supply a live, whole-source C04 verifier and all
+ * independently proved nodes. Inputs and outputs are still sealed by C09. */
+export function recognitionFormulaGraphPorts(source:RecognitionExtractionSource,nodes:readonly VerifiedRecognitionNode[],
+ verify:(node:VerifiedRecognitionNode,budget:RecognitionWorkBudget)=>boolean):Ports{
+  if(!isIssuedRecognitionExtractionSource(source)||!nodes.length||nodes.length>2||new Set(nodes.map(n=>n.id)).size!==nodes.length)
+    throw new TypeError('ANALYZER_UNISSUED_FORMULA');
+  const authored=freezeRecognitionValue(structuredClone(nodes));
+  const compiled=new WeakMap<SealedRecognitionPlan,Map<string,Receipt>>();
   const verified=new WeakMap<Receipt,SealedRecognitionPlan>();
-  const live=(f:RecognitionSourceFrame)=>isIssuedRecognitionExtractionSource(source)&&form(f,proof.frame);
-  const scope=(plan:SealedRecognitionPlan)=>live(plan)&&plan.nodes.length===1&&isDeepStrictEqual(plan.nodes[0],proof.node)&&
-    plan.bindings.length===0&&isDeepStrictEqual(plan.visibleRoots,[id])&&plan.plan.outputs.length===1&&
-    plan.plan.outputs[0]?.ref===id&&plan.plan.outputs[0].output===recognitionResultKey;
+  const live=(f:RecognitionSourceFrame)=>isIssuedRecognitionExtractionSource(source)&&form(f,source.frame);
+  const scope=(plan:SealedRecognitionPlan)=>live(plan)&&plan.nodes.length===authored.length&&isDeepStrictEqual(plan.nodes,authored)&&
+    plan.bindings.length===0&&isDeepStrictEqual(plan.visibleRoots,authored.map(n=>n.id))&&
+    isDeepStrictEqual(plan.plan.outputs,authored.map(n=>({ref:n.id,output:recognitionResultKey})));
   function stepOK(step:JsonObject,d:RecognitionExecution,plan:SealedRecognitionPlan){
-    const sealed=plan.plan.steps[0];
-    return scope(plan)&&!!sealed&&isDeepStrictEqual(step,sealed)&&recognitionStepDescriptor(plan,sealed)===d&&nativeDescriptor(d)&&
-      step.id===id&&step.operation===key&&obj(step.inputs)&&isDeepStrictEqual(step.inputs,proof.node.parameters);
+    const sealed=plan.plan.steps.find(row=>row.id===step.id),node=authored.find(n=>n.id===step.id);
+    return scope(plan)&&!!sealed&&!!node&&isDeepStrictEqual(step,sealed)&&recognitionStepDescriptor(plan,sealed)===d&&nativeDescriptor(d)&&
+      step.operation===key&&obj(step.inputs)&&isDeepStrictEqual(step.inputs,node.parameters);
   }
   const reject=async()=>false;
   return {
-    async verifyNode(node,d,frame,budget){return live(frame)&&nativeDescriptor(d)&&isDeepStrictEqual(node,proof.node)&&
-      verifyRecognitionFormulaCandidate(proof,proof.expectedTask,budget);},
+    async verifyNode(node,d,frame,budget){return live(frame)&&nativeDescriptor(d)&&authored.some(n=>isDeepStrictEqual(n,node))&&verify(node,budget);},
     verifyBinding:reject, verifyResultBinding:reject, verifyIndependentOutput:reject,
     async materialize(){throw new TypeError('ANALYZER_FORMULA_REFERENCE_UNSUPPORTED');},
     async validateMaterialized(step,d,sources,plan){return sources.length===0&&stepOK(step,d,plan);},
     async invoke(step,d,sources,plan,budget){
-      if(sources.length||!stepOK(step,d,plan)||compiled.has(plan))throw new TypeError('ANALYZER_FORMULA_EXECUTION_MISMATCH');
-      const issued={stepId:id,executionKey:key,basisDigest:plan.basisDigest};
+      const stepId=String(step.id);
+      if(sources.length||!stepOK(step,d,plan)||compiled.get(plan)?.has(stepId))throw new TypeError('ANALYZER_FORMULA_EXECUTION_MISMATCH');
+      const issued={stepId,executionKey:key,basisDigest:plan.basisDigest};
       let receipt:Receipt;
       try{
         const {result,text}=invokeRecognitionCalculatorDisplay(key,'registered',step.inputs as JsonObject,budget);
         if(result.kind!==owner||result.input.kind!==owner)throw new TypeError('ANALYZER_FORMULA_OWNER_MISMATCH');
         receipt={...issued,status:'ok',outputs:{[recognitionResultKey]:{quality:'exact',type:'display_result',role:'display',
-          referenceEligible:false,value:mapWire(result,budget),provenance:{...proof.frame,planDigest:plan.planDigest,
+          referenceEligible:false,value:mapWire(result,budget),provenance:{...source.frame,planDigest:plan.planDigest,
             registryHash:plan.registryHash,inputDigest:recognitionDigest(step),owner,locator:'native_result',renderedText:text}}}};
       }catch(error){
         if(!(error instanceof TypeError)||!domainErrors.has(error.message))throw error;
         receipt={...issued,status:'unavailable',outputs:{[recognitionResultKey]:{quality:'unavailable',reason:error.message}}};
       }
-      const result=freezeRecognitionValue(receipt);compiled.set(plan,result);return result;
+      const result=freezeRecognitionValue(receipt),rows=compiled.get(plan)??new Map<string,Receipt>();
+      rows.set(stepId,result);compiled.set(plan,rows);return result;
     },
     async verifyResult(result,input,d,plan){
-      if(!stepOK(input,d,plan)||!isDeepStrictEqual(compiled.get(plan),result))return false;
+      if(!stepOK(input,d,plan)||!isDeepStrictEqual(compiled.get(plan)?.get(String(input.id)),result))return false;
       verified.set(result,plan);return true;
     },
     async verifyOutput(fact,descriptor,result,d,plan){

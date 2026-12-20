@@ -27,6 +27,8 @@ import { isIssuedRecognitionExpenseSubcategoryScope } from './analyzer-recogniti
 import type { ExpenseSubcategoryScope } from './analyzer-recognition-expense-subcategory-scope.ts';
 import {isIssuedRecognitionSubcategoryBreakdownScope} from './analyzer-recognition-subcategory-breakdown-scope.ts';
 import type {ExpenseSubcategoryBreakdownScope} from './analyzer-recognition-subcategory-breakdown-scope.ts';
+import {isIssuedRecognitionCategoryOriginScope} from './analyzer-recognition-category-origin-scope.ts';
+import type {CategoryOriginScope} from './analyzer-recognition-category-origin-scope.ts';
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest, recognitionWire } from './analyzer-recognition-wire.ts';
 import type { JsonObject, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
@@ -901,6 +903,23 @@ export function readRecognitionSubcategoryBreakdownPeriod(source:RecognitionExtr
  try{
   const today=currentDay(basis);
   const candidates=parse(source.evidence,today,budget,'comparison_period',{id:'subcategory-period',...scope.period},[scope.quote]).periods
+    .filter((parsed):parsed is ParsedPeriod&{period:Period}=>!('month' in parsed.period));
+  const unique=new Map(candidates.map(p=>[recognitionDigest(p.period),p.period]));
+  if(unique.size!==1)return null;
+  const period=unique.values().next().value!;
+  return rejectPeriod(period,today,basis.timezone,budget)?null:freezeRecognitionValue(period);
+ }catch(error){reason(error);return null;}
+}
+
+/** Already bound merchant and category quotes occur before the complete
+ * period. Reuse the normal civil parser; no quoted date or implied year. */
+export function readRecognitionCategoryOriginPeriod(source:RecognitionExtractionSource,basis:JsonObject,
+ scope:CategoryOriginScope,budget:RecognitionWorkBudget):Period|null{
+ if(!currentLedgerBasis(source,basis)||!isIssuedRecognitionCategoryOriginScope(scope,source,basis)||
+    !safeLexicalCut(source.evidence.text,scope.periodSpan.start)||!safeLexicalCut(source.evidence.text,scope.periodSpan.end))return null;
+ try{
+  const today=currentDay(basis);
+  const candidates=parse(source.evidence,today,budget,'comparison_period',{id:'category-origin-period',...scope.periodSpan},scope.quotes).periods
     .filter((parsed):parsed is ParsedPeriod&{period:Period}=>!('month' in parsed.period));
   const unique=new Map(candidates.map(p=>[recognitionDigest(p.period),p.period]));
   if(unique.size!==1)return null;

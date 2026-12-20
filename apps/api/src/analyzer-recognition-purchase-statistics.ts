@@ -9,7 +9,7 @@ import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import { recognitionExecutionDescriptors, recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import {compareRecognitionCoverage} from './analyzer-recognition-coverage.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import {readRecognitionStandaloneStatisticPeriod} from './analyzer-recognition-ledger-binding.ts';
+import {readRecognitionLedgerComparisonPeriod,readRecognitionStandaloneStatisticPeriod} from './analyzer-recognition-ledger-binding.ts';
 import type { VerifiedRecognitionNode, SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,type JsonObject,type JsonValue,type RecognitionSemantic} from './analyzer-recognition-wire.ts';
 
@@ -78,13 +78,50 @@ function parseCore(text:string, budget:RecognitionWorkBudget):Core[] {
  }
  return list;
 }
+const joint=new WeakMap<PurchaseStatProof,readonly [PurchaseStatProof,PurchaseStatProof]>();
+export const jointPurchaseCountId='joint-purchase-period-count';
+export const jointPurchaseMeanId='joint-purchase-period-mean';
+export const isJointPurchaseStat=(proof:PurchaseStatProof)=>joint.has(proof);
+const jointRoot=(row:VerifiedRecognitionNode)=>({ref:row.id,output:recognitionResultKey});
+function statTask(id:string,stat:Stat,period:Period){
+ const signature={action:'compute',subject:'report',operation:stat} as const;
+ return signatures.has(recognitionExecutionKey(signature))?{id,...signature,parameters:{'analysis.metric':purchaseStatsMetric(stat),
+  ...(isPurchaseExtreme(stat)?{'analysis.grouping':'operation'}:{})},conditions:rows(period)}:null;
+}
+function statObligations(id:string,core:Core,period:Period,span:Span){
+ const {stat}=core;
+ const mk=(role:string,at:Span,kind:Obligation['atom']['kind'],path:Obligation['atom']['path'],v:JsonValue):Obligation=>(
+  {id:id===nodeId?role:id+':'+role,start:at.start,end:at.end,atom:{branch:id,owner:'ledger',role,kind,path,normalized:v,unit:null,polarity:'positive',scope:'known_workspace_accounts'}});
+ return [mk('intent',core.measure,'intent',['action'],'compute'),mk('subject',core.purchase,'subject',['subject'],'report'),
+  mk('statistic',core.measure,'operation',['operation'],stat),mk('metric',core.purchase,'parameter',['parameters','analysis.metric'],purchaseStatsMetric(stat)),
+  ...(isPurchaseExtreme(stat)?[mk('group',core.purchase,'parameter',['parameters','analysis.grouping'],'operation')]:[]),
+  mk('kind',core.purchase,'condition',['conditions','rows','and',1,'value'],'purchase'),mk('period',span,'condition',['conditions','rows','and',0,'value'],period)];
+}
+function statLeaf(source:RecognitionExtractionSource,semantic:RecognitionSemantic,i:number,core:Core,period:Period,span:Span):PurchaseStatProof{
+ const expectedTask=semantic.tasks[i]!,id=String(expectedTask.id);
+ return {status:'proven',mode:'purchase_statistics',frame:source.frame,node:{id,action:'compute',subject:'report',operation:core.stat,
+    parameters:expectedTask.parameters as JsonObject,conditions:expectedTask.conditions as JsonObject,
+    visible:true,proof:'true',requestedOutputs:[recognitionResultKey]},semantic,expectedTask,obligations:statObligations(id,core,period,span),statistic:core.stat,period};
+}
+function provesStatLeaves(source:RecognitionExtractionSource,leaves:readonly PurchaseStatProof[],budget:RecognitionWorkBudget){
+ const obligations=leaves.flatMap(l=>l.obligations);
+ const claims=leaves.flatMap(leaf=>leaf.obligations.map(o=>({occurrence:o.id,
+  atom:{...o.atom,normalized:o.atom.path.reduce<JsonValue>((v,k)=>(v as JsonObject)[String(k)]!,leaf.expectedTask)},sourceObligations:[o.id]})));
+ return compareRecognitionCoverage({original:source.evidence.text,obligations,claims,origins:[],issues:[],hard,grammarComplete:true,
+    model:false,readOnlyInterpretation:true,materialAlternative:false},budget).proof==='true';
+}
+function purchaseSourceCurrent(source:RecognitionExtractionSource,basis:JsonObject){
+ if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return false;
+ const {text,lexical,syntax,incomplete}=source.evidence;
+ return text.length<=1024&&!syntax.length&&!incomplete.length&&!lexical.some(x=>x.quoted||x.kind==='entity')&&!/[\p{Cf}\r\n\v\f]/u.test(text);
+}
+
 export function isIssuedPurchaseStat(p:PurchaseStatProof,source:RecognitionExtractionSource){
  return issued.get(p)===source&&isIssuedRecognitionExtractionSource(source)&&p.frame===source.frame;
 }
 export function bindRecognitionPurchaseStatistics(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):PurchaseStatProof|null{
- if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return null;
- const {text,lexical,syntax,incomplete}=source.evidence;
- if(text.length>1024||syntax.length||incomplete.length||lexical.some(x=>x.quoted||x.kind==='entity')||/[\p{Cf}\r\n\v\f]/u.test(text))return null;
+ if(!purchaseSourceCurrent(source,basis))return null;
+ const {text}=source.evidence;
  try{
   budget.tick(text.length);
   const crop=(a:number,b:number):Span=>{while(a<b&&ws.test(text[a]!))a++;while(a<b&&ws.test(text[b-1]!))b--;return {start:a,end:b};};
@@ -96,34 +133,67 @@ export function bindRecognitionPurchaseStatistics(source:RecognitionExtractionSo
    if(time.status!=='proved_period'||time.span.start!==span.start||time.span.end!==span.end)continue;
    const {stat}=core;
    if(isPurchaseExtreme(stat)&&(basis.checkpointHead!=null||basis.checkpointMac!=null))continue;
-   const metric=purchaseStatsMetric(stat),signature={action:'compute',subject:'report',operation:stat} as const;
-   if(!signatures.has(recognitionExecutionKey(signature)))continue;
-   const task={id:nodeId,...signature,parameters:{'analysis.metric':metric,...(isPurchaseExtreme(stat)?{'analysis.grouping':'operation'}:{})},conditions:rows(time.period)};
-   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]})),expectedTask=semantic.tasks[0]!;
-   if(!isDeepStrictEqual(task,expectedTask))continue;
-   const mk=(id:string,at:Span,kind:Obligation['atom']['kind'],path:Obligation['atom']['path'],v:JsonValue):Obligation=>(
-    {id,start:at.start,end:at.end,atom:{branch:nodeId,owner:'ledger',role:id,kind,path,normalized:v,unit:null,polarity:'positive',scope:'known_workspace_accounts'}});
-   const obligations=[mk('intent',core.measure,'intent',['action'],'compute'),mk('subject',core.purchase,'subject',['subject'],'report'),
-    mk('statistic',core.measure,'operation',['operation'],stat),mk('metric',core.purchase,'parameter',['parameters','analysis.metric'],metric),
-    ...(isPurchaseExtreme(stat)?[mk('group',core.purchase,'parameter',['parameters','analysis.grouping'],'operation')]:[]),
-    mk('kind',core.purchase,'condition',['conditions','rows','and',1,'value'],'purchase'),mk('period',span,'condition',['conditions','rows','and',0,'value'],time.period)];
-   const at=(path:Obligation['atom']['path']):JsonValue=>path.reduce<JsonValue>((v,k)=>(v as JsonObject)[String(k)]!,expectedTask);
-   if(compareRecognitionCoverage({original:text,obligations,claims:obligations.map(o=>({occurrence:o.id,
-      atom:{...o.atom,normalized:at(o.atom.path)},sourceObligations:[o.id]})),origins:[],issues:[],hard,grammarComplete:true,
-      model:false,readOnlyInterpretation:true,materialAlternative:false},budget).proof!=='true')continue;
-   const proof=freezeRecognitionValue({status:'proven' as const,mode:'purchase_statistics' as const,frame:source.frame,node:{...task,
-    visible:true,proof:'true' as const,requestedOutputs:[recognitionResultKey]},semantic,expectedTask,obligations,statistic:stat,period:time.period});
-   variants.set(recognitionDigest(task),proof);
+   const task=statTask(nodeId,stat,time.period);if(!task)continue;
+   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[task]}));
+   if(!isDeepStrictEqual(task,semantic.tasks[0]))continue;
+   const proof=freezeRecognitionValue(statLeaf(source,semantic,0,core,time.period,span));
+   if(provesStatLeaves(source,[proof],budget))variants.set(recognitionDigest(task),proof);
   }
   if(variants.size!==1)return null;
   const p=variants.values().next().value!;issued.set(p,source);return p;
  }catch(e){if(e instanceof RecognitionWorkLimit)return null;throw e;}
 }
+/** One proved purchase subject shared by count and mean, not a financial
+ * reference. Only this complete affirmative pair gets two registered reads. */
+export function bindRecognitionJointPurchasePeriod(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(!purchaseSourceCurrent(source,basis)||basis.checkpointHead!=null||basis.checkpointMac!=null)return null;
+ const {text,lexical}=source.evidence;
+ try{
+  budget.tick(text.length+lexical.length);
+  if(!lexical.some(x=>x.kind==='marker'&&x.key==='and'))return null;
+  const leftStarts=text.search(/[^ \t\u00a0\u202f]/u);
+  const variants=new Map<string,readonly [PurchaseStatProof,PurchaseStatProof]>();
+  const cores=parseCore(text,budget);
+  for(const count of cores){
+   budget.tick();
+   if(count.stat!=='sum'||count.core.start!==leftStarts)continue;
+   const pairTail=/^[ \t\u00a0\u202f]+(?:(?:(?:я[ \t\u00a0\u202f]+)?(?:сделал|сделала|совершил|совершила))[ \t\u00a0\u202f]+)?и[ \t\u00a0\u202f]+/iu.exec(text.slice(count.core.end));
+   if(!pairTail)continue;
+   const rightStart=count.core.end+pairTail[0].length;
+   const candidates=cores.filter(c=>c.stat==='mean'&&c.core.start===rightStart);
+   const bare=/^(?:(?:какова|какая)[ \t\u00a0\u202f]+)?(средняя)[ \t\u00a0\u202f]+сумма(?=[ \t\u00a0\u202f])/iu.exec(text.slice(rightStart));
+   if(bare){
+    const at=rightStart+bare[0].toLocaleLowerCase('ru').lastIndexOf('средняя');
+    candidates.push({stat:'mean',purchase:count.purchase,measure:{start:at,end:at+'средняя'.length},core:{start:rightStart,end:rightStart+bare[0].length}});
+   }
+   for(const mean of candidates){
+    let start=mean.core.end;
+    while(start<text.length&&ws.test(text[start]!))start++;
+    if(start===mean.core.end||start>=text.length)continue;
+    const time=readRecognitionLedgerComparisonPeriod(source,basis,{id:jointPurchaseCountId,start,end:text.length},budget);
+    if(time.status!=='proved_period'||time.span.start!==start)continue;
+    const tasks=[statTask(jointPurchaseCountId,'sum',time.period),statTask(jointPurchaseMeanId,'mean',time.period)];
+    if(tasks.some(x=>!x))continue;
+    const semantic=decodeRecognitionSemantic(JSON.stringify({tasks}));
+    if(!isDeepStrictEqual(tasks,semantic.tasks))continue;
+    const leaves=freezeRecognitionValue([statLeaf(source,semantic,0,count,time.period,time.span),statLeaf(source,semantic,1,mean,time.period,time.span)] as const);
+    if(provesStatLeaves(source,leaves,budget))variants.set(recognitionDigest(tasks),leaves);
+   }
+  }
+  if(variants.size!==1)return null;
+  const pair=variants.values().next().value!;pair.forEach(p=>{joint.set(p,pair);issued.set(p,source);});
+  return pair;
+ }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+
 export function purchaseStatisticsQuery(proof:PurchaseStatProof,source:RecognitionExtractionSource,plan:SealedRecognitionPlan,stepId:string,input:JsonObject,
  window:(start:string,end:string)=>{range:{from:string;through:string};period:Period}|null){
+ const pair=joint.get(proof),nodes=pair?pair.map(p=>p.node):[proof.node];
  if(!isIssuedPurchaseStat(proof,source)||source.frame.requestId!==plan.requestId||source.frame.basisDigest!==plan.basisDigest||
-   source.frame.sourceDigest!==plan.sourceDigest||proof.node.id!==stepId||!isDeepStrictEqual(plan.nodes,[proof.node])||
-   plan.bindings.length||!isDeepStrictEqual(plan.visibleRoots,[stepId])||!isDeepStrictEqual(input,{...proof.node.parameters,...proof.node.conditions}))return null;
+   source.frame.sourceDigest!==plan.sourceDigest||proof.node.id!==stepId||!isDeepStrictEqual(plan.nodes,nodes)||
+   plan.bindings.length||!isDeepStrictEqual(plan.visibleRoots,nodes.map(n=>n.id))||
+   pair&&(plan.blocked.length||plan.pruned.length||!isDeepStrictEqual(plan.plan.outputs,nodes.map(jointRoot)))||
+   !isDeepStrictEqual(input,{...proof.node.parameters,...proof.node.conditions}))return null;
  const w=window(proof.period.start,proof.period.end);if(!w)return null;
  const s=proof.statistic;
  return {...w,query:readCapability.parse({name:'query_finances',metric:purchaseStatsMetric(s),grouping:isPurchaseExtreme(s)?'operation':'none',comparison:'none',filter:{...w.range,kind:'purchase'},

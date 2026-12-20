@@ -9,6 +9,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {withPinned10AInputs} from './run-recognition-public-10a.mjs';
 import {loadRecognitionRegression} from './analyzer-recognition-regression.ts';
 import {selectPublic10ALedgerCases} from '../apps/api/test/recognition-public-10a-selection.ts';
+import {publicCandidateLiteralZeroBase} from '../apps/api/test/recognition-public-10a-candidate-zero-base.ts';
 import {candidateReadDialogueSupported,candidateDiagnosticSupported,publicCandidatesDatasetPin,publicCandidatesFactsPin} from '../apps/api/test/recognition-public-10a-candidate-input.ts';
 
 const dir=fileURLToPath(new URL('../',import.meta.url));
@@ -42,7 +43,9 @@ function rowsFromPublic(publicDir) {
  }
  const can=JSON.parse(candidates),candidateRows=['cases','dialogues'].flatMap(kind=>can[kind].map(c=>({
   id:c.id,dataset:c.dataset,capability:'candidate-family-'+c.family,links:[],source:sha(candidates),turns:c.turns.length,
-  oldChecks:0,probes:0,lane:candidateReadDialogueSupported(c.id)?'CANDIDATE_DIALOGUE_HTTP_DIAGNOSTIC_ONLY':candidateDiagnosticSupported(c.id)?'CANDIDATE_HTTP_DIAGNOSTIC_ONLY':'CANDIDATE_DRIVER_NOT_AVAILABLE',kind})));
+  oldChecks:0,probes:0,lane:candidateReadDialogueSupported(c.id)?'CANDIDATE_DIALOGUE_HTTP_DIAGNOSTIC_ONLY':candidateDiagnosticSupported(c.id)?'CANDIDATE_HTTP_DIAGNOSTIC_ONLY':
+   kind==='cases'&&c.turns.length===1&&publicCandidateLiteralZeroBase(c.turns[0].text)&&Array.isArray(c.turns[0].expect.sideEffects)&&
+     c.turns[0].expect.sideEffects.length===0?'CANDIDATE_ZERO_BASE_HTTP_DIAGNOSTIC_ONLY':'CANDIDATE_DRIVER_NOT_AVAILABLE',kind})));
  if(can.cases.length!==120||can.dialogues.length!==60||new Set(candidateRows.map(r=>r.id)).size!==180)fail('CANDIDATE_INVENTORY_CHANGED');
  return {rows:[...rows,...candidateRows],sources:{approvedSha256:approvedSha,migrationSha256:sha(migration),
   candidatesSha256:sha(candidates),candidateDatasetsSha256:publicCandidatesDatasetPin,candidateFactMapSha256:publicCandidatesFactsPin,originalValidatorSha256:sha(bytes('reference/acceptance_contract.py')),

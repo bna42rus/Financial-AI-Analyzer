@@ -213,15 +213,27 @@ export function bindRecognitionCatalogExpenseSubcategoryPair(source:RecognitionE
  * not select financial rows. A full-span collision across these roles (or
  * with another entity role) stays unresolved, even if one spelling is exact. */
 export function bindRecognitionCategoryChildrenTarget(source:RecognitionExtractionSource,quote:Span,budget:RecognitionWorkBudget){
+ return bindRecognitionCatalogMetadataTarget(source,quote,budget);
+}
+
+/** A surrounding bound merchant literal may be detached from category name
+ * lookup but cannot introduce a second category operand. It is not a trusted
+ * catalog role and must subsequently match the current stored merchant exactly. */
+export function bindRecognitionCategoryOriginTarget(source:RecognitionExtractionSource,merchant:Span,quote:Span,budget:RecognitionWorkBudget){
+ return bindRecognitionCatalogMetadataTarget(source,quote,budget,merchant);
+}
+function bindRecognitionCatalogMetadataTarget(source:RecognitionExtractionSource,quote:Span,budget:RecognitionWorkBudget,merchant?:Span){
  const table=authorizedNames.get(source);
- if(!table||!isIssuedRecognitionExtractionSource(source)||source.evidence.syntax.length!==1)return null;
- const syntax=source.evidence.syntax[0];
- if(syntax?.kind!=='quote'||syntax.start!==quote.start||syntax.end!==quote.end)return null;
+ if(!table||!isIssuedRecognitionExtractionSource(source)||source.evidence.syntax.length!==(merchant?2:1))return null;
+ const syntax=source.evidence.syntax[merchant?1:0],first=source.evidence.syntax[0];
+ if(syntax?.kind!=='quote'||syntax.start!==quote.start||syntax.end!==quote.end||merchant&&
+    (first?.kind!=='quote'||first.start!==merchant.start||first.end!==merchant.end||merchant.end>=quote.start))return null;
  const start=quote.start+1,end=quote.end-1,original=source.evidence.text.slice(start,end);
  const hits=new Map<string,Entity>();
  for(const row of source.evidence.lexical){
   budget.tick();
   if(row.kind!=='entity')continue;
+  if(merchant&&row.quoted&&row.start>merchant.start&&row.end<merchant.end)continue;
   if(!row.quoted||row.start<start||row.end>end||!row.entityRef)return null;
   if(row.start!==start||row.end!==end)continue;
   if(row.key!=='category'&&row.key!=='subcategory')return null;

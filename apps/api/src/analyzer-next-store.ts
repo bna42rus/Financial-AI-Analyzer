@@ -1803,7 +1803,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         dependencies,statementFiles,recurringAdmission.observed.lineageDigest,recognitionWorkBudget(deadline,()=>performance.now()))))
         return fail('DEPENDENCY_UNAVAILABLE');
       if(selectedCategory&&(!categoryModule||!categoryAdmission||issuedSource?.status!=='issued'||categoryAdmission.source!==issuedSource.source||
-        !categoryModule.expenseCategoryGrantCurrent(categoryAdmission,basis)||!await categoryModule.activeRecognitionExpenseCategory(db,userId,categoryAdmission,staged)||
+        !categoryModule.expenseCategoryGrantCurrent(categoryAdmission,basis)||!await categoryModule.activeRecognitionExpenseCategory(db,userId,categoryAdmission,staged,basis)||
         !await recognitionHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
       if(selectedAmount&&(!amountAdmission||issuedSource?.status!=='issued'||amountAdmission.source!==issuedSource.source||
        !await recognitionExpenseLoanHasNoCommercialRows(db,userId,body.id)))return fail('AI_STATE_CHANGED');
@@ -1878,7 +1878,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        const prior=await reader!.readPublicationHead(db,active);
        const fresh=prior&&await reader!.exactNativeEditParent(db,active,prior,basis,recognitionWorkBudget(deadline,()=>performance.now()));
        const edit=fresh&&(depositEdit.mode==='percentage_base_edit'?
-        percentageModule?.percentageEditDelta(fresh.node,depositEdit.node.parameters?.['scenario.percent']):
+        percentageModule?.percentageEditDelta(fresh.node,depositEdit.node.parameters?.['scenario.percent'],true):
         depositModule?.depositEditDelta(fresh.node));
        if(!fresh||fresh.planDigest!==depositEdit.parent.planDigest||!isDeepStrictEqual(edit,depositEdit.node))return fail('AI_STATE_CHANGED');
        consumed=active;

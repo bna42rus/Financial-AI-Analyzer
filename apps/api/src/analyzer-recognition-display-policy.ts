@@ -1,3 +1,5 @@
+import {hasRecognitionJointPurchasePeriod,recognitionJointPurchasePeriodAnswer} from './analyzer-recognition-joint-purchases.ts';
+import {hasRecognitionSharedLedgerPeriod,recognitionSharedLedgerPeriodAnswer} from './analyzer-recognition-shared-ledger-period.ts';
 import {recognitionPhysicalFlowMetadata} from './analyzer-recognition-physical-flow.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
@@ -28,6 +30,15 @@ const compatibility = new Map<string, readonly MetadataAdapter[]>([
  * query/analysis is simply an exact projection of its one verified fact. */
 export function verifiesRecognitionDisplayMetadata(answer: Answer, execution: Execution | null): boolean {
   if (answer.proposal !== undefined || answer.widget !== undefined || answer.result !== undefined) return false;
+  if(hasRecognitionJointPurchasePeriod(execution)){
+    const expected=recognitionJointPurchasePeriodAnswer(execution);
+    return !!expected&&isDeepStrictEqual(answer,expected);
+  }
+  if(hasRecognitionSharedLedgerPeriod(execution)){
+    const expected=recognitionSharedLedgerPeriodAnswer(execution);
+    return !!expected&&isDeepStrictEqual(answer,expected);
+  }
+
   // Report/1 is bounded and not recursively executable. Even a future
   // renderer must not pass a legacy drill-down or context through a section.
   const sections = answer.report?.sections;

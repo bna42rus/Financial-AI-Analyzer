@@ -15,13 +15,14 @@ import {createServer} from '../src/server.ts';
 import type {Config} from '../src/types.ts';
 import {postgresFixture} from './postgres.ts';
 import {beginLocalRecognitionHttpObservation} from './recognition-independent-http-evidence.ts';
-import {installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
+import {gradePublic10aReadEffects,installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
 import {readPublicCandidateInputs,selectedPublicCandidates,selectedPublicReadDialogues,candidateDataset,candidateArchiveCalendarSupported,originalArchiveCalendarCase,publicCandidatesDatasetPin,publicCandidatesFactsPin} from './recognition-public-10a-candidate-input.ts';
 import {public10aCandidates,public10aCaseAddress,public10aSignInAddress} from './recognition-public-10a-selection.ts';
 import {inspectArchiveCalendar} from './recognition-public-10a-archive-calendar.ts';
 import {provisionPublicCandidate} from './recognition-public-10a-candidate-seed.ts';
 import {observePublicCandidateDialogue} from './recognition-public-10a-candidate-dialogue.ts';
 import {deterministicRecognitionOperations} from '../src/analyzer-next-store.ts';
+import {inspectPublicCandidateLiteralZeroBase,literalZeroBaseDiagnosticLane} from './recognition-public-10a-candidate-zero-base.ts';
 import {inspectPublicCandidateLiteralPercent,literalPercentDiagnosticLane} from './recognition-public-10a-candidate-percent.ts';
 const fail=(reason:string):never=>{throw Error(reason);};
 const metadata={version:'cashneuro-public-candidate-local/1',admission:'BLOCKED',paidCalls:0,grader:'NOT_RUN',
@@ -114,7 +115,7 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
    const id=rows[0]?.requestId;if(id)stages.set(id,rows);
   },dialogue?deterministicRecognitionOperations:undefined));
   const app=server;
-  const literalTcp=dialogue||selected[0]?.lane===literalPercentDiagnosticLane;
+  const literalTcp=dialogue||selected[0]?.lane===literalPercentDiagnosticLane||selected[0]?.lane===literalZeroBaseDiagnosticLane;
   if(literalTcp)await app.fastify.listen({host:loopback,port:0});
   const address=literalTcp?app.fastify.server.address():null;
   if(literalTcp&&(!address||typeof address==='string'||address.address!==loopback||address.family!=='IPv4'||address.port<1))
@@ -178,14 +179,17 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
    const response=await call('/finance/analyzer-task',payload,address,cookie);
    if(attempts!==0)return fail('PROVIDER_FORBIDDEN');
    await scope();
-   const literal=row.lane===literalPercentDiagnosticLane;
+   const literal=row.lane===literalPercentDiagnosticLane,zeroBase=row.lane===literalZeroBaseDiagnosticLane;
    if(response.statusCode!==200){
     outcomes.push({caseId:row.id,status:'HTTP_NOT_CAPTURED',httpStatus:response.statusCode,
-     ...(literal?{literalEvidence:'TYPED_LITERAL_EVIDENCE_NOT_CAPTURED'}:{})});continue;
+     ...(literal?{literalEvidence:'TYPED_LITERAL_EVIDENCE_NOT_CAPTURED'}:{}),
+     ...(zeroBase?{zeroBaseEvidence:'TYPED_ZERO_BASE_EVIDENCE_NOT_CAPTURED'}:{})});continue;
    }
    const observed=await finish(response,stages.get(payload.id));stages.delete(payload.id);
    const effects=await finishEffects(observed.evidence);
    if(observed.financialAfterHash!==observed.financialBeforeHash)return fail('UNEXPECTED_EFFECT');
+   const exactZeroEffects=zeroBase&&gradePublic10aReadEffects({...observed.evidence.effects,readOnlyAttestation:effects},
+    {...observed.evidence,financialBeforeHash:observed.financialBeforeHash,financialAfterHash:observed.financialAfterHash})==='PASS';
    const {request,stageJournal,selectionCoverage,execution}=observed.evidence;
    const frozenClockMatches=Date.parse(request.clock)===Date.parse(fixture.clock)&&request.timezone===fixture.timezone;
    const contributorIds=selectionCoverage?.operationIds;
@@ -195,7 +199,8 @@ async function run([inputDir, mode,_sha,datasetFlag,...ids]:string[]){
     structuralEvidenceCaptured:!!observed.evidence.semantic&&!!observed.evidence.plan,executionCaptured:execution!==undefined,
     contributorEvidence:contributorIds?'ACTUAL_AUTHORIZED_ROWS_ONLY':'NOT_CAPTURED',
     contributorCount:contributorIds?.length??null,financialTablesUnchanged:true,readEffectsCaptured:!!effects,
-    ...(literal?{literalEvidence:inspectPublicCandidateLiteralPercent(text,observed.evidence,!!effects),usesArchivedClock:false}:{})});
+    ...(literal?{literalEvidence:inspectPublicCandidateLiteralPercent(text,observed.evidence,!!effects),usesArchivedClock:false}:{}),
+    ...(zeroBase?{zeroBaseEvidence:inspectPublicCandidateLiteralZeroBase(text,observed.evidence,exactZeroEffects),usesArchivedClock:false}:{})});
   }
   return {...metadata,status:'DIAGNOSTIC_NOT_ACCEPTED',dataset,rows:{actor:seal.rows,foreign:otherSeal.rows},
    coverage:'ARCHIVED_INTERVAL_NOT_ATTESTED',exactClock:'NOT_ATTESTED',workspaceRowsBound:true,foreignRowsExcludedByRls:true,

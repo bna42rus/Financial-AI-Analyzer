@@ -369,8 +369,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     recurringAnswer={...stored.reply.answer,text:inverse.answer.text};
    }finally{retireRecognitionExtractionSource(refreshed.source);}
   }
-  const hasCategory=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-expense-category'||n.id==='ledger-category-children'))||
-    !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&(o.fact.provenance.locator==='ledger.expense_category_observation/1'||o.fact.provenance.locator==='ledger.expense_category_observation/2'||o.fact.provenance.locator==='ledger.expense_subcategory_observation/1'||o.fact.provenance.locator==='ledger.expense_subcategory_breakdown/1'||o.fact.provenance.locator==='ledger_subject.category_children/1')));
+  const hasCategory=stored.staged.outcomes.some(o=>o.nodes?.some(n=>n.id==='ledger-expense-category'||n.id==='ledger-category-children'||n.id==='ledger-category-origin'))||
+    !!stored.staged.execution?.outputs.some(r=>r.outputs.some(o=>o.fact.quality!=='unavailable'&&(o.fact.provenance.locator==='ledger.expense_category_observation/1'||o.fact.provenance.locator==='ledger.expense_category_observation/2'||o.fact.provenance.locator==='ledger.expense_subcategory_observation/1'||o.fact.provenance.locator==='ledger.expense_subcategory_breakdown/1'||o.fact.provenance.locator==='ledger_subject.category_children/1'||o.fact.provenance.locator==='ledger_subject.category_origin/1')));
   if(hasCategory!==Object.hasOwn(row.expected,'expenseCategoryAdapter'))return fail('AI_STATE_CHANGED');
   if(hasCategory){
    if(!matchesRecognitionExpenseLoanFixture(categoryFixture,scope,row.id,recordedSourceDigest)||checked.calls.length||
@@ -387,7 +387,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    try{
     const exact=m.bindRecognitionExpenseCategoryGrant(refreshed.source,recordedBasis,b);
     const inverse=exact&&m.recognitionExpenseCategoryAnswer(stored.staged,exact);
-    if(!exact||!await m.activeRecognitionExpenseCategory(db,userId,exact,stored.staged)||!inverse||
+    if(!exact||!await m.activeRecognitionExpenseCategory(db,userId,exact,stored.staged,recordedBasis)||!inverse||
      !m.verifiesRecognitionExpenseCategoryDependencies(stored.staged,deps,[...statementFiles].sort(),recordedBasis)||
      !isDeepStrictEqual(stored.reply.answer,{...inverse,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
      return fail('AI_STATE_CHANGED');
@@ -446,6 +446,16 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
+  const scopedMulti=stored.staged.execution?.outputs.find(root=>root.id.startsWith('shared-ledger-period-')||root.id.startsWith('joint-purchase-period-'));
+  if(scopedMulti){
+   const expected=scopedMulti.id.startsWith('shared-ledger-period-')?
+    (await import('./analyzer-recognition-shared-ledger-period.ts')).recognitionSharedLedgerPeriodAnswer(stored.staged.execution):
+    (await import('./analyzer-recognition-joint-purchases.ts')).recognitionJointPurchasePeriodAnswer(stored.staged.execution);
+   if(!expected||!currentLedgerWindowPolicy||checked.calls.length||stored.reply.result.understandingCalls!==0||
+      recordedBasis.checkpointHead!==null||recordedBasis.checkpointMac!==null||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
+      !isDeepStrictEqual(stored.reply.answer,{...expected,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
+    return fail('AI_STATE_CHANGED');
+  }
   const verified={checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,
    recordedSourceLength:row.request.body.text.length,recordedBasis,expected:row.expected,currentLedgerWindowPolicy,sectionReportLabel,recurringAnswer,
    recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies,
@@ -679,7 +689,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const prior=await readPublicationHead(db,pin);
   const parent=prior&&await percentageEditParent(db,pin,prior,child.recordedBasis,budget);
   const actual=api.exactRecognitionPercentageReply(child.stored.staged,child.stored.reply,child.recordedBasis,child.recordedBasisDigest,budget);
-  return !!parent&&!!actual&&isDeepStrictEqual(actual.node,api.percentageEditDelta(parent.node,actual.parameters['scenario.percent']));
+  return !!parent&&!!actual&&isDeepStrictEqual(actual.node,api.percentageEditDelta(parent.node,actual.parameters['scenario.percent'],actual.share!==null));
  };
  // Separate display authority for the one active deferred child. The
  // parent may be opened only at its authenticated immediate pin; no history scan.

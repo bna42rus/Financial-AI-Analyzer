@@ -252,6 +252,15 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
    assert.deepEqual(answer.calculation.input,{kind:'percentage',baseRubles:rubles,percent});
    assert.equal(answer.calculation.metrics.find((m:{metricId:string})=>m.metricId==='share').value,share);
    assert.equal(Object.hasOwn(answer,'proposal'),false);
+   assert.doesNotMatch(accepted.body,/percentage\.share|history\.value|referenceEligible|inputDigest/u);
+   const privateFacts=await pg.owner.query(`SELECT request_id,receipt->'result'->'staged'->'execution'->'outputs'->0->'outputs' AS facts
+    FROM finance.assistant_run WHERE user_id=$1 AND request_id IN ($2,$3)`,['recognition-payer',parent.id,child.id]);
+   const originalFacts=privateFacts.rows.find(r=>r.request_id===parent.id)?.facts;
+   const amendedFacts=privateFacts.rows.find(r=>r.request_id===child.id)?.facts;
+   assert.deepEqual(originalFacts?.map((row:{key:string})=>row.key),['result.display']);
+   assert.deepEqual(amendedFacts?.map((row:{key:string})=>row.key),['result.display','percentage.share']);
+   assert.equal(amendedFacts[1].fact.quality,'exact');assert.equal(amendedFacts[1].fact.value,share);
+   assert.equal(amendedFacts[1].fact.type,'money');assert.equal(amendedFacts[1].fact.provenance.unit,'RUB');
    const row=await pg.owner.query("SELECT expected->>'depositEdit' AS version,expected->>'checkpointHead' AS parent FROM finance.analyzer_task_request WHERE id=$1",[child.id]);
    assert.deepEqual(row.rows,[{version:'cashneuro-recognition-percentage-base-edit/1',parent:parent.id}]);
    const open=async()=>{
