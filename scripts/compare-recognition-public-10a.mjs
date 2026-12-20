@@ -64,7 +64,7 @@ function viewOf(o,b){
  const state=o.outcome==='BLOCKED'?(o.reason==='NO_VERIFIED_LOCAL_ROUTE'?'CAPTURED_WITHOUT_VERIFIED_ROUTE':o.reason):
   o.route==='local'?'VERIFIED_LOCAL_ROUTE':o.reason;
  return {family:b.capability,state,observed:observed(state),local:state==='VERIFIED_LOCAL_ROUTE',
-  failed:o.failed?new Set(o.failed):null,findings:o.diagnostic?.findings??[]};
+  failed:o.failed?new Set(o.failed):null,findings:o.diagnostic?.findings??[],witness:o.diagnostic?.witness??null};
 }
 
 function verifiedSnapshot(ref,s,input){
@@ -110,6 +110,13 @@ function verifiedSnapshot(ref,s,input){
    plannedNonlocalTurnsByLane:toObject(new Map(Object.entries(p.coverage.lanes).filter(([lane])=>lane!==local).map(([lane,v])=>[lane,v.turns]))),
    recordedRouteStates:readyReport.observation.httpRoutes,
    originalAssertions:{...readyReport.originalAssertions.local,notCharged:readyReport.originalAssertions.notCharged}}};
+}
+
+// Shared exact local snapshot intake for a targeted diagnostic. Do not mix
+// these rows with another target or expose archive/result values.
+export function verifiedPublic10aHistoricalSnapshot(ref,input){
+ const scope=verifiedPlan(ref,input);
+ return {scope,snapshot:verifiedSnapshot(ref,scope,input)};
 }
 
 const counters=()=>({pairedReceiptTurns:0,jointlyObserved:0,previousObserved:0,currentObserved:0,observationGains:0,observationLosses:0,
@@ -207,7 +214,7 @@ export function parsePublic10aCompareArgs([packageFlag,archive,priorFlag,...args
  for(const side of [previous,current])need(sha64(side[0])&&side.slice(1).every(p=>isAbsolute(p)),'USAGE');
  return {archive,previous,current};
 }
-function assertLocalCommit(t){
+export function assertLocalCommit(t){
  need(exact(t,['sha','tree'])&&sha40(t.sha)&&sha40(t.tree),'TARGET_GIT_OBJECT_MISMATCH');
  const repository=fileURLToPath(new URL('../',import.meta.url));
  try{

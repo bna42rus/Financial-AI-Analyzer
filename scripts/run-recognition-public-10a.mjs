@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {public10aGapResultVersion,validPublic10aGapResult} from './recognition-public-10a-gap-contract.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const approved='e5f68ef0ed1c51155596038478a75ebdefc388e131c2d54a121174f74caa964d';
@@ -109,11 +110,11 @@ export function parseRecognitionOfflineArguments(args){
   if(dataset!=='standard_ledger'||rest.length!==2||rest[1]!==publicIsolatedRefreshCase)return error('PUBLIC_10A_OPERATOR_USAGE');
   return {filename:args[1],dataset,cases:[rest[1]],isolatedBankRefresh:true};
  }
- if(rest[0]==='--observe-owned-output-choice'){
+ if(['--observe-owned-output-choice','--observe-gap-results'].includes(rest[0])){
   const cases=rest.slice(1);
   if(dataset!=='standard_ledger'||!cases.length||cases.length>16||cases.some(id=>!ref.test(id))||new Set(cases).size!==cases.length)
    return error('PUBLIC_10A_OPERATOR_USAGE');
-  return {filename:args[1],dataset,cases,ownedOutputDiagnostic:true};
+  return {filename:args[1],dataset,cases,...(rest[0]==='--observe-owned-output-choice'?{ownedOutputDiagnostic:true}:{gapDiagnostic:true})};
  }
  const browserProfile=rest[0]==='--browser-through=mobile'?'mobile':rest[0]==='--browser-through'?'desktop':undefined;
  const browserThrough=browserProfile!==undefined;if(browserThrough)rest.shift();
@@ -205,7 +206,7 @@ export function matchesPublicOwnedOutputDiagnostic(report,sha,tree,cases){
  return signed===report.signedClarificationTurns&&held===report.heldFollowUpTurns;
 }
 
-function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly,isolatedBankRefresh,ownedOutputDiagnostic}){
+function runApproved({filename,dataset,cases,replayDirectory,browserThrough,browserProfile,firstTurnOnly,isolatedBankRefresh,ownedOutputDiagnostic,gapDiagnostic}){
  if(!localRecognitionPostgres(process.env.SECURITY_TEST_DATABASE_URL))error('PUBLIC_10A_LOCAL_DISPOSABLE_PG_REQUIRED');
  const api=join(root,'apps','api');
  return withPinned10AInputs(filename,(fixtures,base)=>{
@@ -224,8 +225,16 @@ function runApproved({filename,dataset,cases,replayDirectory,browserThrough,brow
    return report;
   }
   const rendered=run(process.execPath,['--import','tsx','test/run-recognition-public-10a.ts',
-   fixtures,output,'--dataset='+dataset,...(isolatedBankRefresh?['--isolated-bank-refresh']:ownedOutputDiagnostic?['--observe-owned-output-choice']:[]),...cases],{cwd:api});
+   fixtures,output,'--dataset='+dataset,...(isolatedBankRefresh?['--isolated-bank-refresh']:ownedOutputDiagnostic?['--observe-owned-output-choice']:gapDiagnostic?['--observe-gap-results']:[]),...cases],{cwd:api});
   if(rendered.status!==0)failure(rendered,'PUBLIC_10A_OFFLINE_RUNTIME_FAILED');
+  if(gapDiagnostic){
+   const report=json(rendered.stdout,public10aGapResultVersion);
+   const head=run('git',['rev-parse','--verify','HEAD^{commit}'],{cwd:root});
+   const tree=run('git',['rev-parse','--verify','HEAD^{tree}'],{cwd:root});
+   if(head.status!==0||tree.status!==0||!validPublic10aGapResult(report,{sha:head.stdout.trim(),tree:tree.stdout.trim()},cases))
+    error('PUBLIC_10A_GAP_RESULT_UNATTESTED');
+   return report;
+  }
   if(ownedOutputDiagnostic){
    const report=json(rendered.stdout,'cashneuro-public-10a-owned-output-opening/1');
    const head=run('git',['rev-parse','--verify','HEAD^{commit}'],{cwd:root});

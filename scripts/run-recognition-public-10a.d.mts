@@ -20,6 +20,7 @@ export function parseRecognitionOfflineArguments(args: string[]): {
   firstTurnOnly?: true;
   isolatedBankRefresh?: true;
   ownedOutputDiagnostic?: true;
+  gapDiagnostic?: true;
 };
 export function withPinned10AInputs<T>(filename:string, callback:(publicDirectory:string, privateRoot:string)=>T):T;
 export function matchesPublicOwnedOutputDiagnostic(report:unknown,sha:string,tree:string,cases:readonly string[]):boolean;

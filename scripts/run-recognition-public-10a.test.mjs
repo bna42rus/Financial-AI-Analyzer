@@ -158,3 +158,11 @@ test('owned format choice diagnostics accept only a bounded standard-ledger firs
   {...report,outcomes:[{...x,calculation:{}}]},{...report,outcomes:[{...x,status:'CAPTURED_NOT_GRADED'}]},
  ])assert.equal(matchesPublicOwnedOutputDiagnostic(value,sha,tree,[id]),false);
 });
+
+test('signed outcome gap probe cannot change dataset, clock, dependencies or turn at the CLI',()=>{
+ const flag='--observe-gap-results',id='standard-ledger-deep-analytics/category-growth-comparison-baseline',args=['--package','/archive.zip',flag,id];
+ assert.deepEqual(parseRecognitionOfflineArguments(args),{filename:'/archive.zip',dataset:'standard_ledger',cases:[id],gapDiagnostic:true});
+ for(const bad of [[...args,'--turn=2'],[...args,'--clock=2026-10-01'],[...args,id],
+  [...args.slice(0,2),'--dataset=credit_ledger',flag,id],[...args,'--observe-owned-output-choice'],
+ ])assert.throws(()=>parseRecognitionOfflineArguments(bad),/PUBLIC_10A_OPERATOR_USAGE/u);
+});

@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {comparePublic10aDiagnostics,parsePublic10aCompareArgs,readPublic10aComparisonSnapshot} from './compare-recognition-public-10a.mjs';
 import {preparePlan} from './plan-recognition-public-10a.mjs';
+import {parsePublic10aTriageArguments,triagePublic10aDiagnostics,public10aHistoricalTriageKind,public10aAssertionDomain} from './triage-recognition-public-10a.mjs';
+import {validPublic10aGapResult} from './recognition-public-10a-gap-contract.mjs';
 import {public10aReadiness} from './recognition-public-10a-readiness.mjs';
 
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -188,4 +190,56 @@ test('read-only intake requires canonical owner-private files with no pending in
   renameSync(inside,outside);symlinkSync(outside,inside);
   assert.throws(()=>readPublic10aComparisonSnapshot(anArgs),/RECEIPT_FILE_SCOPE/u);
  }finally{rmSync(folder,{recursive:true,force:true});}
+});
+
+test('targeted historical triage does not convert an unverified notice, missing route, or failed path into a root cause',()=>{
+ const committed=findings=>({witness:'VERIFIED_COMMITTED_CAPTURE',findings});
+ const verified={...good,route:undefined,reason:'VERIFIED_CLARIFICATION_ONLY'};
+ const m=snapshot(oldTarget,false,['balances','ledger-detail'],{'ledger/dialogue':[
+  {...noProof,diagnostic:committed(['SIGNED_CLARIFICATION_WITNESS_ABSENT'])},
+  {outcome:'BLOCKED',reason:'PRIOR_TURN_UNAVAILABLE',diagnostic:{witness:'PREDECESSOR_NOT_RUN',findings:['EARLIER_TURN_NOT_VERIFIED']}},
+ ],'ledger/short':[verified],'balances/first':[{...bad,diagnostic:committed(['SIGNED_WINDOW_NOT_CERTIFIED'])}]});
+ const r=triagePublic10aDiagnostics(reference,m,['ledger-detail','balances','special']);
+ assert.deepEqual(r.historical.cohorts[0].byEvidence,{NO_PROVED_ROUTE:1,HELD_PREDECESSOR:1,HISTORICAL_VERIFIED_CLARIFICATION_ONLY:1});
+ assert.deepEqual(r.historical.cohorts[1].byEvidence,{HISTORICAL_SIGNED_WITHHOLDING:1});
+ assert.deepEqual(r.historical.cohorts[2].heldByLane,{SPECIAL_EXECUTION_NOT_SUPPORTED:1});
+ assert.equal(r.historical.failedOriginalPathPresence,'NOT_ATTESTED_IN_HISTORICAL_RECEIPTS');
+ assert.equal(r.currentWitness,null);
+ assert.equal(public10aHistoricalTriageKind(local,{state:'VERIFIED_LOCAL_ROUTE',findings:[],witness:null}),'CAPTURED_LOCAL_ROUTE_RESULT_NOT_ATTESTED_HERE');
+ assert.equal(public10aHistoricalTriageKind(local,undefined),'LOCAL_BATCH_NOT_RECORDED');
+ assert.equal(public10aAssertionDomain('answer.result.points'),'PRESENTATION');
+ assert.equal(public10aAssertionDomain('answer.analysis.value'),'VALUE_OR_RESULT_FACT');
+ assert.throws(()=>triagePublic10aDiagnostics(reference,m,['candidate-family-7']),/UNKNOWN_OR_NON_MIGRATION_COHORT/u);
+});
+
+test('current result path witness remains separate, is scoped to exact opened turn and unchanged original predicate',()=>{
+ const target=newTarget,o={caseId:'ledger/dialogue',turn:1,heldFollowUpTurns:1,fixtureSha256:fixture,legacyExpectedStatus:'completed',
+  kind:'SIGNED_REACHED_RESULT',httpStatus:200,nativeStatus:'partial',failedPaths:[{check:checkId,path:'answer.value',op:'eq',observation:'PATH_ABSENT'}]};
+ const report={version:'cashneuro-public-10a-signed-result-gap/1',analysisOnly:'NOT_ACCEPTANCE_EVIDENCE',
+  dataset:'standard_ledger',scope:'GROUPED_MONTH_OPENING_ONLY',transport:'LOOPBACK_HTTP_TCP',formal10A:'NOT_RUN',formalT8:'NOT_RUN',
+  closed10B:closed,admission:'BLOCKED',protectedStateUnchanged:true,providerCalls:0,paidCalls:0,legacyAssertionsCredited:0,
+  target:{...target,...runtimePins},outcomes:[o]};
+ const overlay={report,target,digest:'a'.repeat(64)};
+ assert.equal(validPublic10aGapResult(report,target,[o.caseId]),true);
+ const without=triagePublic10aDiagnostics(reference,previous(),['ledger-detail']);
+ const withCurrent=triagePublic10aDiagnostics(reference,previous(),['ledger-detail'],overlay);
+ assert.deepEqual(without.historical,withCurrent.historical);
+ assert.equal(withCurrent.currentWitness.target.sha,target.sha);
+ assert.equal(withCurrent.currentWitness.rows[0].failedPaths[0].observation,'PATH_ABSENT');
+ assert.equal(withCurrent.currentWitness.legacyAssertionsCredited,0);
+ for(const bad of [
+  {...o,turn:2},{...o,heldFollowUpTurns:0},{...o,fixtureSha256:'2'.repeat(64)},
+  {...o,failedPaths:[{...o.failedPaths[0],path:'answer.blah'}]},
+  {...o,failedPaths:[{...o.failedPaths[0],value:'must never export'}]},
+ ])assert.throws(()=>triagePublic10aDiagnostics(reference,previous(),['ledger-detail'],{...overlay,report:{...report,outcomes:[bad]}}),
+  /CURRENT_WITNESS_SCOPE|CURRENT_ORIGINAL_SCOPE_CHANGED|CURRENT_ASSERTION_CHANGED/u);
+ assert.throws(()=>triagePublic10aDiagnostics(reference,previous(),['ledger-detail'],{...overlay,target:oldTarget}),/CURRENT_WITNESS_SCOPE/u);
+ assert.throws(()=>triagePublic10aDiagnostics(reference,previous(),['balances'],overlay),/CURRENT_ORIGINAL_SCOPE_CHANGED/u);
+});
+test('triage command requires bounded explicit original cohorts and nonlive snapshot paths',()=>{
+ const args=['--package','/archive.zip','--snapshot','1'.repeat(64),'/plan','/index','/ready','/receipts','--cohort','ledger-detail'];
+ assert.deepEqual(parsePublic10aTriageArguments(args).cohorts,['ledger-detail']);
+ for(const bad of [[...args,'--force'],[...args,'--cohort','ledger-detail'],[...args,'--current-witness','1'.repeat(64),'relative'],
+  args.map(x=>x==='/plan'?'https://example.test/plan':x),[...args,'--private-corpus','/closed']])
+  assert.throws(()=>parsePublic10aTriageArguments(bad),/TRIAGE_USAGE/u);
 });

@@ -32,6 +32,7 @@ import { beginLocalRecognitionHttpObservation } from './recognition-independent-
 import { inspectAuthenticSavedView } from './recognition-saved-view-diagnostic.ts';
 import {public10aCapturedBlocker,public10aHttpBlocker,public10aOfflineHold} from './recognition-public-10a-blockers.ts';
 import {admitPublic10aIsolatedRefresh,observePublic10aIsolatedRefresh} from './recognition-public-10a-isolated-refresh.ts';
+import {observePublic10aGapResults} from './recognition-public-10a-gap-result.ts';
 import {observePublicOwnedOutputChoices} from './recognition-public-10a-owned-output.ts';
 import {isPublicDiagnosticHttpPath,publicDiagnosticLoopback,publicDiagnosticPost,type PublicDiagnosticHttpPath} from './recognition-public-10a-loopback.ts';
 import {isolatedSyntheticCreditPostgres} from './run-recognition-synthetic-credit-cohort.ts';
@@ -62,12 +63,14 @@ async function run(args:string[]){
   if(!public10aSealedDataset(dataSet))throw Error('PUBLIC_10A_DATASET_INVALID');
   const selectedSpecial=rest[0]==='--isolated-bank-refresh';if(selectedSpecial)rest.shift();
   const ownedOutputDiagnostic=!selectedSpecial&&rest[0]==='--observe-owned-output-choice';if(ownedOutputDiagnostic)rest.shift();
-  if(ownedOutputDiagnostic&&(dataSet!=='standard_ledger'||rest.length>16))throw Error('PUBLIC_10A_OWNED_OUTPUT_SCOPE_DENIED');
+  const gapDiagnostic=!selectedSpecial&&!ownedOutputDiagnostic&&rest[0]==='--observe-gap-results';if(gapDiagnostic)rest.shift();
+  const firstTurnDiagnostic=ownedOutputDiagnostic||gapDiagnostic;
+  if(firstTurnDiagnostic&&(dataSet!=='standard_ledger'||rest.length>16))throw Error('PUBLIC_10A_OWNED_OUTPUT_SCOPE_DENIED');
   const {cases,standardInventory,selectedDatasetInventory}=loadPublic10ALedgerCases(publicDir!,rest,dataSet),notes:unknown[]=[];
   const admitted=selectedSpecial?admitPublic10aIsolatedRefresh(cases.length===1?cases[0]!.turns:[],cases[0]?.blocked??null,dataSet):null;
-  if(!admitted&&!ownedOutputDiagnostic&&cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
+  if(!admitted&&!firstTurnDiagnostic&&cases.every(c=>c.blocked))return {version:'cashneuro-public-10a-runtime/1',target:identity,paidCalls:0,observedTurns:0,
     admission:'BLOCKED',standardInventory,selectedDatasetInventory,outcomes:cases.map(c=>({caseId:c.caseId,outcome:'BLOCKED',reason:c.blocked,diagnostic:public10aOfflineHold(c.blocked??'')}))};
-  if(admitted||ownedOutputDiagnostic)await isolatedSyntheticCreditPostgres();
+  if(admitted||firstTurnDiagnostic)await isolatedSyntheticCreditPostgres();
   const source=(await assistantRuntimeManifest()).sourceSha256;
   const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=token()+'!Aa';
   let attempts=0,app:Awaited<ReturnType<typeof createServer>>|undefined;
@@ -105,7 +108,7 @@ async function run(args:string[]){
     },ownedOutputDiagnostic?{writeOwnedChoiceClarification:true}:deterministicRecognitionOperations));
     const server=app;
     let post:((url:PublicDiagnosticHttpPath,payload:Record<string,unknown>,cookie?:string)=>ReturnType<typeof publicDiagnosticPost>)|undefined;
-    if(ownedOutputDiagnostic){
+    if(firstTurnDiagnostic){
       await server.fastify.listen({host:publicDiagnosticLoopback,port:0});
       const a=server.fastify.server.address();
       if(!a||typeof a==='string'||a.address!==publicDiagnosticLoopback||a.family!=='IPv4'||a.port<1)
@@ -145,6 +148,14 @@ async function run(args:string[]){
       throw Error('PUBLIC_10A_NEUTRAL_CONTEXT_REQUIRED');
     const globalRevision:number=acknowledged.revision;
     const readEffects=await installPublic10aReadEffectsObserver(pg.owner);
+    if(gapDiagnostic){
+      if(!post||workspace.dataSet!=='standard_ledger')throw Error('PUBLIC_10A_GAP_RESULT_UNATTESTED');
+      const report=await observePublic10aGapResults({entries:cases,pg,actor,generation:workspace.generation,globalRevision,
+        key:config.wrappingKey,post,cookie,within,stages,readEffects,attempts:()=>attempts,
+        sealCurrent:async()=>(await inspect())?.sealSha256===workspace.sealSha256});
+      if(attempts||JSON.stringify(target())!==JSON.stringify(identity))throw Error('PUBLIC_10A_GAP_RESULT_UNATTESTED');
+      return {target:identity,...report};
+    }
     if(ownedOutputDiagnostic){
       if(!post||workspace.dataSet!=='standard_ledger')throw Error('PUBLIC_10A_OWNED_OUTPUT_SCOPE_DENIED');
       const report=await observePublicOwnedOutputChoices({entries:cases,pg,actor,generation:workspace.generation,globalRevision,
