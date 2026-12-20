@@ -7,13 +7,16 @@ import {statementCalendarReceiptVersion,statementSourceRowsDigest} from '../src/
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
 
 type Seed=Readonly<{fileId:string;accountId:string;from:string;through:string;rows:readonly unknown[]}>;
+const artificialWindows=new Set([
+ '2024-01-01/2024-01-31','2024-03-01/2024-03-31',
+ '2024-03-01/2024-03-10','2024-03-11/2024-03-31','2024-03-01/2024-03-18','2024-03-14/2024-03-31',
+]);
 /** Independent offline expectation for the chosen synthetic example only.
  * Existing receipt formatter, no reading or authenticating bank documents. */
 export async function recordIndependentSyntheticArchive(db:Pool,basis:{owner:string;generation:string},seeds:readonly Seed[],
  snaps:Awaited<ReturnType<typeof readRecognitionCalendarSnapshots>>,approval:Parameters<typeof openOperatorStatementArchive>[0],key:Uint8Array,evidence:string){
  for(const seed of seeds){
-  assert.match(seed.from,/^2024-0[13]-01$/u);
-  assert.match(seed.through,/^2024-0[13]-31$/u);
+  assert.ok(artificialWindows.has(seed.from+'/'+seed.through),'only the independently authored synthetic fixture windows');
   assert.equal(approval.sourceZone,'Europe/Moscow');
   const snapshot=snaps.get(seed.fileId)!;assert.ok(snapshot);assert.equal(snapshot.statement.accountId,seed.accountId);
   assert.equal(snapshot.statement.from,seed.from);assert.equal(snapshot.statement.through,seed.through);

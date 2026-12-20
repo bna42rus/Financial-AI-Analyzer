@@ -3,6 +3,7 @@ import {matchedCivilMonthPeriods} from '../../../packages/analyzer/src/civil-day
 import { evaluateChecks, parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
 import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import {baseMonthlyCost,rubAmount,rubAtoms,tokenCost} from '../../../packages/analyzer/src/cost.ts';
+import {customerCostShadowMonthVersion,inspectCustomerCostShadow} from './recognition-customer-cost-shadow.ts';
 import {analyzerCycle} from '../src/analyzer.ts';
 import {reserveAssistantCall,settleAssistantCall} from '../src/assistant-db-accounting.ts';
 import {reserveCost,settleCost} from '../src/analyzer-cost.ts';
@@ -4051,6 +4052,30 @@ const ownerLedgerSummary=(owner:string)=>within(owner,async db=>(await db.query(
   coalesce(sum(reserved_atoms) FILTER(WHERE state IN('reserved','unknown')),0)::text AS held
   FROM commerce.ai_cost_reservation GROUP BY step ORDER BY step`)).rows);
 const exactRub=(atoms:bigint)=>`${atoms/rubAtoms}.${String(atoms%rubAtoms).padStart(9,'0')}`;
+async function currentFixtureShadowMonth(a:string,b:string){
+ const {rows:[window]}=await pg.owner.query<Readonly<{month:string;timezone:string;startInclusive:string;endExclusive:string}>>(`
+  WITH zones(timezone,first) AS (VALUES ('UTC',1),('Europe/Moscow',2)), candidates AS (
+   SELECT z.*,date_trunc('month',min(c.created_at) AT TIME ZONE z.timezone) AS span
+   FROM zones z CROSS JOIN commerce.ai_cost_reservation c WHERE c.user_id IN($1,$2)
+   GROUP BY z.timezone,z.first
+   HAVING date_trunc('month',min(c.created_at) AT TIME ZONE z.timezone)=date_trunc('month',max(c.created_at) AT TIME ZONE z.timezone)
+  )
+  SELECT to_char(span,'YYYY-MM') AS month,timezone,
+    to_char((span AT TIME ZONE timezone) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS".000Z"') AS "startInclusive",
+    to_char(((span+interval '1 month') AT TIME ZONE timezone) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS".000Z"') AS "endExclusive"
+  FROM candidates ORDER BY first LIMIT 1`,[a,b]);
+ assert.ok(window,'short synthetic run must fit at least one of the explicit fixture calendars');
+ return {version:customerCostShadowMonthVersion,...window};
+}
+async function observeActiveCostShadow(owner:string,window:Awaited<ReturnType<typeof currentFixtureShadowMonth>>){
+ const db=await pg.finance.connect();
+ try{
+  await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  await db.query("SELECT set_config('app.user_id',$1,true)",[owner]);
+  return await inspectCustomerCostShadow(db,owner,window);
+ }finally{await db.query('ROLLBACK');db.release();}
+}
+
 
 // Provision previous usage in isolated Postgres via the real reserve/settle
 // functions, with a calibration-only fixture tariff so even one atom is exact.
@@ -4165,6 +4190,17 @@ test('recognition customer money boundary TCP: exact owner allowance, one-atom r
  assert.deepEqual(await availableMoneyAtoms(b.user),{base_remaining:String(quote-1n-unknownQuote),purchased_remaining:'0'});
  assert.deepEqual(await availableMoneyAtoms(a.user),{base_remaining:'0',purchased_remaining:'0'});
 
+ // Keep the new read observer outside application routing. The window is an
+ // explicit fixture calendar, not a policy selected from a user profile.
+ const calendar=await currentFixtureShadowMonth(a.user,b.user);
+ const shadowA=await observeActiveCostShadow(a.user,calendar),shadowB=await observeActiveCostShadow(b.user,calendar);
+ assert.ok(shadowA.status==='OBSERVED_LEDGER_NOT_POLICY'&&shadowB.status==='OBSERVED_LEDGER_NOT_POLICY',JSON.stringify({shadowA,shadowB}));
+ assert.equal(shadowA.combined.chargedAtoms,String(baseMonthlyCost+classification));
+ assert.equal(shadowA.combined.aboveReferenceCharged,true);assert.equal(shadowA.customerEntitlement.baseRemainingAtoms,'0');
+ assert.equal(shadowB.combined.chargedAtoms,String(usedB));assert.equal(shadowB.combined.unknownHeldAtoms,String(unknownQuote));
+ assert.equal(shadowB.combined.reservedAtoms,'0');assert.equal(shadowB.combined.hasUnresolvedHolds,true);
+ assert.equal(shadowB.customerEntitlement.baseRemainingAtoms,String(quote-1n-unknownQuote));
+
  // Even at/exact by owner and with a project hold, a proved local route
  // does not enter a quote, commercial claim, reservation or usage.
  for(const actor of [a,b]){
@@ -4179,6 +4215,13 @@ test('recognition customer money boundary TCP: exact owner allowance, one-atom r
  }
  assert.deepEqual((await pg.owner.query('SELECT spent_atoms::text,reserved_atoms::text FROM commerce.ai_project_budget WHERE project_id=$1',
   [shared.policy.projectId])).rows,[{spent_atoms:String(baseMonthlyCost+usedB+classification),reserved_atoms:String(unknownQuote)}]);
+ const priorStill=await accepted.call(),lostStill=await lost.call();
+ assert.equal(priorStill.status,200);assert.equal((await priorStill.json()).result.replayed,true);
+ assert.equal(lostStill.status,409);assert.match(JSON.stringify(await lostStill.json()),/ASSISTANT_DELIVERY_UNKNOWN/u);
+ assert.equal(accepted.quotes.n,1);assert.equal(accepted.sends.length,1);assert.equal(lost.quotes.n,1);assert.equal(lost.sends.length,1);
+ assert.deepEqual(await observeActiveCostShadow(a.user,calendar),shadowA);
+ assert.deepEqual(await observeActiveCostShadow(b.user,calendar),shadowB);
+
  assert.deepEqual(await Promise.all([financeHash(a.user),financeHash(b.user)]),before);assert.equal(legacyCalls,legacy);
 });
 
@@ -9281,4 +9324,93 @@ test('one scoped synthetic expense-to-percentage request uses exact historical-p
     assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
   assert.deepEqual([legacyCalls,mockCalls],providerBefore);
   assert.equal(await financeHash(user),before);
+});
+
+test('draft visible report percentage stages distinct authorized sections, and HTTP does not grant mixed publication',async t=>{
+  const {proveVisibleExpensePercentageCandidate,visibleExpensePercentagePreflight}=await import('./recognition-visible-report-percentage-candidate.ts');
+  const {runNextRecognitionPublicationRequest}=await import('../src/analyzer-next-store.ts');
+  const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+  const user='draft-visible-expense-percentage',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+  const localConfig={...config,assistantProvider:fixtureProvider('test/draft-visible-expense-percentage'),
+    analyzerNextEmails:[user+'@example.test']};
+  const authority=syntheticRecognitionCalendar(localConfig.assistantProvider!);
+  const server=await createServer(localConfig,createRecognitionHttpTestRuntime());t.after(()=>server.close());
+  const jan=await seedSinglePurchaseMonth(user,authority,'01','all');
+  await within(user,db=>seedSyntheticPurchaseMonth(db,user,authority,'03','one','-6700'));
+  await within(user,db=>seedSyntheticPurchaseMonth(db,user,authority,'05','all','-250000'));
+  const inspect=await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[user]);
+  assert.equal(inspect.rows.length,1);
+  const sessionId=inspect.rows[0]!.id;
+  const authorize=withNextPublicationSession(async db=>{
+    const checked=nextPublicationSessionGuard(authorize,user);assert.ok(checked);await checked(db);
+  },user,sessionId);
+  const initial=await financeHash(user),calls=[legacyCalls,mockCalls],requestIds:string[]=[];
+  const text=(first:string,second:string,index=1)=>'Рассчитай сумму расходов '+first+'; Подсчитай траты '+second+
+    '; Процент от суммы: сумма из раздела '+index+': итог отчёта, процент 12,5%.';
+  const j='за январь 2024 года',m='за март 2024 года',a='за апрель 2024 года',y='за май 2024 года';
+  const guarded=async(original:string)=>{
+    const body=await request(server,original,cookie,actor.generation);requestIds.push(body.id);
+    let result:Awaited<ReturnType<NonNullable<ReturnType<typeof visibleExpensePercentagePreflight>>['inspect']>>|undefined;
+    const stop=new Error('DRAFT_C26_OBSERVED_WITHOUT_PUBLICATION');
+    // Real application store/lease and authenticated synthetic database session.
+    // Callback never receives or calls an ersatz C10 publication implementation.
+    await assert.rejects(runNextRecognitionPublicationRequest(pg.finance,user,body,localConfig.assistantProvider!,randomBytes(32),
+      authorize,{certificate:null,credentials:undefined,fetcher:async()=>assert.fail('provider forbidden')},async context=>{
+        const work=recognitionWorkBudget(performance.now()+20_000);
+        const issued=await context.readRecognitionExtraction(work);assert.equal(issued.status,'issued');
+        const candidate=proveVisibleExpensePercentageCandidate(issued.source,context.basis,work);assert.ok(candidate);
+        const phase=visibleExpensePercentagePreflight(candidate,issued.source,context);assert.ok(phase);
+        result=await phase.inspect(work);
+        throw stop;
+      }),error=>error===stop);
+    assert.ok(result);return result;
+  };
+  const full=await guarded(text(j,y));
+  assert.equal(full.observed.status,'ok');
+  assert.deepEqual(full.observed.metrics,{invocations:3,materializations:1});
+  assert.deepEqual(full.observed.outputs.map(row=>row.id),['t1','t2','t3']);
+  assert.deepEqual(full.observed.outputs.map(row=>row.outputs[0]!.fact.quality),['exact','exact','exact']);
+  assert.deepEqual(full.causalFiles,jan.files);
+
+  for(const [second,quality] of [[m,'partial'],[a,'unavailable']] as const){
+    const sameSource=await guarded(text(second,j,2)),[other,selected,percent]=sameSource.observed.outputs.map(row=>row.outputs[0]!.fact);
+    assert.equal(sameSource.observed.status,'partial');
+    assert.deepEqual(sameSource.observed.metrics,{invocations:3,materializations:1});
+    assert.equal(other!.quality,quality);
+    if(other!.quality==='partial')assert.equal(other!.value,'6700');
+    else assert.equal('value' in other!,false);
+    assert.ok(selected?.quality==='exact'&&selected.value==='120001'&&selected.producer==='t2');
+    assert.ok(percent?.quality==='exact'&&!percent.referenceEligible&&percent.producer==='t3');
+    const calculation=percent.value as {input:{baseRubles:string};metrics:{metricId:string;value:string}[]};
+    assert.equal(calculation.input.baseRubles,'1200.01');
+    assert.equal(calculation.metrics.find(row=>row.metricId==='share')!.value,'15000');
+    assert.deepEqual(percent.provenance.sourceReceipts,[recognitionDigest(selected)]);
+    assert.deepEqual(sameSource.causalFiles,jan.files);
+  }
+  const runDenied=async(original:string)=>{
+    const refusal=await guarded(original),[source,sibling,child]=refusal.observed.outputs.map(row=>row.outputs[0]!.fact);
+    assert.equal(refusal.observed.status,'partial');
+    assert.deepEqual(refusal.observed.metrics,{invocations:2,materializations:0});
+    assert.notEqual(source!.quality,'exact');
+    assert.equal(sibling!.quality,'exact');
+    assert.deepEqual(child,{quality:'unavailable',reason:'dependency_unavailable'});
+    assert.deepEqual(refusal.causalFiles,[]);
+  };
+  await runDenied(text(m,j)); // Never borrow the exact sibling's 1 200,01 ₽.
+  const unmounted=await request(server,text(j,y),cookie,actor.generation);
+  const normal=await route(server,unmounted,cookie);
+  assert.equal(normal.statusCode,200,normal.body);
+  assert.equal(normal.json().result.planDigest,null);
+  assert.equal(normal.json().answer.report,undefined);
+  assert.equal(normal.json().answer.calculation,undefined);
+  assert.equal(normal.json().result.understandingCalls,0);
+  authority.forget(jan.files[0]!);
+  await runDenied(text(j,y));
+  assert.equal(await financeHash(user),initial);
+  assert.deepEqual([legacyCalls,mockCalls],calls);
+  for(const id of requestIds){
+    assert.equal(await messages(id),0,'preflight must not persist a mixed result');
+    for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+      assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+  }
 });

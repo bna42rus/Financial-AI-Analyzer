@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import type { PoolClient, PoolConfig } from 'pg';
 import { postgresFixture } from './postgres.ts';
+import {customerCostShadowMonthVersion,inspectCustomerCostShadow} from './recognition-customer-cost-shadow.ts';
 import { prepareFinance } from '../src/finance.ts';
 import { analyzerQuota } from '../src/analyzer.ts';
 import { createYandexTransport } from '../src/yandex-transport.ts';
@@ -165,4 +166,83 @@ test('metered ordinary project retains both user guards and immutable actual cos
  await pg.owner.query("SELECT commerce.set_customer_allowance(user_id,clock_timestamp(),access_end,1) FROM commerce.access_cycle WHERE user_id='first'");
  await assert.rejects(service.call(await request(),v=>v),/AI_USER_COST_EXHAUSTED/);
  assert.equal(paidCalls,2);
+});
+
+
+const oldUtcCostMonth={version:customerCostShadowMonthVersion,month:'2020-02' as const,timezone:'UTC',
+ startInclusive:'2020-02-01T00:00:00.000Z',endExclusive:'2020-03-01T00:00:00.000Z'};
+async function readCostShadow(role:Pool,owner:string,expected=owner){
+ const db=await role.connect();
+ try{
+  await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  await db.query("SELECT set_config('app.user_id',$1,true)",[owner]);
+  return await inspectCustomerCostShadow(db,expected,oldUtcCostMonth);
+ }finally{await db.query('ROLLBACK');db.release();}
+}
+
+test('cost shadow uses exact half-open dispatch month and one state per owner/request/step, never totals across scopes',async()=>{
+ const anchor='2020-01-01T00:00:00.000Z',project='test/cost-shadow-boundaries',shared=randomUUID();
+ const start='2020-02-01T00:00:00.000000Z',end='2020-03-01T00:00:00.000000Z';
+ await pg.owner.query('INSERT INTO commerce.ai_project_budget(project_id,period_start,period_end,limit_atoms) VALUES($1,$2,$3,1000000000000)',
+  [project,anchor,'2021-01-01T00:00:00.000Z']);
+ await pg.owner.query(`INSERT INTO commerce.ai_user_budget(user_id,anchor_at,period_start,limit_atoms)
+  VALUES('first',$1,$1,100000000000),('second',$1,$1,100000000000)`,[anchor]);
+ // Histories are test-owned synthetic immutable ledger records, not re-dated
+ // live rows. All states have the same valid atom basis, no double accounting
+ // from the five slots that deliberately reuse one request ID.
+ const price={version:'synthetic-shadow',currency:'RUB',inputRubPerMillion:'1000',outputRubPerMillion:'1000'};
+ async function provision(user:string,id:string,step:string,at:string,state:'settled'|'reserved'|'unknown'|'released',quote:number,actual?:number){
+  const usage=state==='settled'?'reported':state==='released'?'not_sent':'unknown';
+  const clientState=state==='settled'?'completed':state==='released'?'failed':state==='unknown'?'unknown':'sent';
+  const model='synthetic-shadow',reported=actual===undefined?null:actual*1000;
+  await pg.owner.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,model_version,
+   input_tokens,output_tokens,usage_state,anchor_at,period_start,created_at,dispatched_at)
+   VALUES($1,$2,$3,repeat('b',64),$4,'synthetic-shadow',$5,$6,$7,$8,$9,$10,$10,$11,$11)`,
+   [user,id,step,clientState,model,reported===null?null:model,reported,reported===null?null:0,usage,anchor,at]);
+  await pg.owner.query(`INSERT INTO commerce.ai_cost_reservation(user_id,request_id,step,project_id,project_period_start,anchor_at,period_start,
+   price,quoted_input_tokens,quoted_output_tokens,quoted_model_version,reserved_atoms,settled_atoms,reported_input_tokens,reported_output_tokens,
+   reported_model_version,state,created_at) VALUES($1,$2,$3,$4,$5,$5,$5,$6,$7,0,$8,$9,$10,$11,$12,$13,$14,$15)`,
+   [user,id,step,project,anchor,JSON.stringify(price),quote*1000,model,String(rubAmount(String(quote))),
+    actual!==undefined?String(rubAmount(String(actual))):state==='released'?'0':null,reported,reported===null?null:0,reported===null?null:model,state,at]);
+ }
+ // A reported provider overage is counted at actual cost, never clamped.
+ await provision('first',shared,'gate',start,'settled',59,60);
+ await provision('first',shared,'assistant_0','2020-02-29T23:59:59.999999Z','settled',40,40);
+ await provision('first',shared,'classification',start,'settled',1,1);
+ await provision('first',shared,'assistant_1',start,'reserved',3);
+ await provision('first',randomUUID(),'classification',start,'unknown',5);
+ await provision('first',shared,'assistant_2',start,'released',7);
+ await provision('first',randomUUID(),'assistant_0','2020-01-31T23:59:59.999999Z','unknown',51);
+ await provision('first',randomUUID(),'classification',end,'settled',300,300);
+ await provision('second',shared,'gate',start,'settled',2,2);
+ await pg.owner.query(`INSERT INTO commerce.ai_topup_order(user_id,id,units,price_minor,status,paid_at)
+  VALUES('second',$1,200,3900,'paid',now())`,[randomUUID()]);
+ const a=await readCostShadow(pg.finance,'first'),b=await readCostShadow(pg.finance,'second');
+ assert.ok(a.status==='OBSERVED_LEDGER_NOT_POLICY'&&b.status==='OBSERVED_LEDGER_NOT_POLICY',JSON.stringify({a,b}));
+ assert.equal(a.observation,'PAST_WINDOW');assert.equal(a.admission,'NOT_AUTHORITY');
+ assert.deepEqual(a.combined,{chargedAtoms:'101000000000',reservedAtoms:'3000000000',unknownHeldAtoms:'5000000000',
+  releasedAtoms:'0',occupiedAtoms:'109000000000',businessReferenceAtoms:'100000000000',aboveReferenceCharged:true,
+  aboveReferenceIncludingHolds:true,hasUnresolvedHolds:true});
+ assert.deepEqual(a.components.assistant,{settled:{rows:'2',atoms:'100000000000'},reserved:{rows:'1',atoms:'3000000000'},
+  unknown:{rows:'0',atoms:'0'},released:{rows:'1',atoms:'0'}});
+ assert.deepEqual(a.components.classification,{settled:{rows:'1',atoms:'1000000000'},reserved:{rows:'0',atoms:'0'},
+  unknown:{rows:'1',atoms:'5000000000'},released:{rows:'0',atoms:'0'}});
+ assert.equal(b.combined.occupiedAtoms,'2000000000');assert.equal(b.customerEntitlement.purchasedRemainingAtoms,'2000000000');
+ assert.equal(a.customerEntitlement.scope,'CURRENT_ACCESS_WINDOW_NOT_SHADOW_MONTH');
+ assert.ok(!JSON.stringify({a,b}).includes(shared)&&!JSON.stringify({a,b}).includes(project));
+ assert.deepEqual(await readCostShadow(pg.finance,'second','first'),{version:a.version,admission:'NOT_AUTHORITY',status:'NOT_OBSERVED',reason:'READ_SCOPE_UNAVAILABLE'});
+ assert.deepEqual(await readCostShadow(pg.control,'first'),await readCostShadow(pg.finance,'second','first'));
+ assert.deepEqual(await within('first',db=>inspectCustomerCostShadow(db,'first',oldUtcCostMonth)),await readCostShadow(pg.finance,'second','first'));
+
+ // An unmetered failed/not-sent row is harmless; a billable-looking missing
+ // receipt cannot silently lower the combined estimate to its known subtotal.
+ async function addHistoricalOrphan(state:string,usage:string){
+  await pg.owner.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,usage_state,created_at)
+   VALUES('first',$1,'gate',repeat('c',64),$2,'synthetic-shadow','shadow',$3,$4)`,[randomUUID(),state,usage,start]);
+ }
+ await addHistoricalOrphan('failed','not_sent');
+ assert.deepEqual(await readCostShadow(pg.finance,'first'),a);
+ await addHistoricalOrphan('failed','unknown');
+ assert.deepEqual(await readCostShadow(pg.finance,'first'),{version:a.version,admission:'NOT_AUTHORITY',status:'NOT_OBSERVED',reason:'LEDGER_INCOMPLETE'});
+ assert.deepEqual(await readCostShadow(pg.finance,'second'),b);
 });

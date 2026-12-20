@@ -65,6 +65,41 @@ function exactExpense(reference: Reference, plan: SealedRecognitionPlan, produce
     c.coveredAccountDays === c.requiredAccountDays;
 }
 
+/** Validates the exact amount of one already-issued ledger operand for its
+ * sealed typed destination. This alone grants no permission to materialize:
+ * callers must own C04, the live lease and currentLineage on the same issuer. */
+export function verifiedRecognitionExactExpenseOperand(
+  source:RecognitionExtractionSource,ledger:ReturnType<typeof recognitionLedgerExecutionPorts>,plan:SealedRecognitionPlan,
+  edge:RecognitionBinding,r:Reference,budget:RecognitionWorkBudget,mode:RecognitionExpenseCalculationMode,
+):string|null{
+  const producer=plan.plan.steps.find(row=>row.id===edge.producer);
+  const interval=producer&&object(producer.inputs)?dateRange(producer.inputs):null;
+  const policy=recognitionExpenseCalculation(mode), slot=policy.slot,issuer=recognitionExactLedgerReferenceIssuer(ledger);
+  budget.tick();
+  if (!issuer || !isIssuedRecognitionExtractionSource(source) || !issuer.owns(source) ||
+    source.frame.requestId!==plan.requestId || source.frame.sourceDigest!==plan.sourceDigest ||
+    source.frame.basisDigest!==plan.basisDigest || !producer || !interval ||
+    !exactExpense(r,plan,producer,interval,mode==='loan') || !issuer.matches(plan,r) ||
+    !plan.bindings.includes(edge) || edge.output!==total || !same(edge.path,['inputs',slot]))return null;
+  const frame = { snapshot: plan.basisDigest, accessRevision: String(plan.basis.accessRevision) };
+  const accepted = bindRecognitionScalar({ ...frame, verified: true, success: true, accessible: true,
+    knownOutputType: true, scope, producer: edge.producer, output: total, normalizedValue: r.value,
+    dimension: 'money', role: r.role, flow: 'period_total', currency: 'RUB', actual: true },
+  { ...frame, sourceScope: scope, occurrence: edge.consumer, executionKey: policy.key, variant, path: [slot],
+    branchResolved: true, hypothesis: true, flow: 'once_amount', slotFlowProved: true },
+  { producer: edge.producer, output: total, consumer: edge.consumer, uniqueBinding: true, explicitBinding: true,
+    provenanceCompatible: true, explicitHypotheticalAssignment: true }, budget);
+  if (accepted.status !== 'admit_materialization' || typeof accepted.normalizedValue !== 'string' ||
+      typeof accepted.legacyValue !== 'string') return null;
+  // The existing native amount domain, with positivity checked above. This
+  // verifies codec parity and the upper bound without doing a calculator invocation.
+  try { return calculatorRublesMinor(accepted.legacyValue) === accepted.normalizedValue ? accepted.normalizedValue : null; }
+  catch (error) {
+    if (error instanceof TypeError && error.message === 'CALCULATOR_INPUT_INVALID') return null;
+    throw error;
+  }
+}
+
 /** C09 only. Caller must already own the single sealed, source-proved C04 edge.
  * Source extraction and compiler identity are not financial authority; the
  * real opt-in ledger issuer must have produced and verified the same exact
@@ -105,27 +140,8 @@ export function prepareRecognitionExpenseLoanMaterialization(
   const admitted = new WeakSet<Reference>(), used = new WeakSet<Reference>();
   const matches = (binding: RecognitionBinding, d: RecognitionExecution, sealed: SealedRecognitionPlan) =>
     live() && sealed === plan && d === destination && same(binding, edge);
-  function checkedMinor(r: Reference, budget: RecognitionWorkBudget): string | null {
-    budget.tick();
-    if (!exactExpense(r, plan, producer!, interval!,mode==='loan') || !issuer!.matches(plan, r)) return null;
-    const frame = { snapshot: plan.basisDigest, accessRevision: String(plan.basis.accessRevision) };
-    const accepted = bindRecognitionScalar({ ...frame, verified: true, success: true, accessible: true,
-      knownOutputType: true, scope, producer: edge.producer, output: total, normalizedValue: r.value,
-      dimension: 'money', role: r.role, flow: 'period_total', currency: 'RUB', actual: true },
-    { ...frame, sourceScope: scope, occurrence: edge.consumer, executionKey: policy.key, variant, path: [slot],
-      branchResolved: true, hypothesis: true, flow: 'once_amount', slotFlowProved: true },
-    { producer: edge.producer, output: total, consumer: edge.consumer, uniqueBinding: true, explicitBinding: true,
-      provenanceCompatible: true, explicitHypotheticalAssignment: true }, budget);
-    if (accepted.status !== 'admit_materialization' || typeof accepted.normalizedValue !== 'string' ||
-        typeof accepted.legacyValue !== 'string') return null;
-    // The existing native amount domain, with positivity checked above. This
-    // verifies codec parity and the upper bound without doing a calculator invocation.
-    try { return calculatorRublesMinor(accepted.legacyValue) === accepted.normalizedValue ? accepted.normalizedValue : null; }
-    catch (error) {
-      if (error instanceof TypeError && error.message === 'CALCULATOR_INPUT_INVALID') return null;
-      throw error;
-    }
-  }
+  const checkedMinor=(r:Reference,budget:RecognitionWorkBudget)=>
+    verifiedRecognitionExactExpenseOperand(source,ledger,plan,edge,r,budget,mode);
   const refused = () => { throw new TypeError('ANALYZER_EXPENSE_LOAN_REFERENCE_UNPROVED'); };
   const ports: Slice = {
     async verifyResultBinding(binding, r, d, sealed, budget) {
