@@ -1,3 +1,5 @@
+import {profileCalendar} from '../../../packages/analyzer/src/assistant-plan.ts';
+import {matchedCivilMonthPeriods} from '../../../packages/analyzer/src/civil-day-window.ts';
 import { evaluateChecks, parseAcceptanceFixture } from '../../../scripts/analyzer-acceptance-fixture.ts';
 import { recognitionResultKey } from '../src/analyzer-recognition-catalogue.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
@@ -17,7 +19,7 @@ import type { RecognitionHttpStageObservation } from '../src/analyzer-recognitio
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
 import { completionEndpoints } from '../src/benchmark-transport.ts';
 import { hashPassword, token } from '../src/crypto.ts';
-import { acceptObservation, commitFinance, editFinance, financeView, importEpoch, prepareFinance, previewFinance } from '../src/finance.ts';
+import { acceptAccount, acceptObservation, commitFinance, editFinance, financeView, importEpoch, prepareFinance, previewFinance } from '../src/finance.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { postgresFixture } from './postgres.ts';
@@ -1796,12 +1798,19 @@ async function comparisonFixture(month:'10'|'11'|'02',minor:string,year='2023',s
   const sourceRows=[{day:year+'-'+month+'-15',minor,id:operation}];
   for(const entry of extra)sourceRows.push({...entry,id:await addCashflow(entry.day,entry.minor,user,role)});
   const from=year+'-'+month+'-01',through=year+'-'+month+'-'+(month==='10'?'31':month==='02'?'28':'30');
-  const files=await within(user,async db=>{
+  const files=await matchedComparisonFixtureFiles({from,through},sourceRows,signed,user,role);
+  return {files,operation};
+}
+
+async function matchedComparisonFixtureFiles({from,through}:{from:string;through:string},
+  sourceRows:readonly {id:string;day:string;minor:string}[],signed:boolean,user:string,role:'income'|'expense',
+  onlyBank?:'tbank'|'sber'){
+  return within(user,async db=>{
     const workspace=await financeView(db,user),batch=randomUUID(),files:string[]=[];
     const synthetic:Parameters<ReturnType<typeof syntheticRecognitionCalendar>['record']>[3][number][]=[];
     const row=(await db.query("SELECT o.account_id,o.id,t.id AS transaction_id FROM finance.source_observation o JOIN finance.transaction t ON t.user_id=o.user_id AND t.source_observation_id=o.id WHERE t.user_id=$2 AND t.id=ANY($1::uuid[])",[sourceRows.map(r=>r.id),user])).rows;
     await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($4,$1,$2,$3,repeat('e',64),'{}','completed')",[batch,workspace.generation,randomUUID(),user]);
-    for (const [i,account] of workspace.accounts.entries()){
+    for (const [i,account] of workspace.accounts.filter(a=>!onlyBank||a.bankId===onlyBank).entries()){
       const selected=sourceRows.flatMap(r=>{const o=row.find(o=>o.transaction_id===r.id&&o.account_id===account.id);return o?[{...r,observation:o.id}]:[];});
       const file=randomUUID(),used=selected.length;
       files.push(file);
@@ -1817,8 +1826,91 @@ async function comparisonFixture(month:'10'|'11'|'02',minor:string,year='2023',s
     if(signed)await syntheticRecognitionCalendar(config.assistantProvider!).record(db,user,workspace.generation,synthetic);
     return files.sort();
   });
-  return {files,operation};
 }
+
+test('matched civil month HTTP: one exact same-scope comparison, certified zero and revocation without silent current day',async t=>{
+  const user='owner-matched-month',owner=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+  const ownConfig={...config,analyzerNextEmails:[user+'@example.test'],assistantProvider:fixtureProvider('test/recognition-matched-month')};
+  const server=await createServer(ownConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));t.after(()=>server.close());
+  const ask=(q:string)=>request(server,q,cookie,owner.generation);
+  const now=(await pg.owner.query<{at:Date}>('SELECT clock_timestamp() AS at')).rows[0]!.at;
+  const {currentDate}=profileCalendar(now,'Europe/Moscow'),windows=matchedCivilMonthPeriods(currentDate,'completed');
+  const inclusive='Сопоставь траты за текущий неполный месяц с таким же количеством дней предыдущего месяца';
+  const complete='Сравни расходы за завершённые дни этого месяца с таким же числом дней прошлого месяца';
+  const inclusiveWindows=matchedCivilMonthPeriods(currentDate)!;
+  if(inclusiveWindows.current.through===currentDate){
+   const b=await ask(inclusive),r=await route(server,b,cookie),v=r.json();
+   assert.equal(r.statusCode,200,r.body);assert.equal(v.result.planDigest,null);assert.equal(v.result.understandingCalls,0);
+   assert.match(v.answer.text,/Сегодняшний день ещё не завершён/u);assert.equal(v.answer.query,undefined);assert.equal(await reservations(b.id),0);
+  }
+  if(!windows){
+   const b=await ask(complete),r=await route(server,b,cookie),v=r.json();
+   assert.equal(r.statusCode,200,r.body);assert.equal(v.result.planDigest,null);
+   assert.match(v.answer.text,/ещё нет завершённых календарных дней/u);return;
+  }
+  await within(user,async db=>{
+   const state=await financeView(db,user);
+   for(const bankId of ['tbank','sber'])await acceptAccount(db,user,importEpoch(state),
+    {id:randomUUID(),bankId,systemName:'Синтетический счёт '+bankId,type:'bank_account'});
+  });
+  const put=(bank:string,day:string,minor:string)=>within(user,async db=>{
+   const state=await financeView(db,user),accountId=state.accounts.find(a=>a.bankId===bank)!.id;
+   const date={precision:'day' as const,date:day};
+   const row=await acceptObservation(db,user,importEpoch(state),randomUUID(),null,
+    {accountId,operationDate:date,postedDate:date,amountMinor:minor,currency:'RUB',merchantText:'Учебный расчёт периода',
+     description:'Сопоставимые окна',bankCategory:'Учебные операции',bankRefHmac:null,
+     versions:{parser:'synthetic-matched-month',normalizer:'1',sanitizer:'1'}},'purchase');
+   return {id:row.transactionId,day,minor};
+  });
+  const tNow=await put('tbank',windows.current.from,'-7250'),sNow=await put('sber',windows.current.from,'-10000');
+  const sPrev=await put('sber',windows.base.from,'-2000');
+  await put('tbank',currentDate,'-70001');
+  const cert=(r:{from:string;through:string},rows:readonly {day:string;minor:string;id:string}[],bank:'tbank'|'sber')=>
+   matchedComparisonFixtureFiles(r,rows,true,user,'expense',bank);
+  await cert(windows.current,[tNow],'tbank');
+  const tPrev=await cert(windows.base,[],'tbank');
+  const before=await financeHash(user),paid=[legacyCalls,mockCalls];
+  const noCommon=await ask(complete),declined=await route(server,noCommon,cookie);
+  assert.equal(declined.statusCode,200,declined.body);assert.equal(declined.json().result.status,'unavailable');
+  assert.match(declined.json().answer.text,/не подтверждено сопоставимое покрытие выписками/u);
+  assert.equal(declined.json().answer.query,undefined);assert.equal(declined.json().answer.analysis,undefined);
+  const bank=await checkedLocal(complete+'; только по Т-Банку',0,{user,cookie,generation:owner.generation,server});
+  assert.equal(bank.reply.result.status,'ok');assert.equal(bank.reply.answer.query.comparison,'custom');
+  assert.deepEqual(bank.reply.answer.query.filter,{...windows.current,bankId:'tbank'});
+  assert.deepEqual(bank.reply.answer.query.options.comparisonPeriod,windows.base);
+  assert.equal(bank.reply.answer.analysis.value,'7250');
+  assert.deepEqual(bank.reply.answer.analysis.comparison,{previousValue:'0',difference:'7250',percentageChange:null});
+  assert.equal(bank.reply.answer.result,undefined);assert.equal(bank.reply.answer.proposal,undefined);
+  const fact=bank.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+  assert.equal(fact.quality,'exact');assert.equal(fact.referenceEligible,false);
+  assert.deepEqual(Object.keys(fact.value as object).sort(),['analysis','comparisonFilter','query']);
+  const display=structuredClone(bank.reply.answer);
+  delete display.generation;delete display.revision;delete display.computedAt;
+  assert.equal(verifiesRecognitionDisplayMetadata(display,bank.artifacts.evidence.execution!),true);
+  display.analysis.comparison.previousValue='7250';
+  assert.equal(verifiesRecognitionDisplayMetadata(display,bank.artifacts.evidence.execution!),false);
+  assert.deepEqual(bank.artifacts.evidence.execution!.metrics,{invocations:1,materializations:0});
+  assert.equal((await route(server,bank.requestBody,cookie)).json().result.replayed,true);
+  const inherited=await route(server,nextTurn(bank.requestBody,complete),cookie);
+  assert.equal(inherited.statusCode,200,inherited.body);assert.equal(inherited.json().result.planDigest,null);
+  assert.match(inherited.json().answer.text,/Уточните область сравнения/u);
+
+  await cert(windows.current,[sNow],'sber');
+  const sFiles=await cert(windows.base,[sPrev],'sber');
+  const all=await checkedLocal(complete+' по всем счетам',0,{user,cookie,generation:owner.generation,server});
+  assert.equal(all.reply.result.status,'ok');assert.deepEqual(all.reply.answer.query.filter,windows.current);
+  assert.equal(all.reply.answer.analysis.value,'17250');
+  assert.deepEqual(all.reply.answer.analysis.comparison,{previousValue:'2000',difference:'15250',percentageChange:'762.50'});
+  assert.equal(await reservations(all.requestBody.id),0);
+  const original=await route(server,all.requestBody,cookie);assert.equal(original.statusCode,200,original.body);
+  assert.deepEqual(original.json().answer,all.reply.answer);
+  await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,sFiles[0]]));
+  assert.equal((await route(server,all.requestBody,cookie)).statusCode,409);
+  assert.equal((await route(server,bank.requestBody,cookie)).statusCode,200);
+  await within(user,db=>db.query("UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2",[user,tPrev[0]]));
+  assert.equal((await route(server,bank.requestBody,cookie)).statusCode,409);
+  assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],paid);
+});
 
 test('verified October ledger sum exposes read-only compatibility metadata without enabling the legacy saved context', async () => {
   const revision = await ensureUnfilteredRecognitionScope();

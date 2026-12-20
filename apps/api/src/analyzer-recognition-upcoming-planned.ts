@@ -5,9 +5,11 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import { obligationOccurrences } from '../../../packages/analyzer/src/obligations.ts';
 import { calendarDay } from '../../../packages/finance-core/src/budgets.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import type { OperationRow } from '../../../packages/finance-core/src/operations.ts';
 import { HttpError } from './types.ts';
 import { maxUpcomingDueLinks,storedSettlements,verifySettlements } from './obligations.ts';
 import { operationsDataset } from './operations.ts';
+import { projectRecognitionDirectSettlementRowsLocked } from './analyzer-recognition-direct-settlement-projection.ts';
 import { readRecognitionDirectSettlementSourcesLocked } from './analyzer-recognition-obligation-reconcile-live-inputs.ts';
 import { upcomingPaymentRequest } from './analyzer-next-upcoming.ts';
 import { foldRecognitionText } from './analyzer-recognition-extraction.ts';
@@ -155,8 +157,9 @@ export async function readRecognitionUpcomingPlannedLocked(db:PoolClient,scope:T
 const actualVersion='cashneuro-upcoming-linked-payments-staged/1';
 const maxGraphRows=512;
 const dueKey=(id:string,due:string)=>JSON.stringify([id,due]);
-// Stop before the shared legacy graph read if the authorized owner exceeds
-// this dormant proof's small graph lane. This bounds rows, not query time.
+// The legacy graph fallback is only for a proved direct credit-card
+// repayment whose fingerprint has a whole-graph review bit. Never use it to
+// turn incomplete source evidence into a result. Bounds rows, not query time.
 // Tables are fixed application identifiers, never request strings.
 const graphTables=['account','category','transaction','source_observation','component','link','observation_account',
  'observation_peer_account','observation_counterparty','ingestion_row','ingestion_file','category_binding','account_alias',
@@ -193,15 +196,23 @@ export async function readRecognitionUpcomingLinkedPaymentsLocked(db:PoolClient,
   const actualRecords=new Map(receipts.map(r=>[r.id,r]));
   const parents=new Map(stored.map(r=>[r.id,r]));
   const unsafeTime=new Set<string>();
-  const financeRows=[];
+  const financeRows:OperationRow[]=[];
   if(stored.length){
-   const graph=(await db.query<{n:number}>(smallGraph,[scope.ownerId])).rows[0]?.n;
-   if(!Number.isSafeInteger(graph)||graph===undefined||graph>maxGraphRows)return unavailable('payment_lineage_unavailable');
-   budget.tick(graph);
-   const data=await operationsDataset(db,scope.ownerId);
-   if(data.state.generation!==scope.generation||data.state.revision!==basis.dataRevision||!live.live())
-    return unavailable('payment_lineage_unavailable');
-   for(const op of data.operations){
+   if(typeof basis.dataRevision!=='string')return unavailable('payment_lineage_unavailable');
+   const projection=await projectRecognitionDirectSettlementRowsLocked(db,scope.ownerId,scope.generation,basis.dataRevision,receipts,budget);
+   if(!projection||!live.live())return unavailable('payment_lineage_unavailable');
+   let candidates:readonly OperationRow[];
+   if(projection.kind==='exact')candidates=projection.rows;
+   else{
+    const graph=(await db.query<{n:number}>(smallGraph,[scope.ownerId])).rows[0]?.n;
+    if(!Number.isSafeInteger(graph)||graph===undefined||graph>maxGraphRows)return unavailable('payment_lineage_unavailable');
+    budget.tick(graph);
+    const data=await operationsDataset(db,scope.ownerId);
+    if(data.state.generation!==scope.generation||data.state.revision!==basis.dataRevision||!live.live())
+     return unavailable('payment_lineage_unavailable');
+    candidates=data.operations;
+   }
+   for(const op of candidates){
     budget.tick();
     const source=actualRecords.get(op.id);if(!source)continue;
     const stored=parents.get(op.id)!;

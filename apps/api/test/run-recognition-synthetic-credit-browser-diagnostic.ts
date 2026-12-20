@@ -11,7 +11,6 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as same} from 'node:util';
 import {chromium,devices,expect} from '@playwright/test';
 import type {Locator,Page,Response} from '@playwright/test';
-import {chooseOption} from '../../web/e2e/choice-picker.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import type {RecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
@@ -41,12 +40,14 @@ type Payload={id:string;chatId:string;chatEpoch:string;generation:string;globalR
 const fixtureId='credit-ledger-accounting-modes';
 const disclaimer='Полнота выписок не подтверждена; неизвестный состав платежей не восстановлен.';
 const missing='Не могу сравнить режимы: за этот период нет подтверждённых наблюдаемых кредитных платежей.';
-type Expected=Readonly<{labels:readonly number[];payment?:string;economic?:string;difference?:string;principal?:string;bank?:'tbank'}>;
+const savedUnavailable='Сохранённый расчёт недоступен. Для актуальных сумм выполните новый расчёт.';
+type Expected=Readonly<{labels:readonly number[];payment?:string;economic?:string;difference?:string;principal?:string;bank?:'tbank';range?:readonly [string,string]}>;
 const expected:readonly Expected[]=[
  {labels:[1,2],payment:'4000000',economic:'1000000',difference:'3000000',principal:'3000000'},
  {labels:[1],payment:'2000000',economic:'500000',difference:'1500000',principal:'1500000',bank:'tbank'},
  {labels:[1,2],payment:'4000000',economic:'1000000',difference:'3000000',principal:'3000000'},
  {labels:[]},
+ {labels:[1,2],payment:'4000000',economic:'1000000',difference:'3000000',principal:'3000000',range:['2026-10-10','2026-10-10']},
 ];
 async function hasExactPresentation(article:Locator,answer:NextRecognitionPublicationReply,oracle:Expected,hidden:readonly string[]){
  // Test the actual rendered paragraph and controls rather than deriving a
@@ -72,7 +73,8 @@ async function hasExactPresentation(article:Locator,answer:NextRecognitionPublic
 function proofAmounts(value:unknown,oracle:Expected){
  if(!value||typeof value!=='object'||Array.isArray(value))return false;
  const f=value as Record<string,unknown>;
- return f.payments===oracle.payment&&f.cashflow===oracle.payment&&f.economic===oracle.economic&&f.difference===oracle.difference&&
+ const [from,through]=oracle.range??['2026-10-01','2026-10-31'];
+ return f.from===from&&f.through===through&&f.payments===oracle.payment&&f.cashflow===oracle.payment&&f.economic===oracle.economic&&f.difference===oracle.difference&&
   f.principal===oracle.principal&&f.paymentCount===oracle.labels.length&&f.unresolved==='0';
 }
 async function bootVite(api:string,cache:string){
@@ -86,8 +88,9 @@ async function main([rev,mode='desktop',...extras]:string[]){
  need(rev&&exactSha.test(rev)&&(mode==='desktop'||mode==='mobile')&&!extras.length,'USAGE');
  const artifact=await inspectSyntheticCandidateArtifact();need(artifact.revision===rev,'EXACT_TARGET');
  const [fixture]=await readSyntheticCreditCohorts(['accounting-modes']);
- const dialogue=fixture?.scenarios.find(s=>s.id==='loan-modes-conversational'),boundary=fixture?.scenarios.find(s=>s.id==='loan-modes-boundary');
- need(fixture?.id===fixtureId&&dialogue?.turns.length===3&&boundary?.turns.length===1,'ORIGINAL_COHORT_PIN');
+ const dialogue=fixture?.scenarios.find(s=>s.id==='loan-modes-conversational'),boundary=fixture?.scenarios.find(s=>s.id==='loan-modes-boundary'),
+  structural=fixture?.scenarios.find(s=>s.id==='loan-modes-structural');
+ need(fixture?.id===fixtureId&&dialogue?.turns.length===3&&boundary?.turns.length===1&&structural?.turns.length===1,'ORIGINAL_COHORT_PIN');
  const exe=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;need(exe&&isAbsolute(exe),'VETTED_LOCAL_CHROMIUM_REQUIRED');
  phase='POSTGRES';await isolatedSyntheticCreditPostgres();
  const pg=await postgresFixture(),close:(()=>Promise<unknown>)[]=[()=>pg.close()];
@@ -126,7 +129,13 @@ async function main([rev,mode='desktop',...extras]:string[]){
   phase='NEUTRAL_USER_FILTER_PREPARATION';
   await page.getByRole('link',{name:'Настройки',exact:true}).click();
   await page.getByRole('navigation',{name:'Подразделы настроек'}).getByRole('button',{name:/^Интерфейс/u}).click();
-  await chooseOption(page.getByLabel('Период по умолчанию',{exact:true}),'all');
+  // Keep the actual user interaction without importing the web workspace's
+  // Playwright package (which can resolve to a separate locked installation).
+  await page.getByLabel('Период по умолчанию',{exact:true}).click();
+  const periodPicker=page.locator('[data-choice-picker]');
+  await expect(periodPicker).toBeVisible();
+  await periodPicker.locator('[data-choice-option="all"]').click();
+  await expect(periodPicker).toBeHidden();
   await page.getByRole('button',{name:'Применить',exact:true}).click();await expect(page.getByRole('status').filter({hasText:'Настройки сохранены.'})).toBeVisible();
   await page.getByRole('link',{name:'Анализатор',exact:true}).click();
   await page.getByRole('group',{name:'Общие фильтры',exact:true}).getByRole('button',{name:'Сбросить',exact:true}).click();
@@ -145,7 +154,9 @@ async function main([rev,mode='desktop',...extras]:string[]){
   const observations:(ReturnType<typeof scoreSyntheticCreditTurn>&{caseId:string;turn:number;sourceCount:number;reloads:number})[]=[];
   let previous:RecognitionCheckpoint|null=null;
   let priorPayload:Payload|null=null;
-  async function submit(turn:CreditPublicTurn,i:number,articleIndex:number){
+  const priorByChat=new Map<string,(Readonly<{id:string;question:string;registryVersion:string}>)[]>();
+  const savedHidden=new Set<string>();let savedReloadChecks=0;
+  async function submit(caseId:string,turn:CreditPublicTurn,i:number,articleIndex:number){
    const oracle=expected[i]!;
    const input=page.getByLabel('Ваш финансовый вопрос',{exact:true}),send=page.getByRole('button',{name:'Отправить вопрос',exact:true});
    phase='ORIGINAL_BROWSER_TASK_'+(i+1);
@@ -187,20 +198,40 @@ async function main([rev,mode='desktop',...extras]:string[]){
    const before=await page.evaluate(()=>performance.timeOrigin),saved=page.waitForResponse(replyAt(api,state));
    await page.reload({waitUntil:'domcontentloaded'});
    const rr=await saved,book=await rr.json(),now=await page.evaluate(()=>performance.timeOrigin);
-   const current=book.chats?.find((c:{id:string})=>c.id===b.chatId)?.messages.find((m:{id:string})=>m.id===b.id);
+   const rows=book.chats?.find((c:{id:string})=>c.id===b.chatId)?.messages;
+   const current=Array.isArray(rows)?rows[articleIndex]:null;
    need(rr.status()===200&&noStore(await rr.allHeaders())&&now!==before&&rr.request().timing().startTime>=Math.floor(now)&&
-    current?.recognitionDisplay?.kind==='current_verified'&&current.actionId===null&&same(current.answer,answer.answer),'EXACT_RELOADED_LATEST_HEAD');
+    Array.isArray(rows)&&rows.length===articleIndex+1&&current?.id===b.id&&current.question===turn.text&&
+    current.recognitionDisplay?.kind==='current_verified'&&current.actionId===null&&same(current.answer,answer.answer),'EXACT_RELOADED_LATEST_HEAD');
    await expect(articles).toHaveCount(articleIndex+1);await hasExactPresentation(articles.nth(articleIndex),answer,oracle,proof.hidden);
+   // An old partial receipt was observed signed/current at its own turn.
+   // Reopening the newer head must not treat that old result as a saved
+   // current number, a reconstructable chart, or a fresh calculation.
+   phase='SAVED_PRIOR_PARTIAL_RELOAD_'+(i+1);
+   const earlier=priorByChat.get(b.chatId)??[];
+   need(earlier.length===articleIndex,'EXACT_SAVED_ORDER');
+   for(const [j,old] of earlier.entries()){
+    const shown=rows[j],item=articles.nth(j);
+    need(shown?.id===old.id&&shown.question===old.question&&shown.actionId===null&&
+     shown.recognitionDisplay?.kind==='historical_unavailable'&&shown.recognitionDisplay.generation===b.generation&&
+     shown.recognitionDisplay.observedRevision===current.recognitionDisplay.observedRevision&&
+     same(shown.answer,{text:savedUnavailable,mode:'unavailable',registryVersion:old.registryVersion}),'NO_STALE_PARTIAL_REPLY_AFTER_RELOAD');
+    await expect(item.getByText('Анализатор · сохранённый расчёт',{exact:true})).toBeVisible();
+    await expect(item.getByRole('status')).toHaveText(savedUnavailable);
+    await expect(item.getByRole('img')).toHaveCount(0);await expect(item.getByRole('table')).toHaveCount(0);
+    await expect(item.getByRole('link')).toHaveCount(0);await expect(item.getByRole('button')).toHaveCount(0);
+    savedReloadChecks++;savedHidden.add(old.id);
+   }
+   earlier.push({id:b.id,question:turn.text,registryVersion:answer.answer.registryVersion});priorByChat.set(b.chatId,earlier);
    reloads++;previous=proof.head;priorPayload=b;
-   observations.push({caseId:i===3?boundary!.id:dialogue!.id,turn:articleIndex+1,sourceCount:oracle.labels.length,reloads:1,
+   observations.push({caseId,turn:articleIndex+1,sourceCount:oracle.labels.length,reloads:1,
     ...scoreSyntheticCreditTurn(turn,oracle.payment?'SIGNED_LOCAL_RESULT':'SIGNED_LOCAL_UNAVAILABLE',{status:200,body:answer})});
    return b;
   }
   const turns=dialogue.turns;
-  let availableChat:string|null=null;
-  for(const [i,t] of turns.entries())availableChat=(await submit(t,i,i)).chatId;
-  need(availableChat,'AVAILABLE_CHAT_REQUIRED');
-  phase='BOUNDARY_READABLE_CHAT_CONTROL';
+  for(const [i,t] of turns.entries())await submit(dialogue.id,t,i,i);
+  async function beginSeparateChat(kind:'BOUNDARY'|'STRUCTURAL'){
+  phase=kind+'_READABLE_CHAT_CONTROL';
   controlEvidence=await page.evaluate(()=>({width:innerWidth,
    controls:[...document.querySelectorAll('button')].map(b=>({label:(b.textContent??'').trim(),
     visible:b.getClientRects().length>0&&getComputedStyle(b).visibility==='visible',enabled:!b.disabled,
@@ -213,19 +244,24 @@ async function main([rev,mode='desktop',...extras]:string[]){
   const desktopNew=page.locator('aside[aria-label="История диалогов"]').getByRole('button',{name:'Новый диалог',exact:true}).filter(creationIcon);
   let create=desktopNew;
   if(!await desktopNew.isVisible()){
-   phase='BOUNDARY_HISTORY_TOGGLE';
+   phase=kind+'_HISTORY_TOGGLE';
    await page.locator('section[aria-label="Финансовый диалог"]').getByRole('button',{name:'Диалоги',exact:true}).click();
    create=page.getByRole('dialog',{name:'Диалоги',exact:true}).getByRole('button',{name:'Новый диалог',exact:true}).filter(creationIcon);
   }
-  phase='BOUNDARY_NEW_CHAT_CONTROL_ENABLED';
+  phase=kind+'_NEW_CHAT_CONTROL_ENABLED';
   await expect(create).toHaveCount(1);await expect(create).toHaveAccessibleName('Новый диалог');await expect(create).toBeEnabled();
-  phase='BOUNDARY_REAL_CHAT_CREATE';
+  phase=kind+'_REAL_CHAT_CREATE';
   const [created]=await Promise.all([page.waitForResponse(r=>replyAt(api,'/finance/analyzer-chat')(r)&&r.request().postDataJSON()?.create===true),create.click()]);
-  const newChat=await created.json();need(created.status()===200&&uuid.test(newChat.id)&&newChat.id!==availableChat,'BOUNDARY_NEW_CHAT_RESPONSE');
-  phase='BOUNDARY_EMPTY_CHAT_VISIBLE';
+  const newChat=await created.json();need(created.status()===200&&uuid.test(newChat.id)&&uuid.test(newChat.chatEpoch)&&!priorByChat.has(newChat.id),'NEW_DISTINCT_CHAT_RESPONSE');
+  phase=kind+'_EMPTY_CHAT_VISIBLE';
   await expect(page.getByRole('heading',{name:'О чём хотите спросить?',exact:true})).toBeVisible();await expect(articles).toHaveCount(0);
-  previous=null;priorPayload=null;
-  const last=await submit(boundary.turns[0]!,3,0);need(last.chatId===newChat.id&&last.chatEpoch===newChat.chatEpoch,'BOUNDARY_ATTACHED_TO_NEW_CHAT');
+  previous=null;priorPayload=null;return newChat as Readonly<{id:string;chatEpoch:string}>;
+  }
+  const newChat=await beginSeparateChat('BOUNDARY');
+  const last=await submit(boundary.id,boundary.turns[0]!,3,0);need(last.chatId===newChat.id&&last.chatEpoch===newChat.chatEpoch,'BOUNDARY_ATTACHED_TO_NEW_CHAT');
+  const structuralChat=await beginSeparateChat('STRUCTURAL');
+  const loanScalar=await submit(structural.id,structural.turns[0]!,4,0);
+  need(loanScalar.chatId===structuralChat.id&&loanScalar.chatEpoch===structuralChat.chatEpoch,'STRUCTURAL_ATTACHED_TO_NEW_CHAT');
   phase='AUTHENTIC_FOREIGN_SCOPE_AND_EFFECTS';
   const denied=await outsider.evaluate(async({api,b})=>{
    const r=await fetch(api+'/finance/analyzer-state',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({chatId:b.chatId})});
@@ -235,15 +271,15 @@ async function main([rev,mode='desktop',...extras]:string[]){
   need(denied.read===403&&denied.send===403&&!Object.hasOwn(denied.state,'chats')&&!Object.hasOwn(denied.answer,'answer'),'FOREIGN_ACTOR_DENIED_ON_SAME_SOCKET');
   for(const table of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])
    need((await pg.owner.query('SELECT 1 FROM '+table+' LIMIT 1')).rowCount===0,'ZERO_PROVIDER_AND_COMMERCIAL_EFFECTS');
-  need(taskPosts===4&&reloads===4&&legacyEscape===0&&unsafePreparation===0&&errors===0&&unexpectedOrigin===0&&
+  need(taskPosts===5&&reloads===5&&savedHidden.size===2&&savedReloadChecks===3&&legacyEscape===0&&unsafePreparation===0&&errors===0&&unexpectedOrigin===0&&
    await syntheticCreditProtectedState(pg,'browser-neutral-context')===setState,'NO_SIDE_EFFECTS_OR_LEGACY_ESCAPE');
   need(same(await inspectSyntheticCandidateArtifact(),artifact),'EXACT_TARGET_END');
   return {version:'cashneuro-synthetic-credit-browser-diagnostic/1',target:artifact,fixtureId,fixtureSha256:fixture.sha256,viewport:mode,
    actualBrowser:'CHROMIUM',loopbackHttp:true,disposablePg18:true,paidCalls:0,providerCalls:0,protectedCommittedStateUnchanged:true,
-   actualBrowserTasks:taskPosts,reloads,neutralUiPreparations:neutralPreparations,foreignDenied:2,legacyEscapes:0,
+   actualBrowserTasks:taskPosts,reloads,savedPostReload:{kind:'PROJECTION_GUARD_NOT_AUTHORED_ORACLE',distinctSupersededReplies:savedHidden.size,observations:savedReloadChecks},neutralUiPreparations:neutralPreparations,foreignDenied:2,legacyEscapes:0,
    formal10A:'NOT_RUN',formalT8:'NOT_RUN',independent10B:'NOT_ACCESSED',releaseAdmission:'BLOCKED',turns:observations};
  }finally{for(const cleanup of close){try{await cleanup();}catch{/* Never disclose filesystem or credentials. */}}}
 }
 try{console.log(JSON.stringify(await main(process.argv.slice(2)),null,2));process.exitCode=2;}
 catch(error){const code=error instanceof Error?error.message:'';console.error(JSON.stringify({version:'cashneuro-synthetic-credit-browser-diagnostic/1',
- releaseAdmission:'BLOCKED',formalT8:'NOT_RUN',phase,...(phase.startsWith('BOUNDARY_')?{controlEvidence}:{}),reason:/^SYNTHETIC_CREDIT_BROWSER_[A-Z0-9_]{1,60}$/u.test(code)?code:base+'UNAVAILABLE'}));process.exitCode=1;}
+ releaseAdmission:'BLOCKED',formalT8:'NOT_RUN',phase,...(/^(?:BOUNDARY|STRUCTURAL)_/u.test(phase)?{controlEvidence}:{}),reason:/^SYNTHETIC_CREDIT_BROWSER_[A-Z0-9_]{1,60}$/u.test(code)?code:base+'UNAVAILABLE'}));process.exitCode=1;}

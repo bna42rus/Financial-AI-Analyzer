@@ -2,8 +2,8 @@ import { strict as assert } from 'node:assert';
 import { after,before,test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { calendarDay } from '../../../packages/finance-core/src/budgets.ts';
-import { initialSemantics } from '../../../packages/finance-core/src/model.ts';
-import type { BankDate } from '../../../packages/finance-core/src/model.ts';
+import { facet,initialSemantics } from '../../../packages/finance-core/src/model.ts';
+import type { BankDate,Kind } from '../../../packages/finance-core/src/model.ts';
 import type { TaskScope } from '../../../packages/analyzer/src/task-context.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { prepareFinance,editFinance } from '../src/finance.ts';
@@ -54,14 +54,14 @@ async function seed(scope:TaskScope){
 async function add(scope:TaskScope,key:string,entry:object){
  await tx(scope,db=>obligationChange(db,scope.ownerId,{kind:'save',generation:scope.generation,id:key,revision:null,enabled:true,entry}));
 }
-async function operation(scope:TaskScope,n:number,date:BankDate,minor:string,imported=false){
+async function operation(scope:TaskScope,n:number,date:BankDate,minor:string,imported=false,kind:Kind='purchase'){
  const uid=scope.ownerId,operationId=id(n),obs=id(n+200),row=id(n+300),file=id(n+400),batch=id(n+500);
  await tx(scope,async db=>{
   await db.query('INSERT INTO finance.transaction(user_id,id,source_observation_id,semantics) VALUES($1,$2,$3,$4)',
-   [uid,operationId,obs,initialSemantics('purchase','Private synthetic operation '+n,minor)]);
+   [uid,operationId,obs,initialSemantics(kind,'Private synthetic operation '+n,minor)]);
   await db.query(`INSERT INTO finance.source_observation(user_id,id,transaction_id,account_id,operation_date,posted_date,amount_minor,currency,
-   source_kind,merchant_text,description,bank_category,versions,import_row_id) VALUES($1,$2,$3,$4,$5,NULL,$6,'RUB','purchase','Private raw','Sensitive raw','', $7,$8)`,
-   [uid,obs,operationId,account,date,minor,{parser:'synthetic',normalizer:'synthetic',sanitizer:'synthetic'},imported?row:null]);
+   source_kind,merchant_text,description,bank_category,versions,import_row_id) VALUES($1,$2,$3,$4,$5,NULL,$6,'RUB',$9,'Private raw','Sensitive raw','', $7,$8)`,
+   [uid,obs,operationId,account,date,minor,{parser:'synthetic',normalizer:'synthetic',sanitizer:'synthetic'},imported?row:null,kind]);
   await db.query('INSERT INTO finance.observation_account(user_id,observation_id,account_id) VALUES($1,$2,$3)',[uid,obs,account]);
   if(imported){
    await db.query(`INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status)
@@ -261,4 +261,53 @@ test('a relevant unverified duplicate or future-dated observation cannot certify
  assert.equal((await go(second,await basis(second))).status,'ephemeral_linked_payments_only');
  await pg.owner.query('UPDATE finance.source_observation SET observed_at=clock_timestamp()+interval \'1 hour\' WHERE (user_id,id)=($1,$2)',[second.ownerId,source.obs]);
  assert.deepEqual(await go(second,await basis(second)),fail('payment_lineage_unavailable'));
+});
+
+test('credit-card repayment keeps the existing cross-operation fingerprint barrier instead of projecting a truncated graph',async()=>{
+ const credit=actor('credit-graph',71);await seed(credit);await add(credit,term,one('План погашения карты','900',today));
+ await tx(credit,db=>db.query("UPDATE finance.account SET account_type='credit_card' WHERE (user_id,id)=($1,$2)",[credit.ownerId,account]));
+ const repayment=await operation(credit,155,instant(+now-120_000),'-25000',false,'credit_card_repayment');
+ await link(credit,term,today,repayment.operationId);
+ const initial=await go(credit,await basis(credit));
+ assert.equal(initial.status,'ephemeral_linked_payments_only');
+ assert.deepEqual(byLabel(initial.display.rows,'План погашения карты').payment,
+  {kind:'verified_links_only',observedMinor:'25000',uncoveredByVerifiedPaymentsMinor:'65000'});
+ // This independent card purchase changes canonical reviewReasons and hence
+ // the saved payment fingerprint, even though its ID is not a payment edge.
+ await operation(credit,156,instant(+now-90_000),'-70000');
+ const changed=await go(credit,await basis(credit));
+ assert.equal(changed.status,'ephemeral_linked_payments_only');
+ assert.deepEqual(byLabel(changed.display.rows,'План погашения карты').payment,{kind:'unverified_links'});
+ assert.equal(changed.lineage.settlements[0]?.verified,false);
+});
+
+test('scoped projection resolves all owned calendar evidence and the exact category for the saved fingerprint',async()=>{
+ const inherited=actor('canonical-inputs',81);await seed(inherited);
+ await add(inherited,term,one('План с доступной категорией','1000',today));
+ const at=new Date(+now-120_000).toISOString(),category=id(850),secondObservation=id(851);
+ const payment=await operation(inherited,157,{precision:'instant',instant:at,sourceOffsetMinutes:null},'-60000');
+ await tx(inherited,async db=>{
+  await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,'Учебная категория','expense')",[inherited.ownerId,category]);
+  const semantics=initialSemantics('purchase','Private synthetic operation 157','-60000');
+  semantics.category=facet(category,'user',true);
+  await db.query('UPDATE finance.transaction SET semantics=$3 WHERE (user_id,id)=($1,$2)',[inherited.ownerId,payment.operationId,semantics]);
+  await db.query(`INSERT INTO finance.source_observation(user_id,id,transaction_id,account_id,operation_date,posted_date,amount_minor,currency,
+   source_kind,merchant_text,description,bank_category,versions) SELECT user_id,$3,transaction_id,account_id,$4,posted_date,amount_minor,currency,
+   source_kind,merchant_text,description,bank_category,versions FROM finance.source_observation WHERE (user_id,id)=($1,$2)`,
+   [inherited.ownerId,payment.obs,secondObservation,{precision:'instant',instant:at,sourceOffsetMinutes}]);
+  await db.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',[inherited.ownerId]);
+ });
+ await link(inherited,term,today,payment.operationId);
+ const confirmed=await go(inherited,await basis(inherited));
+ assert.equal(confirmed.status,'ephemeral_linked_payments_only');
+ assert.deepEqual(byLabel(confirmed.display.rows,'План с доступной категорией').payment,
+  {kind:'verified_links_only',observedMinor:'60000',uncoveredByVerifiedPaymentsMinor:'40000'});
+ assert.deepEqual(confirmed.lineage.operations[0]?.observations.map(s=>s.id),[payment.obs,secondObservation]);
+ await tx(inherited,async db=>{
+  await db.query("UPDATE finance.category SET role='income' WHERE (user_id,id)=($1,$2)",[inherited.ownerId,category]);
+  await db.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',[inherited.ownerId]);
+ });
+ const stale=await go(inherited,await basis(inherited));
+ assert.equal(stale.status,'ephemeral_linked_payments_only');
+ assert.deepEqual(byLabel(stale.display.rows,'План с доступной категорией').payment,{kind:'unverified_links'});
 });

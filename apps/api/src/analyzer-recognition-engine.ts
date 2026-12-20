@@ -1,3 +1,6 @@
+import {bindRecognitionMatchedMonth,isIssuedRecognitionMatchedMonth,potentialRecognitionMatchedMonth,recognitionMatchedMonthAnswer,
+ recognitionMatchedMonthGuide,readMatchedMonthInput,matchedMonthId,type MatchedMonthProof} from './analyzer-recognition-matched-month.ts';
+import {recognitionMatchedMonthPorts} from './analyzer-recognition-matched-month-execution.ts';
 import {quarterScopeSyntax} from './analyzer-recognition-quarter-scope.ts';
 import {recognitionLoanResultDisplay,potentialRecognitionLoanResult} from './analyzer-recognition-loan-result-scope.ts';
 import {isRecognitionQuotedReply} from './analyzer-recognition-cases.ts';
@@ -102,10 +105,10 @@ type SavingsTargetEditMeaning = Readonly<{
 type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
 type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
 type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
-type Meaning = RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type Meaning = MatchedMonthProof | RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
-type RegisteredGraphPorts = ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
+type RegisteredGraphPorts = ReturnType<typeof recognitionMatchedMonthPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
@@ -669,6 +672,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let creditHead:Awaited<ReturnType<NextRecognitionPublicationContext['readRecognitionCreditModeHead']>>=null;
   let creditPorts: ReturnType<typeof recognitionCreditModePorts> | null = null;
   let quarterPorts: ReturnType<typeof recognitionQuarterCoveragePorts> | null = null;
+  let month:ReturnType<typeof bindRecognitionMatchedMonth>=null;
+  let monthPorts:ReturnType<typeof recognitionMatchedMonthPorts>|null=null;
   let registeredGraphPorts: RegisteredGraphPorts | null = null;
   // The explicitly counterfactual parser fixture applies only to the same
   // independently proved whole-source ledger query as before.
@@ -692,6 +697,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
       (p.mode !== 'quarter_coverage' || isIssuedRecognitionQuarterCoverage(p,source!)) &&
+      (p.mode !== 'matched_civil_months' || isIssuedRecognitionMatchedMonth(p,source!)) &&
       (p.mode !== 'weekpart' || isIssuedRecognitionWeekpart(p,source!)) &&
       (p.mode !== 'shared_ledger_period' || isIssuedRecognitionSharedPeriodLeaf(p,source!)) &&
       (p.mode!=='zero_base_relative_change'||isIssuedZeroBaseProof(p,source!))&&
@@ -840,9 +846,15 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         glossary=continuation||freshTopic||creditHead?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
         loanResult=!continuation&&!freshTopic&&!glossary&&!creditHead&&!context.requiresSectionChainContinuation&&
           potentialRecognitionLoanResult(issuedSource.evidence.text)?bindRecognitionLoanResultQuery(issuedSource,frame.basis,budget):null;
-        const loanPair=loanResult||continuation||freshTopic||glossary||creditHead||context.requiresSectionChainContinuation?null:
+        if(!loanResult&&!continuation&&!freshTopic&&!glossary&&!creditHead&&!context.requiresSectionChainContinuation&&
+           potentialRecognitionMatchedMonth(issuedSource.evidence.text)){
+          const input=readMatchedMonthInput(issuedSource.evidence.text,issuedSource);
+          const parent=input&&frame.basis.checkpointHead&&!input.bankId&&!input.all?await context.readRecognitionQuarterHead?.():null;
+          if(input)month=bindRecognitionMatchedMonth(issuedSource,frame.basis,budget,parent);
+        }
+        const loanPair=month||loanResult||continuation||freshTopic||glossary||creditHead||context.requiresSectionChainContinuation?null:
           bindRecognitionExplicitLoanComparison(issuedSource,frame.basis,budget);
-        const segments=loanResult||continuation||freshTopic||glossary||creditHead||loanPair&&loanPair.status!=='absent'?null:independentSegments(issuedSource,budget);
+        const segments=month||loanResult||continuation||freshTopic||glossary||creditHead||loanPair&&loanPair.status!=='absent'?null:independentSegments(issuedSource,budget);
         const activateChain=async(chain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain)=>{
           const {isIssuedRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');
           if(chain.source!==issuedSource||!isIssuedRecognitionSectionChain(chain))return refused();
@@ -874,6 +886,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             const definition=verifyRecognitionGlossary(glossary,issuedSource,null,budget);
             if(!definition)return refused();
             proofs=[definition];glossaryPorts=recognitionGlossaryPorts(definition);registeredGraphPorts=glossaryPorts;
+          }
+        } else if(month){
+          if(month.status==='proven'){
+            proofs=[month];monthPorts=recognitionMatchedMonthPorts(month,issuedSource,context);registeredGraphPorts=monthPorts;
           }
         } else if(loanResult){
           if(loanResult.status==='proven')proofs=[loanResult];
@@ -996,7 +1012,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           sourceProofs: proofs.map(observedSourceProof) });
       }
       if((feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))||
-         (loanResult?.status==='guide'&&source&&isIssuedRecognitionLoanResult(loanResult,source)))return {
+         (loanResult?.status==='guide'&&source&&isIssuedRecognitionLoanResult(loanResult,source))||
+         (month?.status==='guide'&&source&&isIssuedRecognitionMatchedMonth(month,source)))return {
         ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
           noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
@@ -1202,7 +1219,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       for (const row of staged.execution?.outputs ?? []) {
         const p = proofs.find(p => p.node.id === row.id);
         if (!p || !plan) return false;
-        if (handledLedger(recognitionExecutionKey(p.node)) && row.outputs.some(x => x.fact.quality !== 'unavailable')) ledgerRows.push(row);
+        if (p.mode!=='matched_civil_months'&&handledLedger(recognitionExecutionKey(p.node)) && row.outputs.some(x => x.fact.quality !== 'unavailable')) ledgerRows.push(row);
       }
       const lineage = plan && ledgerRows.length ? await ledger.readVerifiedRootLineages(plan, ledgerRows.map(row => row.id)) : null;
       for (const row of ledgerRows) {
@@ -1233,7 +1250,24 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
       }
       let answer: Answer;
-      if(loanResult?.status==='guide'){
+      if(month?.status==='guide'){
+        const row=staged.outcomes[0];
+        if(!source||!isIssuedRecognitionMatchedMonth(month,source)||proofs.length||plan||dispatched||transactions.size||files.size||
+          staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;
+        answer={registryVersion,mode:'unavailable',text:recognitionMatchedMonthGuide(month)};
+      }else if(month?.status==='proven'){
+        const root=staged.execution?.outputs.length===1?staged.execution.outputs[0]:undefined;
+        const output=root?.outputs.length===1?root.outputs[0]:undefined;
+        const shown=recognitionMatchedMonthAnswer(staged.execution,context.basis,original);
+        if(!monthPorts||!plan||dispatched||!sourceProofCurrent()||!shown||root?.id!==matchedMonthId||
+          output?.key!==recognitionResultKey||transactions.size||files.size)return false;
+        if(output.fact.quality==='exact'){
+          const lineage=await monthPorts.readVerifiedLineage(plan);if(!lineage?.statements.length)return false;
+          for(const id of lineage.transactions)transactions.add(id);
+          for(const id of lineage.statements)files.add(id);
+        }
+        answer=shown;
+      }else if(loanResult?.status==='guide'){
         const row=staged.outcomes[0];
         if(!source||!isIssuedRecognitionLoanResult(loanResult,source)||proofs.length||plan||dispatched||transactions.size||files.size||
           staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;

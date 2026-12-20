@@ -1,3 +1,4 @@
+import {isRecognitionMatchedMonthExecution,matchedMonthExecutionBody} from './analyzer-recognition-matched-month.ts';
 import {inspectQuarterCoverageExecution,isQuarterCoverageExecution,quarterCoverageUnavailable} from './analyzer-recognition-quarter-coverage.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {isRecognitionLedgerBank,type RecognitionLedgerBank} from './analyzer-recognition-read-contract.ts';
@@ -99,6 +100,10 @@ export function recognitionCalendarBankDataset(dataset:Dataset,bankId:Recognitio
  * have distinct output owners/keys; they do not depend on statements. */
 export function requiredRecognitionLedgerWindows(execution:NextRecognitionStaged['execution']):readonly RecognitionLedgerWindow[]|null{
  const required=new Map<string,RecognitionLedgerWindow>();
+ if(isRecognitionMatchedMonthExecution(execution)){
+  const decoded=matchedMonthExecutionBody(execution);
+  return decoded?(decoded.kind==='exact'?[...decoded.windows].sort(order):[]):null;
+ }
  if(isQuarterCoverageExecution(execution)){
   const decoded=inspectQuarterCoverageExecution(execution);
   // A partial report can contain an exact quarter. Do not ignore its source.

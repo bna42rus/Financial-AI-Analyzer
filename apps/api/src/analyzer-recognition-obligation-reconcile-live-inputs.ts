@@ -14,7 +14,8 @@ import { snapshotProof } from './analyzer-recognition-publication-reader.ts';
 import { pgRevision } from './analyzer-recognition-read-contract.ts';
 import { HttpError } from './types.ts';
 
-const maxPhysical=512,maxPaths=16000,dayMs=86400000;
+export const maxDirectSettlementSources=512;
+const maxPhysical=maxDirectSettlementSources,maxPaths=16000,dayMs=86400000;
 const id=(v:unknown):v is string=>typeof v==='string'&&v.length===36&&uuid(v)===v;
 const day=(v:string)=>typeof v==='string'&&v.length===10&&!v.startsWith('0000-')&&
  (dateFact({precision:'day',date:v}) as {date:string}).date===v;

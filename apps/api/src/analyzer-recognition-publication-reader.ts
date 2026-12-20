@@ -462,6 +462,17 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    scopedWindows&&currentRecognitionDailyCalendar(stored.staged.execution,row.expected.timezone)&&
    await verifiesRecognitionLedgerWindows(db,
    {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now},requiredWindows,windows,calendarTrust);
+  if(stored.staged.execution?.outputs.some(root=>root.id==='matched-civil-months')){
+   const m=await import('./analyzer-recognition-matched-month.ts');
+   const body=m.matchedMonthExecutionBody(stored.staged.execution,recordedBasis,row.request.body.text);
+   const answer=m.recognitionMatchedMonthAnswer(stored.staged.execution,recordedBasis,row.request.body.text);
+   const fact=stored.staged.execution.outputs[0]?.outputs[0]?.fact;
+   if(!body||!answer||!currentLedgerWindowPolicy||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
+    (body.kind==='exact'?(fact?.quality!=='exact'||fact.provenance.dependencyDigest!==recognitionDigest(deps)||
+     fact.provenance.fileDigest!==recognitionDigest([...statementFiles].sort())):hasDependencies)||
+    !isDeepStrictEqual(stored.reply.answer,{...answer,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
+     return fail('AI_STATE_CHANGED');
+  }
   const quarterPublication=stored.staged.execution?.outputs.some(root=>root.id==='quarter-coverage-ledger');
   if(quarterPublication){
    const q=await import('./analyzer-recognition-quarter-coverage.ts'),view=q.quarterCoverageAnswer(stored.staged.execution);

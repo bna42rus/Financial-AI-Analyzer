@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import type { PoolClient } from 'pg';
 import { calendarDay } from '../../../packages/finance-core/src/budgets.ts';
-import { uuid } from '../../../packages/finance-core/src/model.ts';
+import { initialSemantics,uuid } from '../../../packages/finance-core/src/model.ts';
+import type { BankDate } from '../../../packages/finance-core/src/model.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { analyzerAccess } from '../src/analyzer-access.ts';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
@@ -17,7 +18,7 @@ import { issueRecognitionCatalogSource } from '../src/analyzer-recognition-entit
 import { retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { snapshotProof } from '../src/analyzer-recognition-publication-reader.ts';
-import { bindRecognitionUpcomingPlannedSource,readRecognitionUpcomingPlannedLocked } from '../src/analyzer-recognition-upcoming-planned.ts';
+import { bindRecognitionUpcomingPlannedSource,readRecognitionUpcomingLinkedPaymentsLocked,readRecognitionUpcomingPlannedLocked } from '../src/analyzer-recognition-upcoming-planned.ts';
 import { recognitionDigest,recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import { obligationChange,obligationRead } from '../src/obligations.ts';
 import { createServer } from '../src/server.ts';
@@ -28,7 +29,7 @@ import { postgresFixture } from './postgres.ts';
 
 // Test-only Fastify route. The product server never installs it. Real
 // auth cookie, scoped finance role, lock checks, schedules and mutations.
-test('N39 isolated authenticated read separates saved terms, denies other/stale/overbound scopes and leaves ordinary routes unchanged',async()=>{
+test('N39 isolated authenticated reads separate saved terms from scoped verified links without mounting either in ordinary runtime',async()=>{
  const pg=await postgresFixture(),probe=Fastify({logger:false,bodyLimit:8192});
  const own='n39-fixture-owner',foreign='n39-fixture-foreign',email=(id:string)=>id+'@example.test';
  const origin='https://app.example.test',host='https://api.example.test',timezone='Europe/Moscow',password='Synthetic N39 verification only 81!';
@@ -46,10 +47,10 @@ test('N39 isolated authenticated read separates saved terms, denies other/stale/
  };
  const serverCall=(server:Awaited<ReturnType<typeof createServer>>,url:string,payload:object,cookie?:string,ip='192.0.2.89')=>
   server.fastify.inject({method:'POST',url,remoteAddress:ip,headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{})},payload});
- const endpoint='/local-test/upcoming-planned',text='Какие выплаты предстоят через две недели?';
+ const endpoint='/local-test/upcoming-planned',linkedEndpoint='/local-test/upcoming-linked',text='Какие выплаты предстоят через две недели?';
  const shift=(d:string,n:number)=>new Date(Date.parse(d+'T00:00:00.000Z')+n*86_400_000).toISOString().slice(0,10);
- const rentId=randomUUID(),weeklyId=randomUUID(),conditionalId=randomUUID();
- const queries:string[]=[];
+ const rentId=randomUUID(),weeklyId=randomUUID(),conditionalId=randomUUID(),accountId=randomUUID();
+ const queries:string[]=[],targetedReads:string[][]=[];
  const stats=async()=> (await pg.owner.query(`SELECT revision::text,
    (SELECT count(*) FROM finance.analyzer_message m WHERE m.user_id=w.user_id) AS messages,
    (SELECT count(*) FROM finance.assistant_run r WHERE r.user_id=w.user_id) AS runs,
@@ -69,7 +70,7 @@ test('N39 isolated authenticated read separates saved terms, denies other/stale/
     SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',1000,anchor_at FROM commerce.access_cycle WHERE user_id=$1`,[user]);
    await within(user,db=>db.query('INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,$2)',[user,timezone]));
   }
-  const today=calendarDay(new Date(),timezone);
+  const before=Date.now(),today=calendarDay(new Date(before),timezone);
   const once=(label:string,kind:string,certainty:string,amountRubles:string,firstDate:string)=>({label,kind,certainty,amountRubles,firstDate,repeat:'once'});
   const ownState=await within(own,async(db,w)=>{
    const save=(id:string,entry:object,enabled=true)=>obligationChange(db,own,{kind:'save',generation:w.generation,id,revision:null,enabled,entry});
@@ -81,25 +82,25 @@ test('N39 isolated authenticated read separates saved terms, denies other/stale/
    await save(randomUUID(),once('Пропустить на паузе','mandatory','confirmed','700',today),false);
    await save(randomUUID(),once('Пропустить доход','income','confirmed','5000',today));
    await save(randomUUID(),once('Пропустить накопление','savings','confirmed','100',today));
-   const accountId=randomUUID(),v=await financeView(db,own);
+   const v=await financeView(db,own);
    await acceptAccount(db,own,importEpoch(v),{id:accountId,bankId:'tbank',type:'bank_account',systemName:'Учебный счёт'});
-   const create=async(amountMinor:string,merchantText:string,day:string)=>{
+   const create=async(amountMinor:string,merchantText:string,day:BankDate)=>{
     const state=await financeView(db,own);
     return acceptObservation(db,own,importEpoch(state),randomUUID(),null,
-     {accountId,operationDate:{precision:'day',date:day},postedDate:null,amountMinor,currency:'RUB',merchantText,description:'Учебная история',bankCategory:'Учебные расходы',bankRefHmac:null,
+     {accountId,operationDate:day,postedDate:null,amountMinor,currency:'RUB',merchantText,description:'Учебная история',bankCategory:'Учебные расходы',bankRefHmac:null,
       versions:{parser:'synthetic-n39',normalizer:'1',sanitizer:'1'}},'purchase');
    };
-   const stale=await create('-90000','Устаревшая учебная связь',today);
+   const stale=await create('-90000','Устаревшая учебная связь',{precision:'day',date:today});
    // Deliberately stale saved fixture metadata. The new read must not inspect
    // it or turn its absence of verified progress into an outstanding amount.
    await db.query(`INSERT INTO finance.obligation_settlement(user_id,id,obligation_id,due_date,actual_date,amount_minor,entry_hash,operation_hash)
      VALUES($1,$2,$3,$4,$4,90000,repeat('a',64),repeat('b',64))`,[own,stale.transactionId,rentId,today]);
-   const good=await create('-40000','Связанный учебный платёж',today);
+   const good=await create('-40000','Связанный учебный платёж',{precision:'instant',instant:new Date(before-1_000).toISOString(),sourceOffsetMinutes:180});
    const options=await obligationRead(db,own,{kind:'reconcile',generation:w.generation,selection:[{id:rentId,revision:'0'}],asOf:today,through:today,dueDate:today});
    assert.ok('candidates' in options);
    const actual=options.candidates.find(c=>c.id===good.transactionId);assert.ok(actual);
    await obligationChange(db,own,{kind:'match',generation:w.generation,id:rentId,revision:'0',dueDate:today,operationId:actual.id,fingerprint:actual.fingerprint});
-   return financeView(db,own);
+   return {finance:await financeView(db,own),staleId:stale.transactionId,linkedId:good.transactionId};
   });
   const foreignState=await within(foreign,async(db,w)=>{
    await obligationChange(db,foreign,{kind:'save',generation:w.generation,id:rentId,revision:null,enabled:true,
@@ -117,12 +118,12 @@ test('N39 isolated authenticated read separates saved terms, denies other/stale/
    assert.equal(r.statusCode,200,r.body);const v=r.json();return {chatId:v.id as string,chatEpoch:v.chatEpoch as string};
   };
   const ownChat=await chat(cookie),otherChat=await chat(otherCookie);
-  probe.post(endpoint,async(req,reply)=>{
+  for(const [path,linked] of [[endpoint,false],[linkedEndpoint,true]] as const)probe.post(path,async(req,reply)=>{
    reply.header('cache-control','no-store');
    let source:RecognitionExtractionSource|undefined;
    const db=await pg.finance.connect();
    try{
-    await db.query('BEGIN');
+    await db.query(linked?'BEGIN ISOLATION LEVEL REPEATABLE READ':'BEGIN');
     if(req.headers.origin!==origin)throw new HttpError(403,'ORIGIN_REQUIRED');
     const session=await current(makeAuth(config,db,seal),req);
     if(!session?.user.emailVerified)throw new HttpError(401,'AUTH_REQUIRED');
@@ -147,20 +148,30 @@ test('N39 isolated authenticated read separates saved terms, denies other/stale/
     source=s.source;
     const grant=bindRecognitionUpcomingPlannedSource(source,basis,work);
     if(grant.status!=='proved')throw new HttpError(409,grant.reason);
-    const observed=await readRecognitionUpcomingPlannedLocked(new Proxy(db,{get(target,key,receiver){
+    const guarded=new Proxy(db,{get(target,key,receiver){
      if(key!=='query')return Reflect.get(target,key,receiver);
-     return (q:string,...args:unknown[])=>{queries.push(q);return Reflect.apply(target.query,target,[q,...args]);};
-    }}),scope,grant.proof,source,basis,work);
-    if(observed.status!=='planned_only')throw new HttpError(409,observed.reason);
+     return (q:string,...args:unknown[])=>{
+      if(!linked)queries.push(q);
+      else if(q.includes('AS "selectedObservation"')&&q.includes(' AS assignment')){
+       const parameters=args[0];
+       if(Array.isArray(parameters)&&Array.isArray(parameters[1]))targetedReads.push(parameters[1]);
+      }
+      return Reflect.apply(target.query,target,[q,...args]);
+     };
+    }});
+    const observed=await (linked?readRecognitionUpcomingLinkedPaymentsLocked:readRecognitionUpcomingPlannedLocked)(guarded,scope,grant.proof,source,basis,work);
+    if(observed.status==='unavailable')throw new HttpError(409,observed.reason);
     await db.query('COMMIT');
     return observed.display;
    }catch(error){await db.query('ROLLBACK');if(error instanceof HttpError)return reply.code(error.status).send({code:error.code});throw error;}
    finally{if(source)retireRecognitionExtractionSource(source);db.release();}
   });
-  const request={...ownChat,text,generation:ownState.generation,dataRevision:ownState.revision};
-  const go=(payload:object,session?:string)=>probe.inject({method:'POST',url:endpoint,headers:{origin,...(session?{cookie:session}:{})},payload});
+  const request={...ownChat,text,generation:ownState.finance.generation,dataRevision:ownState.finance.revision};
+  const go=(payload:object,session?:string,linked=false)=>probe.inject({method:'POST',url:linked?linkedEndpoint:endpoint,headers:{origin,...(session?{cookie:session}:{})},payload});
   assert.equal((await serverCall(ordinary,endpoint,request,cookie)).statusCode,404);
   assert.equal((await serverCall(off,endpoint,request,cookie)).statusCode,404);
+  assert.equal((await serverCall(ordinary,linkedEndpoint,request,cookie)).statusCode,404);
+  assert.equal((await serverCall(off,linkedEndpoint,request,cookie)).statusCode,404);
   const unchanged=await stats();
   assert.equal(unchanged.settlements,'2');
   const read=await go(request,cookie);assert.equal(read.statusCode,200,read.body);const display=read.json();
@@ -191,17 +202,61 @@ test('N39 isolated authenticated read separates saved terms, denies other/stale/
   ] as const){
    const rejected=await go(payload,session);assert.equal(rejected.statusCode,status,rejected.body);assert.ok(!rejected.body.includes('100001'));
   }
-  const regular=await serverCall(ordinary,'/finance/analyzer-task',{...ownChat,id:randomUUID(),text,generation:ownState.generation,globalRevision:0},cookie,'192.0.2.90');
+  const regular=await serverCall(ordinary,'/finance/analyzer-task',{...ownChat,id:randomUUID(),text,generation:ownState.finance.generation,globalRevision:0},cookie,'192.0.2.90');
   assert.equal(regular.statusCode,200,regular.body);
   assert.equal(regular.json().result.understandingCalls,0);
   assert.match(regular.json().answer.text,/Подтверждённые пользователем плановые события: 4/u);
   assert.match(regular.json().answer.text,/Остаток по подтверждённым связям оплаты/u);
   assert.match(regular.json().answer.text,/возможные повторения по истории/u);
   const separate=await chat(cookie);
-  const untouched=await serverCall(off,'/finance/analyzer-task',{...separate,id:randomUUID(),text,generation:ownState.generation,globalRevision:0},cookie,'192.0.2.91');
+  const untouched=await serverCall(off,'/finance/analyzer-task',{...separate,id:randomUUID(),text,generation:ownState.finance.generation,globalRevision:0},cookie,'192.0.2.91');
   assert.equal(untouched.statusCode,200,untouched.body);
   assert.equal(untouched.json().answer.mode,'unavailable');
   assert.doesNotMatch(untouched.body,/Учебная аренда|100001/u);
+
+  const rentPayment=(r:{rows:{label:string;payment:unknown}[]})=>r.rows.find(x=>x.label==='Учебная аренда')?.payment;
+  const beforeLinked=await stats(),mixed=await go(request,cookie,true);
+  assert.equal(mixed.statusCode,200,mixed.body);
+  assert.deepEqual(rentPayment(mixed.json()),{kind:'some_verified_links',observedMinor:'40000'});
+  assert.deepEqual(await stats(),beforeLinked);
+  // One owner has more unrelated physical rows than the old whole-graph
+  // cap. The exact linked payment still has the original independently
+  // obtained fingerprint from the unmodified ordinary matching flow.
+  const broadRevision=await within(own,async(db,w)=>{
+   await obligationChange(db,own,{kind:'unlink',generation:w.generation,id:rentId,revision:'0',dueDate:today,operationId:ownState.staleId});
+   await db.query(`WITH wanted AS MATERIALIZED(
+    SELECT gen_random_uuid() AS transaction_id,gen_random_uuid() AS observation_id FROM generate_series(1,600)
+   ), operations AS (
+    INSERT INTO finance.transaction(user_id,id,source_observation_id,semantics)
+    SELECT $1,w.transaction_id,w.observation_id,$4::jsonb FROM wanted w RETURNING id,source_observation_id
+   ), observations AS (
+    INSERT INTO finance.source_observation(user_id,id,transaction_id,account_id,operation_date,amount_minor,currency,
+     source_kind,merchant_text,description,bank_category,versions)
+    SELECT $1,source_observation_id,id,$2,$3::jsonb,-900000,'RUB','purchase','Unrelated fixture','Private outside scope','', $5::jsonb
+    FROM operations RETURNING id
+   )
+   INSERT INTO finance.observation_account(user_id,observation_id,account_id) SELECT $1,id,$2 FROM observations`,
+   [own,accountId,{precision:'day',date:shift(today,-60)},initialSemantics('purchase','Private outside scope','-900000'),
+    {parser:'synthetic-n39',normalizer:'1',sanitizer:'1'}]);
+   return (await db.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1 RETURNING revision::text',[own])).rows[0].revision as string;
+  });
+  assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.transaction WHERE user_id=$1',[own])).rows[0].n,602);
+  const beforeFresh=await stats();
+  assert.equal((await go(request,cookie,true)).statusCode,409);
+  const freshRequest={...request,dataRevision:broadRevision},fresh=await go(freshRequest,cookie,true);
+  assert.equal(fresh.statusCode,200,fresh.body);
+  assert.equal(fresh.headers['cache-control'],'no-store');
+  assert.deepEqual(rentPayment(fresh.json()),{kind:'verified_links_only',observedMinor:'40000',uncoveredByVerifiedPaymentsMinor:'60001'});
+  assert.equal(fresh.json().historicalForecast,'not_evaluated');assert.equal(fresh.json().referenceEligible,false);
+  assert.match(fresh.json().notice,/не означает долг/u);
+  for(const withheld of [ownState.linkedId,ownState.staleId,accountId,'totalMinor','Private outside scope','900000','Чужая'])
+   assert.equal(fresh.body.includes(withheld),false);
+  assert.deepEqual(targetedReads.at(-1),[ownState.linkedId]);
+  for(const session of [undefined,otherCookie]){
+   const denied=await go(freshRequest,session,true);
+   assert.equal(denied.statusCode,session?409:401);assert.equal(denied.body.includes('60001'),false);
+  }
+  assert.deepEqual(await stats(),beforeFresh);
 
   // The documented projection cap produces no prefix, total, or implicit zero.
   const large=await within(own,async(db,w)=>{

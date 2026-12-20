@@ -1753,6 +1753,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         !q.validatesQuarterCoveragePublication(staged,basis,body.text,dependencies,statementFiles,edit??undefined)||
         !isDeepStrictEqual(answerInput,q.quarterCoverageAnswer(staged.execution)))return fail('NEXT_RESULT_INVALID');
      }
+     if(staged.execution?.outputs.some(row=>row.id==='matched-civil-months')){
+      const m=await import('./analyzer-recognition-matched-month.ts');
+      const monthBody=m.matchedMonthExecutionBody(staged.execution,basis,body.text);
+      const fact=staged.execution.outputs[0]?.outputs[0]?.fact;
+      if(!monthBody||receipt.calls.length||receipt.route||
+       !isDeepStrictEqual(answerInput,m.recognitionMatchedMonthAnswer(staged.execution,basis,body.text))||
+       (monthBody.kind==='exact'?(fact?.quality!=='exact'||fact.provenance.dependencyDigest!==recognition.wire.recognitionDigest(dependencies)||
+        fact.provenance.fileDigest!==recognition.wire.recognitionDigest(statementFiles)):(dependencies.length||statementFiles.length)))return fail('NEXT_RESULT_INVALID');
+     }
      const requiredWindows=expenseRange?[expenseRange]:ledgerCalendar!.requiredRecognitionLedgerWindows(staged.execution);
      if(!requiredWindows)return fail('NEXT_RESULT_INVALID');
      const exactWindows=requiredWindows.map(r=>ledgerWindowReads.get(ledgerCalendar!.recognitionLedgerWindowKey(r)));

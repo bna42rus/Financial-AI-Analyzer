@@ -4,7 +4,7 @@
 import {dateFact} from '../../../finance-core/src/model.ts';
 import {parseOperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
-import {civilDayWindow,civilDayWindowSurfaces} from '../civil-day-window.ts';
+import {civilDayWindow,civilDayWindowSurfaces,matchedCivilMonthPeriods} from '../civil-day-window.ts';
 import type {CivilDayWindowSurface} from '../civil-day-window.ts';
 import {periodLiteral} from '../task-literals.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
@@ -14,11 +14,9 @@ const same=(a:Period,b:Period)=>a.from===b.from&&a.through===b.through;
 const monthAdjectives=['январский','февральский','мартовский','апрельский','майский','июньский',
  'июльский','августовский','сентябрьский','октябрьский','ноябрьский','декабрьский'];
 export function matchedMonthPeriods(date:string){
- const current=new Date(date.slice(0,7)+'-01T00:00:00Z');
- const endOfPrevious=new Date(current.getTime()-86400000);
- const days=Math.min(Number(date.slice(8,10)),endOfPrevious.getUTCDate());
- const range=(month:string)=>({from:month+'-01',through:month+'-'+String(days).padStart(2,'0')});
- return {current:range(date.slice(0,7)),base:range(endOfPrevious.toISOString().slice(0,7))};
+ const matched=matchedCivilMonthPeriods(date);
+ if(!matched)throw new TypeError('TASK_PERIOD_MATCHED_MONTH_DATE');
+ return {current:matched.current,base:matched.base};
 }
 const partialMonth=/^(?:этот|текущий) неполный месяц$/u;
 export function requestsMatchedMonths(question:string){

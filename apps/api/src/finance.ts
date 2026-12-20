@@ -19,7 +19,7 @@ import type {ViewIntent} from './operations.ts';
 import {parseRuleIntent,applyRuleIntent} from './finance-rules.ts';
 import type {RuleIntent} from './finance-rules.ts';
 import {createHash,randomUUID} from 'node:crypto';
-import {sourceEvidence,resolveSourceText} from './import-source.ts';
+import {sourceEvidence,projectStoredFinanceOperation} from './import-source.ts';
 import {parseCancelImport,cancelImport} from './import-cancellation.ts';
 import type {CancelImportIntent} from './import-cancellation.ts';
 import {parseMergeDuplicate,mergeDuplicate} from './duplicate-merge.ts';
@@ -31,7 +31,7 @@ import {assertReviewGroup} from './finance-review-group.ts';
 import type {PoolClient} from 'pg';
 import {drizzle,eq} from '../../../packages/database/src/finance.ts';
 import * as tables from '../../../packages/database/src/finance.ts';
-import {allowedOperationRoles,object,choice,uuid,dateFact,correction,effective,facet,normalizeEmptyCategoryConfidence,kinds,linkKinds} from '../../../packages/finance-core/src/model.ts';
+import {allowedOperationRoles,object,choice,uuid,dateFact,correction,effective,facet,kinds,linkKinds} from '../../../packages/finance-core/src/model.ts';
 import type {Graph,BankFact,Kind,Component,Link,Semantics,Operation} from '../../../packages/finance-core/src/model.ts';
 import {parsePersistedMinor} from '../../../packages/finance-core/src/money.ts';
 import {allocationOrder,allocationParents} from '../../../packages/finance-core/src/allocation-graph.ts';
@@ -116,7 +116,11 @@ export async function loadFinance(db:PoolClient,userId:string){
  const graph:Graph={categoryBindings,accounts:a.map(({userId,revision,systemName,...r})=>r),categories:c.map(({userId,revision,...r})=>r),operations:t.filter(r=>!r.mergedIntoId).map(r=>{
   const source=observations.get(r.sourceObservationId!);if(!source)throw new TypeError('SOURCE_MISSING');
   const assignment=assignments.get(source.id);if(!assignment)throw new TypeError('ACCOUNT_ASSIGNMENT_MISSING');
-  const {userId,id,transactionId,...fact}=source;return {id:r.id,source:resolveSourceText({...fact,amountMinor:fact.amountMinor.toString(),operationAmountMinor:fact.operationAmountMinor?.toString()??null},r.id,source.id,evidenceByOperation.get(r.id)??[]),accountAssignmentId:assignment,bankOwnAccountId:ownAccounts.get(source.id),bankCounterpartyId:bankParties.get(r.id)?.size===1?bankParties.get(r.id)?.values().next().value:undefined,corrections:r.corrections,semantics:normalizeEmptyCategoryConfidence({...r.semantics,merchant:{...r.semantics.merchant,value:cleanBankText(r.semantics.merchant.value,160)}}),comment:r.comment,analyticsOverride:r.analyticsOverride,decomposition:r.decomposition,reviewReasons:r.reviewReasons};
+  const {userId,id,transactionId,...fact}=source;
+  const {id:opId,corrections,semantics,comment,analyticsOverride,decomposition,reviewReasons}=r;
+  return projectStoredFinanceOperation({id:opId,corrections,semantics,comment,analyticsOverride,decomposition,reviewReasons},source.id,
+   {...fact,amountMinor:fact.amountMinor.toString(),operationAmountMinor:fact.operationAmountMinor?.toString()??null},assignment,
+   evidenceByOperation.get(r.id)??[],ownAccounts.get(source.id),bankParties.get(r.id)?.size===1?bankParties.get(r.id)?.values().next().value:undefined);
  }),components:p.filter(r=>r.active&&!!transactionById.get(r.transactionId)&&!transactionById.get(r.transactionId)!.mergedIntoId).map(({userId,active,...r})=>({...r,amountMinor:r.amountMinor.toString()})),links:l.map(({userId,revision,...r})=>({...r,amountMinor:r.amountMinor.toString()})),loanMode:state.loan_mode};
  return {graph,state,sourceMap,categoryOperations:t.map(r=>({id:r.id,role:r.semantics.role.value,categoryId:r.semantics.category.value,subcategoryId:r.semantics.subcategory.value,merchant:cleanBankText(r.semantics.merchant.value,160),retired:!!r.mergedIntoId})),categoryComponents:p.map(c=>({id:c.id,transactionId:c.transactionId,role:c.role.value,categoryId:c.category.value,subcategoryId:c.subcategory.value,retired:!c.active||!!transactionById.get(c.transactionId)?.mergedIntoId})),aliases:(await db.query('SELECT id,account_id AS "accountId",alias_type AS type FROM finance.account_alias WHERE user_id=$1 ORDER BY id',[userId])).rows as {id:string;accountId:string;type:string}[],parties:(await orm.select().from(tables.counterparties).where(eq(tables.counterparties.userId,userId)).orderBy(tables.counterparties.id)).map(({userId,revision,...r})=>({...r,revision:revision.toString()})),rules:(await db.query('SELECT id,name,enabled,priority,conditions,assignments,revision,dependency_status AS "dependencyStatus" FROM finance.rule WHERE user_id=$1 ORDER BY id',[userId])).rows as (Rule&{revision:string;dependencyStatus:string})[]};
 }

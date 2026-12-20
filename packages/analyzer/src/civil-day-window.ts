@@ -29,6 +29,20 @@ export function completedCivilMonthWindow(localDay:string,count:number){
  return {start:start.toISOString().slice(0,10),end};
 }
 
+/** Equal calendar days at the start of this and the previous month, capped
+ * once by the shorter available prefix. Civil ordinal arithmetic is independent
+ * of the length of a real day; the caller separately verifies its time zone. */
+export function matchedCivilMonthPeriods(localDay:string, policy:'inclusive'|'completed'='inclusive'){
+ const previous=completedCivilMonthWindow(localDay,1);
+ if(!previous)return null;
+ const lastPrevious=new Date(Date.parse(previous.end)-86_400_000).getUTCDate();
+ const days=Math.min(Number(localDay.slice(8,10))-Number(policy==='completed'),lastPrevious);
+ if(days<1)return null;
+ const ordinal=String(days).padStart(2,'0');
+ return {days,current:{from:previous.end,through:localDay.slice(0,7)+'-'+ordinal},
+   base:{from:previous.start,through:previous.start.slice(0,7)+'-'+ordinal}};
+}
+
 // Russian civil intervals whose second endpoint supplies the same month.
 // Match their whole exposed span once, including invalid shape, so that no
 // caller can promote an interior month name to a whole-month period.
