@@ -26,7 +26,7 @@ type Destination = Readonly<{
   // For a registered monthly contribution, the adjacent original role label
   // may explicitly carry cadence while the amount carries only its currency.
   cadenceRoleSpan?: Span;
-  // Complete basic calculator source only; never applied to a legacy C06 draft.
+  // Complete source-owned calculator role only; never applied to a legacy C06 draft.
   allowAbbreviatedMoneyScale?: true;
   // C06-only: strip redundant decimal zeroes on an exact annual reply.
   confirmKnownLoanAnnualRate?: true;
@@ -373,6 +373,29 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
       return unresolved('invalid_value');
     throw error;
   }
+}
+
+/** Exact owned finite RUB cell for a complete hypothetical calculation. A
+ * caller still proves the entire role/field or current signed edit. An exact
+ * value from the registered slot cannot consume a recurring-money prefix or
+ * introduce a Ref. The shared R22/R23 proposal applies at most one scale. */
+export function proposeRecognitionFiniteRubleAmountAt(source:RecognitionExtractionSource,
+  destination:Pick<Destination,'executionKey'|'path'>,budget:RecognitionWorkBudget,rhs:Span){
+  const amount=proposeRecognitionScalarAt(source,{...destination,frame:source.frame,variant:'registered',
+    mode:'hypothesis',allowAbbreviatedMoneyScale:true},budget,rhs);
+  if(amount.status!=='scalar_proposal'||amount.sourceUnit!=='RUB'||amount.slotUnit!=='RUB'||
+     amount.cadence!=='specified_by_slot'||typeof amount.normalizedValue!=='string')return null;
+  try{
+    const {text,lexical}=source.evidence,unit=amount.spans.unit;
+    let next=unit.end;
+    while(next<text.length&&horizontal.test(text[next]!)){budget.tick();next++;}
+    for(const token of lexical){
+      budget.tick();
+      if(token.kind==='unit'&&!token.quoted&&recurringUnits.has(token.key)&&
+         (token.start===unit.start&&token.end>unit.end||token.start===next))return null;
+    }
+    return amount;
+  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }
 
 /** Entire explicit label:value assignment. Preserve strict whole-input legacy API.

@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {storedLocalBatches} from './recognition-public-10a-local-index.mjs';
+import {public10aReadiness,readinessArtifact} from './recognition-public-10a-readiness.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {join,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -47,7 +48,8 @@ function rowsFromPublic(publicDir) {
    kind==='cases'&&c.turns.length===1&&publicCandidateLiteralZeroBase(c.turns[0].text)&&Array.isArray(c.turns[0].expect.sideEffects)&&
      c.turns[0].expect.sideEffects.length===0?'CANDIDATE_ZERO_BASE_HTTP_DIAGNOSTIC_ONLY':'CANDIDATE_DRIVER_NOT_AVAILABLE',kind})));
  if(can.cases.length!==120||can.dialogues.length!==60||new Set(candidateRows.map(r=>r.id)).size!==180)fail('CANDIDATE_INVENTORY_CHANGED');
- return {rows:[...rows,...candidateRows],sources:{approvedSha256:approvedSha,migrationSha256:sha(migration),
+ const details=new Map(turns.map(t=>[JSON.stringify([t.caseId,t.turn]),{fixtureSha256:t.fixture.sha256,legacyStatus:t.expected.status,checks:t.expected.checks.map(({id,path,op})=>({id,path,op}))}]));
+ return {rows:[...rows,...candidateRows],details,sources:{approvedSha256:approvedSha,migrationSha256:sha(migration),
   candidatesSha256:sha(candidates),candidateDatasetsSha256:publicCandidatesDatasetPin,candidateFactMapSha256:publicCandidatesFactsPin,originalValidatorSha256:sha(bytes('reference/acceptance_contract.py')),
   stage9SemanticSha256:sha(bytes('architecture/semantic.schema.json')),stage9PlanSha256:sha(bytes('architecture/plan.schema.json'))},
   obligations:JSON.parse(migration).sourceCounts};
@@ -108,12 +110,12 @@ export function checkReport(report,b,target,sources){
    if(!/^[a-f0-9]{64}$/.test(j[k]??'')||j[k]!==r.target[k])fail('BATCH_RUNTIME_PINS_CHANGED');
  return report;
 }
-function cli(args) {
+async function cli(args) {
  const [mode,flag,file,...rest]=args;
- if(!['--plan','--summary','--run','--next','--run-local','--index'].includes(mode)||flag!=='--package'||!isAbsolute(file??'')||
-    (mode==='--run'?(rest.length!==2||!/^B[0-9]{3}$/.test(rest[1])):['--next','--run-local','--index'].includes(mode)?rest.length!==1:rest.length!==0))fail('PLAN_USAGE');
+ if(!['--plan','--summary','--run','--next','--run-local','--index','--readiness'].includes(mode)||flag!=='--package'||!isAbsolute(file??'')||
+    (mode==='--run'?(rest.length!==2||!/^B[0-9]{3}$/.test(rest[1])):['--next','--run-local','--index'].includes(mode)?rest.length!==1:mode==='--readiness'?(rest.length<1||rest.length>193||(rest.length-1)%3!==0):rest.length!==0))fail('PLAN_USAGE');
  const t=target();
- const plan=withPinned10AInputs(file,root=>preparePlan(rowsFromPublic(root),t));
+ const {plan,details}=withPinned10AInputs(file,root=>{const input=rowsFromPublic(root);return {plan:preparePlan(input,t),details:input.details};});
  if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
  const planSha256=digest(plan);
  if(mode==='--plan')return {planSha256,plan};
@@ -145,12 +147,27 @@ function cli(args) {
   return receipt;
  }
  if(mode==='--run')return run(batchFor(plan,rest[0],rest[1]));
+ if(mode==='--readiness'){
+  const view=public10aReadiness(plan,planSha256,details);
+  storedLocalBatches({root:dir,target:t,planSha256,allTurns:plan.coverage.allTurns,eligible,validate,onValidated:view.addHttp});
+  let identity;
+  for(let i=1;i<rest.length;i+=3){
+   const [kind,pin,path]=rest.slice(i,i+3);if(kind!=='--http'&&kind!=='--browser')fail('PLAN_USAGE');
+   const artifact=readinessArtifact(path,pin);
+   if(kind==='--http'){const b=batchFor(plan,planSha256,artifact.report?.batch);validate(artifact.report,b);view.addHttp(artifact.report,b,artifact.digest);}
+   else{
+    if(!identity){const {inspectSyntheticCandidateArtifact}=await import('../apps/api/src/analyzer-recognition-synthetic-candidate-policy.ts');identity=await inspectSyntheticCandidateArtifact();}
+    view.addBrowser(artifact,identity);
+   }
+  }
+  if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');return view.report();
+ }
  return storedLocalBatches({root:dir,target:t,planSha256,allTurns:plan.coverage.allTurns,eligible,validate,
   runNext:mode==='--index'?null:run,runAll:mode==='--run-local'});
 
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- try{const value=cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--next','--run-local'].includes(process.argv[2]))process.exitCode=2;}
+ try{const value=await cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--next','--run-local'].includes(process.argv[2]))process.exitCode=2;}
  catch(e){console.error(JSON.stringify({version:'cashneuro-public-10a-plan-error/1',status:'NOT_RUN',admission:'BLOCKED',
   reason:/^(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+$/u.test(e?.message)?e.message:'PUBLIC_10A_PREPARATION_FAILED'}));process.exitCode=2;}
 }

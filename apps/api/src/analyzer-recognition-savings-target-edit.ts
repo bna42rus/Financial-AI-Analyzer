@@ -8,7 +8,7 @@ import {invokeRecognitionCalculator} from './analyzer-recognition-calculators.ts
 import {foldRecognitionText} from './analyzer-recognition-extraction.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import {proposeRecognitionScalarAt} from './analyzer-recognition-literal.ts';
+import {proposeRecognitionFiniteRubleAmountAt} from './analyzer-recognition-literal.ts';
 import type {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
 import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
@@ -37,7 +37,7 @@ function pinnedRegistry(basis:JsonObject){
 
 export type RecognitionSavingsTargetEditSource=Readonly<{
  frame:RecognitionSourceFrame;operation:'replace_absolute';path:readonly [typeof target];amountMinor:string;unit:'RUB';
- spans:Readonly<{edit:Span;role:Span;value:Span;unit:Span}>;
+ spans:Readonly<{edit:Span;role:Span;value:Span;unit:Span;scale?:Span}>;
 }>;
 const issuedSources=new WeakMap<RecognitionSavingsTargetEditSource,RecognitionExtractionSource>();
 // Compose a change marker, one target noun and one explicit RUB literal. No
@@ -62,7 +62,9 @@ export function proveRecognitionSavingsTargetEditSource(source:RecognitionExtrac
   const {value,spans}=foldRecognitionText(text);
   // One outer punctuation mark. A full stop within a unit abbreviation is
   // still allowed only if the existing lexical/literal verifier proves it.
-  const body=value.endsWith('.')||value.endsWith('!')?value.slice(0,-1).trimEnd():value;
+  const end=spans.at(-1)?.end;
+  const body=value.endsWith('!')||value.endsWith('.')&&!lexical.some(x=>x.kind==='unit'&&x.end===end)?
+   value.slice(0,-1).trimEnd():value;
   const match=forms.map(re=>re.exec(body)).find(x=>x!==null);
   if(!match?.indices?.groups)return null;
   function where(k:'edit'|'role'|'rhs'){
@@ -70,9 +72,8 @@ export function proveRecognitionSavingsTargetEditSource(source:RecognitionExtrac
    return {start:spans[start]!.start,end:spans[end-1]!.end};
   }
   const rhs=where('rhs');
-  const literal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey,variant,path:[target],mode:'hypothesis'},budget,rhs);
-  if(literal.status!=='scalar_proposal'||literal.sourceUnit!=='RUB'||literal.slotUnit!=='RUB'||
-    !minor(literal.normalizedValue)||literal.normalizedValue==='0')return null;
+  const literal=proposeRecognitionFiniteRubleAmountAt(source,{executionKey,path:[target]},budget,rhs);
+  if(!literal||!minor(literal.normalizedValue)||literal.normalizedValue==='0')return null;
   const proof:RecognitionSavingsTargetEditSource=freezeRecognitionValue({frame:source.frame,operation:'replace_absolute',path:[target],
    amountMinor:literal.normalizedValue,unit:'RUB',spans:{edit:where('edit'),role:where('role'),...literal.spans}});
   issuedSources.set(proof,source);return proof;

@@ -125,10 +125,21 @@ test('whole issued target edit binds a RUB scalar using independent natural cons
   const source=issued(text,next),proof=prove(source,next,allowance());assert.ok(proof,text);
   assert.deepEqual(proof.path,['savings.target']);assert.equal(proof.operation,'replace_absolute');
   assert.equal(proof.amountMinor,minor);
-  assert.deepEqual(['edit','role','value','unit'].map(k=>{const s=proof.spans[k as keyof typeof proof.spans];return text.slice(s.start,s.end);}),
+  assert.deepEqual(['edit','role','value','unit'].map(k=>{const s=proof.spans[k as 'edit'|'role'|'value'|'unit'];return text.slice(s.start,s.end);}),
     [edit,role,value,unit]);
   assert.ok(Object.isFrozen(proof.spans));
  }
+});
+
+test('signed target edit accepts one exact explicit scale and preserves its original unit punctuation',async()=>{
+ const {next}=await recognizedParent(),text='Теперь цель 60,00051 тыс. руб.';
+ const proof=prove(issued(text,next),next,allowance());assert.ok(proof);
+ assert.equal(proof.amountMinor,'6000051');assert.ok(proof.spans.scale);
+ assert.equal(text.slice(proof.spans.scale.start,proof.spans.scale.end),'тыс.');
+ assert.equal(text.slice(proof.spans.unit.start,proof.spans.unit.end),'руб.');
+ for(const wrong of ['Теперь цель 60 тысяч тыс. рублей','Теперь цель 60,00051 тыс. рублей в месяц',
+   'Теперь цель 60,000511 тыс. рублей','Теперь цель 60,00051 тыс. долларов'])
+  assert.equal(prove(issued(wrong,next),next,allowance()),null,wrong);
 });
 
 test('unsupported purpose, relative/mixed edit, unsupported unit, alternative and fake source cannot borrow a goal',async()=>{

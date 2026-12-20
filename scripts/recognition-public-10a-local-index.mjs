@@ -10,7 +10,7 @@ function dirAt(path,owned){
 /** The stored reports are local observation receipts, not release authority.
  * Never sum per-batch whole-corpus NOT_RUN denominators. Index only the exact
  * original batch/turns actually observed for the same immutable target. */
-export function storedLocalBatches({root,target,planSha256,allTurns,eligible,validate,runNext,runAll=false}){
+export function storedLocalBatches({root,target,planSha256,allTurns,eligible,validate,onValidated,runNext,runAll=false}){
  if(!/^[a-f0-9]{40}$/.test(target.sha)||!/^[a-f0-9]{64}$/.test(planSha256))fail();
  let dir=join(root,'artifacts');dirAt(dir,false);
  for(const part of ['public-10a-local',target.sha,planSha256]){dir=join(dir,part);dirAt(dir,true);}
@@ -21,10 +21,12 @@ export function storedLocalBatches({root,target,planSha256,allTurns,eligible,val
   function record(data,b,bytes){
    if(!b||seen.has(b.id))fail();
    validate(data,b);
+   const digest=createHash('sha256').update(bytes).digest('hex');
+   onValidated?.(data,b,digest);
    const r=data.report.runtime,j=data.report.joined;
    records.push({batch:b.id,dataset:b.dataset,plannedTurns:b.turns,observedTurns:r.observedTurns,
     legacyChecks:{PASS:j.migration.legacyChecks.PASS,FAIL:j.migration.legacyChecks.FAIL},
-    sha256:createHash('sha256').update(bytes).digest('hex')});seen.add(b.id);
+    sha256:digest});seen.add(b.id);
   }
   for(const entry of readdirSync(dir).sort()){
    if(entry==='.lock')continue;

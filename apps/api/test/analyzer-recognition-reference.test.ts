@@ -40,6 +40,12 @@ test('scalar materialization requires authorized scope, role, cadence and proven
 test('one-time capital and monthly flows stay distinct through nested calculator paths', () => {
   const principal = { ...destination, executionKey: 'exec:compute:loan:loan', path: ['loan.principal'], flow: 'stock' as const };
   assert.equal(bind(source, principal).status, 'reject');
+  for(const flow of ['monthly_rate','daily_rate','week_rate','year_rate'] as const){
+    const rate={...source,flow};
+    assert.deepEqual(bind(rate,{...principal,flow}),{status:'reject',reason:'schema_cadence'});
+  }
+  assert.deepEqual(bind({...source,flow:'once_amount'},{...destination,flow:'once_amount'}),{status:'reject',reason:'schema_cadence'});
+
   const finite = { ...source, flow: 'period_total' as const };
   assert.equal(bind(finite, principal).status, 'admit_materialization');
   assert.equal(bind(finite, { ...principal, sameSourceSchedule: true }).status, 'reject');

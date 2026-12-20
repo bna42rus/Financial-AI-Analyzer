@@ -52,6 +52,18 @@ test('frozen graph opening proves roles and two native materializations; fork an
   retireRecognitionExtractionSource(g.source);
  }
 });
+test('explicit RUB scales in owned DAG inputs are applied exactly once before named result transfers',async()=>{
+ const text=frozen.replace('100000 рублей','100,125 тыс. рублей').replace('1: 2000 рублей','1: 2,00050 тыс. рублей');
+ const g=await graph(text);
+ assert.equal(g.proof.nodes[0]?.parameters?.['deposit.principal'],'10012500');
+ assert.deepEqual(g.proof.nodes[1]?.parameters?.['savings.additions'],[{'savings.additions.month':'1','savings.additions.amount':'200050'}]);
+ assert.deepEqual(g.plan.bindings.map(e=>e.output),['deposit.ending','savings_schedule.ending']);
+ const out=await executeRecognitionPlan(g.plan,g.run,budget());assert.equal(out.status,'ok');assert.equal(getValue(out,'t3'),'1021255');
+ assert.deepEqual(out.metrics,{invocations:3,materializations:2});
+ for(const wrong of [text.replace('2,00050 тыс. рублей','2,00050 тыс. рублей в месяц'),
+   text.replace('100,125 тыс. рублей','100 тысяч тыс. рублей'),text.replace('2,00050 тыс. рублей','2,000501 тыс. рублей'),
+   text.replace('итог вклада','ежемесячное пополнение')])assert.equal(proveRecognitionSectionChain(issue(wrong),basis,budget()),null,wrong);
+});
 test('unproved, incompatible or unrelated financial text cannot become independent calculations by removing its reference',()=>{
  const bad=[
   ['из раздела 1','из раздела 0'],['из раздела 1','из раздела 2'],['из раздела 1','из раздела 3'],['из раздела 2','из раздела 8'],
@@ -168,6 +180,13 @@ test('current section edits rebuild a monetary DAG with one physical parameter a
  const ports={...recognitionSectionChainPorts(edit),current:async()=>true,claimExecution:async()=>true,classifyError:async()=>'global' as const};
  const {envelope}=await compileRecognitionPlan({...current.frame,basis:editBasis,nodes:edit.nodes,bindings:edit.links.map(l=>l.binding)},ports,budget());
  assert.ok(envelope);assert.equal(getValue(await executeRecognitionPlan(envelope,ports,budget()),'t3'),'2020000');
+ const scaledText='В разделе 1: сумма вклада 0,2000005 млн руб.';
+ const scaled=extendRecognitionSectionChainEdit(make(scaledText,editBasis,'scaled-current'),editBasis,root,pin,planParent,budget());
+ assert.ok(scaled);assert.equal(scaled.nodes[0]?.parameters?.['deposit.principal'],'20000050');
+ const scale=scaled.obligations.find(x=>x.id==='chain-edit:scale');assert.ok(scale);
+ assert.equal(scaledText.slice(scale.start,scale.end),'млн');assert.equal(scale.atom.normalization,'explicit_single_money_scale_v1');
+ assert.deepEqual(scaled.nodes.slice(1),root.nodes.slice(1));
+
  for(const wrong of ['В разделе 2: сумма вклада 200000 рублей','В разделе 1: сумма вклада 200000 долларов',
   'В разделе 1: ставка вклада 12%','В разделе 1: срок вклада 601 месяц','В разделе 1: сумма вклада 0 рублей']){
   assert.equal(extendRecognitionSectionChainEdit(make(wrong,editBasis,'x'),editBasis,root,pin,planParent,budget()),null,wrong);

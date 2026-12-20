@@ -2227,6 +2227,45 @@ test('A09-10 original opening turns execute one scoped native savings schedule w
   assert.equal((await within(user,db=>financeView(db,user))).revision,rev);
 });
 
+test('authenticated finite RUB amounts use one exact scale for indexed savings, signed edit and replay',async t=>{
+  const {user,cookie,privateConfig,reader,issue,send}=await isolatedSavingsHorizonActor('r22-savings-synth');
+  t.after(()=>reader.close());
+  const schedule='График накоплений: начальная сумма 2,35 тыс. рублей; срок 3 месяца; ставка 0%; '+
+    'цель 0,005001 млн ₽; пополнения в конце месяца 1: 0,00001 тыс. ₽ / 2: два с половиной тыс. руб.';
+  const configFor=(id:string,edit=false)=>createServer(privateConfig,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,
+    edit?{savingsTargetEditFixtureRequestId:id}:{savingsScheduleFixtureRequestId:id}));
+  const calls=[legacyCalls,mockCalls],financial=await financeHash(user);
+  const input=await issue(reader,schedule),writer=await configFor(input.id);t.after(()=>writer.close());
+  const response=await send(writer,input);assert.equal(response.statusCode,200,response.body);
+  const initial=response.json();const calculation=initial.answer.calculation;
+  assert.equal(initial.result.status,'ok');assert.equal(initial.result.understandingCalls,0);
+  assert.equal(calculation.kind,'savings_schedule');assert.equal(calculation.input.initialRubles,'2350');
+  assert.equal(calculation.input.targetRubles,'5001');assert.equal(calculation.rows.at(-1).closingMinor,'485001');
+  assert.deepEqual(calculation.input.additions,[{month:1,amountRubles:'0.01'},{month:2,amountRubles:'2500'}]);
+  const replay=await send(reader,input);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,initial.answer);
+  const child=nextTurn(input,'Теперь цель 6,00051 тыс. руб.'),edit=await configFor(child.id,true);t.after(()=>edit.close());
+  const foreign=await send(edit,child,foreignCookie);assert.equal(foreign.statusCode,403,foreign.body);assert.equal(await messages(child.id),0);
+  const edited=await send(edit,child);assert.equal(edited.statusCode,200,edited.body);
+  const result=edited.json();assert.equal(result.result.status,'ok',edited.body);assert.equal(result.result.understandingCalls,0);
+  assert.deepEqual(result.answer.calculation.input,{...calculation.input,targetRubles:'6000.51'});
+  assert.equal(result.answer.calculation.rows.at(-1).closingMinor,'485001');
+  const childReplay=await send(reader,child);assert.equal(childReplay.statusCode,200,childReplay.body);
+  assert.equal(childReplay.json().result.replayed,true);assert.deepEqual(childReplay.json().answer,result.answer);
+  for(const text of [schedule.replace('2,35 тыс. рублей','2 тысячи тыс. рублей'),
+    schedule.replace('0,00001 тыс. ₽','0,000001 тыс. ₽'),schedule.replace('0,005001 млн ₽','0,005001 млн долларов'),
+    schedule.replace('0,00001 тыс. ₽','0,00001 тыс. ₽ в месяц')]){
+   const wrong=await issue(reader,text),strict=await configFor(wrong.id);
+   try{
+    const rejected=await send(strict,wrong);assert.equal(rejected.statusCode,200,rejected.body);
+    assert.equal(rejected.json().result.planDigest,null,text);assert.equal(rejected.json().answer.calculation,undefined);
+    assert.equal(await reservations(wrong.id),0);
+   }finally{await strict.close();}
+  }
+  assert.equal(await reservations(input.id),0);assert.equal(await reservations(child.id),0);
+  assert.deepEqual([legacyCalls,mockCalls],calls);assert.equal(await financeHash(user),financial);
+});
+
 test('A09-10 authenticated target edit retains no copied amounts and reauthorizes exactly one live parent',async t=>{
   const {user,cookie,privateConfig,reader,issue,send,head}=await isolatedSavingsHorizonActor('native-schedule-edit');
   t.after(()=>reader.close());
@@ -5128,6 +5167,94 @@ test('N28 source-only income confirmation leaves the default authenticated route
   target:'12000000',monthly_addition:'1000000',ending:'12000000',cashflow:'2500000',shortfall:'0',after_goal:'1500000',
  });
  assert.equal(await reservations(qualified.id),0);
+ assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
+});
+
+test('N28 fully stated natural budget reaches the signed local Plan without importing income or counting obligations twice',async t=>{
+ const user='n28-natural-explicit-budget',owner=await seedHttpActor(user,
+  ['2026-10-09','T','transfer_in',987654321,'Чуждая сценарию сумма','salary'],true);
+ const cookie=await signIn(user),before=await financeHash(user),providers=[legacyCalls,mockCalls];
+ const server=await createServer({...config,assistantProvider:fixtureProvider('test/recognition-n28-explicit-natural'),
+  analyzerNextEmails:[user+'@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,rememberStages));
+ t.after(()=>server.close());
+ const natural='Хочу накопить 120000 рублей за 12 месяцев, уже накоплено 0 рублей, ставка накоплений 0% годовых, получаю на руки 100000 рублей в месяц, трачу 70000 рублей в месяц и ещё плачу 25000 рублей в месяц отдельно от этих расходов, хватит ли бюджета на эту цель?';
+ const reordered='Моя цель: накопить 12000 рублей в течение двенадцати месяцев; трачу 4000 рублей в месяц; уже накоплено 12000 рублей; прочие обязательные платежи: 1000 рублей в месяц помимо этих трат; доход нетто: 6000 рублей в месяц; годовая ставка: 12% годовых. Сравни этот план с моим бюджетом.';
+ const fresh=(text:string)=>request(server,text,cookie,owner.generation);
+ // Independent arithmetic on integer kopecks: 12% annual here is exactly
+ // 1% monthly, rounded half-up on each monthly posting, not once at the end.
+ let compounded=1_200_000n;
+ for(let month=0;month<12;month++)compounded+=(compounded+50n)/100n;
+ assert.equal(compounded,1_352_189n);
+ const last:Awaited<ReturnType<typeof fresh>>[]=[];
+ for(const [text,expected] of [[natural,{
+  target:'12000000',monthly_addition:'1000000',ending:'12000000',cashflow:'500000',shortfall:'500000',after_goal:'-500000',
+ }],[reordered,{
+  target:'1200000',monthly_addition:'0',ending:String(compounded),cashflow:'100000',shortfall:'0',after_goal:'100000',
+ }]] as const){
+  const body=await fresh(text);last.push(body);
+  const observe=await beginLocalRecognitionHttpObservation(pg.owner,user,body);
+  const response=await route(server,body,cookie);assert.equal(response.statusCode,200,response.body);
+  const reply=response.json() as NextRecognitionPublicationReply;
+  assert.equal(reply.answer.mode,'deterministic');assert.equal(reply.result.understandingCalls,0);
+  assert.equal(reply.result.status,'ok');assert.equal(reply.answer.query,undefined);assert.equal(reply.answer.proposal,undefined);
+  assert.doesNotMatch(response.body,/987654321|98765432100|Чуждая сценарию сумма/u);
+  const calc=reply.answer.calculation;assert.ok(calc?.kind==='goal_budget_gap');
+  assert.deepEqual(Object.fromEntries(calc.metrics.map(m=>[m.metricId,m.value])),expected);
+  const {evidence}=await observe(response,observedStages.get(body.id));
+  assert.deepEqual(evidence.plan?.visibleRoots,['calculator']);assert.deepEqual(evidence.plan?.bindings,[]);
+  assert.equal(evidence.plan?.planDigest,reply.result.planDigest);
+  const fact=evidence.execution?.outputs[0]?.outputs[0]?.fact;
+  assert.equal(fact?.quality,'exact');assert.equal(fact?.referenceEligible,false);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[body.id]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE message_id=$1',[body.id]),0);
+  assert.equal(await reservations(body.id),0);assert.equal(await messages(body.id),1);
+  const replay=await route(server,body,cookie);assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.equal(replay.json().result.understandingCalls,0);
+  assert.deepEqual(replay.json().answer,reply.answer);assert.equal(stageDeliveries.get(body.id),1);
+  const transcript=await call(server,'/finance/analyzer-state',{chatId:body.chatId},cookie);
+  assert.equal(transcript.statusCode,200,transcript.body);
+  const shown=transcript.json().chats.find((c:{id:string})=>c.id===body.chatId).messages[0];
+  assert.equal(shown.recognitionDisplay.kind,'current_verified');assert.deepEqual(shown.answer,reply.answer);
+ }
+ const opening=last[0]!;
+ for(const text of [
+  natural.replace(' на руки',''),natural.replace('на руки','брутто'),
+  natural.replace('отдельно от этих расходов','включено в эти расходы'),
+  natural.replace('0% годовых','0%'),
+  natural.replace('и ещё плачу','и трачу'),
+ ]){
+  const body=await fresh(text),response=await route(server,body,cookie);
+  assert.equal(response.statusCode,200,response.body);
+  assert.equal(response.json().answer.mode,'unavailable');assert.equal(response.json().answer.calculation,undefined);
+  assert.equal(response.json().result.planDigest,null);assert.equal(response.json().result.understandingCalls,0);
+  // An ordinary unavailable placeholder can be journaled, but never a
+  // calculation, an action or a C06 capability with an unresolved premise.
+  assert.equal(await count(`SELECT count(*) AS n FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)
+   AND (answer ? 'calculation' OR context IS NOT NULL OR action_id IS NOT NULL)`,[user,body.id]),0);
+  assert.equal(await count(`SELECT count(*) AS n FROM finance.assistant_run WHERE (user_id,request_id)=($1,$2)
+   AND (receipt#>>'{result,staged,planDigest}' IS NOT NULL
+    OR jsonb_path_exists(receipt,'$.result.staged.outcomes[*].pendingClarification'))`,[user,body.id]),0);
+  assert.equal(await count(`SELECT count(*) AS n FROM finance.analyzer_task_request WHERE (user_id,id)=($1,$2)
+   AND expected ?| ARRAY['clarificationProtocol','clarificationTargetDigest']`,[user,body.id]),0);
+  assert.equal(observedStages.has(body.id),false);assert.equal(await reservations(body.id),0);
+ }
+ const answerOnly=nextTurn(opening,'Доход на руки: 100000 рублей в месяц');
+ const noBorrow=await route(server,answerOnly,cookie);
+ assert.equal(noBorrow.statusCode,200,noBorrow.body);assert.equal(noBorrow.json().result.planDigest,null);
+ // Each isolated runtime is single-actor. The second account is admitted
+ // by its own server on the same DB (not rejected by the pilot allowlist).
+ const otherServer=await createServer({...config,assistantProvider:fixtureProvider('test/recognition-n28-explicit-natural-foreign'),
+  analyzerNextEmails:['second@example.test']},createRecognitionHttpTestRuntime());
+ t.after(()=>otherServer.close());
+ const otherState=await call(otherServer,'/finance/analyzer-state',{},foreignCookie);
+ assert.equal(otherState.statusCode,200,otherState.body);
+ const foreign=await route(otherServer,opening,foreignCookie);
+ assert.equal(foreign.statusCode,409,foreign.body);assert.doesNotMatch(foreign.body,/10000000|500000/u);
+ const foreignTranscript=await call(otherServer,'/finance/analyzer-state',{chatId:opening.chatId},foreignCookie);
+ assert.equal(foreignTranscript.statusCode,404,foreignTranscript.body);
+ assert.equal((await call(server,'/finance/analyzer-chat',{id:opening.chatId,delete:true},cookie)).statusCode,200);
+ const erased=await route(server,opening,cookie);
+ assert.equal(erased.statusCode,409,erased.body);assert.equal(await messages(opening.id),0);
  assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
 });
 

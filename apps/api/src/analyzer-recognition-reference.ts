@@ -66,10 +66,14 @@ export function bindRecognitionScalar(source: Producer, destination: Destination
   if (!source.knownOutputType || !proof.provenanceCompatible || !knownFlows.has(source.flow)) return reject('unknown_output_or_scope');
   if (source.role !== slot.role && !proof.explicitHypotheticalAssignment) return reject('role_assignment');
   if (slot.type === 'money') {
-    if (source.dimension !== 'money' || source.currency !== 'RUB') return reject('currency_or_dimension');
+    if (source.dimension !== 'money' || slot.unit !== 'RUB' || source.currency !== slot.unit) return reject('currency_or_dimension');
     const targetFlow = destination.flow;
     if (!targetFlow || !destination.slotFlowProved) return reject('unresolved_destination_cadence');
-    if (slot.cadence === 'month' && targetFlow !== 'monthly_rate') return reject('schema_cadence');
+    // Registry semantics do not come from labels supplied by either end of a
+    // transfer. Finite slots accept no rate, even when both receipts call it
+    // the same rate. A new cadence must be explicitly supported here.
+    if (!(slot.cadence === 'month' ? targetFlow === 'monthly_rate' :
+          slot.cadence === 'specified_by_slot' && finite.has(targetFlow))) return reject('schema_cadence');
     if (source.flow !== targetFlow && !(proof.explicitHypotheticalAssignment && finite.has(source.flow) && finite.has(targetFlow))) {
       return reject('cadence_change');
     }

@@ -93,6 +93,26 @@ test('roles may be reordered; original Unicode literals and per-month contributi
  assert.equal(verify(proof,source,basis,proof.expectedTask),false);
 });
 
+test('typed capital, goal and indexed additions share one exact finite RUB scale policy',async()=>{
+ const text='График накоплений: начальная сумма 2,35 тыс. рублей; срок 3 месяца; ставка 0%; '+
+  'цель 0,005001 млн ₽; пополнения в конце месяца 1: 0,00001 тыс. ₽ / 2: два с половиной тыс. руб.';
+ const {source,proof,calculation}=await graph(text);
+ assert.deepEqual(calculation.input,{kind:'savings_schedule',initialRubles:'2350',targetRubles:'5001',annualRatePercent:'0',months:3,
+  additions:[{month:1,amountRubles:'0.01'},{month:2,amountRubles:'2500'}]});
+ assert.ok('rows' in calculation);
+ assert.equal(calculation.rows.at(-1)?.closingMinor,'485001');
+ const scales=proof.obligations.filter(row=>row.atom.normalization==='explicit_single_money_scale_v1'&&/^(?:тыс|млн)\.?$/u.test(text.slice(row.start,row.end)));
+ assert.deepEqual(scales.map(x=>[x.atom.path,x.atom.normalized]),[
+  [['parameters','savings.initialCapital'],'235000'],[['parameters','savings.target'],'500100'],
+  [['parameters','savings.additions',0,'savings.additions.amount'],'1'],[['parameters','savings.additions',1,'savings.additions.amount'],'250000'],
+ ]);
+ for(const [from,to] of [['2,35 тыс. рублей','2 тысячи тыс. рублей'],['0,005001 млн ₽','0,000000001 млн ₽'],
+  ['два с половиной тыс. руб.','два с половиной тыс. долларов'],['0,00001 тыс. ₽','0,00001 тыс. ₽ в месяц']]){
+  const wrong=text.replace(from!,to!);assert.equal(prove(issued(wrong),basis,budget()),null,wrong);
+ }
+ retireRecognitionExtractionSource(source);
+});
+
 test('missing or approximate money/term/rate, cross-role or live funds, and unsupported timing refuse closed',()=>{
  for(const text of [
   baseline.replace('начальная сумма 10000 рублей; ',''),

@@ -8,7 +8,7 @@ import {recognitionCalculatorSlot} from './analyzer-recognition-calculators.ts';
 import {foldRecognitionText,recognitionUnambiguousDecimalSpelling} from './analyzer-recognition-extraction.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import {proposeRecognitionScalarAt,proposeRecognitionScheduleMonthIndexAt} from './analyzer-recognition-literal.ts';
+import {proposeRecognitionFiniteRubleAmountAt,proposeRecognitionScalarAt,proposeRecognitionScheduleMonthIndexAt} from './analyzer-recognition-literal.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {decodeRecognitionSemantic,freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
@@ -120,9 +120,13 @@ export function proveRecognitionSavingsScheduleSource(source:RecognitionExtracti
   if(!field(at,end))return null;
   function assignment(key:Role):Assigned|null{
    const f=by.get(key);if(!f)return null;
+   const rhs=physical(f.rhs.start,f.rhs.end);
+   if(key==='savings.initialCapital'||key==='savings.target'){
+    const literal=proposeRecognitionFiniteRubleAmountAt(source,{executionKey,path:[key]},budget,rhs);
+    return literal?{label:f.label,literal}:null;
+   }
    const literal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey,variant,path:[key],mode:'hypothesis',
-     ...(key==='savings.annualRate'?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},
-    budget,physical(f.rhs.start,f.rhs.end));
+    ...(key==='savings.annualRate'?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},budget,rhs);
    return literal.status==='scalar_proposal'?{label:f.label,literal}:null;
   }
   const initial=assignment('savings.initialCapital'),term=assignment('savings.months'),rate=assignment('savings.annualRate'),
@@ -143,9 +147,9 @@ export function proveRecognitionSavingsScheduleSource(source:RecognitionExtracti
    const ordinal=proposeRecognitionScheduleMonthIndexAt(source,position,budget,index);
    let result:{month:number;row:Row}|null;
    if(ordinal){
-    const amount=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey,variant,
-      path:['savings.additions',position,'savings.additions.amount'],mode:'hypothesis'},budget,rhs);
-    if(amount.status!=='scalar_proposal'||amount.sourceUnit!=='RUB'||!minor(amount.normalizedValue))return false;
+    const amount=proposeRecognitionFiniteRubleAmountAt(source,{executionKey,
+      path:['savings.additions',position,'savings.additions.amount']},budget,rhs);
+    if(!amount||!minor(amount.normalizedValue))return false;
     result={month:ordinal.month,row:{month:{span:ordinal.span,path:ordinal.path,value:ordinal.v},amount}};
    }else result=compactCell(source,index,rhs,position,budget);
    if(!result||result.month>horizon||seen.has(result.month))return false;
@@ -178,14 +182,16 @@ export function proveRecognitionSavingsScheduleSource(source:RecognitionExtracti
   const required=[['savings.initialCapital',initial],['savings.annualRate',rate],['savings.months',term]] as const;
   const assignments=target?[...required,['savings.target',target] as const]:required;
   for(const [role,{label,literal}] of assignments){
-   for(const span of [label,literal.spans.value,literal.spans.unit])
+   for(const span of [label,literal.spans.value,...(literal.spans.scale?[literal.spans.scale]:[]),literal.spans.unit])
     add(['parameters',role],literal.normalizedValue,span,role,literal.sourceUnit,'parameter',literal.normalization);
   }
   add(['parameters','savings.additions'],additions,schedule.label,'end_of_model_month');
   for(const {month,amount} of rows){
    add(['parameters',...month.path],month.value,month.span,'savings.additions.month','schedule_month_index');
-   for(const span of [amount.spans.value,amount.spans.unit])
-    add(['parameters',...amount.path],amount.normalizedValue,span,'savings.additions.amount','RUB');
+   const scale='scale' in amount.spans?amount.spans.scale:undefined;
+   for(const span of [amount.spans.value,...(scale?[scale]:[]),amount.spans.unit])
+    add(['parameters',...amount.path],amount.normalizedValue,span,'savings.additions.amount','RUB','parameter',
+     'normalization' in amount?amount.normalization:undefined);
   }
   const proof:RecognitionSavingsScheduleSource=freezeRecognitionValue({frame:source.frame,mode:'hypothetical_savings_schedule',
     node,semantic,expectedTask:semantic.tasks[0]!,obligations,source:{intent,owner,initial,term,rate,...(target?{target}:{}),

@@ -6,7 +6,7 @@ import {bindRecognitionCalculatorQuery} from './analyzer-recognition-calculator-
 import {recognitionExecutionKey,recognitionLeafSignature,recognitionFamilyForOwner} from './analyzer-recognition-catalogue.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import {proposeRecognitionScalarAt,proposeRecognitionScheduleMonthIndexAt} from './analyzer-recognition-literal.ts';
+import {proposeRecognitionFiniteRubleAmountAt,proposeRecognitionScalarAt,proposeRecognitionScheduleMonthIndexAt} from './analyzer-recognition-literal.ts';
 import {isStrictRecognitionMoneyOutputAnnotation} from './analyzer-recognition-native-money-outputs.ts';
 import {isRecognitionCheckpoint,recognitionHasUnfilteredLedgerScope,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
@@ -67,8 +67,8 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   sections.push({...trim(start,end),owner:lastOwner});
   const links:RecognitionSectionLink[]=[],nodes:VerifiedRecognitionNode[]=[],obligations:Item[]=[];
   function note(branch:string,owner:Owner,path:readonly(string|number)[],normalized:JsonValue,span:S,role:string,unit:string|null=null,
-   kind:Item['atom']['kind']='parameter'){
-   budget.tick();obligations.push({id:branch+':chain:'+obligations.length,...span,atom:{branch,owner,path,normalized,role,unit,kind,polarity:'positive',scope:'hypothetical'}});
+   kind:Item['atom']['kind']='parameter',normalization?:Item['atom']['normalization']){
+   budget.tick();obligations.push({id:branch+':chain:'+obligations.length,...span,atom:{branch,owner,path,normalized,role,unit,kind,polarity:'positive',scope:'hypothetical',...(normalization?{normalization}:{})}});
   }
   function head(id:string,owner:Owner,span:S){
    const sig=semanticSignature(owner);for(const [field,kind] of [['action','intent'],['subject','subject'],['operation','operation']] as const)
@@ -77,6 +77,11 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   const literal=(owner:Owner,path:readonly(string|number)[],span:S)=>proposeRecognitionScalarAt(source,{frame:source.frame,
    executionKey:recognitionExecutionKey(signature(owner)),variant:'registered',mode:'hypothesis',path,
    ...(path[0]===rate?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},budget,span);
+  const amount=(owner:Owner,path:readonly(string|number)[],span:S)=>proposeRecognitionFiniteRubleAmountAt(source,{path,
+   executionKey:recognitionExecutionKey(signature(owner))},budget,span);
+  const noteScale=(id:string,owner:Owner,path:readonly(string|number)[],v:NonNullable<ReturnType<typeof amount>>)=>{
+   if(v.spans.scale)note(id,owner,path,v.normalizedValue,v.spans.scale,v.role,'RUB','parameter',v.normalization);
+  };
   const p1=sections[0]!;
   if(syntaxAt(p1).length)return null;
   const bound=bindRecognitionCalculatorQuery(source,basis,budget,{...p1,id:'t1'});
@@ -91,16 +96,17 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
    if(!m?.indices?.groups)return null;
    head('t1','deposit',{start:p1.start,end:p1.start+m[0].indexOf(m.groups!.amount!)});
    const rg=(name:string)=>{const [a,b]=m.indices!.groups![name]!;return {start:p1.start+a,end:p1.start+b};};
-   const a=literal('deposit',['deposit.principal'],rg('amount')),n=literal('deposit',['deposit.months'],rg('term'));
+   const a=amount('deposit',['deposit.principal'],rg('amount')),n=literal('deposit',['deposit.months'],rg('term'));
    const r=literal('deposit',['deposit.annualRate'],rg('rate'));
    const bare=r.status!=='scalar_proposal'?literal('percentage',[pr],rg('rate')):undefined;
-   if(a.status!=='scalar_proposal'||a.sourceUnit!=='RUB'||typeof a.normalizedValue!=='string'||!/^([1-9][0-9]{0,15})$/u.test(a.normalizedValue)||n.status!=='scalar_proposal'||
+   if(!a||!/^([1-9][0-9]{0,15})$/u.test(a.normalizedValue)||n.status!=='scalar_proposal'||
     r.status!=='scalar_proposal'&&!(bare?.status==='scalar_proposal'&&bare.sourceUnit==='percent'&&bare.normalizedValue==='0'))return null;
    const annual=r.status==='scalar_proposal'?r.normalizedValue:'0';calculatorRateBasisPoints(annual);
    p={'deposit.principal':a.normalizedValue,'deposit.months':n.normalizedValue,'deposit.annualRate':annual,'deposit.capitalization':!/^без/iu.test(m.groups!.cap!)};
    for(const [role,key,unit] of [['deposit.principal','amount','RUB'],['deposit.annualRate','rate',r.status==='scalar_proposal'?r.sourceUnit:'percent'],
      ['deposit.months','term',n.sourceUnit],['deposit.capitalization','cap',null]] as const)
     note('t1','deposit',['parameters',role],p[role]!,rg(key),role,unit);
+   noteScale('t1','deposit',['parameters','deposit.principal'],a);
   }
   const addNode=(owner:Owner,parameters:JsonObject)=>nodes.push({id:'t'+(nodes.length+1),...signature(owner),parameters,visible:true,variant:'registered',proof:'true'});
   addNode(rootOwner,p);
@@ -131,11 +137,12 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
       if(!mo?.indices?.groups||rows.length>=120)return null;
       const sp=(key:string)=>{const [a,b]=mo.indices!.groups![key]!;return {start:cell.start+a,end:cell.start+b};};
       const index=proposeRecognitionScheduleMonthIndexAt(source,rows.length,budget,sp('index'));
-      const value=literal(owner,[adds,rows.length,'savings.additions.amount'],sp('amount'));
-      if(!index||seen.has(index.month)||value.status!=='scalar_proposal'||value.sourceUnit!=='RUB')return null;
+      const value=amount(owner,[adds,rows.length,'savings.additions.amount'],sp('amount'));
+      if(!index||seen.has(index.month)||!value)return null;
       const indexPath=['parameters',adds,rows.length,'savings.additions.month'];
       note(id,owner,indexPath,index.v,sp('index'),'savings.additions.month','schedule_month_index');
       note(id,owner,['parameters',adds,rows.length,'savings.additions.amount'],value.normalizedValue,sp('amount'),'savings.additions.amount','RUB');
+      noteScale(id,owner,['parameters',adds,rows.length,'savings.additions.amount'],value);
       seen.add(index.month);rows.push({'savings.additions.month':index.v,'savings.additions.amount':value.normalizedValue});
      }
      params[adds]=rows;note(id,owner,['parameters',adds],rows,{start:f.start,end:f.start+add[0].length},'end_of_model_month');continue;
@@ -149,8 +156,12 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
      if(!m?.indices?.groups)continue;
      const role=scalarLabels.get(label)!;
      if(owner==='percentage'&&role!==pr||owner==='savings_schedule'&&role===pr||Object.hasOwn(params,role))return null;
-     const [a,b]=m.indices.groups.value!,v=literal(owner,[role],{start:f.start+a,end:f.start+b});if(v.status!=='scalar_proposal')return null;
+     const [a,b]=m.indices.groups.value!,rhs={start:f.start+a,end:f.start+b};
+     const finite=role===target?amount(owner,[role],rhs):null;
+     const v=role===target?finite:literal(owner,[role],rhs);
+     if(v?.status!=='scalar_proposal')return null;
      if(role===rate||role===pr)calculatorRateBasisPoints(v.normalizedValue);
+     if(finite)noteScale(id,owner,['parameters',role],finite);
      params[role]=v.normalizedValue;note(id,owner,['parameters',role],v.normalizedValue,f,role,v.sourceUnit);parsed=true;break;
     }
     if(!parsed)return null;
@@ -210,9 +221,11 @@ export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSo
   const delim=/^(?:\s*[:=]\s*|\s+)/u.exec(tail);
   if(!delim||delim[0].length===tail.length)return null;
   const valueSpan={start:role.end+delim[0].length,end:role.end+tail.trimEnd().length};
-  const literal=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:recognitionExecutionKey(signature('deposit')),variant:'registered',
-   mode:'hypothesis',path:[key],...(key==='deposit.months'?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},budget,valueSpan);
-  if(literal.status!=='scalar_proposal'||typeof literal.normalizedValue!=='string')return null;
+  const executionKey=recognitionExecutionKey(signature('deposit'));
+  const literal=key==='deposit.principal'?proposeRecognitionFiniteRubleAmountAt(source,{executionKey,path:[key]},budget,valueSpan):
+   proposeRecognitionScalarAt(source,{frame:source.frame,executionKey,variant:'registered',mode:'hypothesis',path:[key],
+    ...(key==='deposit.months'?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},budget,valueSpan);
+  if(literal?.status!=='scalar_proposal'||typeof literal.normalizedValue!=='string')return null;
   const value=literal.normalizedValue;
   if(key==='deposit.principal'&&(literal.sourceUnit!=='RUB'||!(/^[1-9][0-9]{0,15}$/u).test(value)||BigInt(value)>calculatorMoneyInputMaximumMinor)||
      key==='deposit.months'&&(!(/^[1-9][0-9]{0,2}$/u).test(value)||Number(value)>600)||
@@ -231,7 +244,8 @@ export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSo
   const atom={branch:'t1',owner:'deposit',path:['parameters',key],normalized:value,role:key,unit:literal.sourceUnit,
    kind:'parameter',polarity:'positive',scope:'hypothetical'} as const;
   const obligations:Item[]=[{id:'chain-edit:selector',start:selectorStart,end:selectorEnd,atom},
-   {id:'chain-edit:role',start:role.start,end:role.end,atom},{id:'chain-edit:value',...valueSpan,atom}];
+   {id:'chain-edit:role',start:role.start,end:role.end,atom},{id:'chain-edit:value',...valueSpan,atom},
+   ...(literal.spans.scale?[{id:'chain-edit:scale',...literal.spans.scale,atom:{...atom,normalization:literal.normalization}}]:[])];
   const proof=freezeRecognitionValue({source,nodes,links,semantic,obligations});
   issued.add(proof);editOrigins.set(proof,original);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}

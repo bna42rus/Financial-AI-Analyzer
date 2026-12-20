@@ -4,7 +4,7 @@ import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recog
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, verifyRecognitionCalculatorCandidate } from '../src/analyzer-recognition-calculator-binding.ts';
 import { invokeRecognitionCalculator } from '../src/analyzer-recognition-calculators.ts';
 import { readFileSync } from 'node:fs';
-import { proposeRecognitionScalarAt } from '../src/analyzer-recognition-literal.ts';
+import { proposeRecognitionFiniteRubleAmountAt, proposeRecognitionScalarAt } from '../src/analyzer-recognition-literal.ts';
 import { abbreviatedMoneyScalePolicy, depositMonthlyCadenceFromRolePolicy } from '../src/analyzer-recognition-literal-normalization.ts';
 import { projectRecognition } from '../src/analyzer-recognition-catalogue.ts';
 import { partitionRecognitionReply } from '../src/analyzer-recognition-cases.ts';
@@ -100,6 +100,26 @@ test('R22/R23 scale requires a complete exact and unshadowed source, never a par
   for(const end of [0,5,8,text.length-1])assert.equal(proposeRecognitionScalarAt(issued,dst,b(),{start:0,end}).status,'unresolved');
   const actual=source('2,35 тыс. рублей в месяц'),rubEnd='2,35 тыс. рублей'.length;
   assert.equal(proposeRecognitionScalarAt(actual,{...dst,frame:actual.frame},b(),{start:0,end:rubEnd}).status,'unresolved');
+});
+test('finite RUB source cells cannot crop explicit cadence, borrow another slot or scale twice',()=>{
+  const read=(text:string,end=text.length)=>proposeRecognitionFiniteRubleAmountAt(source(text),
+    {executionKey:'exec:compute:deposit:deposit',path:['deposit.principal']},b(),{start:0,end});
+  for(const [text,minor] of [['2,35 тыс. рублей','235000'],['две тысячи рублей','200000'],
+    ['два с половиной тыс. рублей','250000'],['0,00001 тыс. ₽','1'],['0,00101 млн руб.','101000']])
+    assert.equal(read(text!)?.normalizedValue,minor,text);
+  for(const text of ['2500 рублей в месяц','2,5 тыс. рублей в месяц','2,5 тыс. рублей в год','2500 рублей в день']){
+    assert.equal(read(text),null,text);
+    assert.equal(read(text,text.indexOf(' в ')),null,'no short RUB prefix of '+text);
+  }
+  for(const text of ['2 тысячи тыс. рублей','2 тыс. млн. рублей','2,5 тыс. долларов','2,5 тыс.',
+    '0,000001 тыс. ₽','2,35 тыс. руб. в неделю','около 2,35 тыс. ₽','2,35 тыс. ₽ из результата'])
+    assert.equal(read(text),null,text);
+  const text='2,35 тыс. рублей',good=source(text),span={start:0,end:text.length};
+  for(const role of ['deposit.monthlyAddition','deposit.months','deposit.annualRate'])
+    assert.equal(proposeRecognitionFiniteRubleAmountAt(good,
+      {executionKey:'exec:compute:deposit:deposit',path:[role]},b(),span),null,role);
+  assert.equal(proposeRecognitionFiniteRubleAmountAt(structuredClone(good),
+    {executionKey:'exec:compute:deposit:deposit',path:['deposit.principal']},b(),span),null);
 });
 test('unknown, contradictory, stale, incomplete and effect-bearing requests do not receive a verified plan',()=>{
   for(const text of [loan.replace('сумма кредита','ставка вклада'),loan.replace('12000 рублей','0 рублей'),

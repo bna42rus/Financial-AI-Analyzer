@@ -15,6 +15,7 @@ import {loanPrepaymentListKey,proveRecognitionLoanPrepaymentsField} from './anal
 import { recognitionNativeCalculator, recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { proveExplicitBondCashflowSource } from './analyzer-recognition-bond-source.ts';
 import { proveRecognitionSavingsAlternativesSource } from './analyzer-recognition-savings-alternatives-source.ts';
+import { proveRecognitionNaturalGoalBudgetSource } from './analyzer-recognition-goal-budget-source.ts';
 import { proveRecognitionSubstitutionSource } from './analyzer-recognition-substitution-source.ts';
 import { proveExplicitPortfolioCashflowSource } from './analyzer-recognition-portfolio-source.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
@@ -529,11 +530,15 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         return admitCalculatorSource(source,semantic,node,tax.obligations,budget)??unresolved('calculator_coverage_unknown');
       }
       if(!newTopic){
-        const costScenario=proveRecognitionSubstitutionSource(source,budget)??proveRecognitionSavingsAlternativesSource(source,budget);
-        if(costScenario){
-          const {owner,parameters}=costScenario;
+        const freshGoalBudget=basis.checkpointHead===null&&basis.checkpointMac===null&&
+          !Object.keys(basis).some(k=>k.startsWith('clarification')||['cashInspectionView','loanScheduleView','depositEdit',
+            'sectionChainEdit','sectionChainRestore','savingsTargetEdit','plannedObligationView'].includes(k));
+        const goalBudgetSource=freshGoalBudget?proveRecognitionNaturalGoalBudgetSource(source,budget):null;
+        const explicitScenario=goalBudgetSource??proveRecognitionSubstitutionSource(source,budget)??proveRecognitionSavingsAlternativesSource(source,budget);
+        if(explicitScenario){
+          const {owner,parameters}=explicitScenario;
           const alternatives=owner==='savings_alternatives';
-          const proofType=alternatives?'alternatives':'substitution';
+          const proofType=goalBudgetSource?'goal_budget':alternatives?'alternatives':'substitution';
           const {leaf,surface,variant}=owners.get(owner)!;
           const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters}]}));
           const obligations:Obligation[]=[];
@@ -542,10 +547,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
               normalized:value,role,unit,polarity:'positive',scope:'hypothetical',...(normalization?{normalization}:{})},...span});
           };
           add('intent',['action'],surface.action,alternatives?'complete_hypothetical_independent_alternatives':
-            'complete_hypothetical_cost_substitution',null,costScenario.intent);
-          add('subject',['subject'],surface.subject,'typed_subject',null,costScenario.operation);
-          add('operation',['operation'],surface.operation!,'registry_operation',null,costScenario.operation);
-          for(const claim of costScenario.claims){
+            goalBudgetSource?'complete_hypothetical_goal_vs_budget':'complete_hypothetical_cost_substitution',null,explicitScenario.intent);
+          add('subject',['subject'],surface.subject,'typed_subject',null,explicitScenario.operation);
+          add('operation',['operation'],surface.operation!,'registry_operation',null,explicitScenario.operation);
+          for(const claim of explicitScenario.claims){
             const path=['parameters',claim.role,...('position' in claim&&typeof claim.position==='number'?[claim.position]:[])];
             add('parameter',path,claim.value,claim.role,claim.unit,claim.span,claim.normalization);
           }

@@ -10,6 +10,7 @@ import {invokeRecognitionCalculator,validateRecognitionStandaloneCalculatorInput
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {goalBudgetIncomeDraftVersion,proveRecognitionGoalBudgetIncomeBasisGap as open,proveRecognitionGoalBudgetIncomeBasisReply as confirm}
  from '../src/analyzer-recognition-goal-budget-income-gap.ts';
+import {proveRecognitionNaturalGoalBudgetSource} from '../src/analyzer-recognition-goal-budget-source.ts';
 import {recognitionNativeCalculator} from '../src/analyzer-recognition-native-calculators.ts';
 import {isStrictCalculatorProtocol,loanTermsGapVersion} from '../src/analyzer-recognition-read-contract.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
@@ -147,4 +148,53 @@ test('original natural N28 fixtures remain unsupported; an explicitly qualified 
  const evaluated=invokeRecognitionCalculator(capability.key,capability.variant,done.inputDraft.parameters,budget());
  const baseline=fixtures.find(x=>x.id==='natural-goal-budget-baseline')!.turns[0]!;
  assert.deepEqual(evaluateChecks({answer:{calculation:evaluated}},baseline.checks),[]);
+});
+
+const natural='Хочу накопить 120000 рублей за 12 месяцев, уже накоплено 0 рублей, ставка накоплений 0% годовых, получаю на руки 100000 рублей в месяц, трачу 70000 рублей в месяц и ещё плачу 25000 рублей в месяц отдельно от этих расходов, хватит ли бюджета на эту цель?';
+const reordered='Моя цель: накопить 360000 рублей в течение двенадцати месяцев; трачу 60000 рублей в месяц; уже накоплено 60000 рублей; прочие обязательные платежи: 12000 рублей в месяц помимо этих трат; доход нетто: 95000 рублей в месяц; годовая ставка: 12% годовых. Сравни этот план с моим бюджетом.';
+test('explicit natural goal budget binds seven independently sourced fields across reordered clauses, not a pending C06',()=>{
+ for(const [text,expected] of [[natural,{
+  'savings.target':'12000000','savings.initialCapital':'0','savings.annualRate':'0','savings.months':'12',
+  'budget.monthlyIncome':'10000000','budget.monthlyExpenses':'7000000','budget.monthlyOtherCommitments':'2500000',
+ }],[reordered,{
+  'savings.target':'36000000','savings.initialCapital':'6000000','savings.annualRate':'12','savings.months':'12',
+  'budget.monthlyIncome':'9500000','budget.monthlyExpenses':'6000000','budget.monthlyOtherCommitments':'1200000',
+ }]] as const){
+  const source=src(text),proved=proveRecognitionNaturalGoalBudgetSource(source,budget());
+  assert.ok(proved,text);
+  assert.deepEqual(proved.parameters,expected);
+  assert.ok(proved.claims.some(c=>c.role===missing&&/^(?:на руки|нетто)$/u.test(text.slice(c.span.start,c.span.end))));
+  assert.ok(proved.claims.some(c=>c.role==='budget.monthlyOtherCommitments'&&/^(?:отдельно от|помимо) /u.test(text.slice(c.span.start,c.span.end))));
+  for(const claim of proved.claims)assert.equal(claim.value,expected[claim.role as keyof typeof expected]);
+  const bound=bindRecognitionCalculatorQuery(source,initial,budget());
+  assert.equal(bound.status,'proven');assert.equal(bound.node.operation,'goal_budget_gap');
+  assert.deepEqual(bound.node.parameters,expected);assert.equal(open(source,initial,budget()),null);
+ }
+});
+test('natural budget does not source gross, duplicate obligations, unsupported rate or a contextual transfer',()=>{
+ for(const text of [
+  natural.replace(' на руки',''),natural.replace('на руки','брутто'),natural.replace('на руки','нетто или брутто'),
+  natural.replace('на руки','на руки до вычета налогов'),natural.replace('100000 рублей в месяц','100000 рублей'),
+  natural.replace('100000 рублей в месяц','100000 рублей в год'),natural.replace('0% годовых','0%'),
+  natural.replace('0% годовых','12% в месяц'),natural.replace('0% годовых','12%'),
+  natural.replace('12 месяцев','1 год'),natural.replace('12 месяцев','12 месяцев или 24 месяца'),
+  natural.replace('25000 рублей в месяц отдельно от этих расходов','25000 рублей в месяц'),
+  natural.replace('отдельно от этих расходов','включено в эти расходы'),
+  natural.replace('отдельно от этих расходов','помимо расходов на аренду'),
+  natural.replace('и ещё плачу','и трачу'),
+  natural.replace('25000 рублей в месяц отдельно','25000 рублей отдельно'),
+  natural.replace('уже накоплено 0 рублей','сейчас есть на счете 0 рублей'),
+  natural.replace('Хочу накопить','Вложи на вклад'),
+  natural.replace('хватит ли бюджета на эту цель?','переведи деньги на цель'),
+  natural.replace('уже накоплено 0 рублей','уже накоплено 0 рублей?'),
+  natural+' и ещё возьми кредит',natural.replace('25000 рублей в месяц','25000 рублей в месяц или 20000 рублей в месяц'),
+ ]){
+  assert.equal(proveRecognitionNaturalGoalBudgetSource(src(text),budget()),null,text);
+  assert.equal(bindRecognitionCalculatorQuery(src(text),initial,budget()).status,'unresolved',text);
+ }
+ for(const changed of [{...initial,checkpointHead:randomUUID(),checkpointMac:'c'.repeat(64)},{...initial,globalScope:'restricted'},
+  {...initial,clarificationProtocol:goalBudgetIncomeDraftVersion},{...initial,loanScheduleView:'loan_payment_interest_chart'}])
+  assert.equal(bindRecognitionCalculatorQuery(src(natural,changed),changed,budget()).status,'unresolved');
+ const withEntity=src(natural,initial,randomUUID(),[{id:'test-id',name:'бюджета',role:'account'}]);
+ assert.equal(proveRecognitionNaturalGoalBudgetSource(withEntity,budget()),null);
 });
