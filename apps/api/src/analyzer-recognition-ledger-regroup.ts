@@ -43,12 +43,14 @@ export function ledgerMerchantPopulation(quality:unknown,status:unknown,value:un
     value!=='0'&&count===0||quality==='partial'&&value==='0')return null;
  return recognitionDigest({quality,status,value,count});
 }
-type GroupedReadStamps=Readonly<{basisDigest:string;generation:string;dataRevision:string;accessRevision:string;
+export type GroupedReadStamps=Readonly<{basisDigest:string;generation:string;dataRevision:string;accessRevision:string;
  computedAt:string;registryHash:string;transactionsDigest:string;statementFilesDigest:string}>;
 /** Read-only interpretation of an already authenticated standalone report.
  * A complete partition proves one population, not a row, category ID, amount
  * operand, cross-window comparison, or an independent query capability. */
-export function ledgerCategoryRegroupParent(staged:NextRecognitionStaged,answer:Answer,status:string,stamps:GroupedReadStamps):RecognitionLedgerHead|null{
+export function verifiedStandaloneLedgerGroupParent(staged:NextRecognitionStaged,answer:Answer,status:string,stamps:GroupedReadStamps,
+ dimension:'category'|'merchant'){
+
  const branch=staged.outcomes[0],node=branch?.nodes?.[0],execution=staged.execution,root=execution?.outputs[0];
  const output=root?.outputs[0],fact=output?.fact;
  if(!staged.planDigest||staged.outcomes.length!==1||branch?.status!=='semantic_ready'||branch.nodes?.length!==1||
@@ -64,15 +66,21 @@ export function ledgerCategoryRegroupParent(staged:NextRecognitionStaged,answer:
   fact.producer!==node.id||fact.output!==recognitionResultKey||fact.basisDigest!==stamps.basisDigest||
   p.basisDigest!==stamps.basisDigest||p.planDigest!==staged.planDigest||p.registryHash!==stamps.registryHash||p.stepId!==node.id||
   p.dataRevision!==stamps.dataRevision||p.accessRevision!==stamps.accessRevision||p.dependencyDigest!==stamps.transactionsDigest)return null;
- const proof=recognitionLedgerCategoryMetadata(output,'category');
- if(!proof||!same(node.parameters,{'analysis.metric':proof.display.metric,[ledgerMerchantSlot]:'category'})||
+ const proof=recognitionLedgerCategoryMetadata(output,dimension),key=dimension==='category'?'categoryGroups':'merchantGroups';
+ if(!proof||!same(node.parameters,{'analysis.metric':proof.display.metric,[ledgerMerchantSlot]:dimension})||
   answer.mode!=='deterministic'||answer.registryVersion!==registryVersion||answer.generation!==stamps.generation||
   answer.revision!==stamps.dataRevision||answer.computedAt!==stamps.computedAt||!same(answer.query,proof.query)||
-  !same(answer.analysis,proof.analysis)||!same(answer.categoryGroups,proof.display)||
-  !same(Object.keys(answer).sort(),['analysis','categoryGroups','computedAt','generation','mode','query','registryVersion','revision','text']))
+  !same(answer.analysis,proof.analysis)||!same(answer[key],proof.display)||
+  !same(Object.keys(answer).sort(),['analysis',key,'computedAt','generation','mode','query','registryVersion','revision','text'].sort()))
   return null;
+ return {metric:proof.display.metric,period:Object.freeze({start:period.start,end:period.end}),dimension,proof,fact};
+}
+export function ledgerCategoryRegroupParent(staged:NextRecognitionStaged,answer:Answer,status:string,stamps:GroupedReadStamps):RecognitionLedgerHead|null{
+ const parsed=verifiedStandaloneLedgerGroupParent(staged,answer,status,stamps,'category');
+ if(!parsed)return null;
+ const {proof,fact}=parsed;
  const partitionDigest=ledgerMerchantPopulation(fact.quality,proof.display.sourceCoverage,proof.display.totalMinor,proof.analysis.count);
- return partitionDigest?Object.freeze({metric:proof.display.metric,period:Object.freeze({start:period.start,end:period.end}),
+ return partitionDigest?Object.freeze({metric:parsed.metric,period:parsed.period,
   merchantRegroup:Object.freeze({partitionDigest,transactionsDigest:stamps.transactionsDigest,
    statementFilesDigest:stamps.statementFilesDigest,fromCategoryReport:true as const})}):null;
 }

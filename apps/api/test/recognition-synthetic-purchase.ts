@@ -5,7 +5,7 @@ import {acceptObservation,editFinance,financeView,importEpoch} from '../src/fina
 import type {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
 
 type Month='01'|'03'|'05';
-type SyntheticEntry=Readonly<{amountMinor:string;kind:'purchase'|'refund'|'transfer_in';role:'expense'|'income'|'neutral'}>;
+type SyntheticEntry=Readonly<{amountMinor:string;kind:'purchase'|'refund'|'transfer_in';role:'expense'|'income'|'neutral';merchantText?:string}>;
 
 export function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:Month,signed:'one'|'all',minor='-120001',extraMinors:readonly string[]=[]){
  return seedSyntheticMetricStatementMonth(db,user,authority,month,signed,[minor,...extraMinors].map(amountMinor=>({amountMinor,kind:'purchase',role:'expense'})));
@@ -19,9 +19,9 @@ export async function seedSyntheticMetricStatementMonth(db:PoolClient,user:strin
   const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
   const date={precision:'day' as const,date:'2024-'+month+'-15'};
   const transactions:{id:string;observationId:string;minor:string}[]=[];
-  for(const {amountMinor,kind,role} of entries){
+  for(const {amountMinor,kind,role,merchantText} of entries){
    const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{
-    accountId,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:'Приватный синтетический продавец',
+    accountId,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:merchantText??'Приватный синтетический продавец',
     description:'Синтетическое содержимое выписки',bankCategory:'Учебные расходы',bankRefHmac:null,
     versions:{parser:'synthetic-expense-loan-1',normalizer:'1',sanitizer:'1'},
    },kind);

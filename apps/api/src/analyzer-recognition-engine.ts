@@ -62,6 +62,7 @@ import { decodeRecognitionSavedViewReceipt, inspectRecognitionSavedViewStaging, 
   from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionSavedViewReceipt } from './analyzer-recognition-saved-view-receipt.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import { recognitionGroupedPeriodEditAnswer } from './analyzer-recognition-grouped-period-edit.ts';
 import { bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate,
   bindRecognitionLedgerOutputChoice,isRecognitionLedgerOutputChoice,recognitionLedgerOutputChoiceQuestion } from './analyzer-recognition-ledger-binding.ts';
 import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
@@ -146,7 +147,7 @@ type Runtime = Readonly<{
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-  writeOwnedChoiceClarification?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
+  writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
   writePlannedObligationFixture?:true;
@@ -179,7 +180,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-    writeOwnedChoiceClarification?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
+    writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
@@ -203,6 +204,9 @@ export function createRecognitionHttpTestRuntime(
   if(options&&!deterministicOperations&&('writeDepositExplanationView' in options||'writeOwnedChoiceClarification' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeDepositExplanationView'&&key!=='writeOwnedChoiceClarification'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeGroupedLedgerPeriodEdit' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeGroupedLedgerPeriodEdit')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&'writeLoanScheduleView' in options&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeLoanScheduleView'&&key!=='writeLoanRateCadenceClarification'||
@@ -240,6 +244,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeSectionChainRestore===true?{writeSectionChainRestore:true as const}:{}),
     ...(otherOptions?.writeSectionChainEdit===true?{writeSectionChainEdit:true as const}:{}),
     ...(otherOptions?.writeLoanScheduleView===true?{writeLoanScheduleView:true as const}:{}),
+    ...(otherOptions?.writeGroupedLedgerPeriodEdit===true?{writeGroupedLedgerPeriodEdit:true as const}:{}),
     ...(otherOptions?.writeOwnedChoiceClarification===true?{writeOwnedChoiceClarification:true as const}:{}),
     ...(otherOptions?.writeDepositExplanationView===true?{writeDepositExplanationView:true as const}:{}),
     ...(otherOptions?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
@@ -491,6 +496,11 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
 }
 
 function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[]): Answer {
+  if(proofs.some(p=>p.mode==='grouped_period_edit')){
+    const view=recognitionGroupedPeriodEditAnswer(staged);
+    if(usedMock||!view||proofs.length!==1)throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return view;
+  }
   if(proofs.some(p=>p.mode==='ledger_refresh')){
     const view=recognitionLedgerRefreshAnswer(staged.execution);
     if(usedMock||!view||proofs.length!==1)
@@ -740,7 +750,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'purchase_statistics' || isIssuedPurchaseStat(p,source!)) &&
       (p.mode !== 'loan_result' || p===loanResult&&isIssuedRecognitionLoanResult(p,source!)) &&
       ((p.mode!=='deposit_capitalization_edit'&&p.mode!=='percentage_base_edit'&&p.mode!=='percentage_history_difference')||!!exactEditLive(p,source!)) &&
-      (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' && p.mode!=='ledger_refresh' && p.mode!=='merchant_regroup' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
+      (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' && p.mode!=='ledger_refresh' && p.mode!=='merchant_regroup' && p.mode!=='grouped_period_edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
   const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedBranches ? 'request' : proof.node.id;
@@ -1226,7 +1236,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         // Reconfirm the same private head at the execution fence; C10 also
         // checks it in the final guarded publication transaction.
         if(comparison){const pair=recognitionContextPair(comparison);if(pair&&await context.readRecognitionLedgerPair?.()!==pair)return false;}
-        if (proofs.some(p => p.mode === 'edit' || p.mode === 'fresh_ledger_metric' || p.mode==='ledger_refresh'||p.mode==='merchant_regroup') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
+        if (proofs.some(p => p.mode === 'edit' || p.mode === 'fresh_ledger_metric' || p.mode==='ledger_refresh'||p.mode==='merchant_regroup'||p.mode==='grouped_period_edit') && (!ledgerHead || await context.readRecognitionLedgerHead() !== ledgerHead)) return false;
         plan = envelope;
         if (captureStage && proofs[0]) {
           const { requestId, sourceDigest, basisDigest, plan: compiled, planDigest, registryHash,

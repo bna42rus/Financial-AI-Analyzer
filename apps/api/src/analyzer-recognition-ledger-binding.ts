@@ -8,6 +8,7 @@ import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recogn
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
+import { groupedLedgerPeriodEditRoot } from './analyzer-recognition-grouped-period-edit.ts';
 import { isIssuedRecognitionLedgerHead, recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { RecognitionLedgerHead } from './analyzer-next-store.ts';
 import { isRecognitionLedgerBank, readRecognitionLedgerRows, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
@@ -54,7 +55,7 @@ type ParsedTurn = Readonly<{ standalone: Parsed[]; edits: PeriodEdit[]; periods:
 type Coverage = Parameters<typeof compareRecognitionCoverage>[0];
 type Atom = Coverage['claims'][number]['atom'];
 type Obligation = Coverage['obligations'][number];
-type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'ledger_refresh' | 'category_groups' | 'merchant_groups' | 'merchant_regroup' | 'owner_income_summary' | 'fresh_ledger_metric'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
+type Proven = Readonly<{ status: 'proven'; mode: 'standalone' | 'edit' | 'ledger_refresh' | 'category_groups' | 'merchant_groups' | 'merchant_regroup' | 'grouped_period_edit' | 'owner_income_summary' | 'fresh_ledger_metric'; frame: RecognitionSourceFrame; expectedTask: JsonObject;
   semantic: RecognitionSemantic; node: VerifiedRecognitionNode; obligations: readonly Obligation[];
 }>;
 type ProofSource = Readonly<{ source: RecognitionExtractionSource; head?: RecognitionLedgerHead; inheritedYear?: number }>;
@@ -1022,6 +1023,19 @@ function readLedgerOperandPeriod(source: RecognitionExtractionSource, basis: Jso
  * replacement period can consult the current, already verified ledger head.
  * An unmarked fragment, unrelated query, grouped edit or open remainder never
  * fetches context. No old amount/Plan/model material or previous text is read. */
+export function recognitionGroupedPeriodTarget(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):Period|null{
+  if(!currentLedgerBasis(source,basis)||!ledgerRefreshParentPin(basis)||
+    !continuation.test(source.evidence.text)&&!civilContinuation.test(source.evidence.text))return null;
+  try{
+    const today=currentDay(basis);
+    const {edits}=parse(source.evidence,today,budget,'edit');
+    const exact=new Map(edits.map(e=>[recognitionDigest(e.period),e.period]));
+    if(exact.size!==1)return null;
+    const target=exact.values().next().value!;
+    return 'month' in target||rejectPeriod(target,today,basis.timezone,budget)?null:target;
+  }catch(error){reason(error);return null;}
+}
+
 export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtractionSource, basis: JsonObject,
   readHead: () => Promise<RecognitionLedgerHead | null>, budget: RecognitionWorkBudget) {
   if (!currentLedgerBasis(source, basis)) return unresolved('unavailable_ledger_basis');
@@ -1054,7 +1068,7 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
         return unresolved('unproved_ledger_refresh');
       budget.tick(lexical.length+source.evidence.text.length);
       const head=await readHead();
-      if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame))return unresolved('unavailable_ledger_head');
+      if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame)||head.groupedDimension)return unresolved('unavailable_ledger_head');
       const rejected=rejectPeriod(head.period,currentDay(basis),basis.timezone,budget);
       if(rejected)return unresolved(rejected);
       return prove('ledger_refresh',source,{context:{mode:'reuse',ref:headAlias}},
@@ -1068,7 +1082,7 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
       const head=await readHead();
       budget.tick();
       if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame)||
-         (bankEdit.op==='remove'&&!head.bankId))return unresolved('unavailable_ledger_head');
+         (bankEdit.op==='remove'&&!head.bankId)||head.groupedDimension)return unresolved('unavailable_ledger_head');
       const rejected=rejectPeriod(head.period,currentDay(basis),basis.timezone,budget);
       if(rejected)return unresolved(rejected);
       const change:JsonObject=bankEdit.op==='set'?{op:'set',target:bankSlotAlias,value:bankEdit.bankId}:{op:'remove',target:bankSlotAlias};
@@ -1091,7 +1105,7 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
       if(rejected)return unresolved(rejected);
       const head=await readHead();budget.tick();
       if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionLedgerHead(head,source.frame)||
-         head.bankId||Object.keys(head).length!==2||head.metric===p.metric.key)return unresolved('unavailable_fresh_ledger_scope');
+         head.bankId||head.groupedDimension||Object.keys(head).length!==2||head.metric===p.metric.key)return unresolved('unavailable_fresh_ledger_scope');
       // It is a new Semantic task, not a period-only edit. The current head
       // is solely a scope barrier: not a single operand comes from it.
       const node=ledgerNode(p.metric.key,p.period);
@@ -1110,6 +1124,18 @@ export async function bindRecognitionLedgerPeriodEdit(source: RecognitionExtract
     budget.tick();
     if (!isIssuedRecognitionExtractionSource(source) || !isIssuedRecognitionLedgerHead(head, source.frame))
       return unresolved('unavailable_ledger_head');
+    if(head.groupedDimension){
+      if(head.bankId||head.merchantRegroup||'month' in edit.period||isDeepStrictEqual(edit.period,head.period)||
+         !ledgerRefreshParentPin(basis)||head.metric!=='income'&&head.metric!=='expenses')
+        return unresolved('unproved_grouped_period_edit');
+      const change={op:'set',target:periodSlotAlias,value:edit.period};
+      const task={context:{mode:'edit',ref:headAlias,changes:[change]}};
+      return prove('grouped_period_edit',source,task,
+        {...ledgerNode(head.metric,edit.period,false,head.groupedDimension==='merchant'?'merchant':true),id:groupedLedgerPeriodEditRoot},[
+          {id:'edit-mode',atom:editMode,...edit.marker},{id:'edit-root',atom:editRoot,...edit.marker},
+          {id:'edit-period',atom:editPeriod(change),...edit.periodSpan},
+        ],budget,head);
+    }
     let installed: Period, inheritedYear: number | undefined;
     if ('month' in edit.period) {
       inheritedYear = Number(head.period.start.slice(0, 4));
@@ -1194,10 +1220,18 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
       for(const [occurrence,value] of Object.entries(inherited)){
        claims.push({occurrence,atom:value});origins.push({occurrence,atom:value,kind:'authorized_context'});
       }
-    } else if (proof.mode === 'edit') {
+    } else if (proof.mode === 'edit'||proof.mode==='grouped_period_edit') {
       if (!isIssuedRecognitionLedgerHead(head, source.frame)) return false;
       const edit = actual.context as JsonObject;
       const change=(edit.changes as JsonObject[])[0]!,bankChange=change.target===bankSlotAlias;
+      if(proof.mode==='grouped_period_edit'){
+        const rows=readRecognitionLedgerRows(proof.node.conditions?.rows);
+        if(!head.groupedDimension||head.bankId||proof.node.id!==groupedLedgerPeriodEditRoot||bankChange||
+          change.target!==periodSlotAlias||change.op!=='set'||!rows||rows.bank||typeof rows.period.start!=='string'||typeof rows.period.end!=='string'||
+          !isDeepStrictEqual(rows.period,change.value)||
+          !isDeepStrictEqual(proof.node,{...ledgerNode(head.metric,{start:rows.period.start,end:rows.period.end},false,
+            head.groupedDimension==='merchant'?'merchant':true),id:groupedLedgerPeriodEditRoot}))return false;
+      }else if(head.groupedDimension)return false;
       claims.push(
         { occurrence: 'edit-mode', atom: atom('intent', ['context', 'mode'], edit.mode!, 'continue_with_recomputation'), sourceObligations: ['edit-mode'] },
         { occurrence: 'edit-root', atom: atom('reference', ['context', 'ref'], edit.ref!, 'single_visible_compatible_head'), sourceObligations: ['edit-root'] },
@@ -1209,6 +1243,7 @@ export function verifyRecognitionLedgerCandidate(proof: Proven, candidate: JsonO
       const inherited = {
         intent: intent(signature.action), subject: subject(signature.subject), operation: operation(signature.operation),
         metric: metric(head.metric),
+        ...(head.groupedDimension?{grouping:grouping(head.groupedDimension)}:{}),
         ...(bankChange?{period:period({field:'period',op:'eq',value:head.period},change.op==='set')}:
           head.bankId?{bank:bank({field:'bank',op:'eq',value:head.bankId})}:{}),
         ...(inheritedYear === undefined ? {} : { calendarAnchor: calendarAnchor(inheritedYear) }),

@@ -9414,3 +9414,128 @@ test('draft visible report percentage stages distinct authorized sections, and H
       assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
   }
 });
+
+test('grouped-period edit preserves the authenticated dimension, recomputes only the requested window and revokes safely',async t=>{
+ const user='grouped-ledger-period-edit',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/grouped-ledger-period-edit'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const enabled={writeGroupedLedgerPeriodEdit:true} as const;
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,enabled));
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());
+ const outsider=await createServer({...realm,analyzerNextEmails:['second@example.test']},createRecognitionHttpTestRuntime(undefined,undefined,undefined,enabled));
+ t.after(()=>Promise.all([server.close(),off.close(),outsider.close()]).then(()=>undefined));
+ assert.throws(()=>createRecognitionHttpTestRuntime(undefined,undefined,undefined,{...enabled,writeLoanTermsClarification:true}),
+  /ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED/u);
+ const data=await within(user,async db=>{
+  const jan=await seedSyntheticMetricStatementMonth(db,user,authority,'01','all',[
+    {amountMinor:'-120001',kind:'purchase',role:'expense',merchantText:'Январская мастерская'},
+    {amountMinor:'450000',kind:'transfer_in',role:'income',merchantText:'Январский доход'},
+  ]);
+  const mar=await seedSyntheticMetricStatementMonth(db,user,authority,'03','all',[
+    {amountMinor:'-30007',kind:'purchase',role:'expense',merchantText:'Мартовская керамика'},
+    {amountMinor:'100093',kind:'transfer_in',role:'income',merchantText:'Мартовский доход'},
+  ]);
+  await seedSyntheticMetricStatementMonth(db,user,authority,'05','one',[
+    {amountMinor:'-6700',kind:'purchase',role:'expense',merchantText:'Майская покупка'},
+  ]);
+  const categories=[{id:randomUUID(),label:'Синтетический январский проезд'},{id:randomUUID(),label:'Синтетическая мартовская керамика'}];
+  for(const [i,s] of [jan,mar].entries()){
+   const c=categories[i]!;
+   await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense')",[user,c.id,c.label]);
+   const w=await financeView(db,user);
+   await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+    intent:{kind:'operation',id:s.transactionIds[0]!,patch:{categoryId:c.id,subcategoryId:null}}});
+  }
+  return {jan,mar,categories};
+ });
+ const zeroFiles=await seedEmptyCoverage('2024-06-01','2024-06-30',true,user);
+ const before=await financeHash(user),providers=[legacyCalls,mockCalls],seen:string[]=[];
+ const january='Расходы по категориям за январь 2024 года',target='А теперь за март 2024 года';
+ const send=async(body:Awaited<ReturnType<typeof request>>,instance=server)=>{
+  seen.push(body.id);const r=await route(instance,body,cookie);assert.equal(r.statusCode,200,r.body);return r.json();
+ };
+ const open=async(text=january,instance=server)=>{
+  const body=await request(instance,text,cookie,actor.generation),reply=await send(body,instance);
+  assert.equal(reply.result.status,'ok',reply.answer.text);return {body,reply};
+ };
+ const head=await open();
+ assert.deepEqual(head.reply.answer.categoryGroups.groups,[{label:data.categories[0]!.label,amountMinor:'120001'}]);
+ const step=nextTurn(head.body,target),fresh=await send(step);
+ assert.equal(fresh.result.status,'ok');assert.equal(fresh.result.understandingCalls,0);
+ assert.equal(fresh.answer.categoryGroups.totalMinor,'30007');
+ assert.deepEqual(fresh.answer.categoryGroups.groups,[{label:data.categories[1]!.label,amountMinor:'30007'}]);
+ assert.deepEqual(fresh.answer.query.filter,{from:'2024-03-01',through:'2024-03-31'});
+ assert.equal(fresh.answer.followUp,true);assert.equal(fresh.answer.query.grouping,'category');
+ assert.equal(fresh.answer.result,undefined);assert.equal(fresh.answer.proposal,undefined);
+ const plan=observedStages.get(step.id)?.find(row=>row.stage==='compiled_plan');
+ assert.ok(plan,'isolated verified plan observed');
+ const deps=async(table:'analyzer_dependency'|'analyzer_statement_dependency',id:string)=>{
+  const column=table==='analyzer_dependency'?'transaction_id':'file_id';
+  return (await pg.owner.query('SELECT '+column+' AS id FROM finance.'+table+' WHERE user_id=$1 AND message_id=$2 ORDER BY '+column,
+   [user,id])).rows.map(r=>r.id as string);
+ };
+ assert.deepEqual(await deps('analyzer_statement_dependency',step.id),data.mar.files);
+ // Invalidation covers all observed target-window dependencies, while
+ // the financial count includes only the selected expense contributor.
+ assert.deepEqual(await deps('analyzer_dependency',step.id),[...data.mar.transactionIds].sort());
+ assert.equal(fresh.answer.analysis.count,1);
+ for(const id of [...data.jan.files,...data.mar.files,...data.jan.transactionIds,...data.mar.transactionIds,...data.categories.map(g=>g.id)])
+  assert.ok(!JSON.stringify(fresh.answer).includes(id));
+ assert.deepEqual((await send(step)).answer,fresh.answer);
+ assert.equal((await route(off,step,cookie)).statusCode,409);
+ assert.equal((await route(outsider,step,foreignCookie)).statusCode,409);
+ assert.equal((await call(outsider,'/finance/analyzer-state',{chatId:head.body.chatId},foreignCookie)).statusCode,404);
+ const shown=async()=>{
+  const state=await call(server,'/finance/analyzer-state',{chatId:step.chatId},cookie);
+  assert.equal(state.statusCode,200,state.body);
+  return state.json().chats.find((row:{id:string})=>row.id===step.chatId)?.messages.find((m:{id:string})=>m.id===step.id);
+ };
+ assert.equal((await shown())?.recognitionDisplay.kind,'current_verified');
+ assert.deepEqual((await shown())?.answer,fresh.answer);
+
+ const incomes=await open('Покажи доходы по магазинам за январь 2024 года');
+ const incomeStep=nextTurn(incomes.body,'А теперь пересчитай с 2024-03-01 по 2024-03-31');
+ const nextIncome=await send(incomeStep);
+ assert.equal(nextIncome.result.status,'ok');assert.equal(nextIncome.answer.query.metric,'income');
+ assert.equal(nextIncome.answer.query.grouping,'merchant');assert.equal(nextIncome.answer.categoryGroups,undefined);
+ assert.deepEqual(nextIncome.answer.merchantGroups.groups,[{label:'Мартовский доход',amountMinor:'100093'}]);
+ const noChain=await send(nextTurn(incomeStep,'А теперь за июнь 2024 года'));
+ assert.equal(noChain.result.planDigest,null);assert.equal(noChain.answer.merchantGroups,undefined);
+ assert.equal((await route(server,incomeStep,cookie)).statusCode,409,'same ID is not a historical grouped disclosure');
+
+
+ for(const [q,status] of [['А теперь за май 2024 года','partial'],['А теперь за апрель 2024 года','unavailable']] as const){
+  const p=await open(),res=await send(nextTurn(p.body,q));
+  assert.equal(res.result.status,status);
+  if(status==='partial'){assert.equal(res.answer.categoryGroups.totalMinor,'6700');assert.match(res.answer.text,/Полнота выписок/u);}
+  else{assert.equal(res.answer.categoryGroups,undefined);assert.equal(res.answer.analysis,undefined);assert.match(res.answer.text,/Неизвестный итог не заменён нулём/u);}
+ }
+ const zeros=await open(),zeroStep=nextTurn(zeros.body,'А теперь за июнь 2024 года'),zero=await send(zeroStep);
+ assert.equal(zero.result.status,'ok');assert.equal(zero.answer.categoryGroups.sourceCoverage,'reconciled');
+ assert.equal(zero.answer.categoryGroups.totalMinor,'0');assert.deepEqual(zero.answer.categoryGroups.groups,[]);
+ assert.deepEqual(await deps('analyzer_statement_dependency',zeroStep.id),zeroFiles);
+ assert.deepEqual(await deps('analyzer_dependency',zeroStep.id),[]);
+ const incomplete=await request(server,'Расходы по категориям за май 2024 года',cookie,actor.generation);
+ assert.equal((await send(incomplete)).result.status,'partial');
+ const deniedIncomplete=await send(nextTurn(incomplete,target));
+ assert.equal(deniedIncomplete.result.planDigest,null);assert.equal(deniedIncomplete.answer.categoryGroups,undefined);
+ const disabled=await open(january,off);
+ const rejected=await send(nextTurn(disabled.body,target),off);
+ assert.equal(rejected.result.planDigest,null);assert.equal(rejected.answer.categoryGroups,undefined);
+ for(const q of ['А теперь за март','А теперь за март и май 2024 года','А теперь за март 2024 года по Т-Банку','А теперь за январь 2024 года']){
+  const p=await open(),bad=await send(nextTurn(p.body,q));
+  assert.equal(bad.result.planDigest,null,q);assert.equal(bad.answer.categoryGroups,undefined,q);
+ }
+ const p=await open(),pending=nextTurn(p.body,target);
+ let attempted=0;
+ const race=await createServer(realm,createRecognitionHttpTestRuntime(undefined,async()=>{attempted++;authority.forget(data.jan.files[0]!);},undefined,enabled));
+ t.after(()=>race.close());
+ const denied=await route(race,pending,cookie);
+ assert.equal(denied.statusCode,409,denied.body);assert.equal(attempted,1);
+ assert.equal(await messages(pending.id),0);assert.deepEqual(await deps('analyzer_statement_dependency',pending.id),[]);
+ assert.equal((await route(server,step,cookie)).statusCode,409);
+ assert.equal((await shown())?.recognitionDisplay.kind,'historical_unavailable');
+ for(const id of new Set([...seen,pending.id]))for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
+  assert.equal(await count('SELECT count(*) AS n FROM commerce.'+table+' WHERE user_id=$1 AND request_id=$2',[user,id]),0);
+ assert.equal(await financeHash(user),before);assert.deepEqual([legacyCalls,mockCalls],providers);
+});

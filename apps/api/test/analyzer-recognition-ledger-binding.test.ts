@@ -6,7 +6,7 @@ import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { issueRecognitionCatalogSource } from '../src/analyzer-recognition-entity-source.ts';
-import { bindRecognitionLedgerOutputChoice,isRecognitionLedgerOutputChoice,recognitionLedgerOutputChoiceQuestion, readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate } from '../src/analyzer-recognition-ledger-binding.ts';
+import { bindRecognitionLedgerOutputChoice,isRecognitionLedgerOutputChoice,recognitionLedgerOutputChoiceQuestion, readRecognitionLedgerComparisonPeriod, bindRecognitionLedgerPeriodEdit, bindRecognitionFeeRoleGuide, bindRecognitionLedgerQuery, isRecognitionFeeRoleGuide, verifyRecognitionLedgerCandidate, recognitionGroupedPeriodTarget } from '../src/analyzer-recognition-ledger-binding.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
 import type { JsonObject } from '../src/analyzer-recognition-wire.ts';
 import type { NextRecognitionStaged } from '../src/analyzer-next-store.ts';
@@ -757,4 +757,23 @@ test('merchant continuation requests a partition, never rows, another scope or a
  assert.ok(ledgerMerchantPopulation('exact','reconciled','0',0));
  assert.notEqual(ledgerMerchantPopulation('exact','reconciled','7',2),ledgerMerchantPopulation('exact','reconciled','7',3));
  assert.notEqual(ledgerMerchantPopulation('exact','reconciled','7',2),ledgerMerchantPopulation('partial','unverified','7',2));
+});
+
+test('grouped ledger period needs a signed immediate scope and a single closed calendar target, never a copied grouped recipe',async()=>{
+ const basis={...baseline,checkpointHead:'dad8c51e-0aaa-4fd7-9c05-31559c7b9da7',checkpointMac:'f'.repeat(64)};
+ const scope=Object.freeze({metric:'expenses' as const,period:Object.freeze({start:'2026-09-01',end:'2026-10-01'}),groupedDimension:'category' as const});
+ for(const [text,start,end] of [
+  ['А теперь за октябрь 2026 года','2026-10-01','2026-11-01'],
+  ['А теперь пересчитай с 2026-10-02 по 2026-10-14','2026-10-02','2026-10-15'],
+ ] as const){
+  const source=sample(text,basis);
+  assert.deepEqual(recognitionGroupedPeriodTarget(source,basis,b()),{start,end});
+  assert.equal(recognitionGroupedPeriodTarget(source,{...basis,accessRevision:'1'},b()),null);
+  assert.equal((await bindRecognitionLedgerPeriodEdit(source,basis,async()=>scope,b())).status,'unresolved');
+ }
+ for(const q of ['А теперь за октябрь','А теперь за октябрь и ноябрь 2026','А теперь за декабрь 2026 года',
+   'А за октябрь 2026 года по магазину А','А теперь за октябрь 2026 без возвратов','А теперь доходы за октябрь 2026 года',
+   'А теперь по магазинам','Рассчитай сумму расходов за октябрь 2026 года'])
+  assert.equal(recognitionGroupedPeriodTarget(sample(q,basis),basis,b()),null,q);
+ assert.equal(recognitionGroupedPeriodTarget(sample('А теперь за октябрь 2026 года'),baseline,b()),null);
 });

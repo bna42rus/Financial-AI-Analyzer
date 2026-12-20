@@ -1,4 +1,8 @@
 import {strict as assert} from 'node:assert';
+import {fork} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import type {RecognitionColdStartInput,RecognitionColdStartOutput} from './recognition-cold-start-worker.ts';
 import {test} from 'node:test';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -302,4 +306,168 @@ test('C10 joins adjacent and overlapping attestations per owned account, counts 
  assert.deepEqual(scopes.selected?.manifest.fileIds,[janA.fileId,janB.fileId].sort());
  assert.equal((await pg.owner.query('SELECT 1 FROM commerce.ai_cost_reservation WHERE user_id=$1',[user])).rowCount,0);
  assert.equal(providerCalls,0);
+});
+
+/** Each call starts a new Node runtime, module cache, connection pool and Fastify server.
+ * Do not pass an inherited config, in-memory checkpoint, or operator credentials. */
+async function startColdRecognition(input:RecognitionColdStartInput){
+ const path=fileURLToPath(new URL('./recognition-cold-start-worker.ts',import.meta.url));
+ const child=fork(path,[],{cwd:new URL('../',import.meta.url),execArgv:['--import','tsx'],
+  env:{NODE_OPTIONS:'--max-old-space-size=700'},stdio:['ignore','ignore','ignore','ipc']});
+ let closed=false;
+ const exit=new Promise<number|null>((resolve,reject)=>{
+  child.once('error',reject);child.once('close',code=>{closed=true;resolve(code);});
+ });
+ void exit.catch(()=>{});
+ const next=()=>new Promise<RecognitionColdStartOutput>((resolve,reject)=>{
+  child.once('message',resolve);void exit.then(()=>reject(Error('Recognition recovery worker stopped before answering')),reject);
+ });
+ async function wait<T>(value:Promise<T>){
+  const abort=new AbortController();
+  try{return await Promise.race([value,delay(30_000,undefined,{ref:false,signal:abort.signal})
+   .then(()=>{throw Error('Recognition recovery worker timed out');})]);}finally{abort.abort();}
+ }
+ async function cleanup(){
+  if(!closed)child.kill('SIGTERM');
+  await Promise.race([exit,delay(2500,undefined,{ref:false})]);
+  if(!closed){child.kill('SIGKILL');await exit;}
+ }
+ try{
+  const started=next();child.send(input);const ready=await wait(started);
+  assert.ok(ready.kind==='ready',ready.kind==='setup_failed'?'Recognition recovery setup failed at '+ready.phase:'Unexpected recovery startup response');
+  assert.equal(ready.pid,child.pid);assert.notEqual(ready.pid,process.pid);
+  const url='http://127.0.0.1:'+ready.port;
+  return {pid:ready.pid,headerOrigin:'http://127.0.0.1',url,cleanup,async finish(){
+   try{
+    const stopped=next();child.send('stop');const counts=await wait(stopped);
+    assert.ok(counts.kind==='done',counts.kind==='setup_failed'?'Recognition recovery stopped at '+counts.phase:'Unexpected recovery shutdown response');
+    assert.equal(await wait(exit),0);
+    return [counts.providerCalls,counts.compiledPlans,counts.publications];
+   }finally{if(!closed)await cleanup();}
+  }};
+ }catch(error){await cleanup();throw error;}
+}
+
+test('current signed C10 comparison reopens across cold API processes and keeps revoked evidence unavailable',async t=>{
+ const pg=await postgresFixture(),key=randomBytes(32);
+ const owner='synthetic-source-archive-'+randomBytes(8).toString('hex'),outsider='synthetic-cold-recognition-outsider-'+randomUUID();
+ const password='Synthetic Recognition restart fixture only 53!';
+ const processes:(Awaited<ReturnType<typeof startColdRecognition>>)[]=[];
+ t.after(async()=>{try{for(const child of processes)await child.cleanup();}finally{await pg.close();}});
+ const within=async<T>(actor:string,work:(db:PoolClient)=>Promise<T>)=>{
+  const db=await pg.finance.connect();
+  try{await db.query('BEGIN');await prepareFinance(db,actor);const out=await work(db);await db.query('COMMIT');return out;}
+  catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+ };
+ for(const actor of [owner,outsider]){
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic recovery actor',$2,true,now(),now())",
+   [actor,actor+'@example.test']);
+  await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[actor]);
+  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",
+   [actor+'-account',actor,await hashPassword(password)]);
+  await pg.owner.query(`INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy)
+   VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{"source":"override","limit":25}')`,[actor]);
+  await pg.owner.query(`INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor)
+   SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',25,anchor_at FROM commerce.access_cycle WHERE user_id=$1`,[actor]);
+  await within(actor,db=>db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')",[actor]));
+ }
+ const {generation,seeds,revoked}=await within(owner,async db=>{
+  await seedAnalyzerStandardLedger(db,owner);
+  const jan=await seedSyntheticPurchaseMonth(db,owner,{record:async()=>{},forget(){}},'01','all');
+  const workspace=await financeView(db,owner),batch=randomUUID(),march=[];
+  await db.query(`INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status)
+   VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')`,[owner,batch,workspace.generation,randomUUID()]);
+  for(const [i,account] of workspace.accounts.entries()){
+   const fileId=randomUUID(),from='2024-03-01',through='2024-03-31';
+   await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
+    statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,statement_account_id)
+    VALUES($1,$2,$3,$4,'tbank',$5,0,false,$6,$7,'operation',0,true,$8)`,
+    [owner,fileId,batch,i+1,fileId.replace(/-/gu,'').repeat(2),from,through,account.id]);
+   march.push({fileId,accountId:account.id,from,through,rows:[]});
+  }
+  assert.equal(march.length,2);
+  return {generation:workspace.generation,seeds:[...jan.seeds,...march],revoked:march[0]!.fileId};
+ });
+ const files=seeds.map(s=>s.fileId).sort(),snap=await within(owner,db=>readRecognitionCalendarSnapshots(db,{ownerId:owner,generation},files));
+ const approval={sourceBank:'tbank',profileId:'synthetic-http-archive',verifierId:'independent-http-example',
+  keyId:'synthetic-http-receipt',hash:'8'.repeat(64),authority:'trusted_declaration_reader' as const,sourceZone:'Europe/Moscow',tzdb:process.versions.tz!};
+ await recordIndependentSyntheticArchive(pg.owner,{owner,generation},seeds,snap,approval,key,'9'.repeat(64));
+ const connection=pg.finance.options;
+ assert.equal(connection.host,'127.0.0.1');assert.equal(connection.user,'finance_api');
+ assert.ok(connection.port&&connection.database&&typeof connection.password==='string');
+ const input:RecognitionColdStartInput={connection:{host:connection.host,user:connection.user,port:connection.port,database:connection.database,password:connection.password},
+  scope:{ownerId:owner,generation,files:seeds.map(({fileId,accountId})=>({fileId,accountId}))},outsider,
+  authSecret:token(),wrappingKey:randomBytes(32).toString('hex'),sourceKey:key.toString('hex')};
+ const boot=async()=>{const child=await startColdRecognition(input);processes.push(child);return child;};
+ type Child=Awaited<ReturnType<typeof boot>>;
+ async function post(child:Child,path:string,data:object,cookie=''){
+  const res=await fetch(child.url+path,{method:'POST',headers:{origin:child.headerOrigin,cookie,'content-type':'application/json'},
+   body:JSON.stringify(data),signal:AbortSignal.timeout(10_000)});
+  const body=await res.text();
+  return {status:res.status,body,json:()=>JSON.parse(body),cache:res.headers.get('cache-control')??'',cookies:res.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ')};
+ }
+ async function signIn(child:Child,who:string){
+  const r=await post(child,'/auth/sign-in/email',{email:who+'@example.test',password});
+  assert.equal(r.status,200,r.body);assert.ok(r.cookies.includes('pfa_finance.session_token='));return r.cookies;
+ }
+ const checkpointTables=['finance.analyzer_chat','finance.analyzer_message','finance.analyzer_dependency','finance.analyzer_statement_dependency',
+  'finance.analyzer_task_request','finance.assistant_conversation','finance.analyzer_globals'] as const;
+ const untouchedTables=['finance.workspace','finance.assistant_profile','finance.account','finance.transaction','finance.source_observation',
+  'finance.ingestion_batch','finance.ingestion_file','finance.ingestion_row','finance.obligation','finance.payment_plan_series',
+  'commerce.analyzer_request','commerce.analyzer_usage','commerce.ai_cost_reservation'] as const;
+ const tables=[...checkpointTables,...untouchedTables];
+ const durable=async()=>Object.fromEntries(await Promise.all(tables.map(async name=>[name,(await pg.owner.query(
+  `SELECT count(*)::int AS n,md5(coalesce(string_agg(to_jsonb(r)::text,chr(10) ORDER BY to_jsonb(r)::text),'')) AS digest FROM ${name} AS r WHERE user_id IN ($1,$2)`,
+  [owner,outsider])).rows[0]] as const)));
+ const first=await boot(),cookie=await signIn(first,owner),foreign=await signIn(first,outsider);
+ const chat=await post(first,'/finance/analyzer-chat',{id:randomUUID(),create:true},cookie);assert.equal(chat.status,200,chat.body);
+ const payload={id:randomUUID(),chatId:chat.json().id as string,chatEpoch:chat.json().chatEpoch as string,generation,globalRevision:0,
+  text:'Сравни расходы за январь 2024 года и март 2024 года'};
+ const replay=(child:Child,auth:string)=>post(child,'/finance/analyzer-task',payload,auth);
+ const transcript=(child:Child,auth:string)=>post(child,'/finance/analyzer-state',{chatId:payload.chatId},auth);
+ const beforePublication=await durable(),issued=await replay(first,cookie);assert.equal(issued.status,200,issued.body);
+ assert.match(issued.cache,/\bno-store\b/u);
+ for(const source of seeds)assert.ok(!issued.body.includes(source.fileId)&&!issued.body.includes(source.accountId));
+ const original=issued.json();assert.equal(original.result.status,'ok');assert.equal(original.result.understandingCalls,0);
+ assert.match(original.answer.text,/1\. С 2024-01-01 до 2024-02-01 \(не включая\): 1[\s\u00a0]200,01 ₽/u);
+ assert.match(original.answer.text,/2\. С 2024-03-01 до 2024-04-01 \(не включая\): 0,00 ₽/u);
+ assert.match(original.answer.text,/Разница \(второй период минус первый\): −1[\s\u00a0]200,01 ₽/u);
+ assert.deepEqual((await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+  [owner,payload.id])).rows.map(r=>r.file_id),files);
+ assert.deepEqual(await first.finish(),[0,1,1]);
+ const saved=await durable();
+ for(const name of ['finance.analyzer_message','finance.analyzer_task_request','finance.assistant_conversation'])assert.equal(saved[name]?.n,1,name);
+ for(const name of untouchedTables)assert.deepEqual(saved[name],beforePublication[name],name+' must not change on local publication');
+ for(const name of ['commerce.analyzer_request','commerce.analyzer_usage','commerce.ai_cost_reservation'])assert.equal(saved[name]?.n,0,name);
+ const second=await boot();assert.notEqual(first.pid,second.pid);
+ // The first analyzer route in the new process is a read of signed history, not a recalculation or login refresh.
+ const current=await transcript(second,cookie);assert.equal(current.status,200,current.body);assert.match(current.cache,/\bno-store\b/u);
+ const currentMessage=current.json().chats.find((c:{id:string})=>c.id===payload.chatId).messages[0];
+ assert.equal(currentMessage.recognitionDisplay.kind,'current_verified');assert.deepEqual(currentMessage.answer,original.answer);
+ const reopened=await replay(second,cookie);assert.equal(reopened.status,200,reopened.body);assert.match(reopened.cache,/\bno-store\b/u);
+ assert.equal(reopened.json().result.replayed,true);assert.equal(reopened.json().result.understandingCalls,0);
+ assert.deepEqual(reopened.json().answer,original.answer);
+ const notDisclosed=(r:{body:string})=>assert.doesNotMatch(r.body,/200,01 ₽|\bcurrent_verified\b|Разница \(второй период/u);
+ const foreignTask=await replay(second,foreign),foreignHistory=await transcript(second,foreign);
+ assert.equal(foreignTask.status,403,foreignTask.body);assert.deepEqual(foreignTask.json(),{code:'ASSISTANT_PILOT_ACCESS_DENIED'});notDisclosed(foreignTask);
+ assert.equal(foreignHistory.status,404,foreignHistory.body);assert.deepEqual(foreignHistory.json(),{code:'NOT_FOUND'});notDisclosed(foreignHistory);
+ for(const r of [await replay(second,''),await transcript(second,'')]){assert.equal(r.status,401,r.body);notDisclosed(r);}
+ assert.equal((await post(second,'/auth/sign-out',{},cookie)).status,200);
+ for(const r of [await replay(second,cookie),await transcript(second,cookie)]){assert.equal(r.status,401,r.body);notDisclosed(r);}
+ const renewed=await signIn(second,owner);assert.notEqual(renewed,cookie);
+ assert.deepEqual(await durable(),saved,'cold authorized and denied reads do not change durable data');
+ const withdrawal=await pg.owner.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[owner,revoked]);
+ assert.equal(withdrawal.rowCount,1);assert.deepEqual(await durable(),saved,'only source authority was withdrawn; answer and financial rows are unchanged');
+ async function verifyWithdrawn(child:Child){
+  const unavailable=await transcript(child,renewed);assert.equal(unavailable.status,200,unavailable.body);
+  notDisclosed(unavailable);assert.match(unavailable.cache,/\bno-store\b/u);
+  const former=unavailable.json().chats.find((c:{id:string})=>c.id===payload.chatId).messages[0];
+  assert.equal(former.recognitionDisplay.kind,'historical_unavailable');
+  assert.equal(former.answer.analysis,undefined);assert.notDeepEqual(former.answer,original.answer);
+  const stale=await replay(child,renewed);assert.equal(stale.status,409,stale.body);
+  assert.deepEqual(stale.json(),{code:'AI_STATE_CHANGED'});notDisclosed(stale);assert.match(stale.cache,/\bno-store\b/u);
+ }
+ await verifyWithdrawn(second);assert.deepEqual(await second.finish(),[0,0,0]);
+ const third=await boot();assert.ok(third.pid!==first.pid&&third.pid!==second.pid);
+ await verifyWithdrawn(third);assert.deepEqual(await third.finish(),[0,0,0]);assert.deepEqual(await durable(),saved,'revoked read neither resurrects nor replaces the saved answer');
 });

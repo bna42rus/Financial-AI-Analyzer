@@ -2,6 +2,7 @@ import {isRecognitionResultExplanationView,recognitionResultExplanationOwner,rec
 import {ownedChoiceMarked,validOwnedChoiceExpected,allowedOwnedOperationListAnswer} from './analyzer-recognition-owned-choice.ts';
 import type {RecognitionOwnedChoiceGrant,OwnedChoiceRecord,RecognitionOwnedChoiceParent} from './analyzer-recognition-owned-choice.ts';
 import {hasLedgerRefresh,ledgerRefreshKeepsRecipe,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
+import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
 import {hasLedgerMerchantRegroup,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
 import type {RecognitionMerchantPopulation} from './analyzer-recognition-ledger-regroup.ts';
 import {purchaseAmountAdapterVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
@@ -110,6 +111,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeLoanScheduleView?:true;
  writeDepositExplanationView?:true;
  writeOwnedChoiceClarification?:true;
+ writeGroupedLedgerPeriodEdit?:true;
  writeSectionChainEdit?:true;
  writeSectionChainRestore?:true;
  savingsTargetEditFixtureRequestId?:string;
@@ -165,6 +167,7 @@ export type RecognitionLedgerHead=Readonly<{
  metric:RecognitionLedgerSumMetric;period:Readonly<{start:string;end:string}>;
  bankId?:import('./analyzer-recognition-read-contract.ts').RecognitionLedgerBank;
  merchantRegroup?:RecognitionMerchantPopulation;
+ groupedDimension?:'category'|'merchant';
 }>;
 const issuedLedgerPairs=new WeakMap<RecognitionLedgerPeriodPair,RecognitionSourceFrame>();
 export function isIssuedRecognitionLedgerPair(pair:RecognitionLedgerPeriodPair,frame:RecognitionSourceFrame){
@@ -330,8 +333,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesOwnedChoice=!!publication&&transport?.writeOwnedChoiceClarification===true&&transport.certificate===null&&
   provider?.environment==='test'&&provider.policy.projectId.startsWith('test/')&&!!finalSession;
+ const writesGroupedPeriodEdit=!!publication&&transport?.writeGroupedLedgerPeriodEdit===true&&transport.certificate===null&&
+  provider?.environment==='test'&&provider.policy.projectId.startsWith('test/')&&!!finalSession;
  const ownedChoiceApi=writesOwnedChoice?await import('./analyzer-recognition-owned-choice.ts'):undefined;
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
  // Conservative cheap filter before loading the separate C04 interpreter.
@@ -891,6 +896,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        return fail('AI_STATE_CHANGED');
       const base=old.reply as NextRecognitionPublicationReply;
       return {row:old,now,recurringReplay:{...base,answer:verified.recurringAnswer,result:{...base.result,replayed:true}}};
+     }
+     if(isRecognitionGroupedPeriodEdit(verified.stored.staged)){
+      const e=verified.expected;
+      if(!writesGroupedPeriodEdit||!isDeepStrictEqual(verified.checkpoint,head)||e.dataRevision!==now.workspace.revision||
+       e.erasureRevision!==now.erasureRevision||e.accessRevision!==now.accessRevision||e.timezone!==now.timezone)return fail('AI_STATE_CHANGED');
+      await guardGlobal(db,e,old.input.global);
+      return {row:old,now};
      }
      if(verified.expected.expenseCategoryAdapter){
       const e=verified.expected;
@@ -1764,7 +1776,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // No earlier head or previous value is substituted. Even a partial
     // approved recipe requires fresh financial computation on the new turn.
     return merchantRegroupRequested?reader!.ledgerMerchantRegroupRecipeFromPublication(prior,basis):
-     refreshRequested?reader!.ledgerRefreshRecipeFromPublication(prior,basis):reader!.ledgerRecipeFromPublication(prior);
+     refreshRequested?reader!.ledgerRefreshRecipeFromPublication(prior,basis):
+     reader!.ledgerRecipeFromPublication(prior)??(writesGroupedPeriodEdit?reader!.groupedPeriodRecipeFromPublication(prior,basis):null);
    };
    const readRecognitionLedgerHead=()=>contextWithin(async db=>{
     const candidate=await currentRecognitionLedgerRecipe(db);
@@ -1903,6 +1916,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        return fail('NEXT_RESULT_INVALID');
      if(hasLedgerRefresh(staged)&&(!refreshRequested||receipt.calls.length||receipt.route||!issuedLedgerHead||
       !ledgerRefreshKeepsRecipe(staged,issuedLedgerHead)))return fail('NEXT_RESULT_INVALID');
+     if(isRecognitionGroupedPeriodEdit(staged)){
+      const source=issuedSource?.status==='issued'?issuedSource.source:null;
+      const binding=await import('./analyzer-recognition-ledger-binding.ts');
+      const target=source&&binding.recognitionGroupedPeriodTarget(source,basis,recognitionWorkBudget(deadline,()=>performance.now()));
+      if(!writesGroupedPeriodEdit||!source||!target||!isIssuedRecognitionLedgerHead(issuedLedgerHead,source.frame)||
+       receipt.calls.length||receipt.route||!verifiesRecognitionGroupedPeriodEdit(staged,issuedLedgerHead,target,{
+        basisDigest,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,registryHash:recognition.wire.recognitionWire.registryHash,
+        transactionsDigest:recognition.wire.recognitionDigest(dependencies),hasDependencies:!!(dependencies.length||statementFiles.length)})||
+       !isDeepStrictEqual(answerInput,recognitionGroupedPeriodEditAnswer(staged)))return fail('NEXT_RESULT_INVALID');
+     }
      if(hasLedgerMerchantRegroup(staged)&&(!merchantRegroupRequested||receipt.calls.length||receipt.route||!issuedLedgerHead||
       !ledgerMerchantRegroupKeepsPopulation(staged,issuedLedgerHead,{transactionsDigest:recognition.wire.recognitionDigest(dependencies),
        statementFilesDigest:recognition.wire.recognitionDigest(statementFiles),hasDependencies:!!(dependencies.length||statementFiles.length)})))

@@ -67,8 +67,8 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
   // This reader is reachable only from the authorized test transcript,
   // and a private receipt still needs its signed current C10 lineage.
-  const readOwnedChoice=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding,readOwnedChoice);
+  const readSyntheticOnly=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){

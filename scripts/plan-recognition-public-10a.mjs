@@ -26,7 +26,7 @@ const approvedSha='e5f68ef0ed1c51155596038478a75ebdefc388e131c2d54a121174f74caa9
 const local='LOCAL_HTTP_PG_ELIGIBLE', maxCases=64, maxTurns=240;
 const compare=(a,b)=>a<b?-1:a>b?1:0;
 
-function rowsFromPublic(publicDir) {
+export function rowsFromPublic(publicDir) {
  const bytes=name=>readFileSync(join(publicDir,name));
  const migration=bytes('migration-index.json'), candidates=bytes('public-candidate-corpus.json');
  const turns=loadRecognitionRegression(publicDir,migration.toString('utf8')), groups=new Map();
