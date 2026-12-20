@@ -215,11 +215,12 @@ test('closed deterministic HTTP authority uses signed current sessions, real ent
   assert.equal(opened.statusCode,200,opened.body);
   return {...payer.body,chatId:opened.json().id,chatEpoch:opened.json().chatEpoch};
  }
- await t.test('credit payments and principal read distinct terminal amounts without asserting an unproved zero',async()=>{
+ await t.test('credit payments, principal and costs read distinct terminal amounts without asserting an unproved zero',async()=>{
   const chat=await openPayerChat();
   for(const [text,metric,total] of [
    ['Посчитай погашение тела кредита за октябрь','loan_principal','3000000'],
    ['Покажи выплаты по кредиту за октябрь 2026','loan_payments','4000000'],
+   ['Покажи затраты по кредиту за октябрь 2026','loan_costs','1000000'],
   ] as const){
    const reply=await request(app,route,{...chat,id:randomUUID(),text},payer.cookie);
    assert.equal(reply.statusCode,200,reply.body);

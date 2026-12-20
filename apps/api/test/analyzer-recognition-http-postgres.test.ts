@@ -561,6 +561,7 @@ test('an explicit period edit recomputes from the current authorized ledger and 
   const prior = head.json();
   assert.equal(prior.result.status, 'ok');
   assert.match(prior.answer.text, /0,00 ₽.*Сверено/u);
+  assert.equal(prior.answer.followUp, undefined);
   const added = await addIncome('2026-11-18', '100000');
   const edited = nextTurn(original, 'А за ноябрь 2026 года?');
   const before = await financeHash();
@@ -569,6 +570,7 @@ test('an explicit period edit recomputes from the current authorized ledger and 
   assert.equal(response.statusCode, 200, response.body);
   const reply = response.json();
   assert.equal(reply.answer.mode, 'deterministic');
+  assert.equal(reply.answer.followUp, true);
   assert.match(reply.answer.text, /с 2026-11-01 до 2026-12-01/u);
   assert.match(reply.answer.text, /48\s000,00 ₽/u);
   assert.notEqual(reply.result.planDigest, prior.result.planDigest);

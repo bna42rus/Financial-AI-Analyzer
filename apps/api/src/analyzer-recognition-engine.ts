@@ -407,6 +407,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
       : label+' по сохранённым операциям за период '+dates+': '+factDisplay(fact.value,'money')+'. '+coverage+interpretation} };
   }
   return { label, answer: { registryVersion, mode, ...(display ?? {}),
+    ...(singleton && proof.mode === 'edit' ? {followUp:true} : {}),
     text: label + ' по сохранённым операциям за период с ' + period.start + ' до ' + period.end + ' (не включая): ' +
       factDisplay(fact.value, 'money') + (fact.quality === 'partial' ? '. Полнота выписок не подтверждена.' :
         '. Сверено по известным счетам в рабочем пространстве.') } };

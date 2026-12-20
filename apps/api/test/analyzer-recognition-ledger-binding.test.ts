@@ -45,12 +45,14 @@ test('general ledger grammar composes registered dictionary metric, aggregate, p
   assert.equal(result('доходы за декабрь').status, 'unresolved');
 });
 
-test('loan cash payments and principal have distinct registered money metrics',()=>{
+test('loan payments, principal and costs have distinct registered money metrics',()=>{
   expectPeriod('Покажи выплаты по кредиту за октябрь 2026','loan_payments','2026-10-01','2026-11-01');
   expectPeriod('Сколько выплатил по кредитам за октябрь','loan_payments','2026-10-01','2026-11-01');
   expectPeriod('Посчитай погашение тела кредита за октябрь','loan_principal','2026-10-01','2026-11-01');
+  expectPeriod('Покажи затраты по кредиту за октябрь 2026','loan_costs','2026-10-01','2026-11-01');
+  expectPeriod('Покажи расходы по кредиту за октябрь','loan_costs','2026-10-01','2026-11-01');
   for(const text of ['Покажи список кредитных платежей за октябрь','Покажи кредитные платежи по категориям за октябрь',
-    'Покажи кредитные платежи за октябрь без процентов','Покажи расходы по кредиту за октябрь'])
+    'Покажи кредитные платежи за октябрь без процентов','Покажи расходы по кредиту за октябрь без страховки'])
     assert.equal(result(text).status,'unresolved',text);
 });
 

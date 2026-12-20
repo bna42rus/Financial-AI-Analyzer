@@ -35,7 +35,7 @@ export function historicalRecognitionTextDisplay(saved: Stored, savedBasis: unkn
       typeof answer.registryVersion !== 'string' || !answer.registryVersion ||
       answer.generation !== savedBasis.scope.generation || answer.revision !== dataRevision || answer.computedAt !== asOf ||
       answer.timezone !== undefined && answer.timezone !== zone ||
-      Reflect.ownKeys(answer).some(k => typeof k !== 'string' || (!textFields.has(k) && !(mayDetach && (k === 'query' || k === 'analysis'))))) return null;
+      Reflect.ownKeys(answer).some(k => typeof k !== 'string' || (!textFields.has(k) && !(mayDetach && (k === 'query' || k === 'analysis' || k === 'followUp' && answer.followUp === true))))) return null;
 
   // Format the actual signed instant in the recorded zone, including its
   // UTC offset (local wall times can occur twice). Never parse money, dates

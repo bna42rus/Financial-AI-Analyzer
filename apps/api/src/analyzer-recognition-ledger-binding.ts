@@ -128,6 +128,7 @@ const moneyPredicates: Readonly<Record<Metric, ReadonlySet<string>>> = {
   income: new Set(['заработал', 'заработала', 'заработано']),
   loan_payments: new Set(['выплатил по кредитам']),
   loan_principal: new Set(),
+  loan_costs: new Set(),
 };
 
 const interval = (start: string, end: string): Period => ({ start, end });
@@ -527,7 +528,7 @@ function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget,
     for (const m of tokens(prefix.end, 'metric', metrics)) {
       // These catalogued loan metrics denote money, including when a read
       // verb requests the metric. A list/row request has its own grammar.
-      if(prefix.requiresAmount&&m.key!=='loan_payments'&&m.key!=='loan_principal')continue;
+      if(prefix.requiresAmount&&m.key!=='loan_payments'&&m.key!=='loan_principal'&&m.key!=='loan_costs')continue;
       // A compound dictionary form bearing an initial quantity marker is
       // not a plain metric; verify that its predicate really asks for money.
       if (!(byStart.get(m.start) ?? []).some(q => q.kind === 'marker' && q.key === 'request_quantity' && q.end < m.end))

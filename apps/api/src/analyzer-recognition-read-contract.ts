@@ -8,6 +8,7 @@ export const recognitionLedgerSumLabels=Object.freeze({
  expenses:'Расходы',
  loan_payments:'Выплаты по кредитам',
  loan_principal:'Погашение основного долга',
+ loan_costs:'Затраты по кредитам',
 } as const);
 export type RecognitionLedgerSumMetric=keyof typeof recognitionLedgerSumLabels;
 export function isRecognitionLedgerSumMetric(value:unknown):value is RecognitionLedgerSumMetric{
