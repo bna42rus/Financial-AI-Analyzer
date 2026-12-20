@@ -218,7 +218,7 @@ export function createRecognitionHttpTestRuntime(
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   const expenseOption=options&&Object.getOwnPropertyDescriptor(options,'expenseLoanFixture');
   const expenseLoanFixture=expenseOption&&Object.hasOwn(expenseOption,'value')?
-    recognitionExpenseLoanFixtureScope(expenseOption.value):undefined;
+    recognitionExpenseLoanFixtureScope(expenseOption.value,true):undefined;
   if(options&&'expenseLoanFixture' in options&&(!expenseOption||!expenseLoanFixture||!!mock||
     Reflect.ownKeys(options).some(key=>key!=='expenseLoanFixture')))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');

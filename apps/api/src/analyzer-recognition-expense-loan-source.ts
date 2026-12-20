@@ -1,10 +1,13 @@
 import { isDeepStrictEqual as same } from 'node:util';
+import { calculatorRateBasisPoints } from '../../../packages/analyzer/src/calculators.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { isRecognitionLoanPrincipalRefSource, proveRecognitionLoanPrincipalRefSource } from './analyzer-recognition-calculator-binding.ts';
-import { recognitionExecutionKey, recognitionLeafSignature, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
-import { recognitionExpenseLoanEdgeVersion } from './analyzer-recognition-expense-loan-materialization.ts';
+import { recognitionExpenseCalculation } from './analyzer-recognition-exact-expense-calculation.ts';
+import type { RecognitionExpenseCalculationMode } from './analyzer-recognition-exact-expense-calculation.ts';
+import { proposeRecognitionScalarAt } from './analyzer-recognition-literal.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerQuery, verifyRecognitionLedgerCandidate } from './analyzer-recognition-ledger-binding.ts';
@@ -12,19 +15,18 @@ import type { compileRecognitionPlan, RecognitionBinding, VerifiedRecognitionNod
 import { decodeRecognitionSemantic, freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-recognition-wire.ts';
 
-const loan = recognitionLeafSignature('loan'), loanKey = recognitionExecutionKey(loan);
 const ledgerKey = recognitionExecutionKey({action:'compute',subject:'report',operation:'sum'});
-const total = 'report.total', principal = 'loan.principal', ids = ['t1','t2'] as const;
+const total = 'report.total', ids = ['t1','t2'] as const;
 const hard = {schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',
   presentation:'pass',effects:'pass'} as const;
 type Span = Readonly<{start:number;end:number}>;
 type Cover = Parameters<typeof compareRecognitionCoverage>[0];
 type Ledger = Extract<ReturnType<typeof bindRecognitionLedgerQuery>,{status:'proven'}>;
-type Loan = NonNullable<ReturnType<typeof proveRecognitionLoanPrincipalRefSource>>;
+type Calculation = Readonly<{draft:JsonObject;obligations:Cover['obligations'];reference:{role:Span;output:Span;connector?:Span};current:()=>boolean}>;
 type PlanProof = Parameters<typeof compileRecognitionPlan>[1];
 type Proof = Readonly<{frame:RecognitionSourceFrame;nodes:readonly VerifiedRecognitionNode[];binding:RecognitionBinding;
-  semantic:RecognitionSemantic;obligations:Cover['obligations']}>;
-const issued = new WeakMap<Proof,{source:RecognitionExtractionSource;read:Ledger;calc:Loan;segment:Span&{id:string}}>();
+  semantic:RecognitionSemantic;obligations:Cover['obligations'];mode:RecognitionExpenseCalculationMode}>;
+const issued = new WeakMap<Proof,{source:RecognitionExtractionSource;read:Ledger;calc:Calculation}>();
 const ws = /\s/u;
 const trim = (t:string,a:number,b:number) => {
   while(a<b&&ws.test(t[a]!))a++;
@@ -59,9 +61,45 @@ function split(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
   return {left:{...left,id:ids[0]},right:{...right,id:ids[1]},sequence:seq,visibility};
 }
 
+/** Explicit named report output is an entire original-source cell, never
+ * 'the remainder', 'what is available' or an amount from chat history.
+ * A percentage is itself the requested arithmetic, not a budget change. */
+function explicitPercentage(source:RecognitionExtractionSource, right:Span, budget:RecognitionWorkBudget):Calculation|null{
+  const {text,lexical}=source.evidence, policy=recognitionExpenseCalculation('percentage');
+  const fold=(part:Span)=>text.slice(part.start,part.end).toLocaleLowerCase('ru').replaceAll('ё','е');
+  const arithmetic=/^(?:рассчитай(?:те)?|посчитай(?:те)?|вычисли(?:те)?|подсчитай(?:те)?|рассчитать|посчитать|вычислить|подсчитать)$/u;
+  const actions=lexical.filter(l=>l.kind==='action'&&l.key==='compute'&&l.start===right.start&&l.end<right.end&&arithmetic.test(fold(l)));
+  if(actions.length!==1)return null;
+  const action=actions[0]!, connectors=lexical.filter(l=>l.kind==='marker'&&l.key==='from_result'&&
+    l.start>action.end&&l.end<right.end&&fold(l)==='из результата');
+  if(connectors.length!==1)return null;
+  const connector=connectors[0]!, tail=trim(text,connector.end,right.end);
+  if(text[tail.start]!==':')return null;
+  const value=trim(text,action.end,connector.start), output=trim(text,tail.start+1,right.end);
+  const named=lexical.filter(l=>l.kind==='output'&&l.start===output.start&&l.end===output.end);
+  if(value.start<=action.end||value.end>=connector.start||named.length!==1||named[0]!.key!==total)return null;
+  const rateRole='scenario.percent';
+  const percent=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:policy.key,variant:'registered',
+    path:[rateRole],mode:'hypothesis'},budget,value);
+  if(percent.status!=='scalar_proposal')return null;
+  try{calculatorRateBasisPoints(percent.normalizedValue);}catch(error){
+    if(error instanceof TypeError&&error.message==='CALCULATOR_INPUT_INVALID')return null;
+    throw error;
+  }
+  const {action:verb,subject,operation}=policy.signature;
+  const draft={id:ids[1],action:verb,subject,operation:operation!,parameters:{[rateRole]:percent.normalizedValue}};
+  const obligations:Cover['obligations']=[
+    {id:'t2:arithmetic',start:action.start,end:action.end,atom:{branch:ids[1],owner:policy.mode,kind:'intent',path:['action'],
+      normalized:verb,role:'arithmetic_calculation',unit:null,polarity:'positive',scope:'hypothetical'}},
+    {id:'t2:rate',start:value.start,end:value.end,atom:{branch:ids[1],owner:policy.mode,kind:'parameter',path:['parameters',rateRole],
+      normalized:percent.normalizedValue,role:rateRole,unit:'percent',polarity:'positive',scope:'hypothetical'}},
+  ];
+  return {draft,obligations,reference:{role:connector,output},current:()=>isIssuedRecognitionExtractionSource(source)};
+}
+
 /** Closed, issued original-source proof only. No account data is read, no
- * number is fabricated for the missing principal, and no route is enabled. */
-export function bindRecognitionExpenseLoanSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):Proof|null{
+ * number is fabricated for the destination, and no route is enabled. */
+export function bindRecognitionExpenseLoanSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,mode:RecognitionExpenseCalculationMode='loan'):Proof|null{
   if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
     ['clarificationTargetDigest','clarificationProtocol','cashInspectionView','loanScheduleView','plannedObligationView','savingsTargetEdit']
       .some(key=>Object.hasOwn(basis,key)))return null;
@@ -74,23 +112,26 @@ export function bindRecognitionExpenseLoanSource(source:RecognitionExtractionSou
     const read=bindRecognitionLedgerQuery(source,basis,budget,part.left,'explicit_or_bound_relative');
     if(read.status!=='proven'||read.mode!=='standalone'||recognitionExecutionKey(read.node)!==ledgerKey||
       !same(read.node.parameters,{'analysis.metric':'expenses'})||!same(read.node.requestedOutputs,[total]))return null;
-    const calc=proveRecognitionLoanPrincipalRefSource(source,basis,budget,part.right);
-    if(!calc||!isRecognitionLoanPrincipalRefSource(calc,source,part.right))return null;
+    const policy=recognitionExpenseCalculation(mode), destination=policy.slot;
+    const loan=mode==='loan'?proveRecognitionLoanPrincipalRefSource(source,basis,budget,part.right):null;
+    const calc=mode==='percentage'?explicitPercentage(source,part.right,budget):
+      loan?{...loan,current:()=>isRecognitionLoanPrincipalRefSource(loan,source,part.right)}:null;
+    if(!calc||!calc.current())return null;
     const ref={ref:ids[0],output:total};
-    const parameters={...calc.draft.parameters as JsonObject,[principal]:ref};
+    const parameters={...calc.draft.parameters as JsonObject,[destination]:ref};
     const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...read.expectedTask,emit:false},{...calc.draft,parameters}]}));
     const nodes:readonly VerifiedRecognitionNode[]=[{...read.node,visible:false},
-      {id:ids[1],...loan,parameters,variant:'registered',visible:true,proof:'true',requestedOutputs:[recognitionResultKey]}];
-    const binding:RecognitionBinding={consumer:ids[1],producer:ids[0],output:total,path:['inputs',principal],
-      proof:{version:recognitionExpenseLoanEdgeVersion,sourceDigest:source.frame.sourceDigest,basisDigest:source.frame.basisDigest}};
+      {id:ids[1],...policy.signature,parameters,variant:'registered',visible:true,proof:'true',requestedOutputs:[recognitionResultKey]}];
+    const binding:RecognitionBinding={consumer:ids[1],producer:ids[0],output:total,path:['inputs',destination],
+      proof:{version:policy.edgeVersion,sourceDigest:source.frame.sourceDigest,basisDigest:source.frame.basisDigest}};
     const relation:Cover['obligations'][number][]=[];
     const witness=(id:string,span:Span,role:string)=>relation.push({
       id:ids[1]+':'+id,start:span.start,end:span.end,
-      atom:{branch:ids[1],owner:'loan',kind:'reference',path:['parameters',principal],normalized:ref,role,unit:'RUB',
+      atom:{branch:ids[1],owner:mode,kind:'reference',path:['parameters',destination],normalized:ref,role,unit:'RUB',
         polarity:'positive',scope:'hypothetical'},
     });
     witness('ordered-relation',part.sequence,'present_turn_predecessor');
-    witness('principal-role',calc.reference.role,principal);
+    witness(mode==='loan'?'principal-role':'destination-role',calc.reference.role,destination);
     witness('named-output',calc.reference.output,'exact_named_expense_total');
     if(calc.reference.connector)witness('assignment-source',calc.reference.connector,'explicit_result_source');
     relation.push({id:ids[0]+':emit',start:part.visibility.start,end:part.visibility.end,
@@ -111,8 +152,8 @@ export function bindRecognitionExpenseLoanSource(source:RecognitionExtractionSou
     }
     if(compareRecognitionCoverage({original:source.evidence.text,obligations,claims,origins:[],issues:[],hard,
       grammarComplete:true,model:false,readOnlyInterpretation:true,materialAlternative:false},budget).proof!=='true')return null;
-    const result:Proof=freezeRecognitionValue({frame:source.frame,nodes,binding,semantic,obligations});
-    issued.set(result,{source,read,calc,segment:part.right});
+    const result:Proof=freezeRecognitionValue({frame:source.frame,nodes,binding,semantic,obligations,mode});
+    issued.set(result,{source,read,calc});
     return result;
   }catch(error){
     if(error instanceof RecognitionWorkLimit||error instanceof TypeError&&error.message==='ANALYZER_SEMANTIC_SCHEMA_INVALID')return null;
@@ -133,17 +174,18 @@ export function recognitionExpenseLoanSourcePlanProof(proof:Proof):Pick<PlanProo
   if(!grant||!isIssuedRecognitionExtractionSource(grant.source))return null;
   const live=(frame:RecognitionSourceFrame)=>isIssuedRecognitionExtractionSource(grant.source)&&
     frame.requestId===proof.frame.requestId&&frame.basisDigest===proof.frame.basisDigest&&frame.sourceDigest===proof.frame.sourceDigest;
+  const policy=recognitionExpenseCalculation(proof.mode);
   return {
     async verifyNode(node,descriptor,frame,budget){
       if(!live(frame)||descriptor.key!==recognitionExecutionKey(node))return false;
       if(node.id===ids[0])return descriptor.owner==='ledger'&&same(node,proof.nodes[0])&&
         verifyRecognitionLedgerCandidate(grant.read,grant.read.expectedTask,budget);
-      return node.id===ids[1]&&descriptor.owner==='loan'&&descriptor.adapter==='calculator'&&same(node,proof.nodes[1])&&
-        isRecognitionLoanPrincipalRefSource(grant.calc,grant.source,grant.segment);
+      return node.id===ids[1]&&descriptor.owner===policy.mode&&descriptor.adapter==='calculator'&&same(node,proof.nodes[1])&&
+        grant.calc.current();
     },
     async verifyBinding(edge,output,consumer,frame){
       return live(frame)&&same(edge,proof.binding)&&output.key===total&&output.type==='quantity_from_metric'&&
-        output.reference==='conditional'&&consumer.key===loanKey&&consumer.owner==='loan'&&consumer.adapter==='calculator';
+        output.reference==='conditional'&&consumer.key===policy.key&&consumer.owner===policy.mode&&consumer.adapter==='calculator';
     },
   };
 }

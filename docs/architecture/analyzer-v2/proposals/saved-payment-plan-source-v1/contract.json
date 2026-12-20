@@ -1,0 +1,19 @@
+{
+  "version": "cashneuro-recognition-saved-payment-plan-source-proposal/1",
+  "status": "PROPOSAL_ONLY_NO_AUTHORITY",
+  "source": "owned_saved_payment_plan",
+  "selection": "whole_saved_plan_in_explicit_inclusive_civil_window",
+  "units": "RUB minor integers",
+  "timePolicy": "proposed 15-minute nonrenewable lifetime, integer UTC microseconds, issue inclusive and expiry exclusive",
+  "lifetimeUs": "900000000",
+  "maxCivilDays": 42,
+  "maxSeries": 128,
+  "maxExceptions": 128,
+  "maxOccurrences": 64,
+  "openingRole": "explicit_scenario_opening",
+  "projection": "planned_end_of_day_no_intraday_assumption",
+  "storage": "private digest-only financial lineage; never event identifiers, captions, amounts, native output, signed or replayable authority from this codec",
+  "phases": ["publication", "active_replay", "active_transcript"],
+  "authoritativePoliciesRequired": ["separate C04 source and opening proof", "registered typed C09 saved-plan read and display-only consumer", "same-transaction signed current C10 binding and recovery"],
+  "excluded": ["actual_bank_balance", "actual_settlement", "saved_obligations", "manual_event_relabeling", "provider", "public_reference", "legacy_fallback", "historical_or_restored_display"]
+}

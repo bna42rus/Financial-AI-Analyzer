@@ -6,21 +6,31 @@ import { stableJSON } from './finance-history.ts';
 import { createHash,createHmac,timingSafeEqual } from 'node:crypto';
 import { recognitionDigest } from './analyzer-recognition-wire.ts';
 
-export const recognitionExpenseLoanWindowVersion='cashneuro-recognition-expense-loan-window/1';
+import { recognitionExpenseCalculation,recognitionExpenseLoanWindowVersion,
+  recognitionExpensePercentageWindowVersion } from './analyzer-recognition-exact-expense-calculation.ts';
+import type { RecognitionExpenseCalculationWindowVersion } from './analyzer-recognition-exact-expense-calculation.ts';
+export { recognitionExpenseLoanWindowVersion };
+export const recognitionExpenseFixtureVersion=(fixture:RecognitionExpenseLoanFixture|undefined):RecognitionExpenseCalculationWindowVersion=>
+  recognitionExpenseCalculation(fixture?.calculation??'loan').windowVersion;
 export type RecognitionExpenseLoanFixture = Readonly<{
-  ownerId:string; chatId:string; chatEpoch:string; generation:string; requestId:string; sourceDigest:string;
+  ownerId:string; chatId:string; chatEpoch:string; generation:string; requestId:string; sourceDigest:string; calculation?:'percentage';
 }>;
 const uuidValue=(v:unknown):v is string=>{
   try{return typeof v==='string'&&v.length===36&&uuid(v)===v;}catch{return false;}
 };
-export function recognitionExpenseLoanFixtureScope(raw:unknown):RecognitionExpenseLoanFixture|null{
-  const keys=['ownerId','chatId','chatEpoch','generation','requestId','sourceDigest'] as const;
-  if(!raw||typeof raw!=='object'||Object.getPrototypeOf(raw)!==Object.prototype||Reflect.ownKeys(raw).length!==keys.length||
-    !keys.every(k=>{const d=Object.getOwnPropertyDescriptor(raw,k);return !!d&&d.enumerable&&Object.hasOwn(d,'value');}))return null;
+export function recognitionExpenseLoanFixtureScope(raw:unknown,allowPercentage=false):RecognitionExpenseLoanFixture|null{
+  if(!raw||typeof raw!=='object'||Object.getPrototypeOf(raw)!==Object.prototype)return null;
+  const keys=['ownerId','chatId','chatEpoch','generation','requestId','sourceDigest'];
+  const hasCalculation=Object.hasOwn(raw,'calculation');
+  if(hasCalculation&&!allowPercentage)return null;
+  if(hasCalculation)keys.push('calculation');
+  if(Reflect.ownKeys(raw).length!==keys.length||!keys.every(k=>{const d=Object.getOwnPropertyDescriptor(raw,k);
+    return !!d&&d.enumerable&&Object.hasOwn(d,'value');}))return null;
   const r=raw as Record<string,unknown>;
+  if(hasCalculation&&r.calculation!=='percentage')return null;
   return typeof r.ownerId==='string'&&r.ownerId.length>0&&r.ownerId.length<=256&&uuidValue(r.chatId)&&
     uuidValue(r.chatEpoch)&&uuidValue(r.generation)&&uuidValue(r.requestId)&&typeof r.sourceDigest==='string'&&/^[a-f0-9]{64}$/u.test(r.sourceDigest)
-    ?Object.freeze({ownerId:r.ownerId,chatId:r.chatId,chatEpoch:r.chatEpoch,generation:r.generation,requestId:r.requestId,sourceDigest:r.sourceDigest}):null;
+    ?Object.freeze({ownerId:r.ownerId,chatId:r.chatId,chatEpoch:r.chatEpoch,generation:r.generation,requestId:r.requestId,sourceDigest:r.sourceDigest,...(hasCalculation?{calculation:'percentage' as const}:{})}):null;
 }
 export function matchesRecognitionExpenseLoanFixture(fixture:RecognitionExpenseLoanFixture|undefined,
   scope:Pick<RecognitionExpenseLoanFixture,'ownerId'|'chatId'|'chatEpoch'|'generation'>,requestId:string,textDigest:string):boolean{
@@ -52,7 +62,7 @@ export async function cancelInactiveRecognitionExpenseLoan(db:PoolClient,scope:P
   const removed=await db.query(`UPDATE finance.analyzer_task_request t SET state='cancelled',execution_token=NULL,execution_until=NULL
    WHERE (t.user_id,t.id,t.chat_id,t.chat_epoch,t.generation)=($1,$2,$3,$4,$5) AND t.state='pending' AND t.reply IS NULL
     AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
-    AND (t.expected->>($12::text))=$6 AND NOT (t.expected ?| $13::text[]) AND t.expected @> '{"recognitionScopeVersion":1,"checkpointHead":null,"checkpointMac":null}'::jsonb
+    AND (t.expected->>($12::text))=ANY($6::text[]) AND NOT (t.expected ?| $13::text[]) AND t.expected @> '{"recognitionScopeVersion":1,"checkpointHead":null,"checkpointMac":null}'::jsonb
     AND NOT (t.expected ?| array['cashInspectionView','loanScheduleView','plannedObligationView','savingsTargetEdit','clarificationTargetDigest','clarificationProtocol','depositEdit'])
     AND t.request->>'version'=$7 AND t.request->'recognition'->>'publication'=$8 AND t.request->'recognition'->>'certificate'=$11
     AND t.request->'body'->>'id'=t.id::text AND t.request->'body'->>'chatId'=t.chat_id::text AND t.request->'body'->>'chatEpoch'=t.chat_epoch::text
@@ -65,7 +75,7 @@ export async function cancelInactiveRecognitionExpenseLoan(db:PoolClient,scope:P
     AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_request r WHERE (r.user_id,r.request_id)=(t.user_id,t.id))
     AND NOT EXISTS(SELECT 1 FROM commerce.ai_cost_reservation r WHERE (r.user_id,r.request_id)=(t.user_id,t.id))
     AND NOT EXISTS(SELECT 1 FROM commerce.analyzer_usage r WHERE (r.user_id,r.request_id)=(t.user_id,t.id))`,
-   [scope.ownerId,row.id,scope.chatId,scope.chatEpoch,scope.generation,lane==='expenseLoanFixture'?recognitionExpenseLoanWindowVersion:lane==='purchaseAmountAdapter'?purchaseAmountAdapterVersion:lane==='expenseCategoryAdapter'?expenseCategoryAdapterVersion:recurringHistoryAdapterVersion,workflow,publication,
+   [scope.ownerId,row.id,scope.chatId,scope.chatEpoch,scope.generation,lane==='expenseLoanFixture'?[recognitionExpenseLoanWindowVersion,recognitionExpensePercentageWindowVersion]:[lane==='purchaseAmountAdapter'?purchaseAmountAdapterVersion:lane==='expenseCategoryAdapter'?expenseCategoryAdapterVersion:recurringHistoryAdapterVersion],workflow,publication,
     JSON.stringify({fingerprint,calls:[]}),JSON.stringify(row.request),recognitionDigest(null),lane,['expenseLoanFixture','purchaseAmountAdapter','expenseCategoryAdapter','recurringHistoryAdapter'].filter(k=>k!==lane)]);
   return removed.rowCount===1;
 }

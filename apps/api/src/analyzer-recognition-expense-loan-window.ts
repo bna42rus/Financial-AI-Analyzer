@@ -1,5 +1,5 @@
 import { isDeepStrictEqual as same } from 'node:util';
-import { calculatorRublesMinor, calculatorText, calculatorVersion } from '../../../packages/analyzer/src/calculators.ts';
+import { calculateFinancial,calculatorRublesMinor, calculatorText, calculatorVersion } from '../../../packages/analyzer/src/calculators.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import { registryVersion } from '../../../packages/analyzer/src/registry.ts';
@@ -7,7 +7,7 @@ import { dateFact, uuid } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { DayRange } from '../../../packages/finance-core/src/statement-coverage.ts';
-import { recognitionExecutionKey, recognitionLeafSignature, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { verifiesRecognitionLedgerWindows } from './analyzer-recognition-ledger-window.ts';
 import type { RecognitionLedgerWindows } from './analyzer-recognition-ledger-window.ts';
@@ -17,11 +17,14 @@ import { recognitionExpenseLoanContributorDigest } from './analyzer-recognition-
 import { operationsDataset } from './operations.ts';
 import type { NextRecognitionStaged } from './analyzer-next-store.ts';
 
-import { recognitionExpenseLoanWindowVersion } from './analyzer-recognition-expense-loan-fixture.ts';
+import { isRecognitionExpenseCalculationVersion,recognitionExpenseCalculation,recognitionExpenseLoanWindowVersion,
+  recognitionExpensePercentageWindowVersion } from './analyzer-recognition-exact-expense-calculation.ts';
+import type { RecognitionExpenseCalculationWindowVersion } from './analyzer-recognition-exact-expense-calculation.ts';
 export { recognitionExpenseLoanWindowVersion };
-const loan = recognitionLeafSignature('loan'), loanKey = recognitionExecutionKey(loan);
+const policyFor=(version:RecognitionExpenseCalculationWindowVersion)=>
+  recognitionExpenseCalculation(version===recognitionExpensePercentageWindowVersion?'percentage':'loan');
 const ledger = { action:'compute', subject:'report', operation:'sum' } as const, ledgerKey = recognitionExecutionKey(ledger);
-const source = 't1', consumer = 't2', output = 'report.total', principal = 'loan.principal';
+const source = 't1', consumer = 't2', output = 'report.total';
 const dayMs = 86_400_000;
 const object = (v:unknown):v is Record<string,unknown> => !!v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
 const exact = (v:unknown,keys:readonly string[]) => object(v) && Reflect.ownKeys(v).length === keys.length &&
@@ -38,7 +41,7 @@ type Manifest = RecognitionLedgerWindows[number];
 type Authority = Parameters<typeof verifiesRecognitionLedgerWindows>;
 
 export type RecognitionExpenseLoanWindowReceipt = Readonly<Frame & {
-  version:typeof recognitionExpenseLoanWindowVersion; planDigest:string; sourceReceiptDigest:string;
+  version:RecognitionExpenseCalculationWindowVersion; planDigest:string; sourceReceiptDigest:string;
   manifestDigest:string; contributorDigest:string; dependencyDigest:string;
 }>;
 
@@ -54,13 +57,13 @@ export function requireRecognitionExpenseLoanHiddenWindow(
 ): DayRange|null {
   if(!id(frame.requestId)||!hex(frame.sourceDigest)||!hex(frame.basisDigest)||
     !object(recorded)||!exact(recorded,['version','requestId','sourceDigest','basisDigest','planDigest','sourceReceiptDigest','manifestDigest','contributorDigest','dependencyDigest'])||
-    recorded.version!==recognitionExpenseLoanWindowVersion||recorded.requestId!==frame.requestId||
+    !isRecognitionExpenseCalculationVersion(recorded.version)||recorded.requestId!==frame.requestId||
     recorded.sourceDigest!==frame.sourceDigest||recorded.basisDigest!==frame.basisDigest||
     !hex(recorded.planDigest)||staged.planDigest!==recorded.planDigest||!hex(recorded.sourceReceiptDigest)||
     !hex(recorded.manifestDigest)||!hex(recorded.contributorDigest)||!ids(transactions)||!transactions.length||!ids(statementFiles)||!statementFiles.length||
     recorded.dependencyDigest!==recognitionExpenseLoanDependencyDigest(transactions,statementFiles)||
     !Array.isArray(staged.outcomes)||staged.outcomes.length!==2) return null;
-  const [left,right]=staged.outcomes, exec=staged.execution;
+  const [left,right]=staged.outcomes, exec=staged.execution,policy=policyFor(recorded.version);
   if(!left||!right||!exact(left,['id','status','nodes'])||!exact(right,['id','status','nodes'])||
     left.id!==source||right.id!==consumer||left.status!=='semantic_ready'||right.status!=='semantic_ready'||
     !Array.isArray(left.nodes)||left.nodes.length!==1||!Array.isArray(right.nodes)||right.nodes.length!==1||
@@ -72,8 +75,8 @@ export function requireRecognitionExpenseLoanHiddenWindow(
   if(!object(rows)||!exact(rows,['field','op','value'])||rows.field!=='period'||rows.op!=='eq'||
     !same(parent,{id:source,...ledger,visible:false,proof:'true',parameters:{'analysis.metric':'expenses'},
       conditions:{rows},requestedOutputs:[output]})||
-    !p||!exact(p,[principal,'loan.annualRate','loan.months','loan.payment'])||
-    !same(p[principal],{ref:source,output})||!same(child,{id:consumer,...loan,visible:true,proof:'true',variant:'registered',
+    !p||!exact(p,[policy.slot,...policy.terms])||
+    !same(p[policy.slot],{ref:source,output})||!same(child,{id:consumer,...policy.signature,visible:true,proof:'true',variant:'registered',
       parameters:p,requestedOutputs:[recognitionResultKey]})||
     !visible||!exact(visible,['id','status','outputs'])||visible.id!==consumer||visible.status!=='ok'||
     !Array.isArray(visible.outputs)||visible.outputs.length!==1) return null;
@@ -85,30 +88,38 @@ export function requireRecognitionExpenseLoanHiddenWindow(
     fact.type!=='display_result'||fact.role!=='display'||fact.referenceEligible||fact.producer!==consumer||
     fact.output!==recognitionResultKey||fact.basisDigest!==frame.basisDigest) return null;
   const v=fact.value, inputs=v.input;
-  if(!exact(v,['version','kind','input','principalMinor','regularPaymentMinor','totalPaidMinor','interestMinor','months',
-      'interestSavedMinor','monthsSaved','unappliedPrepayments','rows','assumptions'])||
-    v.kind!=='loan'||v.version!==calculatorVersion||typeof v.principalMinor!=='string'||
-    !/^[1-9][0-9]{0,15}$/u.test(v.principalMinor)||!object(inputs)||
-    !exact(inputs,['kind','principalRubles','annualRatePercent','months','payment'])||inputs.kind!=='loan'||
-    typeof inputs.principalRubles!=='string'||inputs.principalRubles.length>40||
-    typeof inputs.annualRatePercent!=='string'||inputs.annualRatePercent!==p['loan.annualRate']||
-    typeof inputs.months!=='number'||!Number.isSafeInteger(inputs.months)||String(inputs.months)!==p['loan.months']||
-    (inputs.payment!=='annuity'&&inputs.payment!=='differentiated')||inputs.payment!==p['loan.payment'])return null;
-  let range:DayRange;
+  let range:DayRange, minor:string;
   try {
-    if(calculatorRublesMinor(inputs.principalRubles)!==v.principalMinor)return null;
+    if(policy.mode==='loan'){
+      if(!exact(v,['version','kind','input','principalMinor','regularPaymentMinor','totalPaidMinor','interestMinor','months',
+          'interestSavedMinor','monthsSaved','unappliedPrepayments','rows','assumptions'])||
+        v.kind!=='loan'||v.version!==calculatorVersion||typeof v.principalMinor!=='string'||
+        !/^[1-9][0-9]{0,15}$/u.test(v.principalMinor)||!object(inputs)||
+        !exact(inputs,['kind','principalRubles','annualRatePercent','months','payment'])||inputs.kind!=='loan'||
+        typeof inputs.principalRubles!=='string'||inputs.principalRubles.length>40||
+        typeof inputs.annualRatePercent!=='string'||inputs.annualRatePercent!==p['loan.annualRate']||
+        typeof inputs.months!=='number'||!Number.isSafeInteger(inputs.months)||String(inputs.months)!==p['loan.months']||
+        (inputs.payment!=='annuity'&&inputs.payment!=='differentiated')||inputs.payment!==p['loan.payment']||
+        calculatorRublesMinor(inputs.principalRubles)!==v.principalMinor)return null;
+      minor=v.principalMinor;
+    }else{
+      if(!object(inputs)||!exact(inputs,['kind','baseRubles','percent'])||inputs.kind!=='percentage'||
+        typeof inputs.baseRubles!=='string'||inputs.baseRubles.length>40||
+        typeof inputs.percent!=='string'||inputs.percent!==p['scenario.percent']||!same(v,calculateFinancial(inputs)))return null;
+      minor=calculatorRublesMinor(inputs.baseRubles);
+    }
     dateFact({precision:'day',date:period.start});dateFact({precision:'day',date:period.end});
     const span=(Date.parse(period.end)-Date.parse(period.start))/dayMs;
     if(!Number.isSafeInteger(span)||span<1||span>maxStatementCoverageDays)return null;
     range={from:period.start,through:new Date(Date.parse(period.end)-dayMs).toISOString().slice(0,10)};
   }catch{return null;}
-  const planStep={id:consumer,action:'compute',operation:loanKey,inputs:p};
+  const planStep={id:consumer,action:'compute',operation:policy.key,inputs:p};
   const plan={steps:[{id:source,action:'compute',operation:ledgerKey,inputs:{'analysis.metric':'expenses',rows:rows as JsonObject}},
     planStep],outputs:[{ref:consumer,output:recognitionResultKey}]};
-  const materialized={...planStep,inputs:{...p,[principal]:v.principalMinor}};
+  const materialized={...planStep,inputs:{...p,[policy.slot]:minor}};
   if(recognitionDigest(plan)!==recorded.planDigest||!same(fact.provenance,{basisDigest:frame.basisDigest,planDigest:recorded.planDigest,
-    registryHash:recognitionWire.registryHash,stepId:consumer,owner:'loan',variant:'registered',inputDigest:recognitionDigest(materialized),
-    calculatorVersion,locator:'native_result',sourceReceipts:[recorded.sourceReceiptDigest]}))return null;
+    registryHash:recognitionWire.registryHash,stepId:consumer,owner:policy.mode,variant:'registered',inputDigest:recognitionDigest(materialized),
+    calculatorVersion:v.version,locator:'native_result',sourceReceipts:[recorded.sourceReceiptDigest]}))return null;
   const m=Array.isArray(manifests)&&manifests.length===1?manifests[0] as Manifest:undefined;
   const liveStatements=new Set(statementFiles);
   if(!exact(m,['from','through','digest','fileIds'])||!m||m.from!==range.from||m.through!==range.through||
@@ -146,9 +157,10 @@ export async function verifiesRecognitionExpenseLoanHiddenWindow(
 
 /** Presentation of the independently verified native t2 only. The caller
  * must require the hidden-window shape and authenticate/currently recheck it. */
-export function recognitionExpenseLoanAnswer(staged:Stage):Answer|null{
+export function recognitionExpenseLoanAnswer(staged:Stage,version:RecognitionExpenseCalculationWindowVersion=recognitionExpenseLoanWindowVersion):Answer|null{
+  const owner=policyFor(version).mode;
   const fact=staged.execution?.outputs[0]?.outputs[0]?.fact;
-  if(fact?.quality!=='exact'||fact.provenance.owner!=='loan'||!object(fact.value)||fact.value.kind!=='loan')return null;
+  if(fact?.quality!=='exact'||fact.provenance.owner!==owner||!object(fact.value)||fact.value.kind!==owner)return null;
   const calculation=fact.value as unknown as CalculatorResult;
-  return {registryVersion,mode:'deterministic',calculation,text:calculatorText(calculation)};
+  return {registryVersion,mode:'deterministic',calculation,text:owner==='loan'?calculatorText(calculation):'От подтверждённого итога расходов за указанный период. '+calculatorText(calculation)};
 }

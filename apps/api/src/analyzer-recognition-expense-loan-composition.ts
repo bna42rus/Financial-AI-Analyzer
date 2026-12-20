@@ -6,10 +6,11 @@ import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { prepareRecognitionExpenseLoanMaterialization } from './analyzer-recognition-expense-loan-materialization.ts';
 import { isRecognitionExpenseLoanSourceProof, recognitionExpenseLoanSourcePlanProof } from './analyzer-recognition-expense-loan-source.ts';
 import type { bindRecognitionExpenseLoanSource } from './analyzer-recognition-expense-loan-source.ts';
-import { recognitionExpenseLoanDependencyDigest, recognitionExpenseLoanWindowVersion,
+import { recognitionExpenseLoanDependencyDigest,
   requireRecognitionExpenseLoanHiddenWindow } from './analyzer-recognition-expense-loan-window.ts';
 import type { RecognitionExpenseLoanWindowReceipt } from './analyzer-recognition-expense-loan-window.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import { recognitionExpenseCalculation } from './analyzer-recognition-exact-expense-calculation.ts';
 import { recognitionExactLedgerReferenceIssuer } from './analyzer-recognition-ledger-execution.ts';
 import type { recognitionLedgerExecutionPorts } from './analyzer-recognition-ledger-execution.ts';
 import type { RecognitionLedgerWindows } from './analyzer-recognition-ledger-window.ts';
@@ -65,7 +66,7 @@ export function prepareRecognitionExpenseLoanComposition(
       if(claimStarted||!live()||!same(bound.nodes,p.nodes)||!same([bound.binding],p.bindings)||
         p.sourceDigest!==source.frame.sourceDigest||p.basisDigest!==source.frame.basisDigest||p.requestId!==source.frame.requestId)return false;
       claimStarted=true;
-      const prepared=prepareRecognitionExpenseLoanMaterialization(source,p,ledger);
+      const prepared=prepareRecognitionExpenseLoanMaterialization(source,p,ledger,bound.mode);
       if(!prepared||!await lifecycle.claimExecution(p)||!live())return false;
       c09=prepared;plan=p;return true;
     },
@@ -113,7 +114,7 @@ export function prepareRecognitionExpenseLoanComposition(
         !same(fact.provenance.sourceReceipts,[ancestor.sourceReceiptDigest]))return null;
       const transactions=Object.freeze([...new Set(ancestor.transactions)].sort());
       const statementFiles=Object.freeze([...new Set(ancestor.statements)].sort());
-      const receipt:RecognitionExpenseLoanWindowReceipt=Object.freeze({...source.frame,version:recognitionExpenseLoanWindowVersion,
+      const receipt:RecognitionExpenseLoanWindowReceipt=Object.freeze({...source.frame,version:recognitionExpenseCalculation(bound.mode).windowVersion,
         planDigest:sealed.planDigest,sourceReceiptDigest:ancestor.sourceReceiptDigest,manifestDigest:ancestor.manifestDigest,contributorDigest:ancestor.contributorDigest,
         dependencyDigest:recognitionExpenseLoanDependencyDigest(transactions,statementFiles)});
       const range=requireRecognitionExpenseLoanHiddenWindow(staged,source.frame,receipt,windows,transactions,statementFiles);

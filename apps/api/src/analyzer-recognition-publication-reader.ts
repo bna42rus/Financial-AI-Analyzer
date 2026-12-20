@@ -5,7 +5,8 @@ import type {RecognitionDeterministicBinding} from './analyzer-recognition-deter
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
 import {purchaseAmountAdapterVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,isRecognitionExactNativeEditVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
 import {matchesRecognitionExpenseLoanFixture,recognitionExpenseLoanHasNoCommercialRows,
- recognitionExpenseLoanWindowVersion} from './analyzer-recognition-expense-loan-fixture.ts';
+ recognitionExpenseFixtureVersion} from './analyzer-recognition-expense-loan-fixture.ts';
+import {hasRecognitionHiddenExpensePercentage,isRecognitionExpenseCalculationVersion} from './analyzer-recognition-exact-expense-calculation.ts';
 import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {RecognitionExpenseLoanWindowReceipt} from './analyzer-recognition-expense-loan-window.ts';
 import {createHash} from 'node:crypto';
@@ -169,7 +170,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||expected.checkpointHead!==null||expected.checkpointMac!==null||
    ['expenseLoanFixture','savingsTargetEdit','plannedObligationView','cashInspectionView','clarificationTargetDigest','clarificationProtocol'].some(k=>Object.hasOwn(expected,k))))
    return fail('AI_STATE_CHANGED');
-  if(Object.hasOwn(expected,'expenseLoanFixture')&&(!publication||expected.expenseLoanFixture!==recognitionExpenseLoanWindowVersion||
+  if(Object.hasOwn(expected,'expenseLoanFixture')&&(!publication||!isRecognitionExpenseCalculationVersion(expected.expenseLoanFixture)||
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||expected.checkpointHead!==null||expected.checkpointMac!==null||
    ['savingsTargetEdit','plannedObligationView','cashInspectionView','clarificationTargetDigest','clarificationProtocol'].some(k=>Object.hasOwn(expected,k))))
    return fail('AI_STATE_CHANGED');
@@ -472,20 +473,21 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
   }
   const requiresExpense=Object.hasOwn(row.expected,'expenseLoanFixture');
-  if(requiresExpense!==Object.hasOwn(stored,'expenseLoanFixture'))return fail('AI_STATE_CHANGED');
+  if(requiresExpense!==Object.hasOwn(stored,'expenseLoanFixture')||
+    !requiresExpense&&hasRecognitionHiddenExpensePercentage(stored.staged))return fail('AI_STATE_CHANGED');
   let authorizedExpense=false;
   if(requiresExpense){
-   if(row.expected.expenseLoanFixture!==recognitionExpenseLoanWindowVersion||marked.status!=='not_view'||savedEdit||
+   if(row.expected.expenseLoanFixture!==recognitionExpenseFixtureVersion(expenseFixture)||marked.status!=='not_view'||savedEdit||
     recordedBasis.certificate!==recognitionDigest(null)||recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
     checked.calls.length||Object.keys(stored).length!==4||Object.keys(checked).length!==4||Object.keys(authenticated).length!==2||
-    !stored.expenseLoanFixture||!exactSavedViewQuota(stored.reply.quota)||
+    stored.expenseLoanFixture?.version!==row.expected.expenseLoanFixture||!exactSavedViewQuota(stored.reply.quota)||
     !matchesRecognitionExpenseLoanFixture(expenseFixture,scope,row.id,recordedSourceDigest)||
     !await recognitionExpenseLoanHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
    await guardGlobal(db,row.expected,row.input.global);
    const cycle=await analyzerCycle(db,userId);
    if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
    const expense=await import('./analyzer-recognition-expense-loan-window.ts');
-   const inverse=expense.recognitionExpenseLoanAnswer(stored.staged);
+   const inverse=expense.recognitionExpenseLoanAnswer(stored.staged,stored.expenseLoanFixture!.version);
    if(!inverse||!isDeepStrictEqual(stored.reply.answer,{...inverse,generation:scope.generation,
     revision:row.expected.dataRevision,computedAt:row.input.now})||!isDeepStrictEqual(stored.reply.result,
      {version:recognitionCheckpointVersion,status:'ok',planDigest:stored.staged.planDigest,replayed:false,
@@ -493,7 +495,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    try{
     authorizedExpense=await expense.verifiesRecognitionExpenseLoanHiddenWindow(db,
      {ownerId:userId,generation:scope.generation,timezone:row.expected.timezone,asOf:row.input.now,dataRevision:row.expected.dataRevision},
-     stored.staged,recordedFrame,stored.expenseLoanFixture,stored.ledgerWindows,deps,statementFiles,calendarTrust,
+     stored.staged,recordedFrame,stored.expenseLoanFixture!,stored.ledgerWindows,deps,statementFiles,calendarTrust,
      recognitionWorkBudget(performance.now()+5000,()=>performance.now()));
    }catch(error){if(error instanceof RecognitionWorkLimit)return fail('AI_STATE_CHANGED');throw error;}
    if(!authorizedExpense)return fail('AI_STATE_CHANGED');
@@ -690,7 +692,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   // start a new chat. It does not disclose or authenticate a result.
   if(forNewRequest&&head.chat_id===scope.chatId&&head.chat_epoch===scope.chatEpoch&&head.generation===scope.generation&&
    head.state==='completed'&&head.request?.body?.id===checkpoint.head&&head.request.recognition?.publication===recognitionCheckpointVersion&&
-   (head.expected?.recurringHistoryAdapter===recurringHistoryAdapterVersion||head.expected?.expenseCategoryAdapter===expenseCategoryAdapterVersion||head.expected?.purchaseAmountAdapter===purchaseAmountAdapterVersion||head.expected?.expenseLoanFixture===recognitionExpenseLoanWindowVersion||
+   (head.expected?.recurringHistoryAdapter===recurringHistoryAdapterVersion||head.expected?.expenseCategoryAdapter===expenseCategoryAdapterVersion||head.expected?.purchaseAmountAdapter===purchaseAmountAdapterVersion||isRecognitionExpenseCalculationVersion(head.expected?.expenseLoanFixture)||
     head.expected?.plannedObligationView===recognitionPlannedObligationIntent&&head.reply?.answer?.text===recognitionPlannedObligationPlaceholder))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   const result=raw?await readRawPublication(db,head):await readPublication(db,head);

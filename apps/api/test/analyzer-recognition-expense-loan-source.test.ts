@@ -108,3 +108,41 @@ test('source-only loan slot is not executable or a clarification; only issued wh
   assert.equal(recognitionExpenseLoanSourcePlanProof(bound),null);
   await assert.rejects(compileRecognitionPlan(input,planProof,budget()),/ANALYZER_GRAPH_NODE_PROOF/u);
 });
+
+test('one explicit exact-report percentage assigns a typed finite base without broadening the loan or historical scalar source',async()=>{
+  for(const [text,rate] of [
+    [prefix+'вычисли 12,5% из результата: итог отчёта'+suffix,'12.5'],
+    ['Подсчитай траты с 2026-10-01 по 2026-10-14, а после этого вычисли ноль процентов из результата: сумма из отчёта; только итог!','0'],
+  ] as const){
+    const source=issued(text);
+    assert.equal(bindRecognitionExpenseLoanSource(source,basis,budget()),null);
+    const bound=bindRecognitionExpenseLoanSource(source,basis,budget(),'percentage');
+    assert.ok(bound,text);
+    assert.deepEqual(bound.nodes.map(n=>[n.action,n.operation,n.visible]),[['compute','sum',false],['compute','percentage',true]]);
+    assert.deepEqual(bound.nodes[1]!.parameters,{'scenario.base':{ref:'t1',output:'report.total'},'scenario.percent':rate});
+    assert.deepEqual(bound.binding.path,['inputs','scenario.base']);
+    const ports=recognitionExpenseLoanSourcePlanProof(bound);
+    assert.ok(ports);
+    const request={requestId:source.frame.requestId,sourceDigest:source.frame.sourceDigest,basis,nodes:bound.nodes,bindings:[bound.binding]};
+    const proofs={...ports,current:async()=>true};
+    const {envelope}=await compileRecognitionPlan(request,proofs,budget());
+    assert.ok(envelope);
+    assert.deepEqual(envelope.plan.outputs,[{ref:'t2',output:recognitionResultKey}]);
+    assert.deepEqual((envelope.plan.steps[1]!.inputs as JsonObject)['scenario.base'],{ref:'t1',output:'report.total'});
+    await assert.rejects(compileRecognitionPlan({...request,bindings:[{...bound.binding,path:['inputs','loan.principal']}]},proofs,budget()),
+      /ANALYZER_GRAPH_MISSING_OR_EXTRA_BINDING/u);
+    retireRecognitionExtractionSource(source);
+    assert.equal(recognitionExpenseLoanSourcePlanProof(bound),null);
+  }
+  const exact=prefix+'вычисли 12,5% из результата: итог отчёта'+suffix;
+  for(const text of [
+    canonical,exact.replace('из результата: итог отчёта','из прошлого сообщения'),exact.replace('итог отчёта','остаток на счёте'),
+    exact.replace('итог отчёта','среднемесячный показатель'),exact.replace('итог отчёта','итог отчёта или остаток'),
+    exact.replace('итог отчёта','«итог отчёта»'),exact.replace('12,5%','12,5% годовых'),
+    exact.replace('12,5%','около 12,5%'),exact.replace('12,5%','1000,01%'),
+    exact.replace('вычисли','переведи'),exact.replace('вычисли','установи бюджет'),
+    exact.replace('расходов','доходов'),exact.replace('расходов','расходов в Т-Банке'),
+    exact.replace('Рассчитай сумму','Покажи сумму'),exact.replace('сумму расходов','среднее расходов на день'),
+    exact.replace(suffix,''),exact+' Переведи деньги.',
+  ])assert.equal(bindRecognitionExpenseLoanSource(issued(text),basis,budget(),'percentage'),null,text);
+});

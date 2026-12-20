@@ -3,8 +3,10 @@ import { calculatorRublesMinor } from '../../../packages/analyzer/src/calculator
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { recognitionExecutionKey, recognitionLeafSignature, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
+import { recognitionExecutionKey, recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
+import { recognitionExpenseCalculation } from './analyzer-recognition-exact-expense-calculation.ts';
+import type { RecognitionExpenseCalculationMode } from './analyzer-recognition-exact-expense-calculation.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { recognitionExactLedgerReferenceIssuer } from './analyzer-recognition-ledger-execution.ts';
@@ -16,10 +18,9 @@ import { bindRecognitionScalar } from './analyzer-recognition-reference.ts';
 import { recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 
-export const recognitionExpenseLoanEdgeVersion = 'same-turn-exact-expense-loan-principal/1';
-const loan = recognitionExecutionKey(recognitionLeafSignature('loan'));
+export { recognitionExpenseLoanEdgeVersion } from './analyzer-recognition-exact-expense-calculation.ts';
 const ledgerKey = recognitionExecutionKey({ action: 'compute', subject: 'report', operation: 'sum' });
-const variant = 'registered', principal = 'loan.principal', total = 'report.total', scope = 'known_workspace_accounts';
+const variant = 'registered', total = 'report.total', scope = 'known_workspace_accounts';
 const dayMs = 86_400_000;
 const object = (value: JsonValue | undefined): value is JsonObject => !!value && typeof value === 'object' && !Array.isArray(value);
 const digest = (value: JsonValue | undefined): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
@@ -45,12 +46,12 @@ function dateRange(input: JsonObject) {
   return { period, from: period.start, days, through: new Date(Date.parse(period.end) - dayMs).toISOString().slice(0, 10) };
 }
 
-function exactExpense(reference: Reference, plan: SealedRecognitionPlan, producer: JsonObject, interval: NonNullable<ReturnType<typeof dateRange>>) {
+function exactExpense(reference: Reference, plan: SealedRecognitionPlan, producer: JsonObject, interval: NonNullable<ReturnType<typeof dateRange>>, positiveOnly:boolean) {
   const p = reference.provenance;
   if (!object(p)) return false;
   const c = p.coverage;
   if (reference.quality !== 'exact' || !reference.referenceEligible || reference.type !== 'money' || reference.role !== 'money' ||
-      !isRecognitionPeriodMinor(reference.value) || reference.value === '0' || reference.value.startsWith('-')) return false;
+      !isRecognitionPeriodMinor(reference.value) || (positiveOnly&&reference.value === '0') || reference.value.startsWith('-')) return false;
   return reference.producer === producer.id && reference.output === total && reference.basisDigest === plan.basisDigest &&
     p.stepId === producer.id && p.owner === 'ledger' && p.source === 'workspace_ledger' && p.scope === scope && p.metric === 'expenses' &&
     p.flow === 'period_total' && p.unit === 'RUB' && p.encoding === 'minor_integer_string' &&
@@ -70,8 +71,10 @@ function exactExpense(reference: Reference, plan: SealedRecognitionPlan, produce
  * fact, under the same plan. This does not register grammar or turn routing. */
 export function prepareRecognitionExpenseLoanMaterialization(
   source: RecognitionExtractionSource, plan: SealedRecognitionPlan, ledger: ReturnType<typeof recognitionLedgerExecutionPorts>,
+  mode:RecognitionExpenseCalculationMode='loan',
 ): Slice | null {
   const issuer = recognitionExactLedgerReferenceIssuer(ledger);
+  const policy=recognitionExpenseCalculation(mode), slot=policy.slot;
   const live = () => isIssuedRecognitionExtractionSource(source) && source.frame.requestId === plan.requestId &&
     source.frame.sourceDigest === plan.sourceDigest && source.frame.basisDigest === plan.basisDigest;
   if (!issuer?.owns(source) || !live() || plan.bindings.length !== 1 || plan.plan.steps.length !== 2 || plan.nodes.length !== 2 ||
@@ -79,12 +82,12 @@ export function prepareRecognitionExpenseLoanMaterialization(
   const [producer, consumer] = plan.plan.steps;
   const edge = plan.bindings[0]!;
   if (!producer || !consumer || !object(producer.inputs) || !object(consumer.inputs) ||
-      edge.producer !== producer.id || edge.consumer !== consumer.id || edge.output !== total || !same(edge.path, ['inputs', principal]) ||
-      !same(edge.proof, { version: recognitionExpenseLoanEdgeVersion, sourceDigest: plan.sourceDigest, basisDigest: plan.basisDigest }) ||
+      edge.producer !== producer.id || edge.consumer !== consumer.id || edge.output !== total || !same(edge.path, ['inputs', slot]) ||
+      !same(edge.proof, { version: policy.edgeVersion, sourceDigest: plan.sourceDigest, basisDigest: plan.basisDigest }) ||
       !same(plan.visibleRoots, [consumer.id]) || !same(plan.plan.outputs, [{ ref: consumer.id, output: recognitionResultKey }]) ||
-      !same(consumer.inputs[principal], { ref: producer.id, output: total }) ||
-      Object.keys(consumer.inputs).length !== 4 || ![principal, 'loan.annualRate', 'loan.months', 'loan.payment'].every(k => Object.hasOwn(consumer.inputs as JsonObject, k)) ||
-      !['loan.annualRate', 'loan.months', 'loan.payment'].every(k => typeof (consumer.inputs as JsonObject)[k] === 'string') ||
+      !same(consumer.inputs[slot], { ref: producer.id, output: total }) ||
+      Object.keys(consumer.inputs).length !== 1+policy.terms.length ||
+      !policy.terms.every(k => Object.hasOwn(consumer.inputs as JsonObject,k)&&typeof (consumer.inputs as JsonObject)[k]==='string') ||
       Object.keys(producer.inputs).length !== 2 || producer.inputs['analysis.metric'] !== 'expenses' ||
       plan.nodes.find(n => n.id === consumer.id)?.variant !== variant || plan.nodes.some(n => n.proof !== 'true')) return null;
   const interval = dateRange(producer.inputs);
@@ -94,7 +97,7 @@ export function prepareRecognitionExpenseLoanMaterialization(
     const upstream = recognitionStepDescriptor(plan, producer);
     destination = recognitionStepDescriptor(plan, consumer);
     if (upstream.key !== ledgerKey || upstream.owner !== 'ledger' ||
-        destination.key !== loan || destination.owner !== 'loan' || destination.adapter !== 'calculator') return null;
+        destination.key !== policy.key || destination.owner !== policy.mode || destination.adapter !== 'calculator') return null;
   } catch (error) {
     if (error instanceof TypeError && error.message === 'ANALYZER_GRAPH_UNSEALED_PLAN') return null;
     throw error;
@@ -104,19 +107,19 @@ export function prepareRecognitionExpenseLoanMaterialization(
     live() && sealed === plan && d === destination && same(binding, edge);
   function checkedMinor(r: Reference, budget: RecognitionWorkBudget): string | null {
     budget.tick();
-    if (!exactExpense(r, plan, producer!, interval!) || !issuer!.matches(plan, r)) return null;
+    if (!exactExpense(r, plan, producer!, interval!,mode==='loan') || !issuer!.matches(plan, r)) return null;
     const frame = { snapshot: plan.basisDigest, accessRevision: String(plan.basis.accessRevision) };
     const accepted = bindRecognitionScalar({ ...frame, verified: true, success: true, accessible: true,
       knownOutputType: true, scope, producer: edge.producer, output: total, normalizedValue: r.value,
       dimension: 'money', role: r.role, flow: 'period_total', currency: 'RUB', actual: true },
-    { ...frame, sourceScope: scope, occurrence: edge.consumer, executionKey: loan, variant, path: [principal],
+    { ...frame, sourceScope: scope, occurrence: edge.consumer, executionKey: policy.key, variant, path: [slot],
       branchResolved: true, hypothesis: true, flow: 'once_amount', slotFlowProved: true },
     { producer: edge.producer, output: total, consumer: edge.consumer, uniqueBinding: true, explicitBinding: true,
       provenanceCompatible: true, explicitHypotheticalAssignment: true }, budget);
     if (accepted.status !== 'admit_materialization' || typeof accepted.normalizedValue !== 'string' ||
         typeof accepted.legacyValue !== 'string') return null;
     // The existing native amount domain, with positivity checked above. This
-    // verifies codec parity and the upper bound without doing a loan calculation.
+    // verifies codec parity and the upper bound without doing a calculator invocation.
     try { return calculatorRublesMinor(accepted.legacyValue) === accepted.normalizedValue ? accepted.normalizedValue : null; }
     catch (error) {
       if (error instanceof TypeError && error.message === 'CALCULATOR_INPUT_INVALID') return null;
@@ -144,7 +147,7 @@ export function prepareRecognitionExpenseLoanMaterialization(
       const link = links.length === 1 ? links[0] : undefined;
       if (!link || !matches(link.binding, d, sealed) || !used.has(link.receipt)) return false;
       const value = checkedMinor(link.receipt, budget);
-      return value !== null && same(step, { ...consumer, inputs: { ...consumer.inputs as JsonObject, [principal]: value } });
+      return value !== null && same(step, { ...consumer, inputs: { ...consumer.inputs as JsonObject, [slot]: value } });
     },
     async readAncestry(r, budget) {
       if (!live() || !used.has(r) || checkedMinor(r, budget) === null) return null;

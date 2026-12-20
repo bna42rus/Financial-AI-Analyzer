@@ -52,7 +52,7 @@ export async function executeRecognitionExpenseLoanFixture(context:NextRecogniti
       if(offered!==ticket||!await stillCurrent())return false;
       const evidence=await c.readPublicationEvidence(staged,admitted.windows(),recognitionWorkBudget(deadline,()=>performance.now()));
       if(!evidence)return false;
-      const answer=recognitionExpenseLoanAnswer(staged);
+      const answer=recognitionExpenseLoanAnswer(staged,evidence.receipt.version);
       if(!answer)return false;
       await beforePublication?.();
       if(!await stillCurrent())return false;
