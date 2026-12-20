@@ -1,6 +1,8 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {lstatSync,realpathSync} from 'node:fs';
 import {request} from 'node:http';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as same} from 'node:util';
 import {Pool} from 'pg';
 import type {PoolClient} from 'pg';
@@ -29,14 +31,19 @@ const fail=(reason:string):never=>{throw Error('SYNTHETIC_CREDIT_COHORT_'+reason
 function guard(v:unknown,reason:string):asserts v{if(!v)fail(reason);}
 const protectedRelations=[...new Set([...public10aReadEffectsPolicy.alwaysProtect,'finance.observation_account','finance.observation_counterparty',
  'finance.observation_peer_account','finance.payment_plan_series','finance.payment_plan_exception'])].sort();
-const noBusinessMutationSql=protectedRelations.map(name=>{
+const snapshotSql=(names:readonly string[])=>names.map(name=>{
  guard(/^(?:finance|commerce)\.[a-z][a-z0-9_]*$/u.test(name),'BAD_EFFECT_RELATION');
  const table=name.split('.').map(part=>'"'+part+'"').join('.');
  return `SELECT '${name}' AS relation,coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text COLLATE "C"),'[]')::text AS data FROM ${table} t`;
 }).join(' UNION ALL ')+' ORDER BY relation';
+const noBusinessMutationSql=snapshotSql(protectedRelations);
+const browserPreparationSql=snapshotSql(protectedRelations.filter(t=>!['finance.analyzer_globals','finance.analyzer_global_change'].includes(t)));
+export async function syntheticCreditProtectedState(pg:Disposable,scope:'strict'|'browser-neutral-context'='strict'){
+ return recognitionDigest((await pg.owner.query(scope==='strict'?noBusinessMutationSql:browserPreparationSql)).rows);
+}
 const chargeTables=['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'];
 type Disposable=Awaited<ReturnType<typeof postgresFixture>>;
-async function isolated(){
+export async function isolatedSyntheticCreditPostgres(){
  const url=process.env.SECURITY_TEST_DATABASE_URL??'';
  guard(/^postgresql:\/\/postgres@127\.0\.0\.1:(?:55432|56[0-9]{3})\/postgres$/u.test(url),'ISOLATED_PG_REQUIRED');
  const pool=new Pool({connectionString:url,max:1,connectionTimeoutMillis:3000});
@@ -66,13 +73,13 @@ function call(port:number,path:string,payload:object,cookie?:string):Promise<Cal
   r.once('timeout',()=>r.destroy(Error('SYNTHETIC_CREDIT_COHORT_TCP_TIMEOUT')));r.once('error',reject);r.end(body);
  });
 }
-async function within<T>(pg:Disposable,actor:string,fn:(db:PoolClient)=>Promise<T>){
+export async function withinSyntheticCreditActor<T>(pg:Disposable,actor:string,fn:(db:PoolClient)=>Promise<T>){
  const db=await pg.finance.connect();try{
   await db.query('BEGIN');await db.query("SELECT set_config('app.user_id',$1,true)",[actor]);
   const out=await fn(db);await db.query('COMMIT');return out;
  }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
 }
-async function seedActor(pg:Disposable){
+export async function seedSyntheticCreditActor(pg:Disposable){
  const id='synthetic-recognition-candidate-'+randomUUID(),email=id+'@example.test',password=randomBytes(24).toString('hex')+'!Aa';
  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Public synthetic S-C',$2,true,now(),now())",[id,email]);
  await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[id]);
@@ -83,7 +90,7 @@ async function seedActor(pg:Disposable){
     SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',25,anchor_at FROM commerce.access_cycle WHERE user_id=$1`,[id]);
  await pg.owner.query(`INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at)
     VALUES($1,$2,'{}','Paid','{"source":"override","limit":25}','Public synthetic fixture','synthetic-test','active',$3,clock_timestamp())`,[id+'-grant',email,id]);
- return within(pg,id,async db=>{
+ return withinSyntheticCreditActor(pg,id,async db=>{
   await prepareFinance(db,id);await db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')",[id]);
   const labels=await seedAnalyzerCreditLedger(db,id);
   const {rows:identities}=await db.query<{accountId:string;transactionId:string;observationId:string;components:{principal:string;interest:string;fee:string}}>(`SELECT a.id AS "accountId",t.id AS "transactionId",o.id AS "observationId",
@@ -110,11 +117,11 @@ async function main([rev,...keys]:string[]){
  guard(rev&&exactSha.test(rev),'USAGE');
  const fixtures=await readSyntheticCreditCohorts(keys.length?keys:['accounting-modes']);
  const artifact=await inspectSyntheticCandidateArtifact();guard(artifact.revision===rev,'EXACT_TARGET_REQUIRED');
- await isolated();const pg=await postgresFixture();
+ await isolatedSyntheticCreditPostgres();const pg=await postgresFixture();
  let server:Awaited<ReturnType<typeof createServer>>|undefined;
  let runtime:Awaited<ReturnType<typeof issueSyntheticRecognitionCandidateRuntime>>|undefined;
  try{
-  const home=await seedActor(pg),foreign=await seedActor(pg);
+  const home=await seedSyntheticCreditActor(pg),foreign=await seedSyntheticCreditActor(pg);
   guard(home.dataset.identities.every(a=>foreign.dataset.identities.every(b=>a.transactionId!==b.transactionId&&a.observationId!==b.observationId)),'SYNTHETIC_ACTOR_ISOLATION');
   const cfg:Config={profile:'finance',pool:pg.finance,environment:'test',baseURL:origin,origin,wrappingKey:randomBytes(32),authSecret:randomBytes(32).toString('hex')};
   runtime=await issueSyntheticRecognitionCandidateRuntime(cfg,{version:recognitionSyntheticCandidateVersion,policy:'synthetic_approved_s_c_credit_only',
@@ -123,13 +130,13 @@ async function main([rev,...keys]:string[]){
   server=await createServer(cfg,undefined,runtime);await server.fastify.listen({host:loopback,port:0});
   const addr=server.fastify.server.address();guard(addr&&typeof addr==='object'&&addr.address===loopback,'TCP_REQUIRED');
   const post=(path:string,body:object,auth?:string)=>call(addr.port,path,body,auth);
-  async function login(person:Awaited<ReturnType<typeof seedActor>>){
+  async function login(person:Awaited<ReturnType<typeof seedSyntheticCreditActor>>){
    const r=await post('/auth/sign-in/email',{email:person.email,password:person.password});guard(r.status===200&&r.cookies,'AUTH_FAILED');return r.cookies;
   }
   const auth=await login(home),otherAuth=await login(foreign);
   const context=await post('/finance/analyzer-context',{generation:home.owner.generation},auth);
   guard(context.status===200&&context.body.revision===0&&context.body.filter&&Object.keys(context.body.filter).length===0,'NEUTRAL_SCOPE_REQUIRED');
-  const protectedHash=async()=>recognitionDigest((await pg.owner.query(noBusinessMutationSql)).rows);
+  const protectedHash=()=>syntheticCreditProtectedState(pg);
   const baseline=await protectedHash();
   const sameEffects=async()=>guard(await protectedHash()===baseline,'PROTECTED_STATE_CHANGED');
   const noCharge=async()=>{for(const t of chargeTables)guard((await pg.owner.query('SELECT 1 FROM '+t+' LIMIT 1')).rowCount===0,'COMMERCIAL_EFFECT');};
@@ -145,7 +152,7 @@ async function main([rev,...keys]:string[]){
     const unknownSelection=t.selection?'NOT_EVALUATED':'NOT_DECLARED';
     if(held){assertedRows.push({...ref,...scoreSyntheticCreditTurn(t,'NOT_RUN_PREDECESSOR'),actualContributorCount:null,originalSelection:unknownSelection,prior:null});continue;}
     const input:Input={id:randomUUID(),chatId:scope.chatId,chatEpoch:scope.chatEpoch,generation:scope.generation,globalRevision:0,text:t.text};
-    guard(same(await within(pg,home.id,db=>readCandidateDialogueHead(db,scope)),head),'UNEXPECTED_CONTEXT_HEAD');
+    guard(same(await withinSyntheticCreditActor(pg,home.id,db=>readCandidateDialogueHead(db,scope)),head),'UNEXPECTED_CONTEXT_HEAD');
     if(i===0){
      const outsider=await post('/finance/analyzer-task',input,otherAuth);
      guard(outsider.status===403&&!outsider.body.answer&&!outsider.body.result,'CROSS_ACTOR_NOT_DENIED');foreignDenied++;
@@ -153,12 +160,12 @@ async function main([rev,...keys]:string[]){
     }
     const response=await post('/finance/analyzer-task',input,auth);await sameEffects();await noCharge();
     if(response.status!==200){
-     guard(same(await within(pg,home.id,db=>readCandidateDialogueHead(db,scope)),head),'REFUSAL_CHANGED_HEAD');
+     guard(same(await withinSyntheticCreditActor(pg,home.id,db=>readCandidateDialogueHead(db,scope)),head),'REFUSAL_CHANGED_HEAD');
      assertedRows.push({...ref,...scoreSyntheticCreditTurn(t,'HTTP_REFUSED',response),actualContributorCount:null,originalSelection:unknownSelection,prior:null});held=true;continue;
     }
     guard(response.body?.id===input.id&&response.body.result?.understandingCalls===0&&response.body.result?.replayed===false,'HTTP_RESPONSE_UNBOUND');
     const prev:RecognitionCheckpoint|null=head;
-    const data=await within(pg,home.id,async db=>{
+    const data=await withinSyntheticCreditActor(pg,home.id,async db=>{
      const current=await readCandidateDialogueHead(db,scope);
      if(!current||current.head!==input.id){
       guard(response.body.result.planDigest===null&&same(current,prev),'UNSIGNED_RESPONSE_HEAD_MISMATCH');return null;
@@ -208,9 +215,9 @@ async function main([rev,...keys]:string[]){
    protectedCommittedStateUnchanged:true,fixtureSourcePolicy:'APPROVED_S_C_OBSERVED_ROWS_NOT_STATEMENT_COVERAGE',turns:assertedRows};
  }finally{if(runtime)retireRecognitionDeterministicRuntime(runtime);try{await server?.close();}finally{await pg.close();}}
 }
-const inspectSyntheticCreditDatasetInFixture=async(pg:Disposable,a:Awaited<ReturnType<typeof seedActor>>)=>
- within(pg,a.id,async db=>await inspectSyntheticCreditDataset(db,a.id,a.dataset.identities)===a.dataset.snapshotSha256);
-try{
+const inspectSyntheticCreditDatasetInFixture=async(pg:Disposable,a:Awaited<ReturnType<typeof seedSyntheticCreditActor>>)=>
+ withinSyntheticCreditActor(pg,a.id,async db=>await inspectSyntheticCreditDataset(db,a.id,a.dataset.identities)===a.dataset.snapshotSha256);
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url)try{
  const report=await main(process.argv.slice(2));console.log(JSON.stringify(report,null,2));
  process.exitCode=2; // The public-dev diagnostic is never acceptance authorization.
 }catch(e){

@@ -1,4 +1,5 @@
 import {quarterScopeSyntax} from './analyzer-recognition-quarter-scope.ts';
+import {recognitionLoanResultDisplay,potentialRecognitionLoanResult} from './analyzer-recognition-loan-result-scope.ts';
 import {isRecognitionQuotedReply} from './analyzer-recognition-cases.ts';
 import type {RecognitionQuotedReply} from './analyzer-recognition-cases.ts';
 import {bindRecognitionQuarterCoverage,bindRecognitionQuarterCoverageScopeEdit,isIssuedRecognitionQuarterCoverage,quarterCoverageAnswer,quarterCoverageKey,quarterCoverageOwner,type QuarterCoverageProof} from './analyzer-recognition-quarter-coverage.ts';
@@ -30,9 +31,10 @@ import {isRecognitionDeterministicRuntime} from './analyzer-recognition-determin
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import { deterministicRecognitionOperations, isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
-import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion } from './analyzer-recognition-calculator-binding.ts';
+import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion, RecognitionSelectedLoanResult } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
   bindRecognitionExplicitLoanComparison, isIssuedRecognitionExplicitLoanComparison,
+  bindRecognitionLoanResultQuery,isIssuedRecognitionLoanResult,recognitionLoanResultGuideText,
   bindRecognitionCalculatorNewTopic, isIssuedRecognitionPendingCalculatorClarification, proveRecognitionLoanRateCadenceSource, recognitionCalculatorClarificationPrompt,
   admitRecognitionDepositIntentCandidate,isLiveRecognitionDepositIntentOffer,proveRecognitionDepositIntentOffer,recognitionDepositIntentProjectionCandidate } from './analyzer-recognition-calculator-binding.ts';
 import { bindRecognitionIsolatedLocalBranches, bindRecognitionLocalCalculatorExtent, isRecognitionIsolatedLocalBranches, recognitionLocalDisplayGroupLimit } from './analyzer-recognition-isolated-local-branches.ts';
@@ -100,7 +102,7 @@ type SavingsTargetEditMeaning = Readonly<{
 type DepositEditMeaning=import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit;
 type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').RecognitionPercentageEdit;
 type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
-type Meaning = QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
+type Meaning = RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
   (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
@@ -352,6 +354,11 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
           'Кассовый план не рассчитан: одно или несколько событий выходят за пределы указанного периода.' :
         proof.node.operation === 'cash_schedule' && fact?.reason === 'calculator_cash_period_invalid' ?
           'Кассовый план не рассчитан: проверьте начальную и конечную даты периода.' : 'Для этого расчёта не подтверждён результат.' } };
+  }
+  if(proof.mode==='loan_result'){
+    const view=recognitionLoanResultDisplay(root,proof.output,proof.frame);
+    if(!singleton||mode!=='deterministic'||!view)throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+    return {label:view.label,answer:{registryVersion,mode,text:view.text}};
   }
   if(proof.mode==='physical_flow'){
     const data=recognitionPhysicalFlowMetadata(output);
@@ -652,6 +659,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let proofs: Meaning[] = [];
   let clarification: RecognitionPendingCalculatorClarification | null = null;
   let feeRoleGuide:ReturnType<typeof bindRecognitionFeeRoleGuide>=null;
+  let loanResult:ReturnType<typeof bindRecognitionLoanResultQuery>=null;
   let zeroBase:ReturnType<typeof bindRecognitionZeroBaseChange>=null;
   let sectionChain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null=null;
   let sectionChainCurrent:(()=>boolean)|null=null;
@@ -689,6 +697,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode!=='zero_base_relative_change'||isIssuedZeroBaseProof(p,source!))&&
       (p.mode !== 'physical_flow' || isIssuedRecognitionPhysicalFlow(p,source!)) &&
       (p.mode !== 'purchase_statistics' || isIssuedPurchaseStat(p,source!)) &&
+      (p.mode !== 'loan_result' || p===loanResult&&isIssuedRecognitionLoanResult(p,source!)) &&
       ((p.mode!=='deposit_capitalization_edit'&&p.mode!=='percentage_base_edit'&&p.mode!=='percentage_history_difference')||!!exactEditLive(p,source!)) &&
       (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' && p.mode!=='ledger_refresh' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
@@ -720,7 +729,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     ()=>proofs.length===1&&proofs[0]?.mode==='physical_flow'?proofs[0]:null,
     stepId=>proofs.find((p):p is RecognitionWeekpartLeaf=>p.mode==='weekpart'&&p.node.id===stepId)??null);
   const savingsSchedulePort = savingsScheduleFixtureSelected || savingsTargetEdit ? resolveRecognitionSavingsScheduleFixture : undefined;
-  const calculator = recognitionCalculatorExecutionPorts(savingsSchedulePort);
+  const calculator = recognitionCalculatorExecutionPorts(savingsSchedulePort,undefined,(id,output,active)=>
+    loanResult?.status==='proven'&&active===plan&&sourceProofCurrent()&&loanResult.node.id===id&&loanResult.output.output===output&&
+    active.bindings.length===0&&active.nodes.length===1&&active.plan.steps.length===1&&
+    isDeepStrictEqual(active.plan.outputs,[{ref:id,output}]));
   function port(d: RecognitionExecution) {
     if (handledLedger(d.key) && d.owner === 'ledger') return ledger;
     if (recognitionNativeCalculatorForExecution(d) || savingsSchedulePort?.(d,'registered')) return calculator;
@@ -826,9 +838,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const freshTopic=!continuation&&!creditHead&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
           ? bindRecognitionNewTopic(issuedSource,budget):null;
         glossary=continuation||freshTopic||creditHead?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
-        const loanPair=continuation||freshTopic||glossary||creditHead||context.requiresSectionChainContinuation?null:
+        loanResult=!continuation&&!freshTopic&&!glossary&&!creditHead&&!context.requiresSectionChainContinuation&&
+          potentialRecognitionLoanResult(issuedSource.evidence.text)?bindRecognitionLoanResultQuery(issuedSource,frame.basis,budget):null;
+        const loanPair=loanResult||continuation||freshTopic||glossary||creditHead||context.requiresSectionChainContinuation?null:
           bindRecognitionExplicitLoanComparison(issuedSource,frame.basis,budget);
-        const segments=continuation||freshTopic||glossary||creditHead||loanPair&&loanPair.status!=='absent'?null:independentSegments(issuedSource,budget);
+        const segments=loanResult||continuation||freshTopic||glossary||creditHead||loanPair&&loanPair.status!=='absent'?null:independentSegments(issuedSource,budget);
         const activateChain=async(chain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain)=>{
           const {isIssuedRecognitionSectionChain}=await import('./analyzer-recognition-section-chain.ts');
           if(chain.source!==issuedSource||!isIssuedRecognitionSectionChain(chain))return refused();
@@ -861,6 +875,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             if(!definition)return refused();
             proofs=[definition];glossaryPorts=recognitionGlossaryPorts(definition);registeredGraphPorts=glossaryPorts;
           }
+        } else if(loanResult){
+          if(loanResult.status==='proven')proofs=[loanResult];
         } else if(loanPair&&loanPair.status!=='absent'){
           if(loanPair.status==='comparison'){loanComparison=loanPair.pair;proofs=[...loanComparison.proofs];}
         } else if (issuedSource.evidence.syntax.length>=3&&/из\s+раздела/iu.test(issuedSource.evidence.text)) {
@@ -979,7 +995,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           basisDigest: frame.basisDigest, semantic, mode: reference ? 'same_turn_reference' : first.mode, sourceProof: observedSourceProof(first),
           sourceProofs: proofs.map(observedSourceProof) });
       }
-      if(feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))return {
+      if((feeRoleGuide&&source&&isRecognitionFeeRoleGuide(feeRoleGuide,source))||
+         (loanResult?.status==='guide'&&source&&isIssuedRecognitionLoanResult(loanResult,source)))return {
         ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
           noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
@@ -1216,7 +1233,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         }
       }
       let answer: Answer;
-      if(feeRoleGuide){
+      if(loanResult?.status==='guide'){
+        const row=staged.outcomes[0];
+        if(!source||!isIssuedRecognitionLoanResult(loanResult,source)||proofs.length||plan||dispatched||transactions.size||files.size||
+          staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;
+        answer={registryVersion,mode:'unavailable',text:recognitionLoanResultGuideText(loanResult)};
+      }else if(feeRoleGuide){
         const row=staged.outcomes[0];
         if(!source||!isRecognitionFeeRoleGuide(feeRoleGuide,source)||proofs.length||plan||dispatched||transactions.size||files.size||
           staged.planDigest!==null||staged.execution!==null||staged.outcomes.length!==1||row?.status!=='clarify'||row.nodes?.length||row.pendingClarification)return false;

@@ -63,7 +63,8 @@ function wireValue(value: unknown, budget: RecognitionWorkBudget): JsonValue {
 type SectionSchedulePermit=(step:Parameters<RecognitionPlanPorts['invoke']>[0],sources:Parameters<RecognitionPlanPorts['invoke']>[2],
   plan:SealedRecognitionPlan,selected:ReadonlySet<string>)=>boolean;
 export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typeof resolveRecognitionSavingsScheduleFixture,
-  sectionScope?: Readonly<{witness:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain;permit:SectionSchedulePermit}>): Ports {
+  sectionScope?: Readonly<{witness:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain;permit:SectionSchedulePermit}>,
+  displayLoanScalar?: (stepId:string,output:string,plan:SealedRecognitionPlan)=>boolean): Ports {
   const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
   return {
@@ -145,7 +146,9 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         const { value, ...origin } = mapped;
         outputs[key] = { quality: 'exact', value, type: descriptor.type, role: descriptor.role,
           // A percentage of a sourced amount may inherit its cadence. Do not assign a downstream scalar until proved.
-          referenceEligible: execution.owner !== 'percentage' || sources.length === 0, provenance: { ...provenance, ...origin } };
+          referenceEligible: !(execution.owner==='loan'&&sources.length===0&&selected.size===1&&
+            displayLoanScalar?.(stepId,key,plan))&&(execution.owner !== 'percentage' || sources.length === 0),
+          provenance: { ...provenance, ...origin } };
       }
       return emit('ok');
     },

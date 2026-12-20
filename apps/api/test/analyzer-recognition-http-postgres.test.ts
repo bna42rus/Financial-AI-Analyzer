@@ -793,6 +793,89 @@ test('standalone native loan, deposit and percentage settle without fictitious l
   }
 });
 
+test('authenticated fixed-loan output roles: one exact native amount or duration, no other values, model, or reusable Ref',async t=>{
+ const user='fixed-loan-result-role-http',seed=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ let quota=0,sends=0;
+ const realm={...config,assistantProvider:fixtureProvider('test/recognition-fixed-loan-roles'),analyzerNextEmails:[user+'@example.test']};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime({certificate:certificate(),
+  async countTokens(){quota++;return assert.fail('known requested output never needs model quotation');},
+  async complete(){sends++;return assert.fail('known requested output never dispatches');},
+ },undefined,rememberStages));
+ t.after(()=>server.close());
+ const actor={user,cookie,generation:seed.generation,server},before=await financeHash(user),legacy=legacyCalls;
+ const base='Кредит: сумма 12000 рублей; ставка 12% годовых; срок 2 месяца; схема аннуитет';
+ const plan=(text:string)=>checkedLocal(text,0,actor);
+ for(const [question,output,value,label] of [
+  ['Сколько всего выплатить?','loan.total_paid','1218030','Всего выплат за весь срок'],
+  ['Посчитай проценты по кредиту.','loan.interest','18030','Проценты за весь срок'],
+  ['Назови рассчитанный ежемесячный платёж.','loan.payment','609015','Обычный ежемесячный платёж'],
+  ['Покажи рассчитанный срок погашения.','loan.months','2','Расчётный срок погашения'],
+  ['Покажи тело кредита.','loan.principal','1200000','Основная сумма кредита'],
+ ] as const){
+  const result=await plan(base+'. '+question),{reply,requestBody,artifacts}=result;
+  assert.equal(reply.result.status,'ok');assert.equal(reply.answer.mode,'deterministic');
+  assert.ok(reply.answer.text.startsWith(label+': '),reply.answer.text);
+  for(const key of ['calculation','query','report','result','sources','proposal','analysis'])assert.equal(reply.answer[key],undefined);
+  assert.deepEqual(artifacts.evidence.plan!.bindings,[]);
+  assert.deepEqual(artifacts.evidence.plan!.plan.outputs,[{ref:'loan-result',output}]);
+  assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:1,materializations:0});
+  const outputs=artifacts.evidence.execution!.outputs[0]!.outputs, fact=outputs[0]!.fact;
+  assert.equal(outputs.length,1);assert.equal(fact.quality,'exact');
+  assert.equal(fact.value,value);
+  assert.equal(fact.referenceEligible,false);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[requestBody.id]),0);
+  assert.equal(await count('SELECT count(*) AS n FROM finance.analyzer_statement_dependency WHERE message_id=$1',[requestBody.id]),0);
+  const replay=await route(server,requestBody,cookie);
+  assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,reply.answer);
+  assert.equal(stageDeliveries.get(requestBody.id),1);
+  const changed=await route(server,{...requestBody,text:base+'. Покажи: общая сумма выплат.'},cookie);
+  assert.notEqual(changed.statusCode,200,changed.body);
+ }
+ const diff=base.replace('аннуитет','дифференцированные платежи');
+ const differentInterest=await plan(diff+'. Посчитай проценты по кредиту.');
+ const amount=differentInterest.artifacts.evidence.execution!.outputs[0]!.outputs[0]!.fact;
+ assert.equal(amount.quality,'exact');assert.equal(amount.value,'18000');
+ assert.equal(quota,0);assert.equal(sends,0);assert.equal(legacyCalls,legacy);assert.equal(await financeHash(user),before);
+});
+
+test('authenticated fixed-loan output roles: absent outcome, varying monthly payment and schedule never sign a guessed scalar',async t=>{
+ const user='fixed-loan-result-guide-http',seed=await seedHttpActor(user,undefined,true,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/recognition-fixed-loan-guide'),analyzerNextEmails:[user+'@example.test']};
+ const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,{writeLoanScheduleView:true}));
+ t.after(()=>server.close());
+ const base='Кредит: сумма 12000 рублей; ставка 12% годовых; срок 2 месяца; схема аннуитет',before=await financeHash(user);
+ for(const [text,starts] of [
+  [base+'. Сколько я заплачу?',/^Что нужно рассчитать/],
+  [base.replace('аннуитет','дифференцированные платежи')+'. Назови рассчитанный ежемесячный платёж.',/^При дифференцированных платежах/],
+  [base+'. Покажи график платежей.',/^График и сумма выплат не одно и то же/],
+  [base+'. Покажи проценты по кредиту и общую сумму выплат.',/^Не удалось/],
+  [base.replace('12% годовых','12%')+'. Сколько всего выплатить?',/^Не удалось/],
+ ] as const){
+  const body=await request(server,text,cookie,seed.generation),reply=await route(server,body,cookie);
+  assert.equal(reply.statusCode,200,reply.body);
+  assert.match(reply.json().answer.text,starts);assert.equal(reply.json().answer.mode,'unavailable');
+  assert.equal(reply.json().answer.notice,undefined);assert.equal(reply.json().answer.calculation,undefined);
+  assert.equal(reply.json().result.planDigest,null);assert.equal(reply.json().result.understandingCalls,0);
+  const stored=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,body.id])).rows[0]!.receipt;
+  assert.equal(stored.result.staged.execution,null);assert.equal(stored.result.staged.outcomes[0].pendingClarification,undefined);
+  assert.equal(await reservations(body.id),0);assert.equal(observedStages.has(body.id),false);
+  const bare=nextTurn(body,'Первый вариант'),again=await route(server,bare,cookie);
+  assert.equal(again.statusCode,200,again.body);assert.equal(again.json().result.planDigest,null);
+  assert.equal(again.json().answer.calculation,undefined);
+  if(starts.source==='^Что нужно рассчитать'){
+   const resolved=nextTurn(bare,base+'. Сколько всего выплатить?');
+   const exact=await route(server,resolved,cookie);
+   assert.equal(exact.statusCode,200,exact.body);assert.equal(exact.json().result.understandingCalls,0);
+   assert.match(exact.json().answer.text,/^Всего выплат за весь срок: 12\s180,30 ₽/u);
+  }
+ }
+ const known=await checkedLocal(base+'. Сколько всего выплатить?',0,{user,cookie,generation:seed.generation,server});
+ const chart=await route(server,nextTurn(known.requestBody,'Покажи график платежей и процентов'),cookie);
+ assert.notEqual(chart.statusCode,200,chart.body);assert.equal(chart.json().answer,undefined);
+ assert.equal(await financeHash(user),before);
+});
+
 test('authenticated original R18 spacing binds the exact amount and rejects normalized same-ID replay', async () => {
   const revision=await ensureUnfilteredRecognitionScope();
   const text='Посчитай 10% от 12\u202f345,60 рублей.';

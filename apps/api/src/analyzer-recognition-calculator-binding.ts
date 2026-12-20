@@ -9,6 +9,8 @@ import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { issuedRecognitionLoanComparisonExtent, readRecognitionLoanComparisonSource } from './analyzer-recognition-loan-comparison-source.ts';
+import {isIssuedRecognitionLoanResultScope,proveRecognitionLoanResultScope} from './analyzer-recognition-loan-result-scope.ts';
+import type {RecognitionLoanResultScope,RecognitionLoanScalarSpec} from './analyzer-recognition-loan-result-scope.ts';
 import {loanPrepaymentListKey,proveRecognitionLoanPrepaymentsField} from './analyzer-recognition-loan-prepayments.ts';
 import { recognitionNativeCalculator, recognitionNativeCalculators } from './analyzer-recognition-native-calculators.ts';
 import { proveExplicitBondCashflowSource } from './analyzer-recognition-bond-source.ts';
@@ -491,9 +493,13 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
   observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void,
   observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void,depositIntentDraft?:DepositIntentDraftCapture,
   extraScope?:Readonly<{kind:'goal-budget-income-basis';capture:(proof:RecognitionGoalBudgetIncomeDraftSource)=>void}|
-   {kind:'owned-loan-comparison'}>) {
+   {kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}>) {
   const observeGoalBudgetIncomeDraft=extraScope?.kind==='goal-budget-income-basis'?extraScope.capture:undefined;
   const ownsLoanComparison=extraScope?.kind==='owned-loan-comparison';
+  const loanResult=extraScope?.kind==='loan-result'?extraScope.scope:undefined;
+  if(loanResult&&(!isIssuedRecognitionLoanResultScope(loanResult,source)||segment!==loanResult.terms||
+     missingMode!=='none'||newTopic||observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft||depositIntentDraft))
+    return unresolved('unproved_loan_result_scope');
   if(!isIssuedRecognitionExtractionSource(source) || source.frame.basisDigest!==recognitionDigest(basis) ||
      basis.registryVersion!==recognitionWire.registry.version || basis.registryHash!==recognitionWire.registryHash ||
      !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_calculator_basis');
@@ -613,7 +619,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||x.owner===insuranceOwner)&&
+    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||x.owner===insuranceOwner)&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[];
@@ -653,16 +659,18 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(observeGoalBudgetIncomeDraft&&(owner!==goalBudget||meta.variant!=='registered'||named.size!==1||
       !/^\s*:/u.test(t.slice(head.end,after.end))))return unresolved('not_one_named_goal_budget');
     if(loanOption&&(owner!=='loan'||named.size!==1||meta.variant!=='registered'))return unresolved('unproved_loan_comparison_owner');
+    if(loanResult&&(owner!=='loan'||named.size!==1||meta.variant!=='registered'||!/^\s*:/u.test(t.slice(head.end,after.end))))
+      return unresolved('unproved_loan_result_owner');
     // Abbreviated roles have authority only within a complete standalone
     // registered product title and colon, not as defaults or context edits.
-    const shortProductFields=meta.variant==='registered'&&(!segment||!!depositIntentDraft||!!loanOption)&&named.size===1&&
+    const shortProductFields=meta.variant==='registered'&&(!segment||!!depositIntentDraft||!!loanOption||!!loanResult)&&named.size===1&&
       /^\s*:/u.test(t.slice(head.end,after.end))?(owner==='loan'?namedLoanAliases:
         owner==='deposit'?namedDepositAliases:null):null;
     const shortLoanFields=owner==='loan'&&shortProductFields!==null;
     if(shortLoanFields)budget.tick(1+lex.length);
     const prepaymentHeads=shortLoanFields?new Set(lex.filter(x=>x.kind==='parameter'&&x.key===loanPrepaymentListKey).map(x=>x.start)):null;
     const prepaymentFields=prepaymentHeads?fields.filter(f=>prepaymentHeads.has(f.start)):[];
-    if(prepaymentFields.length>1||prepaymentFields.length&&(observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft))
+    if(prepaymentFields.length>1||prepaymentFields.length&&(observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft||loanResult))
       return unresolved('unproved_loan_prepayment_input');
     const prepaymentField=prepaymentFields[0],prepayments=prepaymentField?
       proveRecognitionLoanPrepaymentsField(source,prepaymentField,budget):null;
@@ -1208,6 +1216,44 @@ export function admitRecognitionDepositIntentCandidate(offer:RecognitionDepositI
     ...offer.question,atom:{branch:'calculator',owner:'deposit',kind:'intent',path:['action'],normalized:'compute',
       role:'interpreted_same_deposit_ending',unit:null,polarity:'positive',scope:'hypothetical'}}],budget);
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
+
+export type RecognitionSelectedLoanResult=Readonly<Omit<Proven,'mode'>&{
+  mode:'loan_result'; output:RecognitionLoanScalarSpec;
+}>;
+type LoanResultGuide=Readonly<{status:'guide'; reason:'unspecified'|'schedule'|'varying_payment';frame:RecognitionSourceFrame}>;
+const loanResultProofs=new WeakMap<RecognitionSelectedLoanResult|LoanResultGuide,Readonly<{
+  source:RecognitionExtractionSource;scope:RecognitionLoanResultScope;terms:Proven;
+}>>();
+
+export function bindRecognitionLoanResultQuery(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+  const scope=proveRecognitionLoanResultScope(source,basis,budget);
+  if(!scope)return null;
+  const terms=bindCalculatorSource(source,basis,budget,scope.terms,'none',undefined,undefined,undefined,undefined,undefined,
+    {kind:'loan-result',scope});
+  if(terms.status!=='proven'||terms.node.operation!=='loan'||terms.node.variant!=='registered')return null;
+  const {selection}=scope;
+  let proof:RecognitionSelectedLoanResult|LoanResultGuide;
+  if(selection.kind==='scalar'&&
+    (selection.descriptor.role!=='monthly_payment'||terms.node.parameters?.['loan.payment']==='annuity')){
+    proof=freezeRecognitionValue({...terms,mode:'loan_result' as const,output:selection.descriptor,
+      node:{...terms.node,requestedOutputs:[selection.descriptor.output]}});
+  }else proof=freezeRecognitionValue({status:'guide',reason:selection.kind==='scalar'?'varying_payment':selection.kind,frame:scope.frame});
+  loanResultProofs.set(proof,{source,scope,terms});
+  return proof;
+}
+
+export function isIssuedRecognitionLoanResult(proof:RecognitionSelectedLoanResult|LoanResultGuide,source:RecognitionExtractionSource){
+  const owned=loanResultProofs.get(proof);
+  return !!owned&&owned.source===source&&issued.get(owned.terms)===source&&isIssuedRecognitionLoanResultScope(owned.scope,source);
+}
+
+export function recognitionLoanResultGuideText(guide:LoanResultGuide){
+  return guide.reason==='varying_payment'?
+    'При дифференцированных платежах сумма меняется от месяца к месяцу. Укажите, что показать: проценты за весь срок, общую сумму выплат или график. Для суммы повторите условия вместе с выбранным показателем.':
+    guide.reason==='schedule'?
+    'График и сумма выплат не одно и то же. Сначала запросите расчёт кредита по указанным условиям, затем отдельно напишите «Покажи график платежей и процентов».':
+    'Что нужно рассчитать: ежемесячный платёж, проценты за весь срок или общую сумму выплат? Повторите условия и укажите один показатель, например «Сколько всего выплатить?».';
 }
 
 /** Existing complete-user-query API remains unchanged for all callers.

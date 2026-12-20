@@ -19,7 +19,9 @@ import type { RecognitionCertificate } from '../src/analyzer-recognition-dispatc
 import { seedAnalyzerStandardLedger } from '../src/analyzer-standard-ledger.ts';
 import { completionEndpoints } from '../src/benchmark-transport.ts';
 import { hashPassword, token } from '../src/crypto.ts';
-import { prepareFinance } from '../src/finance.ts';
+import { acceptObservation, editFinance, financeView, importEpoch, prepareFinance } from '../src/finance.ts';
+import { seedSyntheticPurchaseMonth } from './recognition-synthetic-purchase.ts';
+import { syntheticRecognitionCalendar } from './recognition-synthetic-window-evidence.ts';
 import { createServer } from '../src/server.ts';
 import { postgresFixture } from './postgres.ts';
 
@@ -155,6 +157,40 @@ async function make(server:Awaited<ReturnType<typeof createServer>>,cookie:strin
  assert.equal(result.statusCode,200);return {id:randomUUID(),chatId:result.json().id,chatEpoch:result.json().chatEpoch,generation,globalRevision:0,text};
 }
 const route=(s:Awaited<ReturnType<typeof createServer>>,cookie:string,b:Body)=>http(s,'/finance/analyzer-task',b,cookie);
+async function addOwnedExpense(pool:Pool,day:string,minor:string){
+ return within(pool,owner,async db=>{
+  const workspace=await financeView(db,owner),date={precision:'day' as const,date:day};
+  const {transactionId}=await acceptObservation(db,owner,importEpoch(workspace),randomUUID(),null,{
+   accountId:workspace.accounts[0]!.id,operationDate:date,postedDate:date,amountMinor:minor,currency:'RUB',
+   merchantText:'Synthetic restore purchase',description:'Synthetic accounting input',bankCategory:'Synthetic category',
+   bankRefHmac:null,versions:{parser:'synthetic-restore-input',normalizer:'1',sanitizer:'1'},
+  },'purchase');
+  const current=await financeView(db,owner);
+  await editFinance(db,owner,{actionId:randomUUID(),generation:current.generation,revision:current.revision,
+   intent:{kind:'operation',id:transactionId,patch:{role:'expense',categoryId:null,subcategoryId:null}}});
+  return transactionId;
+ });
+}
+async function openedTranscript(s:Awaited<ReturnType<typeof createServer>>,cookie:string,b:Body,deniedMinor?:string){
+ const r=await http(s,'/finance/analyzer-state',{chatId:b.chatId},cookie);
+ if(deniedMinor!==undefined){
+  assert.ok(!r.body.includes(deniedMinor));
+  assert.doesNotMatch(r.body,/1\s?200,01 ₽|7\s?400,00 ₽/u);
+  if(r.statusCode===404){assert.deepEqual(r.json(),{code:'NOT_FOUND'});return {shown:undefined,status:404};}
+ }
+ assert.equal(r.statusCode,200,r.body);
+ const shown=r.json().chats.find((c:{id:string})=>c.id===b.chatId)?.messages.find((m:{id:string})=>m.id===b.id);
+ return {shown,status:200};
+}
+async function storedLineage(admin:Pool,id:string){
+ const {rows:[r]}=await admin.query(`SELECT t.expected->>'dataRevision' AS revision,
+   (SELECT count(*)::int FROM finance.analyzer_message m WHERE (m.user_id,m.id)=(t.user_id,t.id)) AS message,
+   (SELECT count(*)::int FROM finance.assistant_run a WHERE (a.user_id,a.request_id)=(t.user_id,t.id)) AS receipt,
+   ARRAY(SELECT d.transaction_id FROM finance.analyzer_dependency d WHERE (d.user_id,d.message_id)=(t.user_id,t.id) ORDER BY 1) AS operations,
+   ARRAY(SELECT d.file_id FROM finance.analyzer_statement_dependency d WHERE (d.user_id,d.message_id)=(t.user_id,t.id) ORDER BY 1) AS statements
+  FROM finance.analyzer_task_request t WHERE (t.user_id,t.id)=($1,$2)`,[owner,id]);
+ return r as {revision?:string;message:number;receipt:number;operations:string[];statements:string[]}|undefined;
+}
 async function billing(admin:Pool){
  return (await admin.query(`SELECT
   (SELECT count(*)::int FROM commerce.analyzer_usage) AS uses,
@@ -175,7 +211,7 @@ async function deleted(admin:Pool,b:Body){
  assert.deepEqual(r,{chat:0,message:0,context:0,request:0,receipt:0});
 }
 
-test('disposable PostgreSQL 18 CLI restore preserves C06, billing, role ownership and post-erasure denial',{
+test('disposable PostgreSQL 18 CLI restore preserves C06, billing, signed refresh authority and post-erasure denial',{
  skip:!serverBin&&!clientBin,timeout:240_000,
 },async t=>{
  assert.ok(serverBin&&clientBin,'supply both explicit PostgreSQL 18 binary directories');
@@ -187,11 +223,16 @@ test('disposable PostgreSQL 18 CLI restore preserves C06, billing, role ownershi
  let source:Awaited<ReturnType<typeof boot>>|undefined,target:Awaited<ReturnType<typeof boot>>|undefined;
  let fixture:Awaited<ReturnType<typeof postgresFixture>>|undefined,admin:Pool|undefined,finance:Pool|undefined;
  let sourceHttp:Awaited<ReturnType<typeof createServer>>|undefined,targetHttp:Awaited<ReturnType<typeof createServer>>|undefined;
+ let sourceRefreshHttp:Awaited<ReturnType<typeof createServer>>|undefined,targetRefreshHttp:Awaited<ReturnType<typeof createServer>>|undefined;
+
  const password='Synthetic-restore-'+randomBytes(18).toString('hex'), key=randomBytes(32), secret=token();
- const app=async(pool:Pool,wrappingKey:Buffer,onSend:()=>Promise<void>,principal=owner)=>{
+ let sourceCalendar:ReturnType<typeof syntheticRecognitionCalendar>|undefined;
+ const app=async(pool:Pool,wrappingKey:Buffer,onSend:()=>Promise<void>,principal=owner,refreshMode?:'source-calendar'|'current-only')=>{
   const provider=createTestAssistantProvider(pool,transportDenied,policy,[owner+'@example.test',foreign+'@example.test']);
+  if(refreshMode==='source-calendar')sourceCalendar=syntheticRecognitionCalendar(provider);
+
   return createServer({profile:'finance',pool,baseURL:'https://api.example.test',origin,authSecret:secret,wrappingKey,environment:'test',
-   assistantProvider:provider,analyzerNextEmails:[principal+'@example.test']},runtime(provider,onSend));
+   assistantProvider:provider,analyzerNextEmails:[principal+'@example.test']},refreshMode?createRecognitionHttpTestRuntime():runtime(provider,onSend));
  };
  try{
   for(const [name,binaries] of [['postgres',serverDir],['pg_dump',clientDir],['pg_restore',clientDir]] as const){
@@ -207,6 +248,48 @@ test('disposable PostgreSQL 18 CLI restore preserves C06, billing, role ownershi
   let sends=0;
   sourceHttp=await app(fixture.finance,key,async()=>{sends++;});
   const cookie=await signIn(sourceHttp,owner,password);
+  sourceRefreshHttp=await app(fixture.finance,key,transportDenied,owner,'source-calendar');
+  const sourceRefreshCookie=await signIn(sourceRefreshHttp,owner,password);
+  // The source test issuer is deliberately not in the database archive and
+  // is never attached to the restored runtime. Check both kinds of evidence.
+  const sourceProof=sourceCalendar;assert.ok(sourceProof);
+  const retainedCertificate=await within(fixture.finance,owner,db=>seedSyntheticPurchaseMonth(db,owner,sourceProof,'01','all'));
+  const cancelledCertificate=await within(fixture.finance,owner,db=>seedSyntheticPurchaseMonth(db,owner,sourceProof,'03','all'));
+  const read=async(s:Awaited<ReturnType<typeof createServer>>,session:string,request:Body)=>{
+   const response=await route(s,session,request);assert.equal(response.statusCode,200,response.body);return response.json();
+  };
+  const initial=await make(sourceRefreshHttp,sourceRefreshCookie,generation,'Расходы за октябрь 2026'),initialAnswer=await read(sourceRefreshHttp,sourceRefreshCookie,initial);
+  assert.equal(initialAnswer.result.status,'partial');assert.equal(initialAnswer.answer.analysis.value,'610000');
+  const beforeDump=await addOwnedExpense(fixture.finance,'2026-10-30','-1234');
+  const currentRefresh=next(initial,'Обнови этот расчёт'),refreshed=await read(sourceRefreshHttp,sourceRefreshCookie,currentRefresh);
+  assert.equal(refreshed.result.status,'partial');assert.equal(refreshed.answer.analysis.value,'611234');
+  assert.deepEqual(refreshed.answer.query,initialAnswer.answer.query);assert.equal(refreshed.result.understandingCalls,0);
+  const lineageBefore=await storedLineage(fixture.owner,currentRefresh.id);
+  assert.ok(lineageBefore?.operations.includes(beforeDump));assert.equal(lineageBefore?.receipt,1);
+  const exactParent=await make(sourceRefreshHttp,sourceRefreshCookie,generation,'Расходы за январь 2024');
+  assert.equal((await read(sourceRefreshHttp,sourceRefreshCookie,exactParent)).result.status,'ok');
+  const exactRefresh=next(exactParent,'Пересчитай тот же отчёт');
+  const exactAnswer=await read(sourceRefreshHttp,sourceRefreshCookie,exactRefresh);
+  assert.equal(exactAnswer.result.status,'ok');assert.equal(exactAnswer.answer.analysis.value,'120001');
+  const exactBefore=await storedLineage(fixture.owner,exactRefresh.id);
+  assert.deepEqual(exactBefore?.statements,retainedCertificate.files);
+  const revokedParent=await make(sourceRefreshHttp,sourceRefreshCookie,generation,'Расходы за март 2024');
+  assert.equal((await read(sourceRefreshHttp,sourceRefreshCookie,revokedParent)).result.status,'ok');
+  const revokedRefresh=next(revokedParent,'Обнови этот отчёт');
+  assert.equal((await read(sourceRefreshHttp,sourceRefreshCookie,revokedRefresh)).result.status,'ok');
+  await within(fixture.finance,owner,db=>db.query(
+   'UPDATE finance.ingestion_file SET cancelled_at=clock_timestamp(),file_hmac=NULL,statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id=$1 AND id=$2',
+   [owner,cancelledCertificate.emptyFile]));
+  assert.equal((await route(sourceRefreshHttp,sourceRefreshCookie,revokedRefresh)).statusCode,409);
+  const erasedParent=await make(sourceRefreshHttp,sourceRefreshCookie,generation,'Расходы за ноябрь 2026');
+  assert.equal((await read(sourceRefreshHttp,sourceRefreshCookie,erasedParent)).answer.analysis.value,'740000');
+  const erasedRefresh=next(erasedParent,'Обнови этот расчёт');
+  assert.equal((await read(sourceRefreshHttp,sourceRefreshCookie,erasedRefresh)).answer.analysis.value,'740000');
+  await within(fixture.finance,owner,async db=>{
+   assert.equal((await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[owner,erasedParent.id])).rowCount,1);
+  });
+  assert.equal((await route(sourceRefreshHttp,sourceRefreshCookie,erasedRefresh)).statusCode,409);
+  assert.deepEqual(await billing(fixture.owner),{uses:0,reservations:0,settled:0,atoms:'0'});
   const ask=await make(sourceHttp,cookie,generation,question), sourceAsk=await route(sourceHttp,cookie,ask);
   assert.equal(sourceAsk.statusCode,200);assert.equal(sourceAsk.json().answer.notice?.code,'ANALYZER_DEPOSIT_RATE_REQUIRED');
   const paid=await make(sourceHttp,cookie,generation,metered), sourcePaid=await route(sourceHttp,cookie,paid);
@@ -233,6 +316,7 @@ test('disposable PostgreSQL 18 CLI restore preserves C06, billing, role ownershi
   const database=(await fixture.owner.query('SELECT current_database() AS name')).rows[0].name as string;
   assert.match(database,/^finance_security_test_[a-f0-9]{16}$/u);
   await sourceHttp.close();sourceHttp=undefined;
+  await sourceRefreshHttp.close();sourceRefreshHttp=undefined;
   await cli(cliScope,'pg_dump',clientDir,[...switches(source.port,database),'--format=custom','--file='+archive]);
   assert.ok((await stat(archive)).size>0);
   await fixture.close();fixture=undefined;
@@ -266,6 +350,33 @@ test('disposable PostgreSQL 18 CLI restore preserves C06, billing, role ownershi
   assert.deepEqual(await billing(admin),originalBilling);
   targetHttp=await app(finance,key,transportDenied);
   const restoredCookie=await signIn(targetHttp,owner,password);
+  targetRefreshHttp=await app(finance,key,transportDenied,owner,'current-only');
+  const restoredRefreshCookie=await signIn(targetRefreshHttp,owner,password);
+  const restoredCurrent=await read(targetRefreshHttp,restoredRefreshCookie,currentRefresh);
+  assert.equal(restoredCurrent.result.replayed,true);assert.equal(restoredCurrent.result.understandingCalls,0);
+  assert.deepEqual(restoredCurrent.answer,refreshed.answer);
+  assert.deepEqual(await storedLineage(admin,currentRefresh.id),lineageBefore,'restore must keep the original receipt and lineage');
+  const {shown:currentShown}=await openedTranscript(targetRefreshHttp,restoredRefreshCookie,currentRefresh);
+  assert.equal(currentShown?.recognitionDisplay.kind,'current_verified');assert.deepEqual(currentShown?.answer,refreshed.answer);
+  assert.deepEqual(await storedLineage(admin,exactRefresh.id),exactBefore,'post-erasure restore preserves rows, not process-issued proof');
+  const activeCertFiles=(await admin.query('SELECT count(*)::int AS n FROM finance.ingestion_file WHERE user_id=$1 AND id=ANY($2::uuid[]) AND NOT blocked AND cancelled_at IS NULL',
+   [owner,retainedCertificate.files])).rows[0].n;
+  assert.equal(activeCertFiles,retainedCertificate.files.length);
+  assert.equal((await admin.query('SELECT id FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[owner,erasedParent.id])).rowCount,0);
+  for(const [cause,request,deniedMinor,expectedStatus] of [['missing-calendar-issuer',exactRefresh,'120001',200],
+   ['revoked-source',revokedRefresh,'120001',404],['erased-parent',erasedRefresh,'740000',200]] as const){
+   const denied=await route(targetRefreshHttp,restoredRefreshCookie,request);assert.equal(denied.statusCode,409,denied.body);
+   assert.ok(!denied.body.includes(deniedMinor));
+   const {shown,status}=await openedTranscript(targetRefreshHttp,restoredRefreshCookie,request,deniedMinor);
+   assert.equal(status,expectedStatus,cause);
+   t.diagnostic('RESTORED_TRANSCRIPT_WITHOUT_AMOUNT '+cause+' HTTP '+status);
+   if(status===200){
+    assert.equal(shown?.recognitionDisplay.kind,'historical_unavailable');
+    assert.equal(shown?.answer.mode,'unavailable');assert.equal(shown?.answer.analysis,undefined);
+   }
+  }
+  assert.equal((await openedTranscript(targetRefreshHttp,restoredRefreshCookie,erasedParent,'740000')).shown,undefined);
+  assert.deepEqual(await billing(admin),originalBilling);
   const restoreAsk=await route(targetHttp,restoredCookie,ask);
   assert.equal(restoreAsk.statusCode,200);assert.equal(restoreAsk.json().result.replayed,true);
   assert.equal(restoreAsk.json().result.understandingCalls,0);assert.deepEqual(restoreAsk.json().answer,sourceAsk.json().answer);
@@ -277,6 +388,12 @@ test('disposable PostgreSQL 18 CLI restore preserves C06, billing, role ownershi
    const foreignCookie=await signIn(isolated,foreign,password), denied=await route(isolated,foreignCookie,ask);
    assert.equal(denied.statusCode,409);assert.match(denied.body,/AI_STATE_CHANGED/u);
   }finally{await isolated.close();}
+  const refreshForeign=await app(finance,key,transportDenied,foreign,'current-only');
+  try{
+   const external=await signIn(refreshForeign,foreign,password);
+   assert.equal((await route(refreshForeign,external,currentRefresh)).statusCode,409);
+   assert.equal((await http(refreshForeign,'/finance/analyzer-state',{chatId:currentRefresh.chatId},external)).statusCode,404);
+  }finally{await refreshForeign.close();}
   const wrongKey=await app(finance,randomBytes(32),transportDenied);
   try{
    const denied=await route(wrongKey,restoredCookie,ask);
@@ -303,14 +420,24 @@ test('disposable PostgreSQL 18 CLI restore preserves C06, billing, role ownershi
    assert.equal((await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[owner,fenced.id])).rowCount,1);
   });
   assert.equal(await erasure(admin,fenced),'2');
+  const afterRestore=await addOwnedExpense(finance,'2026-10-31','-2000');
+  assert.equal((await route(targetRefreshHttp,restoredRefreshCookie,currentRefresh)).statusCode,409,'same old ID must not reissue on a different revision');
+  const currentAgain=next(currentRefresh,'Обнови предыдущий отчёт по актуальным данным');
+  const renewed=await read(targetRefreshHttp,restoredRefreshCookie,currentAgain);
+  assert.equal(renewed.answer.analysis.value,'613234');assert.equal(renewed.result.replayed,false);
+  assert.equal(renewed.result.status,'partial');assert.equal(renewed.result.understandingCalls,0);assert.deepEqual(renewed.answer.query,refreshed.answer.query);
+  assert.deepEqual((await storedLineage(admin,currentAgain.id))?.operations,[...lineageBefore!.operations,afterRestore].sort());
+  const repeatedRenewal=await read(targetRefreshHttp,restoredRefreshCookie,currentAgain);
+  assert.equal(repeatedRenewal.result.replayed,true);assert.deepEqual(repeatedRenewal.answer,renewed.answer);
+  assert.deepEqual(await storedLineage(admin,currentRefresh.id),lineageBefore);
   await admin.query("UPDATE identity.security_state SET status='suspended',epoch=epoch+1 WHERE user_id=$1",[owner]);
   assert.equal((await route(targetHttp,restoredCookie,paid)).statusCode,403);
   assert.deepEqual(await billing(admin),originalBilling);
-  t.diagnostic('POST_ERASURE_SYNTHETIC_LOGICAL_RESTORE_PASS; PRE_ERASURE_RECOVERY_JOURNAL_NOT_ATTESTED; PG_VERSIONS='+versions.join('/'));
+  t.diagnostic('POST_ERASURE_SYNTHETIC_LOGICAL_RESTORE_PASS; SIGNED_LEDGER_REFRESH_CURRENT_REPLAY_VERIFIED; MISSING_CALENDAR_ISSUER_AND_REVOKED_SOURCE_DENIED; PRE_ERASURE_RECOVERY_JOURNAL_NOT_ATTESTED; PG_VERSIONS='+versions.join('/'));
  }finally{
   if(previousTestUrl===undefined)delete process.env.SECURITY_TEST_DATABASE_URL;
   else process.env.SECURITY_TEST_DATABASE_URL=previousTestUrl;
-  await Promise.allSettled([sourceHttp?.close(),targetHttp?.close(),fixture?.close(),finance?.end(),admin?.end()]);
+  await Promise.allSettled([sourceHttp?.close(),targetHttp?.close(),sourceRefreshHttp?.close(),targetRefreshHttp?.close(),fixture?.close(),finance?.end(),admin?.end()]);
   const stopped=await Promise.allSettled([...cliScope.stops].map(stop=>stop()));
   assert.ok(stopped.every(result=>result.status==='fulfilled'),'SYNTHETIC_POSTGRES_CLUSTERS_MUST_STOP');
   await rm(dir,{recursive:true,force:true});
