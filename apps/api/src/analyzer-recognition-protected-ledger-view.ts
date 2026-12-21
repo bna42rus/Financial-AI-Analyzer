@@ -13,33 +13,39 @@ import {possibleRecognitionNamedCategoryShare} from './analyzer-recognition-name
 import {readRecognitionOperationList,recognitionLedgerOutputChoiceAccountsDigest} from './analyzer-recognition-ledger-operation-list.ts';
 import {isRecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import type {RecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
-import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView,recognitionProtectedCategoryComparisonView} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionProtectedLedgerView} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionNamedCategoryShare,recognitionNamedShareLineage} from './analyzer-recognition-top-category-share.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 import type {NextRecognitionPublicationContext} from './analyzer-next-store.ts';
 import type {RecognitionExactExpenseCategoryComparisonEvidence} from './analyzer-recognition-ledger-execution.ts';
+import type {RecognitionAuthorizedCategoryHistoryPair} from './analyzer-recognition-publication-reader.ts';
 
 const family='cashneuro-recognition-protected-ledger-view';
 const version='cashneuro-recognition-protected-ledger-view/1';
 const subcategoryVersion='cashneuro-recognition-protected-ledger-view/2';
 export const protectedCategoryComparisonVersion='cashneuro-recognition-protected-ledger-view/3' as const;
+export const protectedCategoryHistoryVersion='cashneuro-recognition-protected-ledger-view/4' as const;
 const viewVersion=(view:RecognitionProtectedLedgerView)=>view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
- view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
+ view===recognitionProtectedCategoryHistoryView?protectedCategoryHistoryVersion:view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
+export const permitsRecognitionProtectedLedgerMode=(view:unknown,comparison:boolean,history:boolean)=>
+ (view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history;
 export const protectedLedgerViewIsStandalone=(view:RecognitionProtectedLedgerView)=>
  view==='named_expense_category_share'||view===recognitionProtectedSubcategoryView||view===recognitionProtectedCategoryComparisonView;
 export const protectedViewAllowsNoTransactions=(view:RecognitionProtectedLedgerView)=>
- view==='ledger_total_operations'||view===recognitionProtectedCategoryComparisonView;
+ view==='ledger_total_operations'||view===recognitionProtectedCategoryComparisonView||view===recognitionProtectedCategoryHistoryView;
 export const protectedLedgerViewPlaceholder='Сохранённый просмотр финансовых данных.';
 type CategoryComparisonPins=Readonly<{planDigest:string;partitionDigest:string;
  // A fresh two-element JSON tuple is materialized by the receipt issuer.
  // Deep immutability is then enforced by freezeRecognitionValue.
  roots:[...RecognitionExactExpenseCategoryComparisonEvidence['roots']];}>;
+type CategoryHistoryMember=Readonly<{checkpoint:RecognitionCheckpoint;planDigest:string;manifestDigest:string;displayDigest:string}>;
+type CategoryHistoryPins=Readonly<CategoryComparisonPins&{accountsDigest:string;members:[CategoryHistoryMember,CategoryHistoryMember]}>;
 export type ProtectedLedgerViewReceipt=Readonly<{
- version:typeof version|typeof subcategoryVersion|typeof protectedCategoryComparisonVersion;view:RecognitionProtectedLedgerView;
+ version:typeof version|typeof subcategoryVersion|typeof protectedCategoryComparisonVersion|typeof protectedCategoryHistoryVersion;view:RecognitionProtectedLedgerView;
  frame:RecognitionSourceFrame;parent:RecognitionCheckpoint|null;proofDigest:string;projectionDigest:string;
- transactionsDigest:string;statementFilesDigest:string;categoryComparison?:CategoryComparisonPins;
+ transactionsDigest:string;statementFilesDigest:string;categoryComparison?:CategoryComparisonPins;categoryHistory?:CategoryHistoryPins;
 }>;
 export type PreparedProtectedLedgerView=Readonly<{receipt:ProtectedLedgerViewReceipt;text:string;
  transactions:readonly string[];statementFiles:readonly string[]}>;
@@ -63,6 +69,18 @@ function protectedComparisonPinsShape(value:unknown){
  };
  const a=read(value.roots[0]),b=read(value.roots[1]);
  return !!a&&!!b&&a.id!==b.id&&(a.through<b.from||b.through<a.from);
+}
+function protectedCategoryHistoryPinsShape(value:unknown,parent:unknown,requestId:string){
+ if(!fields(value,['planDigest','partitionDigest','accountsDigest','members','roots'])||!digest(value.accountsDigest)||
+   !protectedComparisonPinsShape({planDigest:value.planDigest,partitionDigest:value.partitionDigest,roots:value.roots})||
+   !Array.isArray(value.members)||value.members.length!==2||!Array.isArray(value.roots))return false;
+ const member=(p:unknown)=>fields(p,['checkpoint','planDigest','manifestDigest','displayDigest'])&&
+  fields(p.checkpoint,['version','head','mac'])&&isRecognitionCheckpoint(p.checkpoint)&&p.checkpoint.head!==requestId&&
+  [p.planDigest,p.manifestDigest,p.displayDigest].every(digest)?{checkpoint:p.checkpoint,manifestDigest:p.manifestDigest}:null;
+ const [initial,recent]=value.members.map(member);
+ return !!initial&&!!recent&&initial.checkpoint.head!==recent.checkpoint.head&&same(parent,recent.checkpoint)&&
+  value.roots[0].window.through<value.roots[1].window.from&&
+  same([initial.manifestDigest,recent.manifestDigest].sort(),value.roots.map(r=>r.manifestDigest).sort());
 }
 const expectedFields=['protectedLedgerView','checkpointHead','checkpointMac','recognitionScopeVersion','erasureRevision',
  'globalRevision','dataRevision','accessRevision','timezone'] as const;
@@ -94,9 +112,11 @@ export function inspectProtectedLedgerViewStage(value:unknown,frame:RecognitionS
   !fields(row,['id','status','output'])||row.id!=='request'||row.status!=='view_ready')return invalid;
  const receipt=row.output;
  const comparison=plain(receipt)&&receipt.view===recognitionProtectedCategoryComparisonView;
- if(!fields(receipt,comparison?[...oldReceiptFields,'categoryComparison']:oldReceiptFields)||
+ const history=plain(receipt)&&receipt.view===recognitionProtectedCategoryHistoryView;
+ if(!fields(receipt,comparison?[...oldReceiptFields,'categoryComparison']:history?[...oldReceiptFields,'categoryHistory']:oldReceiptFields)||
    !isRecognitionProtectedLedgerView(receipt.view)||receipt.version!==viewVersion(receipt.view)||!same(receipt.frame,frame)||
    comparison&&!protectedComparisonPinsShape(receipt.categoryComparison)||
+   history&&!protectedCategoryHistoryPinsShape(receipt.categoryHistory,receipt.parent,frame.requestId)||
    ![receipt.proofDigest,receipt.projectionDigest,receipt.transactionsDigest,receipt.statementFilesDigest].every(digest)||
    (protectedLedgerViewIsStandalone(receipt.view)?receipt.parent!==null:
     !fields(receipt.parent,['version','head','mac'])||!isRecognitionCheckpoint(receipt.parent)||receipt.parent.head===frame.requestId))return invalid;
@@ -123,7 +143,7 @@ export async function recognitionProtectedLedgerDatabaseCurrent(db:PoolClient,ow
 
 export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionProtectedLedgerView,source:RecognitionExtractionSource,
  basis:JsonObject,trust:WindowTrust,parent:Parent|null,budget:RecognitionWorkBudget,
- exactTotal:ProtectedLedgerTotalOrigin|null):Promise<PreparedProtectedLedgerView|null>{
+ exactTotal:ProtectedLedgerTotalOrigin|null,historyGrant?:()=>Promise<RecognitionAuthorizedCategoryHistoryPair|null>):Promise<PreparedProtectedLedgerView|null>{
  const {ownerId,generation,timezone,asOf}=basis;
  if(!trust||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
    basis.protectedLedgerView!==view||basis.certificate!==recognitionDigest(null)||basis.globalScope!=='unfiltered'||
@@ -134,14 +154,16 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
   readExactLedgerCalendar:(connection,range,dataset,declared)=>readExactRecognitionCalendarWindow(connection,
    {ownerId,generation,timezone,asOf},range,trust,dataset,declared)};
  const finish=(text:string,projection:Parameters<typeof recognitionDigest>[0],proof:Parameters<typeof recognitionDigest>[0],
-  transactions:readonly string[],statementFiles:readonly string[],categoryComparison?:CategoryComparisonPins)=>{
+  transactions:readonly string[],statementFiles:readonly string[],categoryComparison?:CategoryComparisonPins,categoryHistory?:CategoryHistoryPins)=>{
   if((!transactions.length&&!protectedViewAllowsNoTransactions(view))||!statementFiles.length||!isIssuedRecognitionExtractionSource(source)||
     (view===recognitionProtectedCategoryComparisonView)!==!!categoryComparison||
+    (view===recognitionProtectedCategoryHistoryView)!==!!categoryHistory||
+    categoryHistory&&!protectedCategoryHistoryPinsShape(categoryHistory,parent?.checkpoint,source.frame.requestId)||
     categoryComparison&&!protectedComparisonPinsShape(categoryComparison))return null;
   const receipt:ProtectedLedgerViewReceipt={version:viewVersion(view),view,frame:source.frame,parent:parent?.checkpoint??null,
    proofDigest:recognitionDigest(proof),projectionDigest:recognitionDigest(projection),
    transactionsDigest:recognitionDigest(transactions),statementFilesDigest:recognitionDigest(statementFiles),
-   ...(categoryComparison?{categoryComparison}:{})};
+   ...(categoryComparison?{categoryComparison}:{}),...(categoryHistory?{categoryHistory}:{})};
   return freezeRecognitionValue({receipt,text,transactions,statementFiles});
  };
  if(view===recognitionProtectedCategoryComparisonView){
@@ -184,6 +206,18 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
  if(!parent||parent.checkpoint.head!==basis.checkpointHead||parent.checkpoint.mac!==basis.checkpointMac||
   parent.recordedBasis.globalScope!=='unfiltered'||!sharedScope.every(k=>parent.recordedBasis[k]===basis[k])||
   Date.parse(parent.recordedAt)>Date.parse(asOf))return null;
+ if(view===recognitionProtectedCategoryHistoryView){
+  const grant=await historyGrant?.();
+  if(!grant)return null;
+  const {readExactExpenseCategoryHistory}=await import('./analyzer-recognition-exact-category-comparison.ts');
+  const {expenseCategoryHistoryGrowthProjection,renderExpenseCategoryHistoryGrowth}=await import('./analyzer-recognition-expense-category-comparison-display.ts');
+  const exact=await readExactExpenseCategoryHistory({...ledger,readRecognitionExtraction:async()=>({status:'issued',source})},
+   source,grant,budget);
+  if(!exact)return null;
+  const projection=expenseCategoryHistoryGrowthProjection(exact.comparison);
+  if(!projection)return null;
+  return finish(renderExpenseCategoryHistoryGrowth(projection),projection,exact.pins,exact.transactions,exact.statementFiles,undefined,exact.pins);
+ }
  if(view==='merchant_report_total_operations'||view==='ledger_total_operations'){
   if(!wholeTotal.test(source.evidence.text)||source.evidence.syntax.length||source.evidence.incomplete.length||
     source.evidence.lexical.some(atom=>atom.kind==='entity'||atom.quoted))return null;

@@ -18,5 +18,8 @@ function frozen(path:keyof typeof pinned,id:string,count:number){
  assert.equal(s.length,1);assert.equal(s[0]!.turns.length,count);
  return Object.freeze(s[0]!.turns.map(turn=>turn.text));
 }
-export function readFrozenCategoryGrowthBaseline(){return frozen('standard-ledger-deep-analytics','category-growth-comparison-baseline',3);}
+export function readFrozenCategoryGrowthVariant(variant:'baseline'|'conversational'|'structural'|'boundary'){
+ return frozen('standard-ledger-deep-analytics','category-growth-comparison-'+variant,3);
+}
+export function readFrozenCategoryGrowthBaseline(){return readFrozenCategoryGrowthVariant('baseline');}
 export function readFrozenExplicitNamedCategorySibling(){return frozen('standard-ledger-analytical-comparison','independent-expense-slices-baseline',1)[0]!;}

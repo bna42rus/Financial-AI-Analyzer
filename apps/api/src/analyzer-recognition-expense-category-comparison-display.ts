@@ -27,10 +27,29 @@ export function expenseCategoryComparisonProjection(comparison:Comparison){
   rows:comparison.rows.map(row=>({label:row.label,...pair(row.baseMinor,row.currentMinor,row.differenceMinor)}))});
 }
 type Projection=NonNullable<ReturnType<typeof expenseCategoryComparisonProjection>>;
+const formatChange=(row:Projection['total'])=>amount(row.baseMinor)+' → '+amount(row.currentMinor)+
+ '; изменение '+signedAmount(row.differenceMinor)+'; '+rate(row.percentageChange)+'.';
 export function renderExpenseCategoryComparison(p:Projection){
- const format=(row:Projection['total'])=>amount(row.baseMinor)+' → '+amount(row.currentMinor)+
-  '; изменение '+signedAmount(row.differenceMinor)+'; '+rate(row.percentageChange)+'.';
  return ['Чистые расходы по категориям по двум сверенным периодам.',
   `Базовый период: ${p.base.from} – ${p.base.through}. Сравниваемый период: ${p.current.from} – ${p.current.through}.`,
-  'Итого: '+format(p.total),...p.rows.map(row=>row.label+': '+format(row))].join('\n');
+  'Итого: '+formatChange(p.total),...p.rows.map(row=>row.label+': '+formatChange(row))].join('\n');
+}
+
+export const expenseCategoryHistoryGrowthProjectionVersion='cashneuro-recognition-expense-category-history-growth-projection/1' as const;
+/** Closed financial evidence is established by the caller, not by this
+ * projection. Order by actual positive ruble change, never by a missing rate. */
+export function expenseCategoryHistoryGrowthProjection(comparison:Comparison){
+ const read=expenseCategoryComparisonProjection(comparison);
+ if(!read||read.base.through>=read.current.from)return null;
+ const rows=read.rows.filter(row=>BigInt(row.differenceMinor)>0n).sort((a,b)=>{
+  const difference=BigInt(b.differenceMinor)-BigInt(a.differenceMinor);
+  return difference===0n?a.label.localeCompare(b.label,'ru-RU')||(a.label<b.label?-1:a.label>b.label?1:0):difference>0n?1:-1;
+ });
+ return freezeRecognitionValue({version:expenseCategoryHistoryGrowthProjectionVersion,metric:read.metric,unit:read.unit,
+  base:read.base,current:read.current,rows});
+}
+export function renderExpenseCategoryHistoryGrowth(p:NonNullable<ReturnType<typeof expenseCategoryHistoryGrowthProjection>>){
+ return ['Категории с ростом чистых расходов по двум последним сверенным отчётам.',
+  `Базовый месяц: ${p.base.from} – ${p.base.through}. Сравниваемый месяц: ${p.current.from} – ${p.current.through}.`,
+  ...(p.rows.length?p.rows.map(row=>row.label+': '+formatChange(row)):['Категорий с ростом нет.'])].join('\n');
 }

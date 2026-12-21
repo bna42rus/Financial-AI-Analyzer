@@ -20,14 +20,18 @@ type Actor=Readonly<{email:string;password:string}>;
 type Pin=Readonly<{id:string;chatId:string;chatEpoch:string;generation:string;globalRevision:number;text:string}>;
 type Input=Readonly<{origin:string;warm:{target:string};restart:()=>Promise<{target:string}>;owner:Actor;foreign:Actor;
  generation:string;text:string;verify:(status:number,value:unknown,scope:Pin,replay:boolean)=>NextRecognitionPublicationReply}>;
+type GroupedPrefix=readonly [Readonly<{text:string;minor:string}>,Readonly<{text:string;minor:string}>];
 const at=(target:string,path:string,method='POST')=>(res:Response)=>res.request().method()===method&&
  new URL(res.url()).origin===target&&new URL(res.url()).pathname===path;
 
 export const runB121BrowserDiagnostic=(input:Input)=>runSignedTextBrowserDiagnostic(input,'b121');
 export const runCategoryComparisonBrowserDiagnostic=(input:Input)=>runSignedTextBrowserDiagnostic(input,'category-comparison');
-async function runSignedTextBrowserDiagnostic(input:Input,view:'b121'|'category-comparison'){
+export const runHistoricalCategoryGrowthBrowserDiagnostic=(input:Input,prefix:GroupedPrefix)=>runSignedTextBrowserDiagnostic(input,'category-growth',prefix);
+async function runSignedTextBrowserDiagnostic(input:Input,view:'b121'|'category-comparison'|'category-growth',prefix?:GroupedPrefix){
  const {origin,warm,owner,foreign,generation,text}=input,{target}=warm;
- const comparison=view==='category-comparison',articleName=comparison?'Подписанное сравнение':'Подписанное уточнение';
+ const comparison=view!=='b121',history=view==='category-growth';
+ assert.equal(!!prefix,history);
+ const articleName=comparison?'Подписанное сравнение':'Подписанное уточнение';
  const heading=(replayed:boolean)=>(replayed?'Сохранённое ':'Новое ')+(comparison?'сравнение':'уточнение');
  const browserBinary=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
  assert.ok(!browserBinary||isAbsolute(browserBinary));
@@ -62,6 +66,17 @@ async function runSignedTextBrowserDiagnostic(input:Input,view:'b121'|'category-
   const a=await main.request.post(target+'/finance/analyzer-chat',{headers:{origin},data:{id:randomUUID(),create:true},timeout:10_000});
   assert.equal(a.status(),200,await a.text());const chat=await a.json() as {id:string;chatEpoch:string};
   const b:Pin={id:randomUUID(),chatId:chat.id,chatEpoch:chat.chatEpoch,generation,globalRevision:0,text};
+  // History is formed by two genuine owner-signed normal requests in this
+  // exact browser-authenticated chat, never an injected head or fake reply.
+  for(const item of prefix??[]){
+   const body={...b,id:randomUUID(),text:item.text};
+   const earlier=await main.request.post(target+task,{headers:{origin},data:body,timeout:10_000});
+   assert.equal(earlier.status(),200,await earlier.text());
+   const row=await earlier.json() as NextRecognitionPublicationReply;
+   assert.equal(row.id,body.id);assert.equal(row.result.status,'ok');assert.equal(row.result.understandingCalls,0);
+   assert.match(String(row.result.planDigest),/^[a-f0-9]{64}$/u);
+   assert.equal(row.answer.query?.grouping,'category');assert.equal(row.answer.analysis?.value,item.minor);
+  }
   const link=origin+'/'+html+'#'+new URLSearchParams({id:b.id,chatId:b.chatId,chatEpoch:b.chatEpoch,generation,api:target,...(comparison?{view}:{})});
   const page=await main.newPage();page.setDefaultTimeout(9_000);page.setDefaultNavigationTimeout(11_000);
   page.on('pageerror',()=>{errors++;});
@@ -90,8 +105,8 @@ async function runSignedTextBrowserDiagnostic(input:Input,view:'b121'|'category-
   const [closed]=await Promise.all([page.waitForResponse(at(target,task)),page.reload()]);assert.equal(closed.status(),401);
   await expect(page.getByRole('alert')).toHaveAttribute('data-denial','401');await expect(article).toHaveCount(0);
   assert.deepEqual({offNetwork,errors},{offNetwork:0,errors:0});
-  console.log(comparison?'CATEGORY_COMPARISON_CHROMIUM_DIAGNOSTIC':'B121_CHROMIUM_DIAGNOSTIC',browser.version(),createHash('sha256').update(js).digest('hex'),
-   (comparison?'AUTHORED_COMPARISON':'ORIGINAL')+'_RENDERED; REAL_SAME_ID_RESTART_RELOAD; OUTSIDER_AND_SIGN_OUT_DARK');
+  console.log(history?'B088_CATEGORY_GROWTH_CHROMIUM_DIAGNOSTIC':comparison?'CATEGORY_COMPARISON_CHROMIUM_DIAGNOSTIC':'B121_CHROMIUM_DIAGNOSTIC',browser.version(),createHash('sha256').update(js).digest('hex'),
+   (history?'ORIGINAL_B088':comparison?'AUTHORED_COMPARISON':'ORIGINAL')+'_RENDERED; REAL_SAME_ID_RESTART_RELOAD; OUTSIDER_AND_SIGN_OUT_DARK');
  }finally{
   await browser?.close();
   if(serve.listening)await new Promise<void>((ok,bad)=>{serve.close(e=>e?bad(e):ok());serve.closeAllConnections();});

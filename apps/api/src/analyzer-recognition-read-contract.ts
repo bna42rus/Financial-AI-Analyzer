@@ -69,11 +69,13 @@ export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash
 export const recognitionLoanScheduleView='loan_payment_interest_chart' as const;
 export const recognitionProtectedSubcategoryView='expense_subcategory_breakdown' as const;
 export const recognitionProtectedCategoryComparisonView='expense_category_period_comparison' as const;
+export const recognitionProtectedCategoryHistoryView='expense_category_history_growth' as const;
 export type RecognitionProtectedLedgerView='named_expense_category_share'|'selected_merchant_operations'|'merchant_report_total_operations'|
- 'ledger_total_operations'|typeof recognitionProtectedSubcategoryView|typeof recognitionProtectedCategoryComparisonView;
+ 'ledger_total_operations'|typeof recognitionProtectedSubcategoryView|typeof recognitionProtectedCategoryComparisonView|
+ typeof recognitionProtectedCategoryHistoryView;
 export const isRecognitionProtectedLedgerView=(value:unknown):value is RecognitionProtectedLedgerView=>
  value==='named_expense_category_share'||value==='selected_merchant_operations'||value==='merchant_report_total_operations'||value==='ledger_total_operations'||
- value===recognitionProtectedSubcategoryView||value===recognitionProtectedCategoryComparisonView;
+ value===recognitionProtectedSubcategoryView||value===recognitionProtectedCategoryComparisonView||value===recognitionProtectedCategoryHistoryView;
 export type RecognitionLoanScheduleView=typeof recognitionLoanScheduleView;
 export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
 export const recognitionSectionChainRestoreVersion='cashneuro-recognition-section-chain-restore/1' as const;
