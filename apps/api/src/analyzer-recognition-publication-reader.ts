@@ -1,4 +1,5 @@
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
+import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion} from './analyzer-recognition-read-contract.ts';
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {hasLedgerMerchantRegroup,ledgerCategoryRegroupParent,ledgerMerchantPopulation,ledgerMerchantRegroupKeepsBasis,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource,ledgerMerchantRegroupWholeReport,verifiedStandaloneLedgerGroupParent} from './analyzer-recognition-ledger-regroup.ts';
 import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
@@ -378,8 +379,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
   }
   const markedTerms=Object.hasOwn(row.expected,'loanTermsVersion');
-  const anyTerms=stored.staged.outcomes.some(o=>o.pendingClarification?.version==='cashneuro-recognition-fixed-product-gap/1')||
-   stored.reply.answer.notice?.code==='ANALYZER_LOAN_CURRENCY_REQUIRED'||stored.reply.answer.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED';
+  const anyTerms=stored.staged.outcomes.some(o=>isRecognitionLoanTermsVersion(o.pendingClarification?.version))||
+   stored.reply.answer.notice?.code==='ANALYZER_LOAN_CURRENCY_REQUIRED'||stored.reply.answer.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED'||
+   stored.reply.answer.notice?.code==='ANALYZER_LOAN_CURRENCY_AND_RATE_CADENCE_REQUIRED';
   if(anyTerms&&!markedTerms)return fail('AI_STATE_CHANGED');
   let termsOpen:LoanTermsParent['gap']|null=null;
   if(markedTerms){
@@ -694,7 +696,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const {staged,reply}=prior.stored;
   const branch=staged.outcomes.length===1?staged.outcomes[0]:undefined;
   const pending=branch?.pendingClarification;
-  if(pending?.version==='cashneuro-recognition-fixed-product-gap/1')return null;
+  if(pending?.version===loanTermsGapVersion||pending?.version===loanTwoConfirmationsVersion)return null;
   if(!pending||prior.callState||prior.hasDependencies||branch?.status!=='clarify'||branch.nodes?.length||
    staged.execution!==null||staged.planDigest!==null||reply.result.status!=='planless'||reply.result.understandingCalls!==0||
    reply.answer.mode!=='clarification'||reply.answer.notice?.kind!=='clarification'||

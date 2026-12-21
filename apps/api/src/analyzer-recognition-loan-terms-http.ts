@@ -5,9 +5,8 @@ import type {RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
 import {recognitionCalculatorExecutionPorts} from './analyzer-recognition-calculator-execution.ts';
 import {prepareRecognitionLoanPaymentPair,verifyRecognitionLoanPaymentPairNode,isIssuedRecognitionLoanPaymentPairPlan}
  from './analyzer-recognition-loan-payment-pair.ts';
-import {isIssuedRecognitionLoanTermsResolution} from './analyzer-recognition-loan-terms-gap.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {explicitLoanTermsNode,loanTermsAnswerFromStage,loanTermsCurrent} from './analyzer-recognition-loan-terms-c10.ts';
+import {explicitLoanTermsNode,loanTermsAnswerFromStage,loanTermsCurrent,loanTermsResolutionCurrent} from './analyzer-recognition-loan-terms-c10.ts';
 import type {SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
 import {HttpError} from './types.ts';
 import {recognitionNativeCalculator,recognitionNativeCalculatorVariant} from './analyzer-recognition-native-calculators.ts';
@@ -23,8 +22,8 @@ export async function executeRecognitionLoanTermsHttp(context:NextRecognitionPub
    context.requiresSectionChainContinuation||context.expenseLoanFixture||context.purchaseAmountProof||context.plannedObligationView||
    context.savingsTargetEdit)throw denied();
  const {source}=a,basis=context.basis,ticket=Object.freeze({}), budget=recognitionWorkBudget(deadline,()=>performance.now());
- const pair=a.kind==='complete'&&a.result.payment.kind==='registered_policy'?
-  prepareRecognitionLoanPaymentPair(a.result,source,basis,isIssuedRecognitionLoanTermsResolution,budget):null;
+ const pair=a.kind==='complete'&&a.result.payment.kind!=='explicit'?
+  prepareRecognitionLoanPaymentPair(a.result,source,basis,loanTermsResolutionCurrent,budget):null;
  const single=a.kind==='complete'&&a.result.payment.kind==='explicit'?explicitLoanTermsNode(a.result):null;
  const nodes=pair?.nodes??(single?[single]:[]);
  if(a.kind==='complete'&&!nodes.length)throw denied();
@@ -82,7 +81,8 @@ export async function executeRecognitionLoanTermsHttp(context:NextRecognitionPub
   async commit(offered,staged,stillCurrent){
    if(offered!==ticket||!live()||!await stillCurrent())return false;
    const proposal=loanTermsAnswerFromStage(staged,source.frame,
-    {loanTermsTargetDigest:a.kind==='open'?undefined:a.parent.digest},source.evidence.text.length);
+    {loanTermsVersion:a.kind==='open'?a.gap.version:a.parent.gap.version,
+     loanTermsTargetDigest:a.kind==='open'?undefined:a.parent.digest},source.evidence.text.length);
    if(!proposal||proposal.kind!==a.kind)return false;
    if(a.kind==='complete'&&(!compiled||staged.planDigest!==compiled.planDigest))return false;
    await beforePublication?.();

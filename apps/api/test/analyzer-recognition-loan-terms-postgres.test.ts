@@ -6,6 +6,7 @@ import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.t
 import test from 'node:test';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {createRecognitionHttpTestRuntime} from '../src/analyzer-recognition-engine.ts';
+import {loanTwoConfirmationsVersion} from '../src/analyzer-recognition-read-contract.ts';
 import {hashPassword,token} from '../src/crypto.ts';
 import {financeView,prepareFinance} from '../src/finance.ts';
 import {createServer} from '../src/server.ts';
@@ -72,9 +73,7 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    finally{try{await c.query('ROLLBACK');}finally{c.release();}}
   };
   const initialRows=await financeRows();
-  // Independent actual socket observation. The unsupported archive opening
-  // and a different authored term-only lifecycle are never one dialogue.
-  await t.test('TCP: original remains unproved; separate signed term-only gap needs both explicit fields and consumes once',async()=>{
+  await t.test('TCP: signed clarification of unqualified loan terms and older term-only clarification both remain isolated',async()=>{
    const address=await app!.fastify.listen({host:'127.0.0.1',port:0});
    const foreignAddress=await foreignApp!.fastify.listen({host:'127.0.0.1',port:0});
    const tcp=(path:string,data:unknown,id=actor,base=address)=>fetch(base+path,{method:'POST',
@@ -83,13 +82,57 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url));
    assert.equal(createHash('sha256').update(raw).digest('hex'),'716013dffac2ad177760fcf2ae29319a4dbc2b47800bbbe7b4c772107bae6db9');
    const original=parseAcceptanceFixture(raw.toString()).scenarios.find(s=>s.id==='loan-two-schemes-baseline');assert.ok(original?.turns[0]);
-   const unproved={...await open(),id:randomUUID(),text:original.turns[0].text};
-   const observed=await tcp('/finance/analyzer-task',unproved);
-   const refusedOriginal=await observed.json();
-   assert.ok([200,409].includes(observed.status));
-   assert.equal(refusedOriginal.answer?.calculation,undefined);assert.equal(refusedOriginal.answer?.report,undefined);
-   assert.notEqual(refusedOriginal.answer?.notice?.code,'ANALYZER_LOAN_TERMS_REQUIRED');
-   assert.ok(!refusedOriginal.result?.planDigest);assert.ok(!await marked(unproved.id));
+   for(const [text,confirmation,principal,months,rate,payments] of [
+    [original.turns[0].text,'Сумма кредита: 1000000 рублей; ставка кредита: 20% годовых','100000000',60,'20',['annuity','differentiated']],
+    ['Сопоставьте дифференцированные и аннуитетные платежи: Кредит 9500 под 12,5% на 3 месяца.',
+     'Ставка кредита: 12,50% годовых; сумма кредита: 9500 рублей','950000',3,'12.5',['differentiated','annuity']],
+   ] as const){
+    const opening={...await open(),id:randomUUID(),text};
+    const openingMeasure=await beginLocalRecognitionHttpObservation(db,actor,opening);
+    const asking=await read(await tcp('/finance/analyzer-task',opening));
+    const openingObservation=await openingMeasure({statusCode:200,json:()=>asking});
+    assert.equal(asking.answer.notice?.code,'ANALYZER_LOAN_CURRENCY_AND_RATE_CADENCE_REQUIRED');
+    assert.equal(asking.answer.calculation,undefined);assert.equal(asking.answer.report,undefined);
+    assert.equal(asking.result.planDigest,null);assert.equal(await marked(opening.id),loanTwoConfirmationsVersion);
+    const pin=await head(opening.chatId);assert.equal(pin.head,opening.id);
+    const inspected=await verified(db=>inspectPublic10aClarification(db,config.wrappingKey,openingObservation,null));
+    assert.deepEqual(inspected?.checkpoint,pin);
+    const askingReplay=await read(await tcp('/finance/analyzer-task',opening));
+    assert.equal(askingReplay.result.replayed,true);assert.deepEqual(askingReplay.answer,asking.answer);
+    for(const unsuitable of [confirmation.split(';')[0]!,confirmation.replace('годовых','в месяц'),
+     confirmation.replace(/1000000|9500/u,'120000'),confirmation.replace(/20|12,50/u,'99'),
+     confirmation+'; срок кредита: 36 месяцев']){
+     const child={...opening,id:randomUUID(),text:unsuitable};
+     const denied=await tcp('/finance/analyzer-task',child);
+     assert.equal(denied.status,409,await denied.text());assert.deepEqual(await head(opening.chatId),pin);
+     assert.equal((await db.query('SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[actor,child.id])).rowCount,0);
+    }
+    const child={...opening,id:randomUUID(),text:confirmation};
+    const outsider=await tcp('/finance/analyzer-task',child,other,foreignAddress);
+    assert.ok([401,403,404,409].includes(outsider.status));assert.equal((await outsider.json()).answer,undefined);
+    const measure=await beginLocalRecognitionHttpObservation(db,actor,child);
+    const completed=await read(await tcp('/finance/analyzer-task',child));
+    const observation=await measure({statusCode:200,json:()=>completed});
+    assert.equal(observation.financialBeforeHash,observation.financialAfterHash);
+    assert.deepEqual(observation.evidence.execution?.metrics,{invocations:2,materializations:0});
+    assert.equal(completed.result.understandingCalls,0);assert.equal(completed.answer.calculation,undefined);
+    const results=completed.answer.report?.sections.map(s=>s.calculation);assert.equal(results?.length,2);
+    assert.deepEqual(results!.map(c=>{assert.ok(c?.kind==='loan'&&c.rows.at(-1)?.closingMinor==='0');
+     return [c.input.payment,c.principalMinor,c.rows.length,c.input.annualRatePercent];}),
+    payments.map(payment=>[payment,principal,months,rate]));
+    const replay=await read(await tcp('/finance/analyzer-task',child));
+    assert.equal(replay.result.replayed,true);assert.deepEqual(replay.answer,completed.answer);
+    const get=async()=>{
+     const response=await tcp('/finance/analyzer-state',{chatId:child.chatId});
+     const state=await response.json();assert.equal(response.status,200,JSON.stringify(state));
+     return state.chats.find((c:{id:string})=>c.id===child.chatId)?.messages.find((m:{id:string})=>m.id===child.id);
+    };
+    const loaded=await get();assert.equal(loaded?.recognitionDisplay.kind,'current_verified');assert.deepEqual(loaded.answer,completed.answer);
+    const duplicate=await tcp('/finance/analyzer-task',{...child,id:randomUUID()});assert.equal(duplicate.status,409,await duplicate.text());
+    assert.equal((await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,opening.id])).rowCount,1);
+    assert.equal((await tcp('/finance/analyzer-task',child)).status,409);
+    const withdrawn=await get();assert.equal(withdrawn?.recognitionDisplay.kind,'historical_unavailable');assert.equal(withdrawn.answer.report,undefined);
+   }
    const own={...await open(),id:randomUUID(),text:'Кредит на 4 года'};
    const measure=await beginLocalRecognitionHttpObservation(db,actor,own);
    const asking=await read(await tcp('/finance/analyzer-task',own));
@@ -127,8 +170,11 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    const stale=await tcp('/finance/analyzer-task',both);assert.equal(stale.status,409,await stale.text());
    const withdrawn=await get();assert.equal(withdrawn?.recognitionDisplay.kind,'historical_unavailable');assert.equal(withdrawn.answer.report,undefined);
    assert.equal((await db.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[actor])).rows[0].n,0);
-   t.diagnostic('B073 original separately observed HTTP '+observed.status+' without Plan; authored term-only case used the existing signed /1 for exactly two explicit fields.');
   });
+  const defaultTwo={...await open(),id:randomUUID(),text:'Рассчитай кредит на миллион под 20 процентов на пять лет'};
+  const offTwo=await submit(defaultTwo,actor,disabled);
+  assert.ok(offTwo.statusCode===409||offTwo.json().answer.notice?.code!=='ANALYZER_LOAN_CURRENCY_AND_RATE_CADENCE_REQUIRED',offTwo.body);
+  assert.ok(!await marked(defaultTwo.id));
   const defaultAsk={...await open(),id:randomUUID(),text:'Кредит на 15 лет'};
   const off=await submit(defaultAsk,actor,disabled);assert.ok(off.statusCode===409||off.json().answer.notice?.code!=='ANALYZER_LOAN_TERMS_REQUIRED',off.body);
   assert.ok(!await marked(defaultAsk.id));
@@ -200,15 +246,20 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    assert.ok(!erased.json().chats.find((row:{id:string})=>row.id===scope.chatId).messages.some((m:{id:string;answer:{report:unknown}})=>m.id===complying.id&&!!m.answer.report));
   }
   await t.test('deleting exact parent while holding the final test hook prevents publication and leaves no terminal receipt',async()=>{
-   const scope=await open(),opening={...scope,id:randomUUID(),text:'Кредит на 12 месяцев'};
-   const p=await submit(opening);assert.equal(p.statusCode,200,p.body);
-   const terminal={...scope,id:randomUUID(),text:'120000 ₽, 0%'};
-   let deleted=0;
-   beforePublish=async()=>{deleted=(await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,opening.id])).rowCount??0;};
-   const response=await submit(terminal);assert.equal(response.statusCode,409,response.body);assert.equal(deleted,1);
-   assert.equal((await db.query('SELECT 1 FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,terminal.id])).rowCount,0);
-   assert.equal((await db.query("SELECT 1 FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2 AND receipt ? 'result'",[actor,terminal.id])).rowCount,0);
-   assert.equal((await submit(terminal)).statusCode,409);
+   for(const [text,reply] of [
+    ['Кредит на 12 месяцев','120000 ₽, 0%'],
+    ['Рассчитай заём на 120000 под 20 процентов на 12 месяцев','Сумма кредита: 120000 ₽; ставка кредита: 20% годовых'],
+   ] as const){
+    const scope=await open(),opening={...scope,id:randomUUID(),text};
+    const p=await submit(opening);assert.equal(p.statusCode,200,p.body);
+    const terminal={...scope,id:randomUUID(),text:reply};
+    let deleted=0;
+    beforePublish=async()=>{deleted=(await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,opening.id])).rowCount??0;};
+    const response=await submit(terminal);assert.equal(response.statusCode,409,response.body);assert.equal(deleted,1);
+    assert.equal((await db.query('SELECT 1 FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,terminal.id])).rowCount,0);
+    assert.equal((await db.query("SELECT 1 FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2 AND receipt ? 'result'",[actor,terminal.id])).rowCount,0);
+    assert.equal((await submit(terminal)).statusCode,409);
+   }
   });
   await t.test('two answers racing the active question cannot both publish a result; an explicitly chosen method has one schedule',async()=>{
    const scope=await open(),opening={...scope,id:randomUUID(),text:'Кредит на 12 месяцев'};

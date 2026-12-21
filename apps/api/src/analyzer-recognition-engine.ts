@@ -1,7 +1,7 @@
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
-import {isRecognitionResultExplanationView} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionResultExplanationView,loanTermsGapVersion,loanTwoConfirmationsVersion} from './analyzer-recognition-read-contract.ts';
 import {bindRecognitionExplicitRelativePeriod,bindRecognitionMatchedMonth,isIssuedRecognitionCertifiedCivilComparison,
  potentialRecognitionMatchedMonth,recognitionCertifiedCivilComparisonAnswer,recognitionMatchedMonthGuide,readMatchedMonthInput,
  type CertifiedCivilComparisonProof} from './analyzer-recognition-matched-month.ts';
@@ -551,7 +551,7 @@ function answerFrom(staged: Staged, usedMock: boolean, proofs: readonly Meaning[
 
   const pending = staged.outcomes.length===1 && staged.outcomes[0]?.status==='clarify' ? staged.outcomes[0].pendingClarification : undefined;
   if(pending&&!staged.execution&&staged.planDigest===null) {
-    if(pending.version==='cashneuro-recognition-fixed-product-gap/1')throw new HttpError(409,'AI_STATE_CHANGED');
+    if(pending.version===loanTermsGapVersion||pending.version===loanTwoConfirmationsVersion)throw new HttpError(409,'AI_STATE_CHANGED');
     const {code,text}=recognitionCalculatorClarificationPrompt(pending);
     return {registryVersion,mode:'clarification',notice:{kind:'clarification',code},text};
   }

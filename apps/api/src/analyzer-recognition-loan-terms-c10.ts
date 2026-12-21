@@ -11,6 +11,10 @@ import {loanTermsGapVersion,matchesRecognitionLoanTermsGapShape,recognitionLoanT
  isIssuedRecognitionLoanTermsGap,isIssuedRecognitionLoanTermsResolution} from './analyzer-recognition-loan-terms-gap.ts';
 import type {RecognitionLoanTermsGap,RecognitionLoanTermsResolution} from './analyzer-recognition-loan-terms-gap.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
+import {isIssuedLoanTwoConfirmationsGap,isIssuedLoanTwoConfirmationsResolution,loanTwoConfirmationsNotice,
+ loanTwoConfirmationsPrompt,matchesLoanTwoConfirmationsGap} from './analyzer-recognition-loan-two-confirmations.ts';
+import type {RecognitionLoanTwoConfirmationsGap,RecognitionLoanTwoConfirmationsResolution} from './analyzer-recognition-loan-two-confirmations.ts';
+import {isRecognitionLoanTermsVersion,loanTwoConfirmationsVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
@@ -19,11 +23,13 @@ import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 
-type ReadParent=Readonly<{gap:RecognitionLoanTermsGap;digest:string;basis:JsonObject;text:string;checkpoint:RecognitionCheckpoint}>;
+type TermsGap=RecognitionLoanTermsGap|RecognitionLoanTwoConfirmationsGap;
+type TermsResolution=RecognitionLoanTermsResolution|RecognitionLoanTwoConfirmationsResolution;
+type ReadParent=Readonly<{gap:TermsGap;digest:string;basis:JsonObject;text:string;checkpoint:RecognitionCheckpoint}>;
 export type RecognitionLoanTermsC10=Readonly<{source:RecognitionExtractionSource}&(
- {kind:'open';gap:RecognitionLoanTermsGap}|
+ {kind:'open';gap:TermsGap}|
  {kind:'currency';parent:ReadParent;original:RecognitionExtractionSource;gap:RecognitionLoanTermsGap}|
- {kind:'complete';parent:ReadParent;original:RecognitionExtractionSource;result:RecognitionLoanTermsResolution}
+ {kind:'complete';parent:ReadParent;original:RecognitionExtractionSource;result:TermsResolution}
 )>;
 export type RecognitionLoanTermsParent=ReadParent;
 const hash=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$(?![\s\S])/u.test(x);
@@ -34,9 +40,15 @@ const termsKeys=new Set(['checkpointMac','checkpointHead','recognitionScopeVersi
 const currencyAnswer:Answer={registryVersion,mode:'clarification',notice:{kind:'clarification',code:'ANALYZER_LOAN_CURRENCY_REQUIRED'},
  text:'Укажите сумму кредита с валютой, например «500 000 ₽». Без валюты не могу рассчитать график.'};
 const loan=recognitionNativeCalculator('loan')!;
-export const loanTermsCurrent=(a:RecognitionLoanTermsC10)=>a.kind==='complete'?
- isIssuedRecognitionLoanTermsResolution(a.result,a.source):
- a.kind==='open'?isIssuedRecognitionLoanTermsGap(a.gap,a.source):isIssuedRecognitionLoanTermsGap(a.gap,a.original);
+export function loanTermsResolutionCurrent(result:TermsResolution,source:RecognitionExtractionSource){
+ return result.version==='cashneuro-recognition-loan-terms-resolution/1'
+  ?isIssuedRecognitionLoanTermsResolution(result,source):isIssuedLoanTwoConfirmationsResolution(result,source);
+}
+export function loanTermsCurrent(a:RecognitionLoanTermsC10){
+ if(a.kind==='complete')return loanTermsResolutionCurrent(a.result,a.source);
+ const source=a.kind==='open'?a.source:a.original;
+ return a.gap.version===loanTermsGapVersion?isIssuedRecognitionLoanTermsGap(a.gap,source):isIssuedLoanTwoConfirmationsGap(a.gap,source);
+}
 export const loanTermsParentPin=(e:Expected)=>{
  const pin={version:recognitionCheckpointVersion,head:e.checkpointHead,mac:e.checkpointMac};
  return isRecognitionCheckpoint(pin)?pin:null;
@@ -44,11 +56,11 @@ export const loanTermsParentPin=(e:Expected)=>{
 export function validLoanTermsExpected(e:Expected,publication:boolean){
  const versionMarked=Object.hasOwn(e,'loanTermsVersion'),targetMarked=Object.hasOwn(e,'loanTermsTargetDigest');
  if(!versionMarked&&!targetMarked)return true;
- return publication && e.loanTermsVersion===loanTermsGapVersion && e.recognitionScopeVersion===1&&pgRevision(e.erasureRevision)&&
+ return publication && isRecognitionLoanTermsVersion(e.loanTermsVersion) && e.recognitionScopeVersion===1&&pgRevision(e.erasureRevision)&&
   Reflect.ownKeys(e).every(k=>typeof k==='string'&&termsKeys.has(k))&&(targetMarked?hash(e.loanTermsTargetDigest)&&!!loanTermsParentPin(e):
   e.checkpointHead===null&&e.checkpointMac===null);
 }
-export function explicitLoanTermsNode(result:RecognitionLoanTermsResolution):VerifiedRecognitionNode|null{
+export function explicitLoanTermsNode(result:TermsResolution):VerifiedRecognitionNode|null{
  return result.payment.kind==='explicit'?{...loan.leaf,id:'loan-payment-'+result.payment.value,proof:'true',visible:true,variant:loan.variant,
   requestedOutputs:[recognitionResultKey],parameters:{...result.terms,'loan.payment':result.payment.value}}:null;
 }
@@ -69,15 +81,21 @@ function modelTerms(node:VerifiedRecognitionNode){
   annualRatePercent:rate,months:Number(months),payment:payment as typeof permittedPayments[number]};
 }
 
-export function loanTermsAnswerFromStage(staged:NextRecognitionStaged,frame:RecognitionSourceFrame,marker:Pick<Expected,'loanTermsTargetDigest'>,
+export function loanTermsAnswerFromStage(staged:NextRecognitionStaged,frame:RecognitionSourceFrame,marker:Pick<Expected,'loanTermsVersion'|'loanTermsTargetDigest'>,
  originalLength:number){
+ const two=marker.loanTermsVersion===loanTwoConfirmationsVersion;
  if(staged.execution===null){
   if(staged.planDigest!==null||staged.outcomes.length!==1)return null;
   const branch=staged.outcomes[0];
   if(!branch||branch.id!=='request'||branch.status!=='clarify'||!same(branch.nodes,[]))return null;
   const pending=branch.pendingClarification;
   if(marker.loanTermsTargetDigest!==undefined)
-   return !pending&&Object.keys(branch).length===3?{kind:'currency' as const,answer:currencyAnswer}:null;
+   return !two&&!pending&&Object.keys(branch).length===3?{kind:'currency' as const,answer:currencyAnswer}:null;
+  if(two){
+   if(Object.keys(branch).length!==4||!matchesLoanTwoConfirmationsGap(pending,frame,originalLength))return null;
+   return {kind:'open' as const,pending,answer:{registryVersion,mode:'clarification',text:loanTwoConfirmationsPrompt,
+    notice:{kind:'clarification',code:loanTwoConfirmationsNotice}} satisfies Answer};
+  }
   if(Object.keys(branch).length!==4||!matchesRecognitionLoanTermsGapShape(pending,
     recognitionWorkBudget(performance.now()+1000,()=>performance.now()),originalLength)||!same(pending.frame,frame))return null;
   const {code,text}=recognitionLoanTermsGapPrompt(pending);
@@ -85,7 +103,7 @@ export function loanTermsAnswerFromStage(staged:NextRecognitionStaged,frame:Reco
  }
  if(!marker.loanTermsTargetDigest||!hash(staged.planDigest)||staged.execution.status!=='ok')return null;
  const n=staged.outcomes.length, roots=staged.execution.outputs;
- if((n!==1&&n!==2)||roots.length!==n)return null;
+ if((two?n!==2:n!==1&&n!==2)||roots.length!==n)return null;
  const sections:ReportSection[]=[], calculations:BasicCalculatorResult[]=[],nodes:VerifiedRecognitionNode[]=[];
  let core:Omit<NonNullable<ReturnType<typeof modelTerms>>,'payment'>|undefined;
  for(const [i,branch] of staged.outcomes.entries()){
@@ -96,7 +114,7 @@ export function loanTermsAnswerFromStage(staged:NextRecognitionStaged,frame:Reco
   if(!terms)return null;
   const {payment,...common}=terms;
   if(!same(node,{...loan.leaf,id:'loan-payment-'+payment,visible:true,proof:'true',variant:loan.variant,parameters:node.parameters,
-    requestedOutputs:[recognitionResultKey]})||n===2&&payment!==permittedPayments[i]||core&&!same(core,common))return null;
+    requestedOutputs:[recognitionResultKey]})||(!two&&n===2&&payment!==permittedPayments[i])||core&&!same(core,common)||nodes.some(prior=>prior.id===node.id))return null;
   core=common;
   const fact=entry.fact;
   if(fact.quality!=='exact'||fact.type!=='display_result'||fact.role!=='display'||fact.referenceEligible||
@@ -115,7 +133,8 @@ export function loanTermsAnswerFromStage(staged:NextRecognitionStaged,frame:Reco
  }
  const answer:Answer=n===1?{registryVersion,mode:'deterministic',text:calculatorText(calculations[0]!),calculation:calculations[0]}:
   {registryVersion,mode:'deterministic',
-   text:'Тип платежей не задан. Сравнение двух вариантов при одинаковых сумме, ставке и сроке.\n'+
+   text:(two?'Сравнение двух вариантов при подтверждённых условиях.\n':
+    'Тип платежей не задан. Сравнение двух вариантов при одинаковых сумме, ставке и сроке.\n')+
     sections.map((s,i)=>s.label+': '+calculatorText(calculations[i]!)).join('\n'),
    report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
  return {kind:'complete' as const,nodes,answer};
@@ -123,11 +142,11 @@ export function loanTermsAnswerFromStage(staged:NextRecognitionStaged,frame:Reco
 
 export function matchLoanTermsAdmission(a:RecognitionLoanTermsC10,staged:NextRecognitionStaged,basis:JsonObject,expected:Expected){
  if(!loanTermsCurrent(a)||!recognitionHasUnfilteredLedgerScope(basis)||basis.certificate!==recognitionDigest(null)||
-    expected.loanTermsVersion!==loanTermsGapVersion||a.source.frame.basisDigest!==recognitionDigest(basis))return null;
+    !isRecognitionLoanTermsVersion(expected.loanTermsVersion)||a.source.frame.basisDigest!==recognitionDigest(basis))return null;
  const observed=loanTermsAnswerFromStage(staged,a.source.frame,expected,a.source.evidence.text.length);
  if(!observed||observed.kind!==a.kind)return null;
- if(a.kind==='open')return observed.kind==='open'&&same(a.gap,observed.pending)?observed.answer:null;
- if(a.parent.digest!==expected.loanTermsTargetDigest||!same(a.parent.checkpoint,loanTermsParentPin(expected)))return null;
+ if(a.kind==='open')return observed.kind==='open'&&a.gap.version===expected.loanTermsVersion&&same(a.gap,observed.pending)?observed.answer:null;
+ if(a.parent.gap.version!==expected.loanTermsVersion||a.parent.digest!==expected.loanTermsTargetDigest||!same(a.parent.checkpoint,loanTermsParentPin(expected)))return null;
  if(a.kind==='currency')return observed.kind==='currency'?observed.answer:null;
  if(observed.kind!=='complete'||a.result.targetDigest!==a.parent.digest)return null;
  const modes=a.result.payment.kind==='explicit'?[a.result.payment.value]:a.result.payment.values;

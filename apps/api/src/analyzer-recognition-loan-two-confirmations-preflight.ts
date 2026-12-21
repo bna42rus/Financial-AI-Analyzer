@@ -10,11 +10,11 @@ import {proposeRecognitionFiniteRubleAmountAt,proposeRecognitionScalarAt,recogni
 import type {RecognitionUnqualifiedLoanRate} from './analyzer-recognition-literal.ts';
 import {readRecognitionLoanComparisonSource} from './analyzer-recognition-loan-comparison-source.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
+import {loanTwoConfirmationsVersion} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 
-// Deliberately no imports from this file in engine/store/reader. Neither
-// shape is a Pending, authorized history, consumed head, Plan, or Ref.
+// The source proof and its signed clarification envelope have separate identities.
 export const loanTwoConfirmationsPreflightVersion='cashneuro-recognition-loan-two-confirmations-preflight/1' as const;
 const registered=recognitionNativeCalculator('loan')!;
 const principal='loan.principal' as const,rate='loan.annualRate' as const,term='loan.months' as const;
@@ -28,8 +28,18 @@ const forbidden=/[\p{Cf}?!¿՞؟⁇⁈⁉？！]/u;
 const scopeKeys=new Set(['ownerId','chatId','chatEpoch','generation','dataRevision','accessRevision','erasureRevision',
  'globalSnapshotDigest','globalScope','globalRevision','timezone','anchorAt','periodStart','registryVersion','registryHash','semanticHash','planHash',
  'promptHash','policyVersion','certificate','asOf','contextVersion','checkpointHead','checkpointMac']);
-const scope=(basis:JsonObject)=>Object.getPrototypeOf(basis)===Object.prototype&&Object.keys(basis).every(k=>scopeKeys.has(k))&&basis.certificate===recognitionDigest(null)&&
- basis.checkpointHead===null&&basis.checkpointMac===null?recognitionHypotheticalClarificationScope(basis):null;
+function scope(basis:JsonObject,mode:'draft'|'signed_open'|'signed_reply'){
+ if(Object.getPrototypeOf(basis)!==Object.prototype||basis.certificate!==recognitionDigest(null))return null;
+ const fields=mode==='draft'?[]:mode==='signed_open'?['loanTermsVersion']:['loanTermsVersion','clarificationProtocol','clarificationTargetDigest'];
+ if(Object.keys(basis).some(k=>!scopeKeys.has(k)&&!fields.includes(k))||
+    mode!=='draft'&&basis.loanTermsVersion!==loanTwoConfirmationsVersion)return null;
+ if(mode==='signed_reply'){
+  if(basis.clarificationProtocol!==loanTwoConfirmationsVersion||
+     typeof basis.clarificationTargetDigest!=='string'||typeof basis.checkpointHead!=='string'||
+     typeof basis.checkpointMac!=='string')return null;
+ }else if(basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
+ return recognitionHypotheticalClarificationScope(basis);
+}
 const missing=[{path:[principal],requires:'explicit_RUB_currency'},{path:[rate],requires:'explicit_nominal_annual_cadence'}] as const;
 type Choice=Readonly<{mode:Scheme;span:Span}>;
 type ModeSelection=Readonly<{kind:'registered_default_enumeration';values:typeof schemes}>|
@@ -63,9 +73,9 @@ const modeFor=(source:Source,usage:string[])=>({frame:source.frame,executionKey:
 /** Bounded spoken fixed-loan grammar with two independent unresolved facts.
  * The lexical amount, rate and written order survive. No casting to RUB or
  * percent/year occurs, and no existing subtype's stored JSON is redefined. */
-export function proveLoanTwoConfirmationsPreflight(source:Source,basis:JsonObject,budget:RecognitionWorkBudget){
+export function proveLoanTwoConfirmationsPreflight(source:Source,basis:JsonObject,budget:RecognitionWorkBudget,mode:'draft'|'signed_open'='draft'){
  try{
-  const authority=scope(basis);
+  const authority=scope(basis,mode);
   if(!authority||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||!clean(source,budget))
    return invalid('unavailable_original_scope');
   const {text,lexical}=source.evidence,comparison=readRecognitionLoanComparisonSource(source,budget,true);
@@ -103,9 +113,12 @@ export function proveLoanTwoConfirmationsPreflight(source:Source,basis:JsonObjec
 /** A pure conditional response check, not an authority check against an
  * actual C10 active head. A caller must not execute this draft. The later
  * subtype would have to own the same authenticated parent and source again. */
-export function proposeLoanTwoConfirmationsPreflightReply(proof:LoanTwoConfirmationsPreflight,prior:Source,reply:Source,basis:JsonObject,budget:RecognitionWorkBudget){
+export function proposeLoanTwoConfirmationsPreflightReply(proof:LoanTwoConfirmationsPreflight,prior:Source,reply:Source,
+ basis:JsonObject,budget:RecognitionWorkBudget,signedDigest?:string){
  try{
-  const stored=issued.get(proof),current=scope(basis);
+  const stored=issued.get(proof),current=scope(basis,signedDigest===undefined?'draft':'signed_reply');
+  if(signedDigest!==undefined&&(basis.checkpointHead!==prior.frame.requestId||basis.clarificationTargetDigest!==signedDigest))
+   return invalid('unavailable_confirmation_scope');
   if(!stored||stored.source!==prior||!isIssuedRecognitionExtractionSource(prior)||!isIssuedRecognitionExtractionSource(reply)||
      !current||!same(stored.scope.stable,current.stable)||current.asOf<stored.scope.asOf||reply.frame.basisDigest!==recognitionDigest(basis)||
      reply.frame.requestId===prior.frame.requestId||!clean(reply,budget))return invalid('unavailable_confirmation_scope');

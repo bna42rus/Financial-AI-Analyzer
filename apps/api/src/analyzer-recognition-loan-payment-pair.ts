@@ -12,6 +12,8 @@ import type {RecognitionExecution,SealedRecognitionPlan,VerifiedRecognitionNode}
 import {recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
+import {loanTwoConfirmationsResolutionVersion} from './analyzer-recognition-loan-two-confirmations.ts';
+import type {RecognitionLoanTwoConfirmationsResolution} from './analyzer-recognition-loan-two-confirmations.ts';
 
 export const loanPaymentPairVersion='cashneuro-recognition-loan-payment-pair/1';
 type Payment='annuity'|'differentiated';
@@ -45,19 +47,23 @@ const positiveMinor=/^[1-9][0-9]{0,65}$(?![\s\S])/u;
  * and absence of payment) and rechecks the unretired original proof. This
  * function cannot mint that authority from JSON, resolve a missing term or
  * calculate either schedule. The shared compiler and native ports do that. */
-export function prepareRecognitionLoanPaymentPair<P extends RecognitionLoanPaymentTerms>(proof:P,source:RecognitionExtractionSource,
+export function prepareRecognitionLoanPaymentPair<P extends RecognitionLoanPaymentTerms|RecognitionLoanTwoConfirmationsResolution>(proof:P,source:RecognitionExtractionSource,
  basis:JsonObject,isIssuedByC04:(proof:P,source:RecognitionExtractionSource)=>boolean,budget:RecognitionWorkBudget):RecognitionLoanPaymentPair|null{
  try{
   const valid=()=>isIssuedRecognitionExtractionSource(source)&&source.frame.basisDigest===recognitionDigest(basis)&&
    isIssuedByC04(proof,source)===true;
-  if(!valid()||proof.version!=='cashneuro-recognition-loan-terms-resolution/1'||
+  if(!valid()||
      basis.registryVersion!==recognitionWire.registry.version||basis.registryHash!==recognitionWire.registryHash||
      !recognitionHasUnfilteredLedgerScope(basis)||!exact(proof.frame,frameKeys)||!same(proof.frame,source.frame)||
      !exact(proof.parent,frameKeys)||!proof.parent.requestId||proof.parent.requestId===source.frame.requestId||
      !hex.test(proof.parent.basisDigest)||!hex.test(proof.parent.sourceDigest)||
-     !exact(proof.terms,wireTerms)||proof.payment.kind!=='registered_policy'||
-     !exact(proof.payment,['kind','policy','values'])||proof.payment.policy!=='loan_payment_enumeration/1'||
-     !same(proof.payment.values,pairOrder))return null;
+     !exact(proof.terms,wireTerms))return null;
+  const payment=proof.payment;
+  if(proof.version==='cashneuro-recognition-loan-terms-resolution/1'){
+   if(payment.kind!=='registered_policy'||!exact(payment,['kind','policy','values'])||
+      payment.policy!=='loan_payment_enumeration/1'||!same(payment.values,pairOrder))return null;
+  }else if(proof.version!==loanTwoConfirmationsResolutionVersion||payment.kind!=='confirmed_pair'||!exact(payment,['kind','values'])||
+     !(same(payment.values,pairOrder)||same(payment.values,[...pairOrder].reverse())))return null;
   const [principal,rate,months]=wireTerms.map(key=>recognitionCalculatorSlot(leaf.key,leaf.variant,[key],budget));
   if(!principal||principal.slot.unit!=='RUB'||!rate||rate.slot.unit!=='percent_per_year'||rate.slot.cadence!=='year'||
      !months||months.slot.unit!=='month'||typeof proof.terms['loan.principal']!=='string'||
@@ -71,7 +77,7 @@ export function prepareRecognitionLoanPaymentPair<P extends RecognitionLoanPayme
      parsed.months!==term||parsed.payment!=='annuity'||!valid())return null;
   const node=(payment:Payment):VerifiedRecognitionNode=>({id:'loan-payment-'+payment,...leaf.leaf,
    visible:true,proof:'true',variant:leaf.variant,parameters:{...proof.terms,'loan.payment':payment},requestedOutputs:[recognitionResultKey]});
-  const result=freezeRecognitionValue({version:loanPaymentPairVersion,frame:source.frame,nodes:[node('annuity'),node('differentiated')]} as const);
+  const result=freezeRecognitionValue({version:loanPaymentPairVersion,frame:source.frame,nodes:[node(payment.values[0]),node(payment.values[1])]} as const);
   issued.set(result,valid);
   return result;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}

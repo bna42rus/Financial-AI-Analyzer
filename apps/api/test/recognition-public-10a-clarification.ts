@@ -4,9 +4,9 @@ import {isDeepStrictEqual as same} from 'node:util';
 import type {PoolClient} from 'pg';
 import type {beginLocalRecognitionHttpObservation} from './recognition-independent-http-evidence.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
-import {recognitionCheckpointVersion,isRecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
+import {recognitionCheckpointVersion,isRecognitionCheckpoint,loanTermsGapVersion,loanTwoConfirmationsVersion} from '../src/analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
-import {loanTermsGapVersion} from '../src/analyzer-recognition-loan-terms-gap.ts';
+import {loanTwoConfirmationsNotice} from '../src/analyzer-recognition-loan-two-confirmations.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 type Capture=Awaited<ReturnType<Awaited<ReturnType<typeof beginLocalRecognitionHttpObservation>>>>;
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
@@ -14,7 +14,8 @@ export type ObservedQuestion=Readonly<{scope:Scope;globalRevision:number;checkpo
 const denied=():never=>{throw Error('PUBLIC_10A_CLARIFICATION_UNVERIFIED');};
 export function possiblePublic10aClarification(c:Capture){
  const a=c.evidence.visibleResponse.body.answer;
- return a.mode==='clarification'&&(a.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED'||a.notice?.code==='ANALYZER_LOAN_CURRENCY_REQUIRED');
+ return a.mode==='clarification'&&(a.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED'||
+  a.notice?.code==='ANALYZER_LOAN_CURRENCY_REQUIRED'||a.notice?.code===loanTwoConfirmationsNotice);
 }
 export async function inspectPublic10aClarification(db:PoolClient,key:Uint8Array,c:Capture,previous:ObservedQuestion|null){
  if(!possiblePublic10aClarification(c))return null;
@@ -40,12 +41,13 @@ export async function inspectPublic10aClarification(db:PoolClient,key:Uint8Array
  const active=hit.rows[0].conversation;
  const reader=recognitionPublicationReader(scope,key,undefined,undefined,undefined,false,true);
  const child=await reader.readPublicationHead(db,pin);
- if(!child||child.expected.loanTermsVersion!==loanTermsGapVersion||child.hasDependencies||
+ const expectedVersion=body.answer.notice?.code===loanTwoConfirmationsNotice?loanTwoConfirmationsVersion:loanTermsGapVersion;
+ if(!child||child.expected.loanTermsVersion!==expectedVersion||child.hasDependencies||
   child.recordedSourceDigest!==j.publication.sourceDigest||child.recordedBasisDigest!==j.publication.basisDigest||
   !same(child.stored.reply,body)||child.stored.staged.execution!==null||child.stored.staged.planDigest!==null||
   !same(child.stored.staged.outcomes,j.outcomes))return denied();
  await reader.guardGlobal(db,child.expected,child.inputGlobal);
- if(body.answer.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED'){
+ if(body.answer.notice?.code!=='ANALYZER_LOAN_CURRENCY_REQUIRED'){
   const target=reader.loanTermsParent(child);
   if(previous||!target||!same(active,pin)||!same(target.checkpoint,pin))return denied();
   return {scope,globalRevision:r.globalRevision,checkpoint:pin,sourceDigest:child.recordedSourceDigest,targetDigest:target.digest};

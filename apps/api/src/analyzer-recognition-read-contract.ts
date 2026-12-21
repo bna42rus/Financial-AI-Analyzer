@@ -53,6 +53,10 @@ export type RecognitionLedgerPeriodPair=Readonly<{
  chain:readonly [RecognitionCheckpoint,RecognitionCheckpoint];
 }>;
 export const loanTermsGapVersion='cashneuro-recognition-fixed-product-gap/1' as const;
+export const loanTwoConfirmationsVersion='cashneuro-recognition-loan-two-confirmations/1' as const;
+export type RecognitionLoanTermsVersion=typeof loanTermsGapVersion|typeof loanTwoConfirmationsVersion;
+export const isRecognitionLoanTermsVersion=(v:unknown):v is RecognitionLoanTermsVersion=>
+ v===loanTermsGapVersion||v===loanTwoConfirmationsVersion;
 export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-gap/2';
 export const savingsHorizonClarificationNotice='ANALYZER_SAVINGS_HORIZON_REQUIRED';
 export const loanRateCadenceClarificationVersion='cashneuro-recognition-scalar-cadence-gap/1';
@@ -105,7 +109,7 @@ export const recognitionLedgerOutputChoice='cashneuro-recognition-ledger-output-
 export type RecognitionOwnedChoiceVersion=typeof recognitionDepositCapitalizationChoice|typeof recognitionLedgerOutputChoice;
 export const isRecognitionOwnedChoiceVersion=(x:unknown):x is RecognitionOwnedChoiceVersion=>
  x===recognitionDepositCapitalizationChoice||x===recognitionLedgerOutputChoice;
-export type Expected={ownedChoiceVersion?:RecognitionOwnedChoiceVersion;ownedChoiceTargetDigest?:string;ownedChoiceStandalone?:true;recurringHistoryAdapter?:typeof recurringHistoryAdapterVersion;expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:RecognitionExactNativeEditVersion;loanTermsVersion?:typeof loanTermsGapVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:RecognitionExpenseCalculationWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;depositExplanationView?:RecognitionResultExplanationView;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+export type Expected={ownedChoiceVersion?:RecognitionOwnedChoiceVersion;ownedChoiceTargetDigest?:string;ownedChoiceStandalone?:true;recurringHistoryAdapter?:typeof recurringHistoryAdapterVersion;expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:RecognitionExactNativeEditVersion;loanTermsVersion?:RecognitionLoanTermsVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:RecognitionExpenseCalculationWindowVersion;savingsTargetEdit?:typeof recognitionSavingsTargetEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;depositExplanationView?:RecognitionResultExplanationView;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const recognitionObservedPrefixMaxDays=3660;
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */

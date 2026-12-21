@@ -4,6 +4,7 @@ import { HttpError } from './types.ts';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionLoanTermsGap } from './analyzer-recognition-loan-terms-gap.ts';
+import type {RecognitionLoanTwoConfirmationsGap} from './analyzer-recognition-loan-two-confirmations.ts';
 import type { RecognitionPendingCalculatorClarification } from './analyzer-recognition-calculator-binding.ts';
 import { partitionRecognitionQuotedReply } from './analyzer-recognition-cases.ts';
 import type { RecognitionQuotedReply } from './analyzer-recognition-cases.ts';
@@ -27,7 +28,7 @@ import type { RecognitionPlannedObligationReceipt } from './analyzer-recognition
 
 type Frame = Readonly<{ requestId: string; sourceDigest: string; basisDigest: string; basis: JsonObject }>;
 type Source = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & { evidence: JsonObject }>;
-type Branch = Readonly<{ id: string; facts: RecognitionFacts; nodes: readonly VerifiedRecognitionNode[]; mode?: 'view' | 'command'; pendingClarification?: RecognitionPendingCalculatorClarification|RecognitionLoanTermsGap }>;
+type Branch = Readonly<{ id: string; facts: RecognitionFacts; nodes: readonly VerifiedRecognitionNode[]; mode?: 'view' | 'command'; pendingClarification?: RecognitionPendingCalculatorClarification|RecognitionLoanTermsGap|RecognitionLoanTwoConfirmationsGap }>;
 type Bound = Readonly<Pick<Frame, 'sourceDigest' | 'basisDigest'> & {
   partition: 'exact_partition' | 'opaque'; branches: readonly Branch[];
 }>;
@@ -38,7 +39,7 @@ type Terminal = Readonly<{
   detail?: string;
   nodes?: readonly VerifiedRecognitionNode[];
   output?: JsonValue;
-  pendingClarification?: RecognitionPendingCalculatorClarification|RecognitionLoanTermsGap;
+  pendingClarification?: RecognitionPendingCalculatorClarification|RecognitionLoanTermsGap|RecognitionLoanTwoConfirmationsGap;
 }>;
 type GraphFrame = Readonly<{ nodes: readonly VerifiedRecognitionNode[]; bindings: readonly RecognitionBinding[] }>;
 type Staged = Readonly<{

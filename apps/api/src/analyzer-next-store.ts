@@ -70,7 +70,7 @@ import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarif
 import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,loanTermsGapVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion} from './analyzer-recognition-read-contract.ts';
+import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion} from './analyzer-recognition-read-contract.ts';
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
 
@@ -465,7 +465,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  let revokeLoanTermsParent:(()=>void)|undefined;
  const prepareLoanTermsAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string,
    previous?:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>|null)=>{
-  if(!writesLoanTerms||!recognitionOriginalPreserved||expected.loanTermsVersion!==loanTermsGapVersion)
+  if(!writesLoanTerms||!recognitionOriginalPreserved||!isRecognitionLoanTermsVersion(expected.loanTermsVersion))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   const mod=await import('./analyzer-recognition-loan-terms-gap.ts');
   const extraction=await import('./analyzer-recognition-extraction-source.ts');
@@ -473,14 +473,17 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
   if(!expected.loanTermsTargetDigest){
    if(previous||expected.checkpointHead!==null||expected.checkpointMac!==null)return fail('AI_STATE_CHANGED');
-   const p=mod.proveRecognitionLoanTermsGap(a.issued.source,a.basis,a.budget);
-   if(p.status!=='loan_terms_gap'){
+   const opened=expected.loanTermsVersion===loanTwoConfirmationsVersion
+    ?(await import('./analyzer-recognition-loan-two-confirmations.ts')).proveLoanTwoConfirmationsGap(a.issued.source,a.basis,a.budget)
+    :mod.proveRecognitionLoanTermsGap(a.issued.source,a.basis,a.budget);
+   const gap=opened&&('status' in opened?(opened.status==='loan_terms_gap'?opened.gap:null):opened);
+   if(!gap){
     extraction.retireRecognitionExtractionSource(a.issued.source);revokeIssuedHandle=undefined;return false;
    }
-   loanTermsC10={kind:'open',source:a.issued.source,gap:p.gap};
+   loanTermsC10={kind:'open',source:a.issued.source,gap};
   }else{
    const parent=previous&&reader!.loanTermsParent(previous);
-   if(!parent||parent.digest!==expected.loanTermsTargetDigest||parent.checkpoint.head!==expected.checkpointHead||
+   if(!parent||parent.gap.version!==expected.loanTermsVersion||parent.digest!==expected.loanTermsTargetDigest||parent.checkpoint.head!==expected.checkpointHead||
     parent.checkpoint.mac!==expected.checkpointMac||previous.expected.erasureRevision!==expected.erasureRevision||
     previous.expected.dataRevision!==expected.dataRevision||previous.expected.accessRevision!==expected.accessRevision||
     previous.expected.timezone!==expected.timezone||!isDeepStrictEqual(previous.inputGlobal,input.global))return fail('AI_STATE_CHANGED');
@@ -489,13 +492,20 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const original=sourceModule.issueRecognitionCatalogSource(parent.gap.frame,parent.text,a.catalogSource,a.budget);
    if(original.status!=='issued')return fail('AI_STATE_CHANGED');
    revokeLoanTermsParent=()=>extraction.retireRecognitionExtractionSource(original.source);
-   const reissued=mod.reissueRecognitionLoanTermsGapSource(parent.gap,original.source,parent.basis,a.budget);
-   if(!reissued)return fail('AI_STATE_CHANGED');
-   const p=mod.proposeRecognitionLoanTermsGapReply(reissued,parent.text.length,parent.basis,a.issued.source,a.basis,a.budget);
-   if(p.status==='completion_proposed')loanTermsC10={kind:'complete',source:a.issued.source,parent,original:original.source,result:p.result};
-   else if(p.status==='clarification_required'&&p.reason==='explicit_currency_required')
-    loanTermsC10={kind:'currency',source:a.issued.source,parent,original:original.source,gap:reissued};
-   else return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+   if(parent.gap.version===loanTwoConfirmationsVersion){
+    const result=(await import('./analyzer-recognition-loan-two-confirmations.ts')).confirmLoanTwoDimensions(
+     parent.gap,original.source,parent.basis,a.issued.source,a.basis,a.budget);
+    if(!result)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+    loanTermsC10={kind:'complete',source:a.issued.source,parent,original:original.source,result};
+   }else{
+    const reissued=mod.reissueRecognitionLoanTermsGapSource(parent.gap,original.source,parent.basis,a.budget);
+    if(!reissued)return fail('AI_STATE_CHANGED');
+    const p=mod.proposeRecognitionLoanTermsGapReply(reissued,parent.text.length,parent.basis,a.issued.source,a.basis,a.budget);
+    if(p.status==='completion_proposed')loanTermsC10={kind:'complete',source:a.issued.source,parent,original:original.source,result:p.result};
+    else if(p.status==='clarification_required'&&p.reason==='explicit_currency_required')
+     loanTermsC10={kind:'currency',source:a.issued.source,parent,original:original.source,gap:reissued};
+    else return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+   }
   }
   admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
   return true;
@@ -736,7 +746,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation)||
       selectedDepositEdit&&!markedDepositEdit)return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedLoanTerms=!!old.expected&&(Object.hasOwn(old.expected,'loanTermsVersion')||Object.hasOwn(old.expected,'loanTermsTargetDigest'));
-    if(markedLoanTerms&&(!writesLoanTerms||old.expected.loanTermsVersion!==loanTermsGapVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
+    if(markedLoanTerms&&(!writesLoanTerms||!isRecognitionLoanTermsVersion(old.expected.loanTermsVersion)))return fail('AI_CHAT_PROTOCOL_CHANGED');
     if(markedRecurring){
      // Only the exact checked synthetic fixture can retire its own expired
      // claim. Ordinary traffic can't cancel, resume, replay or reclassify it.
@@ -1129,7 +1139,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const target=reader!.loanTermsParent(previous);
     if(!writesLoanTerms||!sameClarificationBasis||!pgRevision(expected.erasureRevision))return fail('AI_STATE_CHANGED');
     if(target){
-     expected.loanTermsVersion=loanTermsGapVersion;expected.loanTermsTargetDigest=target.digest;
+     expected.loanTermsVersion=target.gap.version;expected.loanTermsTargetDigest=target.digest;
      if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous))return fail('AI_STATE_CHANGED');
      if(loanTermsC10?.kind==='currency'&&count>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
     }else{
@@ -1147,10 +1157,16 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      independentFreshCalculator={source:a.issued.source,proof};
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
     }
-   }else if(writesLoanTerms&&!checkpoint&&count===0&&
-    (await import('./analyzer-recognition-calculator-binding.ts')).possibleRecognitionLoanTermsOpening(body.text)){
-    expected.loanTermsVersion=loanTermsGapVersion;
-    if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact))delete expected.loanTermsVersion;
+   }else if(writesLoanTerms&&!checkpoint&&count===0){
+    const two=await import('./analyzer-recognition-loan-two-confirmations.ts');
+    if(two.possibleLoanTwoConfirmations(body.text)){
+     expected.loanTermsVersion=loanTwoConfirmationsVersion;
+     if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact))delete expected.loanTermsVersion;
+    }
+    if(!expected.loanTermsVersion&&(await import('./analyzer-recognition-calculator-binding.ts')).possibleRecognitionLoanTermsOpening(body.text)){
+     expected.loanTermsVersion=loanTermsGapVersion;
+     if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact))delete expected.loanTermsVersion;
+    }
    }
    if(recurringFixture){
     if(checkpoint||count!==0||gap||!recurring||!recurringPublication||!recognitionOriginalPreserved||
@@ -1392,7 +1408,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    requiresLoanScheduleView?reader?.prepareLoanScheduleView:reader?.prepareCashInspection;
   const requiresOwnedChoice=ownedChoiceMarked(expected);
   if(requiresOwnedChoice&&(!writesOwnedChoice||!validOwnedChoiceExpected(expected)))return fail('AI_CHAT_PROTOCOL_CHANGED');
-  const requiresLoanTermsC10=expected.loanTermsVersion===loanTermsGapVersion;
+  const requiresLoanTermsC10=isRecognitionLoanTermsVersion(expected.loanTermsVersion);
   const requiresStrictCalculatorReply=isStrictCalculatorProtocol(expected.clarificationProtocol);
   const requiresDepositEdit=isRecognitionExactNativeEditVersion(expected.depositEdit);
   if(Object.hasOwn(expected,'depositEdit')&&(!requiresDepositEdit||expected.depositEdit!==selectedExactEditVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -2014,7 +2030,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
          !isDeepStrictEqual(terms.matchLoanTermsAdmission(loanTermsC10,staged,basis,expected),answerInput))
        return fail('NEXT_RESULT_INVALID');
      }else if(pending||answerInput.mode==='clarification'){
-      if(pending?.version===loanTermsGapVersion)return fail('NEXT_RESULT_INVALID');
+      if(isRecognitionLoanTermsVersion(pending?.version))return fail('NEXT_RESULT_INVALID');
       const calculator=await import('./analyzer-recognition-calculator-binding.ts');
       if(!pending||staged.outcomes.length!==1||staged.outcomes[0]?.status!=='clarify'||staged.outcomes[0].nodes?.length||
        staged.planDigest!==null||staged.execution!==null||dependencies.length||statementFiles.length||receipt.calls.length||
@@ -2216,7 +2232,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         const parent=previous&&reader!.loanTermsParent(previous);
         if(!head||!isDeepStrictEqual(parent,loanTermsC10.parent)||!isDeepStrictEqual(head,terms.loanTermsParentPin(expected)))
          return fail('AI_STATE_CHANGED');
-        if(loanTermsC10.kind==='complete')consumed=head;
+        if(loanTermsC10.kind==='complete'){
+         if(parent.gap.version===loanTwoConfirmationsVersion){
+          const two=await import('./analyzer-recognition-loan-two-confirmations.ts');
+          const confirmed=two.confirmLoanTwoDimensions(parent.gap,loanTermsC10.original,parent.basis,
+           loanTermsC10.source,basis,recognitionWorkBudget(deadline,()=>performance.now()));
+          if(!confirmed||!isDeepStrictEqual(confirmed,loanTermsC10.result))return fail('AI_STATE_CHANGED');
+         }
+         consumed=head;
+        }
         else if(await messageCount(db)>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
        }
       }
