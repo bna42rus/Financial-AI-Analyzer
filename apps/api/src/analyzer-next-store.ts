@@ -1304,7 +1304,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
     }
    }
-   const protectedView=writesProtectedLedgerViews&&potentialProtectedLedgerView(body.text);
+   const candidateView=writesProtectedLedgerViews&&potentialProtectedLedgerView(body.text);
+   const protectedView=candidateView==='merchant_report_total_operations'&&previous&&reader!.protectedLedgerTotalOrigin(previous)
+    ?'ledger_total_operations':candidateView;
    if(protectedView){
     expected.protectedLedgerView=protectedView;
     if(!recognitionOriginalPreserved||!validProtectedLedgerViewExpected(expected)||gap||

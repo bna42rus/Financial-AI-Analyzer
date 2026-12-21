@@ -2,7 +2,8 @@ import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifi
 import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
  validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
-import type {ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
+import type {ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
+import {recognitionLedgerTotalMetadata,matchesRecognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {hasLedgerMerchantRegroup,ledgerCategoryRegroupParent,ledgerMerchantPopulation,ledgerMerchantRegroupKeepsBasis,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource,ledgerMerchantRegroupWholeReport,verifiedStandaloneLedgerGroupParent} from './analyzer-recognition-ledger-regroup.ts';
 import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
@@ -344,7 +345,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    const r=protectedView.receipt,expected=row.expected;
    if(r.view!==expected.protectedLedgerView||expected.checkpointHead!==(r.parent?.head??null)||expected.checkpointMac!==(r.parent?.mac??null)||
     recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
-    !deps.length||!statementFiles.length||r.transactionsDigest!==recognitionDigest(deps)||
+    (!deps.length&&r.view!=='ledger_total_operations')||!statementFiles.length||r.transactionsDigest!==recognitionDigest(deps)||
     r.statementFilesDigest!==recognitionDigest([...statementFiles].sort())||stored.ledgerWindows||checked.calls.length||
     Object.keys(stored).length!==2||!exactSavedViewQuota(stored.reply.quota)||!await recognitionHasNoCommercialRows(db,userId,row.id)||
     !isDeepStrictEqual(stored.reply.answer,{registryVersion,mode:'deterministic',text:protectedLedgerViewPlaceholder,
@@ -948,11 +949,25 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    isDeepStrictEqual(previous.inputGlobal,child.inputGlobal);
  };
  type Verified=Awaited<ReturnType<typeof readPublication>>;
+ const protectedLedgerTotalOrigin=(prior:Verified):ProtectedLedgerTotalOrigin|null=>{
+  const {staged,reply,ledgerWindows}=prior.stored;
+  const execution=staged.execution,window=ledgerWindows?.length===1?ledgerWindows[0]:undefined;
+  if(!isAuthenticatedRecognitionPublication(prior)||!prior.currentLedgerWindowPolicy||prior.callState||
+   prior.recordedBasis.certificate!==recognitionDigest(null)||reply.result.status!=='ok'||reply.result.understandingCalls!==0||
+   reply.result.historical||reply.answer.mode!=='deterministic'||!window||window.bankId!==undefined||
+   !matchesRecognitionLedgerTotalMetadata(reply.answer,execution))return null;
+  const recipe=ledgerRecipeFromPublication(prior),output=execution?.outputs[0]?.outputs[0];
+  const total=output&&recognitionLedgerTotalMetadata(output);
+  if(!recipe||recipe.bankId||!total||(recipe.metric!=='income'&&recipe.metric!=='expenses')||
+   !isDeepStrictEqual(total.query.filter,{from:window.from,through:window.through}))return null;
+  return {selector:{metric:recipe.metric,period:recipe.period},windowDigest:window.digest,sum:total.analysis.sum,count:total.analysis.count};
+ };
  const prepareLedgerView=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
   basis:JsonObject,parent:Verified|null,budget:Budget)=>{
   if(!protectedLedgerViewsEnabled||deterministic)return null;
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);
-  try{return await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget);}
+  const exactTotal=view==='ledger_total_operations'&&parent?protectedLedgerTotalOrigin(parent):null;
+  try{return await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget,exactTotal);}
   catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
  };
  const protectedLedgerViewAnswer=async(db:PoolClient,active:RecognitionCheckpoint,verified:Verified,
@@ -1336,5 +1351,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(error){close();throw error;}
   close();return null;
  };
- return {recognitionBasis,prepareLedgerView,protectedLedgerViewAnswer,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ return {recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

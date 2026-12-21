@@ -275,7 +275,11 @@ test('protected ledger views retain exact category share, merchant and total con
  const throughTotal=await fresh('Покажи расходы по магазинам за январь 2024 года');
  assert.equal((await run(throughTotal)).result.status,'ok');
  const protectedTotal={...throughTotal,id:randomUUID(),text:'Покажи операции, из которых получился итог'};
- const sellerAnswer=await run(protectedSeller),shareAnswer=await run(protectedShare),totalAnswer=await run(protectedTotal);
+ const throughPlainTotal=await fresh('Расходы за январь 2024 года');
+ assert.equal((await run(throughPlainTotal)).answer.analysis?.sum,'164999');
+ const protectedPlainTotal={...throughPlainTotal,id:randomUUID(),text:'Выведите все операции, учтённые в итоге'};
+ const sellerAnswer=await run(protectedSeller),shareAnswer=await run(protectedShare),totalAnswer=await run(protectedTotal),
+  plainTotalAnswer=await run(protectedPlainTotal);
  assert.deepEqual(sellerAnswer.answer.text.replace(/[\u00a0\u202f]/gu,' '),
   'Операции продавца «Учебная лавка» за 2024-01-01 – 2024-01-31.\nЧистые расходы: 749,99 ₽.\n2024-01-15: −250,01 ₽\n2024-01-15: 1 000,00 ₽');
  assert.match(shareAnswer.answer.text,/54,55%/u);
@@ -283,6 +287,15 @@ test('protected ledger views retain exact category share, merchant and total con
  assert.equal(title,'Операции, учтённые в итоге за 2024-01-01 – 2024-01-31.');
  assert.equal(total,'Итого: 1 649,99 ₽.');
  assert.deepEqual(rows,['−250,01','−50,00','50,00','900,00','1 000,00'].map(amount=>`2024-01-15: ${amount} ₽`));
+ assert.equal(plainTotalAnswer.answer.text,totalAnswer.answer.text);
+ const zeroTotal=await fresh('Доходы за январь 2024 года');
+ const zeroTotalAnswer=await run(zeroTotal);
+ assert.equal(zeroTotalAnswer.result.status,'ok');assert.equal(zeroTotalAnswer.answer.analysis?.sum,'0');
+ const emptyList=await run({...zeroTotal,id:randomUUID(),text:protectedTotal.text});
+ assert.match(emptyList.answer.text,/Итого: 0,00 ₽\.\nВ подтверждённом периоде таких операций нет\./u);
+ const partialTotal=await fresh('Расходы за март 2024 года');
+ assert.equal((await run(partialTotal)).result.status,'partial');
+ assert.equal((await post(api,'/finance/analyzer-task',{...partialTotal,id:randomUUID(),text:protectedTotal.text},mine.cookie)).status,409);
  const exactZero=await run(await fresh(protectedShare.text.replace(categoryLabel,emptyCategoryLabel)));
  assert.match(exactZero.answer.text,/0,00%/u);
  const rejected=await fresh(protectedShare.text.replace('январь','март'));
@@ -293,7 +306,8 @@ test('protected ledger views retain exact category share, merchant and total con
   const reply=await post(api,'/finance/analyzer-state',{chatId:body.chatId},mine.cookie);assert.equal(reply.status,200);
   return (await reply.json()).chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===body.id);
  }
- for(const [body,expected] of [[protectedSeller,sellerAnswer],[protectedShare,shareAnswer],[protectedTotal,totalAnswer]] as const){
+ for(const [body,expected] of [[protectedSeller,sellerAnswer],[protectedShare,shareAnswer],
+  [protectedTotal,totalAnswer],[protectedPlainTotal,plainTotalAnswer]] as const){
   assert.equal(expected.result.planDigest,null);
   assert.deepEqual(Object.keys(expected.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
   const ledger=(await pg.owner.query(`SELECT r.receipt,m.answer FROM finance.assistant_run r JOIN finance.analyzer_message m
@@ -317,11 +331,12 @@ test('protected ledger views retain exact category share, merchant and total con
  assert.deepEqual((await view(protectedSeller))?.answer,sellerAnswer.answer);
  assert.deepEqual((await run(protectedShare)).answer,shareAnswer.answer);
  assert.deepEqual((await view(protectedTotal))?.answer,totalAnswer.answer);
+ assert.deepEqual((await view(protectedPlainTotal))?.answer,plainTotalAnswer.answer);
  const interrupted=await fresh(protectedShare.text);
  beforePublish=async()=>authority.forget(data.jan.emptyFile);
  assert.equal((await post(api,'/finance/analyzer-task',interrupted,mine.cookie)).status,409);
  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[owner,interrupted.id])).rowCount,0);
- for(const body of [protectedSeller,protectedShare,protectedTotal]){
+ for(const body of [protectedSeller,protectedShare,protectedTotal,protectedPlainTotal]){
   assert.equal((await post(api,'/finance/analyzer-task',body,mine.cookie)).status,409);
   assert.equal((await view(body))?.recognitionDisplay.kind,'historical_unavailable');
  }

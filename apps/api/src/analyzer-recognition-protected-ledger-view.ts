@@ -9,6 +9,7 @@ import {explicitMerchantDetailLabel,merchantBucketParent,readRecognitionMerchant
 import {possibleRecognitionNamedCategoryShare} from './analyzer-recognition-named-category-share-source.ts';
 import {readRecognitionOperationList,recognitionLedgerOutputChoiceAccountsDigest} from './analyzer-recognition-ledger-operation-list.ts';
 import {isRecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
+import type {RecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionProtectedLedgerView} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionNamedCategoryShare,recognitionNamedShareLineage} from './analyzer-recognition-top-category-share.ts';
@@ -25,6 +26,7 @@ export type ProtectedLedgerViewReceipt=Readonly<{
 }>;
 export type PreparedProtectedLedgerView=Readonly<{receipt:ProtectedLedgerViewReceipt;text:string;
  transactions:readonly string[];statementFiles:readonly string[]}>;
+export type ProtectedLedgerTotalOrigin=Readonly<{selector:RecognitionLedgerOutputChoiceSelector;windowDigest:string;sum:string;count:number}>;
 const plain=(o:unknown):o is Record<string,unknown>=>!!o&&typeof o==='object'&&Object.getPrototypeOf(o)===Object.prototype;
 const fields=(o:unknown,keys:readonly string[]):o is Record<string,unknown>=>plain(o)&&Reflect.ownKeys(o).length===keys.length&&
  keys.every(k=>{const d=Object.getOwnPropertyDescriptor(o,k);return !!d?.enumerable&&Object.hasOwn(d,'value');});
@@ -77,7 +79,8 @@ const reportRows=(rows:readonly Readonly<{day:string;contributionMinor:string}>[
  rows.map(row=>`${row.day}: ${rubles(row.contributionMinor)}`);
 
 export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionProtectedLedgerView,source:RecognitionExtractionSource,
- basis:JsonObject,trust:WindowTrust,parent:Parent|null,budget:RecognitionWorkBudget):Promise<PreparedProtectedLedgerView|null>{
+ basis:JsonObject,trust:WindowTrust,parent:Parent|null,budget:RecognitionWorkBudget,
+ exactTotal:ProtectedLedgerTotalOrigin|null):Promise<PreparedProtectedLedgerView|null>{
  const {ownerId,generation,timezone,asOf}=basis;
  if(!trust||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
    basis.protectedLedgerView!==view||basis.certificate!==recognitionDigest(null)||basis.globalScope!=='unfiltered'||
@@ -92,7 +95,7 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
    {ownerId,generation,timezone,asOf},range,trust,dataset,declared)};
  const finish=(text:string,projection:Parameters<typeof recognitionDigest>[0],proof:Parameters<typeof recognitionDigest>[0],
   transactions:readonly string[],statementFiles:readonly string[])=>{
-  if(!transactions.length||!statementFiles.length||!isIssuedRecognitionExtractionSource(source))return null;
+  if((!transactions.length&&view!=='ledger_total_operations')||!statementFiles.length||!isIssuedRecognitionExtractionSource(source))return null;
   const receipt:ProtectedLedgerViewReceipt={version,view,frame:source.frame,parent:parent?.checkpoint??null,
    proofDigest:recognitionDigest(proof),projectionDigest:recognitionDigest(projection),
    transactionsDigest:recognitionDigest(transactions),statementFilesDigest:recognitionDigest(statementFiles)};
@@ -113,20 +116,21 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
  if(!parent||parent.checkpoint.head!==basis.checkpointHead||parent.checkpoint.mac!==basis.checkpointMac||
   parent.recordedBasis.globalScope!=='unfiltered'||!sharedScope.every(k=>parent.recordedBasis[k]===basis[k])||
   Date.parse(parent.recordedAt)>Date.parse(asOf))return null;
- if(view==='merchant_report_total_operations'){
+ if(view==='merchant_report_total_operations'||view==='ledger_total_operations'){
   if(!wholeTotal.test(source.evidence.text)||source.evidence.syntax.length||source.evidence.incomplete.length||
     source.evidence.lexical.some(atom=>atom.kind==='entity'||atom.quoted))return null;
-  const grouped=merchantBucketParent(parent);
-  const accounts=grouped&&await recognitionLedgerOutputChoiceAccountsDigest(db,ownerId,basis);
-  if(!grouped||!accounts)return null;
-  const metric=grouped.proof.display.metric;
-  const selector={metric,period:grouped.period};
-  if(!isRecognitionLedgerOutputChoiceSelector(selector))return null;
+  const grouped=view==='merchant_report_total_operations'?merchantBucketParent(parent):null;
+  const origin=grouped?{selector:{metric:grouped.proof.display.metric,period:grouped.period},windowDigest:grouped.window.digest,
+   sum:grouped.proof.display.totalMinor,count:grouped.proof.analysis.count}:exactTotal;
+  if(!origin||!isRecognitionLedgerOutputChoiceSelector(origin.selector))return null;
+  const accounts=await recognitionLedgerOutputChoiceAccountsDigest(db,ownerId,basis);
+  if(!accounts)return null;
+  const {selector}=origin;
   const total=await readRecognitionOperationList(ledger,selector,accounts,
    ()=>isIssuedRecognitionExtractionSource(source),budget);
-  if(!total||total.manifestDigest!==grouped.window.digest||
-   recognitionDigest(total.statementFiles)!==parent.statementDependencyDigest||total.display.rows.length!==grouped.proof.analysis.count||
-   total.display.rows.reduce((sum,row)=>sum+BigInt(row.contributionMinor),0n).toString()!==grouped.proof.display.totalMinor)return null;
+  if(!total||total.manifestDigest!==origin.windowDigest||
+   recognitionDigest(total.statementFiles)!==parent.statementDependencyDigest||total.display.rows.length!==origin.count||
+   total.display.rows.reduce((sum,row)=>sum+BigInt(row.contributionMinor),0n).toString()!==origin.sum)return null;
   // The grouping's dependency set can also contain neutral source rows. The
   // complete terminal ledger read supplies the actual contributors; each of
   // its linked transactions must still belong to the authenticated parent.
@@ -138,7 +142,7 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
    total.transactions.some(id=>!parentPopulation.has(id)))return null;
   const d=total.display;
   return finish([`Операции, учтённые в итоге за ${d.from} – ${d.through}.`,
-   `Итого: ${rubles(grouped.proof.display.totalMinor)}.`,...reportRows(d.rows)].join('\n'),d,
+   `Итого: ${rubles(origin.sum)}.`,...reportRows(d.rows),...(!d.rows.length?['В подтверждённом периоде таких операций нет.']:[])].join('\n'),d,
    {parentPlan:parent.stored.staged.planDigest,window:total.manifestDigest,query:total.queryDigest,
     population:total.populationDigest,parentDependencies:parent.transactionDependencyDigest,accounts},total.transactions,total.statementFiles);
  }
