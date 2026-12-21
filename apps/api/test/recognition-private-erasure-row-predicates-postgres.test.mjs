@@ -1,14 +1,33 @@
-// Ordinary local finance-schema row/trigger test, NOT a restore test. No archive,
-// private sockets, pre-open inspector, runtime role reopening or external journal.
+// Ordinary local finance-schema row/trigger and pre-open rejection tests, NOT
+// a restore test. No archive, private sockets, role reopening or external journal.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {postgresFixture} from './postgres.ts';
-import {readErasurePostcondition} from '../../../scripts/recognition-recovery/private-erasure-preopen.mjs';
+import {createPrivateErasureInspector,readErasurePostcondition} from '../../../scripts/recognition-recovery/private-erasure-preopen.mjs';
 test('row predicates distinguish actual erasure, retained internal receipts, wrong scopes and surviving siblings',async()=>{
   const pg=await postgresFixture(),db=pg.owner;
   try {
+    // A genuine disposable TCP database is still not the private quarantine.
+    // Even exact target identity plus a fresh, complete-looking synthetic
+    // window must stop at the real closure SQL, before any acceptance read.
+    const real=(await db.query("SELECT current_database() AS database, (SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system, current_setting('listen_addresses') AS listen")).rows[0];
+    assert.match(real.database,/^finance_security_test_[0-9a-f]{16}$/u);
+    assert.ok(real.listen.length>0,'this negative control must use a listening disposable cluster');
+    const binding={version:'recognition-private-erasure/1',journalId:randomUUID(),archiveSha256:'c'.repeat(64),
+      archiveAt:new Date(Date.now()-60_000).toISOString(),offset:'100'};
+    const jobSource={readMeasuredJob:()=>({...binding,targetDatabase:real.database,targetSystemId:real.system})};
+    let heads=0,windows=0;
+    const completeLooking={...binding,through:binding.offset,tip:'d'.repeat(64)};
+    const testOnlyAuthority={
+      readCurrentVerifiedHead({challenge}){heads++;return {...completeLooking,challenge,observedAt:new Date().toISOString()};},
+      readVerifiedWindow(){windows++;return {...completeLooking,events:[]};},
+    };
+    const refusal=await createPrivateErasureInspector({jobSource,authority:testOnlyAuthority,target:db})();
+    assert.deepEqual(refusal,{status:'BLOCKED',code:'PRIVATE_TARGET_NOT_CLOSED',policy:'KEEP_CLOSED',
+      allowApplicationRead:false,allowDispatch:false});
+    assert.deepEqual([heads,windows],[1,1]);
     if(!(await db.query("SELECT to_regclass('finance.analyzer_obligation_dependency') AS t")).rows[0].t)
       await db.query(await readFile(new URL('../../../packages/database/migrations/0073_analyzer_planned_obligation_dependencies.sql',import.meta.url),'utf8'));
     const ownerId=randomUUID(),generation=randomUUID(),chatId=randomUUID(),chatEpoch=randomUUID(),messageId=randomUUID();

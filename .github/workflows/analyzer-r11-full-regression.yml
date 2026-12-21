@@ -151,7 +151,7 @@ jobs:
           else
             pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 "test/${TEST_SUITE}.test.ts" | tee "$RUNNER_TEMP/r11-http.log"
           fi
-      - name: Verify protected ledger views over TCP without a model
+      - name: Verify ledger views and isolated runtime boundaries
         if: ${{ matrix.suite == 'analyzer-recognition-http-postgres' }}
         env:
           SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:56538/postgres
@@ -161,7 +161,12 @@ jobs:
           "$pg_bin/initdb" -D "$pg_base/data" -U postgres --auth=trust --encoding=UTF8 --no-locale
           "$pg_bin/pg_ctl" -D "$pg_base/data" -l "$pg_base/postgres.log" -o "-h 127.0.0.1 -p 56538 -c unix_socket_directories=''" -w start
           trap '"$pg_bin/pg_ctl" -D "$pg_base/data" -m fast -w stop' EXIT
-          pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 test/recognition-merchant-bucket-detail-postgres.test.ts
+          pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
+            test/recognition-compound-boundary-postgres.test.ts \
+            test/recognition-merchant-bucket-detail-postgres.test.ts \
+            test/recognition-owned-merchant-groups-postgres.test.ts \
+            test/recognition-private-erasure-row-predicates-postgres.test.mjs \
+            test/recognition-shared-monthly-cost-authority.test.ts
       - name: Aggregate synthetic case evidence
         if: ${{ !cancelled() && matrix.suite == 'analyzer-next-http' }}
         run: node --experimental-transform-types scripts/analyzer-offline-evidence.mjs "$RUNNER_TEMP/r11-http.log" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/r11-offline-evidence.json"
