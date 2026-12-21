@@ -7727,6 +7727,87 @@ test('unchanged public subcategory breakdowns use the registered grouping throug
  assert.deepEqual([legacyCalls,mockCalls],before);
 });
 
+test('subcategory TCP boundary binds each split and linked refund; a renamed child or removed source cannot replay old groups',async t=>{
+ const user='d43-tcp-subcategory',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/d43-tcp-subcategory'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ const off=await createServer(realm,createRecognitionHttpTestRuntime());t.after(()=>off.close());
+ const root=randomUUID(),childA=randomUUID(),childB=randomUUID(),other=randomUUID(),otherChild=randomUUID();
+ const label='Учебные поездки',first='Маршруты',second='Мастер-классы',renamed='Новые маршруты';
+ const amend=async(db:PoolClient,intent:Record<string,unknown>)=>{
+  const w=await financeView(db,user),actionId=randomUUID();
+  await previewFinance(db,user,{actionId,generation:w.generation,revision:w.revision,intent});await commitFinance(db,user,{actionId});
+ };
+ const known=await within(user,async db=>{
+  for(const [id,name,parent] of [[root,label,null],[childA,first,root],[childB,second,root],[other,'Другие траты',null],[otherChild,first,other]] as const)
+   await db.query("INSERT INTO finance.category(user_id,id,name,role,parent_id) VALUES($1,$2,$3,'expense',$4)",[user,id,name,parent]);
+  const purchase=(amountMinor:string)=>({amountMinor,kind:'purchase' as const,role:'expense' as const});
+  const jan=await seedSyntheticMetricStatementMonth(db,user,authority,'01','all',[
+   purchase('-120000'),{amountMinor:'20000',kind:'refund',role:'expense'},purchase('-90000'),purchase('-30000'),purchase('-999000')]);
+  for(const [index,categoryId,subcategoryId] of [[0,root,childA],[1,root,childA],[3,root,null],[4,other,otherChild]] as const){
+   const w=await financeView(db,user);await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+    intent:{kind:'operation',id:jan.transactionIds[index]!,patch:{role:'expense',categoryId,subcategoryId}}});
+  }
+  await amend(db,{kind:'link',link:{sourceId:jan.transactionIds[1]!,targetId:jan.transactionIds[0]!,
+   kind:'refund',amountMinor:'20000',status:'confirmed'}});
+  const payout=(await financeView(db,user)).operations.find(o=>o.id===jan.transactionIds[1]);
+  assert.ok(payout?.parts.some(p=>p.allocationId&&p.subcategoryId===childA&&p.amountMinor==='20000'));
+  await amend(db,{kind:'components',id:jan.transactionIds[2]!,parts:[
+   {type:'other',role:'expense',amountMinor:'-30000',categoryId:root,subcategoryId:childA},
+   {type:'other',role:'expense',amountMinor:'-60000',categoryId:root,subcategoryId:childB}]});
+  return jan;
+ });
+ const text='Разбей расходы по подкатегориям категории «'+label+'» за январь 2024 года';
+ const pin=async(q=text)=>{
+  const body=await request(off,q,cookie,actor.generation);
+  const server=await createServer(realm,createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,{expenseCategoryFixture:{ownerId:user,
+   requestId:body.id,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation,sourceDigest:recognitionDigest(body.text)}}));
+  t.after(()=>server.close());await server.fastify.listen({host:'127.0.0.1',port:0});
+  const address=server.fastify.server.address();assert.ok(address&&typeof address==='object'&&address.address==='127.0.0.1');
+  const requestTcp=(path:string,data:object,using=cookie)=>fetch('http://127.0.0.1:'+address.port+path,{method:'POST',redirect:'error',
+   headers:{origin:realm.origin,cookie:using,'content-type':'application/json'},body:JSON.stringify(data)});
+  const turn=(using=cookie)=>requestTcp('/finance/analyzer-task',body,using);
+  const shown=async()=>{const r=await requestTcp('/finance/analyzer-state',{chatId:body.chatId}),state=await r.json();
+   if(r.status===404){assert.equal(state.code,'NOT_FOUND');return null;}
+   assert.equal(r.status,200,JSON.stringify(state));
+   return state.chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===body.id);};
+  return {body,turn,shown};
+ };
+ const before=await financeHash(user),providers=[legacyCalls,mockCalls];
+ const open=await pin(),response=await open.turn(),reply=await response.json();
+ assert.equal(response.status,200,JSON.stringify(reply));assert.equal(reply.result.understandingCalls,0);assert.equal(reply.result.status,'partial');
+ assert.deepEqual(Object.keys(reply.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+ assert.match(reply.answer.text.replace(/[  ]/gu,' '),/Маршруты: 1 300 ₽; Мастер-классы: 600 ₽; Без подкатегории: 300 ₽. Итого: 2 200 ₽. Полнота выписок не подтверждена./u);
+ for(const id of [root,childA,childB,other,otherChild,...known.files,...known.transactionIds])assert.ok(!JSON.stringify(reply).includes(id));
+ const stored=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,open.body.id])).rows[0].receipt;
+ const fact=stored.result.staged.execution.outputs[0].outputs[0].fact;
+ assert.equal(fact.quality,'partial');assert.equal(fact.referenceEligible,false);assert.equal(stored.result.ledgerWindows,undefined);
+ assert.deepEqual(fact.value.groups,[{label:first,amountMinor:'130000'},{label:second,amountMinor:'60000'},{label:'Без подкатегории',amountMinor:'30000'}]);
+ const deps=(await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY id',[user,open.body.id])).rows.map(r=>r.id);
+ assert.deepEqual(deps,known.transactionIds.slice(0,4).sort());assert.deepEqual(stored.calls,[]);
+ assert.deepEqual((await (await open.turn()).json()).answer,reply.answer);
+ // The test runtime pins publication and same-ID reauthorization. The
+ // generic transcript is deliberately not wired to the category fixture.
+ const transcript=await open.shown();
+ assert.equal(transcript?.recognitionDisplay.kind,'historical_unavailable');
+ assert.doesNotMatch(transcript?.answer.text??'',/Маршруты:|₽/u);
+ assert.notEqual((await open.turn(foreignCookie)).status,200);
+ const alias=await pin(text.replace('«'+label+'»','«'+first+'»'));
+ assert.equal((await alias.turn()).status,409,'same-named children cannot be selected as the root');
+ assert.equal(await financeHash(user),before);
+ await within(user,db=>amend(db,{kind:'category',id:childA,patch:{name:renamed}}));
+ const stale=await open.turn();assert.equal(stale.status,409);assert.equal((await stale.json()).answer,undefined);
+ assert.doesNotMatch((await open.shown())?.answer.text??'',/Маршруты:|₽/u);
+ const next=await pin(),latest=await (await next.turn()).json();
+ assert.match(latest.answer.text,/Новые маршруты/u);
+ const expenseFile=known.files.find(id=>id!==known.emptyFile);assert.ok(expenseFile);
+ await within(user,db=>amend(db,{kind:'cancel_import',batchId:known.batch,fileId:expenseFile}));
+ const revoked=await next.turn();assert.equal(revoked.status,409);assert.equal((await revoked.json()).answer,undefined);
+ assert.equal(await next.shown(),null,'source withdrawal physically retires this derived transcript');
+ assert.deepEqual([legacyCalls,mockCalls],providers);
+ for(const id of [open.body.id,alias.body.id,next.body.id])assert.equal(await reservations(id),0);
+});
+
 test('unchanged B085 category children read and replay signed owned metadata without financial access',async t=>{
  const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-evidence-and-transfer-scope.json',import.meta.url));
  assert.equal(createHash('sha256').update(raw).digest('hex'),'2e82d3eefa0ee03eee124c174152aa1f69e24f7e9541ccb20c36a519d371a7ec');

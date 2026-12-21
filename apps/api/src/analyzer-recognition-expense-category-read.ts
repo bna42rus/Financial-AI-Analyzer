@@ -14,7 +14,7 @@ import {pgRevision} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import {withOperationsDatasetGraph} from './operations.ts';
 import {recognitionExpenseCategoryLineage} from './analyzer-recognition-expense-category-lineage.ts';
-import {observedExpenseSubcategoryGroups} from './analyzer-recognition-subcategory-breakdown-display.ts';
+import {expenseSubcategoryTerminalSums,observedExpenseSubcategoryGroups} from './analyzer-recognition-subcategory-breakdown-display.ts';
 import type {ExpenseSubcategoryGroup} from './analyzer-recognition-subcategory-breakdown-display.ts';
 
 export const expenseCategoryDisplayVersion='cashneuro-recognition-expense-category-display/1';
@@ -96,7 +96,9 @@ export async function readRecognitionExpenseCategory(context:Context,budget:Reco
       selected.subcategoryId!==subcategory?.id||selected.grouping!==(breakdown?'subcategory':undefined)||selected.from!==range.from||
       selected.through!==range.through||selected.sum!==sum||selected.operationIds.length!==analysis.count||
       !Number.isSafeInteger(analysis.count)||analysis.count<1)return unavailable('selection_unverified');
-   const groups=breakdown?observedExpenseSubcategoryGroups(result,sum,category.id,dataset.state.categories):null;
+   const partition=breakdown?expenseSubcategoryTerminalSums(dataset.operations,selected.operationIds,selected.terminals,
+    {categoryId:category.id,...range},budget):null;
+   const groups=partition?observedExpenseSubcategoryGroups(result,sum,category.id,dataset.state.categories,partition):null;
    if(breakdown&&!groups)return unavailable('selection_unverified');
    const dependencies=recognitionExpenseCategoryLineage(selected.operationIds,selected.terminals,graph.links,dataset.state.links,budget);
    if(!dependencies)return unavailable('selection_unverified');
