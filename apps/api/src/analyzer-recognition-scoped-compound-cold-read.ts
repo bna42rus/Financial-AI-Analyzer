@@ -40,6 +40,20 @@ type Input=Readonly<{pool:Pool;provider:AssistantProvider;key:Uint8Array;grant:R
  authorize:(db:PoolClient)=>Promise<void>}>;
 type Scope=Readonly<Omit<Input['request'],'id'>&{ownerId:string}>;
 type BudgetedInput=Readonly<Input&{monthlyCost:SyntheticSharedMonthlyCostGrant}>;
+type ExactEnrolledSource=Readonly<{expectedSourceDigest:string;expectedGlobalRevision:number}>;
+type ExactBudgetedInput=Readonly<BudgetedInput&ExactEnrolledSource>;
+function exactEnrolledSourceShape(pin:ExactEnrolledSource){
+ return typeof pin.expectedSourceDigest==='string'&&pin.expectedSourceDigest.length===64&&/^[a-f0-9]+$/u.test(pin.expectedSourceDigest)&&
+  Number.isSafeInteger(pin.expectedGlobalRevision)&&pin.expectedGlobalRevision>=0;
+}
+/** Bind the fixture's exact enrolled request to an already authenticated
+ * source and global revision. This equality is NOT receipt, authority,
+ * scope, or access authentication. No raw original is accepted or returned. */
+export function matchesSyntheticBudgetedScopedCompoundEnrolledSource(pin:ExactEnrolledSource,
+ signed:{sourceDigest:string;globalRevision:number}){
+ return exactEnrolledSourceShape(pin)&&pin.expectedSourceDigest===signed.sourceDigest&&pin.expectedGlobalRevision===signed.globalRevision;
+}
+
 const uuid=(x:unknown):x is string=>typeof x==='string'&&x.length===36&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(x);
 const record=(o:unknown,keys:readonly string[]):o is Record<string,any>=>!!o&&typeof o==='object'&&Object.getPrototypeOf(o)===Object.prototype&&
  Reflect.ownKeys(o).length===keys.length&&keys.every(k=>{
@@ -50,12 +64,12 @@ const record=(o:unknown,keys:readonly string[]):o is Record<string,any>=>!!o&&ty
  * No normal HTTP route, executor, execution claim, commerce write, transport
  * or fallback. A 'received' charge, saved text, live WeakMap proof, or a
  * valid storage signature is not sufficient on its own. */
-async function readScopedCompoundPublicationLocked(db:PoolClient,arg:Input,monthlyCost?:SyntheticSharedMonthlyCostGrant){
+async function readScopedCompoundPublicationLocked(db:PoolClient,arg:Input,monthlyCost?:SyntheticSharedMonthlyCostGrant,exactSource?:ExactEnrolledSource){
  const {pool,provider,key,grant,ownerId,request,authorize}=arg, {id,chatId,chatEpoch,generation}=request;
  if(![id,chatId,chatEpoch,generation].every(uuid)||!(db instanceof Client)||
     !(key instanceof Uint8Array)||key.byteLength!==32)return null;
  const isolated=readRecognitionNativeScopedDurableGrant(grant,pool,provider,ownerId,id);
- if(!isolated||isolated.mode!=='replay_only'||
+ if(!isolated||isolated.mode!=='replay_only'||exactSource&&(!monthlyCost||!exactEnrolledSourceShape(exactSource))||
    monthlyCost!==undefined&&!isSyntheticBudgetedScopedCompoundCostGrant(monthlyCost,provider,pool,ownerId))return null;
  const scope:Scope={ownerId,chatId,chatEpoch,generation},deadline=performance.now()+8000;
  const budget=recognitionWorkBudget(deadline,()=>performance.now());
@@ -124,6 +138,13 @@ async function readScopedCompoundPublicationLocked(db:PoolClient,arg:Input,month
   if(!deps.length||!statementFiles.length||!matchesRecognitionPublication(signed.publication,{requestId:id,requestFingerprint,sourceDigest,
    scope,basisDigest,planDigest:m.outerPlanDigest,resultDigest:recognitionDigest(capsule),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles})},key))return null;
+
+  // Existing C10 has authenticated the exact budgeted writer purpose,
+  // receipt, request fingerprint and original source digest on these locked
+  // rows. A new listening process may enroll only those exact same bytes.
+  // Never check an incoming text hint to choose or switch a replay mode.
+  if(exactSource&&!matchesSyntheticBudgetedScopedCompoundEnrolledSource(exactSource,
+    {sourceDigest,globalRevision:body.globalRevision}))return null;
   await reader.checkDependencies(db,deps);
 
   // Recreate only the authorized original clause, digest and acceptance
@@ -180,13 +201,13 @@ async function readScopedCompoundPublicationLocked(db:PoolClient,arg:Input,month
 export function readSyntheticScopedCompoundPublicationLocked(db:PoolClient,arg:Input){
  return readScopedCompoundPublicationLocked(db,arg);
 }
-async function readScopedCompoundPublication(arg:Input,monthlyCost?:SyntheticSharedMonthlyCostGrant){
+async function readScopedCompoundPublication(arg:Input,monthlyCost?:SyntheticSharedMonthlyCostGrant,exactSource?:ExactEnrolledSource){
  if(!uuid(arg.request.id)||readRecognitionNativeScopedDurableGrant(arg.grant,arg.pool,arg.provider,arg.ownerId,arg.request.id)?.mode!=='replay_only')return null;
  const db=await arg.pool.connect();let destroy=false;
  try{
   await db.query('BEGIN');
   await db.query("SELECT set_config('app.user_id',$1,true),set_config('lock_timeout','4s',true),set_config('statement_timeout','8s',true)",[arg.ownerId]);
-  const result=await readScopedCompoundPublicationLocked(db,arg,monthlyCost);
+  const result=await readScopedCompoundPublicationLocked(db,arg,monthlyCost,exactSource);
   await db.query('COMMIT');return result;
  }catch(error){try{await db.query('ROLLBACK');}catch{destroy=true;}throw error;}
  finally{db.release(destroy);}
@@ -197,4 +218,13 @@ export function readSyntheticScopedCompoundPublication(arg:Input){
 export async function readSyntheticBudgetedScopedCompoundPublication(arg:BudgetedInput){
  if(!isSyntheticBudgetedScopedCompoundCostGrant(arg.monthlyCost,arg.provider,arg.pool,arg.ownerId))return null;
  return readScopedCompoundPublication(arg,arg.monthlyCost);
+}
+
+/** D59 exact local endpoint only. The caller takes both pins from the
+ * installed server case, never HTTP fields. The existing older routines
+ * deliberately keep their signatures and are not an alternate/fallback. */
+export async function readSyntheticBudgetedScopedCompoundPublicationForExactSource(arg:ExactBudgetedInput){
+ const pin=Object.freeze({expectedSourceDigest:arg.expectedSourceDigest,expectedGlobalRevision:arg.expectedGlobalRevision});
+ if(!exactEnrolledSourceShape(pin)||!isSyntheticBudgetedScopedCompoundCostGrant(arg.monthlyCost,arg.provider,arg.pool,arg.ownerId))return null;
+ return readScopedCompoundPublication(arg,arg.monthlyCost,pin);
 }

@@ -16,18 +16,20 @@ import type {AssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {HttpError,type Config} from '../src/types.ts';
 
 export const budgetedScopedCompoundPath='/__test/cashneuro/budgeted-scoped-compound';
-type Request=Readonly<{id:string;chatId:string;chatEpoch:string;generation:string;globalRevision:number;text:string}>;
+export type BudgetedScopedFixtureRequest=Readonly<{id:string;chatId:string;chatEpoch:string;generation:string;globalRevision:number;text:string}>;
+type Request=BudgetedScopedFixtureRequest;
 type Denial='AI_USER_COST_EXHAUSTED'|'AI_COST_RECONCILIATION_REQUIRED';
 type Entry=Readonly<{request:Request;script:Readonly<{reply:string}|{deliveryUnknown:true}|{replayOnly:true}>;
  observeDispatch?:(count:number,publicWire:string)=>void|Promise<void>;observeDenial?:(code:Denial)=>void}>;
-type Registration=Readonly<{ownerId:string;sessionId:string;provider:AssistantProvider;monthlyCost:SyntheticSharedMonthlyCostGrant;
- runtime:RecognitionHttpTestRuntime;entries:readonly Entry[]}>;
+export type BudgetedScopedFixtureScope=Readonly<{ownerId:string;sessionId:string;provider:AssistantProvider;monthlyCost:SyntheticSharedMonthlyCostGrant;
+ runtime:RecognitionHttpTestRuntime}>;
+type Registration=Readonly<BudgetedScopedFixtureScope&{entries:readonly Entry[]}>;
 const loopback='127.0.0.1';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const actor=/^synthetic-scoped-concept-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const deny=()=>new TypeError('ISOLATED_BUDGETED_SCOPED_FORBIDDEN');
 const bodyKeys=['id','chatId','chatEpoch','generation','globalRevision','text'] as const;
-function exactRequest(x:unknown):x is Request{
+export function exactBudgetedScopedFixtureRequest(x:unknown):x is Request{
  if(!x||typeof x!=='object'||Object.getPrototypeOf(x)!==Object.prototype||Reflect.ownKeys(x).length!==bodyKeys.length||
    !bodyKeys.every(k=>{const d=Object.getOwnPropertyDescriptor(x,k);return !!d?.enumerable&&Object.hasOwn(d,'value');}))return false;
  const r=x as Request;
@@ -35,11 +37,9 @@ function exactRequest(x:unknown):x is Request{
   Number.isSafeInteger(r.globalRevision)&&r.globalRevision>=0&&typeof r.text==='string'&&!!r.text.trim()&&Buffer.byteLength(r.text)<=4096;
 }
 
-/** Mount on the canonical test listener before listen(), never from server.ts.
- * The ordinary native endpoint remains a separate installed authority on that
- * listener. No caller-supplied mode, token, header or text hint enrolls a slot. */
-export async function installBudgetedScopedCompoundHttpFixture(app:FastifyInstance,config:Config,registration:Registration){
- const {pool,wrappingKey,origin,baseURL,authSecret,environment,profile}=config,{ownerId,sessionId,provider,monthlyCost,runtime,entries}=registration;
+/** Reused only by local disposable transports. This is not a request grant. */
+export async function attestBudgetedScopedFixtureScope(app:FastifyInstance,config:Config,registration:BudgetedScopedFixtureScope){
+ const {pool,wrappingKey,origin,baseURL,authSecret,environment,profile}=config,{ownerId,sessionId,provider,monthlyCost,runtime}=registration;
  const pg=(pool as typeof pool&{options?:{host?:string;database?:string;connectionString?:unknown;stream?:unknown;Client?:unknown}}).options;
  let front:URL;
  try{front=new URL(origin);}catch{throw deny();}
@@ -49,18 +49,28 @@ export async function installBudgetedScopedCompoundHttpFixture(app:FastifyInstan
    origin!==baseURL||front.origin!==origin||front.protocol!=='http:'||front.hostname!==loopback||
    Number(front.port)<1024||Number(front.port)>65535||authSecret.length<32||!Buffer.isBuffer(wrappingKey)||wrappingKey.byteLength!==32||
    pg?.host!==loopback||typeof pg.database!=='string'||!/^finance_security_test_[0-9a-f]{16}$/u.test(pg.database)||
-   pg.connectionString!==undefined||pg.stream!==undefined||pg.Client!==undefined||
-   !Array.isArray(entries)||!entries.length||entries.length>16)throw deny();
+   pg.connectionString!==undefined||pg.stream!==undefined||pg.Client!==undefined)throw deny();
  const snapshot=Object.freeze({pool,wrappingKey:Buffer.from(wrappingKey),origin,baseURL,environment,profile,authSecret});
  const {rows:[db]}=await pool.query(`SELECT current_database() AS database,current_user AS role,session_user AS session_role,
   host(inet_server_addr()) AS server,host(inet_client_addr()) AS client,current_setting('listen_addresses') AS listen,
   current_setting('server_version_num') AS version,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`);
  if(db?.database!==pg.database||db.role!=='finance_api'||db.session_role!=='finance_api'||db.server!==loopback||
     db.client!==loopback||db.listen!==loopback||!/^18[0-9]{4}$/u.test(db.version)||db.rolsuper!==false||db.rolbypassrls!==false)throw deny();
+ return snapshot;
+}
+
+/** Mount on the canonical test listener before listen(), never from server.ts.
+ * The ordinary native endpoint remains a separate installed authority on that
+ * listener. No caller-supplied mode, token, header or text hint enrolls a slot. */
+export async function installBudgetedScopedCompoundHttpFixture(app:FastifyInstance,config:Config,registration:Registration){
+ const {ownerId,sessionId,provider,monthlyCost,entries}=registration;
+ if(!Array.isArray(entries)||!entries.length||entries.length>16)throw deny();
+ const snapshot=await attestBudgetedScopedFixtureScope(app,config,registration);
+ const {pool,origin}=snapshot;
  const slots=new Map<string,{request:Request;grant:NonNullable<ReturnType<typeof createRecognitionNativeScopedDurableGrant>>;
   replay:boolean;attempted:boolean;observeDenial?:Entry['observeDenial']}>();
  for(const {request,script,observeDispatch,observeDenial} of entries){
-  if(!exactRequest(request)||slots.has(request.id)||observeDispatch!==undefined&&typeof observeDispatch!=='function'||
+  if(!exactBudgetedScopedFixtureRequest(request)||slots.has(request.id)||observeDispatch!==undefined&&typeof observeDispatch!=='function'||
     observeDenial!==undefined&&typeof observeDenial!=='function')throw deny();
   const grant=createRecognitionNativeScopedDurableGrant(pool,provider,ownerId,request.id,script,observeDispatch);
   if(!grant)throw deny();
@@ -80,7 +90,7 @@ export async function installBudgetedScopedCompoundHttpFixture(app:FastifyInstan
     !port||request.headers.host!==loopback+':'+port)return reply.code(404).send({code:'NOT_FOUND'});
   if(request.headers.origin!==origin)return reply.code(403).send({code:'ORIGIN_DENIED'});
   if(request.headers['content-type']?.split(';')[0]!=='application/json')return reply.code(415).send({code:'INVALID_REQUEST'});
-  if(!exactRequest(request.body))return reply.code(404).send({code:'NOT_FOUND'});
+  if(!exactBudgetedScopedFixtureRequest(request.body))return reply.code(404).send({code:'NOT_FOUND'});
   const body=request.body,slot=slots.get(body.id);
   if(!slot||!bodyKeys.every(k=>body[k]===slot.request[k]))return reply.code(404).send({code:'NOT_FOUND'});
   const authorize=withNextPublicationSession(connection=>checkSession(connection,request),ownerId,sessionId);
