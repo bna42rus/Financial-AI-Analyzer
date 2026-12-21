@@ -23,6 +23,7 @@ import type { RecognitionPresentationEnvelope } from './analyzer-recognition-pre
 import { extractRecognitionEvidence } from './analyzer-recognition-extraction.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { isIssuedRecognitionCatalogSource, isRecognitionCatalogExpenseLabel, isRecognitionCatalogExpenseRoot } from './analyzer-recognition-entity-source.ts';
+import {isIssuedRecognitionCatalogExactExpenseComparisonPair,type RecognitionCatalogExactExpenseComparisonPair} from './analyzer-recognition-entity-source.ts';
 import { pgRevision, recognitionObservedPrefixMaxDays } from './analyzer-recognition-read-contract.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { isIssuedRecognitionExpenseCategoryScope } from './analyzer-recognition-expense-category-scope.ts';
@@ -1049,6 +1050,15 @@ export function readRecognitionQuotedCategorySharePeriod(source:RecognitionExtra
  const full=source.evidence.lexical.filter(x=>x.kind==='entity'&&x.quoted&&x.start===quote.start+1&&x.end===quote.end-1);
  if(full.length!==1||!isRecognitionCatalogExpenseRoot(source,full[0]!,budget))return unresolved('unproved_ledger_comparison_period');
  return readLedgerOperandPeriod(source,basis,segment,budget,false,[quote]);
+}
+/** Calendar-only source interval for a separately issued two-name comparison.
+ * Only these exact already-typed quotes can be detached; the originals stay
+ * intact. Matching a date authorizes no account/category/financial read. */
+export function readRecognitionNamedExpensePairPeriod(source:RecognitionExtractionSource,basis:JsonObject,
+ segment:RecognitionLedgerSegment,pair:RecognitionCatalogExactExpenseComparisonPair,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionCatalogExactExpenseComparisonPair(pair,source)||
+    pair.operands[1].quote.end>=segment.start)return unresolved('unproved_ledger_comparison_period');
+ return readLedgerOperandPeriod(source,basis,segment,budget,false,pair.operands.map(o=>o.quote));
 }
 function readLedgerOperandPeriod(source: RecognitionExtractionSource, basis: JsonObject,
   segment: RecognitionLedgerSegment, budget: RecognitionWorkBudget, standalone:boolean,detachedQuotes:readonly Span[] = []) {

@@ -12,6 +12,7 @@ import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {readStatementCoverageWithLineage} from './import-statement-coverage.ts';
 import {operationsDataset} from './operations.ts';
 import {statementSourceRowsDigest,verifyStatementCalendarReceipt} from './analyzer-statement-calendar-proof.ts';
+import {recognitionLocalConnectionSql} from './analyzer-recognition-local-policy.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
@@ -31,6 +32,7 @@ export type RecognitionLedgerWindows=readonly Manifest[];
 type SourceRow=Readonly<{ordinal:number;accountId:string;operationDate:unknown;postedDate:unknown;currency:string;amountMinor:string}>;
 type Snapshot=Readonly<{statement:Identity;liveRows:readonly SourceRow[];transactions:readonly string[]}>;
 const fixtures=new WeakMap<object,TestTrust>();
+const syntheticTestTrusts=new WeakSet<TestTrust>();
 const archiveFixtures=new WeakMap<AssistantProvider,OperatorStatementArchive>();
 const day=86_400_000;
 const hash=/^[a-f0-9]{64}$(?![\s\S])/u;
@@ -46,7 +48,7 @@ export function attachSyntheticRecognitionCalendar(provider:AssistantProvider,au
  if(!isTestProvider(provider)||fixtures.has(provider.pool)||authority.key.byteLength!==32)
   throw new TypeError('RECOGNITION_SYNTHETIC_CALENDAR_CONFIGURATION_DENIED');
  const testTrust={read:authority.read,key:Uint8Array.from(authority.key),profiles:new Map(authority.profiles)};
- fixtures.set(provider.pool,Object.freeze(testTrust));
+ fixtures.set(provider.pool,Object.freeze(testTrust));syntheticTestTrusts.add(testTrust);
 }
 /** Test project only, exact issued provider, one isolated loopback fixture
  * database. No config knob, network caller or DTO can install an archive.
@@ -265,6 +267,27 @@ async function readLockedWindow(db:PoolClient,basis:WindowBasis,range:Recognitio
   zone:basis.timezone,certificates:fileIds.map(fileId=>({fileId,evidence:certificates.get(fileId)!.digest,
    liveDigest:live.get(fileId)!.statement.sourceStateDigest}))});
  return {assessment,manifest:Object.freeze({...range,digest,fileIds:Object.freeze(fileIds)})};
+}
+
+/** Private same-month comparison only. An account is not a bank or a
+ * permission to read the entire owner's period. Reuse the live calendar
+ * certification, but never a declaration from a wider account set. */
+export async function readSyntheticExactOwnedAccountCalendarWindow(db:PoolClient,basis:WindowBasis,range:DayRange,
+ trust:WindowTrust|undefined,dataset:Dataset,accountId:string){
+ if(!trust||'archiveVersion' in trust||!syntheticTestTrusts.has(trust)||Object.keys(range).length!==2||
+   !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u.test(accountId)||
+   dataset.state.generation!==basis.generation)return null;
+ const owned=await db.query(`SELECT a.id FROM finance.account a JOIN finance.workspace w ON w.user_id=a.user_id
+  WHERE a.user_id=$1 AND w.generation=$2 AND w.revision::text=$3 AND a.id=$4 AND a.merged_into_id IS NULL
+   AND current_database() ~ '^finance_security_test_[0-9a-f]{16}$'
+   AND current_user='finance_api' AND session_user='finance_api'
+   AND current_setting('app.user_id',true)=$1 AND ${recognitionLocalConnectionSql}
+  FOR SHARE OF a,w`,[basis.ownerId,basis.generation,dataset.state.revision,accountId]);
+ if(owned.rowCount!==1)return null;
+ const accounts=dataset.state.accounts.filter(a=>a.id===accountId&&!a.mergedIntoId&&a.analyticsEnabled);
+ if(accounts.length!==1)return null;
+ const scoped={...dataset,state:{...dataset.state,accounts},operations:dataset.operations.filter(o=>o.accountId===accountId)};
+ return readLockedWindow(db,basis,range,trust,scoped);
 }
 
 /** All required visible ledger windows, including both hidden comparison

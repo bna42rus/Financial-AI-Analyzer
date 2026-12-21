@@ -1,4 +1,4 @@
-import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView} from './analyzer-recognition-read-contract.ts';
+import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
@@ -155,6 +155,7 @@ type Runtime = Readonly<{
   writeProtectedLedgerViews?:true;
   writeCategoryComparisonView?:true;
   writeCategoryComparisonHistoryView?:true;
+  writeExpenseEntityComparisonView?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
   writeOwnedChoiceClarification?:true;writeCoordinatedLedgerChoice?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
@@ -188,7 +189,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeProtectedLedgerViews?:true;writeCategoryComparisonView?:true;writeCategoryComparisonHistoryView?:true;writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
+  options?: Readonly<{writeProtectedLedgerViews?:true;writeCategoryComparisonView?:true;writeCategoryComparisonHistoryView?:true;writeExpenseEntityComparisonView?:true;writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
     writeOwnedChoiceClarification?:true;writeCoordinatedLedgerChoice?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
@@ -221,6 +222,9 @@ export function createRecognitionHttpTestRuntime(
   if(options&&'writeProtectedLedgerViews' in options&&
     (mock||Reflect.ownKeys(options).some(key=>(key!=='writeProtectedLedgerViews'&&key!=='writeOwnedChoiceClarification')||
      Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeExpenseEntityComparisonView' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeExpenseEntityComparisonView')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
@@ -270,6 +274,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeProtectedLedgerViews===true?{writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeCategoryComparisonView===true?{writeCategoryComparisonView:true as const,writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeCategoryComparisonHistoryView===true?{writeCategoryComparisonHistoryView:true as const,writeProtectedLedgerViews:true as const}:{}),
+    ...(otherOptions?.writeExpenseEntityComparisonView===true?{writeExpenseEntityComparisonView:true as const,writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeLoanTermsClarification===true?{writeLoanTermsClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(otherOptions?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
@@ -881,7 +886,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         protectedLedgerView=await context.readProtectedLedgerView(source,frame.basis,budget);
         if(!protectedLedgerView||(protectedLedgerView.receipt.view===recognitionProtectedCategoryComparisonView)!==
          (runtime.writeCategoryComparisonView===true)||(protectedLedgerView.receipt.view===recognitionProtectedCategoryHistoryView)!==
-         (runtime.writeCategoryComparisonHistoryView===true))return refused();
+         (runtime.writeCategoryComparisonHistoryView===true)||(protectedLedgerView.receipt.view===recognitionProtectedExpenseEntityComparisonView)!==
+         (runtime.writeExpenseEntityComparisonView===true))return refused();
         return {...sourceReceipt,partition:'exact_partition',branches:[{id:'request',mode:'view',nodes:[],facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'true',sourceIntact:true,effect:false,
           modelPermitted:false,budgetAvailable:false,

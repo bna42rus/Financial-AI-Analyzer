@@ -58,7 +58,7 @@ async function emptyCertificates(db:PoolClient,owner:string,authority:Calendar,w
  return seeds.map(s=>s.fileId).sort();
 }
 
-export async function setupCategoryComparisonHttp(t:TestContext){
+export async function setupIsolatedComparisonHttp(t:TestContext){
  await isolatedSyntheticCreditPostgres();
  const pg=await postgresFixture(),owner=actor(),foreign=actor();
  const apps=new Set<Awaited<ReturnType<typeof createServer>>>();
@@ -69,6 +69,20 @@ export async function setupCategoryComparisonHttp(t:TestContext){
   projectId:'test/d53-immutable-category-comparison',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'25',
  });
  const warm=provider(),calendar=syntheticRecognitionCalendar(warm);
+ const config:Config={profile:'finance',pool:pg.finance,environment:'test',baseURL:origin,origin,authSecret:token(),wrappingKey:randomBytes(32),
+  assistantProvider:warm};
+ async function start(runtime:Runtime,p=warm,subject=owner,port=0){
+  const app=await createServer({...config,assistantProvider:p,analyzerNextEmails:[subject.email]},runtime);apps.add(app);
+  const target=await app.fastify.listen({host:address,port});
+  assert.equal(new URL(target).hostname,address);
+  return {target,post:(path:string,body:object,cookie='')=>post(target,path,body,cookie),
+   close:async()=>{await app.close();apps.delete(app);}};
+ }
+ return {pg,owner,foreign,provider,warm,calendar,start,outbound:()=>outbound};
+}
+export async function setupCategoryComparisonHttp(t:TestContext){
+ const live=await setupIsolatedComparisonHttp(t);
+ const {pg,owner,calendar}=live;
  const snapshot=await withinSyntheticCreditActor(pg,owner.id,async db=>{
   const epoch=importEpoch(await financeView(db,owner.id));
   for(const [i,bankId] of ['tbank','sber'].entries())await acceptAccount(db,owner.id,epoch,
@@ -99,16 +113,7 @@ export async function setupCategoryComparisonHttp(t:TestContext){
   const w=await financeView(db,owner.id);
   return {generation:w.generation,ids,base,target,zero,a,b,partial,historicBase,historicTarget};
  });
- const config:Config={profile:'finance',pool:pg.finance,environment:'test',baseURL:origin,origin,authSecret:token(),wrappingKey:randomBytes(32),
-  assistantProvider:warm};
- async function start(runtime:Runtime,p=warm,subject=owner,port=0){
-  const app=await createServer({...config,assistantProvider:p,analyzerNextEmails:[subject.email]},runtime);apps.add(app);
-  const target=await app.fastify.listen({host:address,port});
-  assert.equal(new URL(target).hostname,address);
-  return {target,post:(path:string,body:object,cookie='')=>post(target,path,body,cookie),
-   close:async()=>{await app.close();apps.delete(app);}};
- }
- return {pg,owner,foreign,provider,warm,calendar,snapshot,start,outbound:()=>outbound};
+ return {...live,snapshot};
 }
 async function post(target:string,path:string,body:object,cookie=''):Promise<Wire>{
  const request=await fetch(target+path,{method:'POST',signal:AbortSignal.timeout(10_000),redirect:'error',

@@ -109,6 +109,58 @@ export function isRecognitionCatalogExpenseRoot(source: RecognitionExtractionSou
   return source.evidence.lexical.includes(occurrence);
 }
 
+type ComparisonPairRole='account'|'category';
+type ComparisonEntity=Readonly<{id:string;name:string;quote:Span}>;
+export type RecognitionCatalogExactExpenseComparisonPair=Readonly<{
+ role:ComparisonPairRole;operands:readonly[ComparisonEntity,ComparisonEntity];
+}>;
+const expenseComparisonPairs=new WeakMap<RecognitionCatalogExactExpenseComparisonPair,RecognitionExtractionSource>();
+const comparisonUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u;
+
+/** Exact label metadata for both physically quoted operands only. The caller
+ * separately proves the shared/repeated role in the enclosing request. A
+ * unique hit of a different role, a full-span folded collision, a child,
+ * an income category, a short alias or any unquoted entity is not a match. */
+export function bindRecognitionCatalogExactExpenseComparisonPair(source:RecognitionExtractionSource,role:ComparisonPairRole,
+ budget:RecognitionWorkBudget):RecognitionCatalogExactExpenseComparisonPair|null{
+ const table=authorizedNames.get(source),{syntax,lexical,text}=source.evidence;
+ if(!table||!isIssuedRecognitionCatalogSource(source)||syntax.length!==2)return null;
+ const [first,second]=syntax;
+ if(first?.kind!=='quote'||second?.kind!=='quote'||first.end>=second.start)return null;
+ try{
+  const subjects=[new Map<string,Entity>(),new Map<string,Entity>()] as const;
+  const quotes=[first,second] as const;
+  for(const hit of lexical){
+   budget.tick();
+   if(hit.kind!=='entity')continue;
+   const i=quotes.findIndex(q=>hit.start>q.start&&hit.end<q.end);
+   if(!hit.quoted||!hit.entityRef||i<0)return null;
+   const q=quotes[i]!;
+   if(hit.start!==q.start+1||hit.end!==q.end-1)continue;
+   if(hit.key!==role)return null;
+   const item=table.get(role)?.get(hit.entityRef);
+   if(!item)return null;
+   subjects[i]!.set(item.id,item);
+  }
+  function exact(i:0|1):ComparisonEntity|null{
+   const q=quotes[i],hits=subjects[i],item=hits.size===1?hits.values().next().value!:null;
+   const name=text.slice(q.start+1,q.end-1);
+   if(!item?.exactName||item.name!==name||!comparisonUuid.test(item.id)||
+      role==='category'&&(item.parentId||item.financeRole!=='expense')||!name||name!==name.trim()||name.length>120||
+      comparisonUuid.test(name)||/[\p{Cc}\p{Cf}]/u.test(name))return null;
+   return {id:item.id,name,quote:{start:q.start,end:q.end}};
+  }
+  const a=exact(0),b=exact(1);
+  if(!a||!b||a.id===b.id)return null;
+  const pair=freezeRecognitionValue({role,operands:[a,b] as const});
+  expenseComparisonPairs.set(pair,source);
+  return pair;
+ }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+export function isIssuedRecognitionCatalogExactExpenseComparisonPair(pair:RecognitionCatalogExactExpenseComparisonPair,source:RecognitionExtractionSource){
+ return expenseComparisonPairs.get(pair)===source&&isIssuedRecognitionCatalogSource(source);
+}
+
 /** Source-side witness for a registered role followed by an exact quoted
  * canonical name. Not a task, positive filter, or permit. The authorization
  * and source fences must still hold when an ID is materialized by C04. */

@@ -1,4 +1,4 @@
-import {isRecognitionResultExplanationView,recognitionResultExplanationOwner,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionResultExplanationView,recognitionResultExplanationOwner,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView} from './analyzer-recognition-read-contract.ts';
 import {ownedChoiceMarked,validOwnedChoiceExpected,allowedOwnedOperationListAnswer} from './analyzer-recognition-owned-choice.ts';
 import type {RecognitionOwnedChoiceGrant,OwnedChoiceRecord,RecognitionOwnedChoiceParent} from './analyzer-recognition-owned-choice.ts';
 import {hasLedgerRefresh,ledgerRefreshKeepsRecipe,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
@@ -122,6 +122,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeProtectedLedgerViews?:true;
  writeCategoryComparisonView?:true;
  writeCategoryComparisonHistoryView?:true;
+ writeExpenseEntityComparisonView?:true;
  writeDepositCapitalizationEdit?:true;
  writePercentageBaseEdit?:true;
  allowFreshCalculatorTopic?:true;
@@ -401,10 +402,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   recognitionOriginalPreserved&&!!calendarTrust;
  const writesCategoryComparisonHistoryView=writesProtectedLedgerViews&&transport?.writeCategoryComparisonHistoryView===true&&
   recognitionOriginalPreserved&&!!calendarTrust&&!writesCategoryComparisonView;
+ const writesExpenseEntityComparisonView=writesProtectedLedgerViews&&transport?.writeExpenseEntityComparisonView===true&&
+  recognitionOriginalPreserved&&!!calendarTrust&&!writesCategoryComparisonView&&!writesCategoryComparisonHistoryView;
  if(transport?.writeCategoryComparisonView&&!writesCategoryComparisonView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  if(transport?.writeCategoryComparisonHistoryView&&!writesCategoryComparisonHistoryView)return fail('AI_CHAT_PROTOCOL_CHANGED');
+ if(transport?.writeExpenseEntityComparisonView&&!writesExpenseEntityComparisonView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  const permitsProtectedView=(expected:Expected)=>writesProtectedLedgerViews&&validProtectedLedgerViewExpected(expected)&&
-  permitsRecognitionProtectedLedgerMode(expected.protectedLedgerView,writesCategoryComparisonView,writesCategoryComparisonHistoryView);
+  permitsRecognitionProtectedLedgerMode(expected.protectedLedgerView,writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView);
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesPercentageEdit=!!publication&&transport?.writePercentageBaseEdit===true&&transport.certificate===null&&
@@ -421,7 +425,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const ownedChoiceApi=writesOwnedChoice?await import('./analyzer-recognition-owned-choice.ts'):undefined;
  const writesExplicitRelativeCivil=!deterministic&&provider?.environment==='test'&&
   transport?.writeExplicitRelativeCivilComparison===true&&transport.certificate===null;
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil,writesProtectedLedgerViews,writesCoordinatedLedgerChoice,writesCategoryComparisonView,writesCategoryComparisonHistoryView);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil,writesProtectedLedgerViews,writesCoordinatedLedgerChoice,writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
  // Conservative cheap filter before loading the separate C04 interpreter.
@@ -901,7 +905,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     if(finalSession&&old.state==='completed')await finalSession(db);
     if((ownedChoiceMarked(old.expected)||writesCoordinatedLedgerChoice)&&!permitsOwnedChoice(old.expected))
      return fail('AI_CHAT_PROTOCOL_CHANGED');
-    if((writesCategoryComparisonView||old.expected.protectedLedgerView===recognitionProtectedCategoryComparisonView||
+    if((writesCategoryComparisonView||writesExpenseEntityComparisonView||old.expected.protectedLedgerView===recognitionProtectedExpenseEntityComparisonView||
+        old.expected.protectedLedgerView===recognitionProtectedCategoryComparisonView||
         old.expected.protectedLedgerView===recognitionProtectedCategoryHistoryView)&&!permitsProtectedView(old.expected))
      return fail('AI_CHAT_PROTOCOL_CHANGED');
     if(old.state==='completed'&&deterministic&&isSyntheticRecognitionCandidateRuntime(deterministic))
@@ -1422,13 +1427,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }
    // An editable first-turn admission error, not a signed pending question.
    // The role is unknowable from a catalog hit; no financial read or run is opened.
-   if(writesProtectedLedgerViews&&!writesCategoryComparisonView&&!writesCategoryComparisonHistoryView&&recognitionOriginalPreserved&&!checkpoint&&!count&&!gap&&!Object.keys(global.filter).length&&
+   if(writesProtectedLedgerViews&&!writesCategoryComparisonView&&!writesCategoryComparisonHistoryView&&!writesExpenseEntityComparisonView&&recognitionOriginalPreserved&&!checkpoint&&!count&&!gap&&!Object.keys(global.filter).length&&
     (await import('./analyzer-recognition-named-category-share-source.ts')).needsRecognitionNamedShareRestatement(
      body.text,calendar.currentDate,now.timezone,recognitionWorkBudget(performance.now()+1000)))
     return fail('ANALYZER_SHARE_NAME_ROLE_REQUIRED');
    // No implicit routing or fallback: an exclusive private comparison
    // runtime goes through the full catalog-source proof for every turn.
-   const candidateView=writesCategoryComparisonView?recognitionProtectedCategoryComparisonView:
+   const candidateView=writesExpenseEntityComparisonView?recognitionProtectedExpenseEntityComparisonView:
+    writesCategoryComparisonView?recognitionProtectedCategoryComparisonView:
     writesCategoryComparisonHistoryView?(await import('./analyzer-recognition-exact-category-comparison-history-source.ts'))
      .potentialRecognitionExactCategoryComparisonHistorySource(body.text)?recognitionProtectedCategoryHistoryView:null:
     writesProtectedLedgerViews&&potentialProtectedLedgerView(body.text);
@@ -1554,7 +1560,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const requiresResultExplanationView=isRecognitionResultExplanationView(expected.depositExplanationView);
   const requiresSavedView=requiresLoanScheduleView||requiresCashInspectionView||requiresResultExplanationView;
   const protectedLedgerView=expected.protectedLedgerView;
-  if((Object.hasOwn(expected,'protectedLedgerView')||writesCategoryComparisonView)&&!permitsProtectedView(expected))
+  if((Object.hasOwn(expected,'protectedLedgerView')||writesCategoryComparisonView||writesExpenseEntityComparisonView)&&!permitsProtectedView(expected))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'depositExplanationView')&&(!requiresResultExplanationView||!publication||requiresCashInspectionView||requiresLoanScheduleView||
     requiresEdit||requiresExpense||requiresPlanned||selectedAmount||selectedCategory||expected.clarificationTargetDigest||expected.clarificationProtocol))

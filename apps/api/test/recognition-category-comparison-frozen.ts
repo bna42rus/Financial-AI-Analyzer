@@ -23,3 +23,8 @@ export function readFrozenCategoryGrowthVariant(variant:'baseline'|'conversation
 }
 export function readFrozenCategoryGrowthBaseline(){return readFrozenCategoryGrowthVariant('baseline');}
 export function readFrozenExplicitNamedCategorySibling(){return frozen('standard-ledger-analytical-comparison','independent-expense-slices-baseline',1)[0]!;}
+
+/** Unchanged source bytes only; no fixture values executed or graded. */
+export function readFrozenExpenseOperandComparison(role:'accounts'|'categories',variant:'baseline'|'conversational'|'structural'|'boundary'){
+ return frozen('standard-ledger-analytical-comparison','expenses-two-'+role+'-'+variant,1)[0]!;
+}
