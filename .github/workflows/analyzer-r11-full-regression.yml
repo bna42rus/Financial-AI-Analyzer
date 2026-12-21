@@ -167,6 +167,7 @@ jobs:
             test/analyzer-recognition-scoped-compound-durable-presentation.test.ts \
             test/analyzer-recognition-coordinated-output-choice.test.ts \
             test/analyzer-recognition-coordinated-ledger-choice-record.test.ts \
+            test/analyzer-recognition-expense-category-comparison-display.test.ts \
             test/analyzer-recognition-synthetic-shared-monthly-cost.test.ts \
             test/recognition-synthetic-native-budget-tariff.test.ts
           pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
@@ -182,6 +183,7 @@ jobs:
             test/recognition-scoped-compound-private-cold-postgres.test.ts \
             test/recognition-scoped-compound-http-postgres.test.ts \
             test/recognition-coordinated-ledger-choice-postgres.test.ts \
+            test/recognition-category-comparison-commit-fence-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \
             test/recognition-native-monthly-assistant-postgres.test.ts \
             test/recognition-native-shared-ai-budget-postgres.test.ts

@@ -42,6 +42,13 @@ type Receipt = Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Reference = Parameters<RecognitionPlanPorts['verifyResultBinding']>[1];
 type ExactCategoryPartition=Readonly<{window:DayRange;metric:'expenses';totalMinor:string;rows:readonly RecognitionCategoryIdentityRow[];
   manifestDigest:string;contributorDigest:string;transactionsDigest:string;statementFilesDigest:string}>;
+type CategoryComparisonRootPin=Readonly<{rootId:string;window:DayRange;manifestDigest:string;contributorDigest:string;
+ transactionsDigest:string;statementFilesDigest:string}>;
+export type RecognitionExactExpenseCategoryComparisonEvidence=Readonly<{
+ comparison:NonNullable<ReturnType<typeof compareCompleteRecognitionCategoryPartitions>>;
+ planDigest:string;roots:readonly [CategoryComparisonRootPin,CategoryComparisonRootPin];
+ transactions:readonly string[];statementFiles:readonly string[];
+}>;
 type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutput' | 'verifyIndependentOutput'> & {
   // For the server-side finalizer after successful staging only; never goes on the wire.
   readVerifiedRootLineages(plan: SealedRecognitionPlan, ids: readonly string[]): Promise<ReadonlyMap<string, RootLineage> | null>;
@@ -50,6 +57,10 @@ type Ports = Pick<RecognitionPlanPorts, 'invoke' | 'verifyResult' | 'verifyOutpu
   /** Nonactive comparison evidence. No active runtime supplies the private observation option. */
   readVerifiedExactCategoryComparison(plan:SealedRecognitionPlan,budget:RecognitionWorkBudget):
     Promise<ReturnType<typeof compareCompleteRecognitionCategoryPartitions>>;
+  /** Same exact pair as the detached diagnostic, plus closed ordered pins for
+   * the protected writer. Never returns private category keys to C10. */
+  readVerifiedExactExpenseCategoryComparison(plan:SealedRecognitionPlan,budget:RecognitionWorkBudget):
+    Promise<RecognitionExactExpenseCategoryComparisonEvidence|null>;
   /** Private source evidence, never a new Plan capability, Reference, or public DTO. */
   readVerifiedExactExpenseCategoryPartition(plan:SealedRecognitionPlan,budget:RecognitionWorkBudget):Promise<ExactCategoryPartition|null>;
 
@@ -199,6 +210,17 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
     }
     return true;
   };
+  const readCurrentCategoryPair=async(plan:SealedRecognitionPlan,budget:RecognitionWorkBudget)=>{
+    if(!ownsCategoryPlan(plan,2))return null;
+    const [a,b]=plan.visibleRoots.map((id,i)=>readCategoryReceipt(plan,id,i));
+    if(!a||!b||a.witness.metric!==b.witness.metric||
+      !(a.witness.window.through<b.witness.window.from||b.witness.window.through<a.witness.window.from))return null;
+    return within(async db=>{
+      if(!await recheckCategoryReceipts(db,plan,[a,b],budget)||!ownsCategoryPlan(plan,2))return null;
+      const comparison=compareCompleteRecognitionCategoryPartitions(a.witness,b.witness,budget);
+      return comparison?{comparison,roots:[a,b] as const}:null;
+    });
+  };
   const ports: Ports = {
     async readVerifiedRootLineages(plan, ids) {
       // No new ledger read and only one current access/lease check for every
@@ -237,14 +259,19 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       });
     },
     async readVerifiedExactCategoryComparison(plan,budget){
-      if(!ownsCategoryPlan(plan,2))return null;
-      const [a,b]=plan.visibleRoots.map((id,i)=>readCategoryReceipt(plan,id,i));
-      if(!a||!b||a.witness.metric!==b.witness.metric||
-        !(a.witness.window.through<b.witness.window.from||b.witness.window.through<a.witness.window.from))return null;
-      return within(async db=>{
-        if(!await recheckCategoryReceipts(db,plan,[a,b],budget)||!ownsCategoryPlan(plan,2))return null;
-        return compareCompleteRecognitionCategoryPartitions(a.witness,b.witness,budget);
-      });
+      return (await readCurrentCategoryPair(plan,budget))?.comparison??null;
+    },
+    async readVerifiedExactExpenseCategoryComparison(plan,budget){
+      const current=await readCurrentCategoryPair(plan,budget);
+      if(!current||current.comparison.metric!=='expenses'||!ownsCategoryPlan(plan,2))return null;
+      const {comparison,roots:[a,b]}=current;
+      const pin=({record,witness,lineage}:typeof a):CategoryComparisonRootPin=>({rootId:record.receipt.stepId,window:witness.window,
+        manifestDigest:witness.certified.manifest.digest,contributorDigest:witness.contributorDigest,
+        transactionsDigest:recognitionDigest(lineage.transactions),statementFilesDigest:recognitionDigest(lineage.statements)});
+      const transactions=[...new Set([...a.lineage.transactions,...b.lineage.transactions])].sort();
+      const statementFiles=[...new Set([...a.lineage.statements,...b.lineage.statements])].sort();
+      if(transactions.length>1000||!statementFiles.length||statementFiles.length>1000)return null;
+      return freezeRecognitionValue({comparison,planDigest:plan.planDigest,roots:[pin(a),pin(b)] as const,transactions,statementFiles});
     },
     async invoke(step, execution, sources, plan, budget) {
       const sealedStep = plan.plan.steps.find(candidate => candidate.id === step.id);

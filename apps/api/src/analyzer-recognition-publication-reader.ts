@@ -1,7 +1,7 @@
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
-import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
- recognitionProtectedLedgerDatabaseCurrent,validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
+ recognitionProtectedLedgerDatabaseCurrent,protectedViewAllowsNoTransactions,validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
 import type {ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
 import {recognitionLedgerTotalMetadata,matchesRecognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
@@ -141,7 +141,7 @@ const authorizedOwnedMerchantGroups=new WeakSet<object>();
 export function isAuthorizedOwnedMerchantGroupPublication(value:unknown){
  return !!value&&typeof value==='object'&&authorizedOwnedMerchantGroups.has(value);
 }
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false,categoryComparisonViewEnabled=false){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -162,6 +162,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
   if(Object.hasOwn(expected,'protectedLedgerView')&&(!publication||!protectedLedgerViewsEnabled||deterministic||
+   (expected.protectedLedgerView===recognitionProtectedCategoryComparisonView)!==categoryComparisonViewEnabled||
    !validProtectedLedgerViewExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'recurringHistoryAdapter')&&(!publication||!recurringFixture||
@@ -355,7 +356,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    const r=protectedView.receipt,expected=row.expected;
    if(r.view!==expected.protectedLedgerView||expected.checkpointHead!==(r.parent?.head??null)||expected.checkpointMac!==(r.parent?.mac??null)||
     recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
-    (!deps.length&&r.view!=='ledger_total_operations')||!statementFiles.length||r.transactionsDigest!==recognitionDigest(deps)||
+    (!deps.length&&!protectedViewAllowsNoTransactions(r.view))||!statementFiles.length||r.transactionsDigest!==recognitionDigest(deps)||
     r.statementFilesDigest!==recognitionDigest([...statementFiles].sort())||stored.ledgerWindows||checked.calls.length||
     Object.keys(stored).length!==2||!exactSavedViewQuota(stored.reply.quota)||!await recognitionHasNoCommercialRows(db,userId,row.id)||
     !isDeepStrictEqual(stored.reply.answer,{registryVersion,mode:'deterministic',text:protectedLedgerViewPlaceholder,
@@ -1042,7 +1043,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const prepareLedgerView=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
   basis:JsonObject,parent:Verified|null,budget:Budget)=>{
-  if(!protectedLedgerViewsEnabled||deterministic)return null;
+  if(!protectedLedgerViewsEnabled||deterministic||(view===recognitionProtectedCategoryComparisonView)!==categoryComparisonViewEnabled)
+   return null;
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);
   const exactTotal=view==='ledger_total_operations'&&parent?protectedLedgerTotalOrigin(parent):null;
   try{return await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget,exactTotal);}

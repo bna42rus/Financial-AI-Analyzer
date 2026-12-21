@@ -68,10 +68,12 @@ export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
 export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash_shortage_days'||v==='cash_minimum_opening';
 export const recognitionLoanScheduleView='loan_payment_interest_chart' as const;
 export const recognitionProtectedSubcategoryView='expense_subcategory_breakdown' as const;
-export type RecognitionProtectedLedgerView='named_expense_category_share'|'selected_merchant_operations'|'merchant_report_total_operations'|'ledger_total_operations'|typeof recognitionProtectedSubcategoryView;
+export const recognitionProtectedCategoryComparisonView='expense_category_period_comparison' as const;
+export type RecognitionProtectedLedgerView='named_expense_category_share'|'selected_merchant_operations'|'merchant_report_total_operations'|
+ 'ledger_total_operations'|typeof recognitionProtectedSubcategoryView|typeof recognitionProtectedCategoryComparisonView;
 export const isRecognitionProtectedLedgerView=(value:unknown):value is RecognitionProtectedLedgerView=>
  value==='named_expense_category_share'||value==='selected_merchant_operations'||value==='merchant_report_total_operations'||value==='ledger_total_operations'||
- value===recognitionProtectedSubcategoryView;
+ value===recognitionProtectedSubcategoryView||value===recognitionProtectedCategoryComparisonView;
 export type RecognitionLoanScheduleView=typeof recognitionLoanScheduleView;
 export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
 export const recognitionSectionChainRestoreVersion='cashneuro-recognition-section-chain-restore/1' as const;
