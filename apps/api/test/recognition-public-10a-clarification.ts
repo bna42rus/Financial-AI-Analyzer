@@ -8,6 +8,7 @@ import {recognitionCheckpointVersion,isRecognitionCheckpoint,loanTermsGapVersion
 import type {RecognitionCheckpoint} from '../src/analyzer-recognition-read-contract.ts';
 import {loanTwoConfirmationsNotice} from '../src/analyzer-recognition-loan-two-confirmations.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
+import {loanGapInformationNotice} from '../src/analyzer-recognition-loan-terms-information.ts';
 type Capture=Awaited<ReturnType<Awaited<ReturnType<typeof beginLocalRecognitionHttpObservation>>>>;
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
 export type ObservedQuestion=Readonly<{scope:Scope;globalRevision:number;checkpoint:RecognitionCheckpoint;sourceDigest:string;targetDigest:string}>;
@@ -15,7 +16,7 @@ const denied=():never=>{throw Error('PUBLIC_10A_CLARIFICATION_UNVERIFIED');};
 export function possiblePublic10aClarification(c:Capture){
  const a=c.evidence.visibleResponse.body.answer;
  return a.mode==='clarification'&&(a.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED'||
-  a.notice?.code==='ANALYZER_LOAN_CURRENCY_REQUIRED'||a.notice?.code===loanTwoConfirmationsNotice);
+  a.notice?.code==='ANALYZER_LOAN_CURRENCY_REQUIRED'||a.notice?.code===loanGapInformationNotice||a.notice?.code===loanTwoConfirmationsNotice);
 }
 export async function inspectPublic10aClarification(db:PoolClient,key:Uint8Array,c:Capture,previous:ObservedQuestion|null){
  if(!possiblePublic10aClarification(c))return null;
@@ -47,7 +48,7 @@ export async function inspectPublic10aClarification(db:PoolClient,key:Uint8Array
   !same(child.stored.reply,body)||child.stored.staged.execution!==null||child.stored.staged.planDigest!==null||
   !same(child.stored.staged.outcomes,j.outcomes))return denied();
  await reader.guardGlobal(db,child.expected,child.inputGlobal);
- if(body.answer.notice?.code!=='ANALYZER_LOAN_CURRENCY_REQUIRED'){
+ if(body.answer.notice?.code!=='ANALYZER_LOAN_CURRENCY_REQUIRED'&&body.answer.notice?.code!==loanGapInformationNotice){
   const target=reader.loanTermsParent(child);
   if(previous||!target||!same(active,pin)||!same(target.checkpoint,pin))return denied();
   return {scope,globalRevision:r.globalRevision,checkpoint:pin,sourceDigest:child.recordedSourceDigest,targetDigest:target.digest};
@@ -58,6 +59,6 @@ export async function inspectPublic10aClarification(db:PoolClient,key:Uint8Array
   !await reader.loanTermsPredecessorLive(db,child))return denied();
  const origin=await reader.readPublicationHead(db,active);
  if(!origin||origin.recordedSourceDigest!==previous.sourceDigest)return denied();
- // A currency prompt does not consume or replace the original question.
+ // A currency prompt or explanation of the actual open fields does not consume or replace the original question.
  return previous;
 }

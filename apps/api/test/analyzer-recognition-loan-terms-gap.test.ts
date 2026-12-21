@@ -155,3 +155,23 @@ test('a persisted clone cannot mint a C06 proof; exact authorized original reiss
  retireRecognitionExtractionSource(original);
  assert.ok(!isIssuedRecognitionLoanTermsResolution(x.result.result,x.source));
 });
+
+
+test('a whole meta-question targets only the missing signed roles; it cannot change loan terms or run a calculator',()=>{
+ const one=pending('Кредит 120000 рублей на 12 месяцев'),several=pending('Кредит на 15 лет');
+ for(const [draft,question,tail] of [
+  [one,'Какие именно данные нужны и почему ты без них не можешь ответить точно?','annualRate'],
+  [one,'Зачем нужна годовая ставка?','annualRate'],[several,'Что ещё уточнить?','principal+annualRate']
+ ] as const){
+  const f=follow(draft,question);
+  assert.deepEqual(f.result,{status:'gap_information',branch:'loan-gap-information-v1:'+tail});
+  retireRecognitionExtractionSource(f.source);
+ }
+ for(const q of ['Какой срок?','Зачем нужна ставка? Возьми 20%.','Что ещё уточнить? Отмени кредит.',
+  '«Какие именно данные нужны?»','Не спрашивай, зачем нужна ставка','Ставка: 7% в месяц']){
+  assert.notEqual(follow(one,q).result.status,'gap_information',q);
+ }
+ assert.equal(follow(one,'Зачем нужна ставка?',{accessRevision:'200'}).result.status,'invalid_reply');
+ retireRecognitionExtractionSource(one.first);assert.equal(follow(one,'Что ещё нужно?').result.status,'invalid_reply');
+ retireRecognitionExtractionSource(several.first);
+});

@@ -3,17 +3,13 @@
 import type {State} from './tasks.ts';
 import {compositionPendingTarget} from './tasks.ts';
 import {requiredCalculatorFields} from './calculation.ts';
-import {foldSource} from './source-literals.ts';
+import {pendingQuestionIntent} from './pending-question-intent.ts';
 const labels:Record<string,string>={targetRubles:'сумма, которую нужно накопить',initialRubles:'уже имеющиеся накопления',principalRubles:'исходная сумма',monthlyIncomeRubles:'доход в месяц',monthlyExpensesRubles:'расходы в месяц',monthlyAdditionRubles:'ежемесячное пополнение',months:'срок расчёта',annualRatePercent:'годовая ставка',capitalization:'условие капитализации',payment:'тип платежа',metric:'показатель отчёта',reserveMonths:'срок резерва',priceRubles:'цена покупки',downPaymentRubles:'первоначальный взнос',availableRubles:'доступная сумма',monthlyPaymentRubles:'ежемесячный платёж'};
 const descriptions:Record<string,string>={targetRubles:'Это итоговая сумма цели, а не уже накопленные деньги.',initialRubles:'Это деньги, которые уже есть к началу накопления. Целевую сумму менять не нужно.',monthlyExpensesRubles:'Это расходы, которые нужно сохранить в ежемесячном бюджете.',monthlyIncomeRubles:'Это доступный регулярный доход за месяц.',monthlyAdditionRubles:'Это сумма, которую планируете добавлять каждый месяц.',capitalization:'Это условие, будут ли начисленные проценты прибавляться к сумме вклада.',metric:'Это показатель, который нужно посчитать по уже указанной выборке.'};
 export function pendingQuestionText(question:string,state:State):string|null{
  const pending=state.pending;if(!pending||state.running)return null;
- const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
- const rate=/^(?:(?:а )?(?:какую|какая) (?:годовую )?ставку|(?:а )?(?:годовую )?ставку чего|(?:а )?(?:годовая )?ставка чего|(?:что значит|что означает|зачем нужна|зачем вам|почему нужна) (?:годовая |годовую )?ставк(?:а|у|и))$/u.test(q);
- const term=/^(?:(?:а )?срок чего|(?:какой|какого) срок(?:а)?|(?:зачем нужен|почему нужен|что значит) срок(?: в месяцах)?)$/u.test(q);
- const capital=/^(?:(?:а )?(?:какую|какая) (?:начальную|накопленную) сумму|(?:а )?(?:начальная|накопленная) сумма чего|что значит (?:начальная|накопленная) сумма)$/u.test(q);
- const generic=/^(?:какие (?:именно )?(?:данные|условия|параметры) (?:еще )?нужны(?: и почему (?:ты|вы) без них не мож(?:ешь|ете) ответить точно)?|что (?:еще )?(?:нужно|уточнить)|зачем (?:это|эти данные|это уточнение)|почему (?:это|эти данные) нужны|я не понимаю (?:вопрос|уточнение))$/u.test(q);
- if(!rate&&!term&&!capital&&!generic)return null;
+ const intent=pendingQuestionIntent(question);if(!intent)return null;
+ const rate=intent==='rate',term=intent==='term',capital=intent==='capital',generic=intent==='generic';
  if(pending.draft.kind==='goal'){
   if(rate)return 'Для базового плана накопления ставка не обязательна. Если сравнивать вклад, речь о годовой доходности накоплений, а не о ставке ипотеки. Уже заданные условия сохранены.';
   if(term)return 'Срок накопления и срок будущего кредита — разные условия. Для базового плана можно определить срок из доступной ежемесячной суммы. Уже заданные условия сохранены.';

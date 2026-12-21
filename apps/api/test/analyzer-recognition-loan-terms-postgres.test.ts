@@ -17,7 +17,9 @@ import {postgresFixture} from './postgres.ts';
 
 /** Ordinary disposable PostgreSQL 18, real Fastify auth/HTTP and durable
  * stores. No provider, 10A grading, staging, deployment or restore. */
-test('a current signed loan draft requests explicit currency, consumes its exact parent once and attests both real native schedules',async(t)=>{
+for(const group of ['terms','information'] as const)test(group==='terms'
+ ?'a current signed loan draft requests explicit currency, consumes its exact parent once and attests both real native schedules'
+ :'a missing-field explanation preserves the same authorized loan question until actual completion',async(t)=>{
  const pg=await postgresFixture(),db=pg.owner,actor='synthetic-loan-terms',other='synthetic-loan-foreign',
   password='Synthetic loan terms password 83!',origin='https://app.example.test';
  let app:Awaited<ReturnType<typeof createServer>>|undefined,disabled:typeof app,foreignApp:typeof app,providerCalls=0;
@@ -73,6 +75,50 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    finally{try{await c.query('ROLLBACK');}finally{c.release();}}
   };
   const initialRows=await financeRows();
+  if(group==='information'){
+  await t.test('TCP: the four unchanged missing-rate dialogues preserve the signed question when explaining its fields',async()=>{
+   const address=await app!.fastify.listen({host:'127.0.0.1',port:0});
+   const foreignAddress=await foreignApp!.fastify.listen({host:'127.0.0.1',port:0});
+   const tcp=(path:string,data:unknown,id=actor,base=address)=>fetch(base+path,{method:'POST',
+    headers:{origin,cookie:cookies.get(id)!,'content-type':'application/json'},body:JSON.stringify(data)});
+   const read=async(r:Response)=>{const body=await r.json();assert.equal(r.status,200,JSON.stringify(body));return body as NextRecognitionPublicationReply;};
+   // The originals remain byte-for-byte unchanged. Their second turn asks
+   // about the open fields; the third, not the second, actually supplies 0%.
+   const missingRaw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-context-and-explanations.json',import.meta.url));
+   assert.equal(createHash('sha256').update(missingRaw).digest('hex'),'d98ed3df22b91db67780b5312b763f9fae9bc2a4889b75644b6ee02adbd908ab');
+   const missingCases=parseAcceptanceFixture(missingRaw.toString()).scenarios.filter(x=>x.id.startsWith('loan-missing-rate-dialogue-'));
+   assert.equal(missingCases.length,4);
+   for(const scenario of missingCases){
+    const body={...await open(),id:randomUUID(),text:scenario.turns[0]!.text};
+    const m1=await beginLocalRecognitionHttpObservation(db,actor,body);
+    const opening=await read(await tcp('/finance/analyzer-task',body));const pin=await head(body.chatId);
+    const observed=await m1({statusCode:200,json:()=>opening});
+    const prior=await verified(db=>inspectPublic10aClarification(db,config.wrappingKey,observed,null));assert.ok(prior);
+    const why={...body,id:randomUUID(),text:scenario.turns[1]!.text};
+    const m2=await beginLocalRecognitionHttpObservation(db,actor,why);
+    const info=await read(await tcp('/finance/analyzer-task',why));
+    const captured=await m2({statusCode:200,json:()=>info});
+    assert.equal(info.answer.notice?.code,'ANALYZER_LOAN_TERMS_EXPLAINED');assert.equal(info.result.planDigest,null);
+    assert.deepEqual([info.answer.calculation,info.answer.query,info.answer.proposal],[undefined,undefined,undefined]);
+    assert.match(info.answer.text,/годовая ставка/u);assert.match(info.answer.text,/платежи и проценты/u);
+    assert.equal(info.result.understandingCalls,0);assert.deepEqual(await head(body.chatId),pin);
+    assert.deepEqual(await verified(db=>inspectPublic10aClarification(db,config.wrappingKey,captured,prior)),prior);
+    const again=await read(await tcp('/finance/analyzer-task',why));assert.equal(again.result.replayed,true);assert.deepEqual(again.answer,info.answer);
+    const outsider=await tcp('/finance/analyzer-task',why,other,foreignAddress);assert.notEqual(outsider.status,200);assert.equal((await outsider.json()).answer,undefined);
+    const mixed={...body,id:randomUUID(),text:'Зачем нужна ставка? Тогда считай по 15%.'};
+    assert.equal((await tcp('/finance/analyzer-task',mixed)).status,409);
+    assert.deepEqual(await head(body.chatId),pin);
+    assert.equal((await db.query('SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[actor,mixed.id])).rowCount,0);
+    const completion={...body,id:randomUUID(),text:scenario.turns[2]!.text};
+    const actual=await read(await tcp('/finance/analyzer-task',completion));assert.ok(actual.result.planDigest);
+    const modes=actual.answer.report?.sections.map(s=>s.calculation);
+    assert.equal(modes?.length,2);assert.deepEqual(modes!.map(c=>{assert.ok(c?.kind==='loan'&&c.interestMinor==='0');return c.input.payment;}),['annuity','differentiated']);
+    assert.equal((await tcp('/finance/analyzer-task',why)).status,409);
+    await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,body.id]);
+    assert.equal((await tcp('/finance/analyzer-task',completion)).status,409);
+   }
+  });
+  }else{
   await t.test('TCP: signed clarification of unqualified loan terms and older term-only clarification both remain isolated',async()=>{
    const address=await app!.fastify.listen({host:'127.0.0.1',port:0});
    const foreignAddress=await foreignApp!.fastify.listen({host:'127.0.0.1',port:0});
@@ -248,6 +294,7 @@ test('a current signed loan draft requests explicit currency, consumes its exact
   await t.test('deleting exact parent while holding the final test hook prevents publication and leaves no terminal receipt',async()=>{
    for(const [text,reply] of [
     ['Кредит на 12 месяцев','120000 ₽, 0%'],
+    ['Кредит 120000 рублей на 12 месяцев','Почему нужна ставка?'],
     ['Рассчитай заём на 120000 под 20 процентов на 12 месяцев','Сумма кредита: 120000 ₽; ставка кредита: 20% годовых'],
    ] as const){
     const scope=await open(),opening={...scope,id:randomUUID(),text};
@@ -285,6 +332,7 @@ test('a current signed loan draft requests explicit currency, consumes its exact
    assert.equal((await head(scope.chatId)).head,winning.id);
    assert.equal((await db.query('SELECT 1 FROM finance.analyzer_message WHERE user_id=$1 AND id=ANY($2::uuid[])',[actor,[one.id,two.id]])).rowCount,1);
   });
+  }
   assert.equal(providerCalls,0);assert.deepEqual(await financeRows(),initialRows);
   for(const table of ['analyzer_request','ai_cost_reservation','analyzer_usage'])
    assert.equal((await db.query('SELECT 1 FROM commerce.'+table+' WHERE user_id=$1',[actor])).rowCount,0);

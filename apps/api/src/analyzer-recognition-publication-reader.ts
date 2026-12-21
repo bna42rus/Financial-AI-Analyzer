@@ -73,6 +73,7 @@ import {ownedChoiceMarked,validOwnedChoiceExpected,readOwnedChoiceRecord,ownedCh
  buildOwnedChoiceDraft,issueOwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 import type {OwnedChoiceRecord,RecognitionOwnedChoiceParent,OwnedChoiceExecutionProof,OwnedChoiceResolution,OwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 type PublishedResult={ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
+import {loanGapInformationBranch,loanGapInformationNotice} from './analyzer-recognition-loan-terms-information.ts';
 import {validLoanTermsExpected,loanTermsAnswerFromStage,loanTermsParentPin} from './analyzer-recognition-loan-terms-c10.ts';
 type LoanTermsParent=import('./analyzer-recognition-loan-terms-c10.ts').RecognitionLoanTermsParent;
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
@@ -414,7 +415,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
     recordedBasis.certificate!==recognitionDigest(null)||!await recognitionExpenseLoanHasNoCommercialRows(db,userId,row.id))
     return fail('AI_STATE_CHANGED');
-   const shown=loanTermsAnswerFromStage(stored.staged,recordedFrame,row.expected,row.request.body.text.length);
+   const shown=loanTermsAnswerFromStage(stored.staged,recordedFrame,row.expected,row.request.body.text);
    if(!shown||!isDeepStrictEqual(stored.reply.answer,{...shown.answer,generation:scope.generation,
     revision:row.expected.dataRevision,computedAt:row.input.now})||!isDeepStrictEqual(stored.reply.result,
      {version:recognitionCheckpointVersion,status:shown.kind==='complete'?'ok':'planless',planDigest:stored.staged.planDigest,
@@ -955,6 +956,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!child.expected.loanTermsTargetDigest||!pin)return false;
   const previous=await readPublicationHead(db,pin),parent=previous&&loanTermsParent(previous);
   return !!previous&&!!parent&&parent.digest===child.expected.loanTermsTargetDigest&&
+   (child.stored.reply.answer.notice?.code!==loanGapInformationNotice||parent.gap.version===loanTermsGapVersion&&
+    child.stored.staged.outcomes[0]?.id===loanGapInformationBranch(parent.gap.missing))&&
    previous.expected.erasureRevision===child.expected.erasureRevision&&previous.expected.accessRevision===child.expected.accessRevision&&
    previous.expected.dataRevision===child.expected.dataRevision&&previous.expected.timezone===child.expected.timezone&&
    isDeepStrictEqual(previous.inputGlobal,child.inputGlobal);

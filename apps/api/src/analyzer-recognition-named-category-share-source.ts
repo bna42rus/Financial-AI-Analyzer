@@ -4,7 +4,7 @@ import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/re
 import {bindRecognitionCatalogNames,isRecognitionCatalogExpenseRoot} from './analyzer-recognition-entity-source.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import {readRecognitionQuotedCategorySharePeriod} from './analyzer-recognition-ledger-binding.ts';
+import {hasRecognitionRestatementPeriod,readRecognitionQuotedCategorySharePeriod} from './analyzer-recognition-ledger-binding.ts';
 import {pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
@@ -25,6 +25,28 @@ const expressions=[
  String.raw`(?<intent>какая${space}доля|какой${space}процент)${space}${base}${space}(?:приходится${space}на${space}(?<role1>категорию)|относится${space}к${space}(?<role2>категории))`,
  String.raw`(?<intent>(?:покажи(?:те)?|посчитай(?:те)?|рассчитай(?:те)?|вычисли(?:те)?)${space}(?:долю|процент))${space}${base}${space}(?<governedRole>(?:по|в)${space}(?<role>категории))`,
 ].map(body=>new RegExp('^'+space.replace('+','*')+body+space+'$','diu'));
+// No lookup or substitution of the quoted label: even an exact category
+// match cannot exclude a merchant recorded only on imported transactions.
+const openingEnd:Record<string,string>={'«':'»','“':'”','„':'“','"':'"'};
+const roleGapPrefixes=[
+ String.raw`(?:какую${space}долю|какой${space}процент)${space}${base}${space}(?:занимает|составляет)`,
+ String.raw`(?:какая${space}доля|какой${space}процент)${space}${base}${space}(?:приходится${space}на|относится${space}к)`,
+].map(x=>new RegExp('^'+x+space+'$','iu'));
+/** Only a stateless corrective message. Never bind a category, create a
+ * clarification target, read finance, or use a bare reply as authority. */
+export function needsRecognitionNamedShareRestatement(text:string,today:string,zone:string,budget:RecognitionWorkBudget){
+ if(!text||text.length>512||/[\p{Cf}\p{Cc}]/u.test(text))return false;
+ const marks=[...text.matchAll(/[«»„“”"]/gu)];
+ if(marks.length!==2)return false;
+ const [opening,closing]=marks;
+ if(!opening||!closing||openingEnd[opening[0]]!==closing[0]||!roleGapPrefixes.some(x=>x.test(text.slice(0,opening.index))))return false;
+ const label=text.slice(opening.index+1,closing.index);
+ if(!label||label.length>120||label.trim()!==label||/[()]/u.test(label))return false;
+ const tail=text.slice(closing.index+1),gap=new RegExp('^'+space,'u').exec(tail);
+ if(!gap)return false;
+ const period=tail.slice(gap[0].length).trimEnd().replace(/[.?!]$/u,'');
+ return hasRecognitionRestatementPeriod(period,today,zone,budget);
+}
 /** Use the same intent and role grammar before selecting the protected view. */
 export function possibleRecognitionNamedCategoryShare(text:string){
  if(text.length>512)return false;

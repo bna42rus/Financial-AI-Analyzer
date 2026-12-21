@@ -95,6 +95,57 @@ async function history(page:Page){if(page.viewportSize()!.width<700){const butto
 test('current saved finance calculations, question period, context and exact operations drill',async({page},info)=>{const h=await setup(page);await send(page,'Мои расходы за сентябрь 2026');await expect(log(page)).toContainText('300 ₽');await expect(log(page)).toContainText('Период взят из вопроса');await send(page,'А по категориям?');await expect(log(page).getByRole('table')).toContainText('Synthetic food');await expect(log(page)).toContainText('данные пересчитаны заново');await page.screenshot({path:info.outputPath('analyzer-connected.png'),fullPage:true});expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);await log(page).getByRole('button',{name:'Открыть в Операциях',exact:true}).last().click();await expect(page.getByRole('heading',{name:'Операции',exact:true})).toBeVisible();await expect.poll(()=>h.calls.filter(c=>c.path==='/finance/operations-page').at(-1)?.body.query.filter.from).toBe('2026-09-01');expect(await page.evaluate(()=>Object.keys(sessionStorage))).toEqual([]);});
 test('history persists after reload, independent chat scope, explicit delete and rename',async({page})=>{const h=await setup(page);await send(page,'Мои расходы');await expect(log(page)).toContainText('300 ₽');await history(page);await page.getByRole('button',{name:'Настроить диалог: Мои расходы',exact:true}).click();await page.getByLabel('Название диалога',{exact:true}).fill('Saved question');await page.getByRole('button',{name:'Сохранить',exact:true}).click();await expect(page.getByRole('dialog',{name:'Настройки диалога'})).toHaveCount(0);await history(page);await page.getByRole('button',{name:'Новый диалог',exact:true}).filter({visible:true}).click();await send(page,'А по категориям?');await expect(log(page)).toContainText('Уточните показатель');expect(h.chats).toHaveLength(2);await page.reload();await expect(page.getByRole('navigation',{name:'Разделы сайта',exact:true})).toBeVisible();await page.getByRole('link',{name:'Анализатор',exact:true}).click();await history(page);await page.getByRole('button',{name:'Saved question',exact:true}).filter({visible:true}).click();await expect(log(page)).toContainText('300 ₽');await history(page);await page.getByRole('button',{name:'Настроить диалог: Saved question',exact:true}).click();await page.getByRole('dialog',{name:'Настройки диалога'}).getByRole('button',{name:'Удалить',exact:true}).click();expect(h.chats).toHaveLength(2);await page.getByRole('button',{name:'Удалить диалог',exact:true}).click();await expect.poll(()=>h.chats.length).toBe(1);expect(h.state.operations).toHaveLength(2);});
 test('local sanitation precedes network and raw query never enters storage or URL',async({page})=>{const h=await setup(page);await send(page,'Карта 4111 1111 1111 1111 someone@example.test');await expect(log(page)).toBeVisible();await expect.poll(()=>h.calls.filter(c=>c.path==='/finance/analyzer-query').length).toBe(1);const b=h.calls.filter(c=>c.path==='/finance/analyzer-query')[0]!.body;expect(b.text).not.toContain('4111');expect(b.text).not.toContain('someone@');expect(page.url()).not.toContain('4111');expect(await page.evaluate(()=>Object.keys(localStorage))).toEqual([]);expect(await page.evaluate(()=>Object.keys(sessionStorage))).toEqual([]);expect(h.consoleKeys).toEqual([]);});
+test('untyped share validation keeps the whole draft editable and submits the edited text under a fresh id',async({page})=>{
+ // HTTP/PG coverage separately verifies the code and real calculation. Here
+ // the page is deliberately given only validation errors, never a fake answer.
+ const h=await setup(page,undefined,undefined,()=>{throw Error('UNEXPECTED_UNSTUBBED_SHARE');});
+ const sent:PendingTask[]=[];
+ await page.route('http://127.0.0.1:3000/finance/analyzer-task',async route=>{
+  if(route.request().method()==='OPTIONS')return route.fallback();
+  sent.push(route.request().postDataJSON() as PendingTask);
+  await route.fulfill({status:409,headers:{'Access-Control-Allow-Origin':new URL(base).origin,
+   'Access-Control-Allow-Credentials':'true'},json:{code:sent.length===1?'ANALYZER_SHARE_NAME_ROLE_REQUIRED':'DEPENDENCY_UNAVAILABLE'}});
+ });
+ const question='Какую долю всех расходов занимает «Учебная лавка» за январь 2024 года?';
+ const edited=question.replace('занимает «','занимает категория «'),input=page.getByLabel('Ваш финансовый вопрос',{exact:true});
+ await send(page,question);await expect(page.getByRole('alert')).toContainText('категория, продавец или счёт');
+ await expect(input).toHaveValue(question);await expect(input).toBeEditable();
+ await expect(page.getByRole('button',{name:'Повторить тот же вопрос',exact:true})).toHaveCount(0);
+ await send(page,edited);await expect.poll(()=>sent.length).toBe(2);
+ expect(sent.map(x=>x.text)).toEqual([question,edited]);
+ expect(sent[1]!.id).not.toBe(sent[0]!.id);expect(sent[1]!.chatId).toBe(sent[0]!.chatId);
+ expect(sent[1]!.chatEpoch).toBe(sent[0]!.chatEpoch);expect(h.chats[0]!.messages).toHaveLength(0);
+ expect(h.calls.filter(c=>c.path==='/finance/analyzer-task-cancel')).toHaveLength(0);
+});
+test('untyped share validation never replaces a newer draft during initial chat creation or in an existing chat',async({page})=>{
+ const h=await setup(page,undefined,undefined,()=>{throw Error('UNEXPECTED_UNSTUBBED_SHARE');});
+ const question='Какую долю всех расходов занимает «Учебная лавка» за январь 2024 года?',newer='Другой вопрос, ещё не отправляю';
+ const input=page.getByLabel('Ваш финансовый вопрос',{exact:true}),button=page.getByRole('button',{name:'Отправить вопрос',exact:true});
+ const ctx=()=>{let open!:()=>void;const wait=new Promise<void>(r=>open=r);return {open,wait};};
+ const create=ctx(),creating=ctx(),posted=ctx(),releaseReply=ctx();let count=0;
+ await page.route('http://127.0.0.1:3000/finance/analyzer-chat',async route=>{
+  if(route.request().method()==='OPTIONS')return route.fallback();
+  creating.open();await create.wait;return route.fallback();
+ });
+ await page.route('http://127.0.0.1:3000/finance/analyzer-task',async route=>{
+  if(route.request().method()==='OPTIONS')return route.fallback();
+  if(++count===2){posted.open();await releaseReply.wait;}
+  await route.fulfill({status:409,headers:{'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true'},
+   json:{code:'ANALYZER_SHARE_NAME_ROLE_REQUIRED'}});
+ });
+ await send(page,question);await creating.wait;
+ try{await input.fill(newer);}finally{create.open();}
+ await expect.poll(()=>count).toBe(1);await expect(button).toBeEnabled();await expect(input).toHaveValue(newer);
+ await expect(page.getByRole('alert')).toHaveCount(0);expect(h.chats).toHaveLength(1);
+ // Reload authoritative chat metadata. It has no claimed first turn.
+ await page.getByRole('link',{name:'Операции',exact:true}).click();
+ await page.getByRole('link',{name:'Анализатор',exact:true}).click();
+ await send(page,question);await posted.wait;
+ try{await input.fill(newer);await input.clear();}finally{releaseReply.open();}
+ await expect(button).toBeVisible();await expect(input).toHaveValue('');await expect(button).toBeDisabled();
+ await expect(page.getByRole('alert')).toHaveCount(0);expect(h.chats).toHaveLength(1);
+ expect(h.calls.filter(c=>c.path==='/finance/analyzer-task-cancel')).toHaveLength(0);
+});
 test('lost response retries exact question ID without duplicating saved answer',async({page})=>{const h=await setup(page);h.fail();await send(page,'Мои расходы');await expect(page.getByRole('button',{name:'Повторить тот же вопрос'})).toBeVisible();await page.getByRole('button',{name:'Повторить тот же вопрос'}).click();await expect(log(page)).toContainText('300 ₽');const requests=h.calls.filter(c=>c.path==='/finance/analyzer-query');expect(requests).toHaveLength(2);expect(requests[0]!.body).toEqual(requests[1]!.body);expect(h.chats[0]!.messages).toHaveLength(1);});
 test('revoked access during delayed response removes transcript and rejects its late resurrection',async({page})=>{const h=await setup(page);let release!:()=>void,seen!:()=>void,finished!:()=>void;const gate=new Promise<void>(r=>release=r),started=new Promise<void>(r=>seen=r),delivered=new Promise<void>(r=>finished=r);await page.route('http://127.0.0.1:3000/finance/analyzer-query',async route=>{if(route.request().method()==='OPTIONS')return route.fallback();seen();await gate;try{await route.fulfill({headers:{'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true'},json:{id:crypto.randomUUID(),answer:{text:'Late private result'}}});}catch{}finally{finished();}});await send(page,'Мои расходы');await started;h.block();try{await page.evaluate(()=>document.querySelector<HTMLButtonElement>('button[aria-label="Обновить данные"]')?.click());await expect(page.getByRole('heading',{name:'Доступ ещё не активен',exact:true})).toBeVisible();}finally{release();}await delivered;await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));await expect(page.getByRole('region',{name:'Финансовый диалог'})).toHaveCount(0);await expect(page.getByText('Late private result')).toHaveCount(0);});
 

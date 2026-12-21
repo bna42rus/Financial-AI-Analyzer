@@ -19,12 +19,41 @@ def git(*args):
     return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=ROOT)
 
 
+def require_connected_frontend(sha):
+    """The archive identity must describe the Finance build actually packed."""
+    dist = ROOT / "apps/web/dist"
+    manifest = dist / "release.json"
+    try:
+        if dist.is_symlink() or not dist.is_dir() or manifest.is_symlink() or not manifest.is_file():
+            raise ValueError()
+        if manifest.stat().st_size > 8192:
+            raise ValueError()
+        frontend = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        raise SystemExit("STAGING_PACK_CONNECTED_FRONTEND_REQUIRED") from None
+    if frontend != {"schema": "cashneuro-web-build/1", "revision": sha, "profile": "finance",
+                    "mode": "connected", "apiOrigin": "https://test.cashneuro.ru"}:
+        raise SystemExit("STAGING_PACK_CONNECTED_FRONTEND_REQUIRED")
+    try:
+        checked = subprocess.run(
+            ["node", "--experimental-transform-types", "--input-type=module", "-e",
+             "import {assertConnectedBrowserEntry} from './scripts/connected-browser-entry.mts';"
+             " await assertConnectedBrowserEntry(process.argv[1]);", str(dist)],
+            cwd=ROOT, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        raise SystemExit("STAGING_PACK_BROWSER_ENTRY_INVALID") from None
+    if checked.returncode:
+        raise SystemExit("STAGING_PACK_BROWSER_ENTRY_INVALID")
+    return dist
+
+
 def main():
     sha, output = sys.argv[1:]
     if not re.fullmatch(r"[a-f0-9]{40}", sha) or git("rev-parse", "HEAD").decode().strip() != sha:
         raise SystemExit("STAGING_PACK_WRONG_REVISION")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("STAGING_PACK_TRACKED_FILES_CHANGED")
+    dist = require_connected_frontend(sha)
     runtime = json.loads(subprocess.check_output(
         ["node", "--experimental-transform-types", "apps/api/src/assistant-staging-main.ts", "--prepare"], cwd=ROOT))
     if not re.fullmatch(r"[a-f0-9]{64}", runtime["sourceSha256"]) or runtime.get("paidCalls") != 0:
@@ -39,7 +68,6 @@ def main():
                 if not (entry.isfile() or entry.isdir()):
                     raise SystemExit("STAGING_PACK_PATH_TYPE_DENIED")
                 artifact.addfile(entry, source.extractfile(entry) if entry.isfile() else None)
-            dist = ROOT / "apps/web/dist"
             for path in sorted(dist.rglob("*")):
                 if path.is_symlink() or not (path.is_dir() or path.is_file()):
                     raise SystemExit("STAGING_PACK_ASSET_TYPE_DENIED")

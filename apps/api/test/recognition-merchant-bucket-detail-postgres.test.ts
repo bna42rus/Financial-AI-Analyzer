@@ -1,5 +1,5 @@
 import {strict as assert} from 'node:assert';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -26,10 +26,11 @@ import {postgresFixture} from './postgres.ts';
 import {explicitMerchantDetailLabel,inspectMerchantBucketDetail} from './recognition-merchant-bucket-detail-candidate.ts';
 import {reopenPrivateMerchantRows,stagePrivateMerchantRows} from './recognition-merchant-bucket-private-replay.ts';
 import {explicitPrivateMerchantReceiptClaims} from './recognition-merchant-bucket-private-replay-schema.ts';
+import {yandexCatalogWithNameEvidence} from '../src/yandex-runtime.ts';
 import {readCandidateDialogueHead} from './recognition-public-10a-candidate-head.ts';
 import {isolatedSyntheticCreditPostgres,syntheticCreditProtectedState,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
 import {seedSyntheticMetricStatementMonth} from './recognition-synthetic-purchase.ts';
-import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
+import {syntheticCalendarLookupCount,syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
 
 const connection=process.env.SECURITY_TEST_DATABASE_URL,zero='Учебный ноль',shop='Учебная лавка',neighbor='Учебная лавка на другом конце';
 const detail=(label:string)=>'Покажи операции по магазину «'+label+'»';
@@ -66,7 +67,7 @@ test('protected ledger views retain exact category share, merchant and total con
  const provider=createTestAssistantProvider(pg.finance,async()=>{outbound++;throw Error('MODEL_OUTBOUND_FORBIDDEN');},
   {projectId:'test/signed-merchant-detail-preflight',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'25'});
  const authority=syntheticRecognitionCalendar(provider),key=randomBytes(32);
- const category=randomUUID(),emptyCategory=randomUUID(),categoryLabel='Учебные покупки',emptyCategoryLabel='Учебная парковка';
+ const category=randomUUID(),emptyCategory=randomUUID(),categoryLabel=shop,emptyCategoryLabel='Учебная парковка';
  const data=await within(async db=>{
   for(const name of ['Учебный исходный счёт','Учебный пустой счёт']){
    const w=await financeView(db,owner);await acceptAccount(db,owner,importEpoch(w),{id:randomUUID(),bankId:'tbank',type:'bank_account',systemName:name});
@@ -273,7 +274,30 @@ test('protected ledger views retain exact category share, merchant and total con
  const groupedForProtection=await fresh('Покажи расходы по магазинам за январь 2024 года');
  assert.equal((await run(groupedForProtection)).result.status,'ok');
  const protectedSeller={...groupedForProtection,id:randomUUID(),text:detail(shop)};
- const protectedShare=await fresh(`Рассчитай долю всех расходов по категории «${categoryLabel}» за январь 2024 года`);
+ // The one catalog hit for this label is a category. The raw merchant group
+ // above has the very same caption and a different 749.99 RUB contribution.
+ const metadata=await within(db=>yandexCatalogWithNameEvidence(db,owner));
+ assert.deepEqual(metadata.catalog.categories.filter(x=>x.name===shop).map(x=>x.id),[category]);
+ assert.ok(metadata.exactNames.categories.has(category));
+ assert.ok(![...metadata.catalog.accounts,...metadata.catalog.counterparties].some(x=>x.name===shop));
+ const rawCorpus=await readFile(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url));
+ assert.equal(createHash('sha256').update(rawCorpus).digest('hex'),'e492dcf3eb759550fbaceb33a9a9d148a6ca6a7ccf98f9b5f06130dae9debc9f');
+ const originals=(JSON.parse(rawCorpus.toString()).scenarios as {links:string[];variant:string;turns:{text:string}[]}[])
+  .filter(c=>c.links.includes('A03-06')&&c.variant!=='conversational');
+ assert.equal(originals.length,3);
+ const withheld=await fresh(`Какую долю всех расходов занимает «${shop}» за январь 2024 года?`);
+ const gaps=[withheld,...await Promise.all(originals.map(c=>fresh(c.turns[0]!.text)))];
+ const beforeCorrection=await journalDigest(),beforeReads=syntheticCalendarLookupCount(provider);
+ for(const g of gaps){
+  const res=await post(api,'/finance/analyzer-task',g,mine.cookie);
+  assert.equal(res.status,409);assert.deepEqual(await res.json(),{code:'ANALYZER_SHARE_NAME_ROLE_REQUIRED'});
+  assert.equal((await pg.owner.query('SELECT 1 FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[owner,g.id])).rowCount,0);
+ }
+ assert.equal(await journalDigest(),beforeCorrection);assert.equal(syntheticCalendarLookupCount(provider),beforeReads);assert.equal(outbound,0);
+ // A full explicit request in the same still-empty chat is independently
+ // authorized. There is no C06 question, implicit default, or financial Ref.
+ const protectedShare={...withheld,id:randomUUID(),text:withheld.text.replace('занимает «','занимает категория «')};
+
  const throughTotal=await fresh('Покажи расходы по магазинам за январь 2024 года');
  assert.equal((await run(throughTotal)).result.status,'ok');
  const protectedTotal={...throughTotal,id:randomUUID(),text:'Покажи операции, из которых получился итог'};
@@ -303,6 +327,7 @@ test('protected ledger views retain exact category share, merchant and total con
  assert.deepEqual(sellerAnswer.answer.text.replace(/[\u00a0\u202f]/gu,' '),
   'Операции продавца «Учебная лавка» за 2024-01-01 – 2024-01-31.\nЧистые расходы: 749,99 ₽.\n2024-01-15: −250,01 ₽\n2024-01-15: 1 000,00 ₽');
  assert.match(shareAnswer.answer.text,/54,55%/u);
+ assert.match(shareAnswer.answer.text.replace(/[\u00a0\u202f]/gu,' '),/Расходы по категории: 900,00 ₽. Все чистые расходы: 1 649,99 ₽/u);
  const [title,total,...rows]=totalAnswer.answer.text.replace(/[\u00a0\u202f]/gu,' ').split('\n');
  assert.equal(title,'Операции, учтённые в итоге за 2024-01-01 – 2024-01-31.');
  assert.equal(total,'Итого: 1 649,99 ₽.');

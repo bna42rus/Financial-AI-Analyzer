@@ -46,7 +46,7 @@ export async function executeRecognitionLoanTermsHttp(context:NextRecognitionPub
   },
   async bind(receipt){
    if(!live())return blocked();
-   return {...receipt,partition:'exact_partition',branches:a.kind!=='complete'?[{id:'request',nodes:[],
+   return {...receipt,partition:'exact_partition',branches:a.kind!=='complete'?[{id:a.kind==='information'?a.branch:'request',nodes:[],
     ...(a.kind==='open'?{pendingClarification:a.gap}:{}),
     facts:{origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
      noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false}}]:
@@ -82,7 +82,7 @@ export async function executeRecognitionLoanTermsHttp(context:NextRecognitionPub
    if(offered!==ticket||!live()||!await stillCurrent())return false;
    const proposal=loanTermsAnswerFromStage(staged,source.frame,
     {loanTermsVersion:a.kind==='open'?a.gap.version:a.parent.gap.version,
-     loanTermsTargetDigest:a.kind==='open'?undefined:a.parent.digest},source.evidence.text.length);
+     loanTermsTargetDigest:a.kind==='open'?undefined:a.parent.digest},source.evidence.text);
    if(!proposal||proposal.kind!==a.kind)return false;
    if(a.kind==='complete'&&(!compiled||staged.planDigest!==compiled.planDigest))return false;
    await beforePublication?.();

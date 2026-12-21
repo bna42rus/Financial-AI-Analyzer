@@ -75,3 +75,28 @@ makes an empty bundle executable. The two Python commands exercise the checked-i
 installer/update rollback with fixture services and files only: this is not a
 Timeweb run, real database restore, or evidence that rollback grants permission
 to overwrite later writes. Recognition deployment remains blocked separately.
+
+## Pack the exact Finance build before handing it to an operator
+
+An ignored `apps/web/dist` survives a Git checkout. Previously, a clean Git
+status allowed the packer to stamp the new revision on an old frontend. The
+local legacy packer now checks the inner Finance manifest (exact revision,
+connected mode and staging API origin) and the non-empty executable entry
+actually linked by its HTML **before creating the archive**. Building with the
+staging origin only embeds that string; no staging URL is contacted. Control
+is a separate build, not part of this archive.
+
+After the offline connected build and `--check` above, choose a **new** local
+archive pathname and run:
+
+```sh
+python3 -B scripts/test-staging-pack-artifact.py
+python3 -I scripts/staging-operations/pack.py "$CASHNEURO_CANDIDATE_REVISION" "$LOCAL_ARCHIVE"
+```
+
+Record the archive digest and retain the original inventory; after rebuilding
+use `--check`, **not** another `--write`. A different SHA needs a new build.
+The changed local packer does not update the trusted packer/workflow pins on
+the host. An operator must independently review and install the approved
+version before legacy promotion; do not bypass the installed-packer check.
+Archive identity neither activates Recognition nor authorizes deployment.

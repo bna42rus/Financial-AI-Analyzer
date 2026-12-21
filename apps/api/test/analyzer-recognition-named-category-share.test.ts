@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
 import {retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {bindRecognitionNamedCategoryShare,currentRecognitionNamedCategoryShare} from '../src/analyzer-recognition-named-category-share-source.ts';
+import {bindRecognitionNamedCategoryShare,currentRecognitionNamedCategoryShare,needsRecognitionNamedShareRestatement} from '../src/analyzer-recognition-named-category-share-source.ts';
 import {bindRecognitionTopCategoryShare} from '../src/analyzer-recognition-top-category-source.ts';
 import {namedExpenseCategoryShareRate} from '../src/analyzer-recognition-top-category-share.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
@@ -61,10 +61,28 @@ test('the exact public A03-06 bytes bind only an explicit category role; no lega
  const catalog={...data,categories:['Транспорт','Продукты','Еда вне дома'].map(name=>({id:({'Транспорт':id,'Продукты':id2,'Еда вне дома':'17bb4d10-0d33-4cd7-8fa4-b17c4d334ef2'})[name]!,name,role:'expense',parentId:null}))};
  for(const {variant,turns} of originals){
   const got=bindRecognitionNamedCategoryShare(issue(turns[0]!.text,catalog),basis,work());
+  assert.equal(needsRecognitionNamedShareRestatement(turns[0]!.text,'2026-12-19','Europe/Moscow',work()),variant!=='conversational',variant);
   if(variant==='conversational'){
    assert.deepEqual(got?.category,{id:id2,name:'Продукты'});assert.deepEqual(got?.period,{start:'2026-11-01',end:'2026-12-01'});
   }else assert.equal(got,null,variant);
  }
+});
+test('a complete quote-only share question can ask the author to edit; it never binds an operand',()=>{
+ const original='Какую долю всех расходов занимает «Учебная лавка» за январь 2024 года?';
+ const check=(q:string)=>needsRecognitionNamedShareRestatement(q,'2026-12-19','Europe/Moscow',work());
+ for(const q of [original,original.replace('Учебная лавка','На вокзале'),original.replace('январь 2024 года','июнь 2023'),
+   original.replace('«Учебная лавка»','"За январь 1967 года"'),original.replace('«Учебная лавка»','„А“'),
+   'Какая доля совокупных расходов относится к «Молочная кухня» с 2 марта по 9 мая 2024?']){
+  assert.equal(check(q),true,q);assert.equal(bindRecognitionNamedCategoryShare(issue(q),basis,work()),null,q);
+ }
+ for(const q of [original.replace('всех расходов','доходов'),original.replace('«Учебная лавка»','категория «Учебная лавка»'),
+   original.replace('«Учебная лавка»','«А» и «Б»'),original.replace('«Учебная лавка»','«»'),original.replace('»','"'),
+   original.replace('всех расходов','расходов по карте'),original.replace('«','(«'),original.replace('«','« '),
+   original.replace('лавка','«лавка»'),original.replace('лавка','ла\u200dвка'),
+   original.replace('январь 2024 года','январь'),original.replace('январь 2024 года','январь 2088'),
+   original.replace('январь 2024 года','январь 2024 по счёту'),original+' И проверь переводы.',
+   'Категория',original.replace('Учебная лавка','а'.repeat(121))])assert.equal(check(q),false,q);
+ assert.equal(needsRecognitionNamedShareRestatement(original,'2026-12-19','Europe/Moscow',recognitionWorkBudget(1000,()=>0,1)),false);
 });
 test('true zero, below precision, near full and true full remain distinct; no invalid division',()=>{
  assert.deepEqual(namedExpenseCategoryShareRate(60000n,610000n),{roundedPercentageBps:'984',shareKind:'rounded_basis_points',share:'9,84%'});

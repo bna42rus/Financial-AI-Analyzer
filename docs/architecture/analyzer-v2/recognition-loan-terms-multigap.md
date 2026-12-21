@@ -29,3 +29,29 @@
     node --import tsx --test test/analyzer-recognition-loan-terms-postgres.test.ts
 
 На обоих публичных B055-входах без валюты результатом является уточнение. На двух вариантах с явными рублями проверяются две полные нативные таблицы, ровно два исполнения и ноль вызовов модели, затрат и финансовых записей. Это обычное испытание тестовой полосы, не 10A, не 10B, не Chromium и не выпуск.
+
+### Read-only explanation while a /1 question is open
+
+In the explicitly enabled loan-clarification lane, a question about the current
+missing inputs is not a patch to the loan. The parser shares the whole-message
+information intent with the existing pending-question engine. The signed /1
+draft supplies the missing roles, in descriptor order. Requests about a role
+that is already known, a quoted request, changes, or extra instructions are not
+treated as explanations. No bank data is fetched and no interest, principal,
+currency or cadence is inferred.
+
+The isolated C10 retains the original active question, as for the existing
+currency follow-up. A planless explanation has its own versioned branch ID;
+only the ordered missing role names are encoded, not their values. The reader
+reconstructs the text from the actual message and matches this branch to the
+exact current /1 parent. It has no execution, payment rows, quota reservation
+or provider call. Replay is available only while the same question remains
+active and authorized. Only a subsequent compatible answer consumes it.
+Stored currency replies and the separate two-confirmation protocol keep their
+original meanings. Ordinary deployment defaults do not change.
+
+The public diagnostic may send the next original utterance after verifying this
+signed child and its still-current parent. The explanatory turn is only
+`VERIFIED_CLARIFICATION_ONLY`, never credited as a calculation. The ordered
+four-turn dialogue's final comparison, other missing-field families, T8, and
+formal admission require their own evidence.

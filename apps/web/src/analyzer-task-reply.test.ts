@@ -159,6 +159,12 @@ it('keeps an incompatible clarification answer editable instead of retrying it',
  expect(analyzerStaleCodes.has(code)).toBe(false);
 });
 
+it('keeps the complete untyped share draft editable, with no silent retry or stale-state cancellation',()=>{
+ const code='ANALYZER_SHARE_NAME_ROLE_REQUIRED';
+ expect(knownAssistantFailureText(code)).toMatch(/категория, продавец или счёт.*исходном вопросе.*целиком/u);
+ expect(analyzerRetryableCodes.has(code)).toBe(false);expect(analyzerStaleCodes.has(code)).toBe(false);
+});
+
 it('distinguishes frozen historical results from current or hypothetical answers',()=>{
  const workspace={generation:'workspace',revision:'2'},query={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{}};
  expect(historicalAnalyzerAnswer({...answer,query,revision:'1'},workspace)).toBe(true);

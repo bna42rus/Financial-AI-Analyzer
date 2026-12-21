@@ -510,6 +510,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     if(!reissued)return fail('AI_STATE_CHANGED');
     const p=mod.proposeRecognitionLoanTermsGapReply(reissued,parent.text.length,parent.basis,a.issued.source,a.basis,a.budget);
     if(p.status==='completion_proposed')loanTermsC10={kind:'complete',source:a.issued.source,parent,original:original.source,result:p.result};
+    else if(p.status==='gap_information')loanTermsC10={kind:'information',branch:p.branch,source:a.issued.source,parent,original:original.source,gap:reissued};
     else if(p.status==='clarification_required'&&p.reason==='explicit_currency_required')
      loanTermsC10={kind:'currency',source:a.issued.source,parent,original:original.source,gap:reissued};
     else return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
@@ -896,8 +897,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      }
      if(verified.expected.loanTermsVersion){
       const e=verified.expected;
-      const currency=e.loanTermsTargetDigest!==undefined&&verified.stored.staged.planDigest===null;
-      const active=currency?head.head===e.checkpointHead&&head.mac===e.checkpointMac:isDeepStrictEqual(head,verified.checkpoint);
+      const keepsQuestion=e.loanTermsTargetDigest!==undefined&&verified.stored.staged.planDigest===null;
+      const active=keepsQuestion?head.head===e.checkpointHead&&head.mac===e.checkpointMac:isDeepStrictEqual(head,verified.checkpoint);
       if(!active||e.dataRevision!==now.workspace.revision||e.erasureRevision!==now.erasureRevision||
        e.accessRevision!==now.accessRevision||e.timezone!==now.timezone||
        e.loanTermsTargetDigest&&!await reader!.loanTermsPredecessorLive(db,verified))return fail('AI_STATE_CHANGED');
@@ -1160,7 +1161,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     if(target){
      expected.loanTermsVersion=target.gap.version;expected.loanTermsTargetDigest=target.digest;
      if(!await prepareLoanTermsAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous))return fail('AI_STATE_CHANGED');
-     if(loanTermsC10?.kind==='currency'&&count>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
+     if((loanTermsC10?.kind==='currency'||loanTermsC10?.kind==='information')&&count>=maxStoredMessages-1)return fail('MESSAGE_LIMIT');
     }else{
      // A completed answer is not another gap. Only a wholly independent,
      // explicit new calculation can advance it. No previous money or term
@@ -1307,6 +1308,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
     }
    }
+   // An editable first-turn admission error, not a signed pending question.
+   // The role is unknowable from a catalog hit; no financial read or run is opened.
+   if(writesProtectedLedgerViews&&recognitionOriginalPreserved&&!checkpoint&&!count&&!gap&&!Object.keys(global.filter).length&&
+    (await import('./analyzer-recognition-named-category-share-source.ts')).needsRecognitionNamedShareRestatement(
+     body.text,calendar.currentDate,now.timezone,recognitionWorkBudget(performance.now()+1000)))
+    return fail('ANALYZER_SHARE_NAME_ROLE_REQUIRED');
    const candidateView=writesProtectedLedgerViews&&potentialProtectedLedgerView(body.text);
    const protectedView=candidateView==='merchant_report_total_operations'&&previous&&reader!.protectedLedgerTotalOrigin(previous)
     ?'ledger_total_operations':candidateView;
@@ -2130,7 +2137,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         Object.keys(answerInput).some(key=>!['registryVersion','mode','text','calculation'].includes(key)))return fail('NEXT_RESULT_INVALID');
      }
      const legacyPreservePending=!!expected.clarificationTargetDigest&&!pending&&!staged.planDigest&&!issuedCalculatorContinuation;
-     const preservePending=legacyPreservePending||loanTermsC10?.kind==='currency';
+     const preservePending=legacyPreservePending||loanTermsC10?.kind==='currency'||loanTermsC10?.kind==='information';
      const answer={...(savedEdit?savedEdit.answer:answerInput),...(recurringFixture&&recurringPublication?{text:recurringPublication.recurringHistoryPlaceholder}:{}),...(legacyPreservePending?{
       text:'Ответ не удалось связать с предыдущим уточнением. Укажите значение с той же подписью и единицей, что в вопросе.',
       notice:{kind:'error' as const,code:'ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE'},

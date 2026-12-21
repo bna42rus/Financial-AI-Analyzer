@@ -20,6 +20,7 @@ import { recognitionExplicitCivilCandidates } from './analyzer-recognition-civil
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isIssuedRecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
 import type { RecognitionPresentationEnvelope } from './analyzer-recognition-presentation-envelope.ts';
+import { extractRecognitionEvidence } from './analyzer-recognition-extraction.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import { isIssuedRecognitionCatalogSource, isRecognitionCatalogExpenseLabel, isRecognitionCatalogExpenseRoot } from './analyzer-recognition-entity-source.ts';
 import { pgRevision, recognitionObservedPrefixMaxDays } from './analyzer-recognition-read-contract.ts';
@@ -1005,6 +1006,25 @@ export function readRecognitionLedgerComparisonPeriod(source:RecognitionExtracti
  * use this policy; this is a calendar proof, not ledger access. */
 export function readRecognitionStandaloneStatisticPeriod(source:RecognitionExtractionSource,basis:JsonObject,segment:RecognitionLedgerSegment,budget:RecognitionWorkBudget){
   return readLedgerOperandPeriod(source,basis,segment,budget,true);
+}
+/** Text-only eligibility for an editable validation error, not a calendar
+ * proof, scope, or lookup. The entire suffix must describe one closed window
+ * using the same calendar grammar as a corrected, independently admitted turn.
+ * No issued extraction handle or user catalog is constructed or exported. */
+export function hasRecognitionRestatementPeriod(text:string,today:string,zone:string,budget:RecognitionWorkBudget):boolean{
+ if(!text||text.length>256)return false;
+ try{
+  const grammar='calendar-only-edit-hint';
+  const evidence=extractRecognitionEvidence(text,{basisDigest:grammar,complete:true,entities:[]},grammar,budget);
+  if(evidence.incomplete.length||evidence.syntax.length)return false;
+  const {periods}=parse(evidence,today,budget,'comparison_period',{id:'correction-only',start:0,end:text.length});
+  const dates=new Set<string>();
+  for(const p of periods){
+   if(p.span.start!==0||p.span.end!==text.length||'month' in p.period)continue;
+   if(!rejectPeriod(p.period,today,zone,budget))dates.add(p.period.start+'/'+p.period.end);
+  }
+  return dates.size===1;
+ }catch(error){reason(error);return false;}
 }
 /** A separate exact named-category role owner may detach the sole quoted
  * category for the civil operand. A date proof grants no selector or read. */

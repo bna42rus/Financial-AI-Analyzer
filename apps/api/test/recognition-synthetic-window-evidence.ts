@@ -10,10 +10,16 @@ type SignedSeed=Readonly<{fileId:string;accountId:string;from:string;through:str
 const known=new WeakMap<object,ReturnType<typeof registerSyntheticCalendar>>();
 const profileId='synthetic-declared-calendar', keyId='synthetic-local-only', hash='d'.repeat(64), zone='Europe/Moscow';
 const tzdb=process.versions.tz!;
+const lookupCounts=new WeakMap<object,{count:number}>();
+/** Test instrumentation only. No certificate, projection or source is returned. */
+export function syntheticCalendarLookupCount(provider:AssistantProvider){
+ const calls=lookupCounts.get(provider.pool);assert.ok(calls,'calendar fixture is not installed');return calls.count;
+}
 function registerSyntheticCalendar(provider:AssistantProvider){
  const certificates=new Map<string,unknown>(), key=randomBytes(32);
  const authority='trusted_declaration_reader' as const;
- attachSyntheticRecognitionCalendar(provider,{read:id=>certificates.get(id),key,profiles:new Map([
+ const calls={count:0};lookupCounts.set(provider.pool,calls);
+ attachSyntheticRecognitionCalendar(provider,{read:id=>{calls.count++;return certificates.get(id);},key,profiles:new Map([
   [profileId,{hash,authority,keyId,sourceZone:zone,tzdb}],
  ])});
  return {async record(db:PoolClient,ownerId:string,generation:string,seeds:readonly SignedSeed[]){

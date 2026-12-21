@@ -16,6 +16,7 @@ import {recognitionNativeCalculators} from './analyzer-recognition-native-calcul
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 
+import {loanGapInformationBranch,loanGapInformationText} from './analyzer-recognition-loan-terms-information.ts';
 import {loanTermsGapVersion} from './analyzer-recognition-read-contract.ts';
 export {loanTermsGapVersion};
 export const loanTermsResolutionVersion='cashneuro-recognition-loan-terms-resolution/1' as const;
@@ -254,6 +255,9 @@ export function proposeRecognitionLoanTermsGapReply(gap:RecognitionLoanTermsGap,
      basis.clarificationProtocol!==loanTermsGapVersion||basis.clarificationTargetDigest!==recognitionDigest(gap)||
      !matchesRecognitionLoanTermsGapShape(gap,budget,originalLength))return incompatible('unavailable_parent');
   const {text,lexical,syntax}=source.evidence;
+  const branch=loanGapInformationBranch(gap.missing);
+  if(branch&&!source.evidence.numbers.length&&!lexical.some(l=>l.kind==='entity')&&loanGapInformationText(text,branch))
+   return {status:'gap_information' as const,branch};
   if(syntax.length||lexical.some(l=>l.kind==='entity'))return incompatible('ambiguous_reply');
   const known=gap.draft.parameters as JsonObject, parts=clauses(source,budget);
   if(!parts.length)return incompatible('unproved_reply');
