@@ -1,6 +1,6 @@
 import {uuid} from '../../../packages/finance-core/src/model.ts';
 import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import {isRecognitionCheckpoint,isRecognitionDepositExplanationView,isRecognitionLoanExplanationView} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionDepositExplanationView,isRecognitionLoanExplanationView,recognitionLoanPairComparisonView} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 
 export const recognitionSavedViewVersion='cashneuro-recognition-saved-view/1';
@@ -8,16 +8,18 @@ export const recognitionSavedCashViewPlaceholder='Просмотр сохран�
 export const recognitionSavedLoanViewPlaceholder='Просмотр сохранённого графика кредита.';
 export const recognitionSavedDepositExplanationPlaceholder='Просмотр объяснения сохранённого вклада.';
 export const recognitionSavedLoanExplanationPlaceholder='Просмотр объяснения сохранённого кредита.';
+export const recognitionSavedLoanPairPlaceholder='Сравнение сохранённых графиков кредита.';
 export const isRecognitionSavedViewPlaceholder=(text:unknown)=>text===recognitionSavedCashViewPlaceholder||text===recognitionSavedLoanViewPlaceholder||
- text===recognitionSavedDepositExplanationPlaceholder||text===recognitionSavedLoanExplanationPlaceholder;
+ text===recognitionSavedLoanPairPlaceholder||text===recognitionSavedDepositExplanationPlaceholder||text===recognitionSavedLoanExplanationPlaceholder;
 export const recognitionSavedViewPlaceholder=(view:RecognitionSavedView)=>view==='loan_payment_interest_chart'?
- recognitionSavedLoanViewPlaceholder:isRecognitionDepositExplanationView(view)?recognitionSavedDepositExplanationPlaceholder:
+ recognitionSavedLoanViewPlaceholder:view===recognitionLoanPairComparisonView?recognitionSavedLoanPairPlaceholder:isRecognitionDepositExplanationView(view)?recognitionSavedDepositExplanationPlaceholder:
  isRecognitionLoanExplanationView(view)?recognitionSavedLoanExplanationPlaceholder:recognitionSavedCashViewPlaceholder;
 const views={
  deposit_result_plain:{owner:'deposit',format:'text'},
  deposit_result_formula:{owner:'deposit',format:'text'},
  loan_result_plain:{owner:'loan',format:'text'},
  loan_result_formula:{owner:'loan',format:'text'},
+ [recognitionLoanPairComparisonView]:{owner:'loan',format:'text'},
  loan_payment_interest_chart:{owner:'loan',format:'chart'},
  cash_shortage_days:{owner:'cash_schedule',format:'table'},
  cash_minimum_opening:{owner:'cash_schedule',format:'number'},

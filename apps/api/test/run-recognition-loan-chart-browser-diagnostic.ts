@@ -39,8 +39,10 @@ const single='Кредит 1000 рублей под 12% на 1 месяц, ди�
 const singleZero='Кредит 1000 рублей под 0% на 1 месяц, дифференцированный платёж.';
 const cadence='Ставка кредита: 12% годовых';
 const chartRequest='Покажи график платежей и процентов';
-const selected=process.argv[2]??'--multi',archived=selected==='--public-boundary',smallScreen=selected==='--information-compiled-mobile',
- information=selected==='--information-compiled'||smallScreen;
+const selected=process.argv[2]??'--multi',archived=selected==='--public-boundary',
+ comparison=['--comparison-compiled','--comparison-compiled-mobile'].includes(selected),
+ smallScreen=['--information-compiled-mobile','--comparison-compiled-mobile'].includes(selected),
+ information=selected==='--information-compiled'||smallScreen||comparison;
 const informationFixture='docs/architecture/analyzer-v2/fixtures/empty-context-and-explanations.json';
 const informationPin='d98ed3df22b91db67780b5312b763f9fae9bc2a4889b75644b6ee02adbd908ab';
 const pinnedPublic='716013dffac2ad177760fcf2ae29319a4dbc2b47800bbbe7b4c772107bae6db9';
@@ -310,13 +312,13 @@ async function run(){
    phase='INFORMATION_ACTUAL_RATE';
    const finish=await submit(informationCase.turns[2]!.text),done=finish.answer,result=done.answer.report?.sections;
    need(finish.payload.chatId===b.chatId&&done.result.status==='ok'&&done.result.planDigest&&result?.length===2,'REAL_RATE_COMPLETES_ONCE');
-   const verify=async()=>{
+   const verify=async(article=messages.nth(2))=>{
     for(const [i,s] of result.entries()){
      const c=s.calculation;
      need(c?.kind==='loan'&&c.principalMinor==='1200000'&&c.totalPaidMinor==='1200000'&&c.interestMinor==='0'&&
       c.input.payment===(i===0?'annuity':'differentiated')&&same(c.rows.map(r=>[r.paymentMinor,r.principalMinor,r.interestMinor,r.closingMinor]),
       Array.from({length:12},(_,j)=>['100000','100000','0',String((11-j)*100000)])),'INDEPENDENT_ZERO_RATE_SCHEDULES');
-     await verifyNativeRendered(messages.nth(2).getByRole('region',{name:s.label,exact:true}),c,done.result.planDigest!,smallScreen?'mobile':'desktop');
+     await verifyNativeRendered(article.getByRole('region',{name:s.label,exact:true}),c,done.result.planDigest!,smallScreen?'mobile':'desktop');
     }
    };
    phase='INFORMATION_RATE_CHARTS';
@@ -325,6 +327,67 @@ async function run(){
    need(fresh?.recognitionDisplay?.kind==='current_verified'&&same(fresh.answer,done.answer),'COMPLETION_RELOAD');
    await verify();
    const stale=await tryTask(page,b);need(stale.status===409&&!Object.hasOwn(stale.body,'answer'),'CLOSED_EXPLANATION_NOT_REPLAYABLE');
+   let comparisonStatus:number|null=null,comparisonErrorCode:string|null=null,comparisonTitleMatched=false;
+   let comparisonVisibleMismatches:string[]|null=null,comparisonCopyStored:boolean|null=null;
+   let activePayload=finish.payload,activeArticleIndex=2;
+   if(comparison){
+    phase='COMPARISON_ORIGINAL_FOURTH_BROWSER_TURN';
+    const original=informationCase.turns[3]!,input=page.getByLabel('Ваш финансовый вопрос',{exact:true});
+    const send=page.getByRole('button',{name:'Отправить вопрос',exact:true});
+    await input.fill(original.text);await expect(send).toBeEnabled();
+    const [http]=await Promise.all([page.waitForResponse(replyAt(api,'/finance/analyzer-task')),send.click()]);
+    const request=bind(http.request().postDataJSON(),workspace.generation,original.text);
+    const answer=await http.json();
+    need(request.chatId===finish.payload.chatId&&request.chatEpoch===finish.payload.chatEpoch&&
+     request.id!==finish.payload.id&&noStore(await http.allHeaders()),'ORIGINAL_COMPARISON_REQUEST_SCOPE');
+    comparisonStatus=http.status();
+    if(comparisonStatus===409){
+     need(typeof answer.code==='string'&&!Object.hasOwn(answer,'answer'),'BASELINE_COMPARISON_REFUSED');
+     comparisonErrorCode=answer.code;
+     const active=await head();need(active?.head===finish.payload.id,'REFUSAL_RETAINS_CALCULATION_HEAD');
+     const messagesAfterRefusal=await reload();
+     need(messagesAfterRefusal.length===3&&
+      messagesAfterRefusal.find((x:{id:string})=>x.id===finish.payload.id)?.recognitionDisplay?.kind==='current_verified',
+      'REFUSAL_DOES_NOT_PUBLISH_OR_CHANGE_PARENT');
+     await verify();
+    }else{
+     phase='COMPARISON_VERIFIED_PAIR';
+     const reply=answer as NextRecognitionPublicationReply;
+     need(comparisonStatus===200&&reply.id===request.id&&reply.result.status==='planless'&&reply.result.planDigest===null&&
+      reply.result.understandingCalls===0&&!reply.result.replayed&&!reply.result.historical&&reply.answer.mode==='deterministic'&&
+      same(reply.answer.report,done.answer.report)&&!reply.answer.calculation&&!reply.answer.proposal&&
+      !reply.answer.query&&!reply.answer.sources&&!reply.answer.notice&&
+      !reply.answer.report?.narrative.some(x=>x.kind==='recommendation'),'CURRENT_EXACT_PAIR_NO_PROVIDER_OR_RECOMMENDATION');
+     comparisonTitleMatched=/равн|одинаков|совпад/iu.test(reply.answer.text)&&
+      /комиссии, страховка/iu.test(reply.answer.text)&&
+      !/выберите|выбирайте|стоит выбрать|лучший вариант/iu.test(reply.answer.text);
+     need(comparisonTitleMatched,'VISIBLE_MODELED_TIE_AND_UNKNOWN_EXTRA_COSTS');
+     comparisonVisibleMismatches=evaluateChecks(reply,original.checks).map(x=>x.check);
+     need(same(comparisonVisibleMismatches,['comparison','tie']),'DISTINGUISH_UNCHANGED_LEGACY_OUTCOME_FIELDS');
+     const observed=delivered.get(request.id)??[];
+     const stored=(await pg.owner.query(`SELECT t.expected,m.answer,m.action_id,s.receipt
+      FROM finance.analyzer_task_request t JOIN finance.analyzer_message m ON (t.user_id,t.id)=(m.user_id,m.id)
+      JOIN finance.assistant_run s ON (s.user_id,s.request_id)=(t.user_id,t.id)
+      WHERE t.user_id=$1 AND t.id=$2 AND t.chat_id=$3 AND t.chat_epoch=$4 AND t.generation=$5`,
+     [actor.id,request.id,request.chatId,request.chatEpoch,request.generation])).rows[0];
+     comparisonCopyStored=!!(stored?.answer?.report||stored?.receipt?.result?.reply?.answer?.report);
+     need(stored?.action_id===null&&stored.expected?.depositExplanationView==='loan_pair_comparison'&&!comparisonCopyStored&&
+      !stored.answer?.calculation&&!stored.answer?.proposal&&stored.receipt?.result?.staged?.execution===null&&
+      stored.receipt?.result?.staged?.planDigest===null&&same(stored.receipt?.calls,[])&&
+      !observed.some(x=>x.stage==='compiled_plan')&&(await head())?.head===request.id,'SIGNED_VIEW_METADATA_ONLY_NO_NEW_PLAN');
+     const comparisonArticle=messages.nth(3);
+     await expect(comparisonArticle).toContainText(reply.answer.text);
+     await expect(comparisonArticle.getByRole('region',{name:'Сравнение кредитных расчётов',exact:true}).getByRole('row')).toHaveCount(3);
+     await verify(comparisonArticle);
+     const loaded=(await reload()).find((x:{id:string})=>x.id===request.id);
+     need(loaded?.recognitionDisplay?.kind==='current_verified'&&same(loaded.answer,reply.answer),'EXACT_AUTHORIZED_COMPARISON_RELOAD');
+     await expect(comparisonArticle).toContainText(reply.answer.text);
+     await verify(comparisonArticle);
+     const replay=await tryTask(page,request);
+     need(replay.status===200&&replay.body.result.replayed===true&&same(replay.body.answer,reply.answer),'EXACT_AUTHORIZED_COMPARISON_REPLAY');
+     activePayload=request;activeArticleIndex=3;
+    }
+   }
    phase='INFORMATION_OUTSIDER';
    foreign=await ready(createRecognitionHttpTestRuntime(),other.email);
    const denied=await outsider.evaluate(async({api,id})=>{
@@ -332,17 +395,18 @@ async function run(){
     const r=await fetch(api+'/finance/analyzer-state',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},
      body:JSON.stringify({chatId:id})});return {account,status:r.status,body:await r.json()};
    },{api,id:b.chatId});
-   const wrong=await tryTask(outsider,finish.payload).finally(()=>{foreign=undefined;});
+   const wrong=await tryTask(outsider,activePayload).finally(()=>{foreign=undefined;});
    need(denied.account.scope==='active'&&denied.account.email===other.email&&denied.status===404&&
     !Object.hasOwn(denied.body,'chats')&&wrong.status===409&&!Object.hasOwn(wrong.body,'answer'),'AUTHENTIC_OUTSIDER_DENIED');
    phase='INFORMATION_PARENT_DELETION';
    const deleted=await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor.id,first.payload.id]);
    need(deleted.rowCount===1,'ONLY_EXACT_SYNTHETIC_QUESTION_DELETED');
-   const blocked=await tryTask(page,finish.payload),redacted=(await reload()).find((x:{id:string})=>x.id===finish.payload.id);
+   const blocked=await tryTask(page,activePayload),redacted=(await reload()).find((x:{id:string})=>x.id===activePayload.id);
    need(blocked.status===409&&!Object.hasOwn(blocked.body,'answer')&&redacted?.recognitionDisplay?.kind==='historical_unavailable'&&
     !redacted.answer.report&&!redacted.answer.calculation,'DELETED_QUESTION_AMOUNTS_HIDDEN');
-   await expect(messages.nth(1)).toContainText('Сохранённый расчёт недоступен');
-   await expect(messages.nth(1).getByRole('img')).toHaveCount(0);await expect(messages.nth(1).getByRole('table')).toHaveCount(0);
+   await expect(messages.nth(activeArticleIndex-1)).toContainText('Сохранённый расчёт недоступен');
+   await expect(messages.nth(activeArticleIndex-1).getByRole('img')).toHaveCount(0);
+   await expect(messages.nth(activeArticleIndex-1).getByRole('table')).toHaveCount(0);
    const paid=(await pg.owner.query(`SELECT
     (SELECT count(*)::int FROM commerce.analyzer_usage WHERE user_id=$1) AS usage,
     (SELECT count(*)::int FROM commerce.ai_cost_reservation WHERE user_id=$1) AS reservations,
@@ -350,10 +414,12 @@ async function run(){
     (SELECT count(*)::int FROM finance.action WHERE user_id=$1) AS actions`,[actor.id])).rows[0];
    need(same(paid,{usage:0,reservations:0,transactions:0,actions:0})&&providerAttempts===0&&unsafeActions===0&&pageErrors===0&&
     git('rev-parse','HEAD')===commit&&git('rev-parse','HEAD^{tree}')===tree&&!git('status','--porcelain','--untracked-files=normal'),'CLEAN_READ_ONLY_RESULT');
-   return {version:'cashneuro-loan-information-browser-diagnostic/1',status:explanationReopened?'PASS':'FAIL',commit,tree,caseId:informationCase.id,
+   return {version:'cashneuro-loan-information-browser-diagnostic/1',status:explanationReopened&&(!comparison||comparisonStatus===200)?'PASS':'FAIL',commit,tree,caseId:informationCase.id,
     method:'compiled_finance_via_authenticated_fastify_and_disposable_pg18',profile:smallScreen?'mobile':'desktop',explanationHardReload:explanationReopened?'CURRENT_VERIFIED':'HISTORICAL_UNAVAILABLE',
-    unchangedOpenedTurns:3,unrunFinalTurn:1,fixtureSha256:informationPin,compiledEntrySha256:entryWitness?.digest,
-    hardReloads:3,reconstructedCharts:2,rowsPerChart:12,outsiderDenied:2,deletedParentDenied:true,providerAttempts,
+    unchangedOpenedTurns:comparison?4:3,unrunFinalTurn:comparison?0:1,fixtureSha256:informationPin,compiledEntrySha256:entryWitness?.digest,
+    hardReloads:comparison?4:3,reconstructedCharts:2,rowsPerChart:12,outsiderDenied:2,deletedParentDenied:true,providerAttempts,
+    ...(comparison?{untouchedFourthSubmitted:true,fourthTurnHttp:comparisonStatus,fourthTurnErrorCode:comparisonErrorCode,
+     modeledTieAndUnknownCosts:comparisonTitleMatched,visibleLegacyMismatches:comparisonVisibleMismatches,comparisonCopyStored}:{}),
     formal10A:false,formalT8:false,formal10B:false,noDeployment:true};
   }
   phase='ACTUAL_NATIVE_LOAN';

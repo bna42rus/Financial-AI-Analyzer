@@ -39,7 +39,7 @@ import {retireRecognitionExtractionSource} from './analyzer-recognition-extracti
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {issueRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
 import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
-import {isCashInspectionMode,isRecognitionResultExplanationView,isRecognitionLoanExplanationView,recognitionResultExplanationOwner,recognitionLoanScheduleView,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
+import {isCashInspectionMode,isRecognitionResultExplanationView,isRecognitionLoanExplanationView,recognitionResultExplanationOwner,recognitionLoanPairComparisonView,recognitionLoanScheduleView,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionPublicationReceipt} from './analyzer-recognition-publication.ts';
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
 import {historicalRecognitionTextDisplay} from './analyzer-recognition-historical-display.ts';
@@ -205,6 +205,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
      'clarificationTargetDigest','clarificationProtocol','legacyReadSettingsRevision'].some(k=>Object.hasOwn(expected,k))))
    return fail('AI_STATE_CHANGED');
   if(Object.hasOwn(expected,'depositExplanationView')&&(!publication||!isRecognitionResultExplanationView(expected.depositExplanationView)||
+    (expected.depositExplanationView===recognitionLoanPairComparisonView&&!loanTermsEnabled)||
     row.request.recognition.certificate!==recognitionDigest(null)||expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||
     !expected.checkpointHead||!expected.checkpointMac||Object.keys(expected).some(k=>!['depositExplanationView','checkpointHead','checkpointMac',
      'recognitionScopeVersion','erasureRevision','globalRevision','dataRevision','accessRevision','timezone'].includes(k))))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -1226,6 +1227,25 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const projectResultExplanation=async(db:PoolClient,source:RecognitionExtractionSource,basis:JsonObject,pin:RecognitionCheckpoint,
   native:Verified,budget:Budget,catalog?:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>)=>{
+  if(basis.depositExplanationView===recognitionLoanPairComparisonView){
+   const {proveRecognitionLoanPairComparisonSource,presentRecognitionLoanPairComparison}=await import('./analyzer-recognition-loan-pair-view.ts');
+   if(!loanTermsEnabled||!proveRecognitionLoanPairComparisonSource(source,basis,budget)||
+     !isAuthenticatedRecognitionPublication(native)||!isDeepStrictEqual(pin,native.checkpoint)||
+     pin.head!==basis.checkpointHead||pin.mac!==basis.checkpointMac||
+     native.expected.loanTermsVersion!==loanTermsGapVersion||!native.expected.loanTermsTargetDigest||
+     native.stored.reply.result.status!=='ok'||native.stored.reply.result.understandingCalls!==0||
+     native.callState||native.hasDependencies||!native.stored.staged.planDigest||
+     native.stored.staged.execution?.status!=='ok'||!isDeepStrictEqual(native.stored.staged.execution.metrics,{invocations:2,materializations:0})||
+     native.recordedAt>String(basis.asOf)||!recognitionHasUnfilteredLedgerScope(native.recordedBasis)||
+     ['ownerId','chatId','chatEpoch','generation','dataRevision','erasureRevision','accessRevision','timezone','globalRevision',
+      'globalSnapshotDigest','anchorAt','periodStart','registryHash','semanticHash','planHash','promptHash','policyVersion','certificate']
+      .some(k=>native.recordedBasis[k]===undefined||!isDeepStrictEqual(native.recordedBasis[k],basis[k]))||
+     !await loanTermsPredecessorLive(db,native))return null;
+   await guardGlobal(db,native.expected,native.inputGlobal);
+   const report=native.stored.reply.answer.report,presentation=report&&presentRecognitionLoanPairComparison(report);
+   return presentation?{receipt:freezeRecognitionValue({version:recognitionSavedViewVersion,view:recognitionLoanPairComparisonView,
+    frame:source.frame,parent:pin,parentPlanDigest:native.stored.staged.planDigest} satisfies RecognitionSavedViewReceipt),presentation}:null;
+  }
   if(isRecognitionLoanExplanationView(basis.depositExplanationView)){
    const original=nativeLoanExplanationSources.get(native);
    if(!original)return null;
@@ -1258,7 +1278,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    previous.recordedAt>String(basis.asOf)||!isRecognitionResultExplanationView(basis.depositExplanationView))return null;
   const saved=resultExplanationSources.get(previous);
   if(!saved)return projectResultExplanation(db,source,basis,active,previous,budget);
-  if(recognitionResultExplanationOwner(saved.receipt.view)!==recognitionResultExplanationOwner(basis.depositExplanationView))return null;
+  if(saved.receipt.view===recognitionLoanPairComparisonView||basis.depositExplanationView===recognitionLoanPairComparisonView||
+     recognitionResultExplanationOwner(saved.receipt.view)!==recognitionResultExplanationOwner(basis.depositExplanationView))return null;
   const parent=await readPublicationHead(db,saved.receipt.parent),catalog=await yandexCatalogWithNameEvidence(db,userId);
   if(!parent||!await readSavedResultExplanation(db,previous,parent,budget,catalog))return null;
   return projectResultExplanation(db,source,basis,saved.receipt.parent,parent,budget,catalog);

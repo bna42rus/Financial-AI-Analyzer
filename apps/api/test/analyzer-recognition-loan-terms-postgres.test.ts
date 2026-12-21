@@ -160,16 +160,40 @@ for(const group of ['terms','information'] as const)test(group==='terms'
     const replay=await read(await tcp('/finance/analyzer-task',completion));
     assert.equal(replay.result.replayed,true);assert.equal(delivered.has(completion.id),false);
     const fourth={...body,id:randomUUID(),text:scenario.turns[3]!.text};
-    const rejected=await tcp('/finance/analyzer-task',fourth);assert.equal(rejected.status,409);
-    assert.equal((await rejected.json()).code,'AI_STATE_CHANGED');
-    assert.equal(delivered.has(fourth.id),false);
+    if(scenario===missingCases[0]){
+     for(const text of ['Сравни их','Сравни эти два варианта и добавь комиссию 5000 рублей',
+      'Сравни эти два варианта, но пересчитай по 15%','«Сравни эти два варианта»']){
+      const unknown={...fourth,id:randomUUID(),text};assert.equal((await tcp('/finance/analyzer-task',unknown)).status,409,text);
+     }
+    }
+    const blockedForeign=await tcp('/finance/analyzer-task',fourth,other,foreignAddress);assert.notEqual(blockedForeign.status,200);
+    const comparison=await read(await tcp('/finance/analyzer-task',fourth));
+    assert.equal(comparison.result.status,'planless');assert.equal(comparison.result.planDigest,null);
+    assert.equal(comparison.result.understandingCalls,0);assert.equal(delivered.has(fourth.id),false);
+    assert.match(comparison.answer.text,/варианты равны/u);assert.match(comparison.answer.text,/комиссии, страховка/u);
+    assert.deepEqual(comparison.answer.report,actual.answer.report);assert.equal(comparison.answer.calculation,undefined);
+    assert.equal(comparison.answer.proposal,undefined);assert.equal((await head(fourth.chatId)).head,fourth.id);
+    const row=(await db.query("SELECT reply FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2",[actor,fourth.id])).rows[0];
+    assert.equal(row.reply.answer.report,undefined);assert.equal(row.reply.answer.text,'Сравнение сохранённых графиков кредита.');
+    const compareAgain=await read(await tcp('/finance/analyzer-task',fourth));
+    assert.equal(compareAgain.result.replayed,true);assert.deepEqual(compareAgain.answer,comparison.answer);
+    const reloadedComparison=await call('/finance/analyzer-state',{chatId:body.chatId});
+    assert.equal(reloadedComparison.statusCode,200,reloadedComparison.body);
+    const saved=reloadedComparison.json().chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===fourth.id);
+    assert.equal(saved?.recognitionDisplay.kind,'current_verified');assert.deepEqual(saved.answer,comparison.answer);
     assert.equal(delivered.has(why.id),false);
     assert.equal((await getInformation())?.recognitionDisplay.kind,'historical_unavailable');
     const modes=actual.answer.report?.sections.map(s=>s.calculation);
     assert.equal(modes?.length,2);assert.deepEqual(modes!.map(c=>{assert.ok(c?.kind==='loan'&&c.interestMinor==='0');return c.input.payment;}),['annuity','differentiated']);
     assert.equal((await tcp('/finance/analyzer-task',why)).status,409);
-    await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,body.id]);
+    await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+     [actor,scenario===missingCases[0]?completion.id:body.id]);
     assert.equal((await tcp('/finance/analyzer-task',completion)).status,409);
+    assert.equal((await tcp('/finance/analyzer-task',fourth)).status,409);
+    const unavailable=await call('/finance/analyzer-state',{chatId:body.chatId});
+    assert.equal(unavailable.statusCode,200,unavailable.body);
+    const hidden=unavailable.json().chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===fourth.id);
+    assert.equal(hidden?.recognitionDisplay.kind,'historical_unavailable');assert.equal(hidden.answer.report,undefined);
     assert.equal(delivered.has(completion.id),false);
    }
    const revocation={...await open(),id:randomUUID(),text:missingCases[0]!.turns[0]!.text};

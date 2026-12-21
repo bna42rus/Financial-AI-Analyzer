@@ -1,3 +1,4 @@
+import {recognitionLoanPairComparisonView} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
@@ -872,12 +873,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       if (context.requiresSavedView) {
         // A saved view is a read-only C10 operation. Never
         // degrade it to a new calculation, an unrelated reply or model routing.
-        if ((runtime.writeCashInspectionView!==true&&runtime.writeLoanScheduleView!==true&&runtime.writeDepositExplanationView!==true) || !source || !isIssuedRecognitionExtractionSource(source) ||
+        if ((runtime.writeCashInspectionView!==true&&runtime.writeLoanScheduleView!==true&&runtime.writeDepositExplanationView!==true&&runtime.writeLoanTermsClarification!==true) || !source || !isIssuedRecognitionExtractionSource(source) ||
           source.frame.requestId!==frame.requestId || source.frame.sourceDigest!==frame.sourceDigest ||
           source.frame.basisDigest!==frame.basisDigest) return refused();
         const raw=await context.readRecognitionSavedView(source,frame.basis,budget);
         const receipt=decodeRecognitionSavedViewReceipt(raw,source.frame);
         if(!receipt || (receipt.view==='loan_payment_interest_chart'?runtime.writeLoanScheduleView!==true:
+          receipt.view===recognitionLoanPairComparisonView?runtime.writeLoanTermsClarification!==true:
           isRecognitionResultExplanationView(receipt.view)?runtime.writeDepositExplanationView!==true:runtime.writeCashInspectionView!==true))return refused();
         savedView=receipt;
         return {...sourceReceipt,partition:'exact_partition',branches:[{id:'request',mode:'view',nodes:[],facts:{

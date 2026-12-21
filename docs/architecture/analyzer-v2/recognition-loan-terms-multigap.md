@@ -111,3 +111,42 @@ the latest separately verified text-only explanation of that exact question.
 It does not replace the active head, restore other non-head answers, or open
 plans from the transcript. Completion, deletion or a stale scope stops
 disclosure of the auxiliary explanation. Same-ID replay rules are unchanged.
+
+### Четвёртая исходная реплика: сравнение двух подписанных графиков
+
+Браузерная диагностика может также отправить четвёртую реплику исходного
+`loan-missing-rate-dialogue-boundary` без изменения текста, входных данных
+и эталона. Используйте `--comparison-compiled` или
+`--comparison-compiled-mobile` вместо `--information-compiled`; отдельная
+свежая локальная БД на каждый запуск по-прежнему обязательна.
+
+На продуктовых исходниках `5abbce80` (дерево
+`8ea3c2c3f09cf4a06b4d5982f62169275284d4b1`) диагностический запрос в настоящем
+собранном Finance вернул HTTP 409 `AI_STATE_CHANGED`. Предыдущие графики
+остались текущими; новый ответ не появился. Диагностический процесс завершился
+с кодом 2, а первые три неизменённые реплики по-прежнему отработали.
+
+Положительная проверка требует двух тех же подтверждённых графиков (не
+нового расчёта), объяснения равенства при заданной ставке и отсутствующих
+сведений о комиссиях и страховке, а также отказа после удаления исходного
+условия. Проверка отдельно перечисляет отсутствующие поля старого
+`result.outcome`, если вывод сделан через подписанный просмотр. Текст и
+таблица не заменяют эти поля старого эталона. Это диагностическое
+наблюдение, не оценка формальной 10A/T8 или независимой 10B.
+
+### Comparing the existing two schemes
+
+An explicit whole-message request to compare these two results can view the
+current signed /1 pair. The existing saved-result descriptor stores only the
+request, exact parent checkpoint and plan digest. It does not duplicate
+payment schedules or persist their comparison. The view and its readback
+require the same owner, chat, revision, global snapshot, billing cycle, loan
+question lineage and both exact signed native outputs. The ordinary route may
+not issue this view.
+
+The renderer compares stored totals only; it shows both unchanged schedules
+and explains that commissions, insurance and other mandatory charges are
+missing. This does not imply the complete contract costs are equal; no rates,
+fees or strategy are inferred. There is no new plan, execution, provider
+call or financial change. The old prototype's separate `result.outcome` is
+not part of this Recognition view protocol and is not invented for the oracle.

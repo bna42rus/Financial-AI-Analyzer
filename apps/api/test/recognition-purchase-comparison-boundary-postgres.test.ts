@@ -2,6 +2,10 @@ import {strict as assert} from 'node:assert';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
+import {purchaseComparisonManifestMatches,recognitionJointPurchasePeriodAnswer} from '../src/analyzer-recognition-joint-purchases.ts';
+import {requiredRecognitionLedgerWindows} from '../src/analyzer-recognition-ledger-window.ts';
+import {recognitionPurchaseStatisticMetadata} from '../src/analyzer-recognition-purchase-statistics.ts';
+import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages,type RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
 import {hashPassword,token} from '../src/crypto.ts';
 import {acceptAccount,commitFinance,financeView,importEpoch,prepareFinance,previewFinance} from '../src/finance.ts';
@@ -74,12 +78,12 @@ test('purchase comparison compares only like posted purchases; never publishes u
   const {id:chatId,chatEpoch}=await r.json();return {id:randomUUID(),chatId,chatEpoch,text,generation:seeded.generation,globalRevision:0};
  };
  type Body=Awaited<ReturnType<typeof fresh>>;
- const turn=async(body:Body)=>{
-  const r=await post('/finance/analyzer-task',body,mine),reply=await r.json();assert.equal(r.status,200,JSON.stringify(reply));
+ const turn=async(body:Body,target=api)=>{
+  const r=await post('/finance/analyzer-task',body,mine,target),reply=await r.json();assert.equal(r.status,200,JSON.stringify(reply));
   assert.equal(reply.id,body.id);assert.equal(reply.result.understandingCalls,0);return reply;
  };
- const read=async(body:Body)=>{
-  const r=await post('/finance/analyzer-state',{chatId:body.chatId},mine);assert.equal(r.status,200);
+ const read=async(body:Body,target=api)=>{
+  const r=await post('/finance/analyzer-state',{chatId:body.chatId},mine,target);assert.equal(r.status,200);
   return (await r.json()).chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===body.id);
  };
  const stored=async(body:Body)=>(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[owner,body.id])).rows[0].receipt;
@@ -101,13 +105,65 @@ test('purchase comparison compares only like posted purchases; never publishes u
  assert.deepEqual((await read(exact))?.answer,exactReply.answer);
  const denied=await post('/finance/analyzer-task',exact,foreign,foreignApi);assert.notEqual(denied.status,200);assert.equal((await denied.json()).answer,undefined);
 
+ // D42: existing C09/C10 can retain verified absence only when an
+ // independently requested count is a real registered leaf of this turn.
+ // No model, fabricated zero mean, or cross-chat proof borrowing.
+ const zeroQuestion=await fresh('Сколько покупок было и какова средняя сумма за январь 2024?');
+ const zero=await turn(zeroQuestion),zeroStored=(await stored(zeroQuestion)).result;
+ assert.equal(zero.result.status,'partial');assert.equal(zero.answer.analysis,undefined);assert.equal(zero.answer.query,undefined);
+ assert.equal(zero.answer.report.sections[0].answer.query.metric,'operation_count');
+ assert.deepEqual(zero.answer.report.sections[0].answer.query.filter,{from:'2024-01-01',through:'2024-01-31',kind:'purchase'});
+ assert.equal(zero.answer.report.sections[0].answer.analysis.unit,'count');
+ assert.equal(zero.answer.report.sections[0].answer.analysis.value,'0');
+ assert.equal(zero.answer.report.sections[1].answer,undefined);
+ assert.match(zero.answer.report.sections[1].error.text,/Средняя сумма не определена: в сверенном периоде покупок нет/u);
+ const [zeroCount,emptyMean]=zeroStored.staged.execution.outputs.map((r:{outputs:unknown[]})=>r.outputs[0]);
+ assert.equal(zeroCount.fact.quality,'exact');assert.equal(zeroCount.fact.referenceEligible,false);
+ assert.equal(zeroCount.fact.provenance.stepId,'joint-purchase-period-count');
+ assert.deepEqual(emptyMean.fact,{quality:'unavailable',reason:'ledger_no_purchases_for_statistic'});
+ assert.deepEqual(requiredRecognitionLedgerWindows(zeroStored.staged.execution),[{from:'2024-01-01',through:'2024-01-31'}]);
+ assert.deepEqual(zeroStored.ledgerWindows[0].fileIds,seeded.jan.files);
+ const restartedApi=await start(owner);
+ assert.deepEqual((await turn(zeroQuestion,restartedApi)).answer,zero.answer);
+ assert.deepEqual((await read(zeroQuestion,restartedApi))?.answer,zero.answer);
+ const foreignZero=await post('/finance/analyzer-task',zeroQuestion,foreign,foreignApi);
+ assert.notEqual(foreignZero.status,200);assert.equal((await foreignZero.json()).answer,undefined);
+
  const janBoundary='Сравни средний чек за январь 2024 и за март 2024';
  const body=await fresh(janBoundary),partial=await turn(body);
  assert.equal(partial.result.status,'partial');assert.equal(partial.answer.query,undefined);assert.equal(partial.answer.analysis,undefined);
  assert.equal(partial.answer.report.sections[0].answer,undefined);
  assert.equal(partial.answer.report.sections[1].answer.analysis.value,'60000');
- assert.deepEqual((await stored(body)).result.ledgerWindows.map((m:{from:string})=>m.from),['2024-03-01']);
+ const observedComparison=(await stored(body)).result;
+ const comparisonWindows=observedComparison.ledgerWindows;
+ assert.deepEqual(comparisonWindows.map((m:{from:string})=>m.from),['2024-03-01']);
+ assert.deepEqual(requiredRecognitionLedgerWindows(observedComparison.staged.execution),[{from:'2024-03-01',through:'2024-03-31'}]);
+ assert.deepEqual(observedComparison.staged.execution.outputs[0].outputs[0].fact,emptyMean.fact,
+  'the same unavailable mean value has no independent authority to certify an empty side');
+ assert.ok(purchaseComparisonManifestMatches(observedComparison.staged.execution,comparisonWindows));
+ assert.equal(purchaseComparisonManifestMatches(observedComparison.staged.execution,[...comparisonWindows,...zeroStored.ledgerWindows]),false,
+  'a separately issued exact count window cannot be appended to this comparison');
+ // The authentic count is not a monetary mean or transferable proof. This
+ // is a private contract check, never passed to any writer or HTTP client.
+ const wrongLeaf=structuredClone(observedComparison.staged.execution);
+ wrongLeaf.outputs[0].outputs[0]=zeroCount;wrongLeaf.outputs[0].status='ok';wrongLeaf.nodeStates[0][1]='ok';
+ assert.equal(recognitionJointPurchasePeriodAnswer(wrongLeaf),null);
+ const fabricatedMean=structuredClone(zeroCount);
+ const meanQuery={...fabricatedMean.fact.value.query,metric:'gross_expenses',options:{statistic:'mean'}};
+ fabricatedMean.fact.value={query:meanQuery,analysis:{...fabricatedMean.fact.value.analysis,statistic:'mean',unit:'money',value:'0',mean:'0'}};
+ fabricatedMean.fact.provenance={...fabricatedMean.fact.provenance,statistic:'mean',metric:'gross_expenses',unit:'RUB',queryDigest:recognitionDigest(meanQuery)};
+ assert.equal(recognitionPurchaseStatisticMetadata(fabricatedMean),null,
+  'zero count still cannot be represented as an exact money-valued mean');
  authority.forget(seeded.jan.emptyFile);
+ const zeroStale=await post('/finance/analyzer-task',zeroQuestion,mine,restartedApi);
+ assert.equal(zeroStale.status,409);assert.equal((await zeroStale.json()).answer,undefined);
+ const hidden=await read(zeroQuestion,restartedApi);
+ assert.equal(hidden?.recognitionDisplay.kind,'historical_unavailable');
+ assert.doesNotMatch(hidden?.answer.text??'',/в сверенном периоде покупок нет/u);
+ const nowUnknown=await turn(await fresh(zeroQuestion.text),restartedApi);
+ assert.equal(nowUnknown.result.status,'unavailable');
+ assert.ok(nowUnknown.answer.report.sections.every((s:{answer?:unknown;error?:unknown})=>s.error&&!s.answer));
+ assert.doesNotMatch(nowUnknown.answer.text,/в сверенном периоде покупок нет|₽/u);
  const next=await turn(await fresh(janBoundary)),replayed=await turn(body);
  assert.deepEqual(replayed.answer.report.sections[0],next.answer.report.sections[0],
   'replay may not claim certified absence differently from a fresh current read after withdrawal');

@@ -100,13 +100,15 @@ export type RecognitionDepositExplanationView='deposit_result_plain'|'deposit_re
 export const isRecognitionDepositExplanationView=(v:unknown):v is RecognitionDepositExplanationView=>
  v==='deposit_result_plain'||v==='deposit_result_formula';
 export type RecognitionLoanExplanationView='loan_result_plain'|'loan_result_formula';
-export type RecognitionResultExplanationView=RecognitionDepositExplanationView|RecognitionLoanExplanationView;
+// The existing saved-result explanation slot has a historical storage name.
+export const recognitionLoanPairComparisonView='loan_pair_comparison' as const;
+export type RecognitionResultExplanationView=RecognitionDepositExplanationView|RecognitionLoanExplanationView|typeof recognitionLoanPairComparisonView;
 export const isRecognitionLoanExplanationView=(v:unknown):v is RecognitionLoanExplanationView=>
  v==='loan_result_plain'||v==='loan_result_formula';
 export const isRecognitionResultExplanationView=(v:unknown):v is RecognitionResultExplanationView=>
- isRecognitionDepositExplanationView(v)||isRecognitionLoanExplanationView(v);
+ isRecognitionDepositExplanationView(v)||isRecognitionLoanExplanationView(v)||v===recognitionLoanPairComparisonView;
 export const recognitionResultExplanationOwner=(v:unknown)=>
- isRecognitionDepositExplanationView(v)?'deposit':isRecognitionLoanExplanationView(v)?'loan':null;
+ isRecognitionDepositExplanationView(v)?'deposit':isRecognitionLoanExplanationView(v)||v===recognitionLoanPairComparisonView?'loan':null;
 export const recognitionDepositCapitalizationChoice='cashneuro-recognition-deposit-capitalization-gap/1' as const;
 export const recognitionLedgerOutputChoice='cashneuro-recognition-ledger-output-choice/1' as const;
 export type RecognitionOwnedChoiceVersion=typeof recognitionDepositCapitalizationChoice|typeof recognitionLedgerOutputChoice;
