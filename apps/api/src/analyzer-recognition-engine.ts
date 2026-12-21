@@ -1,4 +1,4 @@
-import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isUnifiedRecognitionProtectedComparisonView} from './analyzer-recognition-read-contract.ts';
+import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
@@ -934,6 +934,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const {selectRecognitionPrivateComparisonRoute}=await import('./analyzer-recognition-private-comparison-route.ts');
         const selected=selectRecognitionPrivateComparisonRoute(source,frame.basis,budget);
         if(selected.status!=='ordinary')return refused();
+        if(Object.hasOwn(frame.basis,'protectedComparisonFreshTopic')){
+          const api=await import('./analyzer-recognition-fresh-ordinary-after-protected.ts');
+          if(frame.basis.protectedComparisonFreshTopic!==recognitionProtectedComparisonFreshTopic||
+            !api.readRecognitionFreshOrdinaryAfterProtected(source,frame.basis,selected,budget))return refused();
+        }
         proofs=[selected.proof];
       }else if(depositIntentSelected){
         // No fallback to a different calculator, ledger, style or history.

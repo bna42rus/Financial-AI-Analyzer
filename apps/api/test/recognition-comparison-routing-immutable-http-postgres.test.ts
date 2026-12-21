@@ -11,7 +11,7 @@ import {setupExpenseOperandComparisonHttp,windows} from './recognition-expense-o
 import {opening,signIn,obj,normalized,origin,task,state,next,type Pin,type Wire} from './recognition-category-comparison-http-fixture.ts';
 import {runHistoricalCategoryGrowthBrowserDiagnostic} from './recognition-b121-coordinated-browser.ts';
 import {syntheticCalendarLookupCount} from './recognition-synthetic-window-evidence.ts';
-import {syntheticCreditProtectedState} from './run-recognition-synthetic-credit-cohort.ts';
+import {syntheticCreditProtectedState,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
 
 const runtime=()=>createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeUnifiedLedgerComparisonViews:true});
 const title={
@@ -142,7 +142,7 @@ test('D56 original previous reports, explicit windows and owned pairs coexist wi
  native(await live.post(task,lonely,cookie),lonely,'259451','category');
  for(const p of [
   next(lonely,question),
-  next(growth,'Покажи сумму расходов за октябрь 2026 года'),
+  next(growth,'А теперь за январь 2025 года'),
   await opening(live,cookie,f.generation,readFrozenExplicitNamedCategorySibling()),
   await opening(live,cookie,f.generation,frozen('accounts','structural')),
   await opening(live,cookie,f.generation,explicit.replace('октябрь 2026 года','октябрь')),
@@ -197,4 +197,111 @@ test('D56 original previous reports, explicit windows and owned pairs coexist wi
  assert.equal(await syntheticCreditProtectedState(h.pg),before);
  assert.equal(h.outbound(),0);
  console.log('D56_ONE_LISTENER_ONE_OWNER; TWO_SIGNED_ORDINARY_B088_PREFIXES_AND_PRIVATE_3_4_5; AUTHORITY_AND_OWNED_SCOPE_SURVIVE_NO_FALLBACK');
+});
+
+test('D57 only a fully independent native task may replace a current protected comparison; complete exact new scope and atomic current replay',
+ {timeout:140_000},async t=>{
+ const h=await setupExpenseOperandComparisonHttp(t,[
+  {account:0,category:1,minor:'-100521'},{account:1,category:0,minor:'-92893'},{account:2,category:2,minor:'-44444'},
+ ]);
+ const f=h.snapshot,options={writeUnifiedLedgerComparisonViews:true} as const;
+ let withdrawAtFence=false,fences=0;
+ const denialFile=f.jan.files[f.accounts[2]!.id]!,oldHistoryFile=f.oct.files[f.accounts[2]!.id]!;
+ const profile=()=>createRecognitionHttpTestRuntime(undefined,async()=>{
+  if(withdrawAtFence){withdrawAtFence=false;fences++;h.calendar.forget(denialFile);}
+ },undefined,options);
+ const live=await h.start(profile()),cookie=await signIn(live,h.owner);
+ const foreign=await h.start(profile(),h.warm,h.foreign),other=await signIn(foreign,h.foreign);
+ const stock=await h.start(createRecognitionHttpTestRuntime());
+ const initialized=await live.post('/finance/analyzer-context',{generation:f.generation,
+  change:{id:randomUUID(),revision:0,filter:{},touched:[]}},cookie);
+ assert.equal(initialized.status,200,JSON.stringify(initialized.value));
+ const before=await syntheticCreditProtectedState(h.pg);
+ const [first,second,question]=readFrozenCategoryGrowthBaseline();assert.ok(first&&second&&question);
+ const provenance=async(p:Pin)=>(await h.pg.owner.query(`SELECT t.expected,t.reply,r.receipt,m.answer,
+  (SELECT array_agg(d.file_id::text ORDER BY d.file_id) FROM finance.analyzer_statement_dependency d WHERE d.user_id=$1 AND d.message_id=$2) AS files,
+  (SELECT array_agg(d.transaction_id::text ORDER BY d.transaction_id) FROM finance.analyzer_dependency d WHERE d.user_id=$1 AND d.message_id=$2) AS operations
+  FROM finance.analyzer_task_request t JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id)
+  JOIN finance.analyzer_message m ON (t.user_id,t.id)=(m.user_id,m.id)
+  WHERE t.user_id=$1 AND t.id=$2 AND t.state='completed'`,[h.owner.id,p.id])).rows[0];
+ const head=async(p:Pin)=>(await h.pg.owner.query(`SELECT conversation FROM finance.assistant_conversation
+  WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3`,[h.owner.id,p.chatId,p.chatEpoch])).rows[0]?.conversation;
+ const nativeText='Покажи сумму расходов за январь 2025 года';
+ const grouped=await opening(live,cookie,f.generation,first),more=next(grouped,second),old=next(more,question);
+ native(await live.post(task,grouped,cookie),grouped,'259451','category');
+ native(await live.post(task,more,cookie),more,'237858','category');
+ const previous=privateView(await live.post(task,old,cookie),old,'history');
+ const prior=await provenance(old);assert.ok(prior);
+ const previousHead=await head(old);
+ assert.equal(Object.keys(previousHead).includes('head'),true);assert.equal(previousHead.head,old.id);
+ // A real predecessor cannot silently become the operand of an anaphoric
+ // short period, a multi-clause query or a new conversation scope.
+ for(const text of ['А теперь за январь 2025 года',nativeText+'; отдельно: '+question]){
+  const rejected=next(old,text);
+  noAmount(await live.post(task,rejected,cookie));
+  assert.equal(await provenance(rejected),undefined);
+  assert.deepEqual(await head(old),previousHead);
+ }
+ privateView(await live.post(task,old,cookie),old,'history',true);
+ const successor=next(old,nativeText);
+ noAmount(await foreign.post(task,successor,other));
+ assert.deepEqual(await head(old),previousHead);
+ const result=native(await live.post(task,successor,cookie),successor,'49000','none');
+ assert.equal(result.answer.query?.metric,'expenses');
+ assert.deepEqual(result.answer.query?.filter,{from:windows.jan.from,through:windows.jan.through});
+ assert.ok(!JSON.stringify(result.answer).includes('Еда вне дома')&&!JSON.stringify(result.answer).includes('Транспорт'));
+ const current=await provenance(successor);assert.ok(current);
+ assert.equal(current.expected.checkpointHead,old.id);assert.equal(current.expected.checkpointMac,prior.receipt.conversation.publication.mac);
+ assert.ok(!Object.hasOwn(current.expected,'protectedLedgerView'));
+ assert.ok(!Object.hasOwn(current.expected,'protectedComparisonProfile'));
+ assert.equal(current.expected.protectedComparisonFreshTopic,'cashneuro-isolated-protected-fresh-ledger-topic/1');
+ assert.deepEqual(current.receipt.calls,[]);
+ assert.deepEqual(current.files,Object.values(f.jan.files).sort());
+ assert.deepEqual(current.operations,f.jan.rows.map(r=>r.transactionId).sort());
+ assert.equal((await head(successor)).head,successor.id);
+ assert.deepEqual(await provenance(old),prior,'old signed bytes remain intact, but a retired head never discloses');
+ const deniedOld=await live.post(task,old,cookie);assert.equal(deniedOld.status,409);noAmount(deniedOld);
+ noAmount(await stock.post(task,successor,cookie));
+ const descendant=next(successor,'Покажи сумму расходов за ноябрь 2026 года');
+ noAmount(await live.post(task,descendant,cookie));
+ assert.equal(await provenance(descendant),undefined);assert.equal((await head(successor)).head,successor.id);
+ const publicTranscript=await stock.post(state,{chatId:old.chatId},cookie);
+ assert.equal(publicTranscript.status,200);assert.ok(!JSON.stringify(publicTranscript.value).includes(previous.answer.text));
+
+ // Trigger an actual withdrawal only after the independently authored
+ // successor was staged, and require the protected head to remain current.
+ const account=await opening(live,cookie,f.generation,frozen('accounts','baseline'));
+ privateView(await live.post(task,account,cookie),account,'accounts');
+ const heldHead=await head(account),fenced=next(account,nativeText);
+ withdrawAtFence=true;
+ const stopped=await live.post(task,fenced,cookie);
+ assert.equal(fences,1,'signed C10 hook actually ran after evaluation');
+ assert.equal(stopped.status,409);noAmount(stopped);
+ assert.equal(await provenance(fenced),undefined);
+ assert.deepEqual(await head(account),heldHead);
+ privateView(await live.post(task,account,cookie),account,'accounts',true);
+ await withinSyntheticCreditActor(h.pg,h.owner.id,db=>h.calendar.record(db,h.owner.id,f.generation,f.jan.seeds));
+ await live.close();const cold=await h.start(profile(),h.provider());
+ const clicks=syntheticCalendarLookupCount(h.warm);
+ const replay=native(await cold.post(task,successor,cookie),successor,'49000','none');
+ assert.equal(replay.result.replayed,true);assert.deepEqual(replay.answer,result.answer);
+ assert.ok(syntheticCalendarLookupCount(h.warm)>clicks,'cold current independently reattests successor evidence');
+ assert.deepEqual(await provenance(successor),current);
+ const oldAfterRestart=await cold.post(task,old,cookie);assert.equal(oldAfterRestart.status,409);noAmount(oldAfterRestart);
+ noAmount(await foreign.post(task,successor,other));
+
+ // The January calculation depends only on January. Reopening its result
+ // still requires the live original authorization chain, not old figures.
+ h.calendar.forget(f.narrower.files[f.accounts[0]!.id]!);
+ assert.deepEqual(native(await cold.post(task,successor,cookie),successor,'49000','none').answer,result.answer);
+ h.calendar.forget(oldHistoryFile);
+ const staleAncestor=await cold.post(task,successor,cookie);assert.equal(staleAncestor.status,409);noAmount(staleAncestor);
+ await withinSyntheticCreditActor(h.pg,h.owner.id,db=>h.calendar.record(db,h.owner.id,f.generation,f.oct.seeds));
+ assert.deepEqual(native(await cold.post(task,successor,cookie),successor,'49000','none').answer,result.answer);
+ h.calendar.forget(denialFile);
+ const staleSuccessor=await cold.post(task,successor,cookie);assert.equal(staleSuccessor.status,409);noAmount(staleSuccessor);
+ assert.deepEqual(await provenance(successor),current);
+ assert.equal((await head(successor)).head,successor.id);
+ assert.equal(await syntheticCreditProtectedState(h.pg),before);assert.equal(h.outbound(),0);
+ console.log('D57_CURRENT_SIGNED_HEAD_REPLACED_ONLY_BY_OWN_INDEPENDENT_CERTIFIED_SOURCE; PROFILE_SOURCE_AND_ATOMIC_C10_REATTESTATION');
 });

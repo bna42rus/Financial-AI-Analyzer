@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createRecognitionHttpTestRuntime,isUnifiedRecognitionLedgerComparisonRuntime} from '../src/analyzer-recognition-engine.ts';
-import {permitsRecognitionProtectedLedgerProfile,validProtectedLedgerViewExpected,validUnifiedRecognitionOrdinaryExpected}
+import {permitsRecognitionProtectedLedgerProfile,validProtectedLedgerViewExpected,validUnifiedRecognitionOrdinaryExpected,
+ validUnifiedRecognitionProtectedFreshTopicExpected}
  from '../src/analyzer-recognition-protected-ledger-view.ts';
 import {recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,
- recognitionUnifiedProtectedComparisonProfile,type Expected} from '../src/analyzer-recognition-read-contract.ts';
+ recognitionUnifiedProtectedComparisonProfile,recognitionProtectedComparisonFreshTopic,type Expected} from '../src/analyzer-recognition-read-contract.ts';
 const bare:Expected={checkpointHead:null,checkpointMac:null,recognitionScopeVersion:1,erasureRevision:'0',
  dataRevision:'8',accessRevision:'0',globalRevision:0,timezone:'Europe/Moscow'};
 const views=[recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView] as const;
@@ -38,4 +39,15 @@ test('existing and unified signed profile markers cannot substitute for each oth
  assert.equal(permitsRecognitionProtectedLedgerProfile(namedShare,unsupported,true,false,false,false),false);
  assert.equal(validUnifiedRecognitionOrdinaryExpected(bare),true);
  assert.equal(validUnifiedRecognitionOrdinaryExpected(unsupported),false);
+});
+
+test('a fresh ordinary successor marker is structurally distinct and requires one exact predecessor pin',()=>{
+ const pending={...bare,protectedComparisonFreshTopic:recognitionProtectedComparisonFreshTopic};
+ assert.equal(validUnifiedRecognitionProtectedFreshTopicExpected(pending),false);
+ const child={...pending,checkpointHead:'f5ca4276-2c36-4982-bead-fb57f21d3861',checkpointMac:'a'.repeat(64)};
+ assert.equal(validUnifiedRecognitionProtectedFreshTopicExpected(child),true);
+ assert.equal(validUnifiedRecognitionOrdinaryExpected(child),false);
+ assert.equal(validProtectedLedgerViewExpected({...child,protectedLedgerView:recognitionProtectedCategoryHistoryView}),false);
+ assert.equal(validUnifiedRecognitionProtectedFreshTopicExpected({...child,protectedComparisonProfile:recognitionUnifiedProtectedComparisonProfile}),false);
+ assert.equal(validUnifiedRecognitionProtectedFreshTopicExpected({...child,checkpointMac:'a'.repeat(63)}),false);
 });

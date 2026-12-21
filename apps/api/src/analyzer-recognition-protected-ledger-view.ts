@@ -14,7 +14,7 @@ import {readRecognitionOperationList,recognitionLedgerOutputChoiceAccountsDigest
 import {isRecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import type {RecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView} from './analyzer-recognition-read-contract.ts';
-import {isUnifiedRecognitionProtectedComparisonView,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
+import {isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionProtectedLedgerView} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionNamedCategoryShare,recognitionNamedShareLineage} from './analyzer-recognition-top-category-share.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -128,13 +128,23 @@ export function validProtectedLedgerViewExpected(e:Expected){
   e.timezone.length>0&&e.timezone.length<=64&&(protectedLedgerViewIsStandalone(e.protectedLedgerView)?
    e.checkpointHead===null&&e.checkpointMac===null:typeof e.checkpointHead==='string'&&digest(e.checkpointMac));
 }
-/** No new storage format for an ordinary comparison-profile ledger read.
- * The existing receipt still requires independent native recognition. */
-export function validUnifiedRecognitionOrdinaryExpected(e:Expected){
- return fields(e,ordinaryComparisonExpectedFields)&&e.recognitionScopeVersion===1&&pgRevision(e.dataRevision)&&
+function exactOrdinaryFields(e:Expected,keys:readonly string[]){
+ return fields(e,keys)&&e.recognitionScopeVersion===1&&pgRevision(e.dataRevision)&&
   pgRevision(e.accessRevision)&&pgRevision(e.erasureRevision)&&Number.isSafeInteger(e.globalRevision)&&e.globalRevision>=0&&
-  typeof e.timezone==='string'&&e.timezone.length>0&&e.timezone.length<=64&&
+  typeof e.timezone==='string'&&e.timezone.length>0&&e.timezone.length<=64;
+}
+/** Ordinary receipts keep their own unchanged standalone shape. */
+export function validUnifiedRecognitionOrdinaryExpected(e:Expected){
+ return exactOrdinaryFields(e,ordinaryComparisonExpectedFields)&&
   (e.checkpointHead===null?e.checkpointMac===null:typeof e.checkpointHead==='string'&&digest(e.checkpointMac));
+}
+/** The successor is not another protected view and cannot be opened
+ * by an older specialized reader. Its exact predecessor is a scope fence
+ * only, never a recipe, filter, financial value or reference. */
+export function validUnifiedRecognitionProtectedFreshTopicExpected(e:Expected){
+ return exactOrdinaryFields(e,[...ordinaryComparisonExpectedFields,'protectedComparisonFreshTopic'])&&
+  e.protectedComparisonFreshTopic===recognitionProtectedComparisonFreshTopic&&isRecognitionCheckpoint({
+   version:recognitionCheckpointVersion,head:e.checkpointHead,mac:e.checkpointMac});
 }
 export function potentialProtectedLedgerView(text:string):RecognitionProtectedLedgerView|null{
  if(explicitMerchantDetailLabel(text))return 'selected_merchant_operations';

@@ -173,6 +173,7 @@ jobs:
             test/analyzer-recognition-exact-expense-entity-comparison-source.test.ts \
             test/recognition-expense-entity-comparison-display.test.ts \
             test/analyzer-recognition-private-comparison-route.test.ts \
+            test/analyzer-recognition-fresh-ordinary-after-protected.test.ts \
             test/recognition-unified-comparison-profile.test.ts \
             test/analyzer-recognition-synthetic-shared-monthly-cost.test.ts \
             test/recognition-synthetic-native-budget-tariff.test.ts
@@ -192,6 +193,7 @@ jobs:
             test/recognition-category-comparison-commit-fence-postgres.test.ts \
             test/recognition-category-history-commit-fence-postgres.test.ts \
             test/recognition-expense-entity-commit-fence-postgres.test.ts \
+            test/recognition-comparison-routing-immutable-http-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \
             test/recognition-native-monthly-assistant-postgres.test.ts \
             test/recognition-native-shared-ai-budget-postgres.test.ts

@@ -1,8 +1,8 @@
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
-import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryHistoryView} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryHistoryView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
  recognitionProtectedLedgerDatabaseCurrent,protectedViewAllowsNoTransactions,validProtectedLedgerViewExpected,permitsRecognitionProtectedLedgerProfile,
- validUnifiedRecognitionOrdinaryExpected} from './analyzer-recognition-protected-ledger-view.ts';
+ validUnifiedRecognitionOrdinaryExpected,validUnifiedRecognitionProtectedFreshTopicExpected} from './analyzer-recognition-protected-ledger-view.ts';
 import type {ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
 import {recognitionLedgerTotalMetadata,matchesRecognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
@@ -182,6 +182,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled)||
    !validProtectedLedgerViewExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
+  if(Object.hasOwn(expected,'protectedComparisonFreshTopic')&&(!publication||!unifiedComparisonViewsEnabled||deterministic||
+   !validUnifiedRecognitionProtectedFreshTopicExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
+   return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'recurringHistoryAdapter')&&(!publication||!recurringFixture||
    expected.recurringHistoryAdapter!==recurringHistoryAdapterVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'depositEdit')&&(!publication||!isRecognitionExactNativeEditVersion(expected.depositEdit)||
@@ -263,6 +266,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
    ...(expected.protectedLedgerView?{protectedLedgerView:expected.protectedLedgerView}:{}),
    ...(expected.protectedComparisonProfile?{protectedComparisonProfile:expected.protectedComparisonProfile}:{}),
+   ...(expected.protectedComparisonFreshTopic?{protectedComparisonFreshTopic:expected.protectedComparisonFreshTopic}:{}),
    ...(hasTerms&&expected.loanTermsTargetDigest?{clarificationProtocol:expected.loanTermsVersion!,clarificationTargetDigest:expected.loanTermsTargetDigest}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
    ...(publication&&expected.clarificationProtocol?{clarificationProtocol:expected.clarificationProtocol}:{}),
@@ -953,7 +957,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     (isDeepStrictEqual(node.parameters,{'analysis.metric':metric})&&isDeepStrictEqual(node.requestedOutputs,['report.total'])||
      isDeepStrictEqual(node.parameters,{'analysis.metric':metric,'analysis.grouping':'category'})&&
       isDeepStrictEqual(node.requestedOutputs,['result.display']));
-   if(!validUnifiedRecognitionOrdinaryExpected(verified.expected)||verified.callState||reply.result.understandingCalls!==0||
+   const fresh=verified.expected.protectedComparisonFreshTopic===recognitionProtectedComparisonFreshTopic;
+   if(!(fresh?validUnifiedRecognitionProtectedFreshTopicExpected(verified.expected)&&reply.result.status==='ok'&&
+    verified.stored.ledgerWindows?.length===1&&(!!group||!!total&&!total.bankId):validUnifiedRecognitionOrdinaryExpected(verified.expected))||
+    verified.callState||reply.result.understandingCalls!==0||
     verified.recordedBasis.certificate!==recognitionDigest(null)||!recognitionHasUnfilteredLedgerScope(verified.recordedBasis)||
     !verified.currentLedgerWindowPolicy||!verified.currentPeriodComparisonPolicy||(metric!=='expenses'&&metric!=='income')||
     !group&&(!total||total.bankId)&&!unavailable)return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -1090,8 +1097,20 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    !isDeepStrictEqual(total.query.filter,{from:window.from,through:window.through}))return null;
   return {selector:{metric:recipe.metric,period:recipe.period},windowDigest:window.digest,sum:total.analysis.sum,count:total.analysis.count};
  };
+ const latestExactOwnedMessages=async(db:PoolClient,ids:readonly string[])=>{
+  if(ids.length<1||ids.length>4||new Set(ids).size!==ids.length)return false;
+  // Do not filter away intervening messages. They must occupy their actual
+  // positions even if their task data or current epoch do not qualify.
+  const selected=(await db.query<{id:string;admitted:boolean}>(`SELECT m.id,
+   (r.chat_epoch=$3 AND r.generation=$4 AND r.state='completed' AND m.action_id IS NULL) AS admitted
+   FROM finance.analyzer_message m
+   LEFT JOIN finance.analyzer_task_request r ON (r.user_id,r.id,r.chat_id)=(m.user_id,m.id,m.chat_id)
+   WHERE m.user_id=$1 AND m.chat_id=$2 ORDER BY m.created_at DESC,m.id DESC LIMIT $5 FOR SHARE OF m`,
+   [userId,scope.chatId,scope.chatEpoch,scope.generation,ids.length])).rows;
+  return isDeepStrictEqual(selected.map(row=>row.id),ids)&&selected.every(row=>row.admitted===true);
+ };
  const authorizeCategoryHistoryPair=async(db:PoolClient,source:RecognitionExtractionSource,basis:JsonObject,
-  active:Verified,budget:Budget,readback?:RecognitionCheckpoint):Promise<RecognitionAuthorizedCategoryHistoryPair|null>=>{
+  active:Verified,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint):Promise<RecognitionAuthorizedCategoryHistoryPair|null>=>{
   if(!supportsCategoryHistory||deterministic||!isAuthenticatedRecognitionPublication(active)||
      !categoryMonthSources.has(active)||!recognitionHasUnfilteredLedgerScope(basis)||typeof basis.asOf!=='string'||
      typeof basis.timezone!=='string'||basis.certificate!==recognitionDigest(null)||
@@ -1102,18 +1121,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!c04.proveRecognitionExactCategoryComparisonHistorySource(source,basis,budget))return null;
   const previousPin=ledgerRefreshParentPin(active.recordedBasis);
   if(!previousPin||previousPin.head===active.checkpoint.head||previousPin.head===source.frame.requestId)return null;
-  // Select exactly the immediately preceding durable messages, including
-  // an intervening non-report if present. Never filter to find two matches.
-  // The left join refuses missing or mismatched task state rather than
-  // treating a legacy or foreign-epoch turn as if it did not occur.
-  const selected=(await db.query<{id:string;admitted:boolean}>(`SELECT m.id,
-   (r.chat_epoch=$3 AND r.generation=$4 AND r.state='completed' AND m.action_id IS NULL) AS admitted
-   FROM finance.analyzer_message m
-   LEFT JOIN finance.analyzer_task_request r ON (r.user_id,r.id,r.chat_id)=(m.user_id,m.id,m.chat_id)
-   WHERE m.user_id=$1 AND m.chat_id=$2 ORDER BY m.created_at DESC,m.id DESC LIMIT $5 FOR SHARE OF m`,
-   [userId,scope.chatId,scope.chatEpoch,scope.generation,readback?3:2])).rows;
-  const ids=readback?[readback.head,active.checkpoint.head,previousPin.head]:[active.checkpoint.head,previousPin.head];
-  if(!isDeepStrictEqual(selected.map(row=>row.id),ids)||selected.some(row=>row.admitted!==true))return null;
+  const ids=[...(successor?[successor.head]:[]),...(readback?[readback.head]:[]),active.checkpoint.head,previousPin.head];
+  if(successor&&!readback||!await latestExactOwnedMessages(db,ids))return null;
   const previous=await readAtCheckpoint(db,previousPin,false,true);
   if(!previous||!categoryMonthSources.has(previous)||Date.parse(previous.recordedAt)>Date.parse(active.recordedAt))return null;
   const calendar=profileCalendar(new Date(basis.asOf),basis.timezone);
@@ -1162,35 +1171,88 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   categoryHistoryAuthorities.set(proof,{db,source,basis});
   return proof;
  };
- const prepareLedgerView=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
-  basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint)=>{
+ const prepareLedgerViewAtCurrentLineage=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
+  basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint)=>{
   if(!protectedLedgerViewsEnabled||deterministic||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled))
    return null;
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);
   const exactTotal=view==='ledger_total_operations'&&parent?protectedLedgerTotalOrigin(parent):null;
   try{return await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget,exactTotal,
-   view===recognitionProtectedCategoryHistoryView&&parent?()=>authorizeCategoryHistoryPair(db,source,basis,parent,budget,readback):undefined);}
+   view===recognitionProtectedCategoryHistoryView&&parent?()=>authorizeCategoryHistoryPair(db,source,basis,parent,budget,readback,successor):undefined);}
   catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
  };
- const protectedLedgerViewAnswer=async(db:PoolClient,active:RecognitionCheckpoint,verified:Verified,
-  now:{workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string})=>{
+ const prepareLedgerView=(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
+  basis:JsonObject,parent:Verified|null,budget:Budget)=>prepareLedgerViewAtCurrentLineage(db,view,source,basis,parent,budget);
+ type DisclosureState={workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string};
+ const revalidateProtectedLedgerView=async(db:PoolClient,verified:Verified,now:DisclosureState,budget:Budget,
+  successor?:RecognitionCheckpoint)=>{
   const saved=protectedLedgerSources.get(verified);
-  if(!saved||!isDeepStrictEqual(active,verified.checkpoint)||verified.expected.dataRevision!==now.workspace.revision||
-   verified.expected.timezone!==now.timezone||verified.expected.accessRevision!==now.accessRevision||
-   verified.expected.erasureRevision!==now.erasureRevision)return fail('AI_STATE_CHANGED');
+  if(!saved||verified.expected.dataRevision!==now.workspace.revision||verified.expected.timezone!==now.timezone||
+   verified.expected.accessRevision!==now.accessRevision||verified.expected.erasureRevision!==now.erasureRevision)
+   return fail('AI_STATE_CHANGED');
   await guardGlobal(db,verified.expected,verified.inputGlobal);
   const cycle=await analyzerCycle(db,userId);
   if(!cycle||cycle.anchorExact!==verified.recordedBasis.anchorAt||cycle.startExact!==verified.recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
   const pin=saved.receipt.parent,parent=pin&&await readPublicationHead(db,pin);
   if(pin&&!parent)return fail('AI_STATE_CHANGED');
-  const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
   const opened=issueRecognitionCatalogSource(saved.receipt.frame,saved.text,await yandexCatalogWithNameEvidence(db,userId),budget);
   if(opened.status!=='issued')return fail('AI_STATE_CHANGED');
   try{
-   const fresh=await prepareLedgerView(db,saved.receipt.view,opened.source,verified.recordedBasis,parent,budget,active);
+   const fresh=await prepareLedgerViewAtCurrentLineage(db,saved.receipt.view,opened.source,verified.recordedBasis,parent,budget,verified.checkpoint,successor);
    if(!fresh||!isDeepStrictEqual(fresh.receipt,saved.receipt))return fail('DEPENDENCY_UNAVAILABLE');
-   return {...verified.stored.reply.answer,text:fresh.text};
+   return fresh;
+  }finally{retireRecognitionExtractionSource(opened.source);}
+ };
+ const protectedLedgerViewAnswer=async(db:PoolClient,active:RecognitionCheckpoint,verified:Verified,now:DisclosureState)=>{
+  // Generic protected disclosure remains head-only; the fresh-topic gate
+  // below uses only a true/no-answer authorization, never this projection.
+  if(!isDeepStrictEqual(active,verified.checkpoint))return fail('AI_STATE_CHANGED');
+  const fresh=await revalidateProtectedLedgerView(db,verified,now,recognitionWorkBudget(performance.now()+5000,()=>performance.now()));
+  return {...verified.stored.reply.answer,text:fresh.text};
+ };
+ const checkUnifiedFreshTopicLineage=async(db:PoolClient,expected:Expected,now:DisclosureState,budget:Budget,prior?:Verified,successor?:Verified)=>{
+  if(!unifiedComparisonViewsEnabled||!validUnifiedRecognitionProtectedFreshTopicExpected(expected))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  const pin={version:recognitionCheckpointVersion,head:expected.checkpointHead,mac:expected.checkpointMac};
+  if(!isRecognitionCheckpoint(pin))return fail('AI_STATE_CHANGED');
+  if(successor&&(!isAuthenticatedRecognitionPublication(successor)||!isDeepStrictEqual(successor.expected,expected)||
+    successor.checkpoint.head===pin.head||successor.stored.reply.result.status!=='ok'))return fail('AI_STATE_CHANGED');
+  const target=successor?.checkpoint??pin;
+  const row=(await db.query<{conversation:unknown}>(`SELECT conversation FROM finance.assistant_conversation
+   WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 FOR SHARE`,
+   [userId,scope.chatId,scope.chatEpoch,scope.generation])).rows[0];
+  if(!row||!isDeepStrictEqual(row.conversation,target))return fail('AI_STATE_CHANGED');
+  const parent=prior??await readAtCheckpoint(db,pin,false,true);
+  if(!parent||!isAuthenticatedRecognitionPublication(parent)||!isDeepStrictEqual(parent.checkpoint,pin)||
+    parent.expected.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile||!parent.expected.protectedLedgerView||
+    !protectedLedgerSources.has(parent))return fail('AI_STATE_CHANGED');
+  // /4 revalidates the signed pair itself and its exact three-or-four-message
+  // footprint. /3 and /5 each check only this one immediate owned edge.
+  if(parent.expected.protectedLedgerView!==recognitionProtectedCategoryHistoryView&&
+     !await latestExactOwnedMessages(db,successor?[target.head,pin.head]:[pin.head]))return fail('AI_STATE_CHANGED');
+  await revalidateProtectedLedgerView(db,parent,now,budget,successor?.checkpoint);
+  return pin;
+ };
+ const checkUnifiedFreshTopicParent=(db:PoolClient,expected:Expected,now:DisclosureState,budget:Budget,prior?:Verified)=>
+  checkUnifiedFreshTopicLineage(db,expected,now,budget,prior);
+ const recheckUnifiedFreshTopicReplay=async(db:PoolClient,active:RecognitionCheckpoint,child:Verified,now:DisclosureState,
+  text:string,budget:Budget)=>{
+  if(!isDeepStrictEqual(active,child.checkpoint)||child.expected.dataRevision!==now.workspace.revision||
+    child.expected.timezone!==now.timezone||child.expected.accessRevision!==now.accessRevision||child.expected.erasureRevision!==now.erasureRevision||
+    !child.currentLedgerWindowPolicy||!child.currentPeriodComparisonPolicy||child.stored.reply.result.status!=='ok'||
+    !validUnifiedRecognitionProtectedFreshTopicExpected(child.expected))return fail('AI_STATE_CHANGED');
+  await guardGlobal(db,child.expected,child.inputGlobal);
+  const opened=issueRecognitionCatalogSource({requestId:active.head,sourceDigest:child.recordedSourceDigest,basisDigest:child.recordedBasisDigest},
+   text,await yandexCatalogWithNameEvidence(db,userId),budget);
+  if(opened.status!=='issued')return fail('AI_STATE_CHANGED');
+  try{
+   const {selectRecognitionPrivateComparisonRoute}=await import('./analyzer-recognition-private-comparison-route.ts');
+   const {readRecognitionFreshOrdinaryAfterProtected}=await import('./analyzer-recognition-fresh-ordinary-after-protected.ts');
+   const route=selectRecognitionPrivateComparisonRoute(opened.source,child.recordedBasis,budget);
+   const fresh=readRecognitionFreshOrdinaryAfterProtected(opened.source,child.recordedBasis,route,budget);
+   if(!fresh||!isDeepStrictEqual(child.stored.staged.outcomes,[{id:'request',status:'semantic_ready',nodes:[fresh.proof.node]}]))
+    return fail('AI_STATE_CHANGED');
+   await checkUnifiedFreshTopicLineage(db,child.expected,now,budget,undefined,child);
   }finally{retireRecognitionExtractionSource(opened.source);}
  };
  type Budget=ReturnType<typeof recognitionWorkBudget>;
@@ -1574,5 +1636,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(error){close();throw error;}
   close();return null;
  };
- return {recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ return {recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }
