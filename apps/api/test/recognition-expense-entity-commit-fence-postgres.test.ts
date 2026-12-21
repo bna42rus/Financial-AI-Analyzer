@@ -41,12 +41,18 @@ test('only two complete independent native roots publish signed same-month expen
  const data=await within(async db=>{
   await prepareFinance(db,owner);await financeProfile(db,owner,{timezone:'Europe/Moscow',followsDevice:false});
   const epoch=importEpoch(await financeView(db,owner));
-  for(const name of ['Первый расчётный','Резервный учебный'])
-   await acceptAccount(db,owner,epoch,{id:randomUUID(),bankId:'tbank',type:'bank_account',systemName:name});
+  const firstAccount=randomUUID(),reserveAccount=randomUUID();
+  for(const [id,name] of [[firstAccount,'Первый расчётный'],[reserveAccount,'Резервный учебный']] as const)
+   await acceptAccount(db,owner,epoch,{id,bankId:'tbank',type:'bank_account',systemName:name});
   const jan=await seedSyntheticMetricStatementMonth(db,owner,calendar,'01','all',[
    {amountMinor:'-60000',kind:'purchase',role:'expense',merchantText:'Один учебный продавец'},
    {amountMinor:'10000',kind:'refund',role:'expense',merchantText:'Учебный возврат'},
-   {amountMinor:'-35000',kind:'purchase',role:'expense',merchantText:'Другой учебный продавец'}]);
+   {amountMinor:'-35000',kind:'purchase',role:'expense',merchantText:'Другой учебный продавец'}],firstAccount);
+  const primary=jan.seeds.find(seed=>seed.accountId===firstAccount),reserve=jan.seeds.find(seed=>seed.accountId===reserveAccount);
+  assert.ok(primary&&reserve);
+  assert.deepEqual(primary.rows.map(row=>row&&typeof row==='object'&&'amountMinor' in row?row.amountMinor:undefined),
+   ['-60000','10000','-35000']);
+  assert.deepEqual(reserve.rows,[]);assert.equal(reserve.fileId,jan.emptyFile);
   const categories=['Транспорт учебный','Еда учебная'].map(name=>({id:randomUUID(),name}));
   for(const {id,name} of categories)await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense')",[owner,id,name]);
   for(const id of jan.transactionIds.slice(0,2)){

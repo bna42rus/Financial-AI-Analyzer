@@ -13,15 +13,16 @@ export function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:R
 
 /** Owned synthetic source fixture. Statement signing is checked against the
  * independently prescribed row and scope; no real user data can enter here. */
-export function seedSyntheticMetricStatementMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:Month,signed:'one'|'all',entries:readonly SyntheticEntry[]){
-  return seedSyntheticMetricStatementWindow(db,user,authority,{from:'2024-'+month+'-01',through:'2024-'+month+'-31',day:'2024-'+month+'-15'},signed,entries);
+export function seedSyntheticMetricStatementMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:Month,signed:'one'|'all',entries:readonly SyntheticEntry[],nonEmptyAccountId?:string){
+  return seedSyntheticMetricStatementWindow(db,user,authority,{from:'2024-'+month+'-01',through:'2024-'+month+'-31',day:'2024-'+month+'-15'},signed,entries,nonEmptyAccountId);
 }
 
 export async function seedSyntheticMetricStatementWindow(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,
- {from,through,day}:Readonly<{from:string;through:string;day:string}>,signed:'one'|'all',entries:readonly SyntheticEntry[]){
+ {from,through,day}:Readonly<{from:string;through:string;day:string}>,signed:'one'|'all',entries:readonly SyntheticEntry[],nonEmptyAccountId?:string){
   assert.ok(entries.length>0&&entries.length<=51);
   assert.ok(from<=day&&day<=through);
-  const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
+  const workspace=await financeView(db,user),accountId=nonEmptyAccountId??workspace.accounts[0]?.id,batch=randomUUID();
+  assert.ok(accountId&&workspace.accounts.some(account=>account.id===accountId),'nonempty synthetic statement must bind an existing owned account');
   const transactions:{id:string;observationId:string;minor:string;date:{precision:'day';date:string}}[]=[];
   for(const {amountMinor,kind,role,merchantText,civilDay=day} of entries){
    assert.ok(from<=civilDay&&civilDay<=through);
