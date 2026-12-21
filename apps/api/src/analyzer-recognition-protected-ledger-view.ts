@@ -78,6 +78,13 @@ const rubles=(minor:string)=>{
 const reportRows=(rows:readonly Readonly<{day:string;contributionMinor:string}>[])=>
  rows.map(row=>`${row.day}: ${rubles(row.contributionMinor)}`);
 
+export async function recognitionProtectedLedgerDatabaseCurrent(db:PoolClient,ownerId:string){
+ const allowed=await db.query<{ok:boolean}>(`SELECT current_database() ~ '^finance_security_test_[0-9a-f]{16}$'
+  AND current_user='finance_api' AND session_user='finance_api' AND current_setting('app.user_id',true)=$1
+  AND ${recognitionLocalConnectionSql} AS ok`,[ownerId]);
+ return allowed.rows[0]?.ok===true;
+}
+
 export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionProtectedLedgerView,source:RecognitionExtractionSource,
  basis:JsonObject,trust:WindowTrust,parent:Parent|null,budget:RecognitionWorkBudget,
  exactTotal:ProtectedLedgerTotalOrigin|null):Promise<PreparedProtectedLedgerView|null>{
@@ -86,10 +93,7 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
    basis.protectedLedgerView!==view||basis.certificate!==recognitionDigest(null)||basis.globalScope!=='unfiltered'||
    !recognitionHasUnfilteredLedgerScope(basis)||typeof ownerId!=='string'||typeof generation!=='string'||
    typeof timezone!=='string'||typeof asOf!=='string')return null;
- const allowed=await db.query<{ok:boolean}>(`SELECT current_database() ~ '^finance_security_test_[0-9a-f]{16}$'
-  AND current_user='finance_api' AND session_user='finance_api' AND current_setting('app.user_id',true)=$1
-  AND ${recognitionLocalConnectionSql} AS ok`,[ownerId]);
- if(allowed.rows[0]?.ok!==true)return null;
+ if(!await recognitionProtectedLedgerDatabaseCurrent(db,ownerId))return null;
  const ledger:Pick<NextRecognitionPublicationContext,'basis'|'within'|'readExactLedgerCalendar'>={basis,within:run=>run(db),
   readExactLedgerCalendar:(connection,range,dataset,declared)=>readExactRecognitionCalendarWindow(connection,
    {ownerId,generation,timezone,asOf},range,trust,dataset,declared)};

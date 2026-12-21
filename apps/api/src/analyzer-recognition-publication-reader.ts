@@ -1,7 +1,7 @@
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
-import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
- validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
+ recognitionProtectedLedgerDatabaseCurrent,validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
 import type {ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
 import {recognitionLedgerTotalMetadata,matchesRecognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
@@ -69,7 +69,7 @@ export function recognitionPlannedObligationPublicationReady():boolean { return 
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 import {ownedChoiceMarked,validOwnedChoiceExpected,readOwnedChoiceRecord,ownedChoiceOpeningMatches,ownedChoiceClockUs,ownedChoiceLive,
- issueOwnedChoiceReply,ownedChoiceCompletionMatches,ownedChoiceQuestionReceiptVersion,ownedLedgerStandaloneVersion,
+ issueOwnedChoiceReply,ownedChoiceCompletionMatches,ownedChoiceQuestionReceiptVersion,ownedChoiceResolutionReceiptVersion,ownedLedgerStandaloneVersion,
  buildOwnedChoiceDraft,issueOwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 import type {OwnedChoiceRecord,RecognitionOwnedChoiceParent,OwnedChoiceExecutionProof,OwnedChoiceResolution,OwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 type PublishedResult={ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
@@ -628,8 +628,14 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // issues no witness: callers must have re-read the authenticated publication
  // and scoped dependencies in their own current transaction. Both showing
  // old text and reusing a recipe require the same exact visible ledger root.
- const ledgerRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>):RecognitionLedgerHead|null=>{
-  if(prior.expected.ownedChoiceVersion||prior.expected.purchaseAmountAdapter||prior.expected.expenseCategoryAdapter||prior.expected.recurringHistoryAdapter)return null;
+ const ownedLedgerTotalCurrent=(prior:Awaited<ReturnType<typeof readRawPublication>>)=>{
+  const record=ownedChoiceChildren.get(prior)?.record;
+  return protectedLedgerViewsEnabled&&ownedChoiceEnabled&&verifiedOwnedChoiceChildren.has(prior)&&
+   record?.version===ownedChoiceResolutionReceiptVersion&&record.choiceVersion===recognitionLedgerOutputChoice&&record.selection==='total';
+ };
+ const ledgerRecipeFromPublication=(prior:Awaited<ReturnType<typeof readPublication>>,allowOwnedLedgerTotal=false):RecognitionLedgerHead|null=>{
+  if(prior.expected.ownedChoiceVersion&&(!allowOwnedLedgerTotal||!ownedLedgerTotalCurrent(prior))||
+   prior.expected.purchaseAmountAdapter||prior.expected.expenseCategoryAdapter||prior.expected.recurringHistoryAdapter)return null;
   const {staged,reply}=prior.stored;
   const execution=staged.execution;
   const status=execution?.status;
@@ -671,7 +677,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(prior.callState||prior.stored.reply.result.understandingCalls!==0||prior.stored.reply.answer.mode!=='deterministic'||
    !prior.currentLedgerWindowPolicy||ledgerRefreshRows.has(prior)||!ledgerMerchantRegroupKeepsBasis(prior.recordedBasis,basis)||
    prior.checkpoint.head!==basis.checkpointHead||prior.checkpoint.mac!==basis.checkpointMac)return null;
-  const recipe=ledgerRecipeFromPublication(prior);
+  const recipe=ledgerRecipeFromPublication(prior,true);
   if(!recipe){
    // Non-deterministic publication here is the explicitly mounted,
    // certificate-free Recognition HTTP test path, not the ordinary analyzer.
@@ -919,7 +925,12 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    const pin=ledgerRefreshParentPin(verified.recordedBasis);
    if(!pin||pin.head===verified.checkpoint.head||verified.callState||verified.stored.reply.result.understandingCalls!==0||
     !ledgerMerchantRegroupSource(row.request.body.text))return fail('AI_STATE_CHANGED');
-   const parent=await readAtCheckpoint(db,pin,false,true);
+   const rawParent=await readAtCheckpoint(db,pin,false,true);
+   // The only additional ancestor is a resolved signed output choice. Its
+   // whole question must still reopen before the regroup gets a population.
+   const reopensChoice=rawParent?.expected.ownedChoiceVersion===recognitionLedgerOutputChoice&&protectedLedgerViewsEnabled&&ownedChoiceEnabled;
+   if(reopensChoice&&!await recognitionProtectedLedgerDatabaseCurrent(db,userId))return fail('AI_STATE_CHANGED');
+   const parent=reopensChoice?await readAtCheckpoint(db,pin,false,false):rawParent;
    const recipe=parent&&ledgerMerchantRegroupRecipeFromPublication(parent,verified.recordedBasis);
    if(!recipe||recipe.merchantRegroup?.fromCategoryReport&&!ledgerMerchantRegroupWholeReport(row.request.body.text)||
     !ledgerMerchantRegroupKeepsPopulation(staged,recipe,{transactionsDigest:verified.transactionDependencyDigest,
@@ -956,7 +967,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    prior.recordedBasis.certificate!==recognitionDigest(null)||reply.result.status!=='ok'||reply.result.understandingCalls!==0||
    reply.result.historical||reply.answer.mode!=='deterministic'||!window||window.bankId!==undefined||
    !matchesRecognitionLedgerTotalMetadata(reply.answer,execution))return null;
-  const recipe=ledgerRecipeFromPublication(prior),output=execution?.outputs[0]?.outputs[0];
+  const recipe=ledgerRecipeFromPublication(prior,true),output=execution?.outputs[0]?.outputs[0];
   const total=output&&recognitionLedgerTotalMetadata(output);
   if(!recipe||recipe.bankId||!total||(recipe.metric!=='income'&&recipe.metric!=='expenses')||
    !isDeepStrictEqual(total.query.filter,{from:window.from,through:window.through}))return null;

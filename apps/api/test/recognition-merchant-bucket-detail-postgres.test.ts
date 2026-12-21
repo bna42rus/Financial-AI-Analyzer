@@ -35,6 +35,8 @@ const connection=process.env.SECURITY_TEST_DATABASE_URL,zero='Учебный н�
 const detail=(label:string)=>'Покажи операции по магазину «'+label+'»';
 
 test('explicit merchant bucket preflight accepts exactly one quoted caption (no inference from the aggregate)',()=>{
+ assert.throws(()=>createRecognitionHttpTestRuntime(undefined,undefined,undefined,
+  {writeProtectedLedgerViews:true,writeDepositExplanationView:true}),/TEST_CONFIGURATION_DENIED/u);
  assert.equal(explicitMerchantDetailLabel(detail(shop)),shop);
  assert.equal(explicitMerchantDetailLabel('Выведите операции по продавцу «Лавка.РФ»?'),'Лавка.РФ');
  for(const source of ['Покажи операции, из которых получился итог', 'Покажи операции первого магазина',detail(' Лавка'),
@@ -264,7 +266,7 @@ test('protected ledger views retain exact category share, merchant and total con
  ownerApp=ordinaryApp;
  const protectedProfile=()=>createRecognitionHttpTestRuntime(undefined,async()=>{
   const action=beforePublish;beforePublish=undefined;await action?.();
- },undefined,{writeProtectedLedgerViews:true});
+ },undefined,{writeProtectedLedgerViews:true,writeOwnedChoiceClarification:true});
  let beforePublish:(()=>Promise<void>)|undefined;
  const protectedApp=await createServer(cfg,protectedProfile());t.after(()=>protectedApp.close());await protectedApp.fastify.ready();
  ownerApp=protectedApp;
@@ -278,8 +280,26 @@ test('protected ledger views retain exact category share, merchant and total con
  const throughPlainTotal=await fresh('Расходы за январь 2024 года');
  assert.equal((await run(throughPlainTotal)).answer.analysis?.sum,'164999');
  const protectedPlainTotal={...throughPlainTotal,id:randomUUID(),text:'Выведите все операции, учтённые в итоге'};
+ const openingChoice=await fresh('Покажи расходы за январь 2024 года');
+ const openingAnswer=await run(openingChoice);
+ assert.equal(openingAnswer.answer.notice?.code,'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED');
+ assert.equal(openingAnswer.result.planDigest,null);
+ const unconfirmedRegroup={...openingChoice,id:randomUUID(),text:'А теперь по магазинам?'};
+ assert.equal((await post(api,'/finance/analyzer-task',unconfirmedRegroup,mine.cookie)).status,409);
+ const confirmed={...openingChoice,id:randomUUID(),text:'Общую сумму'};
+ const sumAnswer=await run(confirmed);
+ assert.equal(sumAnswer.result.status,'ok');assert.equal(sumAnswer.answer.analysis?.sum,'164999');
+ const regroup={...unconfirmedRegroup,id:randomUUID()};
+ const regroupAnswer=await run(regroup);
+ assert.deepEqual(regroupAnswer.answer.merchantGroups?.groups,response.answer.merchantGroups?.groups);
+ const fromChoice={...regroup,id:randomUUID(),text:protectedTotal.text};
+ const openingListChoice=await fresh(openingChoice.text);
+ assert.equal((await run(openingListChoice)).answer.notice?.code,'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED');
+ const selectedList=await run({...openingListChoice,id:randomUUID(),text:'Список операций'});
+ assert.equal((selectedList.answer as RecognitionOperationListAnswer).operationList?.rows.length,5);
+ assert.equal((await post(api,'/finance/analyzer-task',{...openingListChoice,id:randomUUID(),text:regroup.text},mine.cookie)).status,409);
  const sellerAnswer=await run(protectedSeller),shareAnswer=await run(protectedShare),totalAnswer=await run(protectedTotal),
-  plainTotalAnswer=await run(protectedPlainTotal);
+  plainTotalAnswer=await run(protectedPlainTotal),choiceTotalAnswer=await run(fromChoice);
  assert.deepEqual(sellerAnswer.answer.text.replace(/[\u00a0\u202f]/gu,' '),
   'Операции продавца «Учебная лавка» за 2024-01-01 – 2024-01-31.\nЧистые расходы: 749,99 ₽.\n2024-01-15: −250,01 ₽\n2024-01-15: 1 000,00 ₽');
  assert.match(shareAnswer.answer.text,/54,55%/u);
@@ -288,6 +308,7 @@ test('protected ledger views retain exact category share, merchant and total con
  assert.equal(total,'Итого: 1 649,99 ₽.');
  assert.deepEqual(rows,['−250,01','−50,00','50,00','900,00','1 000,00'].map(amount=>`2024-01-15: ${amount} ₽`));
  assert.equal(plainTotalAnswer.answer.text,totalAnswer.answer.text);
+ assert.equal(choiceTotalAnswer.answer.text,totalAnswer.answer.text);
  const zeroTotal=await fresh('Доходы за январь 2024 года');
  const zeroTotalAnswer=await run(zeroTotal);
  assert.equal(zeroTotalAnswer.result.status,'ok');assert.equal(zeroTotalAnswer.answer.analysis?.sum,'0');
@@ -307,7 +328,7 @@ test('protected ledger views retain exact category share, merchant and total con
   return (await reply.json()).chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===body.id);
  }
  for(const [body,expected] of [[protectedSeller,sellerAnswer],[protectedShare,shareAnswer],
-  [protectedTotal,totalAnswer],[protectedPlainTotal,plainTotalAnswer]] as const){
+  [protectedTotal,totalAnswer],[protectedPlainTotal,plainTotalAnswer],[fromChoice,choiceTotalAnswer]] as const){
   assert.equal(expected.result.planDigest,null);
   assert.deepEqual(Object.keys(expected.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
   const ledger=(await pg.owner.query(`SELECT r.receipt,m.answer FROM finance.assistant_run r JOIN finance.analyzer_message m
@@ -332,16 +353,20 @@ test('protected ledger views retain exact category share, merchant and total con
  assert.deepEqual((await run(protectedShare)).answer,shareAnswer.answer);
  assert.deepEqual((await view(protectedTotal))?.answer,totalAnswer.answer);
  assert.deepEqual((await view(protectedPlainTotal))?.answer,plainTotalAnswer.answer);
+ assert.deepEqual((await view(fromChoice))?.answer,choiceTotalAnswer.answer);
  const interrupted=await fresh(protectedShare.text);
  beforePublish=async()=>authority.forget(data.jan.emptyFile);
  assert.equal((await post(api,'/finance/analyzer-task',interrupted,mine.cookie)).status,409);
  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[owner,interrupted.id])).rowCount,0);
- for(const body of [protectedSeller,protectedShare,protectedTotal,protectedPlainTotal]){
+ for(const body of [protectedSeller,protectedShare,protectedTotal,protectedPlainTotal,fromChoice]){
   assert.equal((await post(api,'/finance/analyzer-task',body,mine.cookie)).status,409);
   assert.equal((await view(body))?.recognitionDisplay.kind,'historical_unavailable');
  }
  await within(db=>authority.record(db,owner,scope.generation,data.jan.seeds));
  assert.deepEqual((await view(protectedShare))?.answer,shareAnswer.answer);
+ assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[owner,openingChoice.id])).rowCount,1);
+ assert.equal((await post(api,'/finance/analyzer-task',fromChoice,mine.cookie)).status,409);
+ assert.equal((await view(fromChoice))?.recognitionDisplay.kind,'historical_unavailable');
  assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',
   [owner,groupedForProtection.id])).rowCount,1);
  assert.equal((await post(api,'/finance/analyzer-task',protectedSeller,mine.cookie)).status,409);

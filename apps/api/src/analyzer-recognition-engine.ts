@@ -206,14 +206,15 @@ export function createRecognitionHttpTestRuntime(
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeSharedLoanSchemes')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeProtectedLedgerViews' in options&&
-    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeProtectedLedgerViews')?.value!==true))
+    (mock||Reflect.ownKeys(options).some(key=>(key!=='writeProtectedLedgerViews'&&key!=='writeOwnedChoiceClarification')||
+     Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&('writeDepositExplanationView' in options||'writeOwnedChoiceClarification' in options)&&
-    (mock||Reflect.ownKeys(options).some(key=>key!=='writeDepositExplanationView'&&key!=='writeOwnedChoiceClarification'||
+    (mock||Reflect.ownKeys(options).some(key=>key!=='writeDepositExplanationView'&&key!=='writeOwnedChoiceClarification'&&key!=='writeProtectedLedgerViews'||
       Object.getOwnPropertyDescriptor(options,key)?.value!==true)))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeExplicitRelativeCivilComparison' in options&&

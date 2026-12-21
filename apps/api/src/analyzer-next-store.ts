@@ -71,7 +71,7 @@ import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,Recognit
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
 import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion} from './analyzer-recognition-read-contract.ts';
-import {inspectProtectedLedgerViewStage,potentialProtectedLedgerView,protectedLedgerViewPlaceholder,
+import {inspectProtectedLedgerViewStage,potentialProtectedLedgerView,protectedLedgerViewPlaceholder,recognitionProtectedLedgerDatabaseCurrent,
  validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
 import type {PreparedProtectedLedgerView} from './analyzer-recognition-protected-ledger-view.ts';
 
@@ -1130,11 +1130,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      }
     }
     if(!independentFreshCalculator){
+     const continuesLedgerTotal=!parent&&writesProtectedLedgerViews&&reader!.protectedLedgerTotalOrigin(previous)&&
+      (ledgerMerchantRegroupSource(body.text)||potentialProtectedLedgerView(body.text)==='merchant_report_total_operations')&&
+      await recognitionProtectedLedgerDatabaseCurrent(db,userId);
      if(parent){
       expected.ownedChoiceVersion=parent.draft.version;expected.ownedChoiceTargetDigest=parent.digest;
       if(!await prepareOwnedChoiceAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,parent))return fail('AI_STATE_CHANGED');
-     }else if(!transport?.writeDepositExplanationView||
-         !(await import('./analyzer-recognition-deposit-explanation.ts')).potentialRecognitionDepositExplanation(body.text)){
+     }else if(!continuesLedgerTotal&&(!transport?.writeDepositExplanationView||
+         !(await import('./analyzer-recognition-deposit-explanation.ts')).potentialRecognitionDepositExplanation(body.text))){
       return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
      }
     }
