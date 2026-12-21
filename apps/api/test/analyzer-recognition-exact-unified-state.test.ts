@@ -5,7 +5,7 @@ import type {FastifyRequest} from 'fastify';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {createRecognitionHttpTestRuntime} from '../src/analyzer-recognition-engine.ts';
 import {exactUnifiedStatePermitVersion,isExactUnifiedStateDisplayText,issueExactUnifiedStatePermit,readExactUnifiedState,readExactUnifiedStateChatInput,
- readExactUnifiedStateEnrollment,retireExactUnifiedStatePermit,type ExactUnifiedStatePermit} from '../src/analyzer-recognition-exact-unified-state.ts';
+ readExactUnifiedStateCaseInput,readExactUnifiedStateEnrollment,readExactUnifiedStateForEnrolledCase,retireExactUnifiedStatePermit,type ExactUnifiedStatePermit} from '../src/analyzer-recognition-exact-unified-state.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import type {Config} from '../src/types.ts';
 
@@ -53,6 +53,7 @@ test('a caller has no state mode or enrollment knobs and a cloned permit never l
  retireExactUnifiedStatePermit(copied);
  const unreadable=new Proxy({}, {get(){throw Error('must not read any request without a live permit');}}) as FastifyRequest;
  assert.deepEqual(await readExactUnifiedState(copied,unreadable),{status:'unavailable',text:'Сохранённый расчёт недоступен.'});
+ assert.deepEqual(await readExactUnifiedStateForEnrolledCase(copied,unreadable),{status:'unavailable',text:'Сохранённый расчёт недоступен.'});
 });
 
 test('genuine unified handle and provider do not substitute for a current enrolled operator archive',async t=>{
@@ -73,4 +74,13 @@ test('rendered state does not surface technical references or truncate a malform
  assert.equal(isExactUnifiedStateDisplayText('Продукты: 500 ₽; изменение −100 ₽.'),true);
  for(const x of [undefined,'','   ','д'.repeat(16_385),'ID '+id(1),'Источник '+recognitionDigest('local-fixture')])
   assert.equal(isExactUnifiedStateDisplayText(x),false);
+});
+
+test('fixed enrolled browser reader accepts no client case or query options',()=>{
+ const path='/__test/cashneuro/exact-archive-pilot/state';
+ assert.equal(readExactUnifiedStateCaseInput(path,{}),true);
+ for(const body of [null,[],Object.create(null),{chatId:id(2)},{sessionId:'native-session'},{scope:'own'},{mode:'pilot'}])
+  assert.equal(readExactUnifiedStateCaseInput(path,body),false);
+ for(const wrong of [path+'/',path+'?chatId='+id(2),'/finance/analyzer-state',undefined])
+  assert.equal(readExactUnifiedStateCaseInput(wrong,{}),false);
 });

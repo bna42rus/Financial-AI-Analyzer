@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {isDeepStrictEqual as same} from 'node:util';
-import Fastify,{type FastifyRequest} from 'fastify';
+import Fastify,{type FastifyReply,type FastifyRequest} from 'fastify';
 import type {Pool,PoolClient} from 'pg';
 import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -15,7 +15,7 @@ import {recognitionContract} from '../src/analyzer-recognition-dispatch.ts';
 import {createRecognitionHttpTestRuntime,executeRecognitionHttpRequest} from '../src/analyzer-recognition-engine.ts';
 import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
 import {retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {issueExactUnifiedStatePermit,readExactUnifiedState,readExactUnifiedStateEnrollment,retireExactUnifiedStatePermit}
+import {issueExactUnifiedStatePermit,readExactUnifiedState,readExactUnifiedStateEnrollment,readExactUnifiedStateForEnrolledCase,retireExactUnifiedStatePermit}
  from '../src/analyzer-recognition-exact-unified-state.ts';
 import {readRecognitionCalendarSnapshots,recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
 import {matchesRecognitionLocalPool} from '../src/analyzer-recognition-local-policy.ts';
@@ -40,6 +40,8 @@ import {exactBudgetedScopedFixtureRequest,type BudgetedScopedFixtureRequest} fro
 
 const local='127.0.0.1';
 const taskPath='/finance/analyzer-task',statePath='/finance/analyzer-state';
+export const exactUnifiedArchivePilotPath='/__test/cashneuro/exact-archive-pilot';
+const pilotClient=exactUnifiedArchivePilotPath+'/client.js',pilotRun=exactUnifiedArchivePilotPath+'/run',pilotState=exactUnifiedArchivePilotPath+'/state';
 const nil=recognitionDigest(null),projectId='test/statement-source-archive-http';
 const actor=/^synthetic-source-archive-[a-f0-9]{16}$/u;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
@@ -93,10 +95,22 @@ function priorMatches(row:any,t:Task){
 
 /** Only two physical local routes with neither a stock server nor model.
  * The detached state response is deliberately not a stock transcript. */
-export async function launchExactUnifiedArchiveDiagnostic(config:Config,provider:AssistantProvider,rawEnrollment:unknown,
+export function launchExactUnifiedArchiveDiagnostic(config:Config,provider:AssistantProvider,rawEnrollment:unknown,
+ rawTasks:unknown,anchorFiles:readonly string[],expectedEntrySha256:string){
+ return launchExactUnifiedArchiveListener(false,config,provider,rawEnrollment,rawTasks,anchorFiles,expectedEntrySha256);
+}
+
+/** Separate one-origin HTML rehearsal. Unlike the TCP diagnostic API, its
+ * browser receives no request ID, question, scope, source or journal data. */
+export function launchExactUnifiedArchivePilot(config:Config,provider:AssistantProvider,rawEnrollment:unknown,
+ rawTasks:unknown,anchorFiles:readonly string[],expectedEntrySha256:string){
+ return launchExactUnifiedArchiveListener(true,config,provider,rawEnrollment,rawTasks,anchorFiles,expectedEntrySha256);
+}
+
+async function launchExactUnifiedArchiveListener(pilot:boolean,config:Config,provider:AssistantProvider,rawEnrollment:unknown,
  rawTasks:unknown,anchorFiles:readonly string[],expectedEntrySha256:string){
  const e=readExactUnifiedStateEnrollment(config,rawEnrollment);
- if(!e||!sha.test(expectedEntrySha256)||inert.get(provider)!==e.scope.ownerId||provider.pool!==config.pool||active.has(provider)||
+ if(!e||pilot&&config.baseURL!==config.origin||!sha.test(expectedEntrySha256)||inert.get(provider)!==e.scope.ownerId||provider.pool!==config.pool||active.has(provider)||
     !Array.isArray(anchorFiles)||!anchorFiles.length||anchorFiles.length>20||
     anchorFiles.some(id=>typeof id!=='string'||id.length!==36||!uuid.test(id))||new Set(anchorFiles).size!==anchorFiles.length)throw deny();
  const files=Object.freeze([...anchorFiles]),p=e.scope,tasks=readExactUnifiedArchiveTasks(rawTasks,p);
@@ -161,7 +175,7 @@ export async function launchExactUnifiedArchiveDiagnostic(config:Config,provider
   return !!s?.user.emailVerified&&s.user.id===p.ownerId&&s.user.email===p.ownerId+'@example.test'&&s.session.id===p.sessionId;
  }
  const runtime=createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeUnifiedLedgerComparisonViews:true});
- const app=Fastify({logger:false,trustProxy:false,bodyLimit:8192});
+ const app=Fastify({logger:false,trustProxy:false,bodyLimit:8192,...(pilot?{exposeHeadRoutes:false}:{})});
  let statePermit:Awaited<ReturnType<typeof issueExactUnifiedStatePermit>>=null;
  let expiry:ReturnType<typeof setTimeout>|undefined,closing:Promise<void>|undefined;
  function close(){
@@ -170,39 +184,16 @@ export async function launchExactUnifiedArchiveDiagnostic(config:Config,provider
   if(statePermit)retireExactUnifiedStatePermit(statePermit);
   return closing=(async()=>{try{await app.close();}finally{key.fill(0);}})();
  }
- function incoming(request:FastifyRequest,path:string){
+ function physicallyBound(request:FastifyRequest,path:string){
   const a=app.server.address(),s=request.raw.socket;
   return live()&&!!a&&typeof a!=='string'&&a.address===local&&a.port===port&&s.localAddress===local&&s.remoteAddress===local&&
-   s.localPort===port&&request.raw.url===path&&request.headers.host===local+':'+port&&request.headers.origin===origin&&
-   request.headers['content-type']?.split(';')[0]==='application/json';
+   s.localPort===port&&request.raw.url===path&&request.headers.host===local+':'+port;
  }
- try{
-  active.add(provider);
-  if(!await verifyArtifact())throw deny();
-  await within(async db=>{
-   await chatLock(db);
-   const row=await currentScope(db);
-   await requireCurrentOwnedPublicationSession(db,{ownerId:p.ownerId,sessionId:p.sessionId});
-   const known=await readRecognitionCalendarSnapshots(db,p,files),proven=await readOperatorStatementArchive(archive,db,p.ownerId,p.generation,files);
-   if(files.some(id=>{
-    const snapshot=known.get(id),cert=proven.get(id);
-    return !snapshot||!cert?.verify({...snapshot,queryBasis:'operation',queryZone:row.timezone,queryAsOf:row.now.toISOString()});
-   }))throw deny();
-  });
-  statePermit=await issueExactUnifiedStatePermit(snapshot,runtime,provider,e);
-  if(!statePermit||!await verifyArtifact())throw deny();
-  app.post(statePath,async(request,reply)=>{
-   reply.header('cache-control','no-store');
-   if(!incoming(request,statePath)||!statePermit)return reply.code(404).send(held);
-   const value=await readExactUnifiedState(statePermit,request);
-   return reply.code(value.status==='current_verified'?200:409).send(value);
-  });
-  app.post(taskPath,async(request,reply)=>{
-   reply.header('cache-control','no-store');
-   const body=request.body;
-   if(!incoming(request,taskPath)||!exactBudgetedScopedFixtureRequest(body))return reply.code(404).send(held);
-   const task=tasks.find(t=>same(t.body,body));
-   if(!task)return reply.code(404).send(held);
+ function incoming(request:FastifyRequest,path:string){
+  return physicallyBound(request,path)&&request.headers.origin===origin&&request.headers['content-type']?.split(';')[0]==='application/json';
+ }
+ async function runPinnedTask(request:FastifyRequest,task:Task){
+   const body=task.body;
    try{
     const phase=await within(async db=>{
      if(!await authenticate(db,request))return 'auth' as const;
@@ -228,7 +219,7 @@ export async function launchExactUnifiedArchiveDiagnostic(config:Config,provider
       return 'new' as const;
      }finally{retireRecognitionExtractionSource(issued.source);}
     });
-    if(phase==='auth')return reply.code(401).send(held);
+    if(phase==='auth')return {status:401,body:held} as const;
     const authorize=withNextPublicationSession(async db=>{
      if(!await authenticate(db,request))throw deny();
      await currentScope(db);
@@ -238,10 +229,89 @@ export async function launchExactUnifiedArchiveDiagnostic(config:Config,provider
     const result=await executeRecognitionHttpRequest(pool,p.ownerId,task.body,provider,key,authorize,runtime);
     if(!live()||result.result.understandingCalls!==0||result.answer.mode!=='deterministic'||
        (task.mode==='native'?result.result.status!=='ok'||!result.result.planDigest:result.result.status!=='planless'||result.result.planDigest!==null))
-     return reply.code(409).send(held);
-    return reply.send(result);
-   }catch{return reply.code(409).send(held);}
+     return {status:409,body:held} as const;
+    return {status:200,body:result} as const;
+   }catch{return {status:409,body:held} as const;}
+ }
+ function securedPilotReply(reply:FastifyReply){
+  return reply.header('cache-control','no-store').header('referrer-policy','no-referrer')
+   .header('x-content-type-options','nosniff').header('x-frame-options','DENY')
+   .header('cross-origin-resource-policy','same-origin')
+   .header('content-security-policy',"default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+ }
+ async function pilotAssetRequest(request:FastifyRequest,path:string){
+  const site=request.headers['sec-fetch-site'];
+  return physicallyBound(request,path)&&(request.headers.origin===undefined||request.headers.origin===origin)&&
+   (site==='none'||site==='same-origin'||site===undefined)&&await within(async db=>{
+    if(!await authenticate(db,request))return false;
+    await chatLock(db);await currentScope(db);
+    await requireCurrentOwnedPublicationSession(db,{ownerId:p.ownerId,sessionId:p.sessionId});
+    return live();
+   }).catch(()=>false);
+ }
+ try{
+  active.add(provider);
+  if(!await verifyArtifact())throw deny();
+  await within(async db=>{
+   await chatLock(db);
+   const row=await currentScope(db);
+   await requireCurrentOwnedPublicationSession(db,{ownerId:p.ownerId,sessionId:p.sessionId});
+   const known=await readRecognitionCalendarSnapshots(db,p,files),proven=await readOperatorStatementArchive(archive,db,p.ownerId,p.generation,files);
+   if(files.some(id=>{
+    const snapshot=known.get(id),cert=proven.get(id);
+    return !snapshot||!cert?.verify({...snapshot,queryBasis:'operation',queryZone:row.timezone,queryAsOf:row.now.toISOString()});
+   }))throw deny();
   });
+  statePermit=await issueExactUnifiedStatePermit(snapshot,runtime,provider,e);
+  if(!statePermit||!await verifyArtifact())throw deny();
+  if(pilot){
+   const selected=tasks.find(t=>t.body.id===p.requestId&&t.body.text===p.checkedOriginal);
+   const [html,script]=await Promise.all([
+    readFile(new URL('./recognition-exact-unified-archive-browser.html',import.meta.url)),
+    readFile(new URL('./recognition-exact-unified-archive-browser.mjs',import.meta.url)),
+   ]);
+   if(!selected||!html.length||html.length>32_768||!script.length||script.length>65_536||!await verifyArtifact())throw deny();
+   app.setNotFoundHandler((_request,reply)=>securedPilotReply(reply).code(404).send(held));
+   app.setErrorHandler((_error,_request,reply)=>securedPilotReply(reply).code(400).send(held));
+   app.get(exactUnifiedArchivePilotPath,async(request,reply)=>{
+    securedPilotReply(reply);
+    if(!await pilotAssetRequest(request,exactUnifiedArchivePilotPath))return reply.code(401).send(held);
+    return reply.type('text/html; charset=utf-8').send(html);
+   });
+   app.get(pilotClient,async(request,reply)=>{
+    securedPilotReply(reply);
+    if(!await pilotAssetRequest(request,pilotClient))return reply.code(401).send(held);
+    return reply.type('text/javascript; charset=utf-8').send(script);
+   });
+   app.post(pilotRun,async(request,reply)=>{
+    securedPilotReply(reply);
+    if(!incoming(request,pilotRun)||!closed(request.body,[]))return reply.code(404).send(held);
+    const result=await runPinnedTask(request,selected);
+    return reply.code(result.status).send(result.status===200?{status:'completed'}:held);
+   });
+   app.post(pilotState,async(request,reply)=>{
+    securedPilotReply(reply);
+    if(!incoming(request,pilotState)||!statePermit||!closed(request.body,[]))return reply.code(404).send(held);
+    const value=await readExactUnifiedStateForEnrolledCase(statePermit,request);
+    return reply.code(value.status==='current_verified'?200:409).send(value);
+   });
+  }else{
+   app.post(statePath,async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    if(!incoming(request,statePath)||!statePermit)return reply.code(404).send(held);
+    const value=await readExactUnifiedState(statePermit,request);
+    return reply.code(value.status==='current_verified'?200:409).send(value);
+   });
+   app.post(taskPath,async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const body=request.body;
+    if(!incoming(request,taskPath)||!exactBudgetedScopedFixtureRequest(body))return reply.code(404).send(held);
+    const task=tasks.find(t=>same(t.body,body));
+    if(!task)return reply.code(404).send(held);
+    const result=await runPinnedTask(request,task);
+    return reply.code(result.status).send(result.body);
+   });
+  }
   const address=await app.listen({host:local,port}),a=app.server.address();
   if(!live()||address!==baseURL||!a||typeof a==='string'||a.address!==local||a.family!=='IPv4'||a.port!==port)throw deny();
   expiry=setTimeout(()=>{void close().catch(()=>{});},Math.max(0,e.validUntilMs-Date.now()));expiry.unref();

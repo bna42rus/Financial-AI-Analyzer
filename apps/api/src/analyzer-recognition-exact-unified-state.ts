@@ -126,14 +126,27 @@ export function isExactUnifiedStateDisplayText(text:unknown):text is string{
   !/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{64}/iu.test(text);
 }
 
-export async function readExactUnifiedState(permit:ExactUnifiedStatePermit,request:FastifyRequest){
+const exactEnrolledStatePath='/__test/cashneuro/exact-archive-pilot/state';
+export function readExactUnifiedStateCaseInput(path:unknown,body:unknown) {
+ return path===exactEnrolledStatePath&&fields(body,[]);
+}
+export function readExactUnifiedState(permit:ExactUnifiedStatePermit,request:FastifyRequest){
+ return readExactUnifiedStateLocked(permit,request,false);
+}
+/** The selected synthetic case is already in the nominal permit. Unlike
+ * the older detached path, a browser has no case, chat or ID parameter. */
+export function readExactUnifiedStateForEnrolledCase(permit:ExactUnifiedStatePermit,request: FastifyRequest) {
+ return readExactUnifiedStateLocked(permit,request,true);
+}
+async function readExactUnifiedStateLocked(permit:ExactUnifiedStatePermit,request:FastifyRequest,enrolledCaseOnly:boolean){
  const s=issued.get(permit);
  if(!s||!live(permit,s))return held;
  const {config,archive,enrollment:e,sourceDigest}=s,p=e.scope;
  const socket=request.raw.socket;
  if(request.method!=='POST'||socket.localAddress!==local||socket.remoteAddress!==local||
   request.headers.host!==new URL(config.baseURL).host||socket.localPort!==Number(new URL(config.baseURL).port)||request.headers.origin!==config.origin||
-  request.headers['content-type']?.split(';')[0]!=='application/json'||readExactUnifiedStateChatInput(request.body)!==p.chatId)return held;
+  request.headers['content-type']?.split(';')[0]!=='application/json'||
+  (enrolledCaseOnly?!readExactUnifiedStateCaseInput(request.raw.url,request.body):readExactUnifiedStateChatInput(request.body)!==p.chatId))return held;
  const deadline=performance.now()+8000;
  const budget=recognitionWorkBudget(deadline,()=>performance.now());
  try{

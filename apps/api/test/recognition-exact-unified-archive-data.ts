@@ -40,7 +40,7 @@ const independentExpected=Object.freeze({
  ]),
 });
 
-export async function setupExactUnifiedArchiveTwoMonthFixture(t:TestContext,apiPort=39765){
+export async function setupExactUnifiedArchiveTwoMonthFixture(t:TestContext,apiPort=39765,options?:Readonly<{browserAuth:true}>){
  assert.ok(Number.isInteger(apiPort)&&apiPort>=39760&&apiPort<=39769);
  const artifact=await inspectSyntheticCandidateArtifact();
  const expectedEntrySha256=createHash('sha256')
@@ -75,7 +75,7 @@ export async function setupExactUnifiedArchiveTwoMonthFixture(t:TestContext,apiP
    const cookie=response.headers.getSetCookie().map(s=>s.split(';',1)[0]).join('; ');
    const session=await auth.api.getSession({headers:new Headers({origin:endpoint,cookie}),query:{disableCookieCache:true}});
    assert.ok(cookie&&session?.user.emailVerified&&session.user.id===id&&session.user.email===email,'the issued cookie must reopen the real owner/session');
-   return {id,cookie,sessionId:session.session.id};
+   return {id,email,password,cookie,sessionId:session.session.id};
   });
  }
  const owner=await seedActor(ownerId),foreign=await seedActor(foreignId);
@@ -157,15 +157,38 @@ export async function setupExactUnifiedArchiveTwoMonthFixture(t:TestContext,apiP
  const oracle=Object.freeze({...independentExpected,accountId,januaryFileId:january.seed.fileId,marchFileId:march.seed.fileId,
   januaryTransactionIds:Object.freeze(january.transactionIds),marchTransactionIds:Object.freeze(march.transactionIds),
   observationIds:Object.freeze([...january.observationIds,...march.observationIds])});
- return {pg,config,enrollment:newEnrollment(),tasks,anchorFiles,expectedEntrySha256,ownerCookie:owner.cookie,foreignCookie:foreign.cookie,
+ // Only this disposable harness may enroll a new user session. It reads a
+ // genuinely issued same-host cookie to attest identity/session, never sets
+ // one in Chromium or takes an owner, ID, or authority from browser input.
+ const browserAuth=options?.browserAuth===true?Object.freeze({
+  owner:Object.freeze({email:owner.email,password:owner.password}),foreign:Object.freeze({email:foreign.email,password:foreign.password}),
+  async newEnrollmentFromBrowserCookie(cookie:string){
+   if(!cookie||cookie===owner.cookie||cookie.length>4096)return null;
+   return withinSyntheticCreditActor(pg,ownerId,async db=>{
+    const auth=makeAuth(config,db,envelope(config.wrappingKey));
+    const session=await auth.api.getSession({headers:new Headers({origin:endpoint,cookie}),query:{disableCookieCache:true}});
+    if(!session?.user.emailVerified||session.user.id!==ownerId||session.user.email!==owner.email||session.session.id===owner.sessionId)return null;
+    return {...newEnrollment(),scope:Object.freeze({...scope,sessionId:session.session.id})};
+   });
+  },
+ }):undefined;
+ return {pg,config,enrollment:newEnrollment(),tasks,anchorFiles,expectedEntrySha256,ownerCookie:owner.cookie,foreignCookie:foreign.cookie,browserAuth,
   oracle,openProvider,newEnrollment,provider,async revokeMarch(){
    // Delete the synthetic archive attestation, not the bank-file fixture,
    // transactions, chat or other month's independently proved statement.
-   const dropped=await pg.owner.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[ownerId,march.seed.fileId]);
-   assert.equal(dropped.rowCount,1);
+   const db=await pg.owner.connect();let destroy=false;
+   try{
+    await db.query('BEGIN');
+    await db.query("SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='8s'");
+    const dropped=await db.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[ownerId,march.seed.fileId]);
+    assert.equal(dropped.rowCount,1);await db.query('COMMIT');
+   }catch(error){try{await db.query('ROLLBACK');}catch{destroy=true;}throw error;}
+   finally{db.release(destroy);}
   },async assertJanuaryStillCertified(currentProvider=provider){
-   const januaryWindow=await withinSyntheticCreditActor(pg,ownerId,db=>readExactRecognitionCalendarWindow(db,calendars,
-    {from:windows.january.from,through:windows.january.through},recognitionCalendarTrust(currentProvider)));
+   const januaryWindow=await withinSyntheticCreditActor(pg,ownerId,async db=>{
+    await db.query("SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='8s'");
+    return readExactRecognitionCalendarWindow(db,calendars,{from:windows.january.from,through:windows.january.through},recognitionCalendarTrust(currentProvider));
+   });
    assert.deepEqual(januaryWindow?.manifest.fileIds,[january.seed.fileId]);
   }};
 }

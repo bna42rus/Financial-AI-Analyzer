@@ -179,6 +179,7 @@ jobs:
             test/analyzer-recognition-exact-category-dependency-digest.test.ts \
             test/analyzer-recognition-exact-unified-state.test.ts \
             test/recognition-exact-unified-archive-listener.test.ts \
+            test/recognition-exact-unified-archive-browser.test.mjs \
             test/recognition-unified-comparison-profile.test.ts \
             test/analyzer-recognition-synthetic-shared-monthly-cost.test.ts \
             test/recognition-synthetic-native-budget-tariff.test.ts
