@@ -963,6 +963,42 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    isDeepStrictEqual(previous.inputGlobal,child.inputGlobal);
  };
  type Verified=Awaited<ReturnType<typeof readPublication>>;
+ /** Narrow transcript projection: one text-only explanation of this same
+  * active /1 question. SQL selects a candidate, but receipt and scope give
+  * the authorization. Never open another kind of non-head result. */
+ const loanTermsActiveInformation=async(db:PoolClient,active:RecognitionCheckpoint,question:Verified,visibleIds:readonly string[])=>{
+  const parent=loanTermsParent(question);
+  if(!parent||parent.gap.version!==loanTermsGapVersion||!isDeepStrictEqual(active,question.checkpoint)||
+    !visibleIds.length||visibleIds.length>100)return null;
+  const candidate=(await db.query<{id:string;mac:string}>(`SELECT m.id,s.receipt->'conversation'->'publication'->>'mac' AS mac
+   FROM finance.analyzer_message m
+   JOIN finance.analyzer_task_request r ON (r.user_id,r.id,r.chat_id)=(m.user_id,m.id,m.chat_id)
+   JOIN finance.assistant_run s ON (s.user_id,s.request_id)=(r.user_id,r.id)
+   JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id,a.chat_epoch,a.generation)=(r.user_id,r.chat_id,r.chat_epoch,r.generation)
+   WHERE m.user_id=$1 AND m.chat_id=$2 AND r.chat_epoch=$3 AND r.generation=$4
+    AND r.state='completed' AND m.id<>$5::uuid AND m.id=ANY($6::uuid[]) AND m.action_id IS NULL
+    AND r.expected->>'checkpointHead'=$5::text AND r.expected->>'checkpointMac'=$7
+    AND r.expected->>'loanTermsVersion'=$8 AND r.expected->>'loanTermsTargetDigest'=$9
+    AND m.answer->'notice'->>'code'=$10 AND a.conversation=$11::jsonb
+   ORDER BY m.created_at DESC,m.id DESC LIMIT 1`,
+   [scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,active.head,visibleIds,active.mac,
+    loanTermsGapVersion,parent.digest,loanGapInformationNotice,JSON.stringify(active)])).rows[0];
+  if(!candidate)return null;
+  const pin={version:recognitionCheckpointVersion,head:candidate.id,mac:candidate.mac};
+  if(!isRecognitionCheckpoint(pin))return null;
+  const child=await readPublicationHead(db,pin);
+  if(!child||child.hasDependencies||child.callState||child.expected.loanTermsVersion!==loanTermsGapVersion||
+    child.expected.loanTermsTargetDigest!==parent.digest||!isDeepStrictEqual(loanTermsParentPin(child.expected),active)||
+    child.expected.erasureRevision!==question.expected.erasureRevision||child.expected.accessRevision!==question.expected.accessRevision||
+    child.expected.dataRevision!==question.expected.dataRevision||child.expected.timezone!==question.expected.timezone||
+    !isDeepStrictEqual(child.inputGlobal,question.inputGlobal))return null;
+  const {staged,reply}=child.stored,answer=reply.answer;
+  if(staged.planDigest!==null||staged.execution!==null||staged.outcomes[0]?.id!==loanGapInformationBranch(parent.gap.missing)||
+    reply.result.status!=='planless'||answer.mode!=='clarification'||answer.notice?.code!==loanGapInformationNotice)return null;
+  await guardGlobal(db,child.expected,child.inputGlobal);
+  const {registryVersion,text,mode,notice,generation,revision,computedAt}=answer;
+  return {id:pin.head,answer:{registryVersion,text,mode,notice,generation,revision,computedAt} satisfies Answer};
+ };
  const protectedLedgerTotalOrigin=(prior:Verified):ProtectedLedgerTotalOrigin|null=>{
   const {staged,reply,ledgerWindows}=prior.stored;
   const execution=staged.execution,window=ledgerWindows?.length===1?ledgerWindows[0]:undefined;
@@ -1365,5 +1401,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(error){close();throw error;}
   close();return null;
  };
- return {recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ return {recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

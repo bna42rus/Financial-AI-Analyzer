@@ -55,3 +55,59 @@ signed child and its still-current parent. The explanatory turn is only
 `VERIFIED_CLARIFICATION_ONLY`, never credited as a calculation. The ordered
 four-turn dialogue's final comparison, other missing-field families, T8, and
 formal admission require their own evidence.
+
+### Проверка сохранённого объяснения в собранном Finance
+
+Только локально: запустить один профиль за раз на свежей одноразовой loopback
+PostgreSQL 18, с уже установленными зависимостями и Chromium. Путь
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` при необходимости указывает на локальный
+Chromium; браузер не скачивается. `SECURITY_TEST_DATABASE_URL` принимает
+только локальный тестовый `/postgres` на выделенном порту `56xxx`.
+
+```sh
+export PNPM_CONFIG_OFFLINE=true PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
+pnpm --filter @finance/api exec node --import tsx test/run-recognition-loan-chart-browser-diagnostic.ts --information-compiled
+# На новой одноразовой БД тот же сценарий, эмуляция сенсорного телефона:
+pnpm --filter @finance/api exec node --import tsx test/run-recognition-loan-chart-browser-diagnostic.ts --information-compiled-mobile
+```
+
+Диагностика использует первые три неизменённые реплики исходного
+`loan-missing-rate-dialogue-boundary`, а не изменённый эталон. До
+явного «Ставка 0%» нет Plan, таблицы или диаграммы; ответ на «почему» не
+заменяет подписанного вопроса и обязан читаться после полной перезагрузки,
+пока вопрос открыт. После ставки обе 12-месячные таблицы сверяются
+по суммам строк; повтор объяснения закрытого вопроса, чужой владелец и
+удаление исходного вопроса проверяются отдельно. Внешние браузерные
+запросы блокируются. Четвёртая реплика исходного сценария не выполняется;
+это не формальная приёмка 10A/T8 или независимая 10B.
+
+Исходный дефект воспроизведён на `13500da6` с одним диагностическим изменением
+`d481faae64e58b31e7991184bad01da03405f64c`, дерево
+`0dd94c4953e1137483df1db240d1b5cdeb8292af`: desktop Chromium показал
+`HISTORICAL_UNAVAILABLE` для объяснения после перезагрузки. При этом две
+диаграммы, оба графика из 12 строк, два запрета чужому владельцу и отказ
+после удаления родителя подтверждены. Код диагностического процесса 2;
+этот исторический результат не переносится на последующие SHA.
+
+### Evidence for a completed /1 continuation
+
+Before the graph, the current issued /1 resolution binds every decoded
+Semantic occurrence to the reply, the exact authorized parent, or the
+registered payment-enumeration policy. Current reply spans and inherited
+parent spans remain separately identified. For the two payment alternatives,
+each task uses the same verified terms; the branch-specific payment comes from
+the explicit selection or the registered pair, never from a guessed term.
+Schema or provenance mismatch stops before the native executor.
+
+The optional isolated observer records that binding, the actual sealed plan
+at execution admission and the coordinator trace after C10 commit. Refusals,
+pending questions, replays or stale attempts do not deliver this bundle. This
+does not extend the independent native acceptance grader to the signed
+two-root continuation, nor retrofit an obligation record onto the separate
+two-confirmation resolver. The default profile and formal gates are unchanged.
+
+While the original question remains live, transcript reload can also display
+the latest separately verified text-only explanation of that exact question.
+It does not replace the active head, restore other non-head answers, or open
+plans from the transcript. Completion, deletion or a stale scope stops
+disclosure of the auxiliary explanation. Same-ID replay rules are unchanged.

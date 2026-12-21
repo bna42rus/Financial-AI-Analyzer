@@ -122,7 +122,8 @@ type Meaning = CertifiedCivilComparisonProof | DailyComparisonLeaf | Recognition
 type RegisteredGraphPorts = ReturnType<typeof recognitionCertifiedCivilComparisonPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
-type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'>;
+type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'> &
+  {readonly loanTermsOrigin?:import('./analyzer-recognition-loan-terms-semantics.ts').ObservedLoanTermsOrigin};
 export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
   stage:'verified_metric_selection'; selection:RecognitionMetricSelection
 }> | Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
@@ -130,7 +131,7 @@ export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
   { stage: 'verified_model_deposit_intent'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_presentation'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionQuotedReply['frame']; taskId: string; sourceProof: ObservedSourceProof } |
-  { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']; sourceProof: ObservedSourceProof } |
+  { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']|'loan_terms_continuation'; sourceProof: ObservedSourceProof } |
   ({ stage: 'compiled_plan'; sourceProof: ObservedSourceProof } & Pick<SealedRecognitionPlan, 'plan' | 'planDigest' | 'registryHash' |
     'nodes' | 'bindings' | 'visibleRoots' | 'blocked' | 'pruned'>)
 )>;
@@ -678,7 +679,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   if(context.loanTermsC10){
     if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionLoanTermsHttp}=await import('./analyzer-recognition-loan-terms-http.ts');
-    return executeRecognitionLoanTermsHttp(context,deadline,deploymentScope,beforePublication);
+    return executeRecognitionLoanTermsHttp(context,deadline,deploymentScope,beforePublication,captureStage);
   }
   if(context.expenseCategoryProof||runtime.expenseCategoryFixture?.requestId===requestId){
     const grant=context.expenseCategoryProof;

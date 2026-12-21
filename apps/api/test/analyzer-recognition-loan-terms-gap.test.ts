@@ -9,6 +9,9 @@ import {isIssuedRecognitionLoanTermsGap,isIssuedRecognitionLoanTermsResolution,l
  matchesRecognitionLoanTermsGapShape,proveRecognitionLoanTermsGap,proposeRecognitionLoanTermsGapReply,recognitionFixedProductGapSlots,reissueRecognitionLoanTermsGapSource}
  from '../src/analyzer-recognition-loan-terms-gap.ts';
 
+import {prepareRecognitionLoanPaymentPair} from '../src/analyzer-recognition-loan-payment-pair.ts';
+import {verifyRecognitionLoanTermsSemantic} from '../src/analyzer-recognition-loan-terms-semantics.ts';
+import {recognitionCheckpointVersion} from '../src/analyzer-recognition-read-contract.ts';
 import {validLoanTermsExpected} from '../src/analyzer-recognition-loan-terms-c10.ts';
 import type {Expected} from '../src/analyzer-recognition-read-contract.ts';
 
@@ -59,7 +62,7 @@ function follow(p:ReturnType<typeof pending>,text:string,changes:Partial<JsonObj
   clarificationProtocol:loanTermsGapVersion,clarificationTargetDigest:recognitionDigest(p.gap),
   asOf:'2026-12-18T19:01:00.000Z',...changes};
  const s=source(text,'reply',basis);
- return {source:s,result:proposeRecognitionLoanTermsGapReply(p.gap,p.text.length,prior,s,basis,budget())};
+ return {source:s,basis,result:proposeRecognitionLoanTermsGapReply(p.gap,p.text.length,prior,s,basis,budget())};
 }
 
 test('C04 emits ordered typed missing principal and rate; one source keeps the stated duration, no calculator or invented method',()=>{
@@ -174,4 +177,32 @@ test('a whole meta-question targets only the missing signed roles; it cannot cha
  assert.equal(follow(one,'Зачем нужна ставка?',{accessRevision:'200'}).result.status,'invalid_reply');
  retireRecognitionExtractionSource(one.first);assert.equal(follow(one,'Что ещё нужно?').result.status,'invalid_reply');
  retireRecognitionExtractionSource(several.first);
+});
+
+
+test('continuation Semantic requires the exact issued reply, exact parent and the two rechecked native bindings',()=>{
+ const p=pending('Кредит 120000 рублей на 12 месяцев'),f=follow(p,'Ставка: 7% годовых');
+ assert.equal(f.result.status,'completion_proposed');
+ const a={kind:'complete' as const,result:f.result.result,source:f.source,original:p.first,parent:{gap:p.gap,
+  digest:recognitionDigest(p.gap),basis:prior,text:p.text,checkpoint:{version:recognitionCheckpointVersion,head:'prior',mac:'f'.repeat(64)}}} as const;
+ const pair=prepareRecognitionLoanPaymentPair(a.result,a.source,f.basis,isIssuedRecognitionLoanTermsResolution,budget());
+ assert.ok(pair);
+ const approved=verifyRecognitionLoanTermsSemantic(a,f.basis,pair.nodes,budget());assert.ok(approved);
+ assert.equal(approved.semantic.tasks.length,2);
+ assert.equal(approved.proofs[0]?.node.parameters?.['loan.annualRate'],'7');
+ assert.equal(approved.proofs[0]?.node.parameters?.['loan.principal'],'12000000');
+ for(const candidate of [
+  {...a,result:structuredClone(a.result)},
+  {...a,source:source(f.source.evidence.text,'reply',f.basis)},
+  {...a,original:source(p.text,'prior')},
+  {...a,parent:{...a.parent,digest:'a'.repeat(64)}},
+  {...a,parent:{...a.parent,checkpoint:{...a.parent.checkpoint,mac:'a'.repeat(64)}}}
+ ])assert.equal(verifyRecognitionLoanTermsSemantic(candidate,f.basis,pair.nodes,budget()),null);
+ assert.equal(verifyRecognitionLoanTermsSemantic(a,{...f.basis,ownerId:'another'},pair.nodes,budget()),null);
+ assert.equal(verifyRecognitionLoanTermsSemantic(a,f.basis,pair.nodes.toReversed(),budget()),null);
+ const [first,second]=pair.nodes;
+ assert.equal(verifyRecognitionLoanTermsSemantic(a,f.basis,[{...first,parameters:{...first.parameters,'loan.annualRate':'8'}},second],budget()),null);
+ retireRecognitionExtractionSource(p.first);
+ assert.equal(verifyRecognitionLoanTermsSemantic(a,f.basis,pair.nodes,budget()),null);
+ retireRecognitionExtractionSource(f.source);
 });

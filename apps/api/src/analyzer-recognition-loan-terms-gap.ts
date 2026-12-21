@@ -158,9 +158,10 @@ export function proveRecognitionLoanTermsGap(source:RecognitionExtractionSource,
 
 export const isIssuedRecognitionLoanTermsGap=(gap:RecognitionLoanTermsGap,source:RecognitionExtractionSource)=>
  gaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source);
-export function isIssuedRecognitionLoanTermsResolution(result:RecognitionLoanTermsResolution,source:RecognitionExtractionSource){
+export function isIssuedRecognitionLoanTermsResolution(result:RecognitionLoanTermsResolution,source:RecognitionExtractionSource,original?:RecognitionExtractionSource){
  const witness=resolutions.get(result);
- return witness?.source===source&&isIssuedRecognitionExtractionSource(source)&&isIssuedRecognitionExtractionSource(witness.parent);
+ return witness?.source===source&&(original===undefined||witness.parent===original)&&
+  isIssuedRecognitionExtractionSource(source)&&isIssuedRecognitionExtractionSource(witness.parent);
 }
 
 /** For C10 only after authorizing a restored signed original and issuing its

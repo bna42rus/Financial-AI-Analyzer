@@ -60,6 +60,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  if(!recognitionRows.size)return state;
  let view:Readonly<Answer>|null=null,viewId:string|null=null,historical=false;
  let depositExplanationText=false;
+ let loanInformation:Readonly<{id:string;answer:Answer}>|null=null;
  if(verifyHead&&isRecognitionChat&&head.headGeneration===workspace.generation&&isRecognitionCheckpoint(head.conversation)&&
     recognitionRows.has(head.conversation.head)&&pgRevision(head.erasureRevision)&&typeof head.accessRevision==='string'&&typeof head.timezone==='string'){
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
@@ -123,6 +124,12 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      historical=true;
     }
     viewId=head.conversation.head;
+    if(view&&row.current&&verified.expected.loanTermsVersion){
+     // The explanation preserves the actual question as head. Only give
+     // back the latest independently verified text for that same question.
+     const candidates=selected.messages.filter(m=>recognitionRows.get(m.id)?.current).map(m=>m.id);
+     loanInformation=await reader.loanTermsActiveInformation(db,head.conversation,verified,candidates);
+    }
    }
   }catch(error){
    // A bad immutable receipt or missing authority is unavailable. SQL/infra
@@ -132,7 +139,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  }
  const messages=selected.messages.map((m):Message&{recognitionDisplay?:RecognitionDisplay}=>{
   if(!recognitionRows.has(m.id))return m;
-  const displayed=view&&m.id===viewId?view:null;
+  const displayed=view&&m.id===viewId?view:loanInformation?.id===m.id?loanInformation.answer:null;
   return {id:m.id,question:m.question,createdAt:m.createdAt,actionId:null,
    answer:displayed??{mode:'unavailable',registryVersion:state.registryVersion,text:unavailable},
    recognitionDisplay:{version:transcriptVersion,kind:displayed?historical?'historical_read_only':'current_verified':'historical_unavailable',

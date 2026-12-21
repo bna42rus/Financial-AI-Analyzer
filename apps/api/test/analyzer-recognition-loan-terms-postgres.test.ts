@@ -5,7 +5,10 @@ import {parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixtu
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import test from 'node:test';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
-import {createRecognitionHttpTestRuntime} from '../src/analyzer-recognition-engine.ts';
+import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages} from '../src/analyzer-recognition-engine.ts';
+import type {RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
+import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
+import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import {loanTwoConfirmationsVersion} from '../src/analyzer-recognition-read-contract.ts';
 import {hashPassword,token} from '../src/crypto.ts';
 import {financeView,prepareFinance} from '../src/finance.ts';
@@ -24,6 +27,7 @@ for(const group of ['terms','information'] as const)test(group==='terms'
   password='Synthetic loan terms password 83!',origin='https://app.example.test';
  let app:Awaited<ReturnType<typeof createServer>>|undefined,disabled:typeof app,foreignApp:typeof app,providerCalls=0;
  let beforePublish:(()=>Promise<void>)|undefined;
+ const delivered=new Map<string,readonly RecognitionHttpStageObservation[]>();
  try{
   const generations=new Map<string,string>();
   for(const id of [actor,other]){
@@ -46,7 +50,7 @@ for(const group of ['terms','information'] as const)test(group==='terms'
    environment:'test' as const,assistantProvider:provider,analyzerNextEmails:[actor+'@example.test']};
   app=await createServer(config,createRecognitionHttpTestRuntime(undefined,async()=>{
    const before=beforePublish;beforePublish=undefined;await before?.();
-  },undefined,{writeLoanTermsClarification:true}));
+  },stages=>{const id=stages[0]?.requestId;if(id)delivered.set(id,stages);},{writeLoanTermsClarification:true}));
   disabled=await createServer(config,createRecognitionHttpTestRuntime());
   foreignApp=await createServer({...config,analyzerNextEmails:[other+'@example.test']},
    createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeLoanTermsClarification:true}));
@@ -104,19 +108,80 @@ for(const group of ['terms','information'] as const)test(group==='terms'
     assert.equal(info.result.understandingCalls,0);assert.deepEqual(await head(body.chatId),pin);
     assert.deepEqual(await verified(db=>inspectPublic10aClarification(db,config.wrappingKey,captured,prior)),prior);
     const again=await read(await tcp('/finance/analyzer-task',why));assert.equal(again.result.replayed,true);assert.deepEqual(again.answer,info.answer);
+    const getInformation=async (target=app)=>{
+     const response=await call('/finance/analyzer-state',{chatId:body.chatId},actor,target);
+     assert.equal(response.statusCode,200,response.body);
+     return response.json().chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===why.id);
+    };
+    const reloaded=await getInformation();assert.equal(reloaded?.recognitionDisplay.kind,'current_verified');
+    assert.deepEqual(reloaded.answer,info.answer);assert.deepEqual(await head(body.chatId),pin);
+    assert.equal((await getInformation(disabled))?.recognitionDisplay.kind,'historical_unavailable');
     const outsider=await tcp('/finance/analyzer-task',why,other,foreignAddress);assert.notEqual(outsider.status,200);assert.equal((await outsider.json()).answer,undefined);
     const mixed={...body,id:randomUUID(),text:'Зачем нужна ставка? Тогда считай по 15%.'};
     assert.equal((await tcp('/finance/analyzer-task',mixed)).status,409);
     assert.deepEqual(await head(body.chatId),pin);
     assert.equal((await db.query('SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[actor,mixed.id])).rowCount,0);
     const completion={...body,id:randomUUID(),text:scenario.turns[2]!.text};
+    const m3=await beginLocalRecognitionHttpObservation(db,actor,completion);
     const actual=await read(await tcp('/finance/analyzer-task',completion));assert.ok(actual.result.planDigest);
+    const stages=delivered.get(completion.id);assert.ok(stages&&isDeliveredRecognitionHttpStages(stages));
+    assert.deepEqual(stages.map(s=>s.stage),['verified_local_semantic','compiled_plan','coordinator_trace']);
+    const [semantic,compiled,trace]=stages;
+    assert.ok(semantic?.stage==='verified_local_semantic'&&semantic.mode==='loan_terms_continuation');
+    assert.ok(compiled?.stage==='compiled_plan'&&trace?.stage==='coordinator_trace');
+    assert.deepEqual(semantic.semantic.tasks,semantic.sourceProofs.map(s=>s.expectedTask));
+    assert.deepEqual(compiled.sourceProofs,semantic.sourceProofs);
+    assert.deepEqual(compiled.nodes,semantic.sourceProofs.map(s=>s.node));
+    assert.deepEqual(trace.trace.stages.filter(s=>['graph_built','plan_compiled','plan_executed','committed'].includes(s.stage)).map(s=>s.stage),
+     ['graph_built','plan_compiled','plan_executed','committed']);
+    for(const proof of semantic.sourceProofs){
+     assert.ok(proof.loanTermsOrigin?.inherited.some(o=>o.atom.role==='loan.principal'));
+     assert.ok(proof.loanTermsOrigin?.inherited.some(o=>o.atom.role==='loan.months'));
+     assert.ok(proof.obligations.some(o=>o.atom.role==='loan.annualRate'&&o.atom.normalized==='0'&&o.atom.unit==='percent'));
+     assert.equal(proof.loanTermsOrigin?.targetDigest,prior.targetDigest);
+     assert.equal(proof.loanTermsOrigin?.parentSource.sourceDigest,recognitionDigest(body.text));
+     assert.equal(proof.loanTermsOrigin?.paymentPolicy,'loan_payment_enumeration/1');
+     assert.ok(proof.obligations.every(o=>o.start>=0&&o.end<=completion.text.length));
+    }
+    const observation=await m3({statusCode:200,json:()=>actual},stages);
+    assert.ok(observation.evidence.stageJournal.localRouteTrace);
+    assert.deepEqual(observation.evidence.execution?.metrics,{invocations:2,materializations:0});
+    assert.equal(observation.financialBeforeHash,observation.financialAfterHash);
+    assert.equal(isDeliveredRecognitionHttpStages(structuredClone(stages)),false);
+    const active=await head(body.chatId);assert.equal(active.head,completion.id);
+    await verified(async c=>{
+     const reader=recognitionPublicationReader(prior.scope,config.wrappingKey,undefined,undefined,undefined,false,true);
+     const exact=await reader.readPublicationHead(c,active);assert.ok(exact);
+     assert.equal(exact.recordedSourceDigest,semantic.sourceDigest);
+     assert.deepEqual(exact.stored.reply,actual);
+     assert.equal(await reader.loanTermsPredecessorLive(c,exact),true);
+    });
+    delivered.delete(completion.id);
+    const replay=await read(await tcp('/finance/analyzer-task',completion));
+    assert.equal(replay.result.replayed,true);assert.equal(delivered.has(completion.id),false);
+    const fourth={...body,id:randomUUID(),text:scenario.turns[3]!.text};
+    const rejected=await tcp('/finance/analyzer-task',fourth);assert.equal(rejected.status,409);
+    assert.equal((await rejected.json()).code,'AI_STATE_CHANGED');
+    assert.equal(delivered.has(fourth.id),false);
+    assert.equal(delivered.has(why.id),false);
+    assert.equal((await getInformation())?.recognitionDisplay.kind,'historical_unavailable');
     const modes=actual.answer.report?.sections.map(s=>s.calculation);
     assert.equal(modes?.length,2);assert.deepEqual(modes!.map(c=>{assert.ok(c?.kind==='loan'&&c.interestMinor==='0');return c.input.payment;}),['annuity','differentiated']);
     assert.equal((await tcp('/finance/analyzer-task',why)).status,409);
     await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,body.id]);
     assert.equal((await tcp('/finance/analyzer-task',completion)).status,409);
+    assert.equal(delivered.has(completion.id),false);
    }
+   const revocation={...await open(),id:randomUUID(),text:missingCases[0]!.turns[0]!.text};
+   const explanation={...revocation,id:randomUUID(),text:'Почему нужна ставка?'};
+   await read(await tcp('/finance/analyzer-task',revocation));
+   await read(await tcp('/finance/analyzer-task',explanation));
+   await db.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,revocation.id]);
+   const revoked=await call('/finance/analyzer-state',{chatId:revocation.chatId});
+   assert.equal(revoked.statusCode,200,revoked.body);
+   const child=revoked.json().chats.find((c:{id:string})=>c.id===revocation.chatId)?.messages.find((m:{id:string})=>m.id===explanation.id);
+   assert.equal(child?.recognitionDisplay.kind,'historical_unavailable');
+   assert.equal((await tcp('/finance/analyzer-task',explanation)).status,409);
   });
   }else{
   await t.test('TCP: signed clarification of unqualified loan terms and older term-only clarification both remain isolated',async()=>{

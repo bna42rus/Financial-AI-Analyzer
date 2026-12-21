@@ -70,8 +70,10 @@ function purchaseWindowComparisonAnswer(execution:Execution):Answer|null{
   const f=out.fact;
   if(f.quality==='unavailable'){
    if(row.status!=='unavailable')return null;
-   sections.push({index:i+1,label,error:{code:'UNAVAILABLE',text:f.reason==='ledger_no_purchases_for_statistic'?
-    'В сверенном периоде нет покупок; показатель не определён.':'За этот период данных для показателя недостаточно.'}});
+   // An unavailable comparison leaf has no retained manifest. Even an
+   // internal no-purchases reason cannot establish current certified absence
+   // in the signed answer or transcript. The other leaf keeps its own proof.
+   sections.push({index:i+1,label,error:{code:'UNAVAILABLE',text:'За этот период данных для показателя недостаточно.'}});
    measures.push(undefined);continue;
   }
   const m=recognitionPurchaseStatisticMetadata(out),p=f.provenance;

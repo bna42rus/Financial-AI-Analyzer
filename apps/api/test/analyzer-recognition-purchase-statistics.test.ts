@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
 import test from 'node:test';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -130,6 +132,23 @@ test('closed purchase-amount comparison binds separately sourced periods and exa
  assert.equal(bindRecognitionJointPurchasePeriod(source(asked,[{role:'merchant',name:'средний чек',id:'merchant'}],pairBasis),pairBasis,b()),null);
 });
 
+test('unchanged A05-04 separates an open civil operand from a closed pair that still needs statement proof',()=>{
+ const bytes=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url));
+ assert.equal(createHash('sha256').update(bytes).digest('hex'),'e492dcf3eb759550fbaceb33a9a9d148a6ca6a7ccf98f9b5f06130dae9debc9f');
+ const originals=(JSON.parse(bytes.toString()).scenarios as {id:string;links:string[];variant:string;turns:{text:string}[]}[])
+  .filter(c=>c.id.startsWith('mean-purchase-comparison-')&&c.links.includes('A05-04'));
+ assert.equal(originals.length,4);
+ for(const {turns,variant} of originals){
+  const text=turns[0]!.text,calendarBound={...pairBasis,asOf:'2027-01-02T09:00:00.000Z'};
+  const today=bindRecognitionJointPurchasePeriod(source(text,[],pairBasis),pairBasis,b());
+  const afterClose=bindRecognitionJointPurchasePeriod(source(text,[],calendarBound),calendarBound,b());
+  assert.equal(!!today,variant==='baseline'||variant==='boundary',variant);
+  assert.ok(afterClose?.every(x=>x.statistic==='mean'&&x.node.parameters?.['analysis.metric']==='gross_expenses'),variant);
+  if(variant==='boundary')assert.deepEqual(today?.map(x=>x.period),[
+   {start:'2025-01-01',end:'2025-02-01'},{start:'2026-10-01',end:'2026-11-01'}]);
+  else if(!today)assert.deepEqual(afterClose?.at(-1)?.period,{start:'2026-12-01',end:'2027-01-01'});
+ }
+});
 test('one explicit included gross contribution supports the same money statistic across two complete independent periods',()=>{
  const period=[{start:'2024-01-01',end:'2024-02-01'},{start:'2024-03-01',end:'2024-04-01'}];
  const window=(start:string,end:string)=>({range:{from:start,through:new Date(Date.parse(end)-86400000).toISOString().slice(0,10)},period:{start,end}});

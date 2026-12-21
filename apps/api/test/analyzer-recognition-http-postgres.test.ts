@@ -4787,7 +4787,7 @@ test('two explicitly bound purchase-statistic windows compare only confirmed ope
  const half=await route(server,empty,cookie);assert.equal(half.statusCode,200,half.body);assert.equal(half.json().result.status,'partial',half.body);
  assert.equal(half.json().answer.analysis,undefined);
  assert.equal(half.json().answer.report.sections[0].answer.analysis.value,'120001');
- assert.equal(half.json().answer.report.sections[1].answer,undefined);assert.match(half.json().answer.report.sections[1].error.text,/нет покупок/u);
+ assert.equal(half.json().answer.report.sections[1].answer,undefined);assert.equal(half.json().answer.report.sections[1].error.text,'За этот период данных для показателя недостаточно.');
  for(const wrong of ['Сравни средний чек за октябрь и ноябрь 2026','Сравни средний чек за март 2024 и с 1 марта по 10 мая 2024',
   'Сравни средний чек за январь 2024 и за март 2024 только по Т-Банку','Сравни средний чек за октябрь 2026 и за декабрь 2027']){
   const r=await route(server,await ask(wrong),cookie);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.planDigest,null,wrong);

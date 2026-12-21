@@ -18,6 +18,7 @@ import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages} from '../src/analyzer-recognition-engine.ts';
 import type {RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
+import {assertConnectedBrowserEntry} from '../../../scripts/connected-browser-entry.mts';
 import {evaluateChecks,parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
 import {inspectAuthenticSavedView} from './recognition-saved-view-diagnostic.ts';
 import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
@@ -38,7 +39,10 @@ const single='Кредит 1000 рублей под 12% на 1 месяц, ди�
 const singleZero='Кредит 1000 рублей под 0% на 1 месяц, дифференцированный платёж.';
 const cadence='Ставка кредита: 12% годовых';
 const chartRequest='Покажи график платежей и процентов';
-const selected=process.argv[2]??'--multi',archived=selected==='--public-boundary';
+const selected=process.argv[2]??'--multi',archived=selected==='--public-boundary',smallScreen=selected==='--information-compiled-mobile',
+ information=selected==='--information-compiled'||smallScreen;
+const informationFixture='docs/architecture/analyzer-v2/fixtures/empty-context-and-explanations.json';
+const informationPin='d98ed3df22b91db67780b5312b763f9fae9bc2a4889b75644b6ee02adbd908ab';
 const pinnedPublic='716013dffac2ad177760fcf2ae29319a4dbc2b47800bbbe7b4c772107bae6db9';
 const loans={
  '--multi':{question:original,confirm:false,single:false,bps:1200,interest:'1800',payment:'121800'},
@@ -117,7 +121,7 @@ function publicView(v:NextRecognitionPublicationReply['answer']){
   JSON.stringify(v).includes(recognitionSavedLoanViewPlaceholder)===false;
 }
 async function run(){
- need((archived||Object.hasOwn(loans,selected))&&process.argv.slice(2).length<=1,'DIAGNOSTIC_VARIANT');
+ need((archived||information||Object.hasOwn(loans,selected))&&process.argv.slice(2).length<=1,'DIAGNOSTIC_VARIANT');
  const originalCase=archived?await (async()=>{
   const bytes=await readFile(join(repo,'docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json'));
   need(createHash('sha256').update(bytes).digest('hex')===pinnedPublic,'PUBLIC_BOUNDARY_ARCHIVE_PIN');
@@ -126,7 +130,14 @@ async function run(){
    scenario.turns.every(t=>t.status==='completed'&&t.route==='server'),'PUBLIC_BOUNDARY_ORACLE');
   return scenario;
  })():null;
- const profile=originalCase?loans['--single-cadence']:loans[selected as keyof typeof loans];
+ const informationCase=information?await (async()=>{
+  const bytes=await readFile(join(repo,informationFixture));
+  need(createHash('sha256').update(bytes).digest('hex')===informationPin,'INFORMATION_FIXTURE_PIN');
+  const fixture=parseAcceptanceFixture(bytes.toString('utf8')),scenario=fixture.scenarios.find(s=>s.id==='loan-missing-rate-dialogue-boundary');
+  need(fixture.corpus==='public_dev'&&fixture.dataSet==='empty_workspace'&&scenario?.turns.length===4,'INFORMATION_FIXTURE_SCOPE');
+  return scenario;
+ })():null;
+ const profile=information?loans['--multi']:originalCase?loans['--single-cadence']:loans[selected as keyof typeof loans];
  const dbURL=new URL(process.env.SECURITY_TEST_DATABASE_URL??'http://invalid.local');
  need(['postgres:','postgresql:'].includes(dbURL.protocol)&&dbURL.hostname===host&&dbURL.pathname==='/postgres'&&
   /^56[0-9]{3}$/u.test(dbURL.port)&&!dbURL.search&&!dbURL.hash,'DISPOSABLE_LOOPBACK_DATABASE_ONLY');
@@ -165,13 +176,30 @@ async function run(){
   const address=listener.address();need(address&&typeof address!=='string'&&address.address===host,'FASTIFY_LOOPBACK');
   const api='http://'+host+':'+address.port,webPath=new URL('../../web/package.json',import.meta.url), appDir=fileURLToPath(new URL('.',webPath));
   type Front={listen():Promise<unknown>;resolvedUrls:{local:string[]}|null;close():Promise<void>};
-  const {createServer:createVite}=await import(pathToFileURL(createRequire(webPath).resolve('vite')).href) as
-   {createServer(config:unknown):Promise<Front>};
-  const vite=await createVite({root:appDir,configFile:join(appDir,'vite.config.ts'),mode:'test',envDir:false,
-   cacheDir:cache,logLevel:'silent',server:{host,port:0,strictPort:true,hmr:false},
-   define:{'import.meta.env.VITE_API_ORIGIN':JSON.stringify(api)}});
-  cleanup.unshift(()=>vite.close());await vite.listen();
-  const front=new URL(vite.resolvedUrls?.local[0]??'');
+  let front:URL,entryWitness:{name:string;digest:string;bytes:Buffer}|null=null;
+  if(information){
+   const config={root:appDir,configFile:join(appDir,'vite.config.ts'),mode:'test',envDir:false,logLevel:'silent'};
+   const {preview}=await import(pathToFileURL(createRequire(webPath).resolve('vite')).href) as
+    {preview(config:unknown):Promise<Omit<Front,'listen'>>};
+   need(process.versions.node.split('.')[0]==='24'&&execFileSync('pnpm',['--version'],{cwd:repo,encoding:'utf8'}).trim()==='11.25.0'&&
+    (await readFile(join(repo,'pnpm-lock.yaml'))).equals(await readFile(join(repo,'node_modules/.pnpm/lock.yaml'))),'OFFLINE_LOCK_PIN');
+   execFileSync(process.execPath,['scripts/build-connected-web.mjs','finance',commit],{cwd:repo,timeout:45_000,stdio:'pipe',
+    env:{PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',VITE_API_ORIGIN:api,
+     PNPM_CONFIG_OFFLINE:'true',PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN:'false',NODE_OPTIONS:'--max-old-space-size=620'}});
+   const dist=join(appDir,'dist'),module=await assertConnectedBrowserEntry(dist),bytes=await readFile(join(dist,module));
+   need(same(JSON.parse(await readFile(join(dist,'release.json'),'utf8')),{schema:'cashneuro-web-build/1',revision:commit,
+    profile:'finance',mode:'connected',apiOrigin:api}),'COMPILED_FINANCE_EXACT_REVISION');
+   entryWitness={name:module,bytes,digest:createHash('sha256').update(bytes).digest('hex')};
+   const vite=await preview({...config,preview:{host,port:0,strictPort:true}});
+   cleanup.unshift(()=>vite.close());front=new URL(vite.resolvedUrls?.local[0]??'');
+  }else{
+   const {createServer:createVite}=await import(pathToFileURL(createRequire(webPath).resolve('vite')).href) as
+    {createServer(config:unknown):Promise<Front>};
+   const vite=await createVite({root:appDir,configFile:join(appDir,'vite.config.ts'),mode:'test',envDir:false,
+    cacheDir:cache,logLevel:'silent',server:{host,port:0,strictPort:true,hmr:false},
+    define:{'import.meta.env.VITE_API_ORIGIN':JSON.stringify(api)}});
+   cleanup.unshift(()=>vite.close());await vite.listen();front=new URL(vite.resolvedUrls?.local[0]??'');
+  }
   need(front.protocol==='http:'&&front.hostname===host&&front.port&&front.origin!==api,'VITE_LOOPBACK');
   let providerAttempts=0;
   const provider=createTestAssistantProvider(pg.finance,async()=>{providerAttempts++;return fail('NO_PROVIDER_CALL_ALLOWED');},
@@ -185,22 +213,27 @@ async function run(){
   const delivered=new Map<string,readonly RecognitionHttpStageObservation[]>();
   const record=(rows:readonly RecognitionHttpStageObservation[])=>{const task=rows[0]?.requestId;if(task)delivered.set(task,rows);};
   off=await ready(createRecognitionHttpTestRuntime(undefined,undefined,record));
-  on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,record,{writeLoanScheduleView:true,...(profile.confirm?{writeLoanRateCadenceClarification:true as const}:{})}));
+  on=await ready(createRecognitionHttpTestRuntime(undefined,undefined,record,information?{writeLoanTermsClarification:true}:
+   {writeLoanScheduleView:true,...(profile.confirm?{writeLoanRateCadenceClarification:true as const}:{})}));
   phase='CHROMIUM';
   const exe=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   need(!exe||isAbsolute(exe),'CHROMIUM_PATH');
   const browser=await chromium.launch(exe?{executablePath:exe,args:['--disable-dev-shm-usage']}:undefined);
   cleanup.unshift(()=>browser.close());
-  const {defaultBrowserType:_,...desktop}=devices['Desktop Chrome']!;
+  const {defaultBrowserType:_,...device}=devices[smallScreen?'iPhone 13':'Desktop Chrome']!;
   let pageErrors=0;
   const newPage=async()=>{
-   const c=await browser.newContext({...desktop,locale:'ru-RU',timezoneId:'Europe/Moscow',serviceWorkers:'block'});
+   const c=await browser.newContext({...device,locale:'ru-RU',timezoneId:'Europe/Moscow',serviceWorkers:'block'});
    await c.route('**/*',r=>[api,front.origin].includes(new URL(r.request().url()).origin)?r.fallback():r.abort());
    const page=await c.newPage();page.setDefaultTimeout(30_000);page.on('pageerror',()=>{pageErrors++;});return page;
   };
   phase='LOGIN_AND_CLEAR_GLOBALS';
   const page=await newPage(),outsider=await newPage();
+  const compiled=entryWitness&&page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).origin===front.origin&&
+   new URL(r.url()).pathname==='/'+entryWitness.name);
   await login(page,front.origin,api,actor);await login(outsider,front.origin,api,other);
+  if(compiled){const r=await compiled;need(r.status()===200&&r.request().resourceType()==='script'&&
+   (await r.body()).equals(entryWitness!.bytes),'BROWSER_EXECUTED_EXACT_COMPILED_ENTRY');}
   await page.getByRole('link',{name:'Настройки',exact:true}).click();
   await page.getByRole('navigation',{name:'Подразделы настроек'}).getByRole('button',{name:/^Интерфейс/u}).click();
   await chooseOption(page.getByLabel('Период по умолчанию',{exact:true}),'all');
@@ -227,6 +260,102 @@ async function run(){
     !answer.result.replayed&&!answer.result.historical&&answer.answer.mode===mode,'AUTHENTIC_NATIVE_RESPONSE');
    return {payload,answer};
   };
+  if(informationCase){
+   phase='INFORMATION_QUESTION';
+   const first=await submit(informationCase.turns[0]!.text,'clarification');
+   const head=async()=>(await pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',
+    [actor.id,first.payload.chatId])).rows[0]?.conversation;
+   const pending=await head();
+   need(first.answer.answer.notice?.code==='ANALYZER_LOAN_TERMS_REQUIRED'&&pending?.head===first.payload.id&&
+    first.answer.result.planDigest===null&&!first.answer.answer.report&&!first.answer.answer.calculation,'SIGNED_MISSING_RATE_NO_CALCULATION');
+   await expect(messages.nth(0)).toContainText('ставка');
+   const reload=async()=>{
+    const old=await page.evaluate(()=>performance.timeOrigin);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await expect(page.getByLabel('Ваш финансовый вопрос',{exact:true})).toBeVisible();
+    const r=await page.evaluate(async({api,chatId})=>{
+     const x=await fetch(api+'/finance/analyzer-state',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},
+      body:JSON.stringify({chatId})});
+     return {status:x.status,cache:x.headers.get('cache-control')??'',state:await x.json(),time:performance.timeOrigin};
+    },{api,chatId:first.payload.chatId});
+    need(r.status===200&&noStore({'cache-control':r.cache})&&r.time!==old,'INFORMATION_HARD_RELOAD');
+    const chat=r.state.chats.find((c:{id:string})=>c.id===first.payload.chatId);
+    need(chat,'INFORMATION_CHAT_PRESENT');return chat.messages;
+   };
+   const tryTask=async(p:Page,payload:Payload)=>p.evaluate(async({api,payload})=>{
+    const r=await fetch(api+'/finance/analyzer-task',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+    return {status:r.status,body:await r.json()};
+   },{api,payload});
+   phase='INFORMATION_WITHOUT_RATE';
+   const info=await submit(informationCase.turns[1]!.text,'clarification');
+   const b=info.payload,qa=info.answer;
+   need(b.chatId===first.payload.chatId&&b.chatEpoch===first.payload.chatEpoch&&qa.answer.notice?.code==='ANALYZER_LOAN_TERMS_EXPLAINED'&&
+    qa.result.planDigest===null&&qa.result.status==='planless'&&!qa.answer.report&&!qa.answer.calculation&&!qa.answer.proposal&&
+    same(await head(),pending),'INFORMATION_RETAINS_SAME_SIGNED_QUESTION');
+   await expect(messages.nth(1)).toContainText('По ставке кредита начисляются проценты на остаток долга.');
+   await expect(messages.nth(1)).toContainText('Уже заданные условия сохранены.');
+   await expect(messages.nth(1).getByRole('img')).toHaveCount(0);await expect(messages.nth(1).getByRole('table')).toHaveCount(0);
+   phase='INFORMATION_READBACK';
+   const shown=(await reload()).find((x:{id:string})=>x.id===b.id);
+   const explanationReopened=shown?.recognitionDisplay?.kind==='current_verified'&&same(shown.answer,qa.answer);
+   if(explanationReopened)await expect(messages.nth(1)).toContainText(qa.answer.text);
+   else{
+    // Do not skip later checks on a reproducible fail-closed readback. The
+    // overall CLI still fails; record this separately from arithmetic.
+    need(shown?.recognitionDisplay?.kind==='historical_unavailable'&&!shown.answer.calculation&&!shown.answer.report,
+     'UNEXPECTED_INACTIVE_EXPLANATION_PROJECTION');
+    await expect(messages.nth(1)).toContainText('Сохранённый расчёт недоступен');
+   }
+   const again=await tryTask(page,b);need(again.status===200&&again.body.result.replayed===true&&same(again.body.answer,qa.answer),'EXACT_EXPLANATION_REPLAY');
+   phase='INFORMATION_ACTUAL_RATE';
+   const finish=await submit(informationCase.turns[2]!.text),done=finish.answer,result=done.answer.report?.sections;
+   need(finish.payload.chatId===b.chatId&&done.result.status==='ok'&&done.result.planDigest&&result?.length===2,'REAL_RATE_COMPLETES_ONCE');
+   const verify=async()=>{
+    for(const [i,s] of result.entries()){
+     const c=s.calculation;
+     need(c?.kind==='loan'&&c.principalMinor==='1200000'&&c.totalPaidMinor==='1200000'&&c.interestMinor==='0'&&
+      c.input.payment===(i===0?'annuity':'differentiated')&&same(c.rows.map(r=>[r.paymentMinor,r.principalMinor,r.interestMinor,r.closingMinor]),
+      Array.from({length:12},(_,j)=>['100000','100000','0',String((11-j)*100000)])),'INDEPENDENT_ZERO_RATE_SCHEDULES');
+     await verifyNativeRendered(messages.nth(2).getByRole('region',{name:s.label,exact:true}),c,done.result.planDigest!,smallScreen?'mobile':'desktop');
+    }
+   };
+   phase='INFORMATION_RATE_CHARTS';
+   await verify();
+   const fresh=(await reload()).find((x:{id:string})=>x.id===finish.payload.id);
+   need(fresh?.recognitionDisplay?.kind==='current_verified'&&same(fresh.answer,done.answer),'COMPLETION_RELOAD');
+   await verify();
+   const stale=await tryTask(page,b);need(stale.status===409&&!Object.hasOwn(stale.body,'answer'),'CLOSED_EXPLANATION_NOT_REPLAYABLE');
+   phase='INFORMATION_OUTSIDER';
+   foreign=await ready(createRecognitionHttpTestRuntime(),other.email);
+   const denied=await outsider.evaluate(async({api,id})=>{
+    const s=await fetch(api+'/session',{credentials:'include'}),account=await s.json();
+    const r=await fetch(api+'/finance/analyzer-state',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},
+     body:JSON.stringify({chatId:id})});return {account,status:r.status,body:await r.json()};
+   },{api,id:b.chatId});
+   const wrong=await tryTask(outsider,finish.payload).finally(()=>{foreign=undefined;});
+   need(denied.account.scope==='active'&&denied.account.email===other.email&&denied.status===404&&
+    !Object.hasOwn(denied.body,'chats')&&wrong.status===409&&!Object.hasOwn(wrong.body,'answer'),'AUTHENTIC_OUTSIDER_DENIED');
+   phase='INFORMATION_PARENT_DELETION';
+   const deleted=await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor.id,first.payload.id]);
+   need(deleted.rowCount===1,'ONLY_EXACT_SYNTHETIC_QUESTION_DELETED');
+   const blocked=await tryTask(page,finish.payload),redacted=(await reload()).find((x:{id:string})=>x.id===finish.payload.id);
+   need(blocked.status===409&&!Object.hasOwn(blocked.body,'answer')&&redacted?.recognitionDisplay?.kind==='historical_unavailable'&&
+    !redacted.answer.report&&!redacted.answer.calculation,'DELETED_QUESTION_AMOUNTS_HIDDEN');
+   await expect(messages.nth(1)).toContainText('Сохранённый расчёт недоступен');
+   await expect(messages.nth(1).getByRole('img')).toHaveCount(0);await expect(messages.nth(1).getByRole('table')).toHaveCount(0);
+   const paid=(await pg.owner.query(`SELECT
+    (SELECT count(*)::int FROM commerce.analyzer_usage WHERE user_id=$1) AS usage,
+    (SELECT count(*)::int FROM commerce.ai_cost_reservation WHERE user_id=$1) AS reservations,
+    (SELECT count(*)::int FROM finance.transaction WHERE user_id=$1) AS transactions,
+    (SELECT count(*)::int FROM finance.action WHERE user_id=$1) AS actions`,[actor.id])).rows[0];
+   need(same(paid,{usage:0,reservations:0,transactions:0,actions:0})&&providerAttempts===0&&unsafeActions===0&&pageErrors===0&&
+    git('rev-parse','HEAD')===commit&&git('rev-parse','HEAD^{tree}')===tree&&!git('status','--porcelain','--untracked-files=normal'),'CLEAN_READ_ONLY_RESULT');
+   return {version:'cashneuro-loan-information-browser-diagnostic/1',status:explanationReopened?'PASS':'FAIL',commit,tree,caseId:informationCase.id,
+    method:'compiled_finance_via_authenticated_fastify_and_disposable_pg18',profile:smallScreen?'mobile':'desktop',explanationHardReload:explanationReopened?'CURRENT_VERIFIED':'HISTORICAL_UNAVAILABLE',
+    unchangedOpenedTurns:3,unrunFinalTurn:1,fixtureSha256:informationPin,compiledEntrySha256:entryWitness?.digest,
+    hardReloads:3,reconstructedCharts:2,rowsPerChart:12,outsiderDenied:2,deletedParentDenied:true,providerAttempts,
+    formal10A:false,formalT8:false,formal10B:false,noDeployment:true};
+  }
   phase='ACTUAL_NATIVE_LOAN';
   const first=await submit(originalCase?.turns[0]?.text??profile.question,profile.confirm?'clarification':'deterministic');
   if(profile.confirm){
@@ -380,6 +509,7 @@ async function run(){
    savedWitnesses:[lineage],explicitRateClarification:profile.confirm,browser:'chromium',providerAttempts,formal10A:false,formal10B:false,noDeployment:true};
  }catch(error){
   if(error instanceof Error&&error.message.startsWith(prefix))throw error;
+  if(information&&error instanceof Error)console.error(error.message);
   const sqlCode=(error as {code?:unknown}|null)?.code;
   throw new Error(prefix+phase+(typeof sqlCode==='string'&&/^[A-Z0-9]{5}$/u.test(sqlCode)?'_'+sqlCode:''));
  }finally{
@@ -387,4 +517,4 @@ async function run(){
   if(failed)fail('CLEANUP');
  }
 }
-try{console.log(JSON.stringify(await run()));}catch(e){console.error(e instanceof Error&&e.message.startsWith(prefix)?e.message:prefix+'BOOTSTRAP');process.exitCode=1;}
+try{const result=await run();console.log(JSON.stringify(result));if(information&&result.status!=='PASS')process.exitCode=2;}catch(e){console.error(e instanceof Error&&e.message.startsWith(prefix)?e.message:prefix+'BOOTSTRAP');process.exitCode=1;}
