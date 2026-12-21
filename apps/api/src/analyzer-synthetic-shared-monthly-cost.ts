@@ -63,6 +63,14 @@ export function isSyntheticSharedMonthlyCostGrant(grant:SyntheticSharedMonthlyCo
  return matchesSyntheticSharedMonthlyCostGrant(grant,provider,provider.pool,ownerId);
 }
 
+/** Additional scope for the separately versioned protected compound writer
+ * and its replay-only reader; general monthly/classifier grants do not fit. */
+export function isSyntheticBudgetedScopedCompoundCostGrant(grant:SyntheticSharedMonthlyCostGrant,provider:AssistantProvider,pool:Pool,ownerId:string){
+ const current=grants.get(grant),fixture=syntheticSharedBudgetTestProviderScope(provider);
+ return current?.lane==='assistant'&&fixture?.profile==='scoped_36'&&
+  matchesSyntheticSharedMonthlyCostGrant(grant,provider,pool,ownerId);
+}
+
 type NativeRow=Readonly<{
  step:CostIdentity['step'];state:string;price:unknown;reserved_atoms:string;settled_atoms:string|null;
  quoted_input_tokens:number;quoted_output_tokens:number;quoted_model_version:string;

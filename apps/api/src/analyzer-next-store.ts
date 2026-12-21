@@ -114,7 +114,7 @@ export type ScopedRehearsalObserver=(value:Readonly<{witness:ScopedRehearsalWitn
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher?:typeof fetch;
  scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver;monthlyCost?:ScopedMonthlyCostGrant}|
-  {grant:ScopedRehearsalGrant;writeCompound:true}>;
+  {grant:ScopedRehearsalGrant;writeCompound:true;monthlyCost?:ScopedMonthlyCostGrant}>;
  /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
@@ -316,6 +316,22 @@ export async function runSyntheticScopedCompoundPublication(pool:Pool,userId:str
   async()=>fail('ANALYZER_SCOPED_REHEARSAL_PUBLICATION_DENIED'));
 }
 
+/** Separate local private writer. It cannot inherit the diagnostic's held
+ * slot, execute a replay-only grant, or opt out of the shared native cap. */
+export async function runSyntheticBudgetedScopedCompoundPublication(pool:Pool,userId:string,value:unknown,
+ provider:AssistantProvider,key:Uint8Array,authorize:NextAuthorize,grant:ScopedRehearsalGrant,
+ monthlyCost:ScopedMonthlyCostGrant):Promise<NextRecognitionPublicationReply>{
+ const request=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
+ const [api,cap]=await Promise.all([import('./analyzer-recognition-scoped-concept-durable.ts'),
+  import('./analyzer-synthetic-shared-monthly-cost.ts')]);
+ const scoped=api.readRecognitionNativeScopedDurableGrant(grant,pool,provider,userId,uuid(request.id));
+ if(!scoped||scoped.mode!=='allow'||!nextPublicationSessionGuard(authorize,userId)||
+  !cap.isSyntheticBudgetedScopedCompoundCostGrant(monthlyCost,provider,pool,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ return runNextStore(pool,userId,value,provider,key,authorize,undefined,{certificate:scoped.certificate,
+  credentials:{apiKey:'synthetic-local-scoped-concept-no-credential'},fetcher:scoped.fetcher,scopedRehearsal:{grant,writeCompound:true,monthlyCost}},
+  async()=>fail('ANALYZER_SCOPED_REHEARSAL_PUBLICATION_DENIED'));
+}
+
 export function runDeterministicRecognitionPublicationRequest(pool:Pool,userId:string,value:unknown,runtime:RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:PublicationExecute):Promise<NextRecognitionPublicationReply>{
  return runNextStore(pool,userId,value,runtime,key,authorize,undefined,deterministicRecognitionTransport,execute);
@@ -393,7 +409,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
  const scopedWriter=!!scoped&&!!transport?.scopedRehearsal&&'writeCompound' in transport.scopedRehearsal;
  const scopedRecord=scopedWriter?await import('./analyzer-recognition-scoped-compound-publication-record.ts'):undefined;
+ const scopedBudgetedWriter=scopedWriter&&scopedMonthlyCost!==undefined;
  if(scopedWriter&&!calendarTrust)return fail('DEPENDENCY_UNAVAILABLE');
+ if(scopedBudgetedWriter&&(!monthlyApi||!provider||!finalSession||scoped.mode!=='allow'||
+   !monthlyApi.isSyntheticBudgetedScopedCompoundCostGrant(scopedMonthlyCost,provider,pool,userId)))
+  return fail('AI_CHAT_PROTOCOL_CHANGED');
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
  const writesLoanTerms=!!publication&&transport?.writeLoanTermsClarification===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
@@ -513,6 +533,29 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    revokeIssuedHandle=()=>extraction.retireRecognitionExtractionSource(issued.source);
   }
   return {frame,issued,catalogSource,basis,budget,capacity};
+ };
+ let budgetedScopedAdmission:Readonly<{a:Awaited<ReturnType<typeof extractCalculatorAtAdmission>>;
+  source:RecognitionExtractionSource;grant:ScopedPublicConceptGrant}>|undefined;
+ const prepareBudgetedScopedCompoundSource=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string)=>{
+  if(!scopedBudgetedWriter||expected.checkpointHead!==null||expected.checkpointMac!==null||!finalSession||!calendarTrust||!ledgerCalendar)
+   return fail('AI_CHAT_PROTOCOL_CHANGED');
+  const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
+  if(a.issued.status!=='issued')return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
+  const source=a.issued.source;
+  const [c04,writer]=await Promise.all([import('./analyzer-recognition-scoped-public-concept.ts'),
+   import('./analyzer-recognition-explicit-expense-compound-writer-source.ts')]);
+  const grant=c04.admitRecognitionScopedPublicConcept(source,a.basis,a.budget);
+  if(!grant||!writer.readRecognitionExplicitExpenseCompoundWriterSource(grant,source,a.basis,a.budget))
+   return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
+  const physical=c04.readRecognitionScopedPublicConcept(grant,source,a.basis);
+  const ownWindow=readRecognitionLedgerRows(physical?.native.node.conditions?.rows)?.period;
+  if(!ownWindow||typeof ownWindow.start!=='string'||typeof ownWindow.end!=='string')return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
+  const fullyCertified=await ledgerCalendar.readExactRecognitionCalendarWindow(db,{ownerId:userId,generation:scope.generation,
+   timezone:expected.timezone,asOf:input.now},{from:ownWindow.start,through:new Date(Date.parse(ownWindow.end)-86_400_000).toISOString().slice(0,10)},calendarTrust);
+  if(fullyCertified?.assessment.status!=='reconciled'||!fullyCertified.manifest.fileIds.length)return fail('DEPENDENCY_UNAVAILABLE');
+  await finalSession(db);
+  budgetedScopedAdmission=Object.freeze({a,source,grant});
+  admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
  let unifiedFreshTopic:Readonly<{source:RecognitionExtractionSource;node:VerifiedRecognitionNode}>|undefined;
  type FreshTopicParentCheck=NonNullable<typeof reader>['checkUnifiedFreshTopicParent'];
@@ -685,7 +728,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    ...(publication?{publication:recognitionCheckpointVersion}:{}),
    certificate:recognition.wire.recognitionDigest(recognition.certificate),
    ...(scoped?{scopedRehearsal:scopedApi!.recognitionDurableScopedConceptVersion}:{}) ,
-   ...(scopedRecord?{scopedCompoundWriter:scopedRecord.recognitionScopedCompoundWriterTestVersion}:{}),
+   ...(scopedRecord?{scopedCompoundWriter:scopedBudgetedWriter?scopedRecord.recognitionBudgetedScopedCompoundWriterTestVersion:
+    scopedRecord.recognitionScopedCompoundWriterTestVersion}:{}),
    ...(monthlyApi?{scopedMonthlyCost:monthlyApi.syntheticSharedMonthlyAiCostVersion}:{})},
  }:{})};
  const fingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex');
@@ -1241,6 +1285,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,erasureRevision:now.erasureRevision,timezone:now.timezone,
     ...(!recognition&&pgRevision(now.workspace.config_revision)?{legacyReadSettingsRevision:now.workspace.config_revision}:{})};
    const gap=previous&&reader!.calculatorGapFromPublication(previous);
+   if(scopedBudgetedWriter){
+    if(checkpoint||count!==0||previous||gap)return fail('AI_CHAT_PROTOCOL_CHANGED');
+    // Known unsupported/partial targets are rejected before creating a lease
+    // or issuing a price quote. Neither the local-only route nor D51's
+    // non-publishing diagnostic can borrow this scope.
+    await prepareBudgetedScopedCompoundSource(db,expected,input,cycle.anchorExact,cycle.startExact);
+   }
    const sameClarificationBasis=previous&&previous.expected.erasureRevision===expected.erasureRevision&&
     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
@@ -1663,7 +1714,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(Object.hasOwn(expected,'protectedComparisonFreshTopic')&&
     (!writesUnifiedLedgerComparisonViews||!requiresUnifiedFreshTopic||!validUnifiedRecognitionProtectedFreshTopicExpected(expected)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
-  const requiresExactClaim=requiresUnifiedFreshTopic||requiresOwnedChoice||requiresResultExplanationView||requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||!!recurringFixture||!!protectedLedgerView;
+  const requiresExactClaim=scopedBudgetedWriter||requiresUnifiedFreshTopic||requiresOwnedChoice||requiresResultExplanationView||requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||!!recurringFixture||!!protectedLedgerView;
   const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
@@ -1678,7 +1729,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // snapshot in memory. An entire continued-report request and its signed
    // scope (including exact PostgreSQL cycle columns) must remain unchanged.
    if(requiresExactClaim&&(!isDeepStrictEqual(active.request,request)||!isDeepStrictEqual(active.expected,expected)||
-    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||recurringFixture||protectedLedgerView||requiresUnifiedFreshTopic)&&
+    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||recurringFixture||protectedLedgerView||requiresUnifiedFreshTopic||scopedBudgetedWriter)&&
     (active.anchorExact!==claim.row.anchorExact||active.periodExact!==claim.row.periodExact)))return fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
@@ -1720,11 +1771,18 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     if(local?.database!==scoped.database||local?.role!=='finance_api'||local.server!=='127.0.0.1'||local.client!=='127.0.0.1')
      return fail('AI_CHAT_PROTOCOL_CHANGED');
     await finalSession(db);
-    const a=await extractCalculatorAtAdmission(db,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact);
+    if(scopedBudgetedWriter&&!budgetedScopedAdmission)
+     await prepareBudgetedScopedCompoundSource(db,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact);
+    const a=budgetedScopedAdmission?.a??await extractCalculatorAtAdmission(db,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact);
     if(a.issued.status!=='issued')return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
     const scopedSource=a.issued.source;
     const c04=await import('./analyzer-recognition-scoped-public-concept.ts');
-    const grant=c04.admitRecognitionScopedPublicConcept(scopedSource,a.basis,a.budget);
+    const grant=budgetedScopedAdmission?.grant??c04.admitRecognitionScopedPublicConcept(scopedSource,a.basis,a.budget);
+    if(scopedBudgetedWriter){
+     const writer=await import('./analyzer-recognition-explicit-expense-compound-writer-source.ts');
+     if(!grant||!writer.readRecognitionExplicitExpenseCompoundWriterSource(grant,scopedSource,a.basis,a.budget))
+      return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
+    }
     const deadline=performance.now()+8000;
     const view=grant&&await scopedApi.quoteRecognitionDurableScopedConcept(grant,scopedSource,a.basis,fingerprint,scoped.certificate,deadline,async()=>{
      await guard(db);return true;

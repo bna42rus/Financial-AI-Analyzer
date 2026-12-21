@@ -4,6 +4,7 @@ import type {NextRecognitionPublicationReply} from './analyzer-next-store.ts';
 import type {RecognitionScopedCompoundStagedMarker,RecognitionScopedCompoundStagedPresentation} from './analyzer-recognition-scoped-compound-staged-projection.ts';
 
 export const recognitionScopedCompoundWriterTestVersion='cashneuro-recognition-scoped-compound-writer-test/1';
+export const recognitionBudgetedScopedCompoundWriterTestVersion='cashneuro-recognition-budgeted-scoped-compound-writer-test/1';
 export const recognitionScopedCompoundPublicationVersion='cashneuro-recognition-scoped-compound-publication/1';
 export const recognitionScopedCompoundPublicationPlaceholder='Этот отчёт доступен только в проверочном контуре.';
 

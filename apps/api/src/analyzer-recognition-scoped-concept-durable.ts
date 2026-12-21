@@ -143,7 +143,7 @@ const fixtures=new WeakMap<RecognitionNativeScopedDurableGrant,Rehearsal>();
 const actor=/^synthetic-scoped-concept-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const request=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 export function createRecognitionNativeScopedDurableGrant(pool:Pool,provider:AssistantProvider,ownerId:string,requestId:string,
- script:Readonly<{reply:string}|{deliveryUnknown:true}|{replayOnly:true}>,observeDispatch:(count:number)=>void|Promise<void>=()=>{}):RecognitionNativeScopedDurableGrant|null{
+ script:Readonly<{reply:string}|{deliveryUnknown:true}|{replayOnly:true}>,observeDispatch:(count:number,publicWire:string)=>void|Promise<void>=()=>{}):RecognitionNativeScopedDurableGrant|null{
  const cfg=(pool as Pool&{options?:{host?:string;database?:string;connectionString?:unknown;stream?:unknown;Client?:unknown}}).options;
  if(!cfg||cfg.host!=='127.0.0.1'||!cfg.database||!/^finance_security_test_[0-9a-f]{16}$/u.test(cfg.database)||
     cfg.connectionString!==undefined||cfg.stream!==undefined||cfg.Client!==undefined||
@@ -162,7 +162,7 @@ export function createRecognitionNativeScopedDurableGrant(pool:Pool,provider:Ass
  const fetcher:typeof fetch=async(endpoint,options)=>{
   if(replayOnly||String(endpoint)!==certificate.endpoint||typeof options?.body!=='string'||++calls!==1)
    throw new Error('SCOPED_DURABLE_TRANSPORT_DENIED');
-  await observeDispatch(calls);
+  await observeDispatch(calls,options.body);
   if(unknown)throw Error('SYNTHETIC_DELIVERY_UNKNOWN');
   return Response.json({model:certificate.model,choices:[{finish_reason:'stop',message:{role:'assistant',content:reply}}],
    usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});

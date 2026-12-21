@@ -21,6 +21,7 @@ import {admitRecognitionScopedPublicConcept,proveRecognitionScopedPublicConceptQ
 import {matchesRecognitionScopedCompoundStagedProjection} from './analyzer-recognition-scoped-compound-staged-projection.ts';
 import {recheckRecognitionScopedCompoundNativePins} from './analyzer-recognition-scoped-compound-native-pins.ts';
 import {presentPrivateScopedCompoundReply,recognitionScopedCompoundPublicationVersion,recognitionScopedCompoundWriterTestVersion,
+ recognitionBudgetedScopedCompoundWriterTestVersion,
  scopedCompoundPublicationPlaceholderAnswer} from './analyzer-recognition-scoped-compound-publication-record.ts';
 import type {RecognitionScopedCompoundPublishedResult} from './analyzer-recognition-scoped-compound-publication-record.ts';
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
@@ -31,11 +32,14 @@ import {lockExistingFinanceWorkspace} from './finance.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
 import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
+import {isSyntheticBudgetedScopedCompoundCostGrant,syntheticSharedMonthlyAiCostVersion,type SyntheticSharedMonthlyCostGrant}
+ from './analyzer-synthetic-shared-monthly-cost.ts';
 
 type Input=Readonly<{pool:Pool;provider:AssistantProvider;key:Uint8Array;grant:RecognitionNativeScopedDurableGrant;ownerId:string;
  request:Readonly<{id:string;chatId:string;chatEpoch:string;generation:string}>;
  authorize:(db:PoolClient)=>Promise<void>}>;
 type Scope=Readonly<Omit<Input['request'],'id'>&{ownerId:string}>;
+type BudgetedInput=Readonly<Input&{monthlyCost:SyntheticSharedMonthlyCostGrant}>;
 const uuid=(x:unknown):x is string=>typeof x==='string'&&x.length===36&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(x);
 const record=(o:unknown,keys:readonly string[]):o is Record<string,any>=>!!o&&typeof o==='object'&&Object.getPrototypeOf(o)===Object.prototype&&
  Reflect.ownKeys(o).length===keys.length&&keys.every(k=>{
@@ -46,12 +50,13 @@ const record=(o:unknown,keys:readonly string[]):o is Record<string,any>=>!!o&&ty
  * No normal HTTP route, executor, execution claim, commerce write, transport
  * or fallback. A 'received' charge, saved text, live WeakMap proof, or a
  * valid storage signature is not sufficient on its own. */
-export async function readSyntheticScopedCompoundPublicationLocked(db:PoolClient,arg:Input){
+async function readScopedCompoundPublicationLocked(db:PoolClient,arg:Input,monthlyCost?:SyntheticSharedMonthlyCostGrant){
  const {pool,provider,key,grant,ownerId,request,authorize}=arg, {id,chatId,chatEpoch,generation}=request;
  if(![id,chatId,chatEpoch,generation].every(uuid)||!(db instanceof Client)||
     !(key instanceof Uint8Array)||key.byteLength!==32)return null;
  const isolated=readRecognitionNativeScopedDurableGrant(grant,pool,provider,ownerId,id);
- if(!isolated||isolated.mode!=='replay_only')return null;
+ if(!isolated||isolated.mode!=='replay_only'||
+   monthlyCost!==undefined&&!isSyntheticBudgetedScopedCompoundCostGrant(monthlyCost,provider,pool,ownerId))return null;
  const scope:Scope={ownerId,chatId,chatEpoch,generation},deadline=performance.now()+8000;
  const budget=recognitionWorkBudget(deadline,()=>performance.now());
  try{
@@ -79,11 +84,15 @@ export async function readSyntheticScopedCompoundPublicationLocked(db:PoolClient
     AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel x WHERE (x.user_id,x.request_id)=(t.user_id,t.id))
    FOR SHARE OF t,r,c,m`,[ownerId,id,chatId,chatEpoch,generation])).rows;
   const row=claims[0], savedScope=row?.request?.recognition, body=row?.request?.body, expected=row?.expected;
+  const expectedScopeFields=['protocol','submitted','publication','certificate','scopedRehearsal','scopedCompoundWriter',
+   ...(monthlyCost!==undefined?['scopedMonthlyCost']:[])];
+  const expectedWriter=monthlyCost===undefined?recognitionScopedCompoundWriterTestVersion:recognitionBudgetedScopedCompoundWriterTestVersion;
   if(claims.length!==1||!row||row.state!=='completed'||row.execution_token!==null||row.execution_until!==null||
      !row.no_ordinary_context||row.workflow!==nextStoreVersion||row.request?.version!==nextStoreVersion||
-     !record(savedScope,['protocol','submitted','publication','certificate','scopedRehearsal','scopedCompoundWriter'])||
+     !record(savedScope,expectedScopeFields)||
      savedScope.protocol!==recognitionContract.transportVersion||savedScope.publication!==recognitionCheckpointVersion||
-     savedScope.scopedRehearsal!==recognitionDurableScopedConceptVersion||savedScope.scopedCompoundWriter!==recognitionScopedCompoundWriterTestVersion||
+     savedScope.scopedRehearsal!==recognitionDurableScopedConceptVersion||savedScope.scopedCompoundWriter!==expectedWriter||
+     monthlyCost!==undefined&&savedScope.scopedMonthlyCost!==syntheticSharedMonthlyAiCostVersion||
      savedScope.certificate!==recognitionDigest(isolated.certificate)||
      !record(body,['id','chatId','chatEpoch','generation','globalRevision','text'])||
      body.id!==id||body.chatId!==chatId||body.chatEpoch!==chatEpoch||body.generation!==generation||
@@ -124,6 +133,10 @@ export async function readSyntheticScopedCompoundPublicationLocked(db:PoolClient
   try{
    const source=extracted.source,partition=admitRecognitionScopedPublicConcept(source,basis,budget);
    if(!partition||partition.partitionDigest!==m.partitionDigest)return null;
+   if(monthlyCost!==undefined){
+    const writer=await import('./analyzer-recognition-explicit-expense-compound-writer-source.ts');
+    if(!writer.readRecognitionExplicitExpenseCompoundWriterSource(partition,source,basis,budget))return null;
+   }
    const rebuilt=await quoteRecognitionDurableScopedConcept(partition,source,basis,requestFingerprint,isolated.certificate,deadline,async()=>{await finalSession(db,deadline);return true;});
    const quoted=rebuilt&&readRecognitionDurableScopedQuote(rebuilt,source,basis);
    if(!rebuilt||!quoted||
@@ -164,14 +177,24 @@ export async function readSyntheticScopedCompoundPublicationLocked(db:PoolClient
  }
 }
 
-export async function readSyntheticScopedCompoundPublication(arg:Input){
+export function readSyntheticScopedCompoundPublicationLocked(db:PoolClient,arg:Input){
+ return readScopedCompoundPublicationLocked(db,arg);
+}
+async function readScopedCompoundPublication(arg:Input,monthlyCost?:SyntheticSharedMonthlyCostGrant){
  if(!uuid(arg.request.id)||readRecognitionNativeScopedDurableGrant(arg.grant,arg.pool,arg.provider,arg.ownerId,arg.request.id)?.mode!=='replay_only')return null;
  const db=await arg.pool.connect();let destroy=false;
  try{
   await db.query('BEGIN');
   await db.query("SELECT set_config('app.user_id',$1,true),set_config('lock_timeout','4s',true),set_config('statement_timeout','8s',true)",[arg.ownerId]);
-  const result=await readSyntheticScopedCompoundPublicationLocked(db,arg);
+  const result=await readScopedCompoundPublicationLocked(db,arg,monthlyCost);
   await db.query('COMMIT');return result;
  }catch(error){try{await db.query('ROLLBACK');}catch{destroy=true;}throw error;}
  finally{db.release(destroy);}
+}
+export function readSyntheticScopedCompoundPublication(arg:Input){
+ return readScopedCompoundPublication(arg);
+}
+export async function readSyntheticBudgetedScopedCompoundPublication(arg:BudgetedInput){
+ if(!isSyntheticBudgetedScopedCompoundCostGrant(arg.monthlyCost,arg.provider,arg.pool,arg.ownerId))return null;
+ return readScopedCompoundPublication(arg,arg.monthlyCost);
 }
