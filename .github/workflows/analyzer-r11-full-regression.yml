@@ -163,13 +163,16 @@ jobs:
           trap '"$pg_bin/pg_ctl" -D "$pg_base/data" -m fast -w stop' EXIT
           pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
             test/analyzer-recognition-scoped-public-concept.test.ts \
-            test/analyzer-recognition-scoped-compound-plan.test.ts
+            test/analyzer-recognition-scoped-compound-plan.test.ts \
+            test/analyzer-recognition-scoped-compound-durable-presentation.test.ts
           pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
             test/recognition-compound-boundary-postgres.test.ts \
             test/recognition-merchant-bucket-detail-postgres.test.ts \
             test/recognition-owned-merchant-groups-postgres.test.ts \
             test/recognition-private-erasure-row-predicates-postgres.test.mjs \
             test/recognition-scoped-compound-plan-postgres.test.ts \
+            test/recognition-scoped-compound-durable-plan-postgres.test.ts \
+            test/recognition-scoped-concept-durable-postgres.test.ts \
             test/recognition-scoped-compound-publication-boundary-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts
       - name: Aggregate synthetic case evidence

@@ -15,6 +15,14 @@ import type {SealedRecognitionPlan,VerifiedRecognitionNode} from './analyzer-rec
 import {readRecognitionLedgerRows,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionScopedPublicConceptOfflineReceipt,readRecognitionScopedPublicConceptProof} from './analyzer-recognition-scoped-public-concept.ts';
 import type {RecognitionScopedPublicConceptGrant,RecognitionScopedPublicConceptProof} from './analyzer-recognition-scoped-public-concept.ts';
+import {readRecognitionDurableScopedConcept,recognitionDurableScopedConceptVersion,recheckRecognitionDurableScopedConcept}
+ from './analyzer-recognition-scoped-concept-durable.ts';
+import type {RecognitionDurableScopedConceptWitness} from './analyzer-recognition-scoped-concept-durable.ts';
+import {matchesRecognitionDurableScopedCompoundPresentation,recognitionDurableScopedCompoundAnswerVersion,
+ recognitionDurableScopedCompoundManifestVersion,recognitionDurableScopedCompoundScopeDigest}
+ from './analyzer-recognition-scoped-compound-durable-presentation.ts';
+import type {RecognitionDurableScopedCompoundAnswer,RecognitionDurableScopedCompoundManifest,RecognitionDurableScopedCompoundSettlementPins}
+ from './analyzer-recognition-scoped-compound-durable-presentation.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject,RecognitionPlan} from './analyzer-recognition-wire.ts';
 
@@ -27,13 +35,13 @@ type NativeLineage=NonNullable<Awaited<ReturnType<NonNullable<ReturnType<typeof 
 type Port=RecognitionPlanPorts;
 type PlanCheck=Parameters<typeof compileRecognitionPlan>[1];
 type ResultView=RecognitionScopedCompoundResultView;
-type Context=Pick<Parameters<typeof recognitionLedgerExecutionPorts>[0],'basis'|'within'|'readExactLedgerCalendar'>;
+type CompoundContext=Pick<Parameters<typeof recognitionLedgerExecutionPorts>[0],'basis'|'within'|'readExactLedgerCalendar'>;
 type Section=Readonly<{nodeId:string;planDigest:string;sourceDigest:string;extent:Span}>;
-export type ScopedCompoundPlanProof=Readonly<{
- version:typeof recognitionScopedCompoundPlanVersion;frame:RecognitionSourceFrame;partitionDigest:string;plan:Readonly<RecognitionPlan>;
- outerPlanDigest:string;registryHash:string;
- native:Section;glossary:Section;
+type CompoundGraph=Readonly<{
+ frame:RecognitionSourceFrame;partitionDigest:string;plan:Readonly<RecognitionPlan>;
+ outerPlanDigest:string;registryHash:string;native:Section;glossary:Section;
 }>;
+export type ScopedCompoundPlanProof=Readonly<CompoundGraph&{version:typeof recognitionScopedCompoundPlanVersion}>;
 export type RecognitionScopedCompoundResultView=Readonly<{
  version:typeof recognitionScopedCompoundResultVersion;frame:RecognitionSourceFrame;partitionDigest:string;
  outerPlanDigest:string;registryHash:string;resultDigest:string;interpretationReceiptDigest:string|null;
@@ -45,10 +53,13 @@ export type RecognitionScopedCompoundResultView=Readonly<{
 }>;
 export type ScopedCompoundResultProof=Readonly<Pick<ResultView,'version'|'frame'|'resultDigest'>>;
 type Ready=NonNullable<ReturnType<typeof readRecognitionScopedPublicConceptProof>>;
-type Internal=Readonly<{
+type CompoundScope=Readonly<{
  source:RecognitionExtractionSource;basis:JsonObject;grant:RecognitionScopedPublicConceptGrant;ready:RecognitionScopedPublicConceptProof;
+ current:()=>Promise<boolean>;
+}>;
+type Internal=Readonly<CompoundScope&{
  nativePlan:SealedRecognitionPlan;glossaryPlan:SealedRecognitionPlan;union:SealedRecognitionPlan;
- glossaryPorts:ReturnType<typeof recognitionGlossaryPorts>;current:()=>Promise<boolean>;interpretationReceiptDigest:string|null;
+ glossaryPorts:ReturnType<typeof recognitionGlossaryPorts>;interpretationReceiptDigest:string|null;
 }>;
 type InternalResult=Readonly<{plan:ScopedCompoundPlanProof;view:ResultView;lineage:NativeLineage;
  refresh:(budget:RecognitionWorkBudget)=>Promise<NativeLineage|null>}>;
@@ -62,7 +73,7 @@ const fits=(area:Span,span:Span)=>area.start<=span.start&&span.start<span.end&&s
 const fixed=(id:string,output:string)=>({ref:id,output});
 const denied=()=>{throw new TypeError('ANALYZER_SCOPED_COMPOUND_PORT_DENIED');};
 
-function live(s:Pick<Internal,'source'|'basis'|'grant'|'ready'>){
+function live(s:Pick<CompoundScope,'source'|'basis'|'grant'|'ready'>){
  return isIssuedRecognitionExtractionSource(s.source)&&
   readRecognitionScopedPublicConceptProof(s.ready,s.grant,s.source,s.basis);
 }
@@ -96,20 +107,14 @@ const holdOnly=(plan:SealedRecognitionPlan,frame:RecognitionSourceFrame,nodes:re
  !plan.bindings.length&&!plan.blocked.length&&!plan.pruned.length&&plan.plan.steps.length===nodes.length&&
  same(plan.visibleRoots,nodes.map(n=>n.id))&&same(plan.plan.outputs,outputs)&&recognitionDigest(plan.plan)===plan.planDigest;
 
-const authorityCurrent=async(s:Pick<Internal,'source'|'basis'|'grant'|'ready'|'current'>)=>
+const authorityCurrent=async(s:CompoundScope)=>
  !!live(s)&&await s.current()===true&&!!live(s);
 
-/** Compile the whole union and each *complete* already-proved executor
- * graph. Neither child receives a slice, forged plan or weakened matcher.
- * The union has private metadata only; execution must use the issued pair. */
-export async function compileRecognitionScopedCompoundPlan(grant:RecognitionScopedPublicConceptGrant,ready:RecognitionScopedPublicConceptProof,
- source:RecognitionExtractionSource,basis:JsonObject,current:()=>Promise<boolean>,budget:RecognitionWorkBudget):Promise<ScopedCompoundPlanProof|null>{
- const scope={grant,ready,source,basis,current},w=live(scope);
+// Internal compiler only. Public entrypoints must first establish their
+// lane's independent interpreted/local authority; this is not a token issuer.
+async function compileScopedCompoundCore(scope:CompoundScope,interpretationReceiptDigest:string|null,budget:RecognitionWorkBudget){
+ const {grant,ready,source,basis}=scope,w=live(scope);
  if(!w||!coherent(w,source,basis,grant,ready)||!await authorityCurrent(scope))return null;
- const receipt=readRecognitionScopedPublicConceptOfflineReceipt(ready,grant,source,basis);
- if(w.glossaryOffer.route==='interpret'?!receipt||receipt.status!=='settled_verified'||receipt.reservations!==1||receipt.dispatches!==1||
-    !frameMatches(receipt.parent,source.frame)||receipt.partitionDigest!==grant.partitionDigest||!digest(receipt.digest):receipt!==null)return null;
- const interpretationReceiptDigest=receipt?.digest??null;
  const n=w.native.node,g=w.glossary.node,nativeFrame=source.frame,glossaryFrame=w.glossarySource.frame;
  const nOutput=fixed(n.id,nativeOutput),gOutput=fixed(g.id,recognitionResultKey);
  try{
@@ -136,12 +141,28 @@ export async function compileRecognitionScopedCompoundPlan(grant:RecognitionScop
    if(step.id!==node.id||d.key!==recognitionExecutionKey(node))return denied();
    return {nodeId:node.id,planDigest:plan.planDigest,sourceDigest:plan.sourceDigest,extent};
   };
-  const plan:ScopedCompoundPlanProof=freezeRecognitionValue({version:recognitionScopedCompoundPlanVersion,frame:source.frame,partitionDigest:grant.partitionDigest,plan:union.plan,
+  const graph:CompoundGraph=freezeRecognitionValue({frame:source.frame,partitionDigest:grant.partitionDigest,plan:union.plan,
    outerPlanDigest:union.planDigest,registryHash:union.registryHash,
    native:describe(nativePlan,n,w.nativeExtent),glossary:describe(glossaryPlan,g,w.glossaryExtent)});
-  issued.set(plan,{...scope,nativePlan,glossaryPlan,glossaryPorts,union,interpretationReceiptDigest});
-  return plan;
+  const internal:Internal={...scope,nativePlan,glossaryPlan,glossaryPorts,union,interpretationReceiptDigest};
+  return {graph,internal};
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
+
+ /** The unchanged detached local/offline lane. Neither a durable-looking
+ * shape nor a copied D46 proof can replace its authentic in-process receipt. */
+export async function compileRecognitionScopedCompoundPlan(grant:RecognitionScopedPublicConceptGrant,ready:RecognitionScopedPublicConceptProof,
+ source:RecognitionExtractionSource,basis:JsonObject,current:()=>Promise<boolean>,budget:RecognitionWorkBudget):Promise<ScopedCompoundPlanProof|null>{
+ const scope={grant,ready,source,basis,current},w=live(scope);
+ if(!w)return null;
+ const receipt=readRecognitionScopedPublicConceptOfflineReceipt(ready,grant,source,basis);
+ if(w.glossaryOffer.route==='interpret'?!receipt||receipt.status!=='settled_verified'||receipt.reservations!==1||receipt.dispatches!==1||
+    !frameMatches(receipt.parent,source.frame)||receipt.partitionDigest!==grant.partitionDigest||!digest(receipt.digest):receipt!==null)return null;
+ const compiled=await compileScopedCompoundCore(scope,receipt?.digest??null,budget);
+ if(!compiled)return null;
+ const plan:ScopedCompoundPlanProof=freezeRecognitionValue({...compiled.graph,version:recognitionScopedCompoundPlanVersion});
+ issued.set(plan,compiled.internal);
+ return plan;
 }
 
 export function isIssuedRecognitionScopedCompoundPlan(plan:ScopedCompoundPlanProof,source:RecognitionExtractionSource,basis:JsonObject){
@@ -157,16 +178,13 @@ const one=(run:Awaited<ReturnType<typeof executeRecognitionPlan>>,id:string,key:
 const exactIds=(values:readonly string[])=>values.length<=1000&&values.every(x=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(x))&&
  same(values,[...new Set(values)].sort());
 
-/** One authenticated whole-plan claim. Each child then uses the existing
- * C09 adapter and its own complete seal. Failure to obtain either actual
- * result or recheck the native manifest rejects the entire publication. */
-export async function executeRecognitionScopedCompoundPlan(plan:ScopedCompoundPlanProof,context:Context,
- claimOuter:(plan:ScopedCompoundPlanProof)=>Promise<boolean>,budget:RecognitionWorkBudget):Promise<ScopedCompoundResultProof|null>{
- const s=issued.get(plan),w=s&&live(s);
- if(!s||!w||used.has(plan)||!context.readExactLedgerCalendar||
-    recognitionDigest(context.basis)!==plan.frame.basisDigest)return null;
- used.add(plan); // before any await, including the outer claim
- if(!await authorityCurrent(s)||await claimOuter(plan)!==true||!await authorityCurrent(s))return null;
+// Both lanes use the same intact native and glossary execution adapters.
+const exactContext=(plan:CompoundGraph,context:CompoundContext)=>context.readExactLedgerCalendar&&
+ recognitionDigest(context.basis)===plan.frame.basisDigest;
+async function executeScopedCompoundCore(plan:CompoundGraph,s:Internal,context:CompoundContext,claimOuter:()=>Promise<boolean>,
+ budget:RecognitionWorkBudget){
+ const w=live(s);
+ if(!w||!exactContext(plan,context)||!await authorityCurrent(s)||await claimOuter()!==true||!await authorityCurrent(s))return null;
  const basis=s.nativePlan.basis;
  const ledger=recognitionLedgerExecutionPorts({basis,within:context.within,readExactLedgerCalendar:context.readExactLedgerCalendar,
   readRecognitionExtraction:async()=>await authorityCurrent(s)?{status:'issued',source:s.source}:{status:'unresolved',reason:'scoped_compound_retired'}},
@@ -223,6 +241,19 @@ export async function executeRecognitionScopedCompoundPlan(plan:ScopedCompoundPl
    transactions:lineage.transactions,statementFiles:lineage.statements},
   glossary:{nodeId:plan.glossary.nodeId,planDigest:glossaryPlan.planDigest,sourceDigest:glossaryPlan.sourceDigest,
    receiptDigest:recognitionDigest(out),concept:g.term,definition:text,definitionDigest:g.definitionDigest,route:w.glossaryOffer.route}} as const;
+ return {evidence,lineage,refresh};
+}
+
+/** One authenticated whole-plan claim for the existing offline lane.
+ * Failure of either actual result or fresh native manifest blocks both. */
+export async function executeRecognitionScopedCompoundPlan(plan:ScopedCompoundPlanProof,context:CompoundContext,
+ claimOuter:(plan:ScopedCompoundPlanProof)=>Promise<boolean>,budget:RecognitionWorkBudget):Promise<ScopedCompoundResultProof|null>{
+ const s=issued.get(plan);
+ if(!s||!live(s)||used.has(plan)||!exactContext(plan,context))return null;
+ used.add(plan); // before any await, including the outer claim
+ const completed=await executeScopedCompoundCore(plan,s,context,()=>claimOuter(plan),budget);
+ if(!completed)return null;
+ const {evidence,lineage,refresh}=completed;
  const view:ResultView=freezeRecognitionValue({...evidence,resultDigest:recognitionDigest(evidence)});
  const result=Object.freeze({version:view.version,frame:view.frame,resultDigest:view.resultDigest});
  results.set(result,{plan,view,lineage,refresh});
@@ -242,4 +273,114 @@ export async function recheckRecognitionScopedCompoundResult(result:ScopedCompou
  if(!saved||!readRecognitionScopedCompoundResult(result,plan,source,basis))return null;
  const fresh=await saved.refresh(budget);
  return fresh&&same(saved.lineage,fresh)?readRecognitionScopedCompoundResult(result,plan,source,basis):null;
+}
+
+
+export const recognitionDurableScopedCompoundPlanVersion='cashneuro-recognition-scoped-compound-durable-plan/1';
+export const recognitionDurableScopedCompoundResultVersion='cashneuro-recognition-scoped-compound-durable-result/1';
+export type ScopedDurableCompoundPlanProof=Readonly<CompoundGraph&{
+ version:typeof recognitionDurableScopedCompoundPlanVersion;settlementDigest:string;
+}>;
+export type ScopedDurableCompoundResultProof=Readonly<{
+ version:typeof recognitionDurableScopedCompoundResultVersion;frame:RecognitionSourceFrame;resultDigest:string;
+}>;
+export type RecognitionDurableScopedCompoundResultView=Readonly<{
+ manifest:RecognitionDurableScopedCompoundManifest;
+ answer:RecognitionDurableScopedCompoundAnswer;native:ResultView['native'];glossary:ResultView['glossary'];
+}>;
+type Durable=Readonly<{internal:Internal;witness:RecognitionDurableScopedConceptWitness;
+ settlement:RecognitionDurableScopedCompoundSettlementPins;publicationScopeDigest:string}>;
+const durablePlans=new WeakMap<ScopedDurableCompoundPlanProof,Durable>();
+const durableResults=new WeakMap<ScopedDurableCompoundResultProof,Readonly<{
+ plan:ScopedDurableCompoundPlanProof;view:RecognitionDurableScopedCompoundResultView;
+ lineage:NativeLineage;refresh:(budget:RecognitionWorkBudget)=>Promise<NativeLineage|null>;
+}>>();
+// A second issue of the same PostgreSQL receipt can have a new source
+// object. Consume by exact owned outer request, not by wrapper identity.
+// This fixture-only set never evicts into a retry; cold-process C10 still
+// needs its own durable claim and must not run this as a transcript reader.
+const usedDurableSlots=new Set<string>();
+const maxFixtureScopedExecutions=4096;
+
+function durableBinding(witness:RecognitionDurableScopedConceptWitness,grant:RecognitionScopedPublicConceptGrant,
+ source:RecognitionExtractionSource,basis:JsonObject){
+ const pins=readRecognitionDurableScopedConcept(witness,grant,source,basis);
+ if(!pins||pins.bindingVersion!==recognitionDurableScopedConceptVersion||!frameMatches(pins.parentFrame,source.frame)||
+    pins.scopeDigest!==recognitionDigest([basis.ownerId!,basis.chatId!,basis.chatEpoch!,basis.generation!])||
+    ![pins.bindingDigest,pins.settlementDigest,pins.requestFingerprint,pins.quoteWireDigest,pins.callFingerprint,pins.acceptedSemanticDigest].every(digest)||
+    readRecognitionScopedPublicConceptOfflineReceipt(pins.scopedProof,grant,source,basis)!==null)return null;
+ const w=readRecognitionScopedPublicConceptProof(pins.scopedProof,grant,source,basis);
+ return w?.glossaryOffer.route==='interpret'&&recognitionDigest(w.glossary.semantic)===pins.acceptedSemanticDigest?pins:null;
+}
+
+/** Separate durable test lane. The witness comes only from the actual
+ * owner/lease/session-gated pending+settled join. A canned/offline result,
+ * serializable digest, raw model reply or caller current() cannot open it. */
+export async function compileRecognitionDurablyScopedCompoundPlan(witness:RecognitionDurableScopedConceptWitness,
+ grant:RecognitionScopedPublicConceptGrant,source:RecognitionExtractionSource,basis:JsonObject,
+ current:()=>Promise<boolean>,budget:RecognitionWorkBudget):Promise<ScopedDurableCompoundPlanProof|null>{
+ const p=durableBinding(witness,grant,source,basis),publicationScopeDigest=recognitionDurableScopedCompoundScopeDigest(basis);
+ if(!p||!publicationScopeDigest)return null;
+ const scope={grant,source,basis,ready:p.scopedProof,current:async()=>{
+  if(await current()!==true||!await recheckRecognitionDurableScopedConcept(witness,grant,source,basis))return false;
+  const fresh=durableBinding(witness,grant,source,basis);
+  return !!fresh&&fresh.scopedProof===p.scopedProof&&same(fresh,p);
+ }};
+ const compiled=await compileScopedCompoundCore(scope,p.settlementDigest,budget);
+ if(!compiled)return null;
+ const settlement=freezeRecognitionValue({bindingVersion:p.bindingVersion,bindingDigest:p.bindingDigest,
+  settlementDigest:p.settlementDigest,requestFingerprint:p.requestFingerprint,quoteWireDigest:p.quoteWireDigest,callFingerprint:p.callFingerprint,
+  bindingScopeDigest:p.scopeDigest,acceptedSemanticDigest:p.acceptedSemanticDigest});
+ const plan:ScopedDurableCompoundPlanProof=freezeRecognitionValue({...compiled.graph,version:recognitionDurableScopedCompoundPlanVersion,
+  settlementDigest:settlement.settlementDigest});
+ durablePlans.set(plan,{internal:compiled.internal,witness,settlement,publicationScopeDigest});
+ return plan;
+}
+
+export async function executeRecognitionDurablyScopedCompoundPlan(plan:ScopedDurableCompoundPlanProof,context:CompoundContext,
+ claimOuter:(plan:ScopedDurableCompoundPlanProof)=>Promise<boolean>,budget:RecognitionWorkBudget):Promise<ScopedDurableCompoundResultProof|null>{
+ const state=durablePlans.get(plan),s=state?.internal;
+ if(!state||!s||!live(s)||!exactContext(plan,context))return null;
+ const key=recognitionDigest({ownerId:s.basis.ownerId!,requestId:plan.frame.requestId});
+ if(usedDurableSlots.size>=maxFixtureScopedExecutions||usedDurableSlots.has(key))return null;
+ usedDurableSlots.add(key); // before any await, including the outer claim
+ const completed=await executeScopedCompoundCore(plan,s,context,()=>claimOuter(plan),budget);
+ if(!completed)return null;
+ const {evidence,lineage,refresh}=completed,{native,glossary}=evidence;
+ if(glossary.route!=='interpret'||evidence.interpretationReceiptDigest!==state.settlement.settlementDigest)return null;
+ const answer:RecognitionDurableScopedCompoundAnswer=freezeRecognitionValue({version:recognitionDurableScopedCompoundAnswerVersion,sections:[
+  {kind:'certified_ledger_total',metric:native.metric,period:native.period,totalMinor:native.totalMinor,count:native.count},
+  {kind:'public_catalog_definition',concept:glossary.concept,definition:glossary.definition},
+ ]});
+ const pins={version:recognitionDurableScopedCompoundManifestVersion,frame:plan.frame,partitionDigest:plan.partitionDigest,
+  outerPlanDigest:plan.outerPlanDigest,registryHash:plan.registryHash,publicationScopeDigest:state.publicationScopeDigest,
+  settlement:state.settlement,
+  native:{role:'certified_ledger_total',nodeId:native.nodeId,planDigest:native.planDigest,receiptDigest:native.receiptDigest,
+   windowDigest:native.windowDigest,contributorDigest:native.contributorDigest,transactionsDigest:recognitionDigest(native.transactions),
+   statementFilesDigest:recognitionDigest(native.statementFiles)},
+  glossary:{role:'public_catalog_definition',nodeId:glossary.nodeId,planDigest:glossary.planDigest,sourceDigest:glossary.sourceDigest,
+   receiptDigest:glossary.receiptDigest,definitionDigest:glossary.definitionDigest},canonicalAnswerDigest:recognitionDigest(answer)} as const;
+ const manifest:RecognitionDurableScopedCompoundManifest=freezeRecognitionValue({...pins,resultDigest:recognitionDigest(pins)});
+ if(!matchesRecognitionDurableScopedCompoundPresentation(manifest,answer,s.basis)||!await authorityCurrent(s))return null;
+ const handle:ScopedDurableCompoundResultProof=Object.freeze({version:recognitionDurableScopedCompoundResultVersion,frame:plan.frame,resultDigest:manifest.resultDigest});
+ durableResults.set(handle,{plan,view:freezeRecognitionValue({manifest,answer,native,glossary}),lineage,refresh});
+ return handle;
+}
+
+/** Stage inspection only. A durable C10 writer must call recheck inside its
+ * own still-current fenced publication transaction; reading this handle is
+ * never authorization to disclose or restore saved state. */
+export function readRecognitionDurablyScopedCompoundResult(result:ScopedDurableCompoundResultProof,plan:ScopedDurableCompoundPlanProof,
+ source:RecognitionExtractionSource,basis:JsonObject):RecognitionDurableScopedCompoundResultView|null{
+ const saved=durableResults.get(result),d=durablePlans.get(plan),s=d?.internal;
+ return saved?.plan===plan&&d&&s?.source===source&&
+  durableBinding(d.witness,s.grant,source,basis)?.scopedProof===s.ready?saved.view:null;
+}
+
+export async function recheckRecognitionDurablyScopedCompoundResult(result:ScopedDurableCompoundResultProof,plan:ScopedDurableCompoundPlanProof,
+ source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ const saved=durableResults.get(result);
+ if(!saved||!readRecognitionDurablyScopedCompoundResult(result,plan,source,basis))return null;
+ const fresh=await saved.refresh(budget);
+ return fresh&&same(saved.lineage,fresh)?readRecognitionDurablyScopedCompoundResult(result,plan,source,basis):null;
 }

@@ -6,6 +6,7 @@ import {parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixtu
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages,type RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
 import {recognitionContract,type RecognitionCertificate} from '../src/analyzer-recognition-dispatch.ts';
+import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import {checkedAssistantReceipt} from '../src/assistant-journal.ts';
 import {assistantWorkflowVersion} from '../src/assistant-workflow.ts';
@@ -19,10 +20,12 @@ import {beginLocalRecognitionHttpObservation,beginSyntheticParserRecognitionHttp
 import {seedSyntheticMetricStatementWindow} from './recognition-synthetic-purchase.ts';
 import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
 import {isolatedSyntheticCreditPostgres,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
+import {inspectExistingPrimaryNoReplyControl,inspectExistingSignedPrimaryControl} from './recognition-c10-joined-control.ts';
 
 const task='/finance/analyzer-task',state='/finance/analyzer-state',chat='/finance/analyzer-chat';
 const statement='Покажи сумму расходов за январь 2024 года';
 const concept='Термин: аннуитетный платёж. О чём тут вообще речь?';
+const accepted=JSON.stringify({tasks:[{action:'explain',subject:'financial_concept',parameters:{financial_question:concept}}]});
 const amount='164999';
 const broadMixed=statement+'; отдельно: '+concept;
 const originalFixture=new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-open-dialogues.json',import.meta.url);
@@ -76,11 +79,21 @@ test('C10 scoped composition remains closed while separately signed ledger and c
   provider:'cloud',endpoint:completionEndpoints.cloud,model:provider.model.bound.modelVersion,counterId:'d46-exact',templateHash:'d46-synthetic-template',
   deploymentScope:'test',pathMaxRequestBytes:262144,maxRequestBytes:262144,contextLimit:32768,outputLimit:1800,p95Ms:200,timeoutMs:5000,features:[],price:provider.policy.price};
  const origin='https://app.example.test', stages=new Map<string,readonly RecognitionHttpStageObservation[]>();
+ type Request=Readonly<{id:string;chatId:string;chatEpoch:string;generation:string;globalRevision:number;text:string}>;
+ let observing:{r:Request;uncertain:boolean}|undefined,holds=0;
+ const seenWires=new Map<string,string>();
+ const observedInput=(r:Request,wireDigest=seenWires.get(r.id)??'')=>({
+  scope:{ownerId:owner.id,chatId:r.chatId,chatEpoch:r.chatEpoch,generation:r.generation},id:r.id,
+  sourceDigest:recognitionDigest(r.text),wireDigest,certificate,projectId:provider.policy.projectId,semanticDigest:recognitionDigest(accepted),
+ });
  const config={profile:'finance' as const,pool:pg.finance,origin,baseURL:origin,authSecret:token(),wrappingKey:randomBytes(32),
   environment:'test' as const,assistantProvider:provider,analyzerNextEmails:[owner.email]};
  const open=()=>createServer(config,createRecognitionHttpTestRuntime({certificate,
   async countTokens(body,wireDigest,active){
    counts++;assert.doesNotMatch(body,/120000|44999|164999|Synthetic Seller|ownerId|chatId|basisDigest|Покажи сумму расходов/u);
+   assert.ok(observing);assert.equal(seenWires.has(observing.r.id),false);
+   assert.equal(createHash('sha256').update(body).digest('hex'),wireDigest);
+   seenWires.set(observing.r.id,wireDigest);
    return {wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,inputBound:3000,method:'exact'};
   },
   async complete(body){
@@ -91,8 +104,15 @@ test('C10 scoped composition remains closed while separately signed ledger and c
    assert.equal(sent.original,concept);
    assert.equal(sent.context.length,1);assert.equal(sent.context[0].kind,'public_glossary_term');
    assert.doesNotMatch(body,/120000|44999|164999|Synthetic Seller|ownerId|chatId|basisDigest|Покажи сумму расходов/u);
+   const chosen=observing;assert.ok(chosen);
+   const x=observedInput(chosen.r);
+   assert.equal(createHash('sha256').update(body).digest('hex'),x.wireDigest);
+   const hold=await withinSyntheticCreditActor(pg,owner.id,db=>inspectExistingPrimaryNoReplyControl(db,x));
+   assert.equal(hold?.state,'sent');assert.equal(hold.slot,'assistant_0');
+   assert.equal(hold.dispatches,1);assert.equal(hold.reservations,1);holds++;
+   if(chosen.uncertain)throw new Error('test loss of delivery after actual durable admission');
    return Response.json({model:certificate.model,choices:[{finish_reason:'stop',message:{role:'assistant',
-    content:JSON.stringify({tasks:[{action:'explain',subject:'financial_concept',parameters:{financial_question:concept}}]})}}],
+    content:accepted}}],
     usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
   },
  },undefined,s=>{if(s[0])stages.set(s[0].requestId,s);}));
@@ -109,6 +129,11 @@ test('C10 scoped composition remains closed while separately signed ledger and c
   const c=r.cookies.map(s=>s.split(';')[0]).join('; ');assert.ok(c);return c;
  };
  const cookie=await login(owner),foreignCookie=await login(foreign,outsideUrl);
+ const session=async(id:string)=>{
+  const rows=(await pg.owner.query<{id:string}>('SELECT id FROM identity.auth_session WHERE user_id=$1',[id])).rows;
+  assert.equal(rows.length,1);return rows[0]!.id;
+ };
+ const ownerSession=await session(owner.id),foreignSession=await session(foreign.id);
  const request=async(text:string)=>{
   const r=await post(chat,{id:randomUUID(),create:true},cookie);assert.equal(r.statusCode,200);const c=r.json();
   return {id:randomUUID(),chatId:c.id as string,chatEpoch:c.chatEpoch as string,generation:seeded.generation,globalRevision:0,text};
@@ -118,7 +143,9 @@ test('C10 scoped composition remains closed while separately signed ledger and c
   const r=await request(text);
   const inspect=(lane==='local'?beginLocalRecognitionHttpObservation:beginSyntheticParserRecognitionHttpObservation);
   const after=await inspect(pg.owner,owner.id,r);
-  const response=await send(r);assert.equal(response.statusCode,200,JSON.stringify(response.json()));assert.match(response.cache,/\bno-store\b/u);
+  if(lane==='synthetic_parser')observing={r,uncertain:false};
+  const response=await send(r);observing=undefined;
+  assert.equal(response.statusCode,200,JSON.stringify(response.json()));assert.match(response.cache,/\bno-store\b/u);
   const trace=stages.get(r.id);if(trace)assert.ok(isDeliveredRecognitionHttpStages(trace));
   // The generic counterfactual parser observer does not classify the
   // separately proved glossary stages. Correlate that real bundle below.
@@ -165,6 +192,21 @@ test('C10 scoped composition remains closed while separately signed ledger and c
  assert.ok(!JSON.stringify(raw).includes(amount));
  const volume=async()=>Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE user_id=$1',[owner.id])).rows[0]!.n);
  assert.equal(await volume(),1);
+ const inspectGloss=async(x=observedInput(gloss.r),sid=ownerSession)=>
+  withinSyntheticCreditActor(pg,owner.id,db=>inspectExistingSignedPrimaryControl(db,x,config.wrappingKey,sid,provider));
+ const observed=await inspectGloss();
+ assert.ok(observed&&observed.scope==='standalone_whole_source_control_only');
+ assert.equal(observed.scopedCompoundAdmissible,false);
+ assert.equal(observed.basisDigest,gloss.journal.publication.basisDigest);
+ assert.equal(observed.planDigest,gloss.body.result.planDigest);
+ const lost=await request(concept);observing={r:lost,uncertain:true};
+ const initialUnknown=await send(lost);observing=undefined;
+ assert.equal(initialUnknown.statusCode,409,JSON.stringify(initialUnknown.json()));
+ assert.equal(initialUnknown.json().code,'ASSISTANT_DELIVERY_UNKNOWN');assert.equal(initialUnknown.json().answer,undefined);
+ const unknown=()=>withinSyntheticCreditActor(pg,owner.id,db=>inspectExistingPrimaryNoReplyControl(db,observedInput(lost)));
+ const lostReceipt=await unknown();
+ assert.equal(lostReceipt?.state,'unknown');assert.notEqual(lostReceipt.requestFingerprint,observed.requestFingerprint);
+ assert.equal(await volume(),2);assert.equal(holds,2);
  // Fresh Fastify/runtime, same authentic credential and key, not client cache.
  await app!.close();app=undefined;stages.clear();url=await start();
  for(const x of [native,gloss]){
@@ -175,6 +217,15 @@ test('C10 scoped composition remains closed while separately signed ledger and c
   assert.notEqual((await send(x.r,foreignCookie,outsideUrl)).statusCode,200);
   assert.equal((await transcript(x.r,foreignCookie,outsideUrl)).answer,undefined);
  }
+ assert.deepEqual(await inspectGloss(),observed,'cold joined read spans exact signed result, existing slot, cost and customer unit');
+ assert.equal(await inspectGloss(observedInput(gloss.r,'0'.repeat(64))),null,'quote mismatch cannot be replay evidence');
+ assert.equal(await inspectGloss({...observedInput(gloss.r),semanticDigest:'0'.repeat(64)}),null);
+ assert.equal(await inspectGloss({...observedInput(gloss.r),scope:{...observedInput(gloss.r).scope,chatEpoch:randomUUID()}}),null);
+ await assert.rejects(inspectGloss(undefined,foreignSession),{status:401,code:'AUTH_REQUIRED'});
+ const unknownReplay=await send(lost);
+ assert.equal(unknownReplay.statusCode,409);assert.equal(unknownReplay.json().code,'ASSISTANT_DELIVERY_UNKNOWN');
+ assert.equal(unknownReplay.json().answer,undefined);assert.equal((await transcript(lost)).answer,undefined);
+ assert.deepEqual(await unknown(),lostReceipt);assert.equal(await inspectGloss(observedInput(lost)),null);
  calendar.forget(seeded.files[0]!);
  const revoked=await send(native.r);assert.equal(revoked.statusCode,409);
  assert.equal(revoked.json().answer,undefined);
@@ -182,7 +233,8 @@ test('C10 scoped composition remains closed while separately signed ledger and c
  assert.doesNotMatch(JSON.stringify(hidden),new RegExp(amount,'u'));
  assert.deepEqual((await transcript(gloss.r)).answer,gloss.body.answer);
  assert.equal(stages.size,0,'cold replay does not execute or dispatch');
- assert.equal(await volume(),1);
- assert.equal(modelCalls,1);assert.equal(counts,1);assert.equal(outbound,0);
+ assert.equal(await volume(),2);
+ assert.equal(modelCalls,2);assert.equal(counts,2);assert.equal(holds,2);assert.equal(outbound,0);
+ console.log('DURABLE_STANDALONE_HOLD_AND_JOINED_COLD_REPLAY_ONLY; UNKNOWN_HOLD_NOT_SETTLED_OR_RETRIED; NO_SCOPED_WITNESS');
  console.log('SCOPED_C10_UNMOUNTED; NATIVE_AND_SYNTHETIC_GLOSSARY_CURRENT_REPLAY_VERIFIED; FOREIGN_AND_REVOKED_NATIVE_DENIED');
 });

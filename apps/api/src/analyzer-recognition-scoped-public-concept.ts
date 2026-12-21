@@ -252,3 +252,19 @@ export function createRecognitionScopedPublicConceptOfflineInterpreter(controls:
   },
  });
 }
+
+/** This proves only exact child meaning, not delivery, billing or publication.
+ * The durable isolated adapter supplies the joined authority separately. */
+export function proveRecognitionScopedPublicConceptQuotedReply(grant:RecognitionScopedPublicConceptGrant,source:RecognitionExtractionSource,
+ basis:JsonObject,quote:RecognitionDispatch,projection:RecognitionProjection,value:string,budget:RecognitionWorkBudget){
+ const issued=readRecognitionScopedPublicConcept(grant,source,basis);
+ if(issued?.glossaryOffer.route!=='interpret'||quote.basis.sourceDigest!==issued.glossarySource.frame.sourceDigest||
+    quote.basis.requestId!==source.frame.requestId||quote.basis.basisDigest!==source.frame.basisDigest)return null;
+ try{
+  const decoded=partitionRecognitionQuotedReply(value,quote,projection,budget),row=decoded.rows[0];
+  return isRecognitionQuotedReply(decoded,projection,issued.glossarySource.frame)&&decoded.frame.tasks.length===1&&
+   !decoded.frame.issues?.length&&decoded.rows.length===1&&!decoded.blocked.length&&decoded.candidateTasks.length===1&&
+   row&&(row.status==='leaf'||row.status==='candidate')?
+   checkedProof(grant,issued,verifyRecognitionGlossary(issued.glossaryOffer,issued.glossarySource,row.task,budget)):null;
+ }catch(error){if(error instanceof TypeError||error instanceof RecognitionWorkLimit||error instanceof SyntaxError)return null;throw error;}
+}
