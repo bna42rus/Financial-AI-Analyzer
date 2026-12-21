@@ -9,6 +9,7 @@ import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/re
 import {dateFact,operationDay} from '../../../packages/finance-core/src/model.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
+import {recognitionLedgerCategoryMetadata} from './analyzer-recognition-ledger-category.ts';
 import {recognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 import {isRecognitionLedgerOutputChoiceSelector,recognitionOperationListRange,type RecognitionLedgerOutputChoiceSelector,type RecognitionLedgerOutputSelection} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import type {NextRecognitionPublicationContext,NextRecognitionStaged} from './analyzer-next-store.ts';
@@ -21,6 +22,7 @@ import {operationsDataset} from './operations.ts';
 
 export const recognitionOperationListVersion='cashneuro-recognition-operation-list/1' as const;
 export const recognitionOperationListNode='ledger-operation-list';
+export const recognitionOutputChoiceMerchantNode='ledger-output-choice-merchant-groups';
 export const recognitionOutputChoiceTotalNode='ledger-output-choice-total';
 export const recognitionOperationListKey='exec:read:report:filter';
 export const recognitionOperationListLocator='ledger.operation_contributions/1';
@@ -42,7 +44,7 @@ function date(v:unknown):v is string{
 }
 const order=(a:RecognitionOperationList['rows'][number],b:RecognitionOperationList['rows'][number])=>a.day>b.day?-1:a.day<b.day?1:
  a.contributionMinor===b.contributionMinor?0:BigInt(a.contributionMinor)<BigInt(b.contributionMinor)?-1:1;
-function ownAccountsDigest(basis:JsonObject,ids:readonly string[]){
+export function ledgerOutputChoiceAccountsDigestFromIds(basis:JsonObject,ids:readonly string[]){
  return ids.length&&cleanIds(ids)?recognitionDigest({ownerId:basis.ownerId,generation:basis.generation,accountIds:ids}):null;
 }
 /** Same active-account filter as financeView and the exact statement reader,
@@ -52,12 +54,14 @@ export async function recognitionLedgerOutputChoiceAccountsDigest(db:PoolClient,
  const {rows}=await db.query<{id:string}>(`SELECT a.id FROM finance.account a JOIN finance.workspace w ON w.user_id=a.user_id
   WHERE a.user_id=$1 AND w.generation=$2 AND w.revision::text=$3 AND a.merged_into_id IS NULL ORDER BY a.id LIMIT 1001`,
   [ownerId,basis.generation,basis.dataRevision]);
- return ownAccountsDigest(basis,rows.map(r=>r.id));
+ return ledgerOutputChoiceAccountsDigestFromIds(basis,rows.map(r=>r.id));
 }
 export function recognitionLedgerOutputChoiceNode(selector:RecognitionLedgerOutputChoiceSelector,selection:RecognitionLedgerOutputSelection):VerifiedRecognitionNode{
  const rows={field:'period',op:'eq',value:selector.period};
  return selection==='rows'?{id:recognitionOperationListNode,action:'read',subject:'report',operation:'filter',visible:true,proof:'true',
   parameters:{'analysis.metric':selector.metric},conditions:{rows},requestedOutputs:[recognitionResultKey]}:
+  selection==='merchant_groups'?{id:recognitionOutputChoiceMerchantNode,action:'compute',subject:'report',operation:'sum',visible:true,proof:'true',
+   parameters:{'analysis.metric':selector.metric,'analysis.grouping':'merchant'},conditions:{rows},requestedOutputs:[recognitionResultKey]}:
   {id:recognitionOutputChoiceTotalNode,action:'compute',subject:'report',operation:'sum',visible:true,proof:'true',
    parameters:{'analysis.metric':selector.metric},conditions:{rows},requestedOutputs:['report.total']};
 }
@@ -74,7 +78,7 @@ export async function readRecognitionOperationList(context:Context,selector:Reco
   if(!live())return null;
   const dataset=await operationsDataset(db,ownerId);
   const owned=new Set(dataset.state.accounts.filter(a=>!a.mergedIntoId).map(a=>a.id));
-  if(dataset.state.generation!==generation||dataset.state.revision!==dataRevision||ownAccountsDigest(basis,[...owned].sort())!==accountsDigest)return null;
+  if(dataset.state.generation!==generation||dataset.state.revision!==dataRevision||ledgerOutputChoiceAccountsDigestFromIds(basis,[...owned].sort())!==accountsDigest)return null;
   budget.tick(dataset.operations.length+owned.size+1);
   const formatter=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,calendar:'gregory',numberingSystem:'latn',era:'short',year:'numeric',month:'2-digit',day:'2-digit'});
   const from=Date.parse(range.from)-86400000,till=Date.parse(selector.period.end)+86400000;
@@ -153,7 +157,7 @@ export function recognitionLedgerOutputChoiceAnswer(staged:NextRecognitionStaged
   !same(e.nodeStates,[[expected.id,e.status]])||!same(e.metrics,{invocations:1,materializations:0}))return null;
  const f=out.fact,n=selector.metric==='expenses'?'Расходы':'Доходы';
  if(f.quality==='unavailable'){
-  if(e.status!=='unavailable'||selection==='rows'&&f.reason!==recognitionOperationListUnavailable)return null;
+  if(selection==='merchant_groups'||e.status!=='unavailable'||selection==='rows'&&f.reason!==recognitionOperationListUnavailable)return null;
   return {registryVersion,mode:'unavailable',text:selection==='rows'?'Полный список операций за этот период не подтверждён или не помещается в одну выдачу.':'Не удалось подтвердить сумму за этот период.'};
  }
  if(f.provenance.metric!==selector.metric||!same(f.provenance.period,selector.period)||f.provenance.owner!=='ledger'||
@@ -166,6 +170,17 @@ export function recognitionLedgerOutputChoiceAnswer(staged:NextRecognitionStaged
   const operationList=decodeList(f.value,selector);
   return operationList?{registryVersion,mode:'deterministic',text:n+': список учтённых операций за '+operationList.from+' — '+operationList.through+'.',operationList}:null;
  }
+ if(selection==='merchant_groups'){
+  const grouped=recognitionLedgerCategoryMetadata(out,'merchant'),range=recognitionOperationListRange(selector.period);
+  if(!grouped||f.quality!=='exact'||f.referenceEligible||grouped.display.sourceCoverage!=='reconciled'||
+     grouped.display.metric!==selector.metric||!same(grouped.query.filter,range)||
+     !grouped.display.groups.length||grouped.analysis.count<1)return null;
+  const {query,analysis,display}=grouped;
+  const groups=display.groups.map(g=>g.label+': '+factDisplay(g.amountMinor,'money')).join('; ');
+  return {registryVersion,mode:'deterministic',query,analysis,merchantGroups:display,
+   text:n+' по продавцам с '+query.filter.from+' по '+query.filter.through+' включительно. Итого: '+
+    factDisplay(display.totalMinor,'money')+'. '+groups+'. Сверено по известным счетам.'};
+ }
  const metadata=recognitionLedgerTotalMetadata(out);
  if(!metadata||metadata.query.metric!==selector.metric||metadata.analysis.value===null)return null;
  return {registryVersion,mode:'deterministic',...metadata,text:n+' ('+metadata.query.filter.from+' — '+metadata.query.filter.through+' включительно): '+
@@ -177,7 +192,8 @@ export function recognitionLedgerOutputChoiceAnswer(staged:NextRecognitionStaged
 export function verifyRecognitionLedgerOutputChoicePublication(staged:NextRecognitionStaged,answer:Answer,basis:JsonObject,
  selector:RecognitionLedgerOutputChoiceSelector,selection:RecognitionLedgerOutputSelection,proof:Lineage,expectedAccountsDigest?:string){
  const expected=recognitionLedgerOutputChoiceAnswer(staged,selector,selection);
- if(!expected||!same(expected,answer)||!recognitionHasUnfilteredLedgerScope(basis)||!cleanIds(proof.transactions)||!cleanIds(proof.statementFiles))return false;
+ if(!expected||!same(expected,answer)||(selection==='merchant_groups')!==(basis.ownedChoiceMerchantGroups===true)||
+    !recognitionHasUnfilteredLedgerScope(basis)||!cleanIds(proof.transactions)||!cleanIds(proof.statementFiles))return false;
  const fact=staged.execution?.outputs[0]?.outputs[0]?.fact;
  if(!fact)return false;
  if(fact.quality==='unavailable')return !proof.transactions.length&&!proof.statementFiles.length&&!proof.windows?.length;
@@ -188,6 +204,8 @@ export function verifyRecognitionLedgerOutputChoicePublication(staged:NextRecogn
  const window=proof.windows?.length===1?proof.windows[0]:undefined,range=recognitionOperationListRange(selector.period);
  if(!range||!window||window.bankId!==undefined||window.from!==range.from||window.through!==range.through||!window.fileIds.length||
   !window.fileIds.every(id=>proof.statementFiles.includes(id)))return false;
+ if(selection==='merchant_groups')return matches(expectedAccountsDigest,hex)&&p.accountsDigest===expectedAccountsDigest&&proof.transactions.length>0&&
+  p.queryDigest===recognitionDigest(answer.query!)&&p.coverageManifestDigest===window.digest&&p.fileDigest===recognitionDigest(proof.statementFiles);
  return selection==='total'||(matches(expectedAccountsDigest,hex)&&p.accountsDigest===expectedAccountsDigest&&matches(p.populationDigest,hex)&&p.fileDigest===recognitionDigest(proof.statementFiles)&&
   p.coverageManifestDigest===window.digest&&p.queryDigest===recognitionDigest(readCapability.parse({name:'query_finances',grouping:'none',comparison:'none',metric:selector.metric,filter:range})));
 }

@@ -13,18 +13,19 @@ import type {RecognitionOwnedChoiceGrant} from './analyzer-recognition-owned-cho
 import {recognitionDepositCapitalizationChoice} from './analyzer-recognition-read-contract.ts';
 import {coordinateRecognitionTurn} from './analyzer-recognition-turn.ts';
 import type {RecognitionCoordinatorPorts} from './analyzer-recognition-turn.ts';
+import type {RecognitionHttpStageObservation} from './analyzer-recognition-engine.ts';
 import {HttpError} from './types.ts';
 
 const denied=()=>new HttpError(409,'AI_STATE_CHANGED');
 const blocked=async():Promise<never>=>{throw denied();};
 export async function executeRecognitionOwnedChoiceHttp(context:NextRecognitionPublicationContext,grant:RecognitionOwnedChoiceGrant,
- deadline:number,beforePublication?:()=>Promise<void>){
+ deadline:number,beforePublication?:()=>Promise<void>,captureStage?:(stage:RecognitionHttpStageObservation)=>void){
  if(!isIssuedRecognitionOwnedChoice(grant)||context.requiresSavedView||context.requiresStrictCalculatorReply||
    context.requiresSectionChainContinuation||context.expenseLoanFixture||context.purchaseAmountProof||context.plannedObligationView||
    context.savingsTargetEdit||context.depositEdit||context.loanTermsC10)throw denied();
  if(grant.kind!=='open'&&grant.version!==recognitionDepositCapitalizationChoice){
   const m=await import('./analyzer-recognition-ledger-output-choice-http.ts');
-  return m.executeRecognitionLedgerOutputChoiceHttp(context,grant,deadline,beforePublication);
+  return m.executeRecognitionLedgerOutputChoiceHttp(context,grant,deadline,beforePublication,grant.selection==='merchant_groups'?captureStage:undefined);
  }
  const {source}=grant,frame=source.frame,leaf=recognitionNativeCalculator('deposit')!,ticket=Object.freeze({});
  const node:VerifiedRecognitionNode|undefined=grant.kind==='complete'?

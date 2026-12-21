@@ -69,7 +69,7 @@ export function recognitionPlannedObligationPublicationReady():boolean { return 
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 import {ownedChoiceMarked,validOwnedChoiceExpected,readOwnedChoiceRecord,ownedChoiceOpeningMatches,ownedChoiceClockUs,ownedChoiceLive,
- issueOwnedChoiceReply,ownedChoiceCompletionMatches,ownedChoiceQuestionReceiptVersion,ownedChoiceResolutionReceiptVersion,ownedLedgerStandaloneVersion,
+ issueOwnedChoiceReply,ownedChoiceCompletionMatches,ownedChoiceQuestionReceiptVersion,ownedChoiceResolutionReceiptVersion,ownedChoiceMerchantResolutionReceiptVersion,ownedLedgerStandaloneVersion,
  buildOwnedChoiceDraft,issueOwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 import type {OwnedChoiceRecord,RecognitionOwnedChoiceParent,OwnedChoiceExecutionProof,OwnedChoiceResolution,OwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 type PublishedResult={ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
@@ -136,6 +136,10 @@ export function isAuthenticatedRecognitionPublication(value:unknown){
  return !!value&&typeof value==='object'&&authenticatedPublicationHandles.has(value);
 }
 
+const authorizedOwnedMerchantGroups=new WeakSet<object>();
+export function isAuthorizedOwnedMerchantGroupPublication(value:unknown){
+ return !!value&&typeof value==='object'&&authorizedOwnedMerchantGroups.has(value);
+}
 export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
@@ -169,6 +173,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     'globalRevision','dataRevision','accessRevision','timezone'].includes(k))))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const hasChoice=ownedChoiceMarked(expected);
   if(hasChoice&&(!publication||!ownedChoiceEnabled||!validOwnedChoiceExpected(expected)||
+     expected.ownedChoiceMerchantGroups&&!protectedLedgerViewsEnabled||
      row.request.recognition.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const hasTerms=Object.hasOwn(expected,'loanTermsVersion')||Object.hasOwn(expected,'loanTermsTargetDigest');
   if(hasTerms&&(!loanTermsEnabled||!validLoanTermsExpected(expected,publication)))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -233,7 +238,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(expected.expenseLoanFixture?{expenseLoanFixture:expected.expenseLoanFixture}:{}),
    ...(hasChoice?{ownedChoiceVersion:expected.ownedChoiceVersion!,
      ...(expected.ownedChoiceTargetDigest?{ownedChoiceTargetDigest:expected.ownedChoiceTargetDigest}:{}),
-     ...(expected.ownedChoiceStandalone?{ownedChoiceStandalone:true}:{})}:{}),
+     ...(expected.ownedChoiceStandalone?{ownedChoiceStandalone:true}:{}),
+     ...(expected.ownedChoiceMerchantGroups?{ownedChoiceMerchantGroups:true}:{})}:{}),
    ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
    ...(expected.protectedLedgerView?{protectedLedgerView:expected.protectedLedgerView}:{}),
    ...(hasTerms&&expected.loanTermsTargetDigest?{clarificationProtocol:expected.loanTermsVersion!,clarificationTargetDigest:expected.loanTermsTargetDigest}:{}),
@@ -888,6 +894,10 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(ownedChoiceChildren.has(verified))try{
    if(!await checkedOwnedChoiceLineage(db,verified))return fail('AI_STATE_CHANGED');
    verifiedOwnedChoiceChildren.add(verified);
+   if(ownedChoiceChildren.get(verified)?.record.version===ownedChoiceMerchantResolutionReceiptVersion){
+    if(!protectedLedgerViewsEnabled||!await recognitionProtectedLedgerDatabaseCurrent(db,userId))return fail('AI_STATE_CHANGED');
+    authorizedOwnedMerchantGroups.add(verified);
+   }
   }catch(error){if(error instanceof RecognitionWorkLimit)return fail('AI_STATE_CHANGED');throw error;}
   if(quarterSources.has(verified))try{
    if(!await quarterPredecessorsLive(db,verified))return fail('AI_STATE_CHANGED');

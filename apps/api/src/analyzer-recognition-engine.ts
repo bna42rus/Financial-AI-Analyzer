@@ -132,7 +132,7 @@ export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
   { stage: 'verified_model_deposit_intent'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_presentation'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_synthetic_semantic'; semantic: RecognitionQuotedReply['frame']; taskId: string; sourceProof: ObservedSourceProof } |
-  { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']|'loan_terms_continuation'; sourceProof: ObservedSourceProof } |
+  { stage: 'verified_local_semantic'; semantic: RecognitionSemantic; mode: Meaning['mode']|'loan_terms_continuation'|'owned_merchant_groups'; sourceProof: ObservedSourceProof } |
   ({ stage: 'compiled_plan'; sourceProof: ObservedSourceProof } & Pick<SealedRecognitionPlan, 'plan' | 'planDigest' | 'registryHash' |
     'nodes' | 'bindings' | 'visibleRoots' | 'blocked' | 'pruned'>)
 )>;
@@ -675,7 +675,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     if(runtime.writeOwnedChoiceClarification!==true||runtime.certificate!==null||deploymentScope!=='test')
       throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionOwnedChoiceHttp}=await import('./analyzer-recognition-owned-choice-http.ts');
-    return executeRecognitionOwnedChoiceHttp(context,context.ownedChoice,deadline,beforePublication);
+    return executeRecognitionOwnedChoiceHttp(context,context.ownedChoice,deadline,beforePublication,captureStage);
   }
   if(context.loanTermsC10){
     if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');

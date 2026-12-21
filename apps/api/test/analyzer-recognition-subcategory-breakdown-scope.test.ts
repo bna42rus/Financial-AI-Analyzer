@@ -3,8 +3,10 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {bindRecognitionExpenseCategoryGrant} from '../src/analyzer-recognition-expense-category-publication.ts';
-import {expenseCategoryAdapterVersion} from '../src/analyzer-recognition-read-contract.ts';
+import {bindRecognitionExpenseCategoryGrant,bindRecognitionProtectedSubcategory,expenseCategoryGrantCurrent} from '../src/analyzer-recognition-expense-category-publication.ts';
+import {expenseCategoryAdapterVersion,recognitionProtectedSubcategoryView} from '../src/analyzer-recognition-read-contract.ts';
+import {inspectProtectedLedgerViewStage,potentialProtectedLedgerView,validProtectedLedgerViewExpected} from '../src/analyzer-recognition-protected-ledger-view.ts';
+import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
 import {bindRecognitionSubcategoryBreakdownScope} from '../src/analyzer-recognition-subcategory-breakdown-scope.ts';
 import {expenseSubcategoryTerminalSums,observedExpenseSubcategoryGroups,verifiedExpenseSubcategoryGroupValues} from '../src/analyzer-recognition-subcategory-breakdown-display.ts';
 import {readRecognitionSubcategoryBreakdownPeriod} from '../src/analyzer-recognition-ledger-binding.ts';
@@ -24,7 +26,7 @@ const basis={ownerId:'ledger-owner',generation:'same-generation',chatId:'same-ch
  checkpointHead:null,checkpointMac:null,expenseCategoryAdapter:expenseCategoryAdapterVersion,
  asOf:'2026-12-20T14:00:00.000Z',timezone:'Europe/Moscow',registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash};
 const b=(limit=65536)=>recognitionWorkBudget(1000,()=>0,limit);
-function issue(text:string,current=basis,rows:readonly {name:string;id:string;parentId:string|null;role:'expense'|'income'}[]=categories){
+function issue(text:string,current:JsonObject=basis,rows:readonly {name:string;id:string;parentId:string|null;role:'expense'|'income'}[]=categories){
  const frame={requestId:'same-request',basisDigest:recognitionDigest(current),sourceDigest:recognitionDigest(text)};
  const source=issueRecognitionCatalogSource(frame,text,{catalog:{categories:[...rows],accounts:[],counterparties:[]},
   exactNames:{categories:new Set(rows.map(r=>r.id)),accounts:new Set(),counterparties:new Set()}},b());
@@ -83,6 +85,7 @@ test('same-total swapped buckets, duplicate or omitted terminals and an excluded
  const money=expenseSubcategoryTerminalSums(rows,ids,terminals,scopes,b());
  assert.deepEqual(money,new Map([[one,3000n],[two,3000n],['no_subcategory',2000n]]));
  assert.equal(expenseSubcategoryTerminalSums(rows,ids,terminals.slice(1),scopes,b()),null);
+ assert.equal(expenseSubcategoryTerminalSums(rows,['debit'],terminals.filter(t=>t.operationId==='debit'),scopes,b()),null);
  assert.equal(expenseSubcategoryTerminalSums(rows,ids,[...terminals,terminals[0]!],scopes,b()),null);
  assert.equal(expenseSubcategoryTerminalSums([...rows,rows[0]!],ids,terminals,scopes,b()),null);
  assert.equal(expenseSubcategoryTerminalSums(rows,ids,[...terminals,{operationId:'debit',componentId:'off',allocationId:null}],scopes,b()),null);
@@ -101,4 +104,40 @@ test('same-total swapped buckets, duplicate or omitted terminals and an excluded
  assert.ok(verifiedExpenseSubcategoryGroupValues(redistributed.points.map(x=>({label:x.label,amountMinor:x.values.expenses!})),'8000'));
  assert.equal(observedExpenseSubcategoryGroups(redistributed,'8000',categoryId,internal,money!),null);
  assert.equal(observedExpenseSubcategoryGroups(widget,'8000',categoryId,internal.map(c=>c.id===one?{...c,hidden:true}:c),money!),null);
+});
+
+test('protected breakdown /2 uses a separately issued root proof; /1 and fixture markers cannot attest it',()=>{
+ const {expenseCategoryAdapter:_,...fixtureFree}=basis;
+ const bound={...fixtureFree,protectedLedgerView:recognitionProtectedSubcategoryView};
+ const text='Разбей расходы по подкатегориям категории «Еда вне дома» за октябрь 2026 года';
+ const source=issue(text,bound),grant=bindRecognitionProtectedSubcategory(source,bound,b());
+ assert.ok(grant&&expenseCategoryGrantCurrent(grant,bound));
+ assert.equal(potentialProtectedLedgerView(text),recognitionProtectedSubcategoryView);
+ for(const metric of ['траты','чистые расходы'])assert.equal(potentialProtectedLedgerView(text.replace('расходы',metric)),recognitionProtectedSubcategoryView);
+ assert.equal(potentialProtectedLedgerView(text.replace('расходы','доходы')),null);
+ assert.equal(potentialProtectedLedgerView(text.replace('расходы','валовые расходы')),null);
+ assert.equal(potentialProtectedLedgerView(text.replace(' по подкатегориям категории',' по магазинам категории')),null);
+ assert.equal(bindRecognitionExpenseCategoryGrant(source,bound,b()),null);
+ assert.equal(bindRecognitionProtectedSubcategory(issue(text),basis,b()),null);
+ const crossed={...bound,expenseCategoryAdapter:expenseCategoryAdapterVersion};
+ assert.equal(bindRecognitionProtectedSubcategory(issue(text,crossed),crossed,b()),null);
+ assert.equal(expenseCategoryGrantCurrent({...grant},bound),false);
+ for(const wrong of [text.replace('Еда вне','Еда  вне'),text.replace('Еда вне','Еда вне'),text.replace('Еда','ЕДА'),
+  text.replace('октябрь 2026 года','октябрь'),text.replace('октябрь','декабрь'),text+' и по магазинам'])
+  assert.equal(bindRecognitionProtectedSubcategory(issue(wrong,bound),bound,b()),null,wrong);
+ const expected={protectedLedgerView:recognitionProtectedSubcategoryView,checkpointHead:null,checkpointMac:null,recognitionScopeVersion:1 as const,
+  erasureRevision:'0',globalRevision:0,dataRevision:'8',accessRevision:'3',timezone:'Europe/Moscow'};
+ assert.equal(validProtectedLedgerViewExpected(expected),true);
+ assert.equal(validProtectedLedgerViewExpected({...expected,checkpointHead:'parent',checkpointMac:'a'.repeat(64)}),false);
+ const digest='a'.repeat(64),stage=(output:object)=>({outcomes:[{id:'request',status:'view_ready',output}],execution:null,planDigest:null});
+ const common={version:'cashneuro-recognition-protected-ledger-view/2',view:recognitionProtectedSubcategoryView,frame:source.frame,parent:null,
+  proofDigest:digest,projectionDigest:digest,transactionsDigest:digest,statementFilesDigest:digest};
+ assert.equal(inspectProtectedLedgerViewStage(stage(common),source.frame).status,'protected_view');
+ for(const invalid of [{...common,version:'cashneuro-recognition-protected-ledger-view/1'},{...common,view:'named_expense_category_share'},
+  {...common,groups:[{label:'Лавка',amountMinor:'500'}]},{...common,parent:{head:'other'}}])
+  assert.equal(inspectProtectedLedgerViewStage(stage(invalid),source.frame).status,'invalid');
+ assert.equal(inspectProtectedLedgerViewStage(stage({...common,version:'cashneuro-recognition-protected-ledger-view/1',
+  view:'named_expense_category_share'}),source.frame).status,'protected_view');
+ retireRecognitionExtractionSource(source);
+ assert.equal(expenseCategoryGrantCurrent(grant,bound),false);
 });

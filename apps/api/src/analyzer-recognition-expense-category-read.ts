@@ -6,7 +6,7 @@ import {operationDay} from '../../../packages/finance-core/src/model.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import type {NextRecognitionStoreContext} from './analyzer-next-store.ts';
 import {bindRecognitionExpenseCategoryScope,isIssuedRecognitionExpenseCategoryScope} from './analyzer-recognition-expense-category-scope.ts';
-import {expenseCategoryGrantCurrent} from './analyzer-recognition-expense-category-publication.ts';
+import {expenseCategoryGrantCurrent,isRecognitionProtectedSubcategoryGrant} from './analyzer-recognition-expense-category-publication.ts';
 import type {ExpenseCategoryObservationGrant} from './analyzer-recognition-expense-category-publication.ts';
 import {expenseCategoryQuery} from './analyzer-recognition-expense-subcategory-candidate.ts';
 import {readRecognitionExpenseCategoryPeriod} from './analyzer-recognition-ledger-binding.ts';
@@ -16,13 +16,15 @@ import {withOperationsDatasetGraph} from './operations.ts';
 import {recognitionExpenseCategoryLineage} from './analyzer-recognition-expense-category-lineage.ts';
 import {expenseSubcategoryTerminalSums,observedExpenseSubcategoryGroups} from './analyzer-recognition-subcategory-breakdown-display.ts';
 import type {ExpenseSubcategoryGroup} from './analyzer-recognition-subcategory-breakdown-display.ts';
+import {verifyRecognitionExpensePartitionCoverage} from './analyzer-recognition-top-category-share.ts';
 
 export const expenseCategoryDisplayVersion='cashneuro-recognition-expense-category-display/1';
 type ScopedDisplay=Readonly<{version:typeof expenseCategoryDisplayVersion;quality:'observed';label:string;from:string;through:string;
  count:number;unit:'RUB';totalMinor:string;categoryLabel?:string;groups?:readonly ExpenseSubcategoryGroup[]}>;
-type Context=Pick<NextRecognitionStoreContext,'basis'|'within'|'readRecognitionExtraction'>;
+type Context=Pick<NextRecognitionStoreContext,'basis'|'within'|'readRecognitionExtraction'|'readExactLedgerCalendar'>;
+type ExactBreakdownProof=Readonly<{windowDigest:string;terminalsDigest:string;fileDigest:string}>;
 type Selection=Parameters<ObserveExpenseCategoryContributors>[0];
-const unavailable=(reason:'source_unproved'|'category_unavailable'|'calendar_unverified'|'amount_unverified'|'selection_unverified'|'work_limit')=>
+const unavailable=(reason:'source_unproved'|'category_unavailable'|'calendar_unverified'|'amount_unverified'|'selection_unverified'|'coverage_unverified'|'work_limit')=>
  freezeRecognitionValue({status:'unavailable' as const,reason});
 const dayMs=86_400_000;
 const amount=/^-?[1-9][0-9]{0,62}$(?![\s\S])/u;
@@ -32,7 +34,7 @@ const civilDay=/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$(?![\s\S])/u;
  * no route, C10 signing, coverage or Ref authority here. Only the matching
  * issued grant can reuse prebound proof; a test diagnostic may bind anew. */
 export async function readRecognitionExpenseCategory(context:Context,budget:RecognitionWorkBudget,grant?:ExpenseCategoryObservationGrant):Promise<
- ReturnType<typeof unavailable>|Readonly<{status:'observed';display:ScopedDisplay;dependencies:readonly string[];statementFiles:readonly string[];contributors:readonly string[];queryDigest:string}>>{
+ ReturnType<typeof unavailable>|Readonly<{status:'observed';display:ScopedDisplay;dependencies:readonly string[];statementFiles:readonly string[];contributors:readonly string[];queryDigest:string;exactBreakdown?:ExactBreakdownProof}>>{
  const {basis}=context,{ownerId,generation,dataRevision,accessRevision,asOf,timezone}=basis;
  if(typeof ownerId!=='string'||!ownerId||typeof generation!=='string'||!pgRevision(dataRevision)||
     !pgRevision(accessRevision)||typeof asOf!=='string'||typeof timezone!=='string')return unavailable('source_unproved');
@@ -100,21 +102,39 @@ export async function readRecognitionExpenseCategory(context:Context,budget:Reco
     {categoryId:category.id,...range},budget):null;
    const groups=partition?observedExpenseSubcategoryGroups(result,sum,category.id,dataset.state.categories,partition):null;
    if(breakdown&&!groups)return unavailable('selection_unverified');
-   const dependencies=recognitionExpenseCategoryLineage(selected.operationIds,selected.terminals,graph.links,dataset.state.links,budget);
+   const protectedView=grant&&isRecognitionProtectedSubcategoryGrant(grant);
+   const covered=protectedView&&await verifyRecognitionExpensePartitionCoverage(context,db,ownerId,range,dataset,graph,selected,live,budget);
+   if(protectedView&&(!covered||covered.status!=='verified'))return unavailable('coverage_unverified');
+   const dependencies=covered&&covered.status==='verified'?covered.transactions:
+    recognitionExpenseCategoryLineage(selected.operationIds,selected.terminals,graph.links,dataset.state.links,budget);
    if(!dependencies)return unavailable('selection_unverified');
-   const files=new Set<string>(),outstanding=new Set(dependencies);
-   for(const operation of dataset.operations){
-    budget.tick();
-    if(!outstanding.delete(operation.id))continue;
-    for(const imported of operation.imports??[]){
-     budget.tick();files.add(imported.fileId);
-     if(files.size>1000)return unavailable('selection_unverified');
+   let statementFiles:readonly string[],exactBreakdown:ExactBreakdownProof|undefined;
+   if(covered&&covered.status==='verified'){
+    statementFiles=covered.retirementStatementFiles;
+    budget.tick(statementFiles.length);
+    const active=await db.query(`SELECT f.id FROM finance.ingestion_file f JOIN finance.ingestion_batch b
+     ON (b.user_id,b.id)=(f.user_id,f.batch_id) WHERE f.user_id=$1 AND f.id=ANY($2::uuid[]) AND b.generation=$3
+     AND NOT f.blocked AND f.cancelled_at IS NULL AND b.status IN ('completed','partial') ORDER BY f.id FOR SHARE OF f,b`,[ownerId,statementFiles,generation]);
+    if(active.rowCount!==statementFiles.length||!live())return unavailable('coverage_unverified');
+    exactBreakdown={windowDigest:covered.windowDigest,terminalsDigest:recognitionDigest(selected.terminals),
+     fileDigest:recognitionDigest(covered.attestedStatementFiles)};
+   }else{
+    const files=new Set<string>(),outstanding=new Set(dependencies);
+    for(const operation of dataset.operations){
+     budget.tick();
+     if(!outstanding.delete(operation.id))continue;
+     for(const imported of operation.imports??[]){
+      budget.tick();files.add(imported.fileId);
+      if(files.size>1000)return unavailable('selection_unverified');
+     }
     }
+    if(outstanding.size)return unavailable('selection_unverified');
+    statementFiles=[...files].sort();
    }
-   if(outstanding.size)return unavailable('selection_unverified');
    const display:ScopedDisplay={version:expenseCategoryDisplayVersion,quality:'observed',label:(subcategory??category).name,...(subcategory?{categoryLabel:category.name}:{}),
     ...range,count:analysis.count,unit:'RUB',totalMinor:sum,...(groups?{groups}:{})};
-   return freezeRecognitionValue({status:'observed' as const,display,dependencies,statementFiles:[...files].sort(),contributors:[...selected.operationIds].sort(),queryDigest:recognitionDigest(query)});
+   return freezeRecognitionValue({status:'observed' as const,display,dependencies,statementFiles,contributors:[...selected.operationIds].sort(),
+    queryDigest:recognitionDigest(query),...(exactBreakdown?{exactBreakdown}:{})});
   }));
  }catch(error){if(error instanceof RecognitionWorkLimit)return unavailable('work_limit');throw error;}
 }

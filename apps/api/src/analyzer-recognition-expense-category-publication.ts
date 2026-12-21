@@ -16,7 +16,7 @@ import {verifiedExpenseSubcategoryGroupValues} from './analyzer-recognition-subc
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import type {NextRecognitionStaged} from './analyzer-next-store.ts';
-import {expenseCategoryAdapterVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {expenseCategoryAdapterVersion,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 import {activeRecognitionCategoryChildren,bindRecognitionCategoryChildren,categoryChildrenGrantCurrent,categoryChildrenNodeId,
@@ -58,7 +58,25 @@ export const isCategoryChildrenGrant=(g:ExpenseCategoryGrant):g is CategoryChild
 export const isCategoryOriginGrant=(g:ExpenseCategoryGrant):g is CategoryOriginGrant=>g.proof.kind==='origin';
 export const isOperationDatesGrant=(g:ExpenseCategoryGrant):g is OperationDatesGrant=>g.proof.kind==='dates';
 export const isRefundOriginGrant=(g:ExpenseCategoryGrant):g is RefundOriginGrant=>g.proof.kind==='refund-origin';
-const grants=new WeakSet<ExpenseCategoryObservationGrant>();
+const grants=new WeakMap<ExpenseCategoryObservationGrant,'fixture'|'protected_subcategory'>();
+function bindBreakdown(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
+ groups:ExpenseSubcategoryBreakdownScope,kind:'fixture'|'protected_subcategory'){
+ const period=readRecognitionSubcategoryBreakdownPeriod(source,basis,groups,budget);
+ if(!period)return null;
+ const grant:ExpenseCategoryObservationGrant=freezeRecognitionValue({source,scope:{category:groups.category},proof:{kind:'breakdown',value:groups},period,
+  node:nodeFor(groups.category.id,period,undefined,true)});
+ grants.set(grant,kind);
+ return grant;
+}
+/** Only the scoped vocabulary survives the transition from fixture observation to
+ * a protected view. A caller cannot turn the fixture grant into this proof. */
+export function bindRecognitionProtectedSubcategory(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(basis.protectedLedgerView!==recognitionProtectedSubcategoryView||Object.hasOwn(basis,'expenseCategoryAdapter')||
+    basis.checkpointHead!==null||basis.checkpointMac!==null||basis.certificate!==recognitionDigest(null))return null;
+ const groups=bindRecognitionSubcategoryBreakdownScope(source,basis,budget);
+ return groups&&bindBreakdown(source,basis,budget,groups,'protected_subcategory');
+}
+export const isRecognitionProtectedSubcategoryGrant=(g:ExpenseCategoryObservationGrant)=>grants.get(g)==='protected_subcategory';
 export const expenseCategoryObservationKind=(leaf:boolean,breakdown=false)=>breakdown?
  {locator:expenseSubcategoryBreakdownLocator,flow:'expense_subcategory_breakdown'}:leaf?{locator:expenseSubcategoryLocator,flow:'expense_subcategory_observation'}:
  {locator:expenseCategoryLocator,flow:'expense_category_observation'};
@@ -76,12 +94,9 @@ export function bindRecognitionExpenseCategoryGrant(source:RecognitionExtraction
  const leaf=source.evidence.syntax.length===2?bindRecognitionExpenseSubcategoryCandidate(source,basis,budget):null;
  const groups=source.evidence.syntax.length===1&&source.evidence.lexical.some(x=>x.kind==='enum'&&x.key==='analysis.grouping.subcategory')?
   bindRecognitionSubcategoryBreakdownScope(source,basis,budget):null;
+ if(groups)return bindBreakdown(source,basis,budget,groups,'fixture');
  let grant:ExpenseCategoryObservationGrant;
- if(groups){
-  const period=readRecognitionSubcategoryBreakdownPeriod(source,basis,groups,budget);if(!period)return null;
-  grant=freezeRecognitionValue({source,scope:{category:groups.category},proof:{kind:'breakdown',value:groups},period,
-   node:nodeFor(groups.category.id,period,undefined,true)});
- }else if(leaf){
+ if(leaf){
   const {scope:s,period}=leaf;
   if(!labelOK(s.categoryName)||!labelOK(s.subcategoryName))return null;
   grant=freezeRecognitionValue({source,scope:{category:{id:s.categoryId,name:s.categoryName},subcategory:{id:s.subcategoryId,name:s.subcategoryName}},
@@ -91,14 +106,17 @@ export function bindRecognitionExpenseCategoryGrant(source:RecognitionExtraction
   if(!scope||!period)return null;
   grant=freezeRecognitionValue({source,scope:{category:scope.category},proof:{kind:'category',value:scope},period,node:nodeFor(scope.category.id,period)});
  }
- grants.add(grant);return grant;
+ grants.set(grant,'fixture');return grant;
 }
 export function expenseCategoryGrantCurrent(g:ExpenseCategoryGrant,basis:JsonObject){
  if(isCategoryChildrenGrant(g))return categoryChildrenGrantCurrent(g,basis);
  if(isCategoryOriginGrant(g))return categoryOriginGrantCurrent(g,basis);
  if(isOperationDatesGrant(g))return operationDatesGrantCurrent(g,basis);
  if(isRefundOriginGrant(g))return refundOriginGrantCurrent(g,basis);
- return grants.has(g)&&basis.expenseCategoryAdapter===expenseCategoryAdapterVersion&&
+ const origin=grants.get(g);
+ if(origin==='protected_subcategory')return g.proof.kind==='breakdown'&&basis.protectedLedgerView===recognitionProtectedSubcategoryView&&
+  !Object.hasOwn(basis,'expenseCategoryAdapter')&&isIssuedRecognitionSubcategoryBreakdownScope(g.proof.value,g.source,basis);
+ return origin==='fixture'&&basis.expenseCategoryAdapter===expenseCategoryAdapterVersion&&
   (g.proof.kind==='breakdown'?isIssuedRecognitionSubcategoryBreakdownScope(g.proof.value,g.source,basis):
    g.proof.kind==='subcategory'?isIssuedRecognitionExpenseSubcategoryScope(g.proof.value,g.source,basis):
    isIssuedRecognitionExpenseCategoryScope(g.proof.value,g.source,basis));

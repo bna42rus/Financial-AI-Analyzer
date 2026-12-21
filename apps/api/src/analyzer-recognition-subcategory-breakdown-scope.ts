@@ -1,6 +1,7 @@
-import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {bindRecognitionCatalogNames,isRecognitionCatalogExpenseRoot} from './analyzer-recognition-entity-source.ts';
+import {extractRecognitionEvidence} from './analyzer-recognition-extraction.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
@@ -13,8 +14,20 @@ export type ExpenseSubcategoryBreakdownScope=Readonly<{frame:RecognitionSourceFr
 const issued=new WeakMap<ExpenseSubcategoryBreakdownScope,RecognitionExtractionSource>();
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u;
 const space=/[ \t\u00a0\u202f]/u,spaces=/^[ \t\u00a0\u202f]+$/u;
+const groupedSurface=/[ \t\u00a0\u202f]+по[ \t\u00a0\u202f]+подкатегориям[ \t\u00a0\u202f]+категории[ \t\u00a0\u202f]+[«„“"]/iu;
 const directive=/^[ \t\u00a0\u202f]*(?:(?:покажи(?:те)?|разбей(?:те)?|сгруппируй(?:те)?|выведи(?:те)?)[ \t\u00a0\u202f]+)?$/iu;
 const normalized=(value:string)=>value.toLocaleLowerCase('ru-RU').replace(/[ \t\u00a0\u202f]+/gu,' ');
+// A cheap structural admission hint. Read only the bounded metric prefix with
+// the registered dictionary, not a second catalog or a list of example phrases.
+export function potentialRecognitionSubcategoryBreakdown(value:string){
+ if(value.length>512)return false;
+ const group=groupedSurface.exec(value);
+ if(!group||group.index<1||group.index>128)return false;
+ const prefix=value.slice(0,group.index),budget=recognitionWorkBudget(performance.now()+100,()=>performance.now(),4096);
+ const {lexical,incomplete}=extractRecognitionEvidence(prefix,{basisDigest:'',complete:true,entities:[]},'',budget);
+ const choices=lexical.filter(x=>x.kind==='metric'&&!x.quoted&&x.end===prefix.length&&directive.test(prefix.slice(0,x.start)));
+ return !incomplete.length&&choices.length===1&&choices[0]?.key==='expenses';
+}
 function current(source:RecognitionExtractionSource,basis:JsonObject){
  return isIssuedRecognitionExtractionSource(source)&&source.frame.basisDigest===recognitionDigest(basis)&&
   basis.globalScope==='unfiltered'&&recognitionHasUnfilteredLedgerScope(basis)&&

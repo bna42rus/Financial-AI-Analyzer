@@ -3,11 +3,12 @@ import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} fr
 import {pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject} from './analyzer-recognition-wire.ts';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
 export const recognitionLedgerOutputChoiceVersion='cashneuro-recognition-ledger-output-choice/1' as const;
 export const recognitionOperationListMaxDays=366;
 export type RecognitionLedgerOutputChoiceSelector=Readonly<{metric:'expenses'|'income';period:Readonly<{start:string;end:string}>}>;
-export type RecognitionLedgerOutputSelection='total'|'rows';
+export type RecognitionLedgerOutputSelection='total'|'rows'|'merchant_groups';
 export const recognitionLedgerOutputChoiceRowsNotice='ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED';
 const invalidChars=/[\r\n\v\f\p{Cf}]/u;
 const h='[ \\t\\u00a0\\u202f]';
@@ -50,6 +51,14 @@ export function bindRecognitionLedgerOutputChoiceOpening(source:RecognitionExtra
 export function classifyRecognitionLedgerOutputChoiceReply(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionLedgerOutputSelection|null{
  try{
   if(source.evidence.text.length>64||!intact(source,basis,budget))return null;
+  if(basis.ownedChoiceMerchantGroups===true){
+   const {text,lexical,numbers,wordNumbers}=source.evidence,request=ledgerMerchantRegroupSource(text);
+   // No population/result exists yet: an explicit prior sum, subset,
+   // single merchant, comparison or extra modifier cannot be implied.
+   return request&&!request.target&&!numbers.length&&!wordNumbers.length&&lexical.some(x=>
+    x.kind==='enum'&&x.key==='analysis.grouping.merchant'&&x.start===request.dimension.start&&x.end===request.dimension.end)?
+     'merchant_groups':null;
+  }
   const group=outputReply.exec(source.evidence.text)?.groups;
   return group?.total?'total':group?.rows?'rows':null;
  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}

@@ -57,19 +57,19 @@ export function expenseSubcategoryTerminalSums(
  for(const o of operations){
   budget.tick();
   const expected=byOperation.get(o.id);
-  if(!expected)continue;
   const day=operationDay(o.date);
-  if(!expected.size||day<scope.from||day>scope.through)return null;
+  if(day<scope.from||day>scope.through){if(expected)return null;continue;}
+  if(expected&&!expected.size)return null;
   for(const p of o.parts){
    budget.tick();
    if(!p.included||p.categoryId!==scope.categoryId||!metricMatches('expenses',p,o))continue;
-   if(!expected.delete(terminalKey(p)))return null;
+   if(!expected?.delete(terminalKey(p)))return null;
    const bucket=p.subcategoryId??missing;
    money.set(bucket,(money.get(bucket)??0n)+metricAmount('expenses',p,o));
    if(money.size>expenseSubcategoryBreakdownCap)return null;
   }
-  if(expected.size)return null;
-  seenOperations++;
+  if(expected?.size)return null;
+  if(expected)seenOperations++;
  }
  return seenOperations===byOperation.size?money:null;
 }

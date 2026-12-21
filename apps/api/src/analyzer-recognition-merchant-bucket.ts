@@ -9,7 +9,7 @@ import {calculateAnalyzerQuery} from './analyzer.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {recognitionLedgerCategoryMetadata,recognitionMerchantCaptionCoverage,verifiedCategoryLedgerDisplay} from './analyzer-recognition-ledger-category.ts';
 import {hasLedgerMerchantRegroup,verifiedStandaloneLedgerGroupParent} from './analyzer-recognition-ledger-regroup.ts';
-import {isAuthenticatedRecognitionPublication} from './analyzer-recognition-publication-reader.ts';
+import {isAuthenticatedRecognitionPublication,isAuthorizedOwnedMerchantGroupPublication} from './analyzer-recognition-publication-reader.ts';
 import type {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
 import {readRecognitionLedgerRows,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
@@ -31,7 +31,7 @@ const ordered=(a:Portion,b:Portion)=>a.day===b.day?BigInt(a.contributionMinor)<B
 /** A verified merchant display may be standalone or the known current regroup.
  * Do not interpret standalone legacy shapes, a historical overlay, a partial
  * partition, a period edit or an arbitrary older head as detail authority. */
-export function merchantBucketParent(prior:Parent){
+export function merchantBucketParent(prior:Parent,allowOwnedWholeReport=false){
  const {stored:{staged,reply},expected,recordedBasis:b}=prior;
  const e=staged.execution,root=e?.outputs[0],entry=root?.outputs[0],node=staged.outcomes[0]?.nodes?.[0];
  const rows=node&&readRecognitionLedgerRows(node.conditions?.rows);
@@ -54,7 +54,9 @@ export function merchantBucketParent(prior:Parent){
   !same(proof.query.filter,{from:window.from,through:window.through})||
   entry.fact.provenance.queryDigest!==recognitionDigest(proof.query)||
   ['result','widget','proposal','report','operationList','calculation','merchantBucketDetail'].some(k=>Object.hasOwn(reply.answer,k)))return null;
- if(hasLedgerMerchantRegroup(staged)){
+ if(allowOwnedWholeReport&&isAuthorizedOwnedMerchantGroupPublication(prior)){
+  if(expected.ownedChoiceMerchantGroups!==true||!expected.ownedChoiceTargetDigest)return null;
+ }else if(hasLedgerMerchantRegroup(staged)){
   // The actual publication reader, not this structural check, reopened the
   // precise prior source and checked the sealed equality of its population.
   if(typeof expected.checkpointHead!=='string'||typeof expected.checkpointMac!=='string')return null;

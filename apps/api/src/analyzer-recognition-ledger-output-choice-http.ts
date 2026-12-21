@@ -11,6 +11,9 @@ import type {RecognitionHttpStageObservation} from './analyzer-recognition-engin
 import {recognitionStepDescriptor,type SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
 import type {RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
 import type {NextRecognitionPublicationContext} from './analyzer-next-store.ts';
+import {compareRecognitionCoverage} from './analyzer-recognition-coverage.ts';
+import {ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
+import {decodeRecognitionSemantic} from './analyzer-recognition-wire.ts';
 import {freezeRecognitionValue,recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
 import {HttpError} from './types.ts';
 
@@ -39,14 +42,16 @@ export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecog
   (!standalone||selection==='rows'&&basis.ownedChoiceStandalone===true&&basis.checkpointHead===null&&basis.checkpointMac===null&&
     !Object.hasOwn(basis,'ownedChoiceTargetDigest')&&same(draft.frame,source.frame))&&
   isIssuedRecognitionExtractionSource(source)&&source.frame.basisDigest===recognitionDigest(basis)&&performance.now()<deadline;
- if(!live()||!accountsDigest||!isRecognitionLedgerOutputChoiceSelector(selector)||(selection!=='rows'&&selection!=='total'))return incompatible();
+ if(!live()||!accountsDigest||!isRecognitionLedgerOutputChoiceSelector(selector)||(selection!=='rows'&&selection!=='total'&&selection!=='merchant_groups'))return incompatible();
  const {requestId,sourceDigest,basisDigest}=source.frame;
  const proofFrame=(f:{requestId:string;sourceDigest:string;basisDigest:string})=>
   f.requestId===requestId&&f.sourceDigest===sourceDigest&&f.basisDigest===basisDigest;
  const node=freezeRecognitionValue(recognitionLedgerOutputChoiceNode(selector,selection));
- const ownKey=recognitionExecutionKey(node),total=selection==='total'?recognitionLedgerExecutionPorts(context):undefined;
+ const ownKey=recognitionExecutionKey(node),total=selection!=='rows'?recognitionLedgerExecutionPorts(context):undefined;
  const ticket=Object.freeze({});
  let claimed=false,active:SealedRecognitionPlan|undefined;
+ type SemanticStage=Extract<RecognitionHttpStageObservation,{stage:'verified_local_semantic'}>;
+ let merchantProof:SemanticStage|undefined;
  let rowProof:Readonly<{plan:SealedRecognitionPlan;receipt:Receipt;dependencies:Dependencies}>|undefined;
  const current=async()=>{
   if(!live())return false;
@@ -96,6 +101,34 @@ export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecog
     const proof=bindRecognitionExplicitOperationList(source,basis,budget);
     if(!proof||proof.claimsDigest!==grant.draft.claimsDigest||!same(proof.selector,selector)||!same(grant.draft.selector,selector))return incompatible();
    }else if(classifyRecognitionLedgerOutputChoiceReply(source,basis,budget)!==selection)return incompatible();
+   if(selection==='merchant_groups'){
+    const parsed=ledgerMerchantRegroupSource(source.evidence.text);
+    if(!parsed||parsed.target||standalone)return incompatible();
+    // Decode at the real binding stage. The only physical modification is
+    // the grouping named in this reply; period/metric come from the rebuilt
+    // signed opening and cannot change in the Semantic or in its C09 node.
+    const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id:node.id,action:node.action,subject:node.subject,
+     operation:node.operation,parameters:node.parameters,conditions:node.conditions}]}));
+    const task=semantic.tasks[0]!,common={branch:node.id,owner:'ledger',polarity:'positive' as const,scope:'known_workspace_accounts',unit:null};
+    const grouping={...common,kind:'parameter' as const,path:['parameters','analysis.grouping'],role:'partition_by_merchant',normalized:'merchant'};
+    const obligations=[{id:'merchant-only',atom:grouping,...parsed.dimension}];
+    const authorized=[
+     {occurrence:'unchanged-period',kind:'authorized_context' as const,atom:{...common,kind:'condition' as const,path:['conditions','rows'],
+      role:'unchanged_period',normalized:{field:'period',op:'eq',value:grant.parent.draft.version===recognitionLedgerOutputChoiceVersion?grant.parent.draft.selector.period:null}}},
+     {occurrence:'unchanged-metric',kind:'authorized_context' as const,atom:{...common,kind:'parameter' as const,path:['parameters','analysis.metric'],
+      role:'unchanged_metric',normalized:grant.parent.draft.version===recognitionLedgerOutputChoiceVersion?grant.parent.draft.selector.metric:null}}];
+    if(compareRecognitionCoverage({original:source.evidence.text,obligations,origins:authorized,claims:[
+     {occurrence:'merchant-only',atom:{...grouping,normalized:(task.parameters as JsonObject)['analysis.grouping']!},sourceObligations:['merchant-only']},
+     {occurrence:'unchanged-period',atom:{...authorized[0]!.atom,normalized:(task.conditions as JsonObject).rows!}},
+     {occurrence:'unchanged-metric',atom:{...authorized[1]!.atom,normalized:(task.parameters as JsonObject)['analysis.metric']!}}],
+     issues:[],hard:{schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',
+      presentation:'pass',effects:'pass'},grammarComplete:true,model:false,readOnlyInterpretation:true,materialAlternative:false},budget).proof!=='true')
+      return incompatible();
+    const sourceProof={expectedTask:task,obligations,node};
+    merchantProof={stage:'verified_local_semantic',mode:'owned_merchant_groups',requestId,sourceDigest,basisDigest,
+     semantic,sourceProof,sourceProofs:[sourceProof]};
+    observeStages?.(merchantProof);
+   }
    return {sourceDigest,basisDigest,partition:'exact_partition',branches:[{id:node.id,nodes:[node],facts:{origin:'local',access:'allowed',proof:'true',
     sourceIntact:true,proofPossible:true,schemaOK:true,catalogComplete:true,representable:'true',action:node.action,modelPermitted:false,effect:false}}]};
   },
@@ -110,7 +143,13 @@ export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecog
   execution:t=>({
    current,claimExecution:async plan=>{
     if(t!==ticket||active||!proofFrame(plan)||!same(plan.nodes,[node])||!await current()||!await accountsCurrent())return false;
-    active=plan;return true;
+    active=plan;
+    if(merchantProof&&observeStages){
+     const {registryHash,plan:p,planDigest,nodes,bindings,visibleRoots,blocked,pruned}=plan;
+     observeStages({stage:'compiled_plan',requestId,sourceDigest,basisDigest,registryHash,plan:p,planDigest,nodes,bindings,visibleRoots,
+      blocked,pruned,sourceProof:merchantProof.sourceProof,sourceProofs:merchantProof.sourceProofs});
+    }
+    return true;
    },
    validateMaterialized:async (step,d,sources,plan)=>live()&&plan===active&&d.key===ownKey&&d.owner==='ledger'&&
     !sources.length&&same(step,plan.plan.steps[0]),

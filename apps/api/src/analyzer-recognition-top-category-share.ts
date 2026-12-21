@@ -130,8 +130,9 @@ export function topCategoryShareDisplayRate(topMinor:bigint,totalMinor:bigint){
 }
 
 type GraphSnapshot=Parameters<Parameters<typeof withOperationsDatasetGraph>[2]>;
-async function verifyExpenseCategoryUniverse(context:Context,db:PoolClient,ownerId:string,range:ReturnType<typeof rangeOf>,
- dataset:GraphSnapshot[0],graph:GraphSnapshot[1],observed:Pick<CategoryUniverse,'operationIds'|'terminals'>,live:()=>boolean,budget:RecognitionWorkBudget){
+export async function verifyRecognitionExpensePartitionCoverage(context:Pick<Context,'readExactLedgerCalendar'>,db:PoolClient,ownerId:string,range:ReturnType<typeof rangeOf>,
+ dataset:GraphSnapshot[0],graph:GraphSnapshot[1],observed:{operationIds:readonly string[];terminals:Parameters<typeof recognitionExpenseCategoryLineage>[1]},
+ live:()=>boolean,budget:RecognitionWorkBudget){
  const exact=context.readExactLedgerCalendar&&await context.readExactLedgerCalendar(db,range,dataset,
   await readStatementCoverageWithLineage(db,ownerId,dataset,range));
  if(!live())return unavailable('source_unproved');
@@ -186,7 +187,7 @@ export async function readRecognitionTopCategoryShare(context:Context,budget:Rec
    const observed=inspectTopCategorySharePartition(scope,dataset.operations,dataset.state,new Date(now),timezone,budget);
    if(!observed)return unavailable('partition_unverified');
    if(observed.assessment.kind==='undefined_ratio')return unavailable(observed.assessment.reason);
-   const checked=await verifyExpenseCategoryUniverse(context,db,ownerId,range,dataset,graph,observed,live,budget);
+   const checked=await verifyRecognitionExpensePartitionCoverage(context,db,ownerId,range,dataset,graph,observed,live,budget);
    if(checked.status!=='verified')return checked;
    const math=observed.assessment.math,metric:Metric=scope.metric;
    const rate=topCategoryShareDisplayRate(BigInt(math.topMinor),BigInt(math.totalMinor));
@@ -264,7 +265,7 @@ export async function readRecognitionNamedCategoryShare(context:Context&{environ
      return unavailable('partition_unverified');
    if(snapshot.groups.some(g=>BigInt(g.amountMinor)<0n))return unavailable('negative_net_group');
    if(denominator<=0n)return unavailable('nonpositive_denominator');
-   const checked=await verifyExpenseCategoryUniverse(context,db,ownerId,range,dataset,graph,snapshot,live,budget);
+   const checked=await verifyRecognitionExpensePartitionCoverage(context,db,ownerId,range,dataset,graph,snapshot,live,budget);
    if(checked.status!=='verified')return checked;
    const files=checked.retirementStatementFiles;
    budget.tick(files.length);

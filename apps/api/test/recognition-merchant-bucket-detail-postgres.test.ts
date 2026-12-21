@@ -309,7 +309,9 @@ test('protected ledger views retain exact category share, merchant and total con
  assert.equal(openingAnswer.answer.notice?.code,'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED');
  assert.equal(openingAnswer.result.planDigest,null);
  const unconfirmedRegroup={...openingChoice,id:randomUUID(),text:'А теперь по магазинам?'};
- assert.equal((await post(api,'/finance/analyzer-task',unconfirmedRegroup,mine.cookie)).status,409);
+ const incompleteChoice=await fresh('Покажи расходы за март 2024 года');
+ assert.equal((await run(incompleteChoice)).answer.notice?.code,'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED');
+ assert.equal((await post(api,'/finance/analyzer-task',{...incompleteChoice,id:randomUUID(),text:unconfirmedRegroup.text},mine.cookie)).status,409);
  const confirmed={...openingChoice,id:randomUUID(),text:'Общую сумму'};
  const sumAnswer=await run(confirmed);
  assert.equal(sumAnswer.result.status,'ok');assert.equal(sumAnswer.answer.analysis?.sum,'164999');

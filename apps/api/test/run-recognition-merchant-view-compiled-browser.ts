@@ -36,6 +36,13 @@ const task='/finance/analyzer-task',state='/finance/analyzer-state',chat='/finan
 const archived='docs/architecture/analyzer-v2/fixtures/standard-ledger-deep-analytics.json';
 const pinned='4c1b2687eabaf024d022f52d704d2d3547c2764df9d54d0301cc2b2f906cdfdb';
 const archivedId='merchant-and-drilldown-baseline';
+const october=[
+ ['2026-10-02','Магазин A','240000','2 400,00'],
+ ['2026-10-05','Такси C','60000','600,00'],
+ ['2026-10-08','Магазин B','160000','1 600,00'],
+ ['2026-10-11','Кафе D','100000','1 000,00'],
+ ['2026-10-22','Связь E','50000','500,00'],
+] as const;
 const normalized=(value:string)=>value.replace(/[\u00a0\u202f]/gu,' ');
 const noStore=(headers:Record<string,string>)=>/\bno-store\b/u.test(headers['cache-control']??'');
 const at=(origin:string,path:string,method='POST')=>(r:Response)=>r.request().method()===method&&new URL(r.url()).origin===origin&&new URL(r.url()).pathname===path;
@@ -106,7 +113,12 @@ async function run(){
    await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense')",[owner.id,collidingCategory,shop]);
    await editFinance(db,owner.id,{actionId:randomUUID(),generation:updated.generation,revision:updated.revision,
     intent:{kind:'operation',id:jan.transactionIds[2]!,patch:{role:'expense',categoryId:collidingCategory,subcategoryId:null}}});
-   return {jan,generation:w.generation,accounts:w.accounts.map(a=>a.id),collidingCategory};
+   // Populate the archived October slot independently on the same D43 owner.
+   // The amounts and five civil dates mirror its expense rows, but account
+   // distributions and the separate certificate are authored diagnostics.
+   const oct=await seedSyntheticMetricStatementWindow(db,owner.id,cert,{from:'2026-10-01',through:'2026-10-31',day:'2026-10-15'},'all',
+    october.map(([civilDay,merchantText,minor])=>({...entry('purchase',merchantText,'-'+minor),civilDay})));
+   return {jan,oct,generation:w.generation,accounts:w.accounts.map(a=>a.id),collidingCategory};
   });
   const constrainedMoney=await syntheticCreditProtectedState(pg,'browser-neutral-context');
   let app:Awaited<ReturnType<typeof createServer>>|undefined,foreignApp:typeof app,currentForeign=false;
@@ -173,17 +185,20 @@ async function run(){
    assert.equal(r.status(),200);const chatIds=await r.json() as {id:string;chatEpoch:string};
    await expect(articles).toHaveCount(0);return chatIds;
   };
-  const submit=async(text:string,c:{id:string;chatEpoch:string},count:number,status=200)=>{
+  const submit=async(text:string,c:{id:string;chatEpoch:string},count:number,status:number|'archived-unmodified'=200)=>{
    const composer=page.getByLabel('Ваш финансовый вопрос',{exact:true}),send=page.getByRole('button',{name:'Отправить вопрос',exact:true});
    await composer.fill(text);await expect(send).toBeEnabled();
    const [r]=await Promise.all([page.waitForResponse(at(api,task)),profile==='mobile'?send.tap():send.click()]);
    posts++;const b=r.request().postDataJSON() as Body,reply=await r.json() as NextRecognitionPublicationReply&{code?:string};
-   assert.equal(r.status(),status,JSON.stringify(reply));assert.ok(noStore(await r.allHeaders()));
+   const actual=r.status();assert.ok(noStore(await r.allHeaders()));
+   if(status==='archived-unmodified')assert.ok(actual===200||actual===409,JSON.stringify(reply));
+   else assert.equal(actual,status,JSON.stringify(reply));
    assert.equal(b.chatId,c.id);assert.equal(b.chatEpoch,c.chatEpoch);assert.equal(b.generation,data.generation);assert.equal(b.text,text);
-   await expect(page.locator('[data-pending-question]')).toHaveCount(0);await expect(articles).toHaveCount(count);
-   if(status!==200){assert.equal(reply.answer,undefined);return {b,reply};}
+   await expect(page.locator('[data-pending-question]')).toHaveCount(0);
+   await expect(articles).toHaveCount(status==='archived-unmodified'&&actual===409?count-1:count);
+   if(actual!==200){assert.equal(reply.answer,undefined);return {b,reply,actual};}
    assert.equal(reply.id,b.id);assert.equal(reply.result.understandingCalls,0);assert.ok(!reply.result.replayed&&!reply.result.historical);
-   return {b,reply};
+   return {b,reply,actual};
   };
   const post=async(p:Page,path:string,payload:unknown)=>p.evaluate(async({url,payload})=>{
    const r=await fetch(url,{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
@@ -199,14 +214,120 @@ async function run(){
    return (r.body as Book).chats.find(c=>c.id===b.chatId)?.messages.find(m=>m.id===b.id);
   };
   const checkArchive=async()=>{
-   const p=await newChat(),first=scenario.turns[0]!,opening=await submit(first.text,p,1);
+   const p=await newChat(),[first,second,third]=scenario.turns as [typeof scenario.turns[number],typeof scenario.turns[number],typeof scenario.turns[number]];
+   const opening=await submit(first.text,p,1);
    assert.equal(opening.reply.answer.notice?.code,'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED');
    assert.equal(opening.reply.result.planDigest,null);assert.equal(opening.reply.answer.analysis,undefined);
-   const premature=await submit(scenario.turns[1]!.text,p,1,409);
-   assert.ok(['AI_STATE_CHANGED','ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE'].includes(premature.reply.code??''));
-   return {id:scenario.id,fixtureSha256:pinned,originalOpening:'SIGNED_CLARIFICATION_ONLY',
-    originalGrouping:'UNCONFIRMED_REFUSED_409',originalGroupingCode:premature.reply.code,originalThird:'HELD_NOT_SUBMITTED',matchingFrozenFields:'NOT_GRADED',
+   const report={id:scenario.id,fixtureSha256:pinned,originalOpening:'SIGNED_CLARIFICATION_ONLY',
+    certifiedOctoberFiles:data.oct.seeds.length,matchingFrozenFields:'NOT_GRADED',
     openingVisibleMismatches:evaluateChecks(opening.reply,first.checks).map(x=>x.check)};
+   const h=async()=>(await pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[owner.id,p.id])).rows[0]?.conversation;
+   assert.equal((await h())?.head,opening.b.id);
+   const grouped=await submit(second.text,p,2,'archived-unmodified');
+   if(grouped.actual===409){
+    assert.equal(grouped.reply.code,'ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+    assert.equal((await h())?.head,opening.b.id);
+    assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[owner.id,grouped.b.id])).rowCount,0);
+    return {...report,originalGrouping:'UNCONFIRMED_REFUSED_409',originalGroupingCode:grouped.reply.code,originalThird:'HELD_NOT_SUBMITTED',insertedTotalReply:false};
+   }
+   const a=grouped.reply.answer,status=grouped.reply.result;
+   assert.equal(status.status,'ok');assert.match(status.planDigest??'',/^[a-f0-9]{64}$/u);
+   assert.equal(a.merchantGroups?.sourceCoverage,'reconciled');assert.equal(a.merchantGroups?.metric,'expenses');
+   assert.equal(a.merchantGroups?.totalMinor,'610000');assert.equal(a.analysis?.sum,'610000');
+   assert.equal(a.analysis?.count,5);assert.equal(a.query?.grouping,'merchant');assert.equal(a.result,undefined);
+   assert.deepEqual(a.query?.filter,{from:'2026-10-01',through:'2026-10-31'});
+   const expected=[...october].sort((x,y)=>Number(y[2])-Number(x[2]));
+   assert.deepEqual(a.merchantGroups?.groups,expected.map(([,label,amountMinor])=>({label,amountMinor})));
+   const visibleGroupMismatch=evaluateChecks(grouped.reply,second.checks).map(x=>x.check);
+   assert.deepEqual(visibleGroupMismatch,['group-count','point-values']);
+   assert.equal((await h())?.head,grouped.b.id);
+   const groupStage=stages.get(grouped.b.id);
+   assert.ok(groupStage&&isDeliveredRecognitionHttpStages(groupStage)&&groupStage.some(x=>x.stage==='compiled_plan'&&x.planDigest===status.planDigest));
+   const groupedReceipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE (user_id,request_id)=($1,$2)',[owner.id,grouped.b.id])).rows[0]?.receipt;
+   assert.equal(groupedReceipt?.result?.ownedChoice?.selection,'merchant_groups');
+   assert.equal(groupedReceipt.result.ownedChoice.parent.head,opening.b.id);
+   assert.deepEqual(groupedReceipt.result.staged.execution.metrics,{invocations:1,materializations:0});
+   assert.deepEqual(groupedReceipt.calls,[]);
+   async function showGroup(){
+    const table=articles.nth(1).getByRole('table',{name:'Расходы по продавцам',exact:true});
+    await expect(table).toBeVisible();
+    await expect(table.getByRole('row')).toHaveCount(7);
+    for(const [i,[,name,,rubles]] of expected.entries()){
+     const row=table.getByRole('row').nth(i+1);
+     await expect(row.getByRole('rowheader')).toHaveText(name);
+     assert.equal(normalized(await row.getByRole('cell').innerText()),rubles+' ₽');
+    }
+    await expect(table.getByRole('rowheader').last()).toHaveText('Итог по сверенным выпискам');
+    assert.equal(normalized(await table.getByRole('cell').last().innerText()),'6 100,00 ₽');
+   }
+   await showGroup();
+   const savedGroup=await reload(grouped.b);
+   assert.equal(savedGroup?.recognitionDisplay?.kind,'current_verified');assert.deepEqual(savedGroup?.answer,a);
+   await showGroup();
+   const againGroup=await post(page,task,grouped.b);
+   assert.equal(againGroup.status,200);assert.equal(againGroup.body.result.replayed,true);assert.deepEqual(againGroup.body.answer,a);
+   const detail=await submit(third.text,p,3,'archived-unmodified');
+   if(detail.actual===409){
+    assert.equal((await h())?.head,grouped.b.id);
+    assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[owner.id,detail.b.id])).rowCount,0);
+    return {...report,originalGrouping:'VISIBLE_TYPED_GROUPING',visibleGroupMismatch,
+     originalThird:'REFUSED_409',originalThirdCode:detail.reply.code,insertedTotalReply:false};
+   }
+   const persisted=((await pg.owner.query<{question:string}>('SELECT question FROM finance.analyzer_message WHERE (user_id,chat_id)=($1,$2) ORDER BY created_at,id',[owner.id,p.id])).rows).map(x=>x.question);
+   assert.deepEqual(persisted,scenario.turns.map(x=>x.text));
+   const rows=['Операции, учтённые в итоге за 2026-10-01 – 2026-10-31.','Итого: 6 100,00 ₽.',
+    // The existing signed operation-list contract renders newest civil days first.
+    ...[...october].sort((a,b)=>b[0].localeCompare(a[0])).map(([day,,,rubles])=>day+': '+rubles+' ₽')];
+   assert.equal(detail.reply.result.status,'planless');assert.equal(detail.reply.result.planDigest,null);
+   assert.deepEqual(Object.keys(detail.reply.answer).sort(),plainKeys);
+   assert.deepEqual(normalized(detail.reply.answer.text).split('\n'),rows);
+   const visibleDetailMismatch=evaluateChecks(detail.reply,third.checks).map(x=>x.check);
+   assert.deepEqual(visibleDetailMismatch,['metric','from','through','total','group']);
+   const journal=async()=>(await pg.owner.query(
+    'SELECT t.expected,m.answer,m.action_id,s.receipt,a.conversation FROM finance.analyzer_task_request t JOIN finance.analyzer_message m ON (t.user_id,t.id)=(m.user_id,m.id) JOIN finance.assistant_run s ON (s.user_id,s.request_id)=(t.user_id,t.id) JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id,a.chat_epoch,a.generation)=(t.user_id,t.chat_id,t.chat_epoch,t.generation) WHERE t.user_id=$1 AND t.id=$2',
+    [owner.id,detail.b.id])).rows[0];
+   const stored=await journal(),signed=stored?.receipt?.result?.staged?.outcomes[0]?.output;
+   assert.equal(stored?.action_id,null);assert.equal(stored.answer.text,protectedLedgerViewPlaceholder);
+   assert.equal(stored.expected.protectedLedgerView,'merchant_report_total_operations');
+   assert.equal(stored.receipt.result.staged.planDigest,null);assert.equal(stored.receipt.result.staged.execution,null);
+   assert.deepEqual(stored.receipt.calls,[]);
+   assert.equal(signed?.parent?.head,grouped.b.id);assert.equal(signed?.version,'cashneuro-recognition-protected-ledger-view/1');
+   assert.equal(signed.transactionsDigest,recognitionDigest([...data.oct.transactionIds].sort()));
+   assert.equal(signed.statementFilesDigest,recognitionDigest(data.oct.files));
+   assert.equal(stored.conversation.head,detail.b.id);assert.equal(stored.conversation.mac,stored.receipt.conversation.publication.mac);
+   assert.ok(!(stages.get(detail.b.id)??[]).some(row=>row.stage==='compiled_plan'));
+   for(const id of [owner.id,foreign.id,...data.accounts,...data.oct.files,...data.oct.transactionIds])
+    assert.ok(!JSON.stringify(detail.reply.answer).includes(id));
+   await assertVisible(articles.nth(2),rows);
+   const saved=await reload(detail.b);
+   assert.equal(saved?.recognitionDisplay?.kind,'current_verified');assert.deepEqual(saved?.answer,detail.reply.answer);
+   await assertVisible(articles.nth(2),rows);
+   const again=await post(page,task,detail.b);
+   assert.equal(again.status,200);assert.equal(again.body.result.replayed,true);assert.deepEqual(again.body.answer,detail.reply.answer);
+   assert.deepEqual(await journal(),stored);
+   currentForeign=true;
+   try{
+    const session=await outside.evaluate(async url=>await (await fetch(url,{credentials:'include'})).json(),api+'/session');
+    assert.equal(session.scope,'active');assert.equal(session.email,foreign.email);
+    const denied=await post(outside,task,detail.b),read=await post(outside,state,{chatId:detail.b.chatId});
+    assert.equal(denied.status,409);assert.equal(denied.body.answer,undefined);
+    assert.equal(read.status,404);assert.equal(read.body.chats,undefined);foreignDenials+=2;
+   }finally{currentForeign=false;}
+   const expectRevoked=async()=>{
+    const denied=await post(page,task,detail.b);
+    assert.equal(denied.status,409);assert.equal(denied.body.answer,undefined);
+    const history=await reload(detail.b);assert.equal(history?.recognitionDisplay?.kind,'historical_unavailable');
+    const last=articles.last();await expect(last).toContainText('Сохранённый расчёт недоступен');
+    await expect(last).not.toContainText('6 100,00 ₽');
+   };
+   cert.forget(data.oct.emptyFile);await expectRevoked();
+   await withinSyntheticCreditActor(pg,owner.id,db=>cert.record(db,owner.id,data.generation,data.oct.seeds));
+   assert.deepEqual((await reload(detail.b))?.answer,detail.reply.answer);
+   assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[owner.id,opening.b.id])).rowCount,1);
+   await expectRevoked();
+   return {...report,originalGrouping:'VISIBLE_TYPED_GROUPING',visibleGroupMismatch,originalThird:'VISIBLE_SIGNED_READ_ONLY',
+    visibleDetailMismatch,period:['2026-10-01','2026-10-31'],totalMinor:'610000',groups:5,rows:5,insertedTotalReply:false,
+    exactAuthReloadAndReplay:true,foreignDenials:2,revoked:['empty_account_certificate','initial_format_question']};
   };
   const archiveBoundary=await checkArchive();
   const assertGroups=async(x:Awaited<ReturnType<typeof submit>>,article:Locator)=>{
@@ -320,9 +441,10 @@ async function run(){
   assert.equal(providerCalls,0);assert.equal(unsafe,0);assert.equal(offNetwork,0);assert.equal(pageErrors,0);
   assert.equal(git('rev-parse','HEAD'),revision);assert.equal(git('rev-parse','HEAD^{tree}'),tree);
   assert.equal(git('status','--porcelain','--untracked-files=normal'),'');
-  console.log(JSON.stringify({version:'cashneuro-merchant-compiled-browser/1',status:'PASS',revision,tree,profile,pgVersion,
+  console.log(JSON.stringify({version:'cashneuro-merchant-compiled-browser/1',status:archiveBoundary.originalThird==='VISIBLE_SIGNED_READ_ONLY'?'PASS':'ARCHIVED_CONTINUATION_BLOCKED',revision,tree,profile,pgVersion,
    compiledEntrySha256:hash(bytes),archiveBoundary,authored:results,browserTaskPosts:posts,hardReloads:reloads,foreignDenials,
    providerCalls,legacyCalls:unsafe,offNetwork,formal10A:false,formalT8:false,formal10B:false,noDeployment:true}));
+  if(archiveBoundary.originalThird!=='VISIBLE_SIGNED_READ_ONLY')process.exitCode=2;
  }finally{for(const dispose of cleanup)await dispose();}
 }
 await run();

@@ -6,11 +6,14 @@ import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyze
 import {readExactRecognitionCalendarWindow} from './analyzer-recognition-ledger-window.ts';
 import {recognitionLocalConnectionSql} from './analyzer-recognition-local-policy.ts';
 import {explicitMerchantDetailLabel,merchantBucketParent,readRecognitionMerchantBucket} from './analyzer-recognition-merchant-bucket.ts';
+import {bindRecognitionProtectedSubcategory} from './analyzer-recognition-expense-category-publication.ts';
+import {readRecognitionExpenseCategory} from './analyzer-recognition-expense-category-read.ts';
+import {potentialRecognitionSubcategoryBreakdown} from './analyzer-recognition-subcategory-breakdown-scope.ts';
 import {possibleRecognitionNamedCategoryShare} from './analyzer-recognition-named-category-share-source.ts';
 import {readRecognitionOperationList,recognitionLedgerOutputChoiceAccountsDigest} from './analyzer-recognition-ledger-operation-list.ts';
 import {isRecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import type {RecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
-import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionProtectedLedgerView} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionNamedCategoryShare,recognitionNamedShareLineage} from './analyzer-recognition-top-category-share.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -19,9 +22,13 @@ import type {NextRecognitionPublicationContext} from './analyzer-next-store.ts';
 
 const family='cashneuro-recognition-protected-ledger-view';
 const version='cashneuro-recognition-protected-ledger-view/1';
+const subcategoryVersion='cashneuro-recognition-protected-ledger-view/2';
+const viewVersion=(view:RecognitionProtectedLedgerView)=>view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
+export const protectedLedgerViewIsStandalone=(view:RecognitionProtectedLedgerView)=>
+ view==='named_expense_category_share'||view===recognitionProtectedSubcategoryView;
 export const protectedLedgerViewPlaceholder='Сохранённый просмотр финансовых данных.';
 export type ProtectedLedgerViewReceipt=Readonly<{
- version:typeof version;view:RecognitionProtectedLedgerView;frame:RecognitionSourceFrame;parent:RecognitionCheckpoint|null;
+ version:typeof version|typeof subcategoryVersion;view:RecognitionProtectedLedgerView;frame:RecognitionSourceFrame;parent:RecognitionCheckpoint|null;
  proofDigest:string;projectionDigest:string;transactionsDigest:string;statementFilesDigest:string;
 }>;
 export type PreparedProtectedLedgerView=Readonly<{receipt:ProtectedLedgerViewReceipt;text:string;
@@ -39,12 +46,13 @@ export function validProtectedLedgerViewExpected(e:Expected){
  return fields(e,expectedFields)&&isRecognitionProtectedLedgerView(e.protectedLedgerView)&&e.recognitionScopeVersion===1&&
   pgRevision(e.dataRevision)&&pgRevision(e.accessRevision)&&pgRevision(e.erasureRevision)&&
   Number.isSafeInteger(e.globalRevision)&&e.globalRevision>=0&&typeof e.timezone==='string'&&
-  e.timezone.length>0&&e.timezone.length<=64&&(e.protectedLedgerView==='named_expense_category_share'?
+  e.timezone.length>0&&e.timezone.length<=64&&(protectedLedgerViewIsStandalone(e.protectedLedgerView)?
    e.checkpointHead===null&&e.checkpointMac===null:typeof e.checkpointHead==='string'&&digest(e.checkpointMac));
 }
 export function potentialProtectedLedgerView(text:string):RecognitionProtectedLedgerView|null{
  if(explicitMerchantDetailLabel(text))return 'selected_merchant_operations';
  if(text.length<=160&&wholeTotal.test(text))return 'merchant_report_total_operations';
+ if(potentialRecognitionSubcategoryBreakdown(text))return recognitionProtectedSubcategoryView;
  return possibleRecognitionNamedCategoryShare(text)?'named_expense_category_share':null;
 }
 
@@ -60,9 +68,9 @@ export function inspectProtectedLedgerViewStage(value:unknown,frame:RecognitionS
   !fields(row,['id','status','output'])||row.id!=='request'||row.status!=='view_ready')return invalid;
  const receipt=row.output;
  if(!fields(receipt,['version','view','frame','parent','proofDigest','projectionDigest','transactionsDigest','statementFilesDigest'])||
-   receipt.version!==version||!isRecognitionProtectedLedgerView(receipt.view)||!same(receipt.frame,frame)||
+   !isRecognitionProtectedLedgerView(receipt.view)||receipt.version!==viewVersion(receipt.view)||!same(receipt.frame,frame)||
    ![receipt.proofDigest,receipt.projectionDigest,receipt.transactionsDigest,receipt.statementFilesDigest].every(digest)||
-   (receipt.view==='named_expense_category_share'?receipt.parent!==null:
+   (protectedLedgerViewIsStandalone(receipt.view)?receipt.parent!==null:
     !fields(receipt.parent,['version','head','mac'])||!isRecognitionCheckpoint(receipt.parent)||receipt.parent.head===frame.requestId))return invalid;
  return {status:'protected_view' as const,receipt:receipt as ProtectedLedgerViewReceipt};
 }
@@ -100,11 +108,25 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
  const finish=(text:string,projection:Parameters<typeof recognitionDigest>[0],proof:Parameters<typeof recognitionDigest>[0],
   transactions:readonly string[],statementFiles:readonly string[])=>{
   if((!transactions.length&&view!=='ledger_total_operations')||!statementFiles.length||!isIssuedRecognitionExtractionSource(source))return null;
-  const receipt:ProtectedLedgerViewReceipt={version,view,frame:source.frame,parent:parent?.checkpoint??null,
+  const receipt:ProtectedLedgerViewReceipt={version:viewVersion(view),view,frame:source.frame,parent:parent?.checkpoint??null,
    proofDigest:recognitionDigest(proof),projectionDigest:recognitionDigest(projection),
    transactionsDigest:recognitionDigest(transactions),statementFilesDigest:recognitionDigest(statementFiles)};
   return freezeRecognitionValue({receipt,text,transactions,statementFiles});
  };
+ if(view===recognitionProtectedSubcategoryView){
+  if(parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
+  const grant=bindRecognitionProtectedSubcategory(source,basis,budget);
+  if(!grant)return null;
+  const result=await readRecognitionExpenseCategory({...ledger,readRecognitionExtraction:async()=>({status:'issued',source})},budget,grant);
+  if(result.status!=='observed'||!result.exactBreakdown)return null;
+  const d=result.display;
+  if(!d.groups)return null;
+  return finish(`Чистые расходы по подкатегориям категории «${d.label}» за ${d.from} – ${d.through}.\n`+
+   d.groups.map(row=>`${row.label}: ${rubles(row.amountMinor)}`).join('\n')+
+   `\nИтого по сверенным выпискам: ${rubles(d.totalMinor)}.`,{...d,quality:'reconciled'},
+   {scope:{period:grant.period,categoryId:grant.scope.category.id,grouping:'subcategory'},queryDigest:result.queryDigest,
+    contributorsDigest:recognitionDigest(result.contributors),...result.exactBreakdown},result.dependencies,result.statementFiles);
+ }
  if(view==='named_expense_category_share'){
   if(parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
   const result=await readRecognitionNamedCategoryShare({...ledger,environment:{requestId:source.frame.requestId},
@@ -123,7 +145,7 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
  if(view==='merchant_report_total_operations'||view==='ledger_total_operations'){
   if(!wholeTotal.test(source.evidence.text)||source.evidence.syntax.length||source.evidence.incomplete.length||
     source.evidence.lexical.some(atom=>atom.kind==='entity'||atom.quoted))return null;
-  const grouped=view==='merchant_report_total_operations'?merchantBucketParent(parent):null;
+  const grouped=view==='merchant_report_total_operations'?merchantBucketParent(parent,true):null;
   const origin=grouped?{selector:{metric:grouped.proof.display.metric,period:grouped.period},windowDigest:grouped.window.digest,
    sum:grouped.proof.display.totalMinor,count:grouped.proof.analysis.count}:exactTotal;
   if(!origin||!isRecognitionLedgerOutputChoiceSelector(origin.selector))return null;

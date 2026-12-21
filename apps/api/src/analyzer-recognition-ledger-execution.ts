@@ -544,6 +544,14 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
           if(!purchaseList||!grantIsCurrent())
             return unavailable('ledger_purchase_list_unavailable');
         }
+        let ownedMerchantAccounts:string|null=null;
+        if(basis.ownedChoiceMerchantGroups===true){
+          if(grouped!=='merchant'||!exact||!certified)return unavailable('ledger_merchant_choice_exact_scope_required');
+          const codec=await import('./analyzer-recognition-ledger-operation-list.ts');
+          ownedMerchantAccounts=codec.ledgerOutputChoiceAccountsDigestFromIds(basis,
+            dataset.state.accounts.filter(a=>!a.mergedIntoId).map(a=>a.id).sort());
+          if(!ownedMerchantAccounts)return unavailable('ledger_merchant_choice_account_set_unverified');
+        }
         const provenance = { basisDigest, planDigest: plan.planDigest, registryHash: plan.registryHash, stepId,
           owner: execution.owner, inputDigest, queryDigest, dataRevision, accessRevision,
           ...(selection?{metricContributorsDigest:selection.digest}:{}),
@@ -554,6 +562,8 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             purchaseAmountView:amount.view,amountPredicate:amount.amountPredicate,...(exact&&certified?{coverageManifestDigest:certified.manifest.digest}:{})} :
             daily ? {locator:dailyLedgerDisplayLocator} : grouped ? {locator:grouped==='merchant'?merchantLedgerDisplayLocator:categoryLedgerDisplayLocator} :
             {totalAnalysis: { statistic:analysis.statistic, unit:analysis.unit, sum:analysis.sum, count:analysis.count }}),
+          ...(ownedMerchantAccounts&&certified?
+            {accountsDigest:ownedMerchantAccounts,coverageManifestDigest:certified.manifest.digest,fileDigest:recognitionDigest(statementFileIds)}:{}),
           dependencyDigest: recognitionDigest([...dependencyIds].sort()) };
         const receipt=emit(exact ? 'ok' : 'partial', Object.fromEntries([...selected].map(key => [key, key === totalKey ?
           { quality, value, type: 'money', role: 'money', referenceEligible: exact&&!bank&&!isSharedLedgerPeriodStep(stepId), provenance } :

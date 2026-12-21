@@ -5,7 +5,7 @@ import {acceptObservation,editFinance,financeView,importEpoch} from '../src/fina
 import type {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
 
 type Month='01'|'03'|'05';
-type SyntheticEntry=Readonly<{amountMinor:string;kind:'purchase'|'refund'|'transfer_in';role:'expense'|'income'|'neutral';merchantText?:string}>;
+type SyntheticEntry=Readonly<{amountMinor:string;kind:'purchase'|'refund'|'transfer_in';role:'expense'|'income'|'neutral';merchantText?:string;civilDay?:string}>;
 
 export function seedSyntheticPurchaseMonth(db:PoolClient,user:string,authority:ReturnType<typeof syntheticRecognitionCalendar>,month:Month,signed:'one'|'all',minor='-120001',extraMinors:readonly string[]=[]){
  return seedSyntheticMetricStatementMonth(db,user,authority,month,signed,[minor,...extraMinors].map(amountMinor=>({amountMinor,kind:'purchase',role:'expense'})));
@@ -22,9 +22,10 @@ export async function seedSyntheticMetricStatementWindow(db:PoolClient,user:stri
   assert.ok(entries.length>0&&entries.length<=51);
   assert.ok(from<=day&&day<=through);
   const workspace=await financeView(db,user),accountId=workspace.accounts[0]!.id,batch=randomUUID();
-  const date={precision:'day' as const,date:day};
-  const transactions:{id:string;observationId:string;minor:string}[]=[];
-  for(const {amountMinor,kind,role,merchantText} of entries){
+  const transactions:{id:string;observationId:string;minor:string;date:{precision:'day';date:string}}[]=[];
+  for(const {amountMinor,kind,role,merchantText,civilDay=day} of entries){
+   assert.ok(from<=civilDay&&civilDay<=through);
+   const date={precision:'day' as const,date:civilDay};
    const {transactionId}=await acceptObservation(db,user,importEpoch(workspace),randomUUID(),null,{
     accountId,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:merchantText??'Приватный синтетический продавец',
     description:'Синтетическое содержимое выписки',bankCategory:'Учебные расходы',bankRefHmac:null,
@@ -36,7 +37,7 @@ export async function seedSyntheticMetricStatementWindow(db:PoolClient,user:stri
    const physical=(await db.query("SELECT source_observation_id FROM finance.transaction WHERE user_id=$1 AND id=$2",
      [user,transactionId])).rows[0];
    assert.ok(physical?.source_observation_id);
-   transactions.push({id:transactionId,observationId:physical.source_observation_id,minor:amountMinor});
+   transactions.push({id:transactionId,observationId:physical.source_observation_id,minor:amountMinor,date});
   }
   assert.equal(new Set(transactions.map(t=>t.id)).size,transactions.length);
   await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",
@@ -58,7 +59,7 @@ export async function seedSyntheticMetricStatementWindow(db:PoolClient,user:stri
         [user,randomUUID(),file,i+1,t.observationId,BigInt(t.minor)<0n?'debit':'credit']);
     }
     if(signed==='all'||used)seeds.push({fileId:file,accountId:account.id,from,through,
-      rows:used?transactions.map((t,i)=>({ordinal:i+1,accountId:account.id,operationDate:date,postedDate:date,currency:'RUB',amountMinor:t.minor})):[]});
+      rows:used?transactions.map((t,i)=>({ordinal:i+1,accountId:account.id,operationDate:t.date,postedDate:t.date,currency:'RUB',amountMinor:t.minor})):[]});
   }
   assert.equal(workspace.accounts.length,2);
   assert.ok(emptyFile);

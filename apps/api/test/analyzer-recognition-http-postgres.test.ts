@@ -7808,6 +7808,121 @@ test('subcategory TCP boundary binds each split and linked refund; a renamed chi
  for(const id of [open.body.id,alias.body.id,next.body.id])assert.equal(await reservations(id),0);
 });
 
+
+test('protected subcategory /2 works over TCP only with exact coverage and retires on a coverage-only source withdrawal',async t=>{
+ const user='d44-protected-subcategory',actor=await seedHttpActor(user,undefined,true),cookie=await signIn(user);
+ const realm={...config,assistantProvider:fixtureProvider('test/d44-protected-subcategory'),analyzerNextEmails:[user+'@example.test']};
+ const authority=syntheticRecognitionCalendar(realm.assistantProvider!);
+ let beforePublish:(()=>void)|undefined;
+ const runtime=()=>createRecognitionHttpTestRuntime(undefined,async()=>{
+  const run=beforePublish;beforePublish=undefined;run?.();
+ },rememberStages,{writeProtectedLedgerViews:true});
+ const serve=async(on:boolean,email=user+'@example.test')=>{
+  const server=await createServer({...realm,analyzerNextEmails:[email]},on?runtime():createRecognitionHttpTestRuntime());
+  t.after(()=>server.close());await server.fastify.listen({host:'127.0.0.1',port:0});
+  const address=server.fastify.server.address();assert.ok(address&&typeof address==='object'&&address.address==='127.0.0.1');
+  const tcp=(path:string,data:object,using=cookie)=>fetch('http://127.0.0.1:'+address.port+path,{method:'POST',redirect:'error',
+   headers:{origin:realm.origin,cookie:using,'content-type':'application/json'},body:JSON.stringify(data)});
+  return {server,tcp};
+ };
+ const mounted=await serve(true),off=await serve(false);
+ const root=randomUUID(),childA=randomUUID(),childB=randomUUID(),other=randomUUID(),otherChild=randomUUID();
+ const label='Учебные поездки',first='Маршруты',second='Мастер-классы';
+ const amend=async(db:PoolClient,intent:Record<string,unknown>)=>{
+  const w=await financeView(db,user),actionId=randomUUID();
+  await previewFinance(db,user,{actionId,generation:w.generation,revision:w.revision,intent});await commitFinance(db,user,{actionId});
+ };
+ const known=await within(user,async db=>{
+  for(const [id,name,parent] of [[root,label,null],[childA,first,root],[childB,second,root],[other,'Другие траты',null],[otherChild,first,other]] as const)
+   await db.query("INSERT INTO finance.category(user_id,id,name,role,parent_id) VALUES($1,$2,$3,'expense',$4)",[user,id,name,parent]);
+  const purchase=(amountMinor:string)=>({amountMinor,kind:'purchase' as const,role:'expense' as const});
+  const jan=await seedSyntheticMetricStatementMonth(db,user,authority,'01','all',[
+   purchase('-120000'),{amountMinor:'20000',kind:'refund',role:'expense'},purchase('-90000'),purchase('-30000'),purchase('-999000')]);
+  const mar=await seedSyntheticMetricStatementMonth(db,user,authority,'03','one',[purchase('-353535')]);
+  for(const [id,categoryId,subcategoryId] of [[jan.transactionIds[0],root,childA],[jan.transactionIds[1],root,childA],
+   [jan.transactionIds[3],root,null],[jan.transactionIds[4],other,otherChild],[mar.transactionIds[0],root,childA]] as const){
+   const w=await financeView(db,user);await editFinance(db,user,{actionId:randomUUID(),generation:w.generation,revision:w.revision,
+    intent:{kind:'operation',id,patch:{role:'expense',categoryId,subcategoryId}}});
+  }
+  await amend(db,{kind:'link',link:{sourceId:jan.transactionIds[1]!,targetId:jan.transactionIds[0]!,
+   kind:'refund',amountMinor:'20000',status:'confirmed'}});
+  await amend(db,{kind:'components',id:jan.transactionIds[2]!,parts:[
+   {type:'other',role:'expense',amountMinor:'-30000',categoryId:root,subcategoryId:childA},
+   {type:'other',role:'expense',amountMinor:'-60000',categoryId:root,subcategoryId:childB}]});
+  const view=await financeView(db,user);
+  assert.ok(view.operations.find(o=>o.id===jan.transactionIds[1])?.parts.some(p=>p.allocationId&&p.subcategoryId===childA));
+  assert.ok(view.operations.find(o=>o.id===mar.transactionIds[0])?.parts.some(p=>p.subcategoryId===childA));
+  return jan;
+ });
+ const text='Разбей расходы по подкатегориям категории «'+label+'» за январь 2024 года';
+ const fresh=(q=text)=>request(mounted.server,q,cookie,actor.generation);
+ const run=(app:typeof mounted,body:Awaited<ReturnType<typeof fresh>>,using=cookie)=>app.tcp('/finance/analyzer-task',body,using);
+ const shown=async(app:typeof mounted,body:Awaited<ReturnType<typeof fresh>>,using=cookie)=>{
+  const res=await app.tcp('/finance/analyzer-state',{chatId:body.chatId},using),state=await res.json();
+  if(res.status===404){assert.equal(state.code,'NOT_FOUND');return null;}
+  assert.equal(res.status,200,JSON.stringify(state));
+  return state.chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===body.id);
+ };
+ const before=await financeHash(user),providers=[legacyCalls,mockCalls];
+ const unmounted=await fresh(),unsupported=await run(off,unmounted);
+ assert.equal(unsupported.status,200);assert.doesNotMatch((await unsupported.json()).answer.text,/Маршруты:|₽/u);
+ const open=await fresh(),response=await run(mounted,open),reply=await response.json();
+ assert.equal(response.status,200,JSON.stringify(reply));assert.equal(reply.result.understandingCalls,0);
+ assert.equal(reply.result.status,'planless');assert.equal(reply.result.planDigest,null);
+ assert.deepEqual(Object.keys(reply.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+ assert.deepEqual(reply.answer.text.replace(/[  ]/gu,' '),
+  ['Чистые расходы по подкатегориям категории «Учебные поездки» за 2024-01-01 – 2024-01-31.',
+   'Маршруты: 1 300,00 ₽','Мастер-классы: 600,00 ₽','Без подкатегории: 300,00 ₽','Итого по сверенным выпискам: 2 200,00 ₽.'].join('\n'));
+ for(const id of [root,childA,childB,other,otherChild,...known.files,...known.transactionIds])
+  assert.ok(!JSON.stringify(reply).includes(id));
+ const stored=(await pg.owner.query(`SELECT r.receipt,m.answer FROM finance.assistant_run r JOIN finance.analyzer_message m
+  ON (r.user_id,r.request_id)=(m.user_id,m.id) WHERE r.user_id=$1 AND r.request_id=$2`,[user,open.id])).rows[0];
+ assert.equal(stored.answer.text,'Сохранённый просмотр финансовых данных.');
+ const stage=stored.receipt.result.staged,pin=stage.outcomes[0].output;
+ assert.equal(stage.execution,null);assert.equal(stage.planDigest,null);assert.equal(pin.parent,null);
+ assert.equal(pin.view,'expense_subcategory_breakdown');assert.equal(pin.version,'cashneuro-recognition-protected-ledger-view/2');
+ assert.deepEqual(stored.receipt.calls,[]);
+ assert.doesNotMatch(JSON.stringify(stage),/Маршруты|Учебные поездки|130000|220000/u);
+ const deps=(await pg.owner.query('SELECT transaction_id AS id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY id',[user,open.id])).rows.map(r=>r.id);
+ assert.deepEqual(deps,known.transactionIds.slice(0,4).sort());
+ assert.equal(pin.transactionsDigest,recognitionDigest(deps));
+ assert.equal(pin.statementFilesDigest,recognitionDigest(known.files),'every account manifest is bound, including the empty account');
+ const repeat=await (await run(mounted,open)).json();assert.equal(repeat.result.replayed,true);assert.deepEqual(repeat.answer,reply.answer);
+ assert.deepEqual((await shown(mounted,open))?.answer,reply.answer);
+ assert.equal((await shown(mounted,open))?.recognitionDisplay.kind,'current_verified');
+ assert.equal((await run(off,open)).status,409);
+ assert.equal((await shown(off,open))?.recognitionDisplay.kind,'historical_unavailable');
+ const foreign=await serve(true,'second@example.test'),outsider=await run(foreign,open,foreignCookie);
+ assert.notEqual(outsider.status,200);assert.equal((await outsider.json()).answer,undefined);
+ assert.equal(await shown(foreign,open,foreignCookie),null);
+ assert.equal((await mounted.tcp('/finance/analyzer-answer-rows',{answerId:open.id,offset:0})).status,404);
+ for(const wrong of [text.replace('январь','март'),text.replace('Учебные поездки','Учебные  поездки'),text.replace(label,first),text+' и по магазинам']){
+  const body=await fresh(wrong),denied=await run(mounted,body);assert.equal(denied.status,409,wrong);
+  assert.equal((await denied.json()).answer,undefined);assert.equal(await messages(body.id),0);assert.equal(await reservations(body.id),0);
+ }
+ const rejectedChild=nextTurn(open,text);
+ assert.equal((await run(mounted,rejectedChild)).status,409,'this selector does not carry a previous conversation head');
+ const cold=await serve(true);
+ assert.deepEqual((await shown(cold,open))?.answer,reply.answer);
+ const interrupted=await fresh();beforePublish=()=>authority.forget(known.emptyFile);
+ const interruptedReply=await run(cold,interrupted);assert.equal(interruptedReply.status,409);
+ assert.equal((await interruptedReply.json()).answer,undefined);assert.equal(await messages(interrupted.id),0);
+ const noReplay=await run(cold,open);assert.equal(noReplay.status,409);assert.equal((await noReplay.json()).answer,undefined);
+ assert.equal((await shown(cold,open))?.recognitionDisplay.kind,'historical_unavailable');
+ await within(user,db=>authority.record(db,user,actor.generation,known.seeds));
+ assert.deepEqual((await shown(cold,open))?.answer,reply.answer);
+ assert.equal(await financeHash(user),before);
+ await within(user,db=>amend(db,{kind:'category',id:childA,patch:{name:'Новые маршруты'}}));
+ assert.equal((await run(cold,open)).status,409);
+ assert.equal((await shown(cold,open))?.recognitionDisplay.kind,'historical_unavailable');
+ const next=await fresh(text.replace('Разбей расходы','Покажите траты')),newReply=await run(cold,next);assert.equal(newReply.status,200);
+ assert.match((await newReply.json()).answer.text,/Новые маршруты/u);
+ await within(user,db=>amend(db,{kind:'cancel_import',batchId:known.batch,fileId:known.emptyFile}));
+ assert.equal((await run(cold,next)).status,409);assert.equal(await shown(cold,next),null,'even the statement with no contributing row retires the dependent chat');
+ assert.deepEqual([legacyCalls,mockCalls],providers);
+ for(const body of [unmounted,open,rejectedChild,interrupted,next])assert.equal(await reservations(body.id),0);
+});
+
 test('unchanged B085 category children read and replay signed owned metadata without financial access',async t=>{
  const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-evidence-and-transfer-scope.json',import.meta.url));
  assert.equal(createHash('sha256').update(raw).digest('hex'),'2e82d3eefa0ee03eee124c174152aa1f69e24f7e9541ccb20c36a519d371a7ec');

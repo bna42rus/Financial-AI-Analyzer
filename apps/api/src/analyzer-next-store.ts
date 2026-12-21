@@ -72,7 +72,7 @@ import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,Recognit
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
 import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion} from './analyzer-recognition-read-contract.ts';
-import {inspectProtectedLedgerViewStage,potentialProtectedLedgerView,protectedLedgerViewPlaceholder,recognitionProtectedLedgerDatabaseCurrent,
+import {inspectProtectedLedgerViewStage,potentialProtectedLedgerView,protectedLedgerViewIsStandalone,protectedLedgerViewPlaceholder,recognitionProtectedLedgerDatabaseCurrent,
  validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
 import type {PreparedProtectedLedgerView} from './analyzer-recognition-protected-ledger-view.ts';
 
@@ -445,6 +445,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const prepareOwnedChoiceAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string,
    parent?:RecognitionOwnedChoiceParent|null)=>{
   if(!ownedChoiceApi||!recognitionOriginalPreserved||!validOwnedChoiceExpected(expected)||
+     expected.ownedChoiceMerchantGroups&&(!writesProtectedLedgerViews||!await recognitionProtectedLedgerDatabaseCurrent(db,userId))||
      !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
   const extraction=await import('./analyzer-recognition-extraction-source.ts');
@@ -1139,10 +1140,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      const continuesLedgerTotal=!parent&&writesProtectedLedgerViews&&reader!.protectedLedgerTotalOrigin(previous)&&
       (ledgerMerchantRegroupSource(body.text)||potentialProtectedLedgerView(body.text)==='merchant_report_total_operations')&&
       await recognitionProtectedLedgerDatabaseCurrent(db,userId);
+     const continuesMerchantTotal=!parent&&writesProtectedLedgerViews&&previous.expected.ownedChoiceMerchantGroups===true&&
+      potentialProtectedLedgerView(body.text)==='merchant_report_total_operations'&&
+      await reader!.ownedChoiceDisclosureCurrent(db,previous)&&await recognitionProtectedLedgerDatabaseCurrent(db,userId);
      if(parent){
       expected.ownedChoiceVersion=parent.draft.version;expected.ownedChoiceTargetDigest=parent.digest;
+      if(parent.draft.version===recognitionLedgerOutputChoice&&writesProtectedLedgerViews&&ledgerMerchantRegroupSource(body.text))
+       expected.ownedChoiceMerchantGroups=true;
       if(!await prepareOwnedChoiceAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,parent))return fail('AI_STATE_CHANGED');
-     }else if(!continuesLedgerTotal&&(!transport?.writeDepositExplanationView||
+     }else if(!continuesLedgerTotal&&!continuesMerchantTotal&&(!transport?.writeDepositExplanationView||
          !(await import('./analyzer-recognition-deposit-explanation.ts')).potentialRecognitionDepositExplanation(body.text))){
       return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
      }
@@ -1335,7 +1341,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(protectedView){
     expected.protectedLedgerView=protectedView;
     if(!recognitionOriginalPreserved||!validProtectedLedgerViewExpected(expected)||gap||
-     (protectedView==='named_expense_category_share'?!!checkpoint||count!==0:!checkpoint||!previous))return fail('AI_STATE_CHANGED');
+     (protectedLedgerViewIsStandalone(protectedView)?!!checkpoint||count!==0:!checkpoint||!previous))return fail('AI_STATE_CHANGED');
     const a=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
     if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
     const opened=await reader!.prepareLedgerView(db,protectedView,a.issued.source,a.basis,previous,a.budget);
@@ -2375,7 +2381,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         const {parent,source,version,selection}=ownedChoice;
         if(!consumed||!isDeepStrictEqual(consumed,parent.checkpoint)||!ownedChoiceApi.ownedChoiceLive(parent.question,atUs))
          return fail('AI_STATE_CHANGED');
-        ownedChoiceRecord={version:ownedChoiceApi.ownedChoiceResolutionReceiptVersion,choiceVersion:version,
+        ownedChoiceRecord={version:selection==='merchant_groups'?ownedChoiceApi.ownedChoiceMerchantResolutionReceiptVersion:
+          ownedChoiceApi.ownedChoiceResolutionReceiptVersion,choiceVersion:version,
           frame:source.frame,parent:consumed,targetDigest:parent.digest,selection,resolvedAtUs:atUs};
        }
       }
