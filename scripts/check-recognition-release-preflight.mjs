@@ -17,16 +17,16 @@ const contracts = Object.freeze({
   'request-byte-policy.json': '6d5c4b0c519281a5a79eed0fcf982624371248f51d09aa6f08b2537bc2125e70',
 });
 // Reviewed route selection only. Ordinary main does not supply Recognition
-// authority; the additional entry point can only compose an opted-in local
-// test/development API and disposable DB. These pins cannot attest feature,
+// authority; explicit composition uses a disposable loopback DB, and a
+// synthetic-owner permit requires TEST. These pins cannot attest feature,
 // model, source or release readiness; all release gates below stay closed.
 const auditedBoot = Object.freeze({
   'apps/api/src/main.ts': 'd8480e73b917b5fce835c0fcc336b27212490c0c602e42af16cc29ad952f3fc3',
-  'apps/api/src/server.ts': '6d9d2a69da83d7a3cfebdcd3f02edabbd1d3a0d31d0e80459f96a906d40fda98',
+  'apps/api/src/server.ts': 'bdec68618e2bb8861d00fc8b54e737bf3592de65f996935c714c1a7f09efb342',
   'apps/api/src/analyzer-next-config.ts': '87f7d483d261c422f4d536ebeb9ccc25089851da95a28afb3fcf5d7dfea1ea85',
   'apps/api/src/analyzer-recognition-local-composition.ts': '5d59cc1a5d54990fc459f1346b89a54e52a8c68ed58d050dd3584e6756366998',
   'apps/api/src/analyzer-recognition-local-policy.ts': '5624a1b86ddc2fbcaf5616f269109466fc4241645ba66707c42496f9ebd799bf',
-  'apps/api/src/analyzer-recognition-deterministic-runtime.ts': '2a918a82f3d0e6b72d2da43cda0e3069a8a933169a49fc19c54071fba8ce282c',
+  'apps/api/src/analyzer-recognition-deterministic-runtime.ts': '08f33c097510fa8c60c77169351fce08138a9495906ab1279da006547b43a84f',
 });
 
 const unsatisfiedAdmissions = Object.freeze([

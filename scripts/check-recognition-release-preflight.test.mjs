@@ -53,12 +53,9 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
     assert.equal(info.git.revision,checkout);
     assert.equal(info.git.clean,true);
     assert.ok(info.blockers.includes('APPROVED_PACKAGE_NOT_PROVIDED'));
-    // The local synthetic prototype changes these two boot paths. A clean
-    // checkout alone must not replace the independently reviewed route pins.
-    const pendingBootReview=new Set([boot[1],boot[5]]);
-    assert.deepEqual(info.bootPins,boot.map(file=>({file,matches:!pendingBootReview.has(file)})));
-    assert.ok(info.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
-    assert.ok(!info.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
+    assert.deepEqual(info.bootPins,pins(boot));
+    assert.ok(info.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
+    assert.ok(!info.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
     assert.equal(info.deploymentAuthorized,false);
     assert.equal(git('status','--porcelain'),'');
     const untracked=join(base,'private-fixture.bin');
@@ -70,20 +67,19 @@ test('CLI is read-only and fail-closed in a clean and dirty exact disposable che
     assert.equal(blocked.git.clean,false);
     assert.ok(blocked.blockers.includes('APPROVED_PACKAGE_HASH_MISMATCH'));
     assert.equal(git('rev-parse','HEAD'),checkout);
-    const server=join(base,boot[1]);
-    await writeFile(server,'// synthetic unreviewed boot');
-    const changed=preflight();
-    assert.equal(changed.status,2,changed.stderr);
-    const changedBoot=JSON.parse(changed.stdout);
-    assert.ok(changedBoot.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
-    assert.ok(!changedBoot.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
-    assert.equal(changedBoot.deploymentAuthorized,false);
-    await cp(new URL('../'+boot[1],import.meta.url),server);
+    for (const changedFile of [boot[1],boot[4],boot[5]]){
+      const path=join(base,changedFile);
+      await writeFile(path,'// synthetic unreviewed boot');
+      const changed=preflight();
+      assert.equal(changed.status,2,changed.stderr);
+      const changedBoot=JSON.parse(changed.stdout);
+      assert.deepEqual(changedBoot.bootPins,boot.map(file=>({file,matches:file!==changedFile})));
+      assert.ok(changedBoot.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
+      assert.ok(!changedBoot.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
+      assert.equal(changedBoot.deploymentAuthorized,false);
+      await cp(new URL('../'+changedFile,import.meta.url),path);
+    }
     const policy=join(base,boot[4]);
-    await writeFile(policy,'// synthetic unreviewed local policy');
-    const changedPolicy=JSON.parse(preflight().stdout);
-    assert.ok(changedPolicy.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
-    assert.deepEqual(changedPolicy.bootPins,boot.map(file=>({file,matches:!pendingBootReview.has(file)&&file!==boot[4]})));
     await rm(policy);
     const missing=preflight();
     assert.equal(missing.status,2,missing.stderr);
