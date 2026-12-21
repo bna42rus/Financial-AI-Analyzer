@@ -176,6 +176,7 @@ jobs:
             test/recognition-scoped-compound-publication-boundary-postgres.test.ts \
             test/recognition-scoped-compound-writer-postgres.test.ts \
             test/recognition-scoped-compound-private-cold-postgres.test.ts \
+            test/recognition-scoped-compound-http-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts
       - name: Aggregate synthetic case evidence
         if: ${{ !cancelled() && matrix.suite == 'analyzer-next-http' }}

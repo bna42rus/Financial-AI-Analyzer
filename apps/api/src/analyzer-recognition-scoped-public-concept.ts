@@ -14,10 +14,12 @@ import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject
 
 /** Inactive C04 capability. This module has no route, provider or durable slot. */
 export const recognitionScopedPublicConceptVersion='cashneuro-recognition-scoped-public-concept/1';
+export const recognitionCoordinatedPublicConceptVersion='cashneuro-recognition-scoped-public-concept-coordinated-local/1';
+type PartitionVersion=typeof recognitionScopedPublicConceptVersion|typeof recognitionCoordinatedPublicConceptVersion;
 export type RecognitionScopedConceptExtent=Readonly<{start:number;end:number}>;
 type Native=Extract<ReturnType<typeof bindRecognitionLedgerQuery>,{status:'proven'}>;
 export type RecognitionScopedPublicConceptGrant=Readonly<{
- version:typeof recognitionScopedPublicConceptVersion;frame:RecognitionSourceFrame;partitionDigest:string;
+ version:PartitionVersion;frame:RecognitionSourceFrame;partitionDigest:string;
 }>;
 type Partition=Readonly<{
  nativeExtent:RecognitionScopedConceptExtent;separatorExtent:RecognitionScopedConceptExtent;glossaryExtent:RecognitionScopedConceptExtent;
@@ -26,7 +28,7 @@ type Partition=Readonly<{
 }>;
 const scopedGrants=new WeakMap<RecognitionScopedPublicConceptGrant,Partition>();
 export type RecognitionScopedPublicConceptProof=Readonly<{
- version:typeof recognitionScopedPublicConceptVersion;frame:RecognitionSourceFrame;partitionDigest:string;
+ version:PartitionVersion;frame:RecognitionSourceFrame;partitionDigest:string;
  kind:'local'|'test_only_interpretation';
 }>;
 type Proven=Readonly<Partition&{glossary:RecognitionGlossaryProof;glossaryObligations:RecognitionGlossaryProof['obligations']}>;
@@ -39,23 +41,73 @@ const fresh=(source:RecognitionExtractionSource,basis:JsonObject)=>isIssuedRecog
  source.frame.basisDigest===recognitionDigest(basis)&&[basis.ownerId,basis.chatId,basis.chatEpoch,basis.generation].every(x=>typeof x==='string'&&x.length>0)&&
  [basis.dataRevision,basis.accessRevision,basis.erasureRevision].every(pgRevision)&&basis.globalScope==='unfiltered'&&
  basis.checkpointHead===null&&basis.checkpointMac===null&&recognitionHasUnfilteredLedgerScope(basis);
+type Lexical=RecognitionExtractionSource['evidence']['lexical'][number];
+type Boundary=Readonly<{
+ nativeEnd:number;glossaryStart:number;allowsSeparator:(token:Lexical)=>boolean;
+}>;
+function explicitBoundary(source:RecognitionExtractionSource):Boundary|null{
+ const {text,lexical}=source.evidence;
+ const split=lexical.filter(token=>!token.quoted&&token.kind==='marker'&&token.key==='parallel');
+ if(split.length!==1)return null;
+ const mark=split[0]!,before=left.exec(text.slice(0,mark.start)),after=right.exec(text.slice(mark.end));
+ return before&&after?{nativeEnd:before.index,glossaryStart:mark.end+after[0].length,allowsSeparator:token=>token===mark}:null;
+}
+const h='[ \\t\\u00a0\\u202f]';
+const horizontal=/[ \t\u00a0\u202f]/u;
+// One physically adjacent, closed public interrogative. The small reporting
+// wrapper is a grammatical operator, not a glossary word or an example prompt.
+// This pattern never scans until a late keyword or across a clause. The
+// question still must independently bind to one exact catalog definition.
+const coordinatedInquiry=new RegExp(`^${h}+(?:(расскажи|объясни|поясни|скажи)(?:${h}+мне)?${h}*,${h}+)?(?=(?:что${h}+(?:такое|значит|означает)|как${h}+работает)${h}+)`,'diu');
+function coordinatedBoundary(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):Boundary|null{
+ const {text,lexical}=source.evidence;
+ if(lexical.some(token=>token.kind==='marker'&&token.key==='parallel'))return null;
+ let boundary:Boundary|null=null;
+ for(const token of lexical){
+  budget.tick();
+  if(token.quoted||token.kind!=='marker'||token.key!=='and'||!/^и$/iu.test(text.slice(token.start,token.end))||
+     text.length-token.end>260||!horizontal.test(text.charAt(token.start-1)))continue;
+  const head=coordinatedInquiry.exec(text.slice(token.end));
+  if(!head)continue;
+  let nativeEnd=token.start;
+  while(nativeEnd>0&&horizontal.test(text[nativeEnd-1]!)){budget.tick();nativeEnd--;}
+  if(text[nativeEnd-1]===','){
+   nativeEnd--;
+   while(nativeEnd>0&&horizontal.test(text[nativeEnd-1]!)){budget.tick();nativeEnd--;}
+  }
+  if(boundary)return null; // No priority or guessing between possible extents.
+  const verb=head.indices?.[1],glossaryStart=token.end+head[0].length;
+  boundary={nativeEnd,glossaryStart,allowsSeparator:lexeme=>lexeme===token||!!verb&&
+   lexeme.kind==='action'&&lexeme.key==='explain'&&lexeme.start===token.end+verb[0]&&lexeme.end===token.end+verb[1]};
+ }
+ return boundary;
+}
 export function admitRecognitionScopedPublicConcept(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionScopedPublicConceptGrant|null{
+ return admit(source,basis,budget,recognitionScopedPublicConceptVersion);
+}
+
+/** Explicit isolated callable capability, not a replacement for the existing
+ * parallel marker or an ordinary route. Independent question + a whole exact
+ * native scalar only. This version cannot produce an interpreted offer. */
+export function admitRecognitionCoordinatedPublicConcept(source:RecognitionExtractionSource,basis:JsonObject,
+ budget:RecognitionWorkBudget):RecognitionScopedPublicConceptGrant|null{
+ return admit(source,basis,budget,recognitionCoordinatedPublicConceptVersion);
+}
+function admit(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,version:PartitionVersion):RecognitionScopedPublicConceptGrant|null{
  if(!fresh(source,basis))return null;
  const {text,lexical,syntax,numbers,wordNumbers,incomplete}=source.evidence;
  if(syntax.length||incomplete.length||/[\p{Cc}\p{Cf}]/u.test(text.replaceAll('\t','')))return null;
  let child:RecognitionExtractionSource|undefined;
  try{
   budget.tick(text.length+lexical.length+numbers.length+wordNumbers.length);
-  const split=lexical.filter(token=>!token.quoted&&token.kind==='marker'&&token.key==='parallel');
-  if(split.length!==1)return null;
-  const marker=split[0]!,before=left.exec(text.slice(0,marker.start)),after=right.exec(text.slice(marker.end));
-  if(!before||!after)return null;
-  const nativeExtent={start:0,end:before.index},glossaryExtent={start:marker.end+after[0].length,end:text.length};
+  const boundary=version===recognitionScopedPublicConceptVersion?explicitBoundary(source):coordinatedBoundary(source,budget);
+  if(!boundary)return null;
+  const nativeExtent={start:0,end:boundary.nativeEnd},glossaryExtent={start:boundary.glossaryStart,end:text.length};
   const separatorExtent={start:nativeExtent.end,end:glossaryExtent.start};
   if(nativeExtent.end<1||glossaryExtent.start>=glossaryExtent.end||glossaryExtent.end-glossaryExtent.start>220)return null;
   for(const token of lexical){
    budget.tick();
-   if(token===marker)continue;
+   if(!token.quoted&&inside(separatorExtent,token)&&boundary.allowsSeparator(token))continue;
    if(overlap(separatorExtent,token)||token.quoted||
       !inside(nativeExtent,token)&&!inside(glossaryExtent,token)||
       token.kind==='entity'&&inside(glossaryExtent,token))return null;
@@ -69,6 +121,7 @@ export function admitRecognitionScopedPublicConcept(source:RecognitionExtraction
     native.node.subject!=='report'||native.node.operation!=='sum'||native.node.proof!=='true'||
     Object.keys(native.node.parameters??{}).join(',')!=='analysis.metric'||
     !['expenses','income'].includes(String(native.node.parameters?.['analysis.metric']))||
+    version===recognitionCoordinatedPublicConceptVersion&&native.node.parameters?.['analysis.metric']!=='expenses'||
     native.node.requestedOutputs?.length!==1||native.node.requestedOutputs[0]!=='report.total'||
     !native.obligations.length||native.obligations.some(o=>!inside(nativeExtent,o)||o.atom.branch!==native.node.id))return null;
   const rows=readRecognitionLedgerRows(native.node.conditions?.rows);
@@ -82,11 +135,11 @@ export function admitRecognitionScopedPublicConcept(source:RecognitionExtraction
   if(extracted.status!=='issued')return null;
   child=extracted.source;
   const glossaryOffer=bindRecognitionGlossary(child,basis,budget);
-  if(!glossaryOffer)return null;
-  const partitionDigest=recognitionDigest({version:recognitionScopedPublicConceptVersion,frame:source.frame,
+  if(!glossaryOffer||version===recognitionCoordinatedPublicConceptVersion&&glossaryOffer.route!=='local')return null;
+  const partitionDigest=recognitionDigest({version,frame:source.frame,
    nativeExtent,separatorExtent,glossaryExtent,native:recognitionDigest(native.node),publicSource:child.frame.sourceDigest,
    concept:glossaryOffer.concept,route:glossaryOffer.route});
-  const grant=freezeRecognitionValue({version:recognitionScopedPublicConceptVersion,frame:source.frame,partitionDigest} as const);
+  const grant=freezeRecognitionValue({version,frame:source.frame,partitionDigest});
   scopedGrants.set(grant,Object.freeze({nativeExtent:Object.freeze(nativeExtent),separatorExtent:Object.freeze(separatorExtent),
    glossaryExtent:Object.freeze(glossaryExtent),nativeSource:source,glossarySource:child,native,glossaryOffer}));
   child=undefined;

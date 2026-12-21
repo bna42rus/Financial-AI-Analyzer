@@ -4,7 +4,11 @@ import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recogni
 import {recognitionDigest,recognitionWire,type JsonObject} from '../src/analyzer-recognition-wire.ts';
 import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {admitRecognitionScopedPublicConcept,createRecognitionScopedPublicConceptOfflineInterpreter,
+import {bindRecognitionLedgerOutputChoice,bindRecognitionLedgerQuery} from '../src/analyzer-recognition-ledger-binding.ts';
+import {readRecognitionLedgerRows} from '../src/analyzer-recognition-read-contract.ts';
+import {readFrozenB121ExpenseConcept} from './recognition-b121-original.ts';
+import {admitRecognitionCoordinatedPublicConcept,admitRecognitionScopedPublicConcept,createRecognitionScopedPublicConceptOfflineInterpreter,
+ recognitionCoordinatedPublicConceptVersion,
  proveRecognitionScopedPublicConceptLocal,readRecognitionScopedPublicConcept,
  readRecognitionScopedPublicConceptOfflineReceipt,readRecognitionScopedPublicConceptProof} from '../src/analyzer-recognition-scoped-public-concept.ts';
 
@@ -174,4 +178,89 @@ test('the mock records unknown delivery or guard drift without reissue, and unse
  const c=racy.open(other.grant,other.original,scopedBasis)!;const v=await racy.quote(c,5000);assert.ok(v);
  assert.equal((await racy.dispatch(v,{reply:positive},budget()))?.proof,null);
  assert.deepEqual(racy.inspect(c),{phase:'settled_refused',reservations:1,dispatches:1});
+});
+
+
+test('B121 frozen source, period and legacy grader stay unchanged; recognizable conjunction cannot invent a total',()=>{
+ const original=readFrozenB121ExpenseConcept();
+ assert.equal(original.route,'server');assert.equal(original.status,'completed');
+ assert.ok(original.checks.some(c=>c.path==='answer.report.sections.0.answer.analysis.value'&&c.op==='eq'&&c.value==='610000'));
+ assert.ok(original.checks.some(c=>c.path==='answer.report.narrative.0.text'));
+ const anchored=source(original.text),boundary=anchored.evidence.lexical.find(x=>x.kind==='marker'&&x.key==='and');assert.ok(boundary);
+ assert.equal(anchored.evidence.lexical.some(x=>x.kind==='marker'&&x.key==='parallel'),false);
+ assert.equal(admitRecognitionScopedPublicConcept(anchored,scopedBasis,budget()),null);
+ assert.deepEqual(bindRecognitionLedgerQuery(anchored,scopedBasis,budget(),{start:0,end:boundary.start-1,id:'finance'}),
+  {status:'unresolved',reason:'unproved_ledger_source'});
+ assert.equal(admitRecognitionCoordinatedPublicConcept(anchored,scopedBasis,budget()),null);
+ // Inspect the output-role witness separately, on a fresh stand-alone request.
+ // It is not executed and does not replace the exact original processor.
+ const bare=source(original.text.slice(0,boundary.start-1));
+ assert.equal(bindRecognitionLedgerOutputChoice(bare,scopedBasis,budget())?.metric,'expenses');
+ assert.deepEqual(bindRecognitionLedgerOutputChoice(bare,scopedBasis,budget())?.period,{start:'2026-10-01',end:'2026-11-01'});
+});
+
+test('separate coordinated C04 needs the whole local public intent and independently proved explicit expense total',async()=>{
+ const controls=[
+  ['Покажи сумму расходов за октябрь 2026',' и расскажи, ','что такое инфляция','инфляция'],
+  [privateRead,', и объясни, ','что значит волатильность?','волатильность'],
+  ['Покажи сумму расходов за январь 2024 года',' И поясни, ','что означает ликвидность.','ликвидность'],
+  [privateRead,' и ','что такое риск и доходность?','риск и доходность'],
+  [privateRead,' и расскажи мне, ','как работает капитализация?','капитализация'],
+ ] as const;
+ const runtime=createRecognitionScopedPublicConceptOfflineInterpreter({now:()=>0,current:async()=>true});
+ for(const [native,separator,term,concept] of controls){
+  const text=native+separator+term,issued=source(text);
+  assert.equal(admitRecognitionScopedPublicConcept(issued,scopedBasis,budget()),null,'ordinary pinned branch unchanged');
+  const grant=admitRecognitionCoordinatedPublicConcept(issued,scopedBasis,budget());assert.ok(grant,text);
+  assert.equal(grant.version,recognitionCoordinatedPublicConceptVersion);
+  const proof=proveRecognitionScopedPublicConceptLocal(grant,issued,scopedBasis,budget());assert.ok(proof,text);
+  const checked=readRecognitionScopedPublicConceptProof(proof,grant,issued,scopedBasis);assert.ok(checked);
+  assert.equal(text.slice(checked.nativeExtent.start,checked.nativeExtent.end),native);
+  assert.equal(text.slice(checked.separatorExtent.start,checked.separatorExtent.end),separator);
+  assert.equal(text.slice(checked.glossaryExtent.start,checked.glossaryExtent.end),term);
+  assert.equal(checked.glossarySource.evidence.text,term);
+  assert.equal(checked.nativeSource,issued);
+  assert.equal(checked.glossaryOffer.concept,concept);
+  assert.ok(readRecognitionLedgerRows(checked.native.node.conditions?.rows));
+  assert.deepEqual(checked.native.node.requestedOutputs,['report.total']);
+  assert.equal(checked.glossary.node.proof,'true');assert.deepEqual(checked.glossary.expectedTask,definition(term));
+  assert.equal(runtime.open(grant,issued,scopedBasis),null,'complete local compound cannot open a C07 slot');
+  assert.equal(readRecognitionScopedPublicConcept({...grant},issued,scopedBasis),null);
+  assert.equal(readRecognitionScopedPublicConcept(grant,issued,{...scopedBasis,chatEpoch:'changed'}),null);
+  retireRecognitionExtractionSource(issued);
+  assert.equal(readRecognitionScopedPublicConceptProof(proof,grant,issued,scopedBasis),null);
+ }
+});
+
+test('no guessed conjunction through longer clauses, cross-refs, ambiguity, hidden private data or effects',()=>{
+ const suffix=' и расскажи, что такое инфляция';
+ for(const text of [
+  privateRead+' и расходы за ноябрь 2026'+suffix,
+  privateRead+' и расскажи, что такое инфляция и объясни, что значит волатильность',
+  privateRead+' и расскажи как изменились расходы, что такое инфляция',
+  privateRead+' и расскажи, что такое инфляция для этой суммы',
+  privateRead+' и расскажи, что такое инфляция моего счёта',
+  privateRead+' и расскажи, что такое инфляция и сохрани этот отчёт',
+  privateRead+' и расскажи, что такое инфляция 111.05',
+  privateRead+' и расскажи, что такое инфляция owner@example.test',
+  privateRead+' «и расскажи, что такое инфляция»',
+  privateRead+' и расскажи, что такое «инфляция»',
+  privateRead+' и расскажи, что такое инфляция\u200f',
+  privateRead+' и расскажи, что такое инфляция\n',
+  privateRead+' и не расскажи, что такое инфляция',
+  privateRead+' и расскажи, что такое неизвестное понятие',
+  privateRead+' и расскажи, что такое инфляция и капитализация',
+  privateRead+'; отдельно: '+def,
+  privateRead+' и Термин: аннуитетный платёж. О чём тут вообще речь?',
+  'А теперь за октябрь 2026 года'+suffix,
+  'Покажи сумму расходов за декабрь 2026 года'+suffix,
+  'Покажи сумму расходов по Т-Банку за октябрь 2026 года'+suffix,
+  'Покажи сумму доходов за октябрь 2026 года'+suffix,
+ ])assert.equal(admitRecognitionCoordinatedPublicConcept(source(text),scopedBasis,budget()),null,text);
+ for(const name of ['Инфляция','расскажи','мне']){
+  const text=privateRead+' и расскажи мне, что такое инфляция';
+  assert.equal(admitRecognitionCoordinatedPublicConcept(source(text,scopedBasis,'named-probe',name),scopedBasis,budget()),null,name);
+ }
+ const complex=privateRead+suffix;
+ assert.equal(admitRecognitionCoordinatedPublicConcept(source(complex),scopedBasis,budget(1)),null);
 });

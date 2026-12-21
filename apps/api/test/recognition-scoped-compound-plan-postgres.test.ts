@@ -9,7 +9,7 @@ import {retireRecognitionExtractionSource} from '../src/analyzer-recognition-ext
 import {readExactRecognitionCalendarWindow,recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
 import {compileRecognitionScopedCompoundPlan,executeRecognitionScopedCompoundPlan,isIssuedRecognitionScopedCompoundPlan,
  readRecognitionScopedCompoundResult,recheckRecognitionScopedCompoundResult} from '../src/analyzer-recognition-scoped-compound-plan.ts';
-import {admitRecognitionScopedPublicConcept,createRecognitionScopedPublicConceptOfflineInterpreter,
+import {admitRecognitionCoordinatedPublicConcept,admitRecognitionScopedPublicConcept,createRecognitionScopedPublicConceptOfflineInterpreter,
  proveRecognitionScopedPublicConceptLocal,readRecognitionScopedPublicConceptOfflineReceipt} from '../src/analyzer-recognition-scoped-public-concept.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
 import {acceptAccount,financeView,importEpoch,prepareFinance} from '../src/finance.ts';
@@ -17,7 +17,8 @@ import {yandexCatalogWithNameEvidence} from '../src/yandex-runtime.ts';
 import {postgresFixture} from './postgres.ts';
 import {isolatedSyntheticCreditPostgres,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
 import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
-import {seedSyntheticMetricStatementMonth} from './recognition-synthetic-purchase.ts';
+import {readFrozenB121ExpenseConcept} from './recognition-b121-original.ts';
+import {seedSyntheticMetricStatementMonth,seedSyntheticMetricStatementWindow} from './recognition-synthetic-purchase.ts';
 import {matchesScopedCompoundLocalPreflight,observeScopedCompoundPublicationPreflight,
  withScopedCompoundPublicationPreflightGrant} from './recognition-scoped-compound-publication-preflight.ts';
 
@@ -42,8 +43,10 @@ test('detached C09 returns native PostgreSQL statement totals and public catalog
    {amountMinor:'-120001',kind:'purchase',role:'expense'},{amountMinor:'-7999',kind:'purchase',role:'expense'}]);
   const partial=await seedSyntheticMetricStatementMonth(db,ownerId,fixture,'03','one',[
    {amountMinor:'-343434',kind:'purchase',role:'expense'}]);
+  const october=await seedSyntheticMetricStatementWindow(db,ownerId,fixture,{from:'2026-10-01',through:'2026-10-31',day:'2026-10-15'},'all',[
+   {amountMinor:'-180000',kind:'purchase',role:'expense'},{amountMinor:'-2323',kind:'purchase',role:'expense'}]);
   const workspace=await financeView(db,ownerId);
-  return {purchases,partial,generation:workspace.generation,dataRevision:workspace.revision};
+  return {purchases,partial,october,generation:workspace.generation,dataRevision:workspace.revision};
  });
  const {generation,dataRevision}=known;
  const timezone='Europe/Moscow',asOf='2026-12-20T14:00:00.000Z',chatId=randomUUID(),chatEpoch=randomUUID();
@@ -181,6 +184,34 @@ test('detached C09 returns native PostgreSQL statement totals and public catalog
  assert.deepEqual(await observe(),{status:'blocked',reason:'SCOPED_C10_SOURCE_STALE'});
  await withinSyntheticCreditActor(pg,ownerId,db=>fixture.record(db,ownerId,generation,known.purchases.seeds));
  assert.equal(await recheckRecognitionScopedCompoundResult(result,plan,source,basis,budget()),display);
+ // Keep the entire frozen question, request it with genuine signed complete
+ // October coverage, and still stop before one financial read: no scalar role.
+ const original=readFrozenB121ExpenseConcept();
+ const frozenSource=await issue(original.text),beforeFrozen=actualReads;
+ assert.equal(admitRecognitionCoordinatedPublicConcept(frozenSource,basis,budget()),null);
+ assert.equal(actualReads,beforeFrozen);
+ // Independent authored control, not a rewritten original or its oracle.
+ const coordinated=await issue('Покажи сумму расходов за октябрь 2026 и расскажи, что означает ликвидность.');
+ const conjunction=admitRecognitionCoordinatedPublicConcept(coordinated,basis,budget());assert.ok(conjunction);
+ assert.equal(admitRecognitionScopedPublicConcept(coordinated,basis,budget()),null);
+ assert.equal(held.open(conjunction,coordinated,basis),null);
+ const precise=proveRecognitionScopedPublicConceptLocal(conjunction,coordinated,basis,budget());assert.ok(precise);
+ const coordinatedPlan=await compileRecognitionScopedCompoundPlan(conjunction,precise,coordinated,basis,current,budget());assert.ok(coordinatedPlan);
+ const coordinatedResult=await executeRecognitionScopedCompoundPlan(coordinatedPlan,context,async()=>true,budget());assert.ok(coordinatedResult);
+ const coordinatedView=readRecognitionScopedCompoundResult(coordinatedResult,coordinatedPlan,coordinated,basis);assert.ok(coordinatedView);
+ assert.deepEqual(coordinatedView.native.period,{start:'2026-10-01',end:'2026-11-01'});
+ assert.equal(coordinatedView.native.totalMinor,'182323');assert.equal(coordinatedView.native.count,2);
+ assert.deepEqual(coordinatedView.native.transactions,known.october.transactionIds.sort());
+ assert.deepEqual(coordinatedView.native.statementFiles,known.october.files);
+ assert.equal(coordinatedView.glossary.definition,findFinancialGlossaryTerm('ликвидность')?.definition);
+ assert.equal(coordinatedView.interpretationReceiptDigest,null);
+ assert.equal(readRecognitionScopedCompoundResult(coordinatedResult,coordinatedPlan,coordinated,{...basis,ownerId:'another-owner'}),null);
+ const verified=await preflight(g=>observeScopedCompoundPublicationPreflight(g,coordinatedPlan,coordinatedResult,coordinated,basis,budget()));
+ assert.equal(verified.status,'preflight_only');
+ fixture.forget(known.october.emptyFile);
+ assert.equal(await recheckRecognitionScopedCompoundResult(coordinatedResult,coordinatedPlan,coordinated,basis,budget()),null);
+ assert.equal(await recheckRecognitionScopedCompoundResult(result,plan,source,basis,budget()),display);
+ retireRecognitionExtractionSource(frozenSource);retireRecognitionExtractionSource(coordinated);
  currentReadable=false;
  assert.equal(await recheckRecognitionScopedCompoundResult(result,plan,source,basis,budget()),null);
  const before=actualReads;
