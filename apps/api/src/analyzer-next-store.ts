@@ -111,7 +111,7 @@ export type ScopedRehearsalObserver=(value:Readonly<{witness:ScopedRehearsalWitn
 
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher?:typeof fetch;
- scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver}>;
+ scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver}|{grant:ScopedRehearsalGrant;writeCompound:true}>;
  /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
@@ -291,6 +291,19 @@ export async function runSyntheticScopedConceptDispatch(pool:Pool,userId:string,
  }catch(error){if(error instanceof HttpError&&error.code==='ANALYZER_SCOPED_REHEARSAL_COMPLETE')return;throw error;}
 }
 
+/** Separate signed writer purpose. This private entry is not installed
+ * by an HTTP runtime. A D47 diagnostic request is never promoted. */
+export async function runSyntheticScopedCompoundPublication(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
+ authorize:NextAuthorize,grant:ScopedRehearsalGrant):Promise<NextRecognitionPublicationReply>{
+ const request=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
+ const api=await import('./analyzer-recognition-scoped-concept-durable.ts');
+ const scoped=api.readRecognitionNativeScopedDurableGrant(grant,pool,provider,userId,uuid(request.id));
+ if(!scoped||!nextPublicationSessionGuard(authorize,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ return runNextStore(pool,userId,value,provider,key,authorize,undefined,{certificate:scoped.certificate,
+  credentials:{apiKey:'synthetic-local-scoped-concept-no-credential'},fetcher:scoped.fetcher,scopedRehearsal:{grant,writeCompound:true}},
+  async()=>fail('ANALYZER_SCOPED_REHEARSAL_PUBLICATION_DENIED'));
+}
+
 export function runDeterministicRecognitionPublicationRequest(pool:Pool,userId:string,value:unknown,runtime:RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:PublicationExecute):Promise<NextRecognitionPublicationReply>{
  return runNextStore(pool,userId,value,runtime,key,authorize,undefined,deterministicRecognitionTransport,execute);
@@ -360,6 +373,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const publication=publicationExecute?await import('./analyzer-recognition-publication.ts'):undefined;
  const ledgerCalendar=publication?await import('./analyzer-recognition-ledger-window.ts'):undefined;
  const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
+ const scopedWriter=!!scoped&&!!transport?.scopedRehearsal&&'writeCompound' in transport.scopedRehearsal;
+ const scopedRecord=scopedWriter?await import('./analyzer-recognition-scoped-compound-publication-record.ts'):undefined;
+ if(scopedWriter&&!calendarTrust)return fail('DEPENDENCY_UNAVAILABLE');
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
  const writesLoanTerms=!!publication&&transport?.writeLoanTermsClarification===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
@@ -605,7 +621,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   recognition:{protocol:recognition.dispatch.recognitionContract.transportVersion,submitted,
    ...(publication?{publication:recognitionCheckpointVersion}:{}),
    certificate:recognition.wire.recognitionDigest(recognition.certificate),
-   ...(scoped?{scopedRehearsal:scopedApi!.recognitionDurableScopedConceptVersion}:{})},
+   ...(scoped?{scopedRehearsal:scopedApi!.recognitionDurableScopedConceptVersion}:{}) ,
+   ...(scopedRecord?{scopedCompoundWriter:scopedRecord.recognitionScopedCompoundWriterTestVersion}:{})},
  }:{})};
  const fingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex');
  const token=randomUUID();
@@ -761,10 +778,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      old.request.recognition?.protocol!==request.recognition?.protocol||
      old.request.recognition?.publication!==request.recognition?.publication||
      old.request.recognition?.scopedRehearsal!==request.recognition?.scopedRehearsal||
+     old.request.recognition?.scopedCompoundWriter!==request.recognition?.scopedCompoundWriter||
      old.request.recognition?.submitted!==request.recognition?.submitted)fail('AI_REQUEST_CHANGED');
     // Only an already committed answer can cross a release or catalog
     // change. Pending claims retain the exact dispatch authorization.
     if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
+    if(scopedWriter&&old.state==='completed')return fail('ANALYZER_SCOPED_PRIVATE_READ_REQUIRED');
     const markedDepositEdit=!!old.expected&&Object.hasOwn(old.expected,'depositEdit');
     if(markedDepositEdit&&!hasExactRecognitionDepositEditScope(old.expected))return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedSectionEdit=!!old.expected&&Object.hasOwn(old.expected,'sectionChainEdit');
@@ -1859,6 +1878,60 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }
    await db.query("UPDATE commerce.analyzer_request SET state='completed',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received'",[userId,body.id]);
   };
+  // Only callers past their own locked publication proof reach these
+  // shared writes: ordinary coordinator-issued stage or the isolated nested
+  // proof. This function grants no admission or execution authority.
+  const persistRecognitionC10=async(db:PoolClient,p:Readonly<{
+   answer:Answer;dependencies:readonly string[];statementFiles:readonly string[];
+   deadline:number;status:NextRecognitionPublicationReply['result']['status'];planDigest:string|null;signedPlanDigest:string|null;
+   bill:boolean|null;buildResult:(reply:NextRecognitionPublicationReply)=>PublishedResult|
+    import('./analyzer-recognition-scoped-compound-publication-record.ts').RecognitionScopedCompoundPublishedResult;
+   consumed?:RecognitionCheckpoint;expiresAtUs?:string;preservePending?:boolean;
+  }>)=>{
+   if(!publication||!recognition||!sourceDigest||!basisDigest||!statements||performance.now()>=p.deadline)return fail('AI_STATE_CHANGED');
+   const {answer,dependencies,statementFiles}=p;
+   // Compatibility metadata is display-only, never a legacy context handle.
+   await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,NULL,$6)',
+    [userId,body.id,body.chatId,body.text,JSON.stringify(answer),JSON.stringify(body)]);
+   if(dependencies.length)await db.query('INSERT INTO finance.analyzer_dependency(user_id,message_id,transaction_id) SELECT $1,$2,unnest($3::uuid[])',[userId,body.id,dependencies]);
+   if(statementFiles.length)await statements.persistRecognitionStatementDependencies(db,userId,body.id,statementFiles);
+   const storedStatementFiles=await statements.readRecognitionStatementDependencies(db,userId,body.id);
+   if(!isDeepStrictEqual([...storedStatementFiles].sort(),statementFiles))return fail('DEPENDENCY_UNAVAILABLE');
+   if(p.bill!==null)await finalizeUsage(db,p.bill);
+   const slot=receipt.calls[0];
+   const next:NextRecognitionPublicationReply={id:body.id,answer,quota:await analyzerQuota(db,userId,true),result:{
+    version:recognitionCheckpointVersion,status:p.status,planDigest:p.planDigest,replayed:false,asOfRevision:expected.dataRevision,
+    historical:false,understandingCalls:slot&&!(slot.state==='failed'&&slot.code==='ASSISTANT_TURN_DEADLINE')?1:0,
+   }};
+   const result=p.buildResult(next);
+   const signed=publication.prepareRecognitionPublication({requestId:body.id,requestFingerprint:fingerprint,sourceDigest,scope,basisDigest,
+    planDigest:p.signedPlanDigest,resultDigest:recognition.wire.recognitionDigest(result),
+    dependencyDigest:recognition.wire.recognitionDigest({transactions:dependencies,statementFiles})},key);
+   const checkpoint:RecognitionCheckpoint={version:recognitionCheckpointVersion,head:body.id,mac:signed.mac};
+   const complete={...receipt,result,conversation:{checkpoint,publication:signed}};
+   if(Buffer.byteLength(JSON.stringify(complete))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');
+   checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:complete},fingerprint);
+   const saved=await db.query('UPDATE finance.assistant_run SET receipt=$3 WHERE user_id=$1 AND request_id=$2',[userId,body.id,JSON.stringify(complete)]);
+   if(saved.rowCount!==1)return fail('AI_STATE_CHANGED');
+   // The immutable parent stays replayable as history but is never a capability again.
+   if(p.consumed){
+    const promoted=await db.query(`UPDATE finance.assistant_conversation SET conversation=$5
+     WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND conversation=$6${p.expiresAtUs?
+      ' AND (extract(epoch FROM clock_timestamp()) * 1000000)::bigint < $7::bigint':''}`,
+     [userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint),JSON.stringify(p.consumed),...(p.expiresAtUs?[p.expiresAtUs]:[])]);
+    if(promoted.rowCount!==1)return fail('AI_STATE_CHANGED');
+   }else if(!p.preservePending){
+    await db.query(`INSERT INTO finance.assistant_conversation(user_id,chat_id,chat_epoch,generation,conversation) VALUES($1,$2,$3,$4,$5)
+     ON CONFLICT(user_id,chat_id) DO UPDATE SET conversation=EXCLUDED.conversation,generation=EXCLUDED.generation`,
+     [userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint)]);
+   }
+   const finished=await db.query(`UPDATE finance.analyzer_task_request SET state='completed',reply=$3,execution_token=NULL,execution_until=NULL
+    WHERE user_id=$1 AND id=$2 AND state='pending' AND execution_token=$4 AND execution_until>clock_timestamp()`,
+    [userId,body.id,JSON.stringify(next),token]);
+   if(finished.rowCount!==1||performance.now()>=p.deadline)return fail('AI_STATE_CHANGED');
+   await db.query('UPDATE finance.analyzer_chat SET modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[userId,body.chatId]);
+   return {next,result};
+  };
   if(scoped){
    const state=scopedState;
    if(!state||!scopedApi||!recognition?.http||!finalSession||!transport?.scopedRehearsal||state.source.frame.basisDigest!==basisDigest)
@@ -1874,12 +1947,71 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     await recognition.http.callRecognitionPrimary(recognition.credentials,scoped.fetcher,recognition.certificate,issued.quote,journal,
      scoped.mode==='replay_only'||receipt.calls.length?'replay_only':'allow');
    }finally{activeQuote=undefined;}
-   const scopedWithin=<T>(fn:(db:PoolClient)=>Promise<T>)=>contextWithin(async db=>{await finalSession(db);return fn(db);});
+   // Only the private writer can borrow this exact C10 transaction. Until
+   // then, C08 and C09 perform their ordinary guarded read transactions.
+   let lockedPublicationClient:PoolClient|undefined;
+   const scopedWithin=<T>(fn:(db:PoolClient)=>Promise<T>)=>{
+    const checked=async(db:PoolClient)=>{await finalSession(db);return fn(db);};
+    return lockedPublicationClient?checked(lockedPublicationClient):contextWithin(checked);
+   };
+   const budget=recognitionWorkBudget(state.deadline,()=>performance.now());
    const witness=await scopedApi.issueRecognitionDurableScopedConcept(state.view,state.source,state.basis,
-    transport.scopedRehearsal.grant,token,scopedWithin,recognitionWorkBudget(state.deadline,()=>performance.now()));
+    transport.scopedRehearsal.grant,token,scopedWithin,budget);
    if(!witness)return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
-   await transport.scopedRehearsal.observe({witness,grant:state.grant,source:state.source,basis:state.basis,within:scopedWithin});
-   return fail('ANALYZER_SCOPED_REHEARSAL_COMPLETE');
+   if(!scopedWriter){
+    if(!('observe' in transport.scopedRehearsal))return fail('AI_CHAT_PROTOCOL_CHANGED');
+    await transport.scopedRehearsal.observe({witness,grant:state.grant,source:state.source,basis:state.basis,within:scopedWithin});
+    return fail('ANALYZER_SCOPED_REHEARSAL_COMPLETE');
+   }
+   if(!scopedRecord||!calendarTrust||!ledgerCalendar||!reader||expected.checkpointHead!==null||expected.checkpointMac!==null)
+    return fail('AI_CHAT_PROTOCOL_CHANGED');
+   const [c09,staging]=await Promise.all([import('./analyzer-recognition-scoped-compound-plan.ts'),
+    import('./analyzer-recognition-scoped-compound-staged-projection.ts')]);
+   const windowBasis={ownerId:userId,generation:scope.generation,timezone:expected.timezone,asOf:claim.row.input.now};
+   const current=()=>scopedWithin(async()=>true);
+   const plan=await c09.compileRecognitionDurablyScopedCompoundPlan(witness,state.grant,state.source,state.basis,current,budget);
+   if(!plan)return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
+   let claimedOuter=false;
+   const result=await c09.executeRecognitionDurablyScopedCompoundPlan(plan,{basis:state.basis,within:scopedWithin,
+    readExactLedgerCalendar:(db,range,dataset,declared)=>ledgerCalendar.readExactRecognitionCalendarWindow(db,windowBasis,range,calendarTrust,dataset,declared)},
+    async actual=>{
+     if(claimedOuter||actual!==plan)return false;claimedOuter=true;return current();
+    },budget);
+   const staged=result&&await staging.prepareRecognitionScopedCompoundStagedProjection(witness,state.grant,state.source,state.basis,plan,result,budget);
+   if(!staged)return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
+   const prior=staging.readRecognitionScopedCompoundStagedProjection(staged,state.source,state.basis);
+   if(!prior)return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
+   const signed=await dispatchTransaction(pool,userId,state.deadline,async db=>{
+    await guard(db);
+    if(await savedContext(db)||!await sameStoredSlots(db)||receipt.calls.length!==1||receipt.calls[0]?.state!=='received')
+     return fail('AI_STATE_CHANGED');
+    await finalSession(db,state.deadline);
+    lockedPublicationClient=db;
+    try{
+     const fresh=await staging.recheckRecognitionScopedCompoundStagedProjection(staged,state.source,state.basis,budget);
+     if(!fresh||fresh!==prior||fresh.marker.manifest.settlement.requestFingerprint!==fingerprint||
+        fresh.marker.manifest.settlement.bindingDigest!==state.view.bindingDigest||
+        fresh.marker.manifest.settlement.callFingerprint!==receipt.calls[0].fingerprint||
+        !staging.matchesRecognitionScopedCompoundDependencyPins(fresh.marker.manifest,fresh.dependencies))
+      return fail('DEPENDENCY_UNAVAILABLE');
+     const {transactions:dependencies,statementFiles}=fresh.dependencies;
+     await reader.checkDependencies(db,dependencies);
+     // Serialize with the existing owner slot admission. The current scoped
+     // assistant_0 hold already counts as one reserved entitlement.
+     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+userId]);
+     const quota=await analyzerQuota(db,userId,true);
+     if(!quota.available||quota.limit===null||!quota.reserved||quota.used+quota.reserved>quota.limit)return fail('AI_QUOTA_EXHAUSTED');
+     const answer=scopedRecord.scopedCompoundPublicationPlaceholderAnswer(body.generation,expected.dataRevision,claim.row.input.now);
+     // No generic checkpoint can ever disclose or continue this private nested result.
+     const published=await persistRecognitionC10(db,{answer,dependencies,statementFiles,deadline:state.deadline,
+      status:'ok',planDigest:fresh.marker.manifest.outerPlanDigest,signedPlanDigest:fresh.marker.manifest.outerPlanDigest,
+      bill:true,preservePending:true,
+      buildResult:reply=>({version:scopedRecord.recognitionScopedCompoundPublicationVersion,reply,marker:fresh.marker,presentation:fresh.presentation})});
+     if(!('presentation' in published.result))return fail('AI_STATE_CHANGED');
+     return published.result;
+    }finally{lockedPublicationClient=undefined;}
+   });
+   return scopedRecord.presentPrivateScopedCompoundReply(signed,false);
   }
   if(publicationExecute){
    if(!publication||!primary||!recognition||!basis||!sourceDigest||!basisDigest)return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -2468,57 +2600,20 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
           frame:source.frame,parent:consumed,targetDigest:parent.digest,selection,resolvedAtUs:atUs};
        }
       }
-      // Query-shaped compatibility metadata in a Recognition Answer is
-      // display-only; it never becomes a persisted legacy context handle.
-      await db.query('INSERT INTO finance.analyzer_message(user_id,id,chat_id,question,answer,context,request) VALUES($1,$2,$3,$4,$5,NULL,$6)',
-       [userId,body.id,body.chatId,body.text,JSON.stringify(answer),JSON.stringify(body)]);
-      if(dependencies.length)await db.query('INSERT INTO finance.analyzer_dependency(user_id,message_id,transaction_id) SELECT $1,$2,unnest($3::uuid[])',[userId,body.id,dependencies]);
-      if(statementFiles.length)await statements!.persistRecognitionStatementDependencies(db,userId,body.id,statementFiles);
-      const storedStatementFiles=await statements!.readRecognitionStatementDependencies(db,userId,body.id);
-      if(!isDeepStrictEqual([...storedStatementFiles].sort(),statementFiles))return fail('DEPENDENCY_UNAVAILABLE');
       const executionStatus=(staged.execution?.status??'planless') as NextRecognitionPublicationReply['result']['status'];
       const status=executionStatus==='ok'&&staged.outcomes.some(o=>o.status!=='semantic_ready'&&o.status!=='interpreted_needs_compilation')
        ?'partial':executionStatus;
-      if(!requiresOwnedChoice&&!requiresLoanTermsC10&&!requiresDepositEdit&&!recurringFixture&&!protectedLedgerView)await finalizeUsage(db,slot?.state==='received'&&(status==='ok'||status==='partial'));
-      const next:NextRecognitionPublicationReply={id:body.id,answer,quota:await analyzerQuota(db,userId,true),result:{
-       version:recognitionCheckpointVersion,status:savedEdit?'planless':status,planDigest:savedEdit?null:staged.planDigest,replayed:false,asOfRevision:expected.dataRevision,
-       historical:false,understandingCalls:slot&&!(slot.state==='failed'&&slot.code==='ASSISTANT_TURN_DEADLINE')?1:0,
-      }};
       if(requiresOwnedChoice!==!!ownedChoiceRecord)return fail('AI_STATE_CHANGED');
-      const result:PublishedResult={reply:next,staged:savedEdit?.stage??staged,...(ledgerWindows?{ledgerWindows}:{}),
-       ...(ownedChoiceRecord?{ownedChoice:ownedChoiceRecord}:{}),
-       ...(savedEdit?{savingsTargetEdit:savedEdit.receipt}:{}),...(sectionReportLabel?{sectionReportLabel}:{}),...(rawExpenseReceipt?{expenseLoanFixture:rawExpenseReceipt}:{})};
-      const signed=publication.prepareRecognitionPublication({requestId:body.id,requestFingerprint:fingerprint,sourceDigest,scope,basisDigest,
-       planDigest:result.staged.planDigest,resultDigest:recognition.wire.recognitionDigest(result),
-       dependencyDigest:recognition.wire.recognitionDigest({transactions:dependencies,statementFiles})},key);
-      const checkpoint:RecognitionCheckpoint={version:recognitionCheckpointVersion,head:body.id,mac:signed.mac};
-      const complete={...receipt,result,conversation:{checkpoint,publication:signed}};
-      if(Buffer.byteLength(JSON.stringify(complete))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');
-      checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:complete},fingerprint);
-      const saved=await db.query('UPDATE finance.assistant_run SET receipt=$3 WHERE user_id=$1 AND request_id=$2',[userId,body.id,JSON.stringify(complete)]);
-      if(saved.rowCount!==1)return fail('AI_STATE_CHANGED');
-      // Consume only the exact active question. The immutable parent stays
-      // replayable as history but is never a capability again. Rollback
-      // includes the new answer, receipt and promotion together.
-      if(consumed){
-       const expires=ownedChoice?.kind==='complete'?ownedChoice.parent.question.expiresAtUs:undefined;
-       const promoted=await db.query(`UPDATE finance.assistant_conversation SET conversation=$5
-        WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND conversation=$6${expires?
-         ' AND (extract(epoch FROM clock_timestamp()) * 1000000)::bigint < $7::bigint':''}`,
-        [userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint),JSON.stringify(consumed),...(expires?[expires]:[])]);
-       if(promoted.rowCount!==1)return fail('AI_STATE_CHANGED');
-      }else if(!preservePending){
-       await db.query(`INSERT INTO finance.assistant_conversation(user_id,chat_id,chat_epoch,generation,conversation) VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(user_id,chat_id) DO UPDATE SET conversation=EXCLUDED.conversation,generation=EXCLUDED.generation`,
-        [userId,body.chatId,body.chatEpoch,body.generation,JSON.stringify(checkpoint)]);
-      }
-      // A settled unanswered/ambiguous reply has no financial head to
-      // promote: retain the active pending receipt instead of losing it.
-      const finished=await db.query(`UPDATE finance.analyzer_task_request SET state='completed',reply=$3,execution_token=NULL,execution_until=NULL
-       WHERE user_id=$1 AND id=$2 AND state='pending' AND execution_token=$4 AND execution_until>clock_timestamp()`,
-       [userId,body.id,JSON.stringify(next),token]);
-      if(finished.rowCount!==1||performance.now()>=deadline)return fail('AI_STATE_CHANGED');
-      await db.query('UPDATE finance.analyzer_chat SET modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[userId,body.chatId]);
+      const {next}=await persistRecognitionC10(db,{answer,dependencies,statementFiles,deadline,status:savedEdit?'planless':status,
+       planDigest:savedEdit?null:staged.planDigest,signedPlanDigest:(savedEdit?.stage??staged).planDigest,consumed,preservePending,
+       expiresAtUs:ownedChoice?.kind==='complete'?ownedChoice.parent.question.expiresAtUs:undefined,
+       bill:requiresOwnedChoice||requiresLoanTermsC10||requiresDepositEdit||recurringFixture||protectedLedgerView?null:
+        slot?.state==='received'&&(status==='ok'||status==='partial'),
+       buildResult:next=>({reply:next,staged:savedEdit?.stage??staged,...(ledgerWindows?{ledgerWindows}:{}),
+        ...(ownedChoiceRecord?{ownedChoice:ownedChoiceRecord}:{}),
+        ...(savedEdit?{savingsTargetEdit:savedEdit.receipt}:{}),...(sectionReportLabel?{sectionReportLabel}:{}),
+        ...(rawExpenseReceipt?{expenseLoanFixture:rawExpenseReceipt}:{})}),
+      });
       // Candidate authority can expire/revoke while writing; rollback all C10
       // effects rather than releasing an already retired synthetic answer.
       if(deterministic&&isSyntheticRecognitionCandidateRuntime(deterministic)){

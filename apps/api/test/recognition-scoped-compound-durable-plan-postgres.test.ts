@@ -21,6 +21,10 @@ import {isolatedSyntheticCreditPostgres,withinSyntheticCreditActor} from './run-
 import {syntheticRecognitionCalendar} from './recognition-synthetic-window-evidence.ts';
 import {seedSyntheticMetricStatementMonth} from './recognition-synthetic-purchase.ts';
 import {inspectDurableScopedCompoundC10Preflight} from './recognition-scoped-compound-durable-c10-preflight.ts';
+import {matchesRecognitionScopedCompoundStagedProjection,prepareRecognitionScopedCompoundStagedProjection,
+ readRecognitionScopedCompoundStagedProjection,recheckRecognitionScopedCompoundStagedProjection}
+ from '../src/analyzer-recognition-scoped-compound-staged-projection.ts';
+import {recheckRecognitionScopedCompoundNativePins} from '../src/analyzer-recognition-scoped-compound-native-pins.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 
 const budget=()=>recognitionWorkBudget(performance.now()+10000,()=>performance.now());
@@ -119,11 +123,35 @@ test('durable C09 requires the actual joined scoped receipt, exact native source
    bindingDigest:witness.bindingDigest,settlementDigest:witness.settlementDigest,hasPublishedReply:false,coveredCustomerUnits:0});
   assert.equal(await inspectDurableScopedCompoundC10Preflight({...live,witness:{...witness}},result,plan,budget()),null);
   assert.equal(await inspectDurableScopedCompoundC10Preflight(live,{...result},plan,budget()),null);
-  afterLeaseCheck=preflight;
+  const staged=await prepareRecognitionScopedCompoundStagedProjection(witness,grant,source,basis,plan,result,budget());
+  assert.ok(staged);
+  const projected=readRecognitionScopedCompoundStagedProjection(staged,source,basis);assert.ok(projected);
+  assert.deepEqual(projected.dependencies,{transactions:shown.native.transactions,statementFiles:shown.native.statementFiles});
+  assert.equal(projected.presentation.text,`Расходы за 01.01.2024–31.01.2024: 1\u00a0280,00\u00a0₽.\n\n${shown.glossary.concept}: ${shown.glossary.definition}`);
+  assert.equal(projected.marker.manifest,shown.manifest);
+  assert.equal(staged.markerDigest,recognitionDigest(projected.marker));
+  assert.equal(readRecognitionScopedCompoundStagedProjection({...staged},source,basis),null);
+  assert.equal(readRecognitionScopedCompoundStagedProjection(staged,source,{...basis,ownerId:'another-owner'}),null);
+  assert.equal(await prepareRecognitionScopedCompoundStagedProjection({...witness},grant,source,basis,plan,result,budget()),null);
+  assert.equal(await prepareRecognitionScopedCompoundStagedProjection(witness,another,source,basis,plan,result,budget()),null);
+  assert.equal(await recheckRecognitionScopedCompoundStagedProjection(staged,source,basis,budget()),projected);
+  const {marker,presentation,dependencies}=JSON.parse(JSON.stringify(projected)) as typeof projected;
+  assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,presentation,basis),true);
+  const nativeStillCurrent=()=>within(db=>recheckRecognitionScopedCompoundNativePins(db,provider,basis,marker,presentation,dependencies,budget()));
+  assert.equal(await nativeStillCurrent(),true);
+  assert.equal(await within(db=>recheckRecognitionScopedCompoundNativePins(db,provider,basis,marker,presentation,
+   {...dependencies,statementFiles:dependencies.statementFiles.filter(id=>id!==known.purchases.emptyFile)},budget())),false);
+  afterLeaseCheck=async()=>{
+   assert.equal(await recheckRecognitionScopedCompoundStagedProjection(staged,source,basis,budget()),null);
+   return preflight();
+  };
   fixture.forget(known.purchases.emptyFile);
+  assert.equal(await nativeStillCurrent(),false,'cold dependency check requires the covered empty account too');
+  assert.equal(await recheckRecognitionScopedCompoundStagedProjection(staged,source,basis,budget()),null);
   assert.equal(await recheckRecognitionDurablyScopedCompoundResult(result,plan,source,basis,budget()),null);
   assert.equal(await preflight(),null);
   await within(db=>fixture.record(db,ownerId,known.generation,known.purchases.seeds));
+  assert.equal(await nativeStillCurrent(),true);
   assert.equal(await recheckRecognitionDurablyScopedCompoundResult(result,plan,source,basis,budget()),shown);
   assert.equal(await executeRecognitionDurablyScopedCompoundPlan(plan,context,async()=>true,budget()),null);
   stopCheck=()=>readRecognitionDurablyScopedCompoundResult(result,plan,source,basis)===null;

@@ -4,6 +4,9 @@ import test from 'node:test';
 import {findFinancialGlossaryTerm} from '../../../packages/analyzer/src/financial-concepts.ts';
 import {matchesRecognitionDurableScopedCompoundPresentation,recognitionDurableScopedCompoundAnswerVersion,
  recognitionDurableScopedCompoundManifestVersion,recognitionDurableScopedCompoundScopeDigest} from '../src/analyzer-recognition-scoped-compound-durable-presentation.ts';
+import {matchesRecognitionScopedCompoundDependencyPins,matchesRecognitionScopedCompoundStagedProjection,
+ recognitionScopedCompoundStagedMarkerVersion,recognitionScopedCompoundStagedPresentationVersion}
+ from '../src/analyzer-recognition-scoped-compound-staged-projection.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
 import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
 
@@ -61,4 +64,53 @@ test('native number/domain and fixed catalog definition are checked independentl
   {...answer,sections:[finance,{...publicConcept,definition:'Подложенная формулировка'}]},
   {...answer,sections:[finance,{...publicConcept,ref:'finance'}]},
  ])assert.equal(matchesRecognitionDurableScopedCompoundPresentation(stamp(wrong),wrong,basis),false);
+});
+
+function shape(content:unknown,text:string){
+ const presentation={version:recognitionScopedCompoundStagedPresentationVersion,answer:content as JsonObject,text};
+ const marker={version:recognitionScopedCompoundStagedMarkerVersion,manifest:stamp(content),presentationDigest:recognitionDigest(presentation)};
+ return {marker,presentation};
+}
+
+test('scoped staging accepts only canonical render, bound sections and explicit expense protocol',()=>{
+ const concept=answer.sections[1]!;
+ const suffix=`\n\n${term.term}: ${term.definition}`;
+ const standard=`Расходы за 01.01.2024–31.01.2024: 1\u00a0280,00\u00a0₽.${suffix}`;
+ let {marker,presentation}=shape(answer,standard);
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,presentation,basis),true);
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection(JSON.parse(JSON.stringify(marker)),JSON.parse(JSON.stringify(presentation)),basis),true,
+  'wire normalization verifies structure, not the C09/C10 issuer');
+ assert.doesNotMatch(JSON.stringify(marker),/128000|инфляция|opaque-owner|"transactions":|"statementFiles":|"text":/u);
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,presentation,{...basis,erasureRevision:'1'}),false);
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection({...marker,description:'hidden'},presentation,basis),false);
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,{...presentation,html:'not safe'},basis),false);
+ const malicious={...presentation};Object.defineProperty(malicious,'text',{get:()=>assert.fail('never run'),enumerable:true});
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,malicious,basis),false);
+ for(const body of [standard+'\nДанные подтверждены моделью.',standard.replace('31.01.2024','01.02.2024'),
+  standard.replace('1\u00a0280,00','12,80'),standard.replace('Расходы','Доходы')]){
+  ({marker,presentation}=shape(answer,body));
+  assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,presentation,basis),false,'rehashing edited text does not canonicalize it');
+ }
+ const finance=answer.sections[0]!;
+ const income={...answer,sections:[{...finance,metric:'income'},concept]};
+ ({marker,presentation}=shape(income,standard));
+ assert.ok(matchesRecognitionDurableScopedCompoundPresentation(marker.manifest,income,basis),'old structural DTO is intentionally wider');
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,presentation,basis),false,'this positive expense route is not permission for income');
+ const single={...answer,sections:[{...finance,period:{start:'2024-01-31',end:'2024-02-01'},totalMinor:'-1'},concept]};
+ ({marker,presentation}=shape(single,`Расходы за 31.01.2024: −0,01\u00a0₽.${suffix}`));
+ assert.equal(matchesRecognitionScopedCompoundStagedProjection(marker,presentation,basis),true,'signed kopecks and half-open one-day period remain exact');
+});
+
+test('native pins need every canonical independent dependency, not a row ID copied into marker',()=>{
+ const transactions=[randomUUID(),randomUUID()].sort(),statementFiles=[randomUUID(),randomUUID()].sort();
+ const raw=stamp();
+ const manifest={...raw,native:{...raw.native,role:'certified_ledger_total' as const,
+  transactionsDigest:recognitionDigest(transactions),statementFilesDigest:recognitionDigest(statementFiles)}} as
+  Parameters<typeof matchesRecognitionScopedCompoundDependencyPins>[0];
+ assert.equal(matchesRecognitionScopedCompoundDependencyPins(manifest,{transactions,statementFiles}),true);
+ for(const candidate of [
+  {transactions:[...transactions].reverse(),statementFiles}, {transactions:[transactions[0],transactions[0]],statementFiles},
+  {transactions,statementFiles:statementFiles.slice(0,1)}, {transactions,statementFiles:[...statementFiles,randomUUID()].sort()},
+  {transactions,statementFiles,owner:'not native'}, {transactions:[],statementFiles}, {transactions,statementFiles:['not a uuid']},
+ ])assert.equal(matchesRecognitionScopedCompoundDependencyPins(manifest,candidate),false);
 });
