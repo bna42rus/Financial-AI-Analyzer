@@ -215,6 +215,8 @@ export async function readRecognitionTopCategoryShare(context:Context,budget:Rec
 }
 
 export const namedExpenseCategoryShareVersion='cashneuro-proposal-named-expense-category-share/1' as const;
+const namedShareLineages=new WeakMap<object,Readonly<{transactions:readonly string[];statementFiles:readonly string[]}>>();
+export const recognitionNamedShareLineage=(value:object)=>namedShareLineages.get(value);
 
 /** A true zero differs from rounded near-zero; an absent or nonpositive
  * denominator cannot be converted into a numeric percentage. */
@@ -226,7 +228,7 @@ export function namedExpenseCategoryShareRate(numerator:bigint,denominator:bigin
 
 /** Dormant same-snapshot named share probe. The return is private evidence,
  * not C09 registration, an Answer, a Ref, or a C10 commit. */
-export async function readRecognitionNamedCategoryShare(context:Context&Pick<NextRecognitionStoreContext,'environment'>,budget:RecognitionWorkBudget){
+export async function readRecognitionNamedCategoryShare(context:Context&{environment:Pick<NextRecognitionStoreContext['environment'],'requestId'>},budget:RecognitionWorkBudget){
  const {basis}=context,now=basis.asOf,timezone=basis.timezone,ownerId=basis.ownerId;
  if(typeof now!=='string'||typeof timezone!=='string'||typeof ownerId!=='string')return unavailable('source_unproved');
  try{
@@ -288,11 +290,13 @@ export async function readRecognitionNamedCategoryShare(context:Context&Pick<Nex
     denominator:{role:'all_workspace_net_expense' as const,selectorDigest:recognitionDigest({window:scope.period,scope:scope.denominator,base:scope.spans.base}),
      snapshotDigest,terminalCount:snapshot.terminals.length,terminalsDigest:recognitionDigest(snapshot.terminals),dependencyDigest:recognitionDigest(checked.transactions)},
    };
-   return freezeRecognitionValue({status:'verified_preflight_only' as const,version:namedExpenseCategoryShareVersion,
+   const proven=freezeRecognitionValue({status:'verified_preflight_only' as const,version:namedExpenseCategoryShareVersion,
     display:{metric:scope.metric,unit:scope.unit,period:scope.period,category:category.name,numeratorMinor:numerator.toString(),
      denominatorMinor:denominator.toString(),...rate},evidence:{windowDigest:checked.windowDigest,
      numeratorDigest:recognitionDigest({category:category.id,terminals:selected}),denominatorDigest:twoSelections.denominator.terminalsDigest,
      fileDigest,retirementDigest,requestDigest,twoSelections}});
+   namedShareLineages.set(proven,freezeRecognitionValue({transactions:checked.transactions,statementFiles:files}));
+   return proven;
   }));
   budget.tick();return live()?result:unavailable('source_unproved');
  }catch(error){

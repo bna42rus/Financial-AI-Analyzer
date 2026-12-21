@@ -1,5 +1,13 @@
 # Merchant grouping in recognition
 
+## Подписанные операции выбранного продавца в синтетическом контуре
+
+Вид `selected_merchant_operations` хранится в общей квитанции `cashneuro-recognition-protected-ledger-view/1`. Он использует точный соседний подписанный отчёт по продавцам с полным окном. Канонический ключ восстанавливается из заново прочитанной разбивки. Терминальные вклады перепроверяются и сверяются с итогом именно этой группы. Суммы, ключи операций и параметры фильтра остаются вне сохранённого ответа. Читатель возвращает текст с датами и вкладами только при текущих правах, живых подтверждениях и доступном исходном отчёте. Существующий `/finance/analyzer-answer-rows` закрыт для результата.
+
+Проверены 749,99 ₽ по двум вкладам, уменьшение расходов возвратом, отказ без родителя, чужой аккаунт, закрытая сессия, загрузка после перезапуска API, отзыв выписки и удаление отчёта.
+
+Фраза «Покажи операции, из которых получился итог» после такого отчёта открывает `merchant_report_total_operations` в той же квитанции. Существующий исполнитель полного списка читает все терминальные вклады подписанного периода и метрики. Общая сумма, количество и манифест выписок сверяются с подписанным отчётом, а зависимости каждой строки входят в его подтверждённый набор. Из полного итога на тесте вернулись пять вкладов на 1 649,99 ₽. Утверждение относится к сценарию с доказанным родителем; открывающий ход исходного диалога по-прежнему требует своего доказательства. Разделы D37 и D38 ниже описывают предыдущие срезы.
+
 A request for income/expenses **by merchant** over one proved past ledger period binds the standard registry dimension `analysis.grouping.merchant`. The unfiltered workspace, current owner and same closed civil period remain mandatory; scoped bank/category filters, lists, multiple dimensions and arbitrary named sellers are not dropped to force a match.
 
 The native ledger groups on the exact stored `classification.merchant.value`, with `merchantExact:true` in the private source rows. It is the ledger's canonical merchant **string**, not an external merchant ID or a claim that two stores are the same legal entity. All groups must fit the ceiling (50), sum exactly to the existing native total and match their typed source filters. If distinct keys have indistinguishable display names, a key's label changes among contributing operations, or a seller identity is missing, refuse the projection rather than merge names or publish a misleading truncated list. Zero groups are omitted, not reclassified. Partial answers explicitly disclose missing statement coverage; zero totals require a signed complete period. On replay, the existing owner, material source lineage and exact statement windows remain authoritative.

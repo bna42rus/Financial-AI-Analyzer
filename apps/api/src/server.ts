@@ -421,8 +421,13 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         else if(path==='/finance/analyzer-state'){
           const transcript=await analyzer!.analyzerState(db,s.user.id,request.body,!!tasks||!!config.analyzerAdapter||!!config.yandexAnalyzer?.transport.allowed(s.user.email),!!tasks||!!config.yandexAnalyzer);
           const safeTranscript=recognitionTranscript?await recognitionTranscript.projectRecognitionTranscript(
-            db,s.user.id,lockedWorkspace,transcript,config.wrappingKey,isRecognitionDeterministicRuntime(deterministicRuntime,config.pool)||!!recognitionTestRuntime&&nextAccountEnabled(s.user.email,nextEmails,false),config.assistantProvider,recognitionTestRuntime?.expenseLoanFixture,recognitionTestRuntime?.purchaseAmountFixture,!!deterministicRuntime,recognitionTestRuntime?.writeLoanTermsClarification===true?{readSyntheticLoanTerms:true}:undefined,
+            db,s.user.id,lockedWorkspace,transcript,config.wrappingKey,isRecognitionDeterministicRuntime(deterministicRuntime,config.pool)||!!recognitionTestRuntime&&nextAccountEnabled(s.user.email,nextEmails,false),config.assistantProvider,recognitionTestRuntime?.expenseLoanFixture,recognitionTestRuntime?.purchaseAmountFixture,!!deterministicRuntime,
+            {readSyntheticLoanTerms:recognitionTestRuntime?.writeLoanTermsClarification,readProtectedLedgerViews:recognitionTestRuntime?.writeProtectedLedgerViews},
             candidateSurface?recognitionDeterministicRequestBinding(candidateSurface):undefined):transcript;
+          if(recognitionTestRuntime?.writeProtectedLedgerViews){
+            const {requireCurrentOwnedPublicationSession}=await import('./analyzer-next-session-latch.ts');
+            await requireCurrentOwnedPublicationSession(db,{ownerId:s.user.id,sessionId:s.session.id});
+          }
           result={...(assistantProfileStore?{assistantProtocol:assistantWorkflowVersion,assistantProfile:await assistantProfileStore.assistantProfile(db,s.user.id,{}),modelAvailability:config.assistantProvider?.readiness,
           ...(config.assistantProvider?.environment==='staging'&&config.assistantProvider.acceptanceWorkspace?
             await syntheticAcceptanceState(config.assistantProvider,db,s.user.id):{})}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...safeTranscript};

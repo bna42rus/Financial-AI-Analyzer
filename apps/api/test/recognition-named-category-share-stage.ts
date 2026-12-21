@@ -10,7 +10,7 @@ import {freezeRecognitionValue,recognitionDigest} from '../src/analyzer-recognit
 import {HttpError} from '../src/types.ts';
 
 export const namedShareStageVersion='cashneuro-proposal-named-category-share-stage/1' as const;
-export const namedShareWriterHeld='NO_APPROVED_NAMED_CATEGORY_SHARE_C09_C10' as const;
+export const namedShareWriterHeld='NAMED_CATEGORY_SHARE_DRAFT_CANNOT_PUBLISH' as const;
 type Context=Parameters<typeof readRecognitionNamedCategoryShare>[0];
 type Observation=Extract<Awaited<ReturnType<typeof readRecognitionNamedCategoryShare>>,{status:'verified_preflight_only'}>;
 const hex=/^[a-f0-9]{64}$(?![\s\S])/u,minor=/^(?:0|[1-9][0-9]{0,62})$(?![\s\S])/u;

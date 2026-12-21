@@ -18,7 +18,7 @@ import {recognitionPublicationReader} from '../src/analyzer-recognition-publicat
 import {recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
 import {ownedLedgerStandaloneVersion} from '../src/analyzer-recognition-owned-choice.ts';
 import {recognitionLedgerOutputChoice} from '../src/analyzer-recognition-read-contract.ts';
-import {acceptAccount,commitFinance,financeView,importEpoch,prepareFinance,previewFinance} from '../src/finance.ts';
+import {acceptAccount,commitFinance,editFinance,financeView,importEpoch,prepareFinance,previewFinance} from '../src/finance.ts';
 import {financeProfile} from '../src/finance-profile.ts';
 import {createServer} from '../src/server.ts';
 import type {Config} from '../src/types.ts';
@@ -43,7 +43,7 @@ test('explicit merchant bucket preflight accepts exactly one quoted caption (no 
  }
 });
 
-test('exact current merchant continuation supports a private scoped eligibility preview but no public detail writer',
+test('protected ledger views retain exact category share, merchant and total contributors across replay and reauthorization',
  {skip:connection?false:'Requires an isolated loopback PostgreSQL 18 boundary'},async t=>{
  await isolatedSyntheticCreditPostgres();
  const pg=await postgresFixture();t.after(()=>pg.close());
@@ -64,6 +64,7 @@ test('exact current merchant continuation supports a private scoped eligibility 
  const provider=createTestAssistantProvider(pg.finance,async()=>{outbound++;throw Error('MODEL_OUTBOUND_FORBIDDEN');},
   {projectId:'test/signed-merchant-detail-preflight',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'25'});
  const authority=syntheticRecognitionCalendar(provider),key=randomBytes(32);
+ const category=randomUUID(),emptyCategory=randomUUID(),categoryLabel='Учебные покупки',emptyCategoryLabel='Учебная парковка';
  const data=await within(async db=>{
   for(const name of ['Учебный исходный счёт','Учебный пустой счёт']){
    const w=await financeView(db,owner);await acceptAccount(db,owner,importEpoch(w),{id:randomUUID(),bankId:'tbank',type:'bank_account',systemName:name});
@@ -77,6 +78,11 @@ test('exact current merchant continuation supports a private scoped eligibility 
   await previewFinance(db,owner,{actionId,generation:w.generation,revision:w.revision,intent:{kind:'components',id:jan.transactionId,
    parts:[{type:'other',role:'expense',amountMinor:'-100000'},{type:'other',role:'neutral',amountMinor:'-20001'}]}});
   await commitFinance(db,owner,{actionId});
+  await db.query("INSERT INTO finance.category(user_id,id,name,role) VALUES($1,$2,$3,'expense'),($1,$4,$5,'expense')",
+   [owner,category,categoryLabel,emptyCategory,emptyCategoryLabel]);
+  const updated=await financeView(db,owner);
+  await editFinance(db,owner,{actionId:randomUUID(),generation:updated.generation,revision:updated.revision,
+   intent:{kind:'operation',id:jan.transactionIds[2]!,patch:{role:'expense',categoryId:category,subcategoryId:null}}});
   const mar=await seedSyntheticMetricStatementMonth(db,owner,authority,'03','one',[entry('purchase',shop,'-9900')]);
   const may=await seedSyntheticMetricStatementMonth(db,owner,authority,'05','all',[
    entry('purchase','Лавка Ёж','-2300'),entry('purchase','Лавка Еж','-4700'),
@@ -117,8 +123,9 @@ test('exact current merchant continuation supports a private scoped eligibility 
  }
  type Body=Awaited<ReturnType<typeof fresh>>;
  async function run(body:Body){
-  const res=await post(api,'/finance/analyzer-task',body,mine.cookie);assert.equal(res.status,200);
-  const reply=await res.json() as NextRecognitionPublicationReply;assert.equal(reply.id,body.id);assert.equal(reply.result.understandingCalls,0);return reply;
+  const res=await post(api,'/finance/analyzer-task',body,mine.cookie);
+  const reply=await res.json() as NextRecognitionPublicationReply;
+  assert.equal(res.status,200,JSON.stringify(reply));assert.equal(reply.id,body.id);assert.equal(reply.result.understandingCalls,0);return reply;
  }
  const original=await fresh('Расходы за январь 2024 года');
  const initial=await run(original);assert.equal(initial.result.status,'ok');assert.equal(initial.answer.analysis?.sum,'164999');
@@ -255,9 +262,81 @@ test('exact current merchant continuation supports a private scoped eligibility 
   assert.equal(valid(r.stored.staged,extra),false);
  });
  ownerApp=ordinaryApp;
+ const protectedProfile=()=>createRecognitionHttpTestRuntime(undefined,async()=>{
+  const action=beforePublish;beforePublish=undefined;await action?.();
+ },undefined,{writeProtectedLedgerViews:true});
+ let beforePublish:(()=>Promise<void>)|undefined;
+ const protectedApp=await createServer(cfg,protectedProfile());t.after(()=>protectedApp.close());await protectedApp.fastify.ready();
+ ownerApp=protectedApp;
+ const groupedForProtection=await fresh('Покажи расходы по магазинам за январь 2024 года');
+ assert.equal((await run(groupedForProtection)).result.status,'ok');
+ const protectedSeller={...groupedForProtection,id:randomUUID(),text:detail(shop)};
+ const protectedShare=await fresh(`Рассчитай долю всех расходов по категории «${categoryLabel}» за январь 2024 года`);
+ const throughTotal=await fresh('Покажи расходы по магазинам за январь 2024 года');
+ assert.equal((await run(throughTotal)).result.status,'ok');
+ const protectedTotal={...throughTotal,id:randomUUID(),text:'Покажи операции, из которых получился итог'};
+ const sellerAnswer=await run(protectedSeller),shareAnswer=await run(protectedShare),totalAnswer=await run(protectedTotal);
+ assert.deepEqual(sellerAnswer.answer.text.replace(/[\u00a0\u202f]/gu,' '),
+  'Операции продавца «Учебная лавка» за 2024-01-01 – 2024-01-31.\nЧистые расходы: 749,99 ₽.\n2024-01-15: −250,01 ₽\n2024-01-15: 1 000,00 ₽');
+ assert.match(shareAnswer.answer.text,/54,55%/u);
+ const [title,total,...rows]=totalAnswer.answer.text.replace(/[\u00a0\u202f]/gu,' ').split('\n');
+ assert.equal(title,'Операции, учтённые в итоге за 2024-01-01 – 2024-01-31.');
+ assert.equal(total,'Итого: 1 649,99 ₽.');
+ assert.deepEqual(rows,['−250,01','−50,00','50,00','900,00','1 000,00'].map(amount=>`2024-01-15: ${amount} ₽`));
+ const exactZero=await run(await fresh(protectedShare.text.replace(categoryLabel,emptyCategoryLabel)));
+ assert.match(exactZero.answer.text,/0,00%/u);
+ const rejected=await fresh(protectedShare.text.replace('январь','март'));
+ assert.equal((await post(api,'/finance/analyzer-task',rejected,mine.cookie)).status,409);
+ const byMerchantNameOnly=await fresh(detail(shop));
+ assert.equal((await post(api,'/finance/analyzer-task',byMerchantNameOnly,mine.cookie)).status,409);
+ async function view(body:Body){
+  const reply=await post(api,'/finance/analyzer-state',{chatId:body.chatId},mine.cookie);assert.equal(reply.status,200);
+  return (await reply.json()).chats.find((c:{id:string})=>c.id===body.chatId)?.messages.find((m:{id:string})=>m.id===body.id);
+ }
+ for(const [body,expected] of [[protectedSeller,sellerAnswer],[protectedShare,shareAnswer],[protectedTotal,totalAnswer]] as const){
+  assert.equal(expected.result.planDigest,null);
+  assert.deepEqual(Object.keys(expected.answer).sort(),['computedAt','generation','mode','registryVersion','revision','text']);
+  const ledger=(await pg.owner.query(`SELECT r.receipt,m.answer FROM finance.assistant_run r JOIN finance.analyzer_message m
+   ON (m.user_id,m.id)=(r.user_id,r.request_id) WHERE r.user_id=$1 AND r.request_id=$2`,[owner,body.id])).rows[0];
+  assert.equal(ledger.answer.text,'Сохранённый просмотр финансовых данных.');
+  assert.equal(ledger.receipt.result.staged.outcomes[0].output.version,'cashneuro-recognition-protected-ledger-view/1');
+  assert.deepEqual(ledger.receipt.calls,[]);
+  for(const id of [category,emptyCategory,...data.jan.files,...data.jan.transactionIds])
+   assert.ok(!JSON.stringify(expected).includes(id));
+  const repeat=await run(body);assert.equal(repeat.result.replayed,true);assert.deepEqual(repeat.answer,expected.answer);
+  const shown=await view(body);assert.equal(shown?.recognitionDisplay.kind,'current_verified');assert.deepEqual(shown.answer,expected.answer);
+  const foreignRequest=await post(foreignApi,'/finance/analyzer-task',body,foreign.cookie);
+  assert.ok([403,404,409].includes(foreignRequest.status));assert.equal((await foreignRequest.json()).answer,undefined);
+  assert.equal((await post(api,'/finance/analyzer-answer-rows',{answerId:body.id,offset:0},mine.cookie)).status,404);
+ }
+ ownerApp=ordinaryApp;
+ assert.equal((await post(api,'/finance/analyzer-task',protectedShare,mine.cookie)).status,409);
+ assert.equal((await view(protectedShare))?.recognitionDisplay.kind,'historical_unavailable');
+ const restartedProfile=await createServer(cfg,protectedProfile());t.after(()=>restartedProfile.close());await restartedProfile.fastify.ready();
+ ownerApp=restartedProfile;
+ assert.deepEqual((await view(protectedSeller))?.answer,sellerAnswer.answer);
+ assert.deepEqual((await run(protectedShare)).answer,shareAnswer.answer);
+ assert.deepEqual((await view(protectedTotal))?.answer,totalAnswer.answer);
+ const interrupted=await fresh(protectedShare.text);
+ beforePublish=async()=>authority.forget(data.jan.emptyFile);
+ assert.equal((await post(api,'/finance/analyzer-task',interrupted,mine.cookie)).status,409);
+ assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',[owner,interrupted.id])).rowCount,0);
+ for(const body of [protectedSeller,protectedShare,protectedTotal]){
+  assert.equal((await post(api,'/finance/analyzer-task',body,mine.cookie)).status,409);
+  assert.equal((await view(body))?.recognitionDisplay.kind,'historical_unavailable');
+ }
+ await within(db=>authority.record(db,owner,scope.generation,data.jan.seeds));
+ assert.deepEqual((await view(protectedShare))?.answer,shareAnswer.answer);
+ assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)',
+  [owner,groupedForProtection.id])).rowCount,1);
+ assert.equal((await post(api,'/finance/analyzer-task',protectedSeller,mine.cookie)).status,409);
+ assert.equal((await view(protectedSeller))?.recognitionDisplay.kind,'historical_unavailable');
+ ownerApp=ordinaryApp;
  const standaloneTicket=await stagePrivateMerchantRows(solo,soloPin,detail(shop),firstVault);assert.ok(standaloneTicket);
  const signOut=await post(api,'/auth/sign-out',{},mine.cookie);assert.equal(signOut.status,200);
  assert.equal(await reopenPrivateMerchantRows(solo,soloPin,detail(shop),standaloneTicket,envelope(vaultKey)),null);
+ ownerApp=restartedProfile;
+ assert.equal((await post(api,'/finance/analyzer-state',{chatId:protectedShare.chatId},mine.cookie)).status,401);
 
  assert.equal(await inspectMerchantBucketDetail(solo,soloPin,detail(shop)),null,'ended owner session never reopens a healthy signed report');
  for(const name of ['commerce.analyzer_request','commerce.ai_cost_reservation','commerce.analyzer_usage'])

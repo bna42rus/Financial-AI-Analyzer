@@ -25,6 +25,12 @@ const expressions=[
  String.raw`(?<intent>какая${space}доля|какой${space}процент)${space}${base}${space}(?:приходится${space}на${space}(?<role1>категорию)|относится${space}к${space}(?<role2>категории))`,
  String.raw`(?<intent>(?:покажи(?:те)?|посчитай(?:те)?|рассчитай(?:те)?|вычисли(?:те)?)${space}(?:долю|процент))${space}${base}${space}(?<governedRole>(?:по|в)${space}(?<role>категории))`,
 ].map(body=>new RegExp('^'+space.replace('+','*')+body+space+'$','diu'));
+/** Use the same intent and role grammar before selecting the protected view. */
+export function possibleRecognitionNamedCategoryShare(text:string){
+ if(text.length>512)return false;
+ const quote=text.search(/[«„“"]/u);
+ return quote>0&&expressions.some(expression=>expression.test(text.slice(0,quote)));
+}
 const cashBasis=(s:RecognitionExtractionSource,b:JsonObject)=>isIssuedRecognitionExtractionSource(s)&&s.frame.basisDigest===recognitionDigest(b)&&
  typeof b.ownerId==='string'&&typeof b.generation==='string'&&pgRevision(b.dataRevision)&&pgRevision(b.accessRevision)&&pgRevision(b.erasureRevision)&&
  b.certificate===recognitionDigest(null)&&b.checkpointHead===null&&b.checkpointMac===null&&b.globalScope==='unfiltered'&&recognitionHasUnfilteredLedgerScope(b);

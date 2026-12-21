@@ -23,7 +23,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
  * return unchecked saved recognition values, including at the same revision. */
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
  db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,
- testLoanTerms?:Readonly<{readSyntheticLoanTerms:true}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
+ syntheticViews?:Readonly<{readSyntheticLoanTerms?:true;readProtectedLedgerViews?:true}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -68,13 +68,16 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   // This reader is reachable only from the authorized test transcript,
   // and a private receipt still needs its signed current C10 lineage.
   const readSyntheticOnly=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||testLoanTerms?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly);
+  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true);
   try{
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
     const row=recognitionRows.get(head.conversation.head)!;
     if(row.current){
-     if(verified.expected.cashInspectionView){
+     if(verified.expected.protectedLedgerView){
+      view=await reader.protectedLedgerViewAnswer(db,head.conversation,verified,
+       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
+     }else if(verified.expected.cashInspectionView){
       // The saved-view reader reauthorizes this exact global snapshot itself.
       view=await reader.cashInspectionAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
@@ -114,7 +117,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
       view=verified.stored.reply.answer;
      }
-    }else if(!verified.expected.loanTermsVersion&&!verified.expected.ownedChoiceVersion){
+    }else if(!verified.expected.loanTermsVersion&&!verified.expected.ownedChoiceVersion&&!verified.expected.protectedLedgerView){
      view=await reader.historicalDisplay(db,head.conversation.head,verified,
       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      historical=true;

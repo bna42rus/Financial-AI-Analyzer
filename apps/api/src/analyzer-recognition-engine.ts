@@ -2,6 +2,8 @@ import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refr
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
 import {isRecognitionResultExplanationView,loanTermsGapVersion,loanTwoConfirmationsVersion} from './analyzer-recognition-read-contract.ts';
+import {inspectProtectedLedgerViewStage,protectedLedgerViewPlaceholder} from './analyzer-recognition-protected-ledger-view.ts';
+import type {PreparedProtectedLedgerView} from './analyzer-recognition-protected-ledger-view.ts';
 import {bindRecognitionExplicitRelativePeriod,bindRecognitionMatchedMonth,isIssuedRecognitionCertifiedCivilComparison,
  potentialRecognitionMatchedMonth,recognitionCertifiedCivilComparisonAnswer,recognitionMatchedMonthGuide,readMatchedMonthInput,
  type CertifiedCivilComparisonProof} from './analyzer-recognition-matched-month.ts';
@@ -148,6 +150,7 @@ type Runtime = Readonly<{
   beforePublication?: () => Promise<void>;
   writeSavingsHorizonClarification?:true;
   writeExplicitRelativeCivilComparison?:true;
+  writeProtectedLedgerViews?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
   writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
@@ -181,7 +184,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
+  options?: Readonly<{writeProtectedLedgerViews?:true;writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
     writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
@@ -201,6 +204,9 @@ export function createRecognitionHttpTestRuntime(
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeSharedLoanSchemes' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeSharedLoanSchemes')?.value!==true))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeProtectedLedgerViews' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeProtectedLedgerViews')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
@@ -247,6 +253,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeDepositCapitalizationEdit===true?{writeDepositCapitalizationEdit:true as const}:{}),
     ...(deterministicOperations?{writePercentageBaseEdit:true as const}:{}),
     ...(otherOptions?.writeSharedLoanSchemes===true?{writeSharedLoanSchemes:true as const}:{}),
+    ...(otherOptions?.writeProtectedLedgerViews===true?{writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeLoanTermsClarification===true?{writeLoanTermsClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(otherOptions?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
@@ -741,6 +748,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let ledgerHead: RecognitionLedgerHead | null = null;
   let isolatedBranches: RecognitionIsolatedLocalBranches | null = null;
   let savedView: RecognitionSavedViewReceipt | null = null;
+  let protectedLedgerView: PreparedProtectedLedgerView | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
     (!sectionChain || !!sectionChainCurrent?.()) &&
     (!loanComparison || isIssuedRecognitionExplicitLoanComparison(loanComparison,source)) &&
@@ -848,6 +856,16 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           basisDigest:frame.basisDigest,semantic,mode:proof.mode,sourceProof:observedSourceProof(proof),
           sourceProofs:[observedSourceProof(proof)]});
         return {...sourceReceipt,partition:'exact_partition',branches:[detectorBranch('request',proof,'local',false)]};
+      }
+      if(context.readProtectedLedgerView){
+        if(!runtime.writeProtectedLedgerViews||runtime.certificate||deploymentScope!=='test'||!source||!isIssuedRecognitionExtractionSource(source)||
+         !isDeepStrictEqual(source.frame,{requestId:frame.requestId,sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest}))return refused();
+        protectedLedgerView=await context.readProtectedLedgerView(source,frame.basis,budget);
+        if(!protectedLedgerView)return refused();
+        return {...sourceReceipt,partition:'exact_partition',branches:[{id:'request',mode:'view',nodes:[],facts:{
+          origin:'local',access:'allowed',schemaOK:true,proof:'true',sourceIntact:true,effect:false,
+          modelPermitted:false,budgetAvailable:false,
+        }}]};
       }
       if (context.requiresSavedView) {
         // A saved view is a read-only C10 operation. Never
@@ -1188,6 +1206,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     resolveData: refused,
     resolveViewsAndCommands: async (branches,_source,frame) => {
       const row=branches.length===1?branches[0]:undefined;
+      if(protectedLedgerView&&context.readProtectedLedgerView&&source&&isIssuedRecognitionExtractionSource(source)&&
+       isDeepStrictEqual(protectedLedgerView.receipt.frame,source.frame)&&row?.id==='request'&&row.mode==='view'&&
+       !row.nodes.length&&!dispatched&&!proofs.length&&!plan)return [{id:'request',status:'view_ready',output:protectedLedgerView.receipt}];
       const receipt=savedView;
       if(!context.requiresSavedView || !source || !isIssuedRecognitionExtractionSource(source) ||
         !receipt || !decodeRecognitionSavedViewReceipt(receipt,frame) || row?.id!=='request' || row.mode!=='view' ||
@@ -1279,6 +1300,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     }),
     commit: async (ticket, staged, stillCurrent) => {
       if (ticket !== localTicket || staged.planDigest !== (plan?.planDigest ?? null) || !await stillCurrent()) return false;
+      if(context.readProtectedLedgerView){
+        if(!protectedLedgerView||!source||!isIssuedRecognitionExtractionSource(source)||plan||dispatched||proofs.length)return false;
+        const view=inspectProtectedLedgerViewStage(staged,source.frame);
+        if(view.status!=='protected_view'||!isDeepStrictEqual(view.receipt,protectedLedgerView.receipt))return false;
+        await beforePublication?.();
+        return context.commit(staged,{registryVersion,mode:'deterministic',text:protectedLedgerViewPlaceholder},
+          protectedLedgerView.transactions,deadline,protectedLedgerView.statementFiles);
+      }
       if(context.requiresSavedView){
         if(!savedView || !source || !isIssuedRecognitionExtractionSource(source) || plan || dispatched || proofs.length)return false;
         const view=inspectRecognitionSavedViewStaging(staged,source.frame);

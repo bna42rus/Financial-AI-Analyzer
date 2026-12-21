@@ -71,6 +71,9 @@ import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,Recognit
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
 import {hasExactRecognitionDepositEditScope,isRecognitionExactNativeEditVersion,isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion} from './analyzer-recognition-read-contract.ts';
+import {inspectProtectedLedgerViewStage,potentialProtectedLedgerView,protectedLedgerViewPlaceholder,
+ validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
+import type {PreparedProtectedLedgerView} from './analyzer-recognition-protected-ledger-view.ts';
 
 export {nextStoreVersion,recognitionHasUnfilteredLedgerScope};
 
@@ -104,6 +107,7 @@ type RecognitionDispatchRuntime = Readonly<{
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
  writeLoanTermsClarification?:true;
+ writeProtectedLedgerViews?:true;
  writeDepositCapitalizationEdit?:true;
  writePercentageBaseEdit?:true;
  allowFreshCalculatorTopic?:true;
@@ -207,6 +211,7 @@ type IndependentFreshCalculator=Readonly<{source:RecognitionExtractionSource;
 export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'session'>&Readonly<{
  readonly independentFreshCalculator?:IndependentFreshCalculator;
  readonly requiresSavedView:boolean;
+ readonly readProtectedLedgerView?: (source:RecognitionExtractionSource,basis:JsonObject,budget:Parameters<BindNames>[2])=>Promise<PreparedProtectedLedgerView|null>;
  readonly loanTermsC10?:RecognitionLoanTermsC10;
  readonly ownedChoice?:RecognitionOwnedChoiceGrant;
  readonly depositEdit?:import('./analyzer-recognition-deposit-edit.ts').RecognitionDepositEdit|
@@ -328,6 +333,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
  const writesLoanTerms=!!publication&&transport?.writeLoanTermsClarification===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
+ const writesProtectedLedgerViews=!!publication&&!!finalSession&&!deterministic&&transport?.writeProtectedLedgerViews===true&&
+  transport.certificate===null&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesPercentageEdit=!!publication&&transport?.writePercentageBaseEdit===true&&transport.certificate===null&&
@@ -339,7 +346,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const ownedChoiceApi=writesOwnedChoice?await import('./analyzer-recognition-owned-choice.ts'):undefined;
  const writesExplicitRelativeCivil=!deterministic&&provider?.environment==='test'&&
   transport?.writeExplicitRelativeCivilComparison===true&&transport.certificate===null;
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil,writesProtectedLedgerViews);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
  // Conservative cheap filter before loading the separate C04 interpreter.
@@ -462,6 +469,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   return true;
  };
  let loanTermsC10:RecognitionLoanTermsC10|undefined;
+ let protectedLedgerAdmission:PreparedProtectedLedgerView|undefined;
  let revokeLoanTermsParent:(()=>void)|undefined;
  const prepareLoanTermsAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string,
    previous?:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>|null)=>{
@@ -941,6 +949,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       const answer=await reader!.savingsTargetEditAnswer(db,head,verified,now);
       return {row:old,now,editReplay:{...verified.stored.reply,answer,result:{...verified.stored.reply.result,replayed:true}}};
      }
+     if(verified.expected.protectedLedgerView){
+      if(!writesProtectedLedgerViews)return fail('AI_CHAT_PROTOCOL_CHANGED');
+      const answer=await reader!.protectedLedgerViewAnswer(db,head,verified,now);
+      await finalSession!(db,performance.now()+5000);
+      return {row:old,now,savedViewReplay:{...verified.stored.reply,answer,result:{...verified.stored.reply.result,replayed:true}}};
+     }
      if(verified.expected.cashInspectionView||verified.expected.loanScheduleView||verified.expected.depositExplanationView){
       const reopen=verified.expected.depositExplanationView?reader!.resultExplanationAnswer:
        verified.expected.loanScheduleView?reader!.loanScheduleAnswer:reader!.cashInspectionAnswer;
@@ -1008,6 +1022,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       }
      }
      if(markedEdit)await prepareEditAdmission(db,old.expected,old.input,old.anchorExact,old.periodExact);
+     if(Object.hasOwn(old.expected,'protectedLedgerView')&&(!writesProtectedLedgerViews||!validProtectedLedgerViewExpected(old.expected)))
+      return fail('AI_CHAT_PROTOCOL_CHANGED');
      await db.query('UPDATE finance.analyzer_task_request SET execution_token=$3,execution_until=clock_timestamp()+make_interval(secs=>$4) WHERE user_id=$1 AND id=$2',[userId,body.id,token,dispatchLimits.holdSeconds]);
     }
     return {row:old,now};
@@ -1288,7 +1304,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
     }
    }
-   if(publication&&!independentFreshCalculator&&!expected.plannedObligationView&&!expected.cashInspectionView&&!expected.loanScheduleView&&!expected.depositExplanationView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
+   const protectedView=writesProtectedLedgerViews&&potentialProtectedLedgerView(body.text);
+   if(protectedView){
+    expected.protectedLedgerView=protectedView;
+    if(!recognitionOriginalPreserved||!validProtectedLedgerViewExpected(expected)||gap||
+     (protectedView==='named_expense_category_share'?!!checkpoint||count!==0:!checkpoint||!previous))return fail('AI_STATE_CHANGED');
+    const a=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
+    if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+    const opened=await reader!.prepareLedgerView(db,protectedView,a.issued.source,a.basis,previous,a.budget);
+    if(!opened)return fail('DEPENDENCY_UNAVAILABLE');
+    protectedLedgerAdmission=opened;
+    admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+   }
+   if(publication&&!protectedView&&!independentFreshCalculator&&!expected.plannedObligationView&&!expected.cashInspectionView&&!expected.loanScheduleView&&!expected.depositExplanationView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
     // Do not admit a durable request which can never publish its question.
     // Only a proved strict gap is refused: a complete ordinary calculation
     // still gets the final slot. Reuse this exact source if it is admitted.
@@ -1395,6 +1423,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const requiresCashInspectionView=isCashInspectionMode(expected.cashInspectionView);
   const requiresResultExplanationView=isRecognitionResultExplanationView(expected.depositExplanationView);
   const requiresSavedView=requiresLoanScheduleView||requiresCashInspectionView||requiresResultExplanationView;
+  const protectedLedgerView=expected.protectedLedgerView;
+  if(Object.hasOwn(expected,'protectedLedgerView')&&(!writesProtectedLedgerViews||!validProtectedLedgerViewExpected(expected)))
+   return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'depositExplanationView')&&(!requiresResultExplanationView||!publication||requiresCashInspectionView||requiresLoanScheduleView||
     requiresEdit||requiresExpense||requiresPlanned||selectedAmount||selectedCategory||expected.clarificationTargetDigest||expected.clarificationProtocol))
    return fail('AI_STATE_CHANGED');
@@ -1412,7 +1443,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const requiresStrictCalculatorReply=isStrictCalculatorProtocol(expected.clarificationProtocol);
   const requiresDepositEdit=isRecognitionExactNativeEditVersion(expected.depositEdit);
   if(Object.hasOwn(expected,'depositEdit')&&(!requiresDepositEdit||expected.depositEdit!==selectedExactEditVersion))return fail('AI_CHAT_PROTOCOL_CHANGED');
-  const requiresExactClaim=requiresOwnedChoice||requiresResultExplanationView||requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||!!recurringFixture;
+  const requiresExactClaim=requiresOwnedChoice||requiresResultExplanationView||requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||!!recurringFixture||!!protectedLedgerView;
   const checkCurrent=async(db:PoolClient)=>{
    const now=await current(db),active=(await own(db)).rows[0];
    if(!active||active.state!=='pending')fail(active?.state==='cancelled'?'AI_REQUEST_CANCELLED':'AI_STATE_CHANGED');
@@ -1427,7 +1458,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // snapshot in memory. An entire continued-report request and its signed
    // scope (including exact PostgreSQL cycle columns) must remain unchanged.
    if(requiresExactClaim&&(!isDeepStrictEqual(active.request,request)||!isDeepStrictEqual(active.expected,expected)||
-    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||recurringFixture)&&
+    !isDeepStrictEqual(active.input,claim.row.input)||(requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||recurringFixture||protectedLedgerView)&&
     (active.anchorExact!==claim.row.anchorExact||active.periodExact!==claim.row.periodExact)))return fail('AI_STATE_CHANGED');
    if(publication&&(!isDeepStrictEqual(active.input.global,claim.row.input.global)||
     (active.expected.recognitionScopeVersion!==expected.recognitionScopeVersion||
@@ -1502,6 +1533,21 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      const a=await extractCalculatorAtAdmission(db,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact);
      if(!prior||a.issued.status!=='issued'||!await prepareSavedView!(db,checkpoint,prior,a.issued.source,a.basis,a.budget))
       return fail('AI_STATE_CHANGED');
+     admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
+    }
+   }
+   if(protectedLedgerView){
+    if(recovered.calls.length||recovered.route||recovered.result||recovered.conversation||rows.length||
+     (checkpoint?.head??null)!==expected.checkpointHead||(checkpoint?.mac??null)!==expected.checkpointMac||
+     !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
+    if(!protectedLedgerAdmission){
+     const prior=checkpoint&&await reader!.readPublicationHead(db,checkpoint);
+     if(checkpoint&&!prior)return fail('AI_STATE_CHANGED');
+     const a=await extractCalculatorAtAdmission(db,expected,claim.row.input,claim.row.anchorExact,claim.row.periodExact);
+     if(a.issued.status!=='issued')return fail('AI_STATE_CHANGED');
+     const opened=await reader!.prepareLedgerView(db,protectedLedgerView,a.issued.source,a.basis,prior,a.budget);
+     if(!opened)return fail('DEPENDENCY_UNAVAILABLE');
+     protectedLedgerAdmission=opened;
      admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
     }
    }
@@ -1683,7 +1729,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const {dispatch,certificate,http,credentials,fetcher}=recognition;
    return {basis,readRecognitionExtraction:(budget:Parameters<BindNames>[2])=>withExtraction(budget,(_module,_frame,issued)=>issued),
    async dispatchPrimary(quote:RecognitionDispatch){
-    if(requiresSavedView||requiresSectionChainContinuation||requiresPlanned||requiresEdit||requiresExpense||requiresDepositEdit||selectedCategory)return fail('AI_STATE_CHANGED');
+    if(requiresSavedView||protectedLedgerView||requiresSectionChainContinuation||requiresPlanned||requiresEdit||requiresExpense||requiresDepositEdit||selectedCategory)return fail('AI_STATE_CHANGED');
     if(requiresStrictCalculatorReply||requiresLoanTermsC10)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
     if(activeQuote)fail('ASSISTANT_CALL_LIMIT');
     if(!certificate||!http||!fetcher||quote.basis.requestId!==body.id||quote.basis.sourceDigest!==sourceDigest||quote.basis.basisDigest!==basisDigest||
@@ -1889,6 +1935,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      return result;
     }}:{}),
     ...(loanTermsC10?{loanTermsC10}:{}),
+    ...(protectedLedgerView?{readProtectedLedgerView:(source,signedBasis)=>contextWithin(async()=>
+     issuedSource?.status==='issued'&&issuedSource.source===source&&!sourceRetired&&isDeepStrictEqual(signedBasis,basis)?
+      protectedLedgerAdmission??null:null)}:{}),
     ...(ownedChoice?{ownedChoice}:{}),
     ...(independentFreshCalculator?{independentFreshCalculator}:{}),
     ...(depositEdit?{depositEdit}:{}),
@@ -1978,7 +2027,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      if(selectedAmount&&!(await import('./analyzer-recognition-purchase-amount-display.ts')).verifiesPurchaseAmountDependencies(
       staged,dependencies,statementFiles,ledgerWindows,basisDigest,expected.dataRevision,expected.accessRevision))
       return fail('DEPENDENCY_UNAVAILABLE');
-     const classified=cashViews!.inspectRecognitionSavedViewStaging(staged,{requestId:body.id,sourceDigest,basisDigest});
+     const protectedStage=inspectProtectedLedgerViewStage(staged,{requestId:body.id,sourceDigest,basisDigest});
+     if(protectedStage.status==='invalid'||!!protectedLedgerView!==(protectedStage.status==='protected_view')||
+      protectedStage.status!=='protected_view'&&answerInput.text===protectedLedgerViewPlaceholder)return fail('NEXT_RESULT_INVALID');
+     if(protectedStage.status==='protected_view'&&(!protectedLedgerAdmission||receipt.calls.length||receipt.route||ledgerWindows||
+      !isDeepStrictEqual(protectedStage.receipt,protectedLedgerAdmission.receipt)||
+      !isDeepStrictEqual(dependencies,protectedLedgerAdmission.transactions)||!isDeepStrictEqual(statementFiles,protectedLedgerAdmission.statementFiles)||
+      !isDeepStrictEqual(answerInput,{registryVersion,mode:'deterministic',text:protectedLedgerViewPlaceholder})))return fail('NEXT_RESULT_INVALID');
+     const classified=protectedStage.status==='protected_view'?{status:'not_view' as const}:
+      cashViews!.inspectRecognitionSavedViewStaging(staged,{requestId:body.id,sourceDigest,basisDigest});
      if(classified.status==='invalid'||requiresSavedView!==(classified.status==='marked_view')||
       (classified.status==='marked_view'&&(!issuedSavedView||!isDeepStrictEqual(issuedSavedView,classified.receipt)||
        classified.receipt.view!==expectedView||dependencies.length||statementFiles.length||receipt.calls.length||
@@ -2152,6 +2209,18 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        if(!fresh||!issuedSavedView||!isDeepStrictEqual(fresh.receipt,issuedSavedView))return fail('AI_STATE_CHANGED');
        consumed=fresh.active;visibleSavedPresentation=fresh.presentation;
       }
+      if(protectedLedgerView){
+       if(!protectedLedgerAdmission||issuedSource?.status!=='issued'||sourceRetired||
+        !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
+       const active=await savedContext(db);
+       if(!isDeepStrictEqual(active,protectedLedgerAdmission.receipt.parent))return fail('AI_STATE_CHANGED');
+       const parent=active&&await reader!.readPublicationHead(db,active);
+       if(active&&!parent)return fail('AI_STATE_CHANGED');
+       const fresh=await reader!.prepareLedgerView(db,protectedLedgerView,issuedSource.source,basis,parent,
+        recognitionWorkBudget(deadline,()=>performance.now()));
+       if(!fresh||!isDeepStrictEqual(fresh,protectedLedgerAdmission))return fail('DEPENDENCY_UNAVAILABLE');
+       consumed=active??undefined;visibleSavedPresentation={text:fresh.text};
+      }
       if(requiresDepositEdit){
        if(!depositEdit||issuedSource?.status!=='issued'||!exactEditProofLive(depositEdit,issuedSource.source)||
         !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
@@ -2292,7 +2361,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       const executionStatus=(staged.execution?.status??'planless') as NextRecognitionPublicationReply['result']['status'];
       const status=executionStatus==='ok'&&staged.outcomes.some(o=>o.status!=='semantic_ready'&&o.status!=='interpreted_needs_compilation')
        ?'partial':executionStatus;
-      if(!requiresOwnedChoice&&!requiresLoanTermsC10&&!requiresDepositEdit&&!recurringFixture)await finalizeUsage(db,slot?.state==='received'&&(status==='ok'||status==='partial'));
+      if(!requiresOwnedChoice&&!requiresLoanTermsC10&&!requiresDepositEdit&&!recurringFixture&&!protectedLedgerView)await finalizeUsage(db,slot?.state==='received'&&(status==='ok'||status==='partial'));
       const next:NextRecognitionPublicationReply={id:body.id,answer,quota:await analyzerQuota(db,userId,true),result:{
        version:recognitionCheckpointVersion,status:savedEdit?'planless':status,planDigest:savedEdit?null:staged.planDigest,replayed:false,asOfRevision:expected.dataRevision,
        historical:false,understandingCalls:slot&&!(slot.state==='failed'&&slot.code==='ASSISTANT_TURN_DEADLINE')?1:0,
