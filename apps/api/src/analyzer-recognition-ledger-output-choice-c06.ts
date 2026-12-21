@@ -1,4 +1,4 @@
-import {bindRecognitionLedgerOutputChoice,isRecognitionLedgerOutputChoice,readRecognitionStandaloneStatisticPeriod} from './analyzer-recognition-ledger-binding.ts';
+import {bindRecognitionLedgerOutputChoice,bindRecognitionLedgerOutputChoiceSegment,isRecognitionLedgerOutputChoice,readRecognitionStandaloneStatisticPeriod} from './analyzer-recognition-ledger-binding.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {pgRevision,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject} from './analyzer-recognition-wire.ts';
@@ -38,14 +38,31 @@ export function recognitionOperationListRange(value:unknown){
 export function isRecognitionLedgerOutputChoiceSelector(v:unknown):v is RecognitionLedgerOutputChoiceSelector{
  return record(v)&&Object.keys(v).length===2&&(v.metric==='expenses'||v.metric==='income')&&!!recognitionOperationListRange(v.period);
 }
+type LedgerChoiceProof=NonNullable<ReturnType<typeof bindRecognitionLedgerOutputChoice>>;
+const choiceClaims=(source:RecognitionExtractionSource,proof:LedgerChoiceProof)=>{
+ if(!isRecognitionLedgerOutputChoice(proof,source)||!recognitionOperationListRange(proof.period))return null;
+ const selector=freezeRecognitionValue({metric:proof.metric,period:proof.period});
+ const claimsDigest=recognitionDigest({frame:source.frame,selector,operator:proof.operator,mention:proof.mention,period:proof.periodSpan});
+ return freezeRecognitionValue({selector,claimsDigest});
+};
 export function bindRecognitionLedgerOutputChoiceOpening(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
  try{
   if(!intact(source,basis,budget))return null;
   const proof=bindRecognitionLedgerOutputChoice(source,basis,budget);
-  if(!proof||!isRecognitionLedgerOutputChoice(proof,source)||!recognitionOperationListRange(proof.period))return null;
-  const selector=freezeRecognitionValue({metric:proof.metric,period:proof.period});
-  const claimsDigest=recognitionDigest({frame:source.frame,selector,operator:proof.operator,mention:proof.mention,period:proof.periodSpan});
-  return freezeRecognitionValue({selector,claimsDigest});
+  return proof?choiceClaims(source,proof):null;
+ }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+/** Same native draft fields and closed alternatives, proved on an exact
+ * physical prefix rather than by reissuing a synthetic ledger question. */
+export function bindRecognitionLedgerOutputChoiceOpeningSegment(source:RecognitionExtractionSource,basis:JsonObject,
+ segment:Parameters<typeof bindRecognitionLedgerOutputChoiceSegment>[2],budget:RecognitionWorkBudget){
+ try{
+  if(!intact(source,basis,budget))return null;
+  const proof=bindRecognitionLedgerOutputChoiceSegment(source,basis,segment,budget);
+  const inside=(span:LedgerChoiceProof['operator'])=>segment.start<=span.start&&span.start<span.end&&span.end<=segment.end;
+  if(!proof||![proof.operator,proof.mention,proof.periodSpan].every(inside))return null;
+  const claims=choiceClaims(source,proof);
+  return claims?freezeRecognitionValue({...claims,operator:proof.operator,mention:proof.mention,periodSpan:proof.periodSpan}):null;
  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }
 export function classifyRecognitionLedgerOutputChoiceReply(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionLedgerOutputSelection|null{

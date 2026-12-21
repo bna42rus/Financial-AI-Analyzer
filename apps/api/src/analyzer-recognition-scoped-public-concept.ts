@@ -1,10 +1,12 @@
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {financialGlossaryVersion,findFinancialGlossaryTerm} from '../../../packages/analyzer/src/financial-concepts.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource,
  type RecognitionExtractionSource,type RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {isIssuedRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
 import {bindRecognitionGlossary,isLiveRecognitionGlossaryOffer,projectRecognitionGlossaryOffer,verifyRecognitionGlossary,
  type RecognitionGlossaryOffer,type RecognitionGlossaryProof} from './analyzer-recognition-glossary.ts';
 import {bindRecognitionLedgerQuery} from './analyzer-recognition-ledger-binding.ts';
+import {bindRecognitionLedgerOutputChoiceOpeningSegment,type RecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import {readRecognitionLedgerRows,recognitionHasUnfilteredLedgerScope,pgRevision} from './analyzer-recognition-read-contract.ts';
 import {projectRecognition,type RecognitionProjection} from './analyzer-recognition-catalogue.ts';
 import {prepareRecognitionDispatch,recognitionContract,recognitionDispatchBody,type RecognitionDispatch,type RecognitionCertificate} from './analyzer-recognition-dispatch.ts';
@@ -15,6 +17,7 @@ import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject
 /** Inactive C04 capability. This module has no route, provider or durable slot. */
 export const recognitionScopedPublicConceptVersion='cashneuro-recognition-scoped-public-concept/1';
 export const recognitionCoordinatedPublicConceptVersion='cashneuro-recognition-scoped-public-concept-coordinated-local/1';
+export const recognitionCoordinatedLedgerOutputChoiceVersion='cashneuro-recognition-coordinated-ledger-choice/1';
 type PartitionVersion=typeof recognitionScopedPublicConceptVersion|typeof recognitionCoordinatedPublicConceptVersion;
 export type RecognitionScopedConceptExtent=Readonly<{start:number;end:number}>;
 type Native=Extract<ReturnType<typeof bindRecognitionLedgerQuery>,{status:'proven'}>;
@@ -93,29 +96,101 @@ export function admitRecognitionCoordinatedPublicConcept(source:RecognitionExtra
  budget:RecognitionWorkBudget):RecognitionScopedPublicConceptGrant|null{
  return admit(source,basis,budget,recognitionCoordinatedPublicConceptVersion);
 }
-function admit(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,version:PartitionVersion):RecognitionScopedPublicConceptGrant|null{
+type Extents=Readonly<{nativeExtent:RecognitionScopedConceptExtent;separatorExtent:RecognitionScopedConceptExtent;
+ glossaryExtent:RecognitionScopedConceptExtent}>;
+function partition(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,explicit=false):Extents|null{
  if(!fresh(source,basis))return null;
  const {text,lexical,syntax,numbers,wordNumbers,incomplete}=source.evidence;
  if(syntax.length||incomplete.length||/[\p{Cc}\p{Cf}]/u.test(text.replaceAll('\t','')))return null;
+ budget.tick(text.length+lexical.length+numbers.length+wordNumbers.length);
+ const boundary=explicit?explicitBoundary(source):coordinatedBoundary(source,budget);
+ if(!boundary)return null;
+ const nativeExtent={start:0,end:boundary.nativeEnd},glossaryExtent={start:boundary.glossaryStart,end:text.length};
+ const separatorExtent={start:nativeExtent.end,end:glossaryExtent.start};
+ if(nativeExtent.end<1||glossaryExtent.start>=glossaryExtent.end||glossaryExtent.end-glossaryExtent.start>220)return null;
+ for(const token of lexical){
+  budget.tick();
+  if(!token.quoted&&inside(separatorExtent,token)&&boundary.allowsSeparator(token))continue;
+  if(overlap(separatorExtent,token)||token.quoted||
+     !inside(nativeExtent,token)&&!inside(glossaryExtent,token)||
+     token.kind==='entity'&&inside(glossaryExtent,token))return null;
+ }
+ for(const literal of [...numbers,...wordNumbers]){
+  budget.tick();
+  if(!inside(nativeExtent,literal))return null;
+ }
+ return freezeRecognitionValue({nativeExtent,separatorExtent,glossaryExtent});
+}
+function publicClause(source:RecognitionExtractionSource,extent:RecognitionScopedConceptExtent,budget:RecognitionWorkBudget){
+ // The complete outer lexical evidence already proved that this physical
+ // public extent contains no names or cross-extent tokens. This derived
+ // extraction cannot replace the original ledger source or its frame.
+ const phrase=source.evidence.text.slice(extent.start,extent.end);
+ return issueRecognitionExtractionSource({...source.frame,sourceDigest:recognitionDigest(phrase)},phrase,
+  {basisDigest:source.frame.basisDigest,entities:[],complete:true},budget);
+}
+export type RecognitionCoordinatedLedgerOutputChoiceDraft=Readonly<{
+ version:typeof recognitionCoordinatedLedgerOutputChoiceVersion;frame:RecognitionSourceFrame;
+ selector:RecognitionLedgerOutputChoiceSelector;alternatives:readonly ['total','rows'];
+ partitionDigest:string;claimsDigest:string;publicSourceDigest:string;definitionDigest:string;
+ definition:Readonly<{concept:string;definition:string}>;
+}>;
+type ChoiceProof=Readonly<Extents&{source:RecognitionExtractionSource;child:RecognitionExtractionSource;
+ offer:RecognitionGlossaryOffer;operator:RecognitionScopedConceptExtent;mention:RecognitionScopedConceptExtent;
+ periodSpan:RecognitionScopedConceptExtent}>;
+const coordinatedChoices=new WeakMap<RecognitionCoordinatedLedgerOutputChoiceDraft,ChoiceProof>();
+
+/** A complete but unresolved C04 compound. Only C06 may ask and later
+ * authorize one of these two outputs. No Plan, private calculation, public
+ * interpretation, persisted context, provider slot, or guessed total. */
+export function bindRecognitionCoordinatedLedgerOutputWithDefinition(source:RecognitionExtractionSource,basis:JsonObject,
+ budget:RecognitionWorkBudget):RecognitionCoordinatedLedgerOutputChoiceDraft|null{
  let child:RecognitionExtractionSource|undefined;
  try{
-  budget.tick(text.length+lexical.length+numbers.length+wordNumbers.length);
-  const boundary=version===recognitionScopedPublicConceptVersion?explicitBoundary(source):coordinatedBoundary(source,budget);
-  if(!boundary)return null;
-  const nativeExtent={start:0,end:boundary.nativeEnd},glossaryExtent={start:boundary.glossaryStart,end:text.length};
-  const separatorExtent={start:nativeExtent.end,end:glossaryExtent.start};
-  if(nativeExtent.end<1||glossaryExtent.start>=glossaryExtent.end||glossaryExtent.end-glossaryExtent.start>220)return null;
-  for(const token of lexical){
-   budget.tick();
-   if(!token.quoted&&inside(separatorExtent,token)&&boundary.allowsSeparator(token))continue;
-   if(overlap(separatorExtent,token)||token.quoted||
-      !inside(nativeExtent,token)&&!inside(glossaryExtent,token)||
-      token.kind==='entity'&&inside(glossaryExtent,token))return null;
-  }
-  for(const literal of [...numbers,...wordNumbers]){
-   budget.tick();
-   if(!inside(nativeExtent,literal))return null;
-  }
+  const split=partition(source,basis,budget);
+  if(!split)return null;
+  const native=bindRecognitionLedgerOutputChoiceOpeningSegment(source,basis,{...split.nativeExtent,id:'finance'},budget);
+  if(!native)return null;
+  const extracted=publicClause(source,split.glossaryExtent,budget);
+  if(extracted.status!=='issued')return null;
+  child=extracted.source;
+  const offer=bindRecognitionGlossary(child,basis,budget);
+  if(offer?.route!=='local')return null;
+  const glossary=verifyRecognitionGlossary(offer,child,null,budget);
+  const term=findFinancialGlossaryTerm(offer.concept),publicLength=child.evidence.text.length;
+  if(!term||term.term!==offer.concept||!glossary||glossary.frame!==child.frame||glossary.node.id!=='definition'||
+     glossary.node.proof!=='true'||glossary.expectedTask.action!=='explain'||glossary.expectedTask.subject!=='financial_concept'||
+     !glossary.obligations.length||glossary.obligations.some(o=>o.start<0||o.start>=o.end||o.end>publicLength))return null;
+  const {selector,operator,mention,periodSpan}=native;
+  const version=recognitionCoordinatedLedgerOutputChoiceVersion,alternatives=['total','rows'] as const;
+  const publicSourceDigest=child.frame.sourceDigest,definitionDigest=recognitionDigest(term.definition);
+  const partitionDigest=recognitionDigest({version,frame:source.frame,...split,nativeClaims:native.claimsDigest,
+   publicSourceDigest,publicProof:recognitionDigest(glossary),glossaryVersion:financialGlossaryVersion,definitionDigest});
+  const claimsDigest=recognitionDigest({version,frame:source.frame,partitionDigest,selector,alternatives});
+  const draft=freezeRecognitionValue({version,frame:source.frame,selector,alternatives,partitionDigest,claimsDigest,publicSourceDigest,
+   definitionDigest,definition:{concept:term.term,definition:term.definition}} satisfies RecognitionCoordinatedLedgerOutputChoiceDraft);
+  coordinatedChoices.set(draft,Object.freeze({...split,source,child,offer,operator,mention,periodSpan}));
+  child=undefined;
+  return draft;
+ }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+ finally{if(child)retireRecognitionExtractionSource(child);}
+}
+
+/** Read only a live exact draft from its issuer; a copied/saved DTO never
+ * grants C04 or C06 authority. Rebuild under exact current owned scope. */
+export function readRecognitionCoordinatedLedgerOutputChoiceDraft(draft:RecognitionCoordinatedLedgerOutputChoiceDraft,
+ source:RecognitionExtractionSource,basis:JsonObject){
+ const proof=coordinatedChoices.get(draft);
+ if(!proof||proof.source!==source||!fresh(source,basis)||!isLiveRecognitionGlossaryOffer(proof.offer,proof.child))return null;
+ const {nativeExtent,separatorExtent,glossaryExtent,operator,mention,periodSpan}=proof;
+ return Object.freeze({draft,nativeExtent,separatorExtent,glossaryExtent,operator,mention,periodSpan});
+}
+function admit(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,version:PartitionVersion):RecognitionScopedPublicConceptGrant|null{
+ let child:RecognitionExtractionSource|undefined;
+ try{
+  const split=partition(source,basis,budget,version===recognitionScopedPublicConceptVersion);
+  if(!split)return null;
+  const {nativeExtent,separatorExtent,glossaryExtent}=split;
   const native=bindRecognitionLedgerQuery(source,basis,budget,{...nativeExtent,id:'finance'});
   if(native.status!=='proven'||native.mode!=='standalone'||native.node.action!=='compute'||
     native.node.subject!=='report'||native.node.operation!=='sum'||native.node.proof!=='true'||
@@ -126,12 +201,7 @@ function admit(source:RecognitionExtractionSource,basis:JsonObject,budget:Recogn
     !native.obligations.length||native.obligations.some(o=>!inside(nativeExtent,o)||o.atom.branch!==native.node.id))return null;
   const rows=readRecognitionLedgerRows(native.node.conditions?.rows);
   if(!rows||rows.bank||source.evidence.lexical.some(x=>x.kind==='marker'&&['ref','current'].includes(x.key)&&inside(nativeExtent,x)))return null;
-  const phrase=text.slice(glossaryExtent.start,glossaryExtent.end);
-  // Derived extraction is allowed only after the actual authorized outer
-  // lexical evidence showed this exact public extent contained no entity or
-  // cross-extent token. It cannot replace native extraction or its frame.
-  const extracted=issueRecognitionExtractionSource({...source.frame,sourceDigest:recognitionDigest(phrase)},phrase,
-   {basisDigest:source.frame.basisDigest,entities:[],complete:true},budget);
+  const extracted=publicClause(source,glossaryExtent,budget);
   if(extracted.status!=='issued')return null;
   child=extracted.source;
   const glossaryOffer=bindRecognitionGlossary(child,basis,budget);

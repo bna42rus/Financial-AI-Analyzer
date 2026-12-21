@@ -870,14 +870,27 @@ const outputChoiceSources=new WeakMap<RecognitionLedgerOutputChoice,RecognitionE
 /** A sealed, in-process question only. Neither dimension of the choice is
  * accepted as a Plan, a C06 pending slot, a signed reference, or a read. */
 export function bindRecognitionLedgerOutputChoice(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionLedgerOutputChoice|null{
+  return bindLedgerChoice(source,basis,budget);
+}
+/** Local leaf only. The C04 caller must separately prove the rest of the
+ * original and its exact, disjoint boundary. A prefix is not a request,
+ * financial Plan, output preference, or continuity grant. */
+export function bindRecognitionLedgerOutputChoiceSegment(source:RecognitionExtractionSource,basis:JsonObject,
+  segment:RecognitionLedgerSegment,budget:RecognitionWorkBudget):RecognitionLedgerOutputChoice|null{
+  const {text}=source.evidence;
+  return segment.start===0&&Number.isSafeInteger(segment.end)&&segment.end>0&&segment.end<text.length&&
+    segmentId.test(segment.id)&&safeLexicalCut(text,segment.end)?bindLedgerChoice(source,basis,budget,segment):null;
+}
+function bindLedgerChoice(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
+  segment?:RecognitionLedgerSegment):RecognitionLedgerOutputChoice|null{
   if(!currentLedgerBasis(source,basis))return null;
   try{
     const {lexical,text}=source.evidence;
     if(!lexical.length)return null;
     budget.tick(lexical.length);
-    if(!lexical.some(x=>x.kind==='action'&&x.key==='read'&&!x.quoted)||/[\p{Cf}\r\n\v\f]/u.test(text))return null;
+    if(!lexical.some(x=>x.kind==='action'&&x.key==='read'&&!x.quoted&&(!segment||x.end<=segment.end))||/[\p{Cf}\r\n\v\f]/u.test(text))return null;
     const today=currentDay(basis);
-    const parsed=parse(source.evidence,today,budget,'output_choice',undefined,undefined,true).standalone;
+    const parsed=parse(source.evidence,today,budget,'output_choice',segment,undefined,true).standalone;
     const choices=new Map(parsed.map(p=>[recognitionDigest(p),p]));
     if(choices.size!==1)return null;
     const p=choices.values().next().value!;

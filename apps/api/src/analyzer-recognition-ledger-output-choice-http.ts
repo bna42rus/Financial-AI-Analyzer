@@ -15,6 +15,7 @@ import {compareRecognitionCoverage} from './analyzer-recognition-coverage.ts';
 import {ledgerMerchantRegroupSource} from './analyzer-recognition-ledger-regroup.ts';
 import {decodeRecognitionSemantic} from './analyzer-recognition-wire.ts';
 import {freezeRecognitionValue,recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
+import {recognitionCoordinatedLedgerChoice} from './analyzer-recognition-read-contract.ts';
 import {HttpError} from './types.ts';
 
 type Receipt=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
@@ -37,8 +38,10 @@ export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecog
  const {source,selector,selection}=grant,{basis}=context;
  const standalone=grant.kind==='standalone_ledger_rows';
  const draft=standalone?grant.draft:grant.parent.draft;
- const accountsDigest=draft.version===recognitionLedgerOutputChoiceVersion?anchor(draft):null;
- const live=()=>grant.version===recognitionLedgerOutputChoiceVersion&&isIssuedRecognitionOwnedChoice(grant)&&
+ const coordinated=grant.version===recognitionCoordinatedLedgerChoice;
+ const accountsDigest=(draft.version===recognitionLedgerOutputChoiceVersion||draft.version===recognitionCoordinatedLedgerChoice)&&
+  draft.version===grant.version?anchor(draft):null;
+ const live=()=>(grant.version===recognitionLedgerOutputChoiceVersion||coordinated&&selection!=='merchant_groups')&&isIssuedRecognitionOwnedChoice(grant)&&
   (!standalone||selection==='rows'&&basis.ownedChoiceStandalone===true&&basis.checkpointHead===null&&basis.checkpointMac===null&&
     !Object.hasOwn(basis,'ownedChoiceTargetDigest')&&same(draft.frame,source.frame))&&
   isIssuedRecognitionExtractionSource(source)&&source.frame.basisDigest===recognitionDigest(basis)&&performance.now()<deadline;
@@ -162,6 +165,9 @@ export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecog
    const plan=active;
    if(t!==ticket||!plan||!await stillCurrent()||staged.planDigest!==plan.planDigest)return false;
    const answer=recognitionLedgerOutputChoiceAnswer(staged,selector,selection);
+   // A non-exact coordinated result is never displayed. The authenticated
+   // store still receives the actual issued stage to close only its no-send
+   // request, otherwise that pending ID would strand the signed question.
    if(!answer)return false;
    let deps:Dependencies={transactions:[],statements:[]};
    if(staged.execution?.status==='ok'||staged.execution?.status==='partial'){

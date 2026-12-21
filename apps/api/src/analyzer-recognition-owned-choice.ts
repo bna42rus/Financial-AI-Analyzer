@@ -7,13 +7,15 @@ import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognit
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {isRecognitionCheckpoint,isRecognitionOwnedChoiceVersion,pgRevision,recognitionCheckpointVersion,
- recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+ recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionOwnedChoiceVersion} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionStaged} from './analyzer-next-store.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject} from './analyzer-recognition-wire.ts';
 import {readRecognitionStandaloneCalculatorInput} from './analyzer-recognition-calculators.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
 import {recognitionSlotLayout} from './analyzer-recognition-slots.ts';
+import {coordinatedLedgerChoiceQuestionVersion,coordinatedLedgerChoiceResolutionVersion,coordinatedLedgerChoiceQuestionNotice,
+ coordinatedPublicDefinitionPin,readCoordinatedPublicDefinition,type CoordinatedLedgerChoiceDraft} from './analyzer-recognition-coordinated-ledger-choice-record.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 
 export type OwnedChoiceLedgerSelector=Readonly<{metric:'income'|'expenses';period:Readonly<{start:string;end:string}>}>;
@@ -21,15 +23,15 @@ type DepositDraft=Readonly<{version:typeof recognitionDepositCapitalizationChoic
  claimsDigest:string;descriptorDigest:string;affirmedAt:Readonly<{start:number;end:number}>;parameters:JsonObject}>;
 type LedgerDraft=Readonly<{version:typeof recognitionLedgerOutputChoice;frame:RecognitionSourceFrame;
  claimsDigest:string;selector:OwnedChoiceLedgerSelector;accountsDigest:string}>;
-export type OwnedChoiceDraft=DepositDraft|LedgerDraft;
+export type OwnedChoiceDraft=DepositDraft|LedgerDraft|CoordinatedLedgerChoiceDraft;
 export const ownedLedgerStandaloneVersion='cashneuro-recognition-owned-ledger-list/1' as const;
 export const ownedChoiceQuestionReceiptVersion='cashneuro-recognition-owned-choice-question/1' as const;
 export const ownedChoiceResolutionReceiptVersion='cashneuro-recognition-owned-choice-resolution/1' as const;
 export const ownedChoiceMerchantResolutionReceiptVersion='cashneuro-recognition-owned-choice-merchant-resolution/1' as const;
 const MICRO_TTL=900_000_000n;
-export type OwnedChoiceQuestion=Readonly<{version:typeof ownedChoiceQuestionReceiptVersion;draft:OwnedChoiceDraft;
+export type OwnedChoiceQuestion=Readonly<{version:typeof ownedChoiceQuestionReceiptVersion|typeof coordinatedLedgerChoiceQuestionVersion;draft:OwnedChoiceDraft;
  issuedAtUs:string;expiresAtUs:string}>;
-export type OwnedChoiceResolution=Readonly<{version:typeof ownedChoiceResolutionReceiptVersion|typeof ownedChoiceMerchantResolutionReceiptVersion;choiceVersion:RecognitionOwnedChoiceVersion;
+export type OwnedChoiceResolution=Readonly<{version:typeof ownedChoiceResolutionReceiptVersion|typeof ownedChoiceMerchantResolutionReceiptVersion|typeof coordinatedLedgerChoiceResolutionVersion;choiceVersion:RecognitionOwnedChoiceVersion;
  frame:RecognitionSourceFrame;parent:RecognitionCheckpoint;targetDigest:string;selection:'monthly'|'total'|'rows'|'merchant_groups';resolvedAtUs:string}>;
 export type OwnedLedgerStandalone=Readonly<{version:typeof ownedLedgerStandaloneVersion;draft:LedgerDraft}>;
 export type OwnedChoiceRecord=OwnedChoiceQuestion|OwnedChoiceResolution|OwnedLedgerStandalone;
@@ -39,7 +41,7 @@ type OwnedChoiceOpen=Readonly<{kind:'open';source:RecognitionExtractionSource;dr
 export type RecognitionCompletedDepositChoice=Readonly<{kind:'complete';source:RecognitionExtractionSource;
  version:typeof recognitionDepositCapitalizationChoice;selection:'monthly';parent:RecognitionOwnedChoiceParent;parameters:JsonObject}>;
 export type RecognitionCompletedLedgerOutputChoice=Readonly<{kind:'complete';source:RecognitionExtractionSource;
- version:typeof recognitionLedgerOutputChoice;selection:'total'|'rows'|'merchant_groups';parent:RecognitionOwnedChoiceParent;selector:OwnedChoiceLedgerSelector}>;
+ version:typeof recognitionLedgerOutputChoice|typeof recognitionCoordinatedLedgerChoice;selection:'total'|'rows'|'merchant_groups';parent:RecognitionOwnedChoiceParent;selector:OwnedChoiceLedgerSelector}>;
 export type RecognitionStandaloneLedgerRows=Readonly<{kind:'standalone_ledger_rows';version:typeof recognitionLedgerOutputChoice;
  source:RecognitionExtractionSource;draft:LedgerDraft;selector:OwnedChoiceLedgerSelector;selection:'rows'}>;
 export type RecognitionOwnedChoiceGrant=OwnedChoiceOpen|RecognitionCompletedDepositChoice|RecognitionCompletedLedgerOutputChoice|RecognitionStandaloneLedgerRows;
@@ -79,9 +81,15 @@ export async function ownedChoiceClockUs(db:PoolClient):Promise<string>{
 }
 export function ownedChoiceQuestion(draft:OwnedChoiceDraft,issuedAtUs:string):OwnedChoiceQuestion{
  if(!us(issuedAtUs))throw new TypeError('RECOGNITION_OWNED_CHOICE_CLOCK');
- return freezeRecognitionValue({version:ownedChoiceQuestionReceiptVersion,draft,issuedAtUs,
+ const version=draft.version===recognitionCoordinatedLedgerChoice?coordinatedLedgerChoiceQuestionVersion:ownedChoiceQuestionReceiptVersion;
+ return freezeRecognitionValue({version,draft,issuedAtUs,
   expiresAtUs:String(BigInt(issuedAtUs)+MICRO_TTL)});
 }
+export const isOwnedChoiceQuestion=(record:OwnedChoiceRecord):record is OwnedChoiceQuestion=>
+ record.version===ownedChoiceQuestionReceiptVersion||record.version===coordinatedLedgerChoiceQuestionVersion;
+export const ownedChoiceResolutionVersionFor=(version:RecognitionOwnedChoiceVersion,merchant=false)=>
+ version===recognitionCoordinatedLedgerChoice?coordinatedLedgerChoiceResolutionVersion:
+ merchant?ownedChoiceMerchantResolutionReceiptVersion:ownedChoiceResolutionReceiptVersion;
 const stable=(basis:JsonObject)=>{
  const {checkpointMac,checkpointHead,asOf,ownedChoiceTargetDigest,ownedChoiceMerchantGroups,...fields}=basis;
  return fields;
@@ -120,7 +128,7 @@ const depositDescriptor=()=>{
 // undo a disclosure that has already occurred in an initial response.
 export function allowedOwnedOperationListAnswer(answer:Answer,grant:RecognitionOwnedChoiceGrant|undefined){
  return !Object.hasOwn(answer,'operationList')||!!grant&&isIssuedRecognitionOwnedChoice(grant)&&
-  grant.version===recognitionLedgerOutputChoice&&grant.kind!=='open'&&grant.selection==='rows';
+  (grant.version===recognitionLedgerOutputChoice||grant.version===recognitionCoordinatedLedgerChoice)&&grant.kind!=='open'&&grant.selection==='rows';
 }
 function exactDraft(d:unknown,frame:RecognitionSourceFrame,length:number,budget:RecognitionWorkBudget):d is OwnedChoiceDraft{
  if(!d||typeof d!=='object')return false;
@@ -128,6 +136,9 @@ function exactDraft(d:unknown,frame:RecognitionSourceFrame,length:number,budget:
  if(!same(x.frame,frame)||!hex(x.claimsDigest))return false;
  if(x.version===recognitionLedgerOutputChoice)return fields(x,['version','frame','claimsDigest','selector','accountsDigest'])&&
    selectorShape(x.selector)&&hex(x.accountsDigest);
+ if(x.version===recognitionCoordinatedLedgerChoice)return fields(x,['version','frame','claimsDigest','partitionDigest','selector','accountsDigest','alternatives','publicDefinition'])&&
+   selectorShape(x.selector)&&hex(x.accountsDigest)&&hex(x.partitionDigest)&&same(x.alternatives,['total','rows'])&&
+   !!readCoordinatedPublicDefinition(x.publicDefinition);
  if(x.version!==recognitionDepositCapitalizationChoice||!fields(x,['version','frame','claimsDigest','descriptorDigest','affirmedAt','parameters'])||
   !fields(x.affirmedAt,['start','end'])||!Number.isSafeInteger(x.affirmedAt.start)||!Number.isSafeInteger(x.affirmedAt.end)||
   x.affirmedAt.start<0||x.affirmedAt.start>=x.affirmedAt.end||x.affirmedAt.end>length||
@@ -146,6 +157,23 @@ export async function buildOwnedChoiceDraft(db:PoolClient,source:RecognitionExtr
   const proof=calc.recognitionDepositFrequencyGuideProof(bound.guide,source);
   if(!proof)return null;
   const draft={version:recognitionDepositCapitalizationChoice,frame:source.frame,affirmedAt:bound.guide.frequencyMissingAt,...proof};
+  return exactDraft(draft,source.frame,source.evidence.text.length,budget)?sealDraft(draft,source):null;
+ }
+ if(basis.ownedChoiceVersion===recognitionCoordinatedLedgerChoice){
+  if(typeof basis.ownerId!=='string')return null;
+  const {bindRecognitionCoordinatedLedgerOutputWithDefinition,readRecognitionCoordinatedLedgerOutputChoiceDraft}=
+    await import('./analyzer-recognition-scoped-public-concept.ts');
+  const proven=bindRecognitionCoordinatedLedgerOutputWithDefinition(source,basis,budget);
+  if(!proven||!readRecognitionCoordinatedLedgerOutputChoiceDraft(proven,source,basis))return null;
+  const publicDefinition=coordinatedPublicDefinitionPin(proven.definition.concept,proven.definition.definition,proven.publicSourceDigest);
+  if(!publicDefinition)return null;
+  const {recognitionProtectedLedgerDatabaseCurrent}=await import('./analyzer-recognition-protected-ledger-view.ts');
+  if(!await recognitionProtectedLedgerDatabaseCurrent(db,basis.ownerId))return null;
+  const {recognitionLedgerOutputChoiceAccountsDigest}=await import('./analyzer-recognition-ledger-operation-list.ts');
+  const accountsDigest=await recognitionLedgerOutputChoiceAccountsDigest(db,basis.ownerId,basis);
+  if(!accountsDigest)return null;
+  const draft:CoordinatedLedgerChoiceDraft={version:recognitionCoordinatedLedgerChoice,frame:source.frame,selector:proven.selector,
+   claimsDigest:proven.claimsDigest,partitionDigest:proven.partitionDigest,alternatives:proven.alternatives,publicDefinition,accountsDigest};
   return exactDraft(draft,source.frame,source.evidence.text.length,budget)?sealDraft(draft,source):null;
  }
  if(basis.ownedChoiceVersion===recognitionLedgerOutputChoice){
@@ -197,18 +225,25 @@ export async function issueOwnedChoiceReply(db:PoolClient,source:RecognitionExtr
  }else{
   const {classifyRecognitionLedgerOutputChoiceReply}=await import('./analyzer-recognition-ledger-output-choice-c06.ts');
   const selection=classifyRecognitionLedgerOutputChoiceReply(source,basis,budget);
-  if(!selection)return null;
-  result=Object.freeze({kind:'complete',version:recognitionLedgerOutputChoice,source,parent,selection,selector:parent.draft.selector});
+  if(!selection||parent.draft.version===recognitionCoordinatedLedgerChoice&&selection==='merchant_groups')return null;
+  result=Object.freeze({kind:'complete',version:parent.draft.version,source,parent,selection,selector:parent.draft.selector});
  }
  issued.set(result,{original});return result;
 }
-export const ownedChoiceQuestionAnswer=(version:RecognitionOwnedChoiceVersion):Answer=>version===recognitionDepositCapitalizationChoice?
- {registryVersion,mode:'clarification',notice:{kind:'clarification',code:'ANALYZER_DEPOSIT_CAPITALIZATION_FREQUENCY_REQUIRED'},
-  text:'Как часто капитализируются проценты? Если каждый месяц, ответьте «ежемесячно». Для других условий повторите полный запрос.'}:
- {registryVersion,mode:'clarification',notice:{kind:'clarification',code:'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED'},
-  text:'Нужна общая сумма или список операций? Ответьте «сумму» или «список операций».'};
-export const ownedChoiceOpeningMatches=(staged:NextRecognitionStaged,answer:Answer,version:RecognitionOwnedChoiceVersion)=>
- staged.planDigest===null&&staged.execution===null&&same(staged.outcomes,[{id:'request',status:'clarify',nodes:[]}])&&same(answer,ownedChoiceQuestionAnswer(version));
+const ownedLedgerQuestionText='Нужна общая сумма или список операций? Ответьте «сумму» или «список операций».';
+export function ownedChoiceQuestionAnswer(draft:OwnedChoiceDraft):Answer|null{
+ if(draft.version===recognitionCoordinatedLedgerChoice){
+  const definition=readCoordinatedPublicDefinition(draft.publicDefinition);
+  return definition?{registryVersion,mode:'clarification',notice:{kind:'clarification',code:coordinatedLedgerChoiceQuestionNotice},
+   text:definition+'\n\n'+ownedLedgerQuestionText}:null;
+ }
+ return draft.version===recognitionDepositCapitalizationChoice?
+  {registryVersion,mode:'clarification',notice:{kind:'clarification',code:'ANALYZER_DEPOSIT_CAPITALIZATION_FREQUENCY_REQUIRED'},
+   text:'Как часто капитализируются проценты? Если каждый месяц, ответьте «ежемесячно». Для других условий повторите полный запрос.'}:
+  {registryVersion,mode:'clarification',notice:{kind:'clarification',code:'ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED'},text:ownedLedgerQuestionText};
+}
+export const ownedChoiceOpeningMatches=(staged:NextRecognitionStaged,answer:Answer,draft:OwnedChoiceDraft)=>
+ staged.planDigest===null&&staged.execution===null&&same(staged.outcomes,[{id:'request',status:'clarify',nodes:[]}])&&same(answer,ownedChoiceQuestionAnswer(draft));
 export function readOwnedChoiceRecord(value:unknown,expected:Expected,frame:RecognitionSourceFrame,length:number,budget:RecognitionWorkBudget):OwnedChoiceRecord|null{
  if(!validOwnedChoiceExpected(expected))return null;
  if(expected.ownedChoiceStandalone){
@@ -217,13 +252,14 @@ export function readOwnedChoiceRecord(value:unknown,expected:Expected,frame:Reco
   return value as unknown as OwnedLedgerStandalone;
  }
  if(!expected.ownedChoiceTargetDigest){
-  if(!fields(value,['version','draft','issuedAtUs','expiresAtUs'])||value.version!==ownedChoiceQuestionReceiptVersion||
+  const version=expected.ownedChoiceVersion===recognitionCoordinatedLedgerChoice?coordinatedLedgerChoiceQuestionVersion:ownedChoiceQuestionReceiptVersion;
+  if(!fields(value,['version','draft','issuedAtUs','expiresAtUs'])||value.version!==version||
    !us(value.issuedAtUs)||!us(value.expiresAtUs)||BigInt(value.expiresAtUs)!==BigInt(value.issuedAtUs)+MICRO_TTL||
    !exactDraft(value.draft,frame,length,budget)||value.draft.version!==expected.ownedChoiceVersion)return null;
   return value as unknown as OwnedChoiceQuestion;
  }
- if(!fields(value,['version','choiceVersion','frame','parent','targetDigest','selection','resolvedAtUs'])||value.version!==(expected.ownedChoiceMerchantGroups===true?
-    ownedChoiceMerchantResolutionReceiptVersion:ownedChoiceResolutionReceiptVersion)||
+ if(!fields(value,['version','choiceVersion','frame','parent','targetDigest','selection','resolvedAtUs'])||
+   value.version!==ownedChoiceResolutionVersionFor(expected.ownedChoiceVersion!,expected.ownedChoiceMerchantGroups===true)||
    value.choiceVersion!==expected.ownedChoiceVersion||!same(value.frame,frame)||!same(value.parent,ownedChoicePin(expected))||
    value.targetDigest!==expected.ownedChoiceTargetDigest||!us(value.resolvedAtUs)||
    (value.choiceVersion===recognitionDepositCapitalizationChoice?value.selection!=='monthly':expected.ownedChoiceMerchantGroups===true?
@@ -235,13 +271,15 @@ export type OwnedChoiceExecutionProof=Readonly<{transactions:readonly string[];s
 export async function ownedChoiceCompletionMatches(grant:RecognitionOwnedChoiceGrant,staged:NextRecognitionStaged,answer:Answer,
  basis:JsonObject,proof:OwnedChoiceExecutionProof,budget:RecognitionWorkBudget){
  if(!isIssuedRecognitionOwnedChoice(grant)||grant.kind==='open'||grant.source.frame.basisDigest!==recognitionDigest(basis))return false;
- if(grant.version===recognitionLedgerOutputChoice){
+ if(grant.version===recognitionLedgerOutputChoice||grant.version===recognitionCoordinatedLedgerChoice){
   const m=await import('./analyzer-recognition-ledger-operation-list.ts');
   const draft=grant.kind==='standalone_ledger_rows'?grant.draft:grant.parent.draft;
-  return draft.version===recognitionLedgerOutputChoice&&
-   m.verifyRecognitionLedgerOutputChoicePublication(staged,answer,basis,grant.selector,grant.selection,proof,draft.accountsDigest);
+  if(draft.version!==grant.version)return false;
+  if(grant.version===recognitionCoordinatedLedgerChoice&&(grant.selection==='merchant_groups'||staged.execution?.status!=='ok'||
+     staged.execution.outputs[0]?.outputs[0]?.fact.quality!=='exact'||proof.windows?.length!==1))return false;
+  return m.verifyRecognitionLedgerOutputChoicePublication(staged,answer,basis,grant.selector,grant.selection,proof,draft.accountsDigest);
  }
- if(proof.transactions.length||proof.statementFiles.length||proof.windows||!fields(answer,['registryVersion','mode','text','calculation']))return false;
+ if(!('parameters' in grant)||proof.transactions.length||proof.statementFiles.length||proof.windows||!fields(answer,['registryVersion','mode','text','calculation']))return false;
  const {exactRecognitionDeposit}=await import('./analyzer-recognition-deposit-edit.ts');
  const checked=exactRecognitionDeposit(staged,answer,grant.source.frame.basisDigest,true,budget);
  return !!checked&&same(checked.parameters,grant.parameters);

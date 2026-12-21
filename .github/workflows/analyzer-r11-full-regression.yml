@@ -164,7 +164,9 @@ jobs:
           pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
             test/analyzer-recognition-scoped-public-concept.test.ts \
             test/analyzer-recognition-scoped-compound-plan.test.ts \
-            test/analyzer-recognition-scoped-compound-durable-presentation.test.ts
+            test/analyzer-recognition-scoped-compound-durable-presentation.test.ts \
+            test/analyzer-recognition-coordinated-output-choice.test.ts \
+            test/analyzer-recognition-coordinated-ledger-choice-record.test.ts
           pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
             test/recognition-compound-boundary-postgres.test.ts \
             test/recognition-merchant-bucket-detail-postgres.test.ts \
@@ -177,6 +179,7 @@ jobs:
             test/recognition-scoped-compound-writer-postgres.test.ts \
             test/recognition-scoped-compound-private-cold-postgres.test.ts \
             test/recognition-scoped-compound-http-postgres.test.ts \
+            test/recognition-coordinated-ledger-choice-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts
       - name: Aggregate synthetic case evidence
         if: ${{ !cancelled() && matrix.suite == 'analyzer-next-http' }}

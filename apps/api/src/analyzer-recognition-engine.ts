@@ -1,4 +1,4 @@
-import {recognitionLoanPairComparisonView} from './analyzer-recognition-read-contract.ts';
+import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
@@ -154,7 +154,7 @@ type Runtime = Readonly<{
   writeExplicitRelativeCivilComparison?:true;
   writeProtectedLedgerViews?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-  writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
+  writeOwnedChoiceClarification?:true;writeCoordinatedLedgerChoice?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
   plannedObligationFixture?:SyntheticPlannedObligationCapability;
   writePlannedObligationFixture?:true;
@@ -187,7 +187,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
   options?: Readonly<{writeProtectedLedgerViews?:true;writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
-    writeOwnedChoiceClarification?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
+    writeOwnedChoiceClarification?:true;writeCoordinatedLedgerChoice?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
   if(options&&Object.getPrototypeOf(options)!==Object.prototype)
@@ -196,6 +196,9 @@ export function createRecognitionHttpTestRuntime(
   // operations as local composition. A model or a fixture cannot be attached.
   const deterministicOperations=options===deterministicRecognitionOperations;
   if(deterministicOperations&&mock)throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeCoordinatedLedgerChoice' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeCoordinatedLedgerChoice')?.value!==true))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&'writePercentageBaseEdit' in options)
    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&'writeDepositCapitalizationEdit' in options&&
@@ -266,6 +269,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeExplicitRelativeCivilComparison===true?{writeExplicitRelativeCivilComparison:true as const}:{}),
     ...(otherOptions?.writeGroupedLedgerPeriodEdit===true?{writeGroupedLedgerPeriodEdit:true as const}:{}),
     ...(otherOptions?.writeOwnedChoiceClarification===true?{writeOwnedChoiceClarification:true as const}:{}),
+    ...(otherOptions?.writeCoordinatedLedgerChoice===true?{writeCoordinatedLedgerChoice:true as const,writeOwnedChoiceClarification:true as const}:{}),
     ...(otherOptions?.writeDepositExplanationView===true?{writeDepositExplanationView:true as const}:{}),
     ...(otherOptions?.writeCashInspectionView===true?{writeCashInspectionView:true as const}:{}),
     ...(otherOptions?.writePlannedObligationFixture===true?{writePlannedObligationFixture:true as const}:{}),
@@ -672,7 +676,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const beforePublication=depositIntentFixture&&!depositIntentSelected?undefined:runtime.beforePublication;
 
   if(context.ownedChoice){
-    if(runtime.writeOwnedChoiceClarification!==true||runtime.certificate!==null||deploymentScope!=='test')
+    if(runtime.writeOwnedChoiceClarification!==true||runtime.certificate!==null||deploymentScope!=='test'||
+      (context.ownedChoice.version===recognitionCoordinatedLedgerChoice)!==(runtime.writeCoordinatedLedgerChoice===true))
       throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionOwnedChoiceHttp}=await import('./analyzer-recognition-owned-choice-http.ts');
     return executeRecognitionOwnedChoiceHttp(context,context.ownedChoice,deadline,beforePublication,captureStage);

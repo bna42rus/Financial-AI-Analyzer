@@ -71,7 +71,11 @@ export async function executeRecognitionOwnedChoiceHttp(context:NextRecognitionP
   async commit(t,s,again){
    if(t!==ticket||!await again()||!live())return false;
    let answer:Answer;
-   if(grant.kind==='open')answer=ownedChoiceQuestionAnswer(grant.version);
+   if(grant.kind==='open'){
+    const request=ownedChoiceQuestionAnswer(grant.draft);
+    if(!request)return false;
+    answer=request;
+   }
    else{
     const output=s.execution?.outputs[0]?.outputs[0]?.fact;
     const calculation=output?.quality==='exact'?output.value as Answer['calculation']:undefined;

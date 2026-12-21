@@ -1,5 +1,5 @@
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
-import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
  recognitionProtectedLedgerDatabaseCurrent,validProtectedLedgerViewExpected} from './analyzer-recognition-protected-ledger-view.ts';
 import type {ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
@@ -69,8 +69,9 @@ export function recognitionPlannedObligationPublicationReady():boolean { return 
 
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 import {ownedChoiceMarked,validOwnedChoiceExpected,readOwnedChoiceRecord,ownedChoiceOpeningMatches,ownedChoiceClockUs,ownedChoiceLive,
- issueOwnedChoiceReply,ownedChoiceCompletionMatches,ownedChoiceQuestionReceiptVersion,ownedChoiceResolutionReceiptVersion,ownedChoiceMerchantResolutionReceiptVersion,ownedLedgerStandaloneVersion,
+ issueOwnedChoiceReply,ownedChoiceCompletionMatches,isOwnedChoiceQuestion,ownedChoiceResolutionReceiptVersion,ownedChoiceMerchantResolutionReceiptVersion,ownedLedgerStandaloneVersion,
  buildOwnedChoiceDraft,issueOwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
+import {coordinatedLedgerChoiceQuestionNotice} from './analyzer-recognition-coordinated-ledger-choice-record.ts';
 import type {OwnedChoiceRecord,RecognitionOwnedChoiceParent,OwnedChoiceExecutionProof,OwnedChoiceResolution,OwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 type PublishedResult={ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
 import {loanGapInformationBranch,loanGapInformationNotice} from './analyzer-recognition-loan-terms-information.ts';
@@ -140,7 +141,7 @@ const authorizedOwnedMerchantGroups=new WeakSet<object>();
 export function isAuthorizedOwnedMerchantGroupPublication(value:unknown){
  return !!value&&typeof value==='object'&&authorizedOwnedMerchantGroups.has(value);
 }
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false){
  const userId=scope.ownerId;
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
@@ -174,6 +175,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const hasChoice=ownedChoiceMarked(expected);
   if(hasChoice&&(!publication||!ownedChoiceEnabled||!validOwnedChoiceExpected(expected)||
      expected.ownedChoiceMerchantGroups&&!protectedLedgerViewsEnabled||
+     expected.ownedChoiceVersion===recognitionCoordinatedLedgerChoice&&(!coordinatedLedgerChoiceEnabled||deterministic)||
      row.request.recognition.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const hasTerms=Object.hasOwn(expected,'loanTermsVersion')||Object.hasOwn(expected,'loanTermsTargetDigest');
   if(hasTerms&&(!loanTermsEnabled||!validLoanTermsExpected(expected,publication)))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -392,10 +394,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const markedChoice=ownedChoiceMarked(row.expected);
   if(markedChoice!==Object.hasOwn(stored,'ownedChoice')||!markedChoice&&
    (stored.reply.answer.notice?.code==='ANALYZER_DEPOSIT_CAPITALIZATION_FREQUENCY_REQUIRED'||
-    stored.reply.answer.notice?.code==='ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED'||Object.hasOwn(stored.reply.answer,'operationList')))
+    stored.reply.answer.notice?.code==='ANALYZER_LEDGER_OUTPUT_CHOICE_REQUIRED'||
+    stored.reply.answer.notice?.code===coordinatedLedgerChoiceQuestionNotice||Object.hasOwn(stored.reply.answer,'operationList')))
    return fail('AI_STATE_CHANGED');
   let choice:OwnedChoiceRecord|null=null;
   if(markedChoice){
+   if(row.expected.ownedChoiceVersion===recognitionCoordinatedLedgerChoice&&
+      !await recognitionProtectedLedgerDatabaseCurrent(db,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
    choice=readOwnedChoiceRecord(stored.ownedChoice,row.expected,recordedFrame,row.request.body.text.length,
     recognitionWorkBudget(performance.now()+1000,()=>performance.now()));
    if(!choice||!ownedChoiceEnabled||checked.calls.length||checked.route||stored.reply.result.understandingCalls!==0||
@@ -404,8 +409,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     !await recognitionHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
    const {generation,revision,computedAt,...bare}=stored.reply.answer;
    if(generation!==scope.generation||revision!==row.expected.dataRevision||computedAt!==row.input.now||
-    choice.version===ownedChoiceQuestionReceiptVersion&&(hasDependencies||stored.ledgerWindows||stored.reply.result.status!=='planless'||
-    !ownedChoiceOpeningMatches(stored.staged,bare,choice.draft.version)))return fail('AI_STATE_CHANGED');
+    isOwnedChoiceQuestion(choice)&&(hasDependencies||stored.ledgerWindows||stored.reply.result.status!=='planless'||
+    !ownedChoiceOpeningMatches(stored.staged,bare,choice.draft)))return fail('AI_STATE_CHANGED');
    await guardGlobal(db,row.expected,row.input.global);
    const cycle=await analyzerCycle(db,userId);
    if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
@@ -614,7 +619,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     stored.staged.outcomes[0]?.pendingClarification?.version===loanRateCadenceClarificationVersion))
    cadenceTexts.set(verified,{frame:recordedFrame,text:row.request.body.text});
   if(choice){
-   if(choice.version===ownedChoiceQuestionReceiptVersion)ownedChoiceParents.set(verified,{question:choice,draft:choice.draft,digest:recognitionDigest(choice),
+   if(isOwnedChoiceQuestion(choice))ownedChoiceParents.set(verified,{question:choice,draft:choice.draft,digest:recognitionDigest(choice),
     basis:recordedBasis,text:row.request.body.text,checkpoint:authenticated.checkpoint});
    else ownedChoiceChildren.set(verified,{record:choice,text:row.request.body.text,
     proof:{transactions:deps,statementFiles:[...statementFiles].sort(),...(stored.ledgerWindows?{windows:stored.ledgerWindows}:{})}});
@@ -851,7 +856,19 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const ownedChoiceParent=(prior:Awaited<ReturnType<typeof readRawPublication>>)=>ownedChoiceParents.get(prior)??null;
  const ownedChoiceDisclosureCurrent=async(db:PoolClient,prior:Awaited<ReturnType<typeof readRawPublication>>)=>{
   const parent=ownedChoiceParent(prior);
-  return parent?ownedChoiceLive(parent.question,await ownedChoiceClockUs(db)):verifiedOwnedChoiceChildren.has(prior);
+  if(!parent)return verifiedOwnedChoiceChildren.has(prior);
+  if(!ownedChoiceLive(parent.question,await ownedChoiceClockUs(db)))return false;
+  if(parent.draft.version!==recognitionCoordinatedLedgerChoice)return true;
+  // A cold question must re-bind the original bytes and catalog definition
+  // under the same signed basis. A structurally valid digest is not a grant.
+  const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+  try{
+   const issued=issueRecognitionCatalogSource(parent.draft.frame,parent.text,await yandexCatalogWithNameEvidence(db,userId),budget);
+   if(issued.status!=='issued')return false;
+   try{return isDeepStrictEqual(await buildOwnedChoiceDraft(db,issued.source,parent.basis,budget),parent.draft)&&
+    ownedChoiceLive(parent.question,await ownedChoiceClockUs(db));}
+   finally{retireRecognitionExtractionSource(issued.source);}
+  }catch(error){if(error instanceof RecognitionWorkLimit)return false;throw error;}
  };
  const checkedOwnedChoiceLineage=async(db:PoolClient,child:Awaited<ReturnType<typeof readRawPublication>>)=>{
   const proof=ownedChoiceChildren.get(child),r=proof?.record;
