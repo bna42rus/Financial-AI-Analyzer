@@ -38,6 +38,15 @@ import { readStatementCoverageWithLineage } from './import-statement-coverage.ts
 import { operationsDataset } from './operations.ts';
 
 type RootLineage = Readonly<{ transactions:readonly string[]; statements:readonly string[]; selection?:RecognitionMetricSelection }>;
+
+/** The grouped receipt's provenance seals transaction membership, not the
+ * native order in which the operation selector visited those rows. This is
+ * only the private category evidence codec; no source or permission is
+ * established by the digest itself. */
+export function recognitionExactCategoryTransactionDigest(ids:readonly string[]):string|null {
+  return new Set(ids).size===ids.length?recognitionDigest([...ids].sort()):null;
+}
+
 type Receipt = Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
 type Reference = Parameters<RecognitionPlanPorts['verifyResultBinding']>[1];
 type ExactCategoryPartition=Readonly<{window:DayRange;metric:'expenses';totalMinor:string;rows:readonly RecognitionCategoryIdentityRow[];
@@ -180,10 +189,11 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
   const readCategoryReceipt=(plan:SealedRecognitionPlan,id:string,i:number)=>{
     const record=issued.get(plan)?.get(id),witness=record&&groupWitnesses?.get(record.receipt);
     const fact=record?.receipt.outputs[recognitionResultKey],lineage=verified.get(plan)?.get(id),step=plan.plan.steps[i];
+    const transactionsDigest=lineage&&recognitionExactCategoryTransactionDigest(lineage.transactions);
     return step?.id===id&&record&&witness&&verifiedGroupReceipts?.has(record.receipt)&&lineage&&fact?.quality==='exact'&&!fact.referenceEligible&&
-      fact.provenance.dependencyDigest===recognitionDigest(lineage.transactions)&&
+      transactionsDigest&&fact.provenance.dependencyDigest===transactionsDigest&&
       isDeepStrictEqual(record.dependencyIds,lineage.transactions)&&isDeepStrictEqual(record.statementFileIds,lineage.statements)&&
-      isDeepStrictEqual(plan.plan.outputs[i],{ref:id,output:recognitionResultKey})?{record,witness,lineage}:null;
+      isDeepStrictEqual(plan.plan.outputs[i],{ref:id,output:recognitionResultKey})?{record,witness,lineage,transactionsDigest}:null;
   };
   const recheckCategoryReceipts=async(db:Parameters<NonNullable<Context['readExactLedgerCalendar']>>[0],plan:SealedRecognitionPlan,
     rows:readonly NonNullable<ReturnType<typeof readCategoryReceipt>>[],budget:RecognitionWorkBudget)=>{
@@ -255,7 +265,7 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
         if(!await recheckCategoryReceipts(db,plan,[row],budget)||!ownsCategoryPlan(plan,1))return null;
         return Object.freeze({window:row.witness.window,metric:'expenses' as const,totalMinor:row.witness.totalMinor,rows:row.witness.rows,
           manifestDigest:row.witness.certified.manifest.digest,contributorDigest:row.witness.contributorDigest,
-          transactionsDigest:recognitionDigest(row.lineage.transactions),statementFilesDigest:recognitionDigest(row.lineage.statements)});
+          transactionsDigest:row.transactionsDigest,statementFilesDigest:recognitionDigest(row.lineage.statements)});
       });
     },
     async readVerifiedExactCategoryComparison(plan,budget){
@@ -265,9 +275,9 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
       const current=await readCurrentCategoryPair(plan,budget);
       if(!current||current.comparison.metric!=='expenses'||!ownsCategoryPlan(plan,2))return null;
       const {comparison,roots:[a,b]}=current;
-      const pin=({record,witness,lineage}:typeof a):CategoryComparisonRootPin=>({rootId:record.receipt.stepId,window:witness.window,
+      const pin=({record,witness,lineage,transactionsDigest}:typeof a):CategoryComparisonRootPin=>({rootId:record.receipt.stepId,window:witness.window,
         manifestDigest:witness.certified.manifest.digest,contributorDigest:witness.contributorDigest,
-        transactionsDigest:recognitionDigest(lineage.transactions),statementFilesDigest:recognitionDigest(lineage.statements)});
+        transactionsDigest,statementFilesDigest:recognitionDigest(lineage.statements)});
       const transactions=[...new Set([...a.lineage.transactions,...b.lineage.transactions])].sort();
       const statementFiles=[...new Set([...a.lineage.statements,...b.lineage.statements])].sort();
       if(transactions.length>1000||!statementFiles.length||statementFiles.length>1000)return null;
