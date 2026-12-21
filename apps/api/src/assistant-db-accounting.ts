@@ -6,6 +6,7 @@ import type {DispatchBound,Usage} from '../../../packages/analyzer/src/cost.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {reserveCost,settleCost} from './analyzer-cost.ts';
 import type {CostPolicy} from './analyzer-cost.ts';
+import type {reserveWithSyntheticSharedMonthlyCost} from './analyzer-synthetic-shared-monthly-cost.ts';
 import {HttpError} from './types.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 
@@ -30,15 +31,23 @@ export async function assertUserDispatchCapacity(db:PoolClient,userId:string,par
  }
 }
 
-export async function reserveAssistantCall(db:PoolClient,userId:string,id:string,index:number,fingerprint:string,bound:DispatchBound,cycle:{anchorExact:string;periodExact:string},provider:AssistantProvider,tag:'cashneuro-assistant/1'|'cashneuro-analyzer-next/1'='cashneuro-assistant/1',policy:CostPolicy=provider.policy,parallel=false){
+export async function reserveAssistantCall(db:PoolClient,userId:string,id:string,index:number,fingerprint:string,bound:DispatchBound,cycle:{anchorExact:string;periodExact:string},provider:AssistantProvider,tag:'cashneuro-assistant/1'|'cashneuro-analyzer-next/1'='cashneuro-assistant/1',policy:CostPolicy=provider.policy,parallel=false,
+ sharedMonthlyCost?:Parameters<typeof reserveWithSyntheticSharedMonthlyCost>[1]){
  const step=assistantCallStep(index);
+ const cap=provider.environment==='test'||sharedMonthlyCost!==undefined?
+  await import('./analyzer-synthetic-shared-monthly-cost.ts'):undefined;
+ if(sharedMonthlyCost!==undefined?
+   (tag!=='cashneuro-analyzer-next/1'||index!==0||!parallel||!cap?.matchesSyntheticSharedMonthlyCostGrant(sharedMonthlyCost,provider,provider.pool,userId)):
+   cap?.requiresSyntheticSharedMonthlyCost(provider,userId))throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
  await assertUserDispatchCapacity(db,userId,parallel,id,step);
  await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state)
   VALUES($1,$2,$3,$4,'sent',$5,$6,$7,$8,'not_sent')`,[userId,id,step,fingerprint,tag,bound.modelVersion,cycle.periodExact,cycle.anchorExact]);
  await provider.prepareDispatch?.(db,policy,parallel);
  const anchorAt=provider.costPeriod==='project'?policy.projectPeriodStart:cycle.anchorExact;
  const periodStart=provider.costPeriod==='project'?policy.projectPeriodStart:cycle.periodExact;
- await reserveCost(db,{userId,requestId:id,step,anchorAt,periodStart},policy,bound,parallel);
+ const identity={userId,requestId:id,step,anchorAt,periodStart};
+ if(sharedMonthlyCost!==undefined)await cap!.reserveWithSyntheticSharedMonthlyCost(db,sharedMonthlyCost,provider,identity,policy,bound,parallel);
+ else await reserveCost(db,identity,policy,bound,parallel);
  await provider.authorizeDispatch(db,policy,parallel);
 }
 export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage,disposition?:'not_sent'){

@@ -66,6 +66,48 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
   providers.add(provider); return provider;
 }
 
+const syntheticBudgetActor=/^synthetic-scoped-concept-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+const syntheticBudgetProject=/^test\/scoped-concept\/shared-ai-budget\/[a-z0-9-]{1,32}(?:\/[a-z0-9-]{1,16})?$/u;
+const syntheticBudgetTariffs=Object.freeze({
+ scoped_36:{inputRubPerMillion:'9600',outputRubPerMillion:'8000'},
+ classifier_65:{inputRubPerMillion:'450',outputRubPerMillion:'1469.140625'},
+ classifier_64:{inputRubPerMillion:'450',outputRubPerMillion:'1225'},
+ classifier_64_plus_atom:{inputRubPerMillion:'450',outputRubPerMillion:'1225.000000001'},
+});
+type SyntheticBudgetTariff=keyof typeof syntheticBudgetTariffs;
+type SyntheticBudgetProviderScope=Readonly<{pool:Pool;ownerId:string;database:string;lane:'assistant'|'classification';profile:SyntheticBudgetTariff}>;
+const syntheticBudgetProviders=new WeakMap<AssistantProvider,SyntheticBudgetProviderScope>();
+
+export function syntheticSharedBudgetTestProviderScope(provider:AssistantProvider){return syntheticBudgetProviders.get(provider)??null;}
+
+/** Isolated, nominal price fixtures only. These are not provider tariffs,
+ * credentials, cost-policy defaults or a way to rewrite an existing slot.
+ * Nothing reaches an outside fetcher; all attempted calls need the actual
+ * shared reservation issued in this exact authorized native transaction. */
+export function createSyntheticSharedBudgetTestAssistantProvider(pool:Pool,ownerId:string,profile:SyntheticBudgetTariff,projectId:string,
+ respond:(body:string)=>Promise<Response>):AssistantProvider{
+ const pg=(pool as Pool&{options?:{host?:string;database?:string;connectionString?:unknown;stream?:unknown;Client?:unknown}}).options;
+ if(!pg||pg.host!=='127.0.0.1'||typeof pg.database!=='string'||!/^finance_security_test_[0-9a-f]{16}$/u.test(pg.database)||
+   pg.connectionString!==undefined||pg.stream!==undefined||pg.Client!==undefined||
+   !syntheticBudgetActor.test(ownerId)||!syntheticBudgetProject.test(projectId)||!Object.hasOwn(syntheticBudgetTariffs,profile)||
+   typeof respond!=='function')throw Error('SYNTHETIC_SHARED_COST_SCOPE_DENIED');
+ const testPolicy={projectId,projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'250'};
+ const lane=profile==='scoped_36'?'assistant':'classification';
+ const base=createTestAssistantProvider(pool,async(_url,options)=>{
+  if(lane!=='classification'||options?.method!=='POST'||typeof options.body!=='string')throw Error('SYNTHETIC_SHARED_COST_TRANSPORT_DENIED');
+  return respond(options.body);
+ },testPolicy,[ownerId+'@example.test']);
+ const policy=Object.freeze(costPolicy({...testPolicy,price:Object.freeze({version:'test-shared-budget-'+profile,currency:'RUB',...syntheticBudgetTariffs[profile]})}));
+ const provider:AssistantProvider=Object.freeze({...base,policy,binding:Object.freeze({base:base.binding,scopedBudgetTariff:profile,cost:policy}),
+  async authorizeDispatch(db:PoolClient,quoted=policy,parallel=false){
+   const {authorizeSyntheticSharedBudgetDispatch}=await import('./analyzer-synthetic-shared-monthly-cost.ts');
+   await authorizeSyntheticSharedBudgetDispatch(db,provider,quoted,parallel);
+  }});
+ providers.add(provider);
+ syntheticBudgetProviders.set(provider,Object.freeze({pool,ownerId,database:pg.database,lane,profile}));
+ return provider;
+}
+
 /** Explicit, short-lived Staging pilot. It cannot be constructed from a test
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
 export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEnabled=false,options:{isolateCatalog?:boolean;invalidStrongConfig?:boolean;sealedAcceptance?:boolean}={}): Promise<AssistantProvider> {

@@ -12,7 +12,8 @@ import {object,effective,operationDay} from '../../../packages/finance-core/src/
 import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
 import {prepareFinance,loadFinance} from './finance.ts';
-import {isAssistantProvider} from './analyzer-assistant-provider.ts';
+import {isAssistantProvider,syntheticSharedBudgetTestProviderScope} from './analyzer-assistant-provider.ts';
+import type {SyntheticSharedMonthlyCostGrant} from './analyzer-synthetic-shared-monthly-cost.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {reserveCost,settleCost,systemFundedClassificationAvailable} from './analyzer-cost.ts';
 import {HttpError} from './types.ts';
@@ -135,9 +136,19 @@ async function applyCached(db:PoolClient,userId:string,plan:ClassificationPlan){
 
 /** One bounded model call, no transaction across HTTP and no automatic POST retry.
  * A durable lease excludes conflicting workers without a held connection. */
-export async function runClassificationStage(pool:Pool,provider:AssistantProvider){
+export async function runClassificationStage(pool:Pool,provider:AssistantProvider,sharedCostGrant?:SyntheticSharedMonthlyCostGrant){
  if(!isAssistantProvider(provider)||provider.pool!==pool)throw Error('CLASSIFICATION_PROVIDER_DENIED');
- const pending=(await pool.query("SELECT user_id FROM finance.classification_dispatch WHERE state='queued' AND (execution_until IS NULL OR execution_until<=clock_timestamp()) ORDER BY updated_at,user_id LIMIT 1")).rows[0];
+ const synthetic=syntheticSharedBudgetTestProviderScope(provider);
+ const shared=provider.environment==='test'?await import('./analyzer-synthetic-shared-monthly-cost.ts'):undefined;
+ if(synthetic&&(!sharedCostGrant||synthetic.lane!=='classification'||!shared?.matchesSyntheticSharedMonthlyCostGrant(sharedCostGrant,provider,pool,synthetic.ownerId))||
+    sharedCostGrant&&!synthetic)throw Error('SYNTHETIC_SHARED_COST_SCOPE_DENIED');
+ // Only a nominal disposable provider narrows the existing queue to its own
+ // fixture owner. The normal worker select and lease are unchanged.
+ const pending=(await pool.query(`SELECT user_id FROM finance.classification_dispatch WHERE state='queued'
+  AND (execution_until IS NULL OR execution_until<=clock_timestamp())${synthetic?' AND user_id=$1':''}
+  ORDER BY updated_at,user_id LIMIT 1`,synthetic?[synthetic.ownerId]:[])).rows[0];
+ if(pending&&!sharedCostGrant&&shared?.requiresSyntheticSharedMonthlyCost(provider,String(pending.user_id)))
+  throw Error('SYNTHETIC_SHARED_COST_SCOPE_DENIED');
  if(!pending)return false;
  await refreshMerchantDictionary();
  const userId=String(pending.user_id),token=randomUUID(),lockName='classification:'+userId;
@@ -193,7 +204,12 @@ export async function runClassificationStage(pool:Pool,provider:AssistantProvide
      for(const group of planned.groups)await db.query('INSERT INTO finance.classification_cache(user_id,signature,run_id) VALUES($1,$2,$3)',[userId,group.signature,id]);
      await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state)
      VALUES($1,$2,'classification',$3,'sent','cashneuro-categories/1',$4,$5,$5,'not_sent')`,[userId,id,digest(input),model.bound.modelVersion,policy.projectPeriodStart]);
-     await reserveCost(db,{userId,requestId:id,step:'classification',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart},policy,model.bound,true);
+     const costIdentity={userId,requestId:id,step:'classification',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart} as const;
+     if(sharedCostGrant&&shared)await shared.reserveWithSyntheticSharedMonthlyCost(db,sharedCostGrant,provider,costIdentity,policy,model.bound,true);
+     else{
+      if(shared?.requiresSyntheticSharedMonthlyCost(provider,userId))throw Error('SYNTHETIC_SHARED_COST_SCOPE_DENIED');
+      await reserveCost(db,costIdentity,policy,model.bound,true);
+     }
      await provider.authorizeDispatch(db,policy,true);
      assertDispatchTime(stopAt);
     },stopAt),undefined,{owner:userId});sent=true;

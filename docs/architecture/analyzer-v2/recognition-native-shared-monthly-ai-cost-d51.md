@@ -1,0 +1,24 @@
+# D51: shared 100 RUB reserve fence for two native synthetic dispatch paths
+
+The existing assistant reserve and classification reserve both use `commerce.ai_cost_reservation` but their ordinary per-user money counters are not one limit. This test-only adapter verifies one prospective 100 RUB owner cap without changing either ordinary allowance or classifier policy. It counts only exact native reservation rows joined to their corresponding native request receipt. It never writes a fake attempt, applies a second reserve, uses a customer unit as a price, or accepts a caller's ruble amount or foreign-currency estimate.
+
+## Boundary and lock ordering
+
+The only enabled scope is a genuine branded test provider with a fixed synthetic RUB tariff, physical loopback Finance DB and role, verified named disposable owner, and an in-process grant for that exact provider/pool/database/port/owner. Assistant and classifier profiles cannot swap their authorized native lanes. A reserved synthetic project requires the grant even before registration; registration also fences alternative providers in the same disposable database for this owner. Older ordinary/test profiles outside the exact reserved scope are unchanged. The private test provider cannot authorize its transport from an ordinary reserve: it consumes a private, matching, same-client/transaction witness after the guard.
+
+Both native callers take the same existing `cloud-task-dispatch:<owner>` advisory lock before taking project/cost locks; the adapter reuses that lock, not a new order. The exact native `sent/not_sent` intent must have been inserted in this same transaction. The wrapper calls the original `reserveCost` once. The existing provider authorization then verifies the actual native reservation again on its exact DB transaction. It cannot authorize a copied grant, previously committed replay, stale lease or different project/lane.
+
+## Calendar, accounting and failure behavior
+
+Use one real PostgreSQL clock after the owner lock and the Moscow civil month, with half-open bounds preserved at database precision. No JS clock or timestamp injection. SUM in exact integer RUB atoms from the immutable native tariff, recomputed from quote and observed usage with the native rounding. Count current live reserve and exact actual charges, including an actual overquote at the known same tariff; a true/expired unknown hold or an unresolved historical reservation blocks fresh admission. The reservation's actual native `created_at` and dispatch timestamp stay untouched. Crossing the month during reserve or before the in-transaction provider fence throws, rolling back the actual intent/reserve together. A valid late settlement stays attributed by its original reserve; the native reconciliation and provider-contract violation paths are unchanged. There is no guarantee of capping an unexpected provider overcharge; it must still be recorded, and its next admission is withheld.
+
+This scope is synthetic, fixed-price and process-local; there is no production carry/retention, activation, real provider transport, new policy, schema, Timeweb publication or acceptance claim.
+
+## Observed native behavior
+
+- Two independently authenticated native attempts, in distinct projects for the same synthetic owner, both waited on the actual PostgreSQL owner lock. Quotes of 65 ₽ for classification and 36 ₽ for an analyzer could not both enter: the classifier won this run, one native hold settled, and the analyzer was denied before its scripted callback. No winner order is assumed.
+- Classifier settlement of 64 ₽ plus a 36 ₽ analyzer quote was admitted at exactly 100 ₽ occupied. The analyzer settled to 11.84 ₽ for its actual witnessed native token receipt, for final 75.84 ₽. With a distinct classifier settlement of 64 ₽ plus one (10^{-9}) ₽ accounting atom, the same native 36 ₽ quote was denied before dispatch, and no new billable row or consumer unit was created.
+- An authentic unknown classifier delivery retained its 64 ₽ native hold. It denied the later analyst dispatch; the combined test did not attempt a second classifier dispatch in that scenario. Independent analyzer tests covered an initially unknown 36 ₽ without replay sends, and a real acknowledged COMMIT followed by the actual elapsed pre-fetch deadline: native proof of no send released the hold with settled 0; a repeated ID did not create a second reserve.
+- Paid callbacks, external transport and actual charges were zero. Database costs in this document are synthetic accounting observations, not live tariff/quality evidence. Both paths remain default-off.
+
+Independent combined exact `c97ab7c4db224e95351fb5008cd08556fd52f3c3`, tree `7a934e1c6e3f7ce6bc4d11aab8f5c6ffd6e42542`, log SHA-256 `533f5cb906b19a9a9dd4e4ffeb24c379e423b8dc46877b19a68fce1518983e42`. The earlier exact analyzer lane `c093e8d3` used an earlier guard with the same native call path; recheck it on the combined tree before integration.

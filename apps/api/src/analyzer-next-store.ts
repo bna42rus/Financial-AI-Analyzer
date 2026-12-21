@@ -106,12 +106,15 @@ type ScopedRehearsalModule=typeof import('./analyzer-recognition-scoped-concept-
  type ScopedRehearsalGrant=import('./analyzer-recognition-scoped-concept-durable.ts').RecognitionNativeScopedDurableGrant;
  type ScopedRehearsalWitness=import('./analyzer-recognition-scoped-concept-durable.ts').RecognitionDurableScopedConceptWitness;
  type ScopedPublicConceptGrant=import('./analyzer-recognition-scoped-public-concept.ts').RecognitionScopedPublicConceptGrant;
+ type ScopedMonthlyCostModule=typeof import('./analyzer-synthetic-shared-monthly-cost.ts');
+ type ScopedMonthlyCostGrant=Parameters<ScopedMonthlyCostModule['reserveWithSyntheticSharedMonthlyCost']>[1];
 export type ScopedRehearsalObserver=(value:Readonly<{witness:ScopedRehearsalWitness;grant:ScopedPublicConceptGrant;source:RecognitionExtractionSource;basis:JsonObject;
  within:<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>}>)=>Promise<void>;
 
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher?:typeof fetch;
- scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver}|{grant:ScopedRehearsalGrant;writeCompound:true}>;
+ scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver;monthlyCost?:ScopedMonthlyCostGrant}|
+  {grant:ScopedRehearsalGrant;writeCompound:true}>;
  /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
@@ -278,16 +281,20 @@ export function runNextRecognitionPublicationRequest(pool:Pool,userId:string,val
 /** Purpose-bound local rehearsal. Never mounted by the server, never
  * publishes, and never enables a normal Recognition route. */
 export async function runSyntheticScopedConceptDispatch(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,
- authorize:NextAuthorize,grant:ScopedRehearsalGrant,observe:ScopedRehearsalObserver):Promise<void>{
+ authorize:NextAuthorize,grant:ScopedRehearsalGrant,observe:ScopedRehearsalObserver,monthlyCost?:ScopedMonthlyCostGrant):Promise<void>{
  const request=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const api=await import('./analyzer-recognition-scoped-concept-durable.ts');
  const scoped=api.readRecognitionNativeScopedDurableGrant(grant,pool,provider,userId,uuid(request.id));
  if(!scoped||!nextPublicationSessionGuard(authorize,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const cap=await import('./analyzer-synthetic-shared-monthly-cost.ts');
+ if(monthlyCost!==undefined?!cap.matchesSyntheticSharedMonthlyCostGrant(monthlyCost,provider,pool,userId):
+    cap.requiresSyntheticSharedMonthlyCost(provider,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
  // This placeholder is static and never a real credential. The only
  // transport is the grant-owned in-process scripted response (or refusal).
  try{
   await runNextStore(pool,userId,value,provider,key,authorize,undefined,{certificate:scoped.certificate,
-   credentials:{apiKey:'synthetic-local-scoped-concept-no-credential'},fetcher:scoped.fetcher,scopedRehearsal:{grant,observe}},
+   credentials:{apiKey:'synthetic-local-scoped-concept-no-credential'},fetcher:scoped.fetcher,
+   scopedRehearsal:{grant,observe,...(monthlyCost!==undefined?{monthlyCost}:{})}},
    async()=>fail('ANALYZER_SCOPED_REHEARSAL_PUBLICATION_DENIED'));
  }catch(error){if(error instanceof HttpError&&error.code==='ANALYZER_SCOPED_REHEARSAL_COMPLETE')return;throw error;}
 }
@@ -364,6 +371,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const scoped=transport?.scopedRehearsal&&provider?scopedApi?.readRecognitionNativeScopedDurableGrant(transport.scopedRehearsal.grant,pool,provider,userId,body.id):undefined;
  if(transport?.scopedRehearsal&&(!scoped||!finalSession||!publicationExecute||!recognitionOriginalPreserved||transport.certificate!==scoped.certificate||
     transport.fetcher!==scoped.fetcher||deterministic||recurringFixture))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const scopedMonthlyCost=transport?.scopedRehearsal&&'monthlyCost' in transport.scopedRehearsal?
+  transport.scopedRehearsal.monthlyCost:undefined;
+ const monthlyApi=scopedMonthlyCost!==undefined?await import('./analyzer-synthetic-shared-monthly-cost.ts'):undefined;
+ if(scopedMonthlyCost!==undefined&&(!monthlyApi||!scoped||!provider||!finalSession||
+   !monthlyApi.matchesSyntheticSharedMonthlyCostGrant(scopedMonthlyCost,provider,pool,userId)))
+  return fail('AI_CHAT_PROTOCOL_CHANGED');
  const recognition=transport?{
   wire:await import('./analyzer-recognition-wire.ts'),dispatch:await import('./analyzer-recognition-dispatch.ts'),
   http:transport.certificate?await import('./assistant-transport.ts'):undefined,fetcher:transport.fetcher,credentials:transport.credentials,
@@ -628,7 +641,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    ...(publication?{publication:recognitionCheckpointVersion}:{}),
    certificate:recognition.wire.recognitionDigest(recognition.certificate),
    ...(scoped?{scopedRehearsal:scopedApi!.recognitionDurableScopedConceptVersion}:{}) ,
-   ...(scopedRecord?{scopedCompoundWriter:scopedRecord.recognitionScopedCompoundWriterTestVersion}:{})},
+   ...(scopedRecord?{scopedCompoundWriter:scopedRecord.recognitionScopedCompoundWriterTestVersion}:{}),
+   ...(monthlyApi?{scopedMonthlyCost:monthlyApi.syntheticSharedMonthlyAiCostVersion}:{})},
  }:{})};
  const fingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex');
  const token=randomUUID();
@@ -785,6 +799,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      old.request.recognition?.publication!==request.recognition?.publication||
      old.request.recognition?.scopedRehearsal!==request.recognition?.scopedRehearsal||
      old.request.recognition?.scopedCompoundWriter!==request.recognition?.scopedCompoundWriter||
+     old.request.recognition?.scopedMonthlyCost!==request.recognition?.scopedMonthlyCost||
      old.request.recognition?.submitted!==request.recognition?.submitted)fail('AI_REQUEST_CHANGED');
     // Only an already committed answer can cross a release or catalog
     // change. Pending claims retain the exact dispatch authorization.
@@ -1768,7 +1783,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:modelProvider().model.bound;
    if(!policy||!isDeepStrictEqual(bound,expectedBound))return fail('ASSISTANT_MODEL_CHANGED');
    if(scopedState)await finalSession!(db);
-   await reserveAssistantCall(db,userId,body.id,index,scopedState?.commercialFingerprint??fingerprint,bound,claim.row,modelProvider(),'cashneuro-analyzer-next/1',policy,true);
+   await reserveAssistantCall(db,userId,body.id,index,scopedState?.commercialFingerprint??fingerprint,bound,claim.row,modelProvider(),
+    'cashneuro-analyzer-next/1',policy,true,scopedMonthlyCost);
   };
   const journal:AssistantJournal={receipt,persist,
    reserve:(index,bound)=>within(db=>reserve(db,index,bound)),
