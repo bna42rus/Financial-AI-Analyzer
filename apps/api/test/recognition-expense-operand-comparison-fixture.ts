@@ -19,7 +19,7 @@ export const windows={
 } as const satisfies Record<string,ComparisonFixtureWindow>;
 type Entry=Readonly<{account:0|1|2;category:0|1|2|3|4|null;minor:string}>;
 
-export async function setupExpenseOperandComparisonHttp(t:TestContext){
+export async function setupExpenseOperandComparisonHttp(t:TestContext,november?:readonly Entry[]){
  const live=await setupIsolatedComparisonHttp(t),{pg,owner,foreign,calendar}=live;
  await withinSyntheticCreditActor(pg,foreign.id,async db=>{
   await acceptAccount(db,foreign.id,importEpoch(await financeView(db,foreign.id)),
@@ -72,7 +72,7 @@ export async function setupExpenseOperandComparisonHttp(t:TestContext){
     {account:1,category:0,minor:'-18691'},{account:1,category:1,minor:'-40123'},{account:1,category:null,minor:'800001'},
     {account:2,category:2,minor:'-99991'},{account:2,category:0,minor:'-137'},
    ]),
-   nov:await declare(windows.nov,[{account:0,category:1,minor:'-7721'},{account:1,category:0,minor:'-11691'}]),
+   nov:await declare(windows.nov,november??[{account:0,category:1,minor:'-7721'},{account:1,category:0,minor:'-11691'}]),
    jan:await declare(windows.jan,[{account:0,category:0,minor:'-49000'}]),
    partial:await declare(windows.partial,[{account:0,category:0,minor:'-23123'},{account:1,category:1,minor:'-33747'}],1),
    narrower:await declare(windows.narrower,[{account:0,category:0,minor:'-23000'},{account:1,category:1,minor:'-17000'}],2),

@@ -1,4 +1,4 @@
-import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView} from './analyzer-recognition-read-contract.ts';
+import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isUnifiedRecognitionProtectedComparisonView} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
@@ -156,6 +156,7 @@ type Runtime = Readonly<{
   writeCategoryComparisonView?:true;
   writeCategoryComparisonHistoryView?:true;
   writeExpenseEntityComparisonView?:true;
+  writeUnifiedLedgerComparisonViews?:true;
   writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
   writeOwnedChoiceClarification?:true;writeCoordinatedLedgerChoice?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;
   plannedObligationFixtureRequestId?:string;
@@ -168,6 +169,10 @@ type Runtime = Readonly<{
   expenseLoanFixture?:RecognitionExpenseLoanFixture;
 }>;
 const testRuntimes = new WeakSet<Runtime>();
+const unifiedComparisonTestRuntimes=new WeakSet<object>();
+export function isUnifiedRecognitionLedgerComparisonRuntime(runtime:unknown){
+ return !!runtime&&typeof runtime==='object'&&unifiedComparisonTestRuntimes.has(runtime);
+}
 const counterfactualParserProbes = new WeakSet<object>();
 const depositIntentTestProfile='synthetic-deposit-intent/1';
 type DepositIntentTestScope=Readonly<{ownerId:string;requestId:string}>;
@@ -189,7 +194,7 @@ const refused = async (): Promise<never> => { throw new TypeError('ANALYZER_RECO
  * Supplying a synthetic transport does not change routing/admissibility. */
 export function createRecognitionHttpTestRuntime(
   mock?: MockParser, beforePublication?: () => Promise<void>, observeStages?: StageObserver,
-  options?: Readonly<{writeProtectedLedgerViews?:true;writeCategoryComparisonView?:true;writeCategoryComparisonHistoryView?:true;writeExpenseEntityComparisonView?:true;writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
+  options?: Readonly<{writeProtectedLedgerViews?:true;writeCategoryComparisonView?:true;writeCategoryComparisonHistoryView?:true;writeExpenseEntityComparisonView?:true;writeUnifiedLedgerComparisonViews?:true;writeExplicitRelativeCivilComparison?:true;writeSavingsHorizonClarification?:true;writeLoanRateCadenceClarification?:true;writeLoanTermsClarification?:true;writeSharedLoanSchemes?:true;writeDepositCapitalizationEdit?:true;writePercentageBaseEdit?:true;allowFreshCalculatorTopic?:true;
     writeOwnedChoiceClarification?:true;writeCoordinatedLedgerChoice?:true;writeGroupedLedgerPeriodEdit?:true;writeCashInspectionView?:true;writeLoanScheduleView?:true;writeDepositExplanationView?:true;writeSectionChainEdit?:true;writeSectionChainRestore?:true;plannedObligationFixtureRequestId?:string;plannedObligationFixture?:SyntheticPlannedObligationCapability;
     writePlannedObligationFixture?:true;savingsScheduleFixtureRequestId?:string;savingsTargetEditFixtureRequestId?:string;expenseLoanFixture?:RecognitionExpenseLoanFixture;purchaseAmountFixture?:RecognitionExpenseLoanFixture;expenseCategoryFixture?:RecognitionExpenseLoanFixture}>,
 ): Runtime {
@@ -225,6 +230,9 @@ export function createRecognitionHttpTestRuntime(
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&'writeExpenseEntityComparisonView' in options&&
     (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeExpenseEntityComparisonView')?.value!==true))
+    throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
+  if(options&&'writeUnifiedLedgerComparisonViews' in options&&
+    (mock||Reflect.ownKeys(options).length!==1||Object.getOwnPropertyDescriptor(options,'writeUnifiedLedgerComparisonViews')?.value!==true))
     throw new TypeError('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
   if(options&&!deterministicOperations&&('writeSectionChainEdit' in options||'writeSectionChainRestore' in options)&&
     (mock||Reflect.ownKeys(options).some(key=>key!=='writeSectionChainEdit'&&key!=='writeSectionChainRestore'||
@@ -275,6 +283,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.writeCategoryComparisonView===true?{writeCategoryComparisonView:true as const,writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeCategoryComparisonHistoryView===true?{writeCategoryComparisonHistoryView:true as const,writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeExpenseEntityComparisonView===true?{writeExpenseEntityComparisonView:true as const,writeProtectedLedgerViews:true as const}:{}),
+    ...(otherOptions?.writeUnifiedLedgerComparisonViews===true?{writeUnifiedLedgerComparisonViews:true as const,writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeLoanTermsClarification===true?{writeLoanTermsClarification:true as const}:{}),
     ...(otherOptions?.writeLoanRateCadenceClarification===true?{writeLoanRateCadenceClarification:true as const}:{}),
     ...(otherOptions?.allowFreshCalculatorTopic===true?{allowFreshCalculatorTopic:true as const}:{}),
@@ -294,6 +303,7 @@ export function createRecognitionHttpTestRuntime(
     ...(otherOptions?.savingsTargetEditFixtureRequestId?{savingsTargetEditFixtureRequestId:otherOptions.savingsTargetEditFixtureRequestId}:{}),
     ...(expenseCategoryFixture?{expenseCategoryFixture}:{}),...(purchaseAmountFixture?{purchaseAmountFixture}:{}),...(expenseLoanFixture?{expenseLoanFixture}:{}) });
   testRuntimes.add(runtime);
+  if(runtime.writeUnifiedLedgerComparisonViews===true)unifiedComparisonTestRuntimes.add(runtime);
   if (observeStages) stageObservers.set(runtime, observeStages);
   return runtime;
 }
@@ -884,10 +894,15 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(!runtime.writeProtectedLedgerViews||runtime.certificate||deploymentScope!=='test'||!source||!isIssuedRecognitionExtractionSource(source)||
          !isDeepStrictEqual(source.frame,{requestId:frame.requestId,sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest}))return refused();
         protectedLedgerView=await context.readProtectedLedgerView(source,frame.basis,budget);
-        if(!protectedLedgerView||(protectedLedgerView.receipt.view===recognitionProtectedCategoryComparisonView)!==
-         (runtime.writeCategoryComparisonView===true)||(protectedLedgerView.receipt.view===recognitionProtectedCategoryHistoryView)!==
-         (runtime.writeCategoryComparisonHistoryView===true)||(protectedLedgerView.receipt.view===recognitionProtectedExpenseEntityComparisonView)!==
-         (runtime.writeExpenseEntityComparisonView===true))return refused();
+        if(!protectedLedgerView)return refused();
+        const view=protectedLedgerView.receipt.view;
+        if(runtime.writeUnifiedLedgerComparisonViews===true){
+          if(!isUnifiedRecognitionProtectedComparisonView(view)||frame.basis.protectedLedgerView!==view||
+            frame.basis.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile)return refused();
+        }else if(Object.hasOwn(frame.basis,'protectedComparisonProfile')||
+          (view===recognitionProtectedCategoryComparisonView)!==(runtime.writeCategoryComparisonView===true)||
+          (view===recognitionProtectedCategoryHistoryView)!==(runtime.writeCategoryComparisonHistoryView===true)||
+          (view===recognitionProtectedExpenseEntityComparisonView)!==(runtime.writeExpenseEntityComparisonView===true))return refused();
         return {...sourceReceipt,partition:'exact_partition',branches:[{id:'request',mode:'view',nodes:[],facts:{
           origin:'local',access:'allowed',schemaOK:true,proof:'true',sourceIntact:true,effect:false,
           modelPermitted:false,budgetAvailable:false,
@@ -910,7 +925,17 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           modelPermitted:false,budgetAvailable:false,
         }}]};
       }
-      if(depositIntentSelected){
+      if(runtime.writeUnifiedLedgerComparisonViews===true){
+        // No competing general interpreter: in this rehearsal the ordinary
+        // alternative is exactly the same independently proved native read
+        // admitted by the catalogue, never a calculator or provider fallback.
+        if(deploymentScope!=='test'||runtime.certificate||!source||
+          Object.hasOwn(frame.basis,'protectedComparisonProfile')||Object.hasOwn(frame.basis,'protectedLedgerView'))return refused();
+        const {selectRecognitionPrivateComparisonRoute}=await import('./analyzer-recognition-private-comparison-route.ts');
+        const selected=selectRecognitionPrivateComparisonRoute(source,frame.basis,budget);
+        if(selected.status!=='ordinary')return refused();
+        proofs=[selected.proof];
+      }else if(depositIntentSelected){
         // No fallback to a different calculator, ledger, style or history.
         if(context.requiresStrictCalculatorReply||frame.basis.checkpointHead!==null||
           frame.basis.checkpointMac!==null||frame.basis.clarificationTargetDigest!==undefined||
