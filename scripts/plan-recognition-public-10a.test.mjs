@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {preparePlan,batchFor,checkReport} from './plan-recognition-public-10a.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const t={sha:'a'.repeat(40),tree:'b'.repeat(40)},local='LOCAL_HTTP_PG_ELIGIBLE';
@@ -51,15 +52,46 @@ test('exact-target index resumes once, rejects mismatched receipt, extra file or
   let calls=0;
   const next=b=>{calls++;return {id:b.id,target:t.sha,plan:h,report:{runtime:{observedTurns:1},joined:{migration:{legacyChecks:{PASS:1,FAIL:0}}}}};};
   assert.equal(storedLocalBatches({...args,runNext:null}).observedPublicTurns,0);
-  assert.equal(storedLocalBatches({...args,runNext:next}).recorded,'B001');
+  assert.equal(storedLocalBatches({...args,runNext(b){
+   assert.throws(()=>storedLocalBatches(args),/LOCKED/);
+   return next(b);
+  }}).recorded,'B001');
   const first=readFileSync(join(path,'B001.json'));assert.equal(storedLocalBatches({...args,runNext:next}).recorded,'B002');
   assert.equal(storedLocalBatches({...args,runNext:next}).recorded,null);assert.equal(calls,2);
   assert.deepEqual(readFileSync(join(path,'B001.json')),first);
   assert.equal(storedLocalBatches({...args,runNext:null}).unobservedPublicTurns,7);
   const a=JSON.parse(first);a.target='foreign';writeFileSync(join(path,'B001.json'),JSON.stringify(a));assert.throws(()=>storedLocalBatches(args));writeFileSync(join(path,'B001.json'),first);
-  writeFileSync(join(path,'.lock'),'');assert.throws(()=>storedLocalBatches(args),/LOCKED/);rmSync(join(path,'.lock'));
   writeFileSync(join(path,'B003.json'),first,{mode:0o600});assert.throws(()=>storedLocalBatches(args),/INVALID/);rmSync(join(path,'B003.json'));
   symlinkSync(join(path,'B001.json'),join(path,'B003.json'));assert.throws(()=>storedLocalBatches(args),/INVALID/);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('a killed local operator releases the lock and keeps a final receipt with an interrupted temporary link',()=>{
+ const root=mkdtempSync(join(tmpdir(),'cn-10a-killed-')),h='2'.repeat(64),path=join(root,'artifacts','public-10a-local',t.sha,h);
+ try{
+  const args={root,target:t,planSha256:h,allTurns:2,eligible:['B001','B002'].map(id=>({id,dataset:'standard_ledger',turns:1}))};
+  const validate=(receipt,batch)=>assert.equal(receipt.id,batch.id);
+  const observation=b=>({id:b.id,report:{runtime:{observedTurns:1},joined:{migration:{legacyChecks:{PASS:1,FAIL:0}}}}});
+  storedLocalBatches({...args,validate,runNext:observation});
+  const worker=spawnSync(process.execPath,['--input-type=module','--eval',`
+   import {linkSync} from 'node:fs';
+   import {join} from 'node:path';
+   const {storedLocalBatches}=await import(process.argv[1]);
+   const [args,path]=JSON.parse(process.argv[2]);
+   storedLocalBatches({...args,validate(receipt,batch){
+    if(receipt.id!==batch.id)throw Error('wrong receipt');
+   },runNext(){
+    linkSync(join(path,'B001.json'),join(path,'.receipt.tmp'));
+    process.kill(process.pid,'SIGKILL');
+   }});
+  `,new URL('./recognition-public-10a-local-index.mjs',import.meta.url).href,JSON.stringify([args,path])],{encoding:'utf8',timeout:8000});
+  assert.ifError(worker.error);
+  assert.equal(worker.signal,'SIGKILL',worker.stderr);
+  assert.equal(storedLocalBatches({...args,validate}).nextBatch,'B002');
+  writeFileSync(join(path,'.receipt.tmp'),'{',{mode:0o600,flag:'wx'});
+  const complete=storedLocalBatches({...args,validate,runNext:observation});
+  assert.equal(complete.recorded,'B002');
+  assert.deepEqual(complete.rows.map(row=>row.batch),['B001','B002']);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 

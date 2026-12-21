@@ -29,9 +29,26 @@ async function inspect(request:FinancialSourceRequest){
   const result=await readAnalyzerFinancialSources(request,date,diagnosticFetch);
   const facts=result.sources.flatMap(s=>s.facts);
   const numeric=facts.filter(f=>f.unit==='percent'||f.unit==='money');
+  const nominal=facts.find(f=>f.label==='Номинал');
+  const rubles=facts.find(f=>f.label==='Курс в рублях за номинал');
+  // The currency extractor validates both decimal inputs and the date,
+  // then keeps their original text for presentation and exact arithmetic.
+  const quote=request.kind==='currency'&&nominal&&rubles
+   ?{currency:request.currency,nominal:nominal.value,rublesPerNominal:rubles.value}
+   :undefined;
   const requiredCount=product==='mortgage_family'?21:product==='deposit'||product==='retail_credit'||product==='nis_contribution'?2:1;
-  const verified=request.kind==='currency'||numeric.length>=requiredCount;
-  return {source:request.kind,product,status:numericRequired&&!verified?'UNVERIFIED':numericRequired?'VERIFIED':'GUIDANCE_ONLY',numericRequired,urls:result.sources.map(s=>s.url),published:result.sources.map(s=>s.publishedDate??null),period:facts.find(f=>f.label==='Период наблюдения'||f.label==='Год')?.value,rates:product==='mortgage_family'?undefined:numeric.map(f=>({label:f.label,value:f.value})),numericFacts:numeric.length};
+  const verified=request.kind==='currency'?Boolean(quote):numeric.length>=requiredCount;
+  return {
+   source:request.kind,product,
+   status:numericRequired?(verified?'VERIFIED':'UNVERIFIED'):'GUIDANCE_ONLY',
+   numericRequired,
+   urls:result.sources.map(source=>source.url),
+   published:result.sources.map(source=>source.publishedDate??null),
+   period:facts.find(fact=>fact.label==='Период наблюдения'||fact.label==='Год')?.value,
+   rates:product==='mortgage_family'?undefined:numeric.map(({label,value})=>({label,value})),
+   quote,
+   numericFacts:quote?2:numeric.length,
+  };
  }catch(e){return {source:request.kind,product,status:'UNAVAILABLE',numericRequired,code:e instanceof Error?e.message:'SOURCE_UNAVAILABLE'};}
 }
 // A bounded batch keeps the read-only probe short without broad parallel fetches.

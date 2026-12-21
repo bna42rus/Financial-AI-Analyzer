@@ -9,6 +9,7 @@ import {preparePlan} from './plan-recognition-public-10a.mjs';
 import {parsePublic10aTriageArguments,triagePublic10aDiagnostics,public10aHistoricalTriageKind,public10aAssertionDomain} from './triage-recognition-public-10a.mjs';
 import {validPublic10aGapResult} from './recognition-public-10a-gap-contract.mjs';
 import {public10aReadiness} from './recognition-public-10a-readiness.mjs';
+import {withLocal10aIndexLock} from './recognition-public-10a-local-index.mjs';
 
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const digest=x=>hash(JSON.stringify(x));
@@ -161,7 +162,7 @@ test('loss of previously verified route is explicit and not an assertion regress
  assert.equal(report.pairing.previousReceiptOnly,1);
 });
 
-test('read-only intake requires canonical owner-private files with no pending index lock or unexpected receipts',()=>{
+test('read-only intake requires canonical owner-private files with no active writer or unexpected receipts',()=>{
  const folder=mkdtempSync(join(tmpdir(),'cn-compare-fixture-'));
  try{
   const c=current(),serialization=x=>JSON.stringify(x,null,2)+'\n';
@@ -171,6 +172,10 @@ test('read-only intake requires canonical owner-private files with no pending in
   for(const [path,value] of [[plan,c.planFile],[index,c.indexFile],[ready,c.readinessFile]])
    writeFileSync(path,serialization(value),{mode:0o600,flag:'wx'});
   for(const r of c.receipts)writeFileSync(join(dir,r.filename),serialization(r.receipt),{mode:0o600,flag:'wx'});
+  assert.deepEqual(readPublic10aComparisonSnapshot(anArgs),c);
+  withLocal10aIndexLock(dir,()=>{
+   assert.throws(()=>readPublic10aComparisonSnapshot(anArgs),/PUBLIC_10A_LOCAL_PLAN_LOCKED/u);
+  });
   assert.deepEqual(readPublic10aComparisonSnapshot(anArgs),c);
   const lock=join(dir,'.lock');
   writeFileSync(lock,'',{mode:0o600,flag:'wx'});

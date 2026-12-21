@@ -10,6 +10,7 @@ import {readAcceptanceBytes} from './analyzer-acceptance-input.ts';
 import {withPinned10AInputs} from './run-recognition-public-10a.mjs';
 import {preparePlan,rowsFromPublic,checkReport} from './plan-recognition-public-10a.mjs';
 import {public10aReadiness} from './recognition-public-10a-readiness.mjs';
+import {local10aIndexLockName,withLocal10aIndexLock} from './recognition-public-10a-local-index.mjs';
 
 const version='cashneuro-comparable-public-diagnostics/3';
 const closed='NOT_ACCESSED_SEPARATE_OPERATOR_ONLY';
@@ -188,7 +189,12 @@ export function readPublic10aComparisonSnapshot([expected,planPath,indexPath,rea
  const planFile=safeJson(planPath).json,indexFile=safeJson(indexPath).json,readinessFile=safeJson(readinessPath).json;
  const st=lstatSync(dir);
  need(st.isDirectory()&&realpathSync(dir)===dir&&st.uid===process.getuid()&&(st.mode&0o077)===0,'RECEIPT_DIRECTORY_SCOPE');
- const names=readdirSync(dir).sort();
+ const receipts=withLocal10aIndexLock(dir,locked=>readSnapshotReceipts(dir,indexFile,locked),{readOnly:true});
+ return {expected,planFile,indexFile,readinessFile,receipts};
+}
+function readSnapshotReceipts(dir,indexFile,locked){
+ const entries=()=>readdirSync(dir).filter(name=>!locked||name!==local10aIndexLockName).sort();
+ const names=entries();
  need(names.length<=999&&names.every(s=>/^B[0-9]{3}\.json$/u.test(s)),'RECEIPT_DIRECTORY_NOT_IDLE');
  // Do not open even a well-named unrelated file. Only entries in this
  // canonical index may be read, with a bound on total snapshot memory.
@@ -205,8 +211,8 @@ export function readPublic10aComparisonSnapshot([expected,planPath,indexPath,rea
    before.mtimeNs===after.mtimeNs&&before.size===after.size,'RECEIPT_DIRECTORY_CHANGED');
   return {filename,receipt,sha256};
  });
- need(same(names,readdirSync(dir).sort()),'RECEIPT_DIRECTORY_CHANGED');
- return {expected,planFile,indexFile,readinessFile,receipts};
+ need(same(names,entries()),'RECEIPT_DIRECTORY_CHANGED');
+ return receipts;
 }
 export function parsePublic10aCompareArgs([packageFlag,archive,priorFlag,...args]){
  need(packageFlag==='--package'&&isAbsolute(archive??'')&&priorFlag==='--previous'&&args.length===11&&args[5]==='--current','USAGE');
