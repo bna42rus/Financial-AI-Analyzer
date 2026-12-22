@@ -89,6 +89,10 @@ const examples = [
     'Посчитай бюджет при просрочке: пропущенный платеж переносится на следующий месяц сверх обычного; расходы не включают этот кредитный платеж; платеж в месяц: 2000 рублей в месяц; зарплата нетто: 6000 рублей в месяц; траты в месяц: 3000 рублей в месяц; база неустойки: 2000 рублей; ставка неустойки: 18,25% годовых; дни просрочки: 10 дней; число дней в году: 365 дней; расходы на сделку: 25,50 рублей; дополнительные проценты: 15,25 рублей'],
   ['daily_allowance', 'daily_allowance', 'Дневной лимит до зарплаты', true,
     'Рассчитай дневной лимит до зарплаты: доступная сумма до вычета обязательств и резерва; обязательства и резерв не пересекаются; источник доступной суммы: по доступным деньгам; свободные средства: 1000,03 рубля; обязательные платежи за период: 200,01 рубля; защищенный остаток: 100,01 рубля; начало расчета: 28 февраля 2028 года; конец расчета: 2028-03-02'],
+  ['card_grace', 'card_grace', 'Платёж по условиям льготного периода', true,
+    'Рассчитай льготный период кредитной карты: сумма выписки до указанных платежей; банк зачел указанные платежи в погашение этой выписки; сумма выписки кредитки: 5000,01 рубля; уже внесено по карте: 3000,29 рубля; дата окончания грейса: 29 февраля 2028 года; на дату: 2028-02-28'],
+  ['card_loan_compare', 'card_loan_compare', 'Очередность погашения карты и кредита', true,
+    'Вычисли какой долг погасить первым: обычные платежи из отдельного бюджета; постоянная ставка и равные месяцы; освободившийся платеж не перераспределять; без новых покупок и льготного периода; без комиссий по обоим долгам; свободные средства: 600 рублей; долг по кредитке: 1000 рублей; ставка кредитной карты: 24% годовых; ежемесячный платеж по кредитной карте: 100 рублей в месяц; остаток долга: 1100 рублей; ставка кредита: 0% годовых; размер платежа: 100 рублей в месяц; горизонт сценария: 3 месяца'],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -253,6 +257,28 @@ test('a stated daily allowance needs both exact dates, one source basis and inde
  ] as const){
    const bad=opening.replace(from,to);assert.notEqual(bad,opening);
    const frame={requestId:'daily-allowance-invalid',sourceDigest:recognitionDigest(bad),basisDigest:recognitionDigest(basis)};
+   const src=issueRecognitionExtractionSource(frame,bad,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());
+   assert.equal(src.status,'issued');
+   assert.equal(bindRecognitionCalculatorQuery(src.source,basis,budget()).status,'unresolved',bad);
+ }
+});
+
+test('card scenarios require a single matching statement or complete separate debt terms',()=>{
+ const grace=examples.find(x=>x[0]==='card_grace')![4],order=examples.find(x=>x[0]==='card_loan_compare')![4];
+ assert.equal(issued(grace.replace('29 февраля 2028 года','2028-02-29')).node.parameters?.['card.graceThrough'],'2028-02-29');
+ assert.equal(issued(order.replace('обычные платежи из отдельного бюджета','обычные платежи финансируются отдельно')).node.parameters?.['card.annualRate'],'24');
+ for(const [text,from,to] of [
+   [grace,'сумма выписки до указанных платежей; ',''],
+   [grace,'банк зачел указанные платежи в погашение этой выписки','платежи зачтены в погашение другой выписки'],
+   [grace,'29 февраля 2028 года','29 февраля'],[grace,'2028-02-28','сегодня'],
+   [grace,'сумма выписки кредитки: 5000,01 рубля','найди сумму по моей выписке'],
+   [order,'24% годовых','24% в месяц'],[order,'100 рублей в месяц; остаток долга','100 рублей; остаток долга'],
+   [order,'обычные платежи из отдельного бюджета; ',''],
+   [order,'без новых покупок и льготного периода','без новых покупок'],
+   [order,'без комиссий по обоим долгам; ',''],
+ ] as const){
+   const bad=text.replace(from,to);assert.notEqual(bad,text);
+   const frame={requestId:'card-scenario-invalid',sourceDigest:recognitionDigest(bad),basisDigest:recognitionDigest(basis)};
    const src=issueRecognitionExtractionSource(frame,bad,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());
    assert.equal(src.status,'issued');
    assert.equal(bindRecognitionCalculatorQuery(src.source,basis,budget()).status,'unresolved',bad);

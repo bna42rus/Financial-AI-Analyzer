@@ -66,6 +66,8 @@ const definitions = [
   { owner: 'loan_budget', subject: 'loan', operation: 'loan_budget', label: 'Новый кредит и ежемесячный бюджет', displayOnly: true, renderer: withAssumptions },
   { owner: 'missed_payment_budget', subject: 'loan', operation: 'missed_payment_budget', label: 'Пропуск платежа и бюджет двух месяцев', displayOnly: true, renderer: withAssumptions },
   { owner: 'daily_allowance', subject: 'budget', operation: 'daily_allowance', label: 'Дневной лимит до зарплаты', displayOnly: true, renderer: withAssumptions },
+  { owner: 'card_grace', subject: 'credit_card', operation: 'card_grace', label: 'Платёж по условиям льготного периода', displayOnly: true, renderer: withAssumptions },
+  { owner: 'card_loan_compare', subject: 'credit_card', operation: 'card_loan_compare', label: 'Очередность погашения карты и кредита', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

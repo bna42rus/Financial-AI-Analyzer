@@ -223,7 +223,7 @@ const insuranceDeductibleNames:ReadonlyMap<string,string>=new Map([
  ['условная','conditional'],['безусловная','unconditional'],
 ]);
 
-function pieces(t:string, s:Span,budget:RecognitionWorkBudget) {
+function pieces(t:string, s:Span,budget:RecognitionWorkBudget,maximum=12) {
   // "," can be a decimal separator. A bare comma between digits never
   // terminates a parameter. Empty clauses, including trailing punctuation
   // pretending to be a missing task, cannot establish complete coverage.
@@ -233,7 +233,7 @@ function pieces(t:string, s:Span,budget:RecognitionWorkBudget) {
     const c=t[i];
     if(c!==';' && c!=='\n' && !(c===',' && !(/[0-9]/u.test(t[i-1]??'') && /[0-9]/u.test(t[i+1]??''))))continue;
     ranges.push(trim(t,a,i)); a=i+1;
-    if(ranges.length>=12)return [];
+    if(ranges.length>=maximum)return [];
   }
   ranges.push(trim(t,a,s.end));
   return ranges.every(x=>x.end>x.start)?ranges:[];
@@ -768,7 +768,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(named.size===1){
       const title=named.values().next().value!; owner=title.owner; head=title.head;const h=head;
       let at=h.end;while(at<after.end&&/[ \t\u00a0\u202f]/u.test(t[at]!))at++;
-      const rest=trim(t,at+1,after.end);fields=pieces(t,rest,budget);
+      const policy=recognitionScalarFinancePolicy(owner);
+      const slots=policy?policy.terms.length+(policy.optional?.length??0)+Object.keys(policy.proofs??{}).length+
+        Number(policy.premise!=='none'):0;
+      const rest=trim(t,at+1,after.end);fields=pieces(t,rest,budget,Math.max(12,slots));
       if(!fields.length)return unresolved('incomplete_calculator_fields');
       if(owner===goalBudget&&(!first||segment))return unresolved('unproved_complete_budget_scenario');
       if(categoryShadow&&!recognitionScalarFinancePolicy(owner)&&(catalogShadows.length!==1||owner!==goalBudget&&owner!=='investment_change'))

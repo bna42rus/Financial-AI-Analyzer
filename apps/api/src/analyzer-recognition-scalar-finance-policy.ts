@@ -14,6 +14,11 @@ const secured:readonly Term[]=[['scenario.price','RUB',true],apr,['loan.months',
   ['insurance.monthly','money_per_month'],['scenario.upfrontFees','RUB']];
 const fee:readonly Term[]=[['scenario.base','RUB'],['scenario.percent','percent'],['scenario.fixedFee','RUB']];
 const actualFee=['scenario.actualFee','RUB'] as const;
+const fixedDebtComparison={
+ separate_regular:['обычные платежи из отдельного бюджета','обычные платежи финансируются отдельно'],
+ flat_rate:['постоянная ставка и равные месяцы','фиксированная ставка с равными месяцами'],
+ cash_not_reinvested:['освободившийся платеж не перераспределять','высвободившийся платеж не перераспределяется'],
+} as const;
 const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
  ['reserve_vacation_split',{premise:'none',terms:[['budget.available','RUB'],['budget.reserveCurrent','RUB'],['budget.reserveTarget','RUB'],
     ['budget.vacationCurrent','RUB'],['budget.vacationTarget','RUB'],horizon],proofs:{
@@ -22,9 +27,7 @@ const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
       no_interest:['без процентов на накопления','доходность накоплений не учитывается']}}],
  ['reserve_debt_compare',{premise:'none',terms:[['budget.available','RUB'],['budget.reserve','RUB'],['loan.remainingBalance','RUB',true],apr,payment,['loan.months','month']],
     proofs:{prepay_first:['досрочный платеж до первого начисления','сначала досрочное погашение до начисления процентов'],
-      separate_regular:['обычные платежи из отдельного бюджета','обычные платежи финансируются отдельно'],
-      flat_rate:['постоянная ставка и равные месяцы','фиксированная ставка с равными месяцами'],
-      cash_not_reinvested:['освободившийся платеж не перераспределять','высвободившийся платеж не перераспределяется']}}],
+      ...fixedDebtComparison}}],
  ['real_return',{premise:'none',terms:[['investment.netReturn','percent'],['investment.inflation','percent']],
     proofs:{same_interval:['оба процента за один и тот же период','оба показателя за один период'],
       net_costs:['доходность после комиссий и налогов','комиссии и налоги уже учтены в доходности']}}],
@@ -43,6 +46,16 @@ const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
     ['calendar.asOf',null],['calendar.through',null],['scenario.availabilityBasis',null]],
     proofs:{before_deductions:['доступная сумма до вычета обязательств и резерва','обязательства и резерв еще не вычтены'],
       distinct_outlays:['обязательства и резерв не пересекаются','резерв указан отдельно от обязательств']}}],
+ ['card_grace',{premise:'none',terms:[['card.statementAmount','RUB'],['card.alreadyPaid','RUB'],
+    ['card.graceThrough',null],['calendar.asOf',null]],
+    proofs:{original_statement:['сумма выписки до указанных платежей','указана исходная сумма этой выписки'],
+      applied_payments:['банк зачел указанные платежи в погашение этой выписки','платежи зачтены в погашение той же выписки']}}],
+ ['card_loan_compare',{premise:'none',terms:[['budget.available','RUB'],['card.balance','RUB'],
+    ['card.annualRate','percent_per_year'],['card.monthlyPayment','money_per_month',true],
+    ['loan.remainingBalance','RUB'],apr,payment,horizon],
+    proofs:{...fixedDebtComparison,
+      no_card_changes:['без новых покупок и льготного периода','новых покупок и льготного периода нет'],
+      no_fees:['без комиссий по обоим долгам','комиссий по обоим долгам нет']}}],
  ['reserve',{premise:'none',terms:[expense,['budget.reserveMonths','month'],['budget.available','RUB']]}],
  ['cash_runway',{premise:'no_income',terms:[expense,['savings.initialCapital','RUB']]}],
  ['refinance',{premise:'two_annuities',terms:[['loan.remainingBalance','RUB',true],
