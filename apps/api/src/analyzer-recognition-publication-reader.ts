@@ -1,5 +1,5 @@
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
-import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryHistoryView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
  recognitionProtectedLedgerDatabaseCurrent,protectedViewAllowsNoTransactions,validProtectedLedgerViewExpected,permitsRecognitionProtectedLedgerProfile,
  validUnifiedRecognitionOrdinaryExpected,validUnifiedRecognitionProtectedFreshTopicExpected} from './analyzer-recognition-protected-ledger-view.ts';
@@ -7,7 +7,7 @@ import type {ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './anal
 import {recognitionLedgerTotalMetadata,matchesRecognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {hasLedgerMerchantRegroup,ledgerCategoryRegroupParent,ledgerMerchantPopulation,ledgerMerchantRegroupKeepsBasis,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource,ledgerMerchantRegroupWholeReport,verifiedStandaloneLedgerGroupParent} from './analyzer-recognition-ledger-regroup.ts';
-import {deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
+import {isRecognitionApplicationArchiveBinding,deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
 import {purchaseAmountAdapterVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,isRecognitionExactNativeEditVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
@@ -157,6 +157,10 @@ export function readAuthorizedRecognitionCategoryHistoryPair(proof:RecognitionAu
 }
 export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false,categoryComparisonViewEnabled=false,categoryHistoryViewEnabled=false,expenseEntityComparisonViewEnabled=false,unifiedComparisonViewsEnabled=false){
  const userId=scope.ownerId;
+ // The application may reopen only its own signed /3 records. A copied
+ // binding, test-provider mode or another source profile cannot grant access.
+ const applicationComparison=()=>deterministic&&unifiedComparisonViewsEnabled&&
+  isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust);
  // Original view text is a private reader-local attachment to the exact authenticated
  // envelope, not a financial capability or a new conversation input.
  const depositSources=new WeakMap<object,string>();
@@ -177,12 +181,12 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
-  if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic||
+  if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||expected.protectedLedgerView!==recognitionProtectedCategoryComparisonView)||
    !permitsRecognitionProtectedLedgerProfile(expected.protectedLedgerView,expected,unifiedComparisonViewsEnabled,
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled)||
    !validProtectedLedgerViewExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
-  if(Object.hasOwn(expected,'protectedComparisonFreshTopic')&&(!publication||!unifiedComparisonViewsEnabled||deterministic||
+  if(Object.hasOwn(expected,'protectedComparisonFreshTopic')&&(!publication||!unifiedComparisonViewsEnabled||deterministic&&!applicationComparison()||
    !validUnifiedRecognitionProtectedFreshTopicExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'recurringHistoryAdapter')&&(!publication||!recurringFixture||
@@ -1173,7 +1177,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const prepareLedgerViewAtCurrentLineage=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
   basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint)=>{
-  if(!protectedLedgerViewsEnabled||deterministic||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
+  if(!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||view!==recognitionProtectedCategoryComparisonView)||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled))
    return null;
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);

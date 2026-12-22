@@ -36,7 +36,7 @@ import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assi
 import {nextReceiptPhases,strongDispatchIndex,understandingIndex,weakRecoveryRoute,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
-import {isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess}
+import {recognitionApplicationVersion,readRecognitionApplicationArchive,isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess}
  from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
@@ -406,7 +406,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  // privacy-altering originals. Runtime/model spans address the same safe text.
  const publication=publicationExecute?await import('./analyzer-recognition-publication.ts'):undefined;
  const ledgerCalendar=publication?await import('./analyzer-recognition-ledger-window.ts'):undefined;
- const calendarTrust=ledgerCalendar?.recognitionCalendarTrust(provider);
+ const applicationArchive=readRecognitionApplicationArchive(deterministic,pool);
+ if(deterministic?.version===recognitionApplicationVersion&&(!applicationArchive||!finalSession||!recognitionOriginalPreserved))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const calendarTrust=applicationArchive??ledgerCalendar?.recognitionCalendarTrust(provider);
  const scopedWriter=!!scoped&&!!transport?.scopedRehearsal&&'writeCompound' in transport.scopedRehearsal;
  const scopedRecord=scopedWriter?await import('./analyzer-recognition-scoped-compound-publication-record.ts'):undefined;
  const scopedBudgetedWriter=scopedWriter&&scopedMonthlyCost!==undefined;
@@ -417,23 +419,24 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const readerModule=recognition?await import('./analyzer-recognition-publication-reader.ts'):undefined;
  const writesLoanTerms=!!publication&&transport?.writeLoanTermsClarification===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
- const writesProtectedLedgerViews=!!publication&&!!finalSession&&!deterministic&&transport?.writeProtectedLedgerViews===true&&
-  transport.certificate===null&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
+ const writesProtectedLedgerViews=!!publication&&!!finalSession&&transport?.certificate===null&&(!!applicationArchive||
+  !deterministic&&transport.writeProtectedLedgerViews===true&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesCategoryComparisonView=writesProtectedLedgerViews&&transport?.writeCategoryComparisonView===true&&
   recognitionOriginalPreserved&&!!calendarTrust;
  const writesCategoryComparisonHistoryView=writesProtectedLedgerViews&&transport?.writeCategoryComparisonHistoryView===true&&
   recognitionOriginalPreserved&&!!calendarTrust&&!writesCategoryComparisonView;
  const writesExpenseEntityComparisonView=writesProtectedLedgerViews&&transport?.writeExpenseEntityComparisonView===true&&
   recognitionOriginalPreserved&&!!calendarTrust&&!writesCategoryComparisonView&&!writesCategoryComparisonHistoryView;
- const writesUnifiedLedgerComparisonViews=writesProtectedLedgerViews&&transport?.writeUnifiedLedgerComparisonViews===true&&
+ const writesUnifiedLedgerComparisonViews=writesProtectedLedgerViews&&(!!applicationArchive||transport?.writeUnifiedLedgerComparisonViews===true)&&
   recognitionOriginalPreserved&&!!calendarTrust&&!writesCategoryComparisonView&&!writesCategoryComparisonHistoryView&&!writesExpenseEntityComparisonView&&
-  (await import('./analyzer-recognition-engine.ts')).isUnifiedRecognitionLedgerComparisonRuntime(transport)&&
+  (!!applicationArchive||(await import('./analyzer-recognition-engine.ts')).isUnifiedRecognitionLedgerComparisonRuntime(transport))&&
   (await import('./analyzer-recognition-local-policy.ts')).matchesRecognitionLocalPool(pool);
  if(transport?.writeUnifiedLedgerComparisonViews&&!writesUnifiedLedgerComparisonViews)return fail('AI_CHAT_PROTOCOL_CHANGED');
  if(transport?.writeCategoryComparisonView&&!writesCategoryComparisonView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  if(transport?.writeCategoryComparisonHistoryView&&!writesCategoryComparisonHistoryView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  if(transport?.writeExpenseEntityComparisonView&&!writesExpenseEntityComparisonView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  const permitsProtectedView=(expected:Expected)=>writesProtectedLedgerViews&&validProtectedLedgerViewExpected(expected)&&
+  (!applicationArchive||expected.protectedLedgerView===recognitionProtectedCategoryComparisonView)&&
   permitsRecognitionProtectedLedgerProfile(expected.protectedLedgerView,expected,writesUnifiedLedgerComparisonViews,
    writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView);
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
@@ -768,6 +771,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    await db.query('BEGIN');
    await db.query("SELECT set_config('app.user_id',$1,true),set_config('jit','off',true),set_config('lock_timeout','5s',true),set_config('statement_timeout','12s',true)",[userId]);
    const result=await action(db);
+   if(applicationArchive&&readRecognitionApplicationArchive(deterministic,pool)!==applicationArchive)return fail('AI_STATE_CHANGED');
    await db.query('COMMIT');
    return result;
   }catch(error){try{await db.query('ROLLBACK');}catch{destroy=true;}throw error;}
@@ -883,7 +887,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const markedFreshTopic=Object.hasOwn(old.expected,'protectedComparisonFreshTopic');
     if(markedFreshTopic&&(!writesUnifiedLedgerComparisonViews||!validUnifiedRecognitionProtectedFreshTopicExpected(old.expected))||
       Object.hasOwn(old.expected,'protectedComparisonProfile')&&!permitsProtectedView(old.expected)||
-      writesUnifiedLedgerComparisonViews&&!(Object.hasOwn(old.expected,'protectedLedgerView')?
+      writesUnifiedLedgerComparisonViews&&!applicationArchive&&!(Object.hasOwn(old.expected,'protectedLedgerView')?
        permitsProtectedView(old.expected):markedFreshTopic||validUnifiedRecognitionOrdinaryExpected(old.expected)))return fail('AI_CHAT_PROTOCOL_CHANGED');
     const markedPlanned=!!old.expected&&Object.hasOwn(old.expected,'plannedObligationView');
     if((selectedPlanned||markedPlanned)&&(old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
@@ -989,7 +993,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         old.expected.protectedLedgerView===recognitionProtectedCategoryComparisonView||
         old.expected.protectedLedgerView===recognitionProtectedCategoryHistoryView)&&!permitsProtectedView(old.expected))
      return fail('AI_CHAT_PROTOCOL_CHANGED');
-    if(old.state==='completed'&&deterministic&&isSyntheticRecognitionCandidateRuntime(deterministic))
+    if(old.state==='completed'&&deterministic&&(applicationArchive||isSyntheticRecognitionCandidateRuntime(deterministic)))
      await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
     if(markedPlanned){
      if(cancellation)return fail('AI_REQUEST_CANCELLED');
@@ -1049,6 +1053,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      if(!verified.currentPeriodComparisonPolicy||!verified.currentLedgerWindowPolicy)return fail('AI_STATE_CHANGED');
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
+     if(applicationArchive){
+      // Strict application readback: an old row is never evidence of
+      // current access, active lineage, cycle or statement authorization.
+      const currentCycle=await analyzerCycle(db,userId);
+      if(!isDeepStrictEqual(verified.checkpoint,head)||old.expected.dataRevision!==now.workspace.revision||
+       old.expected.erasureRevision!==now.erasureRevision||old.expected.accessRevision!==now.accessRevision||old.expected.timezone!==now.timezone||
+       !currentCycle||old.anchorExact!==currentCycle.anchorExact||old.periodExact!==currentCycle.startExact)return fail('AI_STATE_CHANGED');
+      await guardGlobal(db,old.expected,old.input.global);
+     }
      if(head.head===old.id?!isDeepStrictEqual(head,verified.checkpoint):!await reader!.readPublicationHead(db,head))fail('AI_STATE_CHANGED');
      if(verified.expected.protectedComparisonFreshTopic===recognitionProtectedComparisonFreshTopic){
       if(!writesUnifiedLedgerComparisonViews||!finalSession)return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -1529,15 +1542,24 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // The opt-in unified mode must prove one and only one complete route on
    // the whole immutable source. Never fall through to a different writer.
    let selectedUnifiedView:Expected['protectedLedgerView'],unifiedSource:Awaited<ReturnType<typeof extractCalculatorAtAdmission>>|undefined;
-   if(writesUnifiedLedgerComparisonViews){
+   // The application also owns existing native calculator/clarification
+   // families. A comparison can only arise from a complete, unambiguous
+   // catalogue proof. A failed comparison never falls into a different engine.
+   if(writesUnifiedLedgerComparisonViews&&(!applicationArchive||previous?.expected.protectedLedgerView||
+    previous?.expected.protectedComparisonFreshTopic||!gap&&validUnifiedRecognitionOrdinaryExpected(expected))){
     if(gap||previous?.expected.protectedComparisonFreshTopic||!validUnifiedRecognitionOrdinaryExpected(expected))
      return fail('AI_STATE_CHANGED');
     const probe=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
     if(probe.issued.status!=='issued')return fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
     const {selectRecognitionPrivateComparisonRoute}=await import('./analyzer-recognition-private-comparison-route.ts');
     const selected=selectRecognitionPrivateComparisonRoute(probe.issued.source,probe.basis,probe.budget);
-    if(selected.status==='deny')return fail('AI_STATE_CHANGED');
-    if(previous?.expected.protectedLedgerView){
+    if(selected.status==='deny'){
+     if(!applicationArchive||previous?.expected.protectedLedgerView||selected.reason!=='out_of_closed_allowlist')
+      return fail('AI_STATE_CHANGED');
+     // Not a candidate for this family. Continue the existing same-engine
+     // C04 proof on the same immutable source, never legacy/model dispatch.
+     admissionSource={frame:probe.frame,issued:probe.issued,catalogSource:probe.catalogSource};
+    }else if(previous?.expected.protectedLedgerView){
      if(!checkpoint||selected.status!=='ordinary'||previous.expected.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile)
       return fail('AI_STATE_CHANGED');
      const {readRecognitionFreshOrdinaryAfterProtected}=await import('./analyzer-recognition-fresh-ordinary-after-protected.ts');
@@ -1548,6 +1570,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      await prepareUnifiedFreshTopic(db,expected,now,child,previous);
     }else if(selected.status==='ordinary')admissionSource={frame:probe.frame,issued:probe.issued,catalogSource:probe.catalogSource};
     else{
+     if(applicationArchive&&selected.view!==recognitionProtectedCategoryComparisonView)return fail('AI_STATE_CHANGED');
      if(selected.phase!=='candidate_unstamped')return fail('AI_STATE_CHANGED');
      selectedUnifiedView=selected.view;
      revokeIssuedHandle?.();revokeIssuedHandle=undefined;
@@ -2857,7 +2880,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       });
       // Candidate authority can expire/revoke while writing; rollback all C10
       // effects rather than releasing an already retired synthetic answer.
-      if(deterministic&&isSyntheticRecognitionCandidateRuntime(deterministic)){
+      if(deterministic&&(applicationArchive||isSyntheticRecognitionCandidateRuntime(deterministic))){
        await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
        if(performance.now()>=deadline)return fail('AI_STATE_CHANGED');
       }

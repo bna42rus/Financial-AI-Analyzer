@@ -1,5 +1,6 @@
 /** Operator-managed read boundary. The finance API can neither enroll a profile,
  * attest a file nor replace evidence. Existing ordinary imports are never signed here. */
+import {createHmac} from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { statementCalendarReceiptVersion, verifyStatementCalendarReceipt } from './analyzer-statement-calendar-proof.ts';
 import { recognitionDigest } from './analyzer-recognition-wire.ts';
@@ -41,6 +42,16 @@ export function retireOperatorStatementArchive(h:OperatorStatementArchive){
 }
 export function isOperatorStatementArchive(h:unknown):h is OperatorStatementArchive{
  return !!h&&typeof h==='object'&&approvals.has(h as OperatorStatementArchive);
+}
+/** Stable across reopening the SAME independently approved source. Neither
+ * public archive tags nor a database row grant this binding. No key is exposed. */
+export function operatorStatementArchiveBinding(h:OperatorStatementArchive):string|undefined{
+ const a=approvals.get(h);if(!a)return undefined;
+ return createHmac('sha256',a.key).update('cashneuro/application-source-binding/1:').update(
+  recognitionDigest({profile:a.profile,scope:a.scope??null})).digest('hex');
+}
+export function operatorStatementArchiveAllowsOwner(h:OperatorStatementArchive,owner:string):boolean{
+ const a=approvals.get(h);return !!a&&(!a.scope||a.scope.ownerId===owner);
 }
 type PrivateEvidence=Readonly<{digest:string;verify:(gate:Omit<Gate,'key'|'profiles'>)=>boolean}>;
 /** A single bounded SELECT in the caller's existing authorized transaction.

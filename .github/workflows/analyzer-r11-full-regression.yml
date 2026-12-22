@@ -203,6 +203,7 @@ jobs:
             test/recognition-budgeted-unified-compound-postgres.test.ts \
             test/recognition-budgeted-unified-private-http-postgres.test.ts \
             test/recognition-exact-unified-archive-tcp-postgres.test.ts \
+            test/recognition-standard-integration-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \
             test/recognition-native-monthly-assistant-postgres.test.ts \
             test/recognition-native-shared-ai-budget-postgres.test.ts

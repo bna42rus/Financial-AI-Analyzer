@@ -32,7 +32,7 @@ import type { Config } from './types.ts';
 import { isAssistantProvider, syntheticAcceptanceState } from './analyzer-assistant-provider.ts';
 import { isCloudTaskProvider } from './analyzer-task-provider.ts';
 import {assertRecognitionLocalComposition,matchesRecognitionLocalPool} from './analyzer-recognition-local-policy.ts';
-import {isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess} from './analyzer-recognition-deterministic-runtime.ts';
+import {recognitionApplicationVersion,isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import type { RecognitionHttpTestRuntime } from './analyzer-recognition-engine.ts';
 
@@ -50,7 +50,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
        recognitionTestRuntime||nextEmails||isSyntheticRecognitionCandidateRuntime(deterministicRuntime)&&config.environment!=='test')
       throw new Error('ANALYZER_DETERMINISTIC_CONFIGURATION_DENIED');
   }
-  const candidateRuntime=deterministicRuntime&&isSyntheticRecognitionCandidateRuntime(deterministicRuntime)?deterministicRuntime:undefined;
+  const candidateRuntime=deterministicRuntime&&(isSyntheticRecognitionCandidateRuntime(deterministicRuntime)||deterministicRuntime.version===recognitionApplicationVersion)?deterministicRuntime:undefined;
   const recognitionEngine = recognitionTestRuntime||deterministicRuntime ? await import('./analyzer-recognition-engine.ts') : null;
   const recognitionTranscript = config.profile==='finance' ? await import('./analyzer-recognition-transcript-state.ts') : null;
   if (recognitionTestRuntime) recognitionEngine!.validateRecognitionHttpTestRuntime(recognitionTestRuntime!, config.assistantProvider!);
@@ -423,7 +423,8 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           const safeTranscript=recognitionTranscript?await recognitionTranscript.projectRecognitionTranscript(
             db,s.user.id,lockedWorkspace,transcript,config.wrappingKey,isRecognitionDeterministicRuntime(deterministicRuntime,config.pool)||!!recognitionTestRuntime&&nextAccountEnabled(s.user.email,nextEmails,false),config.assistantProvider,recognitionTestRuntime?.expenseLoanFixture,recognitionTestRuntime?.purchaseAmountFixture,!!deterministicRuntime,
             {readSyntheticLoanTerms:recognitionTestRuntime?.writeLoanTermsClarification,readProtectedLedgerViews:recognitionTestRuntime?.writeProtectedLedgerViews},
-            candidateSurface?recognitionDeterministicRequestBinding(candidateSurface):undefined):transcript;
+            candidateSurface?recognitionDeterministicRequestBinding(candidateSurface):undefined,
+            deterministicRuntime?{runtime:deterministicRuntime,pool:config.pool}:undefined):transcript;
           if(recognitionTestRuntime?.writeProtectedLedgerViews){
             const {requireCurrentOwnedPublicationSession}=await import('./analyzer-next-session-latch.ts');
             await requireCurrentOwnedPublicationSession(db,{ownerId:s.user.id,sessionId:s.session.id});

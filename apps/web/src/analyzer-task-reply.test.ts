@@ -29,6 +29,17 @@ describe('committed analyzer reply',()=>{
 });
 
 
+it('does not render a previous verified answer while current transcript refresh is pending or unavailable',()=>{
+ const workspace={generation:task.generation,revision:'10'};
+ const message:Message={id:task.id,question:task.text,createdAt:answer.computedAt!,actionId:null,
+  answer:{...answer,revision:'10',text:'Расходы: 350 ₽'}};
+ const verified={...message,recognitionDisplay:{version:'cashneuro-recognition-transcript/1',kind:'current_verified',
+  generation:task.generation,observedRevision:'10'}};
+ expect(analyzerTaskMessageDisplay(verified,workspace,true)).toBe('normal');
+ expect(analyzerTaskMessageDisplay(verified,workspace,false)).toBe('waiting_for_state');
+ expect(analyzerTaskMessageDisplay(message,workspace,false)).toBe('normal'); // unrelated legacy transcript
+});
+
 describe('read-only recognition replay',()=>{
  const workspace={generation:task.generation,revision:'10'};
  const saved={...answer,text:'Расходы: 1 200,50 ₽.',revision:'9'};

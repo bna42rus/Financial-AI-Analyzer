@@ -1,15 +1,17 @@
 import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
-import type {PoolClient} from 'pg';
+import type {Pool,PoolClient} from 'pg';
+import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {AnalyzerState,Answer,Message} from '../../../packages/analyzer/src/types.ts';
 import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import {HttpError} from './types.ts';
 import {analyzerMessageProtocolJoins,isRecognitionMessageSql,retiredRecognitionHeadSql} from './analyzer-message-protocol.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
-import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
+import {isRecognitionApplicationRuntime,readRecognitionApplicationArchive,recognitionDeterministicRequestBinding,
+ type RecognitionDeterministicBinding,type RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
-type Marker={id:string;recognized:boolean;current:boolean};
+type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean};
 type RecognitionDisplay=Readonly<{
  version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
  presentation?:'deposit_explanation_text';
@@ -24,6 +26,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
  db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,
  syntheticViews?:Readonly<{readSyntheticLoanTerms?:true;readProtectedLedgerViews?:true}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
+ application?:Readonly<{runtime:RecognitionDeterministicRuntime;pool:Pool}>,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -46,6 +49,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  // plus a task-shaped record, may only redact. The SELECT above never exposes
  // a retirement marker as a candidate for opening or restoring a head.
  const markers=(await db.query<Marker>(`SELECT m.id,${isRecognitionMessageSql} AS recognized,
+  COALESCE(mr.expected ?| ARRAY['protectedLedgerView','protectedComparisonProfile','protectedComparisonFreshTopic'],false) AS "comparisonProtocol",
   COALESCE(mr.state='completed' AND mr.chat_id=m.chat_id AND mr.chat_epoch::text=$3 AND mr.generation::text=$4 AND
    mr.expected->>'dataRevision'=$5 AND m.answer->>'generation'=$4 AND m.answer->>'revision'=$5 AND
    mr.expected->>'accessRevision'=$6 AND COALESCE(mr.expected->>'erasureRevision','0')=$7 AND mr.expected->>'timezone'=$8 AND
@@ -66,16 +70,51 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const scope={ownerId:userId,chatId:selected.id,chatEpoch:selected.chatEpoch,generation:workspace.generation};
   const {recognitionPublicationReader}=await import('./analyzer-recognition-publication-reader.ts');
   const {recognitionCalendarTrust}=await import('./analyzer-recognition-ledger-window.ts');
-  // This reader is reachable only from the authorized test transcript,
-  // and a private receipt still needs its signed current C10 lineage.
+  // The protocol column selects a verifier; it never authorizes or renders a
+  // row. The DB may contain several protocol generations. Only the exact
+  // nominal application capability can open an application publication and
+  // its source. In particular neither an old test profile nor an HTTP flag
+  // can opt into this reader by reproducing a signed row's field names.
+  const app=application&&isRecognitionApplicationRuntime(application.runtime,application.pool)?application:undefined;
+  const archive=app&&readRecognitionApplicationArchive(app.runtime,app.pool);
+  const usesComparison=!!archive&&recognitionRows.get(head.conversation.head)?.comparisonProtocol===true;
   const readSyntheticOnly=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
-  const reader=recognitionPublicationReader(scope,key,recognitionCalendarTrust(provider),expenseFixture,amountFixture,deterministic,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true);
+  const reader=recognitionPublicationReader(scope,key,archive??recognitionCalendarTrust(provider),expenseFixture,amountFixture,
+   deterministic,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,
+   app?recognitionDeterministicRequestBinding(app.runtime):activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly,
+   usesComparison||readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true,false,false,false,false,usesComparison);
   try{
+   if(app&&!archive)throw new HttpError(409,'AI_STATE_CHANGED');
    const verified=await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
     const row=recognitionRows.get(head.conversation.head)!;
     if(row.current){
-     if(verified.expected.protectedLedgerView){
+     if(app){
+      // An active publication must still be the locked, non-cancelled task
+      // in this chat; a completed journal row or a signed frame alone is not
+      // an authorization to disclose it in a different access/quota cycle.
+      const current=(await db.query(`SELECT 1 FROM finance.assistant_conversation a
+       JOIN finance.analyzer_task_request t ON (t.user_id,t.chat_id,t.chat_epoch,t.generation)=(a.user_id,a.chat_id,a.chat_epoch,a.generation)
+       WHERE a.user_id=$1 AND a.chat_id=$2 AND a.chat_epoch=$3 AND a.generation=$4
+        AND a.conversation=$5::jsonb AND t.id=$6 AND t.state='completed' AND t.execution_token IS NULL AND t.execution_until IS NULL
+        AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel c WHERE (c.user_id,c.request_id)=(t.user_id,t.id))
+       FOR SHARE OF a,t`,[userId,selected.id,selected.chatEpoch,workspace.generation,JSON.stringify(head.conversation),head.conversation.head])).rowCount===1;
+      const {analyzerCycle}=await import('./analyzer.ts');
+      const cycle=current&&await analyzerCycle(db,userId);
+      if(!cycle||cycle.startExact!==verified.recordedBasis.periodStart||cycle.anchorExact!==verified.recordedBasis.anchorAt)
+       throw new HttpError(409,'AI_STATE_CHANGED');
+     }
+     if(verified.expected.protectedComparisonFreshTopic){
+      // D57: a fresh exact total can have its own current statements even
+      // when the parent comparison's independent authority has been revoked.
+      // Reopen both with the very same C10 verifier used by same-ID replay.
+      const message=selected.messages.find(m=>m.id===head.conversation.head);
+      if(!app||!usesComparison||!message)throw new HttpError(409,'AI_STATE_CHANGED');
+      await reader.recheckUnifiedFreshTopicReplay(db,head.conversation,verified,
+       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone},
+       message.question,recognitionWorkBudget(performance.now()+5000,()=>performance.now()));
+      view=verified.stored.reply.answer;
+     }else if(verified.expected.protectedLedgerView){
       view=await reader.protectedLedgerViewAnswer(db,head.conversation,verified,
        {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      }else if(verified.expected.cashInspectionView){
@@ -118,7 +157,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
       view=verified.stored.reply.answer;
      }
-    }else if(!verified.expected.loanTermsVersion&&!verified.expected.ownedChoiceVersion&&!verified.expected.protectedLedgerView){
+    }else if(!app&&!verified.expected.protectedComparisonFreshTopic&&!verified.expected.loanTermsVersion&&!verified.expected.ownedChoiceVersion&&!verified.expected.protectedLedgerView){
      view=await reader.historicalDisplay(db,head.conversation.head,verified,
       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      historical=true;
@@ -131,10 +170,12 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      loanInformation=await reader.loanTermsActiveInformation(db,head.conversation,verified,candidates);
     }
    }
+   if(app&&readRecognitionApplicationArchive(app.runtime,app.pool)!==archive){view=null;loanInformation=null;}
   }catch(error){
+   view=null;loanInformation=null;
    // A bad immutable receipt or missing authority is unavailable. SQL/infra
    // faults propagate so a broken transaction cannot return private raw data.
-   if(!(error instanceof TypeError)&&!(error instanceof HttpError&&error.status===409))throw error;
+   if(!(error instanceof TypeError)&&!(error instanceof RecognitionWorkLimit)&&!(error instanceof HttpError&&error.status===409))throw error;
   }
  }
  const messages=selected.messages.map((m):Message&{recognitionDisplay?:RecognitionDisplay}=>{

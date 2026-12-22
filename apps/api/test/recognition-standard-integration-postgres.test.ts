@@ -1,0 +1,137 @@
+/** Independent stock task/state contract. Only fixture DATA crosses the boundary:
+ * no pre-enrolled request IDs, texts/modes, fixture listener or detached state API. */
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {test} from 'node:test';
+import {createServer} from '../src/server.ts';
+import {issueRecognitionApplicationRuntime,retireRecognitionDeterministicRuntime} from '../src/analyzer-recognition-deterministic-runtime.ts';
+import {recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
+import {isOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
+import {setupExactUnifiedArchiveTwoMonthFixture} from './recognition-exact-unified-archive-data.ts';
+
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+const mac=/^[a-f0-9]{64}$/u;
+const host='127.0.0.1',port=39768;
+const paths={epoch:'/finance/epoch',context:'/finance/analyzer-context',chat:'/finance/analyzer-chat',
+ task:'/finance/analyzer-task',state:'/finance/analyzer-state'} as const;
+const asRecord=(v:unknown):Record<string,unknown>=>{
+ assert.ok(v&&typeof v==='object'&&!Array.isArray(v),'expected a JSON object');return v as Record<string,unknown>;
+};
+const asArray=(v:unknown):unknown[]=>{assert.ok(Array.isArray(v),'expected a JSON array');return v;};
+const asString=(v:unknown):string=>{assert.equal(typeof v,'string');return String(v);};
+const canon=(v:string)=>v.replace(/\s+/gu,' ').trim();
+const pair='Сравни расходы по категориям за январь 2024 года и за март 2024 года';
+const protectedAmounts=/\b(?:350,00|400,00|50,00|110,01|310,05|239,99|89,95)\s*₽/u;
+const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'ok'|'planless',replayed=false)=>{
+ assert.equal(r.status,200,JSON.stringify(r.value));assert.equal(r.value.id,id);
+ const a=asRecord(r.value.answer),z=asRecord(r.value.result);
+ assert.equal(z.status,status);assert.equal(z.replayed,replayed);assert.equal(z.understandingCalls,0);assert.equal(a.mode,'deterministic');
+ if(status==='ok')assert.match(asString(z.planDigest),mac);else assert.equal(z.planDigest,null);
+ return a;
+};
+
+test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; cold read and exact revocation do not use a model or a pilot',
+ {timeout:140_000},async t=>{
+ const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
+ const {pg,config,oracle,ownerCookie,foreignCookie}=h;
+ assert.equal(config.baseURL,`http://${host}:${port}`);assert.equal(config.baseURL,config.origin);
+ assert.equal(config.assistantProvider,undefined);assert.equal(config.taskProvider,undefined);assert.equal(config.yandexAnalyzer,undefined);
+ const start=async(archiveSource= h.provider)=>{
+  const archive=recognitionCalendarTrust(archiveSource);assert.ok(isOperatorStatementArchive(archive));
+  const runtime=await issueRecognitionApplicationRuntime(config,archive);
+  try{
+   const stock=await createServer(config,undefined,runtime);
+   try{assert.equal(await stock.fastify.listen({host,port}),config.baseURL);}
+   catch(error){await stock.close();throw error;}
+   return async()=>{try{await stock.close();}finally{retireRecognitionDeterministicRuntime(runtime);}};
+  }catch(error){retireRecognitionDeterministicRuntime(runtime);throw error;}
+ };
+ // A hard local destination, a fixed list of stock paths, no redirects and a bounded response.
+ const send=async(path:typeof paths[keyof typeof paths],body:object|null,cookie=ownerCookie)=>{
+  const raw=await fetch(config.baseURL+path,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(12_000),
+   headers:{origin:config.origin,...(cookie?{cookie}:{}),...(body===null?{}:{'content-type':'application/json'})},
+   ...(body===null?{}:{body:JSON.stringify(body)})});
+  assert.equal(raw.headers.get('cache-control'),'no-store');const reader=raw.body?.getReader();assert.ok(reader);
+  const data:Uint8Array[]=[];let n=0;
+  try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.length;
+   if(n>1_048_576){await reader.cancel();assert.fail('stock response too large');}data.push(value);}}
+  finally{reader.releaseLock();}
+  return {status:raw.status,value:asRecord(JSON.parse(Buffer.concat(data).toString('utf8')))};
+ };
+ let stop:Awaited<ReturnType<typeof start>>|undefined;
+ try{
+  stop=await start();
+  const epoch=await send(paths.epoch,null);assert.equal(epoch.status,200);const generation=asString(epoch.value.generation);assert.match(generation,uuid);
+  const global=await send(paths.context,{generation});assert.equal(global.status,200);const globalRevision=global.value.revision;assert.ok(Number.isSafeInteger(globalRevision));
+  const fresh=async(text:string)=>{
+   const chatId=randomUUID();const r=await send(paths.chat,{id:chatId,create:true});assert.equal(r.status,200);assert.equal(r.value.id,chatId);
+   const chatEpoch=asString(r.value.chatEpoch);assert.match(chatEpoch,uuid);
+   return {id:randomUUID(),chatId,chatEpoch,generation,globalRevision,text};
+  };
+  const normFiles=(a:readonly string[])=>[...a].sort();
+  const record=async(id:string)=>(await pg.owner.query(`SELECT q.state,q.request,q.expected,r.receipt,m.answer,c.conversation,
+   ARRAY(SELECT d.file_id::text FROM finance.analyzer_statement_dependency d WHERE (d.user_id,d.message_id)=(q.user_id,q.id) ORDER BY 1) AS files,
+   ARRAY(SELECT d.transaction_id::text FROM finance.analyzer_dependency d WHERE (d.user_id,d.message_id)=(q.user_id,q.id) ORDER BY 1) AS operations
+   FROM finance.analyzer_task_request q JOIN finance.assistant_run r ON (r.user_id,r.request_id)=(q.user_id,q.id)
+    JOIN finance.analyzer_message m ON (m.user_id,m.id)=(q.user_id,q.id)
+    JOIN finance.assistant_conversation c ON (c.user_id,c.chat_id,c.chat_epoch,c.generation)=(q.user_id,q.chat_id,q.chat_epoch,q.generation)
+   WHERE q.user_id=$1 AND q.id=$2`,[h.enrollment.scope.ownerId,id])).rows[0];
+  const finance=async()=>(await pg.owner.query(`SELECT
+   (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM finance.transaction t) AS operations,
+   (SELECT jsonb_agg(to_jsonb(f) ORDER BY f.id) FROM finance.ingestion_file f) AS files,
+   (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM finance.account a) AS accounts,
+   (SELECT count(*)::int FROM commerce.analyzer_request) AS attempts,
+   (SELECT count(*)::int FROM commerce.ai_cost_reservation) AS holds,
+   (SELECT count(*)::int FROM commerce.analyzer_usage) AS units`)).rows[0];
+  const before=await finance();assert.deepEqual([before.attempts,before.holds,before.units],[0,0,0]);
+  const one=await fresh('Покажи сумму расходов за январь 2024 года'),two=await fresh(pair);
+  const state=(b:typeof one,cookie=ownerCookie)=>send(paths.state,{chatId:b.chatId,search:''},cookie);
+  async function shown(b:typeof one,text:string){
+   const s=await state(b);assert.equal(s.status,200);assert.ok(s.value.quota&&typeof s.value.registryVersion==='string');
+   assert.equal(s.value.taskProtocol,'analyzer-task-protocol/2');
+   const chats=asArray(s.value.chats).map(asRecord),c=chats.find(c=>c.id===b.chatId);assert.ok(c);assert.equal(c.chatEpoch,b.chatEpoch);
+   const messages=asArray(c.messages).map(asRecord);assert.equal(messages.length,1);const m=messages[0]!;
+   assert.equal(m.id,b.id);assert.equal(m.question,b.text);assert.equal(asRecord(m.recognitionDisplay).kind,'current_verified');
+   assert.equal(asRecord(m.answer).text,text);
+  }
+  const j=answer(await send(paths.task,one),one.id,'ok');
+  assert.equal(asRecord(j.analysis).value,'35000');assert.deepEqual(asRecord(j.query).filter,{from:'2024-01-01',through:'2024-01-31'});
+  await shown(one,asString(j.text));
+  const first=await record(one.id);assert.equal(first.state,'completed');assert.deepEqual(first.files,[oracle.januaryFileId]);
+  assert.deepEqual(first.operations,normFiles(oracle.januaryTransactionIds));assert.deepEqual(first.receipt.calls,[]);
+  assert.equal(first.conversation.head,one.id);assert.match(first.conversation.mac,mac);
+  const anonymous=await send(paths.task,two,'');assert.equal(anonymous.status,401);assert.equal(await record(two.id),undefined);
+  const c=answer(await send(paths.task,two),two.id,'planless'),display=asString(c.text);
+  assert.match(canon(display),/Итого: 350,00 ₽ → 400,00 ₽; изменение \+50,00 ₽; \+14,28 %/u);
+  assert.match(canon(display),/Транспорт: 110,01 ₽ → 310,05 ₽/u);assert.match(canon(display),/Еда вне дома: 239,99 ₽ → 89,95 ₽/u);
+  const comparison=await record(two.id);assert.equal(comparison.state,'completed');assert.equal(comparison.conversation.head,two.id);
+  assert.match(comparison.conversation.mac,mac);assert.equal(comparison.receipt.conversation.publication.mac,comparison.conversation.mac);
+  assert.deepEqual(comparison.files,normFiles([oracle.januaryFileId,oracle.marchFileId]));
+  assert.deepEqual(comparison.operations,normFiles([...oracle.januaryTransactionIds,...oracle.marchTransactionIds]));
+  assert.deepEqual(comparison.receipt.calls,[]);assert.doesNotMatch(comparison.answer.text,protectedAmounts);
+  await shown(two,display);const outsider=await state(two,foreignCookie);
+  assert.ok([403,404].includes(outsider.status));assert.doesNotMatch(JSON.stringify(outsider.value),protectedAmounts);
+  const feb=await fresh('Покажи сумму расходов за февраль 2024 года');
+  const uncovered=await send(paths.task,feb);
+  if(uncovered.status===200){
+   const a=asRecord(uncovered.value.answer),z=asRecord(uncovered.value.result);
+   assert.equal(z.understandingCalls,0);assert.ok(['unavailable','planless','partial'].includes(asString(z.status)));
+   assert.ok(a.analysis===undefined||asRecord(a.analysis).value==null,'absence of the entire month is not a measured zero');
+   assert.doesNotMatch(asString(a.text),/\d[\d\s,.]*₽/u);
+  }else assert.ok([403,409,422].includes(uncovered.status),'only explicit unavailability is allowed, not an infrastructure error');
+  // New server, new runtime and new scoped verifier. Real cookies and committed SQL are the only continuity.
+  await stop();stop=undefined;const cold=await h.openProvider();assert.notEqual(cold,h.provider);stop=await start(cold);
+  await shown(two,display);assert.deepEqual(answer(await send(paths.task,two),two.id,'planless',true),c);
+  assert.deepEqual(await record(two.id),comparison);
+  // Source withdrawal does NOT edit/delete the financial rows or the stored transcript directly.
+  await h.revokeMarch();await h.assertJanuaryStillCertified(cold);
+  const withdrawn=await state(two);
+  if(withdrawn.status===200){const row=asArray(asArray(withdrawn.value.chats).map(asRecord).find(x=>x.id===two.chatId)?.messages).map(asRecord).find(x=>x.id===two.id);
+   assert.ok(row);assert.equal(asRecord(row.recognitionDisplay).kind,'historical_unavailable');assert.equal(asRecord(row.answer).mode,'unavailable');}
+  else assert.ok([404,409].includes(withdrawn.status));
+  assert.doesNotMatch(JSON.stringify(withdrawn.value),protectedAmounts);
+  const stale=await send(paths.task,two);assert.ok([404,409].includes(stale.status));assert.doesNotMatch(JSON.stringify(stale.value),protectedAmounts);
+  assert.deepEqual(answer(await send(paths.task,one),one.id,'ok',true),j);await shown(one,asString(j.text));
+  assert.deepEqual(await finance(),before,'no financial data change, charge, attempt or reserve');
+ }finally{await stop?.();}
+});

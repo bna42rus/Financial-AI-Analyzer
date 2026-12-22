@@ -39,7 +39,7 @@ import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { AssistantProvider } from './analyzer-assistant-provider.ts';
 import { recognitionExpenseLoanFixtureScope } from './analyzer-recognition-expense-loan-fixture.ts';
 import type { RecognitionExpenseLoanFixture } from './analyzer-recognition-expense-loan-fixture.ts';
-import {isRecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import {recognitionApplicationVersion,isRecognitionApplicationRuntime,isRecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import { deterministicRecognitionOperations, isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
@@ -692,6 +692,7 @@ type ExecutionRuntime=Omit<Runtime,'credentials'|'fetcher'>;
 async function executeTurn(context: NextRecognitionPublicationContext, runtime: ExecutionRuntime, deadline: number,
   captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test') {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
+  const application=runtime===applicationExecution&&deploymentScope===recognitionApplicationVersion;
   const { question: original, requestId } = context.environment;
   const depositIntentFixture=depositIntentTestScopes.get(runtime);
   const depositIntentSelected=depositIntentFixture?.requestId===requestId;
@@ -891,11 +892,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         return {...sourceReceipt,partition:'exact_partition',branches:[detectorBranch('request',proof,'local',false)]};
       }
       if(context.readProtectedLedgerView){
-        if(!runtime.writeProtectedLedgerViews||runtime.certificate||deploymentScope!=='test'||!source||!isIssuedRecognitionExtractionSource(source)||
+        if(!runtime.writeProtectedLedgerViews||runtime.certificate||deploymentScope!=='test'&&!application||!source||!isIssuedRecognitionExtractionSource(source)||
          !isDeepStrictEqual(source.frame,{requestId:frame.requestId,sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest}))return refused();
         protectedLedgerView=await context.readProtectedLedgerView(source,frame.basis,budget);
         if(!protectedLedgerView)return refused();
         const view=protectedLedgerView.receipt.view;
+        if(application&&view!==recognitionProtectedCategoryComparisonView)return refused();
         if(runtime.writeUnifiedLedgerComparisonViews===true){
           if(!isUnifiedRecognitionProtectedComparisonView(view)||frame.basis.protectedLedgerView!==view||
             frame.basis.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile)return refused();
@@ -925,11 +927,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           modelPermitted:false,budgetAvailable:false,
         }}]};
       }
-      if(runtime.writeUnifiedLedgerComparisonViews===true){
+      if(runtime.writeUnifiedLedgerComparisonViews===true&&(!application||Object.hasOwn(frame.basis,'protectedComparisonFreshTopic'))){
         // No competing general interpreter: in this rehearsal the ordinary
         // alternative is exactly the same independently proved native read
         // admitted by the catalogue, never a calculator or provider fallback.
-        if(deploymentScope!=='test'||runtime.certificate||!source||
+        if(deploymentScope!=='test'&&!application||runtime.certificate||!source||
           Object.hasOwn(frame.basis,'protectedComparisonProfile')||Object.hasOwn(frame.basis,'protectedLedgerView'))return refused();
         const {selectRecognitionPrivateComparisonRoute}=await import('./analyzer-recognition-private-comparison-route.ts');
         const selected=selectRecognitionPrivateComparisonRoute(source,frame.basis,budget);
@@ -1553,6 +1555,9 @@ const deterministicExecution:ExecutionRuntime=Object.freeze({
  certificate:null,...deterministicRecognitionOperations,countTokens:refused,
 });
 
+const applicationExecution:ExecutionRuntime=Object.freeze({...deterministicExecution,
+ writeUnifiedLedgerComparisonViews:true,writeProtectedLedgerViews:true});
+
 /** Existing Recognition/C10 execution, with no test observer, fixture,
  * model allocation or credential transport admitted. Server startup does
  * not select this callable without separately issued composition authority. */
@@ -1562,7 +1567,7 @@ export function executeDeterministicRecognitionHttpRequest(
  if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
  const deadline=performance.now()+45000;
  return runDeterministicRecognitionPublicationRequest(pool,userId,value,runtime,key,authorize,
-  context=>executeTurn(context,deterministicExecution,deadline,undefined,runtime.version));
+  context=>executeTurn(context,isRecognitionApplicationRuntime(runtime,pool)?applicationExecution:deterministicExecution,deadline,undefined,runtime.version));
 }
 
 export function executeRecognitionHttpRequest(

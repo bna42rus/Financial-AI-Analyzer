@@ -60,8 +60,11 @@ export function hasRecognitionTranscriptDisplay(message:Message):boolean{
  return Object.hasOwn(message,'recognitionDisplay')||historicalReplays.has(message);
 }
 
-export function analyzerTaskMessageDisplay(message:Message,basis:LiveWorkspace):
+export function analyzerTaskMessageDisplay(message:Message,basis:LiveWorkspace,currentReadAvailable=true):
  'normal'|'historical_replay'|'historical_unavailable'|'waiting_for_state'{
+ // A statement may be withdrawn without changing the UI's workspace revision.
+ // Once refresh starts, its former success cannot authorize rendering amounts.
+ if(!currentReadAvailable&&hasRecognitionTranscriptDisplay(message))return 'waiting_for_state';
  const replay=historicalReplays.get(message);
  if(replay)return replay.generation===basis.generation&&replay.revision===basis.revision?'historical_replay':'waiting_for_state';
  if(!hasRecognitionTranscriptDisplay(message))return 'normal';
