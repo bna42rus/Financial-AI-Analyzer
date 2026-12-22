@@ -15,10 +15,11 @@ import {HttpError} from './types.ts';
 
 type Scope=Parameters<typeof recognitionPublicationReader>[0];
 type Reader=ReturnType<typeof recognitionPublicationReader>;
+type SavingsReader=Pick<Reader,'recognitionBasis'|'readPublicationHead'>;
 type DepositRetirement=Readonly<{reader:Reader;triggerId:string;triggerGlobalRevision:number;checkSession:(db:PoolClient)=>Promise<void>;
  originalBinding:unknown;version?:RecognitionExactNativeEditVersion}>;
 type EditRetirement=
- Readonly<{marker:'savingsTargetEdit';version:typeof recognitionSavingsTargetEditVersion;writerOff:boolean}>|
+ Readonly<{marker:'savingsTargetEdit';version:typeof recognitionSavingsTargetEditVersion;writerOff:boolean;reader?:SavingsReader}>|
  Readonly<{marker:'depositEdit';version:RecognitionExactNativeEditVersion;request:DepositRetirement;
   acceptsText:(text:string)=>boolean}>;
 // Pending expected/cycle fields were never licensed by a completed receipt.
@@ -74,12 +75,12 @@ function exactClaim(row:Row,scope:Scope,id:string,key:Uint8Array,policy:EditReti
   certificate:request.recognition.certificate,fingerprint:createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex')};
 }
 
-/** Only the authenticated original, expired unpaid synthetic target edit.
+/** Only the authenticated original, expired unpaid target edit.
  * Retain a still-current claim while a writer is configured, irrespective of
  * the incoming request ID. Deliberate rollback can retire a clean claim;
  * timeouts and unknown/infrastructure errors never prove stale authority. */
-export function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,writerOff:boolean){
- return retireStaleEditLocked(db,scope,id,key,{marker:'savingsTargetEdit',version:recognitionSavingsTargetEditVersion,writerOff});
+export function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,writerOff:boolean,reader?:SavingsReader){
+ return retireStaleEditLocked(db,scope,id,key,{marker:'savingsTargetEdit',version:recognitionSavingsTargetEditVersion,writerOff,reader});
 }
 
 /** An enabled, still authenticated synthetic HTTP invocation may only retire
@@ -114,7 +115,8 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
  const claim=row&&exactClaim(row,scope,id,key,policy);
  if(!row||!claim||deposit&&(row.globalGeneration!==scope.generation||row.invalidated!==false||
   row.globalRevision!==String(deposit.triggerGlobalRevision)))return false;
- const {expected,input,certificate,fingerprint}=claim,reader=deposit?.reader??recognitionPublicationReader(scope,key);
+ const {expected,input,certificate,fingerprint}=claim;
+ const reader=(policy.marker==='savingsTargetEdit'?policy.reader:policy.request.reader)??recognitionPublicationReader(scope,key);
  // Decode the original complete immutable basis separately. If its shape is
  // damaged, we cannot establish eligibility, even if current data changed.
  let recorded;
@@ -142,7 +144,8 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
    if(deposit){
     const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());
     stale=!prior||!(expected.depositEdit===recognitionPercentageHistoryVersion?
-     await reader.percentageHistoryParent(db,active,prior,recorded,budget):await reader.exactNativeEditParent(db,active,prior,recorded,budget));
+     await deposit.reader.percentageHistoryParent(db,active,prior,recorded,budget):
+     await deposit.reader.exactNativeEditParent(db,active,prior,recorded,budget));
    }else stale=!prior||!prior.currentLedgerWindowPolicy||!prior.currentPeriodComparisonPolicy||prior.hasDependencies||
     prior.callState!==undefined||Object.hasOwn(prior.expected,'savingsTargetEdit')||
     ['dataRevision','accessRevision','erasureRevision','globalRevision','globalScope','globalSnapshotDigest','timezone','anchorAt',

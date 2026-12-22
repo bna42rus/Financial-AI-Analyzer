@@ -22,11 +22,11 @@ test('ordinary main without and with real operator fds; same owned API, archive 
   verifierId:'independent-http-example',keyId:'synthetic-http-receipt',hash:'8'.repeat(64),authority:'trusted_declaration_reader',sourceZone:'Europe/Moscow',tzdb:process.versions.tz}};
  const source=join(folder,'profile'),credential=join(folder,'verification-material');
  await writeFile(source,JSON.stringify(manifest),{mode:0o600});await writeFile(credential,key,{mode:0o600});
- const start=async(mode:'stock'|'enabled'|'invalid')=>{
+ const start=async(mode:'stock'|'enabled'|'invalid'|'staging')=>{
   const fds=await Promise.all([open(source,'r'),open(credential,'r')]);
   const child=spawn(process.execPath,['--import','tsx','src/main.ts',...(mode==='stock'?[]:[flag])],{
    cwd:new URL('../',import.meta.url),
-   env:{APP_ENV:'development',API_PROFILE:'finance',PORT:String(port),DATABASE_URL:dsn.toString(),
+   env:{APP_ENV:mode==='staging'?'staging':'development',API_PROFILE:'finance',PORT:String(port),DATABASE_URL:dsn.toString(),
     API_BASE_URL:origin,WEB_ORIGIN:origin,AUTH_SECRET:config.authSecret,WRAPPING_KEY_BASE64:config.wrappingKey.toString('base64')},
    stdio:mode==='stock'?['ignore','ignore','pipe']:['ignore','ignore','pipe',fds[0]!.fd,mode==='invalid'?fds[0]!.fd:fds[1]!.fd]});
   const stopped=new Promise<number|null>((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve);});
@@ -35,14 +35,22 @@ test('ordinary main without and with real operator fds; same owned API, archive 
   const stop=async()=>{if(child.exitCode===null&&child.signalCode===null){child.kill('SIGTERM');await Promise.race([stopped,delay(2500,undefined,{ref:false})]);}
    if(child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');}await stopped;};
   try{
-   if(mode==='invalid'){assert.notEqual(await stopped,0);assert.match(error,/ANALYZER_APPLICATION_SOURCE_DENIED/);return stop;}
-   for(let i=0;i<100;i++){
+   if(mode==='invalid'||mode==='staging'){
+    const exited=await Promise.race([stopped,delay(25000,'timeout',{ref:false})]);
+    assert.notEqual(exited,'timeout');assert.notEqual(exited,0);
+    assert.match(error,mode==='staging'?/ANALYZER_APPLICATION_COMPOSITION_DENIED/:/ANALYZER_APPLICATION_SOURCE_DENIED/);
+    return stop;
+   }
+   const deadline=performance.now()+25000;
+   let lastHealthStatus:number|undefined;
+   while(performance.now()<deadline){
     if(child.exitCode!==null)assert.fail('selected main exited: '+(error.includes('APPLICATION_')?'source/configuration denied':'runtime failure'));
     const res=await fetch(origin+'/health',{signal:AbortSignal.timeout(350)}).catch(()=>null);
     if(res?.ok)return stop;
+    lastHealthStatus=res?.status??lastHealthStatus;
     await delay(110);
    }
-   assert.fail('local stock main did not become ready');
+   assert.fail('local stock main did not become ready ('+mode+', HTTP '+(lastHealthStatus??'unavailable')+')');
   }catch(e){await stop();throw e;}
  };
  const call=async(path:string,body:object|null)=>{
@@ -54,6 +62,7 @@ test('ordinary main without and with real operator fds; same owned API, archive 
  try{
   stop=await start('stock');const off=await call('/finance/analyzer-state',{search:''});assert.equal(off.status,200);
   assert.equal(off.value.taskProtocol,undefined);await stop();stop=undefined;
+  stop=await start('staging');await stop();stop=undefined;
   stop=await start('invalid');await stop();stop=undefined;
   stop=await start('enabled');
   const opened=await call('/finance/analyzer-state',{search:''});assert.equal(opened.status,200);assert.equal(opened.value.taskProtocol,'analyzer-task-protocol/2');

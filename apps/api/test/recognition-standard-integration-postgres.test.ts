@@ -2,7 +2,9 @@
  * no pre-enrolled request IDs, texts/modes, fixture listener or detached state API. */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import {evaluateChecks,parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
 import {createServer} from '../src/server.ts';
 import {issueRecognitionApplicationRuntime,retireRecognitionDeterministicRuntime} from '../src/analyzer-recognition-deterministic-runtime.ts';
 import {recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
@@ -118,6 +120,94 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
   const share=asArray(calc.metrics).map(asRecord).find(m=>m.metricId==='share');assert.ok(share);assert.equal(share.value,'33495');
   await shown(literal,asString(literalAnswer.text));const literalRow=await record(literal.id);
   assert.deepEqual(literalRow.receipt.calls,[]);assert.deepEqual(literalRow.files,[]);assert.deepEqual(literalRow.operations,[]);
+  const savingsFixture=parseAcceptanceFixture(readFileSync(new URL(
+   '../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url),'utf8'));
+  assert.equal(savingsFixture.sha256,'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1');
+  const schedules=savingsFixture.scenarios.filter(s=>s.id.startsWith('goal-projected-gap-'));
+  assert.equal(schedules.length,4);
+  const savedSchedules=[];
+  for(const scenario of schedules){
+   const original=scenario.turns[0]!,body=await fresh(original.text),reply=await send(paths.task,body);
+   const shownSchedule=answer(reply,body.id,'ok');
+   assert.deepEqual(evaluateChecks(reply.value,original.checks),[],scenario.id);
+   await shown(body,asString(shownSchedule.text));
+   const signed=await record(body.id);
+   assert.deepEqual([signed.files,signed.operations,signed.receipt.calls],[[],[],[]]);
+   assert.deepEqual(signed.receipt.result.staged.execution.metrics,{invocations:1,materializations:0});
+   savedSchedules.push({body,answer:shownSchedule});
+  }
+  const priceChanges=savingsFixture.scenarios.filter(s=>s.id.startsWith('goal-price-change-'));
+  assert.equal(priceChanges.length,4);
+  const interruptEdit=async(child:typeof one)=>{
+   assert.match(child.id,uuid);
+   await pg.owner.query(`CREATE FUNCTION finance.fail_test_goal_edit() RETURNS trigger LANGUAGE plpgsql
+     AS $$ BEGIN RAISE EXCEPTION 'synthetic write interrupted'; END; $$;
+     CREATE TRIGGER fail_test_goal_edit BEFORE INSERT ON finance.analyzer_message
+     FOR EACH ROW WHEN (NEW.id='${child.id}'::uuid) EXECUTE FUNCTION finance.fail_test_goal_edit()`);
+   try{
+    const interrupted=await send(paths.task,child);
+    assert.ok([409,500].includes(interrupted.status));
+    const claim=(await pg.owner.query('SELECT state,execution_token FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',
+     [h.enrollment.scope.ownerId,child.id])).rows[0];
+    assert.deepEqual(claim,{state:'pending',execution_token:null});
+    assert.equal(await record(child.id),undefined);
+   }finally{
+    await pg.owner.query('DROP TRIGGER fail_test_goal_edit ON finance.analyzer_message; DROP FUNCTION finance.fail_test_goal_edit()');
+   }
+  };
+  const savedChanges=[];
+  for(const scenario of priceChanges){
+   const [original,edit]=scenario.turns;
+   assert.ok(original&&edit&&scenario.turns.length===2);
+   const parent=await fresh(original.text),opening=await send(paths.task,parent);
+   answer(opening,parent.id,'ok');
+   assert.deepEqual(evaluateChecks(opening.value,original.checks),[],scenario.id);
+   const child={...parent,id:randomUUID(),text:edit.text};
+   const outsider=await send(paths.task,child,foreignCookie);
+   assert.equal(outsider.status,403);
+   if(scenario.variant==='baseline'){
+    await interruptEdit(child);
+    const other={...child,id:randomUUID(),text:'Рассчитай 12% от 100 рублей'};
+    const competing=await send(paths.task,other);
+    assert.equal(competing.status,409);
+    assert.equal(competing.value.code,'AI_REQUEST_IN_PROGRESS');
+   }
+   const result=await send(paths.task,child),displayed=answer(result,child.id,'ok');
+   assert.deepEqual(evaluateChecks(result.value,edit.checks),[],scenario.id);
+   const signed=await record(child.id);
+   assert.deepEqual([signed.files,signed.operations,signed.receipt.calls],[[],[],[]]);
+   assert.equal(signed.receipt.result.savingsTargetEdit.descriptor.parent.head,parent.id);
+   assert.equal(signed.answer.calculation,undefined);
+   savedChanges.push({body:child,answer:displayed});
+  }
+  const missingHorizon='Рассчитай необходимый взнос: цель накопления: 120000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых';
+  const goal=await fresh(missingHorizon);
+  const pending=await send(paths.task,goal);
+  assert.equal(pending.status,200,JSON.stringify(pending.value));
+  assert.equal(asRecord(asRecord(pending.value.answer).notice).code,'ANALYZER_SAVINGS_HORIZON_REQUIRED');
+  assert.equal(asRecord(pending.value.result).planDigest,null);
+  const wrongGoal={...goal,id:randomUUID(),text:'Срок кредита 12 месяцев'};
+  assert.equal((await send(paths.task,wrongGoal)).status,409);
+  assert.equal(await record(wrongGoal.id),undefined);
+  const completeGoal={...goal,id:randomUUID(),text:'Срок накопления 12 месяцев'};
+  const readyGoal=answer(await send(paths.task,completeGoal),completeGoal.id,'ok');
+  const goalCalculation=asRecord(readyGoal.calculation);
+  assert.equal(goalCalculation.kind,'savings_goal');
+  assert.equal(asRecord(goalCalculation.input).months,12);
+  assert.deepEqual(asArray(goalCalculation.rows).at(-1),{month:12,amountMinor:'1000000',closingMinor:'12000000'});
+  const unrelatedEdit={...completeGoal,id:randomUUID(),text:'Теперь цель 60000 рублей'};
+  assert.equal((await send(paths.task,unrelatedEdit)).status,409);
+  assert.equal(await record(unrelatedEdit.id),undefined);
+  assert.deepEqual(answer(await send(paths.task,completeGoal),completeGoal.id,'ok',true),readyGoal);
+  const partialGoal=await fresh('Посчитай 12% от 100 рублей; отдельно: '+missingHorizon);
+  const partial=await send(paths.task,partialGoal);
+  assert.equal(partial.status,200,JSON.stringify(partial.value));
+  assert.equal(asRecord(partial.value.result).status,'partial');
+  assert.equal(asRecord(partial.value.result).understandingCalls,0);
+  const lines=asString(asRecord(partial.value.answer).text).split('\n');
+  assert.equal(lines.length,2);
+  assert.match(lines[0]!,/12,00\s*₽/u);
+  assert.match(lines[1]!,/не указан срок накопления/u);
   const feb=await fresh('Покажи сумму расходов за февраль 2024 года');
   const uncovered=await send(paths.task,feb);
   if(uncovered.status===200){
@@ -141,6 +231,20 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
   await stop();stop=undefined;const cold=await h.openProvider();assert.notEqual(cold,h.provider);stop=await start(cold);
   await shown(two,display);assert.deepEqual(answer(await send(paths.task,two),two.id,'planless',true),c);
   assert.deepEqual(await record(two.id),comparison);
+  for(const saved of savedSchedules){
+   assert.deepEqual(answer(await send(paths.task,saved.body),saved.body.id,'ok',true),saved.answer);
+   await shown(saved.body,asString(saved.answer.text));
+  }
+  for(const saved of savedChanges){
+   const replay=await send(paths.task,saved.body);
+   assert.deepEqual(answer(replay,saved.body.id,'planless',true),saved.answer);
+   const current=await state(saved.body);
+   assert.equal(current.status,200);
+   const chat=asArray(current.value.chats).map(asRecord).find(c=>c.id===saved.body.chatId);
+   const child=asArray(chat?.messages).map(asRecord).find(m=>m.id===saved.body.id);
+   assert.equal(asRecord(child?.recognitionDisplay).kind,'current_verified');
+   assert.deepEqual(child?.answer,saved.answer);
+  }
   // Source withdrawal does NOT edit/delete the financial rows or the stored transcript directly.
   await h.revokeMarch();await h.assertJanuaryStillCertified(cold);
   const withdrawn=await state(two);
@@ -150,6 +254,18 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
   assert.doesNotMatch(JSON.stringify(withdrawn.value),protectedAmounts);
   const stale=await send(paths.task,two);assert.ok([404,409].includes(stale.status));assert.doesNotMatch(JSON.stringify(stale.value),protectedAmounts);
   assert.deepEqual(answer(await send(paths.task,one),one.id,'ok',true),j);await shown(one,asString(j.text));
+  const retiredParent=await fresh(priceChanges[0]!.turns[0]!.text);
+  answer(await send(paths.task,retiredParent),retiredParent.id,'ok');
+  const retiredEdit={...retiredParent,id:randomUUID(),text:priceChanges[0]!.turns[1]!.text};
+  await interruptEdit(retiredEdit);
+  assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
+   [h.enrollment.scope.ownerId,retiredParent.id])).rowCount,1);
+  const denied=await send(paths.task,retiredEdit);
+  assert.equal(denied.status,409);
+  assert.equal(denied.value.code,'AI_REQUEST_CANCELLED');
+  assert.equal(await record(retiredEdit.id),undefined);
+  assert.equal((await pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',
+   [h.enrollment.scope.ownerId,retiredEdit.id])).rows[0]?.state,'cancelled');
   assert.deepEqual(await finance(),before,'no financial data change, charge, attempt or reserve');
  }finally{await stop?.();}
 });

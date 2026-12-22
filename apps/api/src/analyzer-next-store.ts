@@ -149,6 +149,7 @@ type RecognitionDispatchRuntime = Readonly<{
  * The transport has no provider, fixture scope or credential. */
 export const deterministicRecognitionOperations = Object.freeze({
  allowFreshCalculatorTopic:true,
+ writeSavingsSchedule:true,
  writeDepositCapitalizationEdit:true,
  writePercentageBaseEdit:true,
  writeLoanTermsClarification:true,
@@ -471,10 +472,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   proof.mode==='percentage_history_difference'?historyModule?.recognitionPercentageHistoryLive(proof,source):
   proof.mode==='percentage_base_edit'?percentageModule?.recognitionPercentageEditLive(proof,source):depositModule?.recognitionDepositEditLive(proof,source);
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
- const selectedEdit=!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
+ const writesApplicationSavingsEdit=!!applicationArchive&&!!finalSession&&transport?.certificate===null&&recognitionOriginalPreserved;
+ const applicationEdit=writesApplicationSavingsEdit&&body.text.length<=240?
+  (await import('./analyzer-recognition-savings-target-edit.ts')).potentialRecognitionSavingsTargetEdit(body.text):false;
+ const selectedEdit=applicationEdit||!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
   transport.savingsTargetEditFixtureRequestId===body.id;
  const editLane=selectedEdit?
-  (await import('./analyzer-recognition-savings-target-edit-admission.ts')).recognitionSavingsTargetEditAdmission(scope,key):undefined;
+  (await import('./analyzer-recognition-savings-target-edit-admission.ts')).recognitionSavingsTargetEditAdmission(
+   scope,key,applicationEdit?reader:undefined):undefined;
  let editAdmission:RecognitionSavingsTargetEditAdmission|undefined;
  const plannedBridge=selectedPlanned?await import('./analyzer-recognition-obligation-list-bridge.ts'):undefined;
  const fixture=selectedPlanned?await import('./analyzer-recognition-obligation-list-synthetic-capability.ts'):undefined;
@@ -852,10 +857,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     dataRevision:stale.expected.dataRevision,erasureRevision:stale.expected.erasureRevision,accessRevision:stale.expected.accessRevision,
     globalRevision:stale.expected.globalRevision,timezone:stale.expected.timezone}):null,stale?.anchor??null,stale?.start??null,lane]);
  const retireStaleEdit=async(db:PoolClient,id:string)=>{
-  // Never run this cleanup from an ordinary Legacy request/claim.
-  if(!publication||!recognition||provider?.environment!=='test')return false;
+  if(!publication||!recognition||(!writesApplicationSavingsEdit&&provider?.environment!=='test'))return false;
   const {retireStaleSavingsTargetEditLocked}=await import('./analyzer-recognition-savings-target-edit-pending.ts');
-  return retireStaleSavingsTargetEditLocked(db,scope,id,key,transport?.savingsTargetEditFixtureRequestId===undefined);
+  return retireStaleSavingsTargetEditLocked(db,scope,id,key,
+   !writesApplicationSavingsEdit&&transport?.savingsTargetEditFixtureRequestId===undefined,
+   writesApplicationSavingsEdit?reader:undefined);
  };
  try{
   const claim=await within(async db=>{
@@ -1468,14 +1474,13 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // Reject a revoked target before it can fall through to ordinary topic
     // recognition or silently replace the still-authenticated question.
     if(!sameClarificationBasis||!pgRevision(expected.erasureRevision))return fail('AI_STATE_CHANGED');
-    if(!body.text.includes(':'))return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
     expected.clarificationProtocol=gap.pending.version;
    }
    if(gap&&sameClarificationBasis){
     // Per-chat advisory and workspace locks are both held. The durable
     // challenge includes the exact active head, MAC and target digest.
     expected.clarificationTargetDigest=gap.digest;
-    if(body.text.includes(':'))
+    if(isStrictCalculatorProtocol(gap.pending.version)||body.text.includes(':'))
      admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,gap.originalLength,gap.originalBasis,expected,input,cycle.anchorExact,cycle.startExact);
    }
    if(selectedSectionEdit||selectedSectionRestore){
@@ -1926,7 +1931,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const target=previous&&reader!.calculatorGapFromPublication(previous);
     if(!target||target.digest!==expected.clarificationTargetDigest||
       expected.clarificationProtocol!==(isStrictCalculatorProtocol(target.pending.version)?target.pending.version:undefined))return fail('AI_STATE_CHANGED');
-    if(body.text.includes(':'))admissionSource=await bindAdmittedCalculatorReply(db,target.pending,target.originalLength,target.originalBasis,expected,
+    admissionSource=await bindAdmittedCalculatorReply(db,target.pending,target.originalLength,target.originalBasis,expected,
       claim.row.input,claim.row.anchorExact,claim.row.periodExact);
    }
    if(requiresStrictCalculatorReply&&!admissionSource?.completion)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');

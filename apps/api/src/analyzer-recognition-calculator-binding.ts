@@ -1494,7 +1494,7 @@ export function proveRecognitionSavingsHorizonLiteral(source:RecognitionExtracti
       !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_savings_horizon_source');
   const goal=owners.get(savingsGoal)!;
   return proposeRecognitionLiteral(source,{frame:source.frame,executionKey:goal.key,variant:goal.variant,
-    path:['savings.months'],mode:'hypothesis'},budget);
+    path:['savings.months'],mode:'hypothesis'},budget,{allowSpaceSeparator:true});
 }
 
 export type RecognitionLoanRateCadenceSourceProof = Readonly<{

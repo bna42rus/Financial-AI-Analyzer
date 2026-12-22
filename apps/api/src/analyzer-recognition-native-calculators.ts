@@ -99,8 +99,8 @@ export function recognitionNativeCalculatorVariant(d: RecognitionExecution, vari
   return c && c.variant === variant ? c : undefined;
 }
 
-// Not a member of the ordinary capability table. The authenticated synthetic
-// HTTP lane may resolve this singleton only after its whole-source proof.
+// The savings schedule requires a whole-source proof or an authorized
+// target edit. Callers above the generic capability table enforce that proof.
 const makeSavingsScheduleFixtureCapability = () => recognitionNativeCapability({
   owner: 'savings_schedule', subject: 'savings', operation: 'savings_schedule', label: 'График накоплений',
   displayOnly: true, renderer: withAssumptions,

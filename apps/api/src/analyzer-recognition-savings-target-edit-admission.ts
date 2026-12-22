@@ -38,8 +38,9 @@ const closed=(error:unknown)=>error instanceof RecognitionWorkLimit||error insta
  * store's workspace lock. C10 additionally checks its request lease and CAS.
  * No arbitrary parent ID, preverified caller JSON, dispatch or persistence.
  */
-export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8Array){
- const scope=Object.freeze({...boundScope}),reader=recognitionPublicationReader(scope,key);
+export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8Array,
+ activeReader?:Pick<ReturnType<typeof recognitionPublicationReader>,'readPublicationHead'>){
+ const scope=Object.freeze({...boundScope}),reader=activeReader??recognitionPublicationReader(scope,key);
  const issued=new WeakMap<RecognitionSavingsTargetEditAdmission,Readonly<{prepared:PreparedRecognitionSavingsTargetEdit;
    source:RecognitionExtractionSource;sourceDigest:string;basisDigest:string;parentBasisDigest:string}>>();
 

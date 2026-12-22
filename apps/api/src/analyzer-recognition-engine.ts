@@ -150,6 +150,7 @@ type Runtime = Readonly<{
   credentials: Readonly<{ apiKey: string }>;
   countTokens: RecognitionCoordinatorPorts<object>['countTokens'];
   beforePublication?: () => Promise<void>;
+  writeSavingsSchedule?:true;
   writeSavingsHorizonClarification?:true;
   writeExplicitRelativeCivilComparison?:true;
   writeProtectedLedgerViews?:true;
@@ -277,7 +278,7 @@ export function createRecognitionHttpTestRuntime(
   const runtime = Object.freeze({ certificate, fetcher, credentials: Object.freeze({ apiKey: 'synthetic-recognition-no-network' }), countTokens, beforePublication,
     ...(otherOptions?.writeSavingsHorizonClarification===true?{writeSavingsHorizonClarification:true as const}:{}),
     ...(otherOptions?.writeDepositCapitalizationEdit===true?{writeDepositCapitalizationEdit:true as const}:{}),
-    ...(deterministicOperations?{writePercentageBaseEdit:true as const}:{}),
+    ...(deterministicOperations?{writePercentageBaseEdit:true as const,writeSavingsSchedule:true as const}:{}),
     ...(otherOptions?.writeSharedLoanSchemes===true?{writeSharedLoanSchemes:true as const}:{}),
     ...(otherOptions?.writeProtectedLedgerViews===true?{writeProtectedLedgerViews:true as const}:{}),
     ...(otherOptions?.writeCategoryComparisonView===true?{writeCategoryComparisonView:true as const,writeProtectedLedgerViews:true as const}:{}),
@@ -750,7 +751,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   if(depositEdit&&((depositEdit.mode==='deposit_capitalization_edit'?runtime.writeDepositCapitalizationEdit:runtime.writePercentageBaseEdit)!==true||
     runtime.certificate!==null))throw new HttpError(409,'AI_STATE_CHANGED');
   const savingsScheduleFixtureSelected = runtime.savingsScheduleFixtureRequestId === requestId;
-  const savingsTargetEdit = runtime.savingsTargetEditFixtureRequestId === requestId ? context.savingsTargetEdit : undefined;
+  const permitsSavingsSchedule = savingsScheduleFixtureSelected || runtime.writeSavingsSchedule===true;
+  const savingsTargetEdit = application || runtime.savingsTargetEditFixtureRequestId === requestId ? context.savingsTargetEdit : undefined;
   let source: RecognitionExtractionSource | undefined;
   let proofs: Meaning[] = [];
   let clarification: RecognitionPendingCalculatorClarification | null = null;
@@ -790,7 +792,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
       (p.mode !== 'hypothetical_savings_schedule' ||
-        savingsScheduleFixtureSelected && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
+        permitsSavingsSchedule && verifyRecognitionSavingsScheduleSource(p,source!,context.basis,p.expectedTask)) &&
       (p.mode !== 'savings_target_edit' || !!savingsTargetEdit?.matchesNode(source!,p.node)) &&
       (p.mode !== 'quarter_coverage' || isIssuedRecognitionQuarterCoverage(p,source!)) &&
       (p.mode !== 'matched_civil_months' && p.mode!=='explicit_closed_relative_periods' || isIssuedRecognitionCertifiedCivilComparison(p,source!)) &&
@@ -831,7 +833,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (proofs.length===1||isJointPurchaseStat(p)))??null,
     ()=>proofs.length===1&&proofs[0]?.mode==='physical_flow'?proofs[0]:null,
     stepId=>proofs.find((p):p is RecognitionWeekpartLeaf=>p.mode==='weekpart'&&p.node.id===stepId)??null);
-  const savingsSchedulePort = savingsScheduleFixtureSelected || savingsTargetEdit ? resolveRecognitionSavingsScheduleFixture : undefined;
+  const savingsSchedulePort = permitsSavingsSchedule || savingsTargetEdit ? resolveRecognitionSavingsScheduleFixture : undefined;
   const calculator = recognitionCalculatorExecutionPorts(savingsSchedulePort,undefined,(id,output,active)=>
     loanResult?.status==='proven'&&active===plan&&sourceProofCurrent()&&loanResult.node.id===id&&loanResult.output.output===output&&
     active.bindings.length===0&&active.nodes.length===1&&active.plan.steps.length===1&&
@@ -862,6 +864,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     extract: requireSource,
     bind: async (sourceReceipt, frame, budget) => {
+      const freshSchedule = !context.requiresStrictCalculatorReply && frame.basis.checkpointHead===null &&
+        frame.basis.checkpointMac===null && frame.basis.clarificationTargetDigest===undefined &&
+        frame.basis.clarificationProtocol===undefined;
+      const schedule = permitsSavingsSchedule && freshSchedule && source &&
+        (savingsScheduleFixtureSelected || source.evidence.lexical.some(token=>token.kind==='operation'&&token.key==='savings_schedule'))
+        ? proveRecognitionSavingsScheduleSource(source,frame.basis,budget) : null;
       if(depositEdit){
         if(!source||!exactEditLive(depositEdit,source))return refused();
         proofs=[depositEdit];
@@ -950,12 +958,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const local=bindRecognitionCalculatorQuery(source,frame.basis,budget);
         if(local.status==='proven'&&local.node.operation==='deposit')proofs=[local];
         else if(local.status==='unresolved')depositIntent=proveRecognitionDepositIntentOffer(source,frame.basis,budget);
-      }else if (savingsScheduleFixtureSelected) {
-        // This synthetic request does not borrow a pending clarification,
-        // ledger values, model, or any other route on failed source proof.
-        if (context.requiresStrictCalculatorReply || frame.basis.checkpointHead!==null || frame.basis.checkpointMac!==null ||
-          frame.basis.clarificationTargetDigest!==undefined || frame.basis.clarificationProtocol!==undefined) return refused();
-        const schedule = source && proveRecognitionSavingsScheduleSource(source, frame.basis, budget);
+      }else if (schedule || savingsScheduleFixtureSelected) {
+        if (!freshSchedule) return refused();
         if (schedule) proofs = [schedule];
       } else if (source && isIssuedRecognitionExtractionSource(source)) {
         const issuedSource = source;
@@ -1524,7 +1528,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       } else answer=answerFrom(staged,dispatched,proofs);
       // Fail closed rather than guarantee a replayable partial or secondary
       // output for this lane. The ordinary store still checks its live CAS.
-      if (savingsScheduleFixtureSelected &&
+      if ((savingsScheduleFixtureSelected || proofs[0]?.mode==='hypothetical_savings_schedule') &&
           (dispatched || transactions.size || files.size || (proofs.length &&
            (!sourceProofCurrent() || plan?.bindings.length !== 0 || staged.execution?.status !== 'ok' ||
             staged.execution.metrics.invocations !== 1 || staged.execution.metrics.materializations !== 0 ||

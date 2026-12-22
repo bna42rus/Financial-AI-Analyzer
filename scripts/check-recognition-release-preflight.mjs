@@ -16,17 +16,17 @@ const contracts = Object.freeze({
   'plan.schema.json': '2ac4430b29a3a53baa36753c219a613490328c772cef731c4cf30f78a24801ee',
   'request-byte-policy.json': '6d5c4b0c519281a5a79eed0fcf982624371248f51d09aa6f08b2537bc2125e70',
 });
-// Reviewed route selection only. Ordinary main does not supply Recognition
-// authority; explicit composition uses a disposable loopback DB, and a
-// synthetic-owner permit requires TEST. These pins cannot attest feature,
-// model, source or release readiness; all release gates below stay closed.
+// Reviewed bootstrap only. The CLI's operator archive is limited to local
+// development with inherited descriptors and an isolated PostgreSQL role.
+// The synthetic-owner permit still requires TEST. Release gates remain closed.
 const auditedBoot = Object.freeze({
-  'apps/api/src/main.ts': 'd8480e73b917b5fce835c0fcc336b27212490c0c602e42af16cc29ad952f3fc3',
-  'apps/api/src/server.ts': 'af3cb879e7d067b6a396e3d8f1b3e4cea903fa6d3ab4d75ef21ce78b16cfcc26',
+  'apps/api/src/main.ts': '1df6e52b45f560226c74b6c462788b595e33755c9dfaad17bc3b63915878ba30',
+  'apps/api/src/server.ts': '8658d53367cb9e524e82783530984d2556a3c0a881db91a055bec159a9f8bf64',
   'apps/api/src/analyzer-next-config.ts': '87f7d483d261c422f4d536ebeb9ccc25089851da95a28afb3fcf5d7dfea1ea85',
+  'apps/api/src/analyzer-recognition-application-startup.ts': '96f1bcb0b8f91cb680e18d130c5940702fb4eeb47f281bf7c27183f2498559ff',
   'apps/api/src/analyzer-recognition-local-composition.ts': '5d59cc1a5d54990fc459f1346b89a54e52a8c68ed58d050dd3584e6756366998',
   'apps/api/src/analyzer-recognition-local-policy.ts': '5624a1b86ddc2fbcaf5616f269109466fc4241645ba66707c42496f9ebd799bf',
-  'apps/api/src/analyzer-recognition-deterministic-runtime.ts': '08f33c097510fa8c60c77169351fce08138a9495906ab1279da006547b43a84f',
+  'apps/api/src/analyzer-recognition-deterministic-runtime.ts': 'ea13e0876aafc8d5d600bd79b848dd91c88bb6b92558a39747bff5a63a9bff66',
 });
 
 const unsatisfiedAdmissions = Object.freeze([

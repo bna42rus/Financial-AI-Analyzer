@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {recognitionOperatorReport} from './check-recognition-release-preflight.mjs';
 
 const names=['implementation-manifest.json','registry-v11.json','model-prompt-v11.md','semantic.schema.json','plan.schema.json','request-byte-policy.json'];
-const boot=['main','server','analyzer-next-config','analyzer-recognition-local-composition',
+const boot=['main','server','analyzer-next-config','analyzer-recognition-application-startup','analyzer-recognition-local-composition',
   'analyzer-recognition-local-policy','analyzer-recognition-deterministic-runtime'].map(file=>'apps/api/src/'+file+'.ts');
 const pins=names=>names.map(file=>({file,matches:true}));
 const exact={expectedSha:'1'.repeat(40),head:'1'.repeat(40),tree:'2'.repeat(40),clean:true,packageStatus:'match',

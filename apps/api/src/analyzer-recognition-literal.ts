@@ -413,17 +413,28 @@ export function proposeRecognitionFiniteRubleAmountAt(source:RecognitionExtracti
   }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }
 
-/** Entire explicit label:value assignment. Preserve strict whole-input legacy API.
- * Neither a proposed literal nor its subexpression is an executable task. */
+/** Entire labeled assignment. The protocol may allow a space after the complete
+ * dictionary label. Scalar proposals do not authorize execution. */
 export function proposeRecognitionLiteral(source: RecognitionExtractionSource,
-  destination: Destination, budget: RecognitionWorkBudget) {
+  destination: Destination, budget: RecognitionWorkBudget, {allowSpaceSeparator=false}={}) {
   if (!isIssuedRecognitionExtractionSource(source)) return unresolved('unissued_source');
   const { text, syntax, lexical } = source.evidence;
   const colon = text.indexOf(':');
-  if (colon < 1 || colon !== text.lastIndexOf(':') || syntax.length || destination.path.length!==1) return unresolved('not_one_assignment');
+  if (colon===0 || colon!==text.lastIndexOf(':') || (colon<0&&!allowSpaceSeparator) ||
+      syntax.length || destination.path.length!==1) return unresolved('not_one_assignment');
   try {
     budget.tick(text.length);
-    const label = trim(text, 0, colon), rhs = trim(text, colon + 1, text.length);
+    let split=colon;
+    if(colon<0){
+      const whole=trim(text,0,text.length);
+      for(const token of lexical){
+        budget.tick();
+        if(!token.quoted&&token.kind==='parameter'&&token.start===whole.start&&token.end<whole.end&&
+           horizontal.test(text[token.end]!))split=Math.max(split,token.end);
+      }
+      if(split<=whole.start)return unresolved('not_one_assignment');
+    }
+    const label = trim(text, 0, split), rhs = trim(text, colon<0?split:colon+1, text.length);
     const labels = new Set<string>();
     for (const lex of lexical) {
       budget.tick();

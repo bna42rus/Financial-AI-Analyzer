@@ -51,6 +51,11 @@ const forms=[
  new RegExp(`^(?<edit>измени(?:те)?|замени(?:те)?|поменяй(?:те)?) ${changedRole} на (?<rhs>.+)$`,'du'),
  new RegExp(`^(?<edit>пусть) ${role} будет (?<rhs>.+)$`,'du'),
 ];
+export function potentialRecognitionSavingsTargetEdit(text:string){
+ if(text.length>240)return false;
+ const {value}=foldRecognitionText(text);
+ return forms.some(form=>form.test(value));
+}
 export function proveRecognitionSavingsTargetEditSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
  if(!isIssuedRecognitionExtractionSource(source)||!pinnedRegistry(basis)||basis.globalScope!=='unfiltered'||
   !recognitionHasUnfilteredLedgerScope(basis)||source.frame.basisDigest!==recognitionDigest(basis))return null;

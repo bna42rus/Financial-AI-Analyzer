@@ -192,9 +192,12 @@ test('missing is not unknown, invalid, ambiguous, present, out-of-scope or a dif
 });
 
 test('the design reply proves a single exact month literal, never a completion or an edit',()=>{
- for(const [text,expected] of [
-  ['Срок накопления: 1 месяц','1'],['Горизонт накопления: двенадцать месяцев','12'],
-  ['Срок накопления: 600 месяцев','600'],
+ for(const [text,expected,label] of [
+  ['Срок накопления: 1 месяц','1','Срок накопления'],
+  ['Горизонт накопления: двенадцать месяцев','12','Горизонт накопления'],
+  ['Срок накопления: 600 месяцев','600','Срок накопления'],
+  ['Срок накопления 12 месяцев','12','Срок накопления'],
+  ['Горизонт накопления шесть месяцев','6','Горизонт накопления'],
  ] as const){
   const source=issued(text), result=proveRecognitionSavingsHorizonLiteral(source,baseline,budget());
   assert.equal(result.status,'literal_proposal',text);
@@ -203,7 +206,7 @@ test('the design reply proves a single exact month literal, never a completion o
   assert.deepEqual(result.frame,source.frame);
   assert.equal(Object.hasOwn(result,'node'),false);
   assert.equal(Object.hasOwn(result,'draft'),false);
-  assert.equal(text.slice(result.spans.label.start,result.spans.label.end),text.split(':')[0]);
+  assert.equal(text.slice(result.spans.label.start,result.spans.label.end),label);
  }
  for(const bad of [
   '12 месяцев','Да','Срок: 12 месяцев','Срок вклада: 12 месяцев','Срок кредита: 12 месяцев',
@@ -213,6 +216,8 @@ test('the design reply proves a single exact month literal, never a completion o
   'Срок накопления: 12 месяцев; цель накопления: 200000 рублей',
   'Срок накопления: «12 месяцев»','Срок накопления: не 12 месяцев',
   'Срок накопления: 12 месяцев; переведи 1000 рублей',
+  'Срок кредита 12 месяцев','Срок накопления 1 год','Срок накопления 12–13 месяцев',
+  'Срок накопления 12 месяцев; измени цель','Срок накопления12 месяцев',
  ])assert.equal(proveRecognitionSavingsHorizonLiteral(issued(bad),baseline,budget()).status,'unresolved',bad);
  const reply=issued('Срок накопления: 12 месяцев');
  assert.equal(proveRecognitionSavingsHorizonLiteral(reply,{...baseline,chatEpoch:'different'},budget()).status,'unresolved');
