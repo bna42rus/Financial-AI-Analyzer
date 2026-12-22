@@ -361,6 +361,34 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
    assert.equal(wrong.statusCode,409,wrong.body);assert.equal(wrong.json().answer,undefined);
   });
 
+  await t.test('a downstream scalar edit keeps its named inputs and signed origin',async()=>{
+   const initial={...await open(),id:randomUUID(),text};
+   const root=await call('/finance/analyzer-task',initial);
+   assert.equal(root.statusCode,200,root.body);
+   for(const changed of ['В разделе 2: начальная сумма 200000 рублей','В разделе 3: исходная сумма 200000 рублей']){
+    const denied=await call('/finance/analyzer-task',{...initial,id:randomUUID(),text:changed});
+    assert.equal(denied.statusCode,409,denied.body);
+   }
+   const child={...initial,id:randomUUID(),text:'В разделе 3: процент 25%'};
+   const observe=await beginLocalRecognitionHttpObservation(owner,actor,child);
+   const edited=await call('/finance/analyzer-task',child);
+   assert.equal(edited.statusCode,200,edited.body);
+   const report=edited.json().answer.report,original=root.json().answer.report;
+   assert.deepEqual(report.sections.slice(0,2),original.sections.slice(0,2));
+   const share=report.sections[2].calculation;
+   assert.deepEqual(share.input,{kind:'percentage',baseRubles:'102000',percent:'25'});
+   assert.equal(share.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'2550000');
+   const evidence=await observe(edited,stages.get(child.id));
+   assert.deepEqual(evidence.evidence.execution?.metrics,{invocations:3,materializations:2});
+   assert.equal(evidence.financialBeforeHash,evidence.financialAfterHash);
+   const replay=await call('/finance/analyzer-task',child,readerServer);
+   assert.equal(replay.statusCode,200,replay.body);
+   assert.deepEqual(replay.json().answer,edited.json().answer);
+   const restored=await call('/finance/analyzer-task',{...initial,id:randomUUID(),text:'Вернись к отчёту t1'});
+   assert.equal(restored.statusCode,200,restored.body);
+   assert.deepEqual(restored.json().answer.report,original);
+  });
+
   const raced={...await open(),id:randomUUID(),text};
   assert.equal((await call('/finance/analyzer-task',raced)).statusCode,200);
   beforeCommit=async()=>{await owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE user_id=$1 AND id=$2",[actor,raced.id]);};

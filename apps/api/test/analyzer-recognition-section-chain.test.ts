@@ -187,8 +187,25 @@ test('current section edits rebuild a monetary DAG with one physical parameter a
  assert.equal(scaledText.slice(scale.start,scale.end),'млн');assert.equal(scale.atom.normalization,'explicit_single_money_scale_v1');
  assert.deepEqual(scaled.nodes.slice(1),root.nodes.slice(1));
 
+ for(const [text,index,key,value,expectedShare] of [
+  ['В разделе 2: срок накопления 6 месяцев',1,'savings.months','6','1020000'],
+  ['В разделе 3: процент 25%',2,'scenario.percent','25','2550000'],
+ ] as const){
+  const source=make(text,editBasis,'section-'+index);
+  const edited=extendRecognitionSectionChainEdit(source,editBasis,root,pin,planParent,budget());assert.ok(edited,text);
+  assert.deepEqual(edited.nodes.map(n=>n.parameters),root.nodes.map((n,i)=>i===index?{...n.parameters,[key]:value}:n.parameters));
+  assert.ok(edited.obligations.every(o=>o.atom.branch===edited.nodes[index]!.id&&o.atom.role===key));
+  const runner={...ports,...recognitionSectionChainPorts(edited)};
+  const built=await compileRecognitionPlan({...source.frame,basis:editBasis,nodes:edited.nodes,bindings:edited.links.map(l=>l.binding)},runner,budget());
+  assert.ok(built.envelope);
+  const calculated=await executeRecognitionPlan(built.envelope,runner,budget());
+  assert.deepEqual(calculated.metrics,{invocations:3,materializations:2});
+  assert.equal(getValue(calculated,'t3'),expectedShare);
+ }
  for(const wrong of ['В разделе 2: сумма вклада 200000 рублей','В разделе 1: сумма вклада 200000 долларов',
-  'В разделе 1: ставка вклада 12%','В разделе 1: срок вклада 601 месяц','В разделе 1: сумма вклада 0 рублей']){
+  'В разделе 1: ставка вклада 12%','В разделе 1: срок вклада 601 месяц','В разделе 1: сумма вклада 0 рублей',
+  'В разделе 2: начальная сумма 200000 рублей','В разделе 3: исходная сумма 200000 рублей','В разделе 4: процент 15%',
+  'В разделе 2: ставка накоплений 12%','В разделе 3: процент 10%','В разделе 2: цель накопления 200000 рублей']){
   assert.equal(extendRecognitionSectionChainEdit(make(wrong,editBasis,'x'),editBasis,root,pin,planParent,budget()),null,wrong);
  }
  assert.equal(extendRecognitionSectionChainEdit(make(text,editBasis,'scope-collision',[{name:'вклада',id:'account',role:'account'}]),
