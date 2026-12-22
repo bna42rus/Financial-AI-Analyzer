@@ -4,6 +4,7 @@
 
 ## Текущая передача Dot
 
+- Текущий код `66029799d07c83a4b9493dea2372377f6d7d7850` продолжает объединённый Dot `5e288de3a6e6e3cab05a8376468a7447e78082e2`. Добавлены пять расчётов по явно указанным условиям и общий разбор точной даты. Прошли строгий TypeScript, 35 целевых проверок и 6 групп штатного HTTP/PostgreSQL. Новых миграций в этом продолжении нет. Для оставшихся 24 пар используй [реестр R11](r11-completion-status.md#расчётные-владельцы-фактическая-граница-нового-c04c09).
 - Ветка `feature/analyzer-r11-independent-composition-20261205`. Опубликованный подтверждённый промежуточный блок `69ab22a3f47d1f666944961ba72f54889891c4f5` соответствует exact tree `0d7f5c5af22b93b2a40377b9e749ecbc5ae02b7b`, 185/185 full HTTP/PG на локальном `326426e3`. Следующие отдельные изменения и их фактические проверки перечислены в [r11-completion-status.md](r11-completion-status.md#проверка-и-продолжение-передачи-codex-от-8fd51936-22-декабря); смотреть актуальный опубликованный HEAD прежде чем продолжать. Для второго опубликованного блока `f4634e47` миграция не нужна. Следующий кандидат D70 содержит совместимую `0078_analyzer_semantic_outer_claim.sql` и проверяет точный состав схемы перед затратным маршрутом. Не устанавливать её вне согласованного релиза; объединённые проверки пока обязательны.
 - B077 штатный supplementary signed observer доступен из того же плана через `--stock-savings`. 20/20 исходных ходов и 460/460 predicates отмечены отдельно, без перевода общей 10A в PASS. `--special-inventory` сопоставляет прежние зарегистрированные special drivers с оригиналами, но не присваивает им Recognition credit.
 - Новый C07 для явно заданных гипотетических условий, защищённое повторное чтение, пакетные правки и точные типизированные денежные/месячные связи требуют повторного объединённого прогона на закреплённом SHA/tree. Технический допуск остаётся BLOCKED. Только один локальный транспорт, ни реальных провайдеров, ни Timeweb/10B без действующих разрешений.
@@ -36,7 +37,10 @@ node scripts/check-recognition-10b-public-prelaunch.mjs --sha "$sha" --tree "$tr
     test/analyzer-recognition-formula.test.ts test/analyzer-recognition-branch-isolation.test.ts \
     test/analyzer-recognition-reference.test.ts
   node --import tsx --test test/analyzer-recognition-section-chain-postgres.test.ts
-  node --import tsx --test test/analyzer-recognition-loan-rate-cadence.test.ts
+  node --import tsx --test test/analyzer-recognition-native-calculators.test.ts \
+    test/analyzer-recognition-loan-rate-cadence.test.ts test/analyzer-recognition-cash-schedule.test.ts \
+    test/analyzer-statement-calendar-proof.test.ts
+  node --import tsx --test test/recognition-financial-scenarios-postgres.test.ts
   node --import tsx --test --test-name-pattern 'formula|R38|A09-10|modeled savings schedules' \
     test/analyzer-recognition-http-postgres.test.ts
   node --import tsx --test test/recognition-standard-integration-postgres.test.ts
