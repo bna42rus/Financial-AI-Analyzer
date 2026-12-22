@@ -1,7 +1,6 @@
 import { parseMoneyLiteral } from '../../../packages/analyzer/src/money-literals.ts';
 import { cashScheduleLexical } from '../../../packages/analyzer/src/next/cash-schedule-lexical.ts';
-import { recognitionExplicitCivilCandidates } from './analyzer-recognition-civil-range.ts';
-import { dateFact } from '../../../packages/finance-core/src/model.ts';
+import { recognitionExplicitDayAt } from './analyzer-recognition-civil-range.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { foldRecognitionText } from './analyzer-recognition-extraction.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
@@ -53,20 +52,8 @@ function proveCashScheduleSource(source:RecognitionExtractionSource,budget:Recog
     return {start:a,end:b};
   };
   const date=(a:number,b:number):Value|null=>{
-    const token=value.slice(a,b),span=sourceSpan(a,b);
-    if(/^\d{4}-\d{2}-\d{2}$/u.test(token)){
-      if(token.startsWith('0000-')||text.slice(span.start,span.end)!==token)return null;
-      try{dateFact({precision:'day',date:token});}catch{return null;}
-      return {...span,value:token};
-    }
-    // A named day owns its separate day, month and year tokens. A range,
-    // a relative day, a date missing its year, or a request-clock default
-    // cannot supply either boundary or an event's date.
-    if(!/^\d{1,2} [а-я]+ \d{4}(?: года| год| г\.)?$/u.test(token))return null;
-    const rows=recognitionExplicitCivilCandidates(source.evidence,budget,span.start,span.end,true);
-    const chosen=rows[0];
-    return rows.length===1&&chosen?.start===span.start&&chosen.end===span.end?
-      {...span,value:chosen.period.start}:null;
+    const span=sourceSpan(a,b),proved=recognitionExplicitDayAt(source.evidence,budget,span);
+    return proved===null?null:{...span,value:proved};
   };
   const money=(a:number,b:number):Money|null=>{
     const span=sourceSpan(a,b);

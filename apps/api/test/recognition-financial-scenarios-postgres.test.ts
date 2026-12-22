@@ -28,3 +28,12 @@ registerStockFinancialScenarios('new loan and missed payment cash budgets',[
  newLoanBudget.replace('; платежи по новому кредиту не входят в кассовые расходы',''),
  missedPayment.replace('18,25% годовых','18,25% в месяц'),
 ]);
+const dailyAllowance='Вычисли дневной лимит до зарплаты: обязательства и резерв еще не вычтены; резерв указан отдельно от обязательств; остаток наличных или бюджет: по бюджету; доступная сумма: 1000,03 рубля; сумма обязательств до зарплаты: 200,01 рубля; защищенный остаток: 100,01 рубля; на дату: 2028-02-28; до даты: 2 марта 2028 года';
+registerStockFinancialScenarios('daily spending limits with stated civil dates',[
+ [dailyAllowance,'daily_allowance','daily','23333'],
+ [dailyAllowance.replace('1000,03 рубля','100 рублей').replace('по бюджету','по денежному остатку'),'daily_allowance','deficit','20002'],
+ [dailyAllowance.replace('2 марта 2028 года','28 февраля 2028 года'),'daily_allowance','days','0'],
+],[
+ dailyAllowance.replace('2 марта 2028 года','завтра'),
+ dailyAllowance.replace('по бюджету','по бюджету или по денежному остатку'),
+]);

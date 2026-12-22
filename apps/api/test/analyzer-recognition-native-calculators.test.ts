@@ -87,6 +87,8 @@ const examples = [
     'Рассчитай новый кредит и бюджет: кассовые расходы включают все платежи по действующим кредитам; новый кредит не входит в кассовые расходы; сумма кредита: 12000 рублей; ставка кредита: 0% годовых; срок кредита: 12 месяцев; тип платежей: дифференцированные; доход на руки: 6000,50 рублей в месяц; кассовые расходы за месяц: 4850 рублей в месяц; ежемесячная страховка: 125,25 рублей в месяц; разовые издержки: 75,50 рублей'],
   ['missed_payment_budget', 'missed_payment_budget', 'Пропуск платежа и бюджет двух месяцев', true,
     'Посчитай бюджет при просрочке: пропущенный платеж переносится на следующий месяц сверх обычного; расходы не включают этот кредитный платеж; платеж в месяц: 2000 рублей в месяц; зарплата нетто: 6000 рублей в месяц; траты в месяц: 3000 рублей в месяц; база неустойки: 2000 рублей; ставка неустойки: 18,25% годовых; дни просрочки: 10 дней; число дней в году: 365 дней; расходы на сделку: 25,50 рублей; дополнительные проценты: 15,25 рублей'],
+  ['daily_allowance', 'daily_allowance', 'Дневной лимит до зарплаты', true,
+    'Рассчитай дневной лимит до зарплаты: доступная сумма до вычета обязательств и резерва; обязательства и резерв не пересекаются; источник доступной суммы: по доступным деньгам; свободные средства: 1000,03 рубля; обязательные платежи за период: 200,01 рубля; защищенный остаток: 100,01 рубля; начало расчета: 28 февраля 2028 года; конец расчета: 2028-03-02'],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -231,6 +233,26 @@ test('loan cash costs remain separate and penalty day count requires exact state
  ] as const){
    const bad=text.replace(from,to);assert.notEqual(bad,text);
    const frame={requestId:'loan-budget-invalid',sourceDigest:recognitionDigest(bad),basisDigest:recognitionDigest(basis)};
+   const src=issueRecognitionExtractionSource(frame,bad,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());
+   assert.equal(src.status,'issued');
+   assert.equal(bindRecognitionCalculatorQuery(src.source,basis,budget()).status,'unresolved',bad);
+ }
+});
+
+test('a stated daily allowance needs both exact dates, one source basis and independent deductions',()=>{
+ const opening=examples.find(x=>x[0]==='daily_allowance')![4];
+ const {node}=issued(opening.replace('по доступным деньгам','по остаткам бюджета'));
+ assert.deepEqual([node.parameters?.['calendar.asOf'],node.parameters?.['calendar.through'],node.parameters?.['scenario.availabilityBasis']],
+  ['2028-02-28','2028-03-02','budget']);
+ for(const [from,to] of [
+   ['28 февраля 2028 года','28 февраля'],['28 февраля 2028 года','сегодня'],['2028-03-02','2027-02-29'],
+   ['2028-03-02','2028-03-02T00:00:00Z'],['2028-03-02','2028-03-02 или 2028-03-03'],
+   ['источник доступной суммы: по доступным деньгам; ',''],['по доступным деньгам','по доступным деньгам или по бюджету'],
+   ['доступная сумма до вычета обязательств и резерва; ',''],['обязательства и резерв не пересекаются; ',''],
+   ['1000,03 рубля','1000,03 рубля в месяц'],
+ ] as const){
+   const bad=opening.replace(from,to);assert.notEqual(bad,opening);
+   const frame={requestId:'daily-allowance-invalid',sourceDigest:recognitionDigest(bad),basisDigest:recognitionDigest(basis)};
    const src=issueRecognitionExtractionSource(frame,bad,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());
    assert.equal(src.status,'issued');
    assert.equal(bindRecognitionCalculatorQuery(src.source,basis,budget()).status,'unresolved',bad);

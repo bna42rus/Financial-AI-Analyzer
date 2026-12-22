@@ -120,3 +120,17 @@ export function recognitionExplicitCivilCandidates(evidence:Evidence,budget:Reco
  detachedQuotes?:readonly Span[]){
   return candidates(evidence,budget,begin,end,{allowBareDay,detachedQuotes});
 }
+
+/** A fully stated day in one physical field. No relative clock, timezone,
+ * range endpoint, current year or default can supply a scenario boundary. */
+export function recognitionExplicitDayAt(evidence:Evidence,budget:RecognitionWorkBudget,{start,end}:Span):string|null{
+  if(start<0||end>evidence.text.length||end<=start||evidence.incomplete.length||evidence.syntax.some(x=>x.start<end&&x.end>start))return null;
+  budget.tick(end-start);
+  const raw=evidence.text.slice(start,end);
+  if(/^\d{4}-\d{2}-\d{2}$/u.test(raw)&&!raw.startsWith('0000-')){
+    try{dateFact({precision:'day',date:raw});return raw;}catch{return null;}
+  }
+  if(!/^\d{1,2}[ \t\u00a0\u202f]+[а-я]+[ \t\u00a0\u202f]+\d{4}(?:[ \t\u00a0\u202f]+(?:года|год|г\.))?$/u.test(normalize(raw)))return null;
+  const rows=recognitionExplicitCivilCandidates(evidence,budget,start,end,true);
+  return rows.length===1&&rows[0]!.start===start&&rows[0]!.end===end?rows[0]!.period.start:null;
+}

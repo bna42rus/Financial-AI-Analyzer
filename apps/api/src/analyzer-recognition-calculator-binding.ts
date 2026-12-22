@@ -23,6 +23,7 @@ import { proveRecognitionNaturalGoalBudgetSource } from './analyzer-recognition-
 import { proveRecognitionSubstitutionSource } from './analyzer-recognition-substitution-source.ts';
 import { proveExplicitPortfolioCashflowSource } from './analyzer-recognition-portfolio-source.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
+import { recognitionExplicitDayAt } from './analyzer-recognition-civil-range.ts';
 import { registeredFeeCapAlternatives, recognitionCalculatorSlot, recognitionYearDayBasis, validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey,recognitionFamilyForOwner,verifyRecognitionProjection } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
@@ -950,7 +951,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             /^(?:без (?:верхнего предела|максимума|ограничения)|нет ограничения)$/u.test(labelFold(t.slice(rhs.start,rhs.end)))){
           options.push({key:m.key,normalized:'none',native:'none',sourceUnit:'open_ceiling',roleSpan:m,valueSpan:rhs});continue;
         }
-        if(slot.type==='boolean'||slot.type==='enum'&&!recognitionYearDayBasis(meta.key,meta.variant,m.key,slot)){
+        if(scalarFinance&&slot.type==='local_date'){
+          const date=recognitionExplicitDayAt(e,budget,rhs);
+          if(date!==null)options.push({key:m.key,normalized:date,native:date,sourceUnit:null,roleSpan:m,valueSpan:rhs});
+        }else if(slot.type==='boolean'||slot.type==='enum'&&!recognitionYearDayBasis(meta.key,meta.variant,m.key,slot)){
           const enumHits=lex.filter(x=>x.kind==='enum'&&x.start===rhs.start&&x.end===rhs.end);
           for(const hit of enumHits){
             const value=enumSlot(meta,m.key,hit,t);
