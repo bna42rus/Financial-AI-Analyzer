@@ -113,9 +113,11 @@ type ScopedRehearsalModule=typeof import('./analyzer-recognition-scoped-concept-
 export type ScopedRehearsalObserver=(value:Readonly<{witness:ScopedRehearsalWitness;grant:ScopedPublicConceptGrant;source:RecognitionExtractionSource;basis:JsonObject;
  within:<T>(fn:(db:PoolClient)=>Promise<T>)=>Promise<T>}>)=>Promise<void>;
 
+type StatedTurn=import('./analyzer-recognition-stated-application.ts').StatedTurn;
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher?:typeof fetch;
  applicationSemantic?:RecognitionDeterministicRuntime;
+ statedApplication?:{runtime:RecognitionDeterministicRuntime;ticket:StatedTurn};
  scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver;monthlyCost?:ScopedMonthlyCostGrant}|
   {grant:ScopedRehearsalGrant;writeCompound:true;monthlyCost?:ScopedMonthlyCostGrant}>;
  /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
@@ -410,16 +412,20 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const scoped=transport?.scopedRehearsal&&provider?scopedApi?.readRecognitionNativeScopedDurableGrant(transport.scopedRehearsal.grant,pool,provider,userId,body.id):undefined;
  if(transport?.scopedRehearsal&&(!scoped||!finalSession||!publicationExecute||!recognitionOriginalPreserved||transport.certificate!==scoped.certificate||
     transport.fetcher!==scoped.fetcher||deterministic||recurringFixture))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const branch=transport?.statedApplication,statedApi=branch&&await import('./analyzer-recognition-stated-application.ts');
+ const stated=branch&&statedApi?.readStatedTurn(branch.ticket,branch.runtime,pool,userId,body.id);
+ if(branch&&(!stated||!finalSession||!publicationExecute||!recognitionOriginalPreserved||recurringFixture||scoped||deterministic||!provider||
+  stated.resource.provider!==provider||transport?.certificate!==stated.resource.certificate||transport.fetcher!==stated.fetcher||transport.applicationSemantic))return fail('AI_CHAT_PROTOCOL_CHANGED');
  const appModel=transport?.applicationSemantic;
  if(scoped?.application!==appModel)return fail('AI_CHAT_PROTOCOL_CHANGED');
  const appModule=appModel&&await import('./analyzer-recognition-application-semantic-runtime.ts');
  const modelResource=appModel&&appModule?.applicationSemanticResource(appModel,pool,userId);
  if(appModel&&(!modelResource||!scoped||!provider||provider!==modelResource.provider||!transport?.scopedRehearsal||
     !('writeCompound' in transport.scopedRehearsal)||transport.scopedRehearsal.monthlyCost!==modelResource.monthly))return fail('AI_CHAT_PROTOCOL_CHANGED');
- const scopedMonthlyCost=transport?.scopedRehearsal&&'monthlyCost' in transport.scopedRehearsal?
-  transport.scopedRehearsal.monthlyCost:undefined;
+ const scopedMonthlyCost=stated?.resource.monthly??(transport?.scopedRehearsal&&'monthlyCost' in transport.scopedRehearsal?
+  transport.scopedRehearsal.monthlyCost:undefined);
  const monthlyApi=scopedMonthlyCost!==undefined?await import('./analyzer-synthetic-shared-monthly-cost.ts'):undefined;
- if(scopedMonthlyCost!==undefined&&(!monthlyApi||!scoped||!provider||!finalSession||
+ if(scopedMonthlyCost!==undefined&&(!monthlyApi||!scoped&&!stated||!provider||!finalSession||
    !monthlyApi.matchesSyntheticSharedMonthlyCostGrant(scopedMonthlyCost,provider,pool,userId)))
   return fail('AI_CHAT_PROTOCOL_CHANGED');
  const recognition=transport?{
@@ -480,7 +486,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const ownedChoiceApi=writesOwnedChoice?await import('./analyzer-recognition-owned-choice.ts'):undefined;
  const writesExplicitRelativeCivil=!deterministic&&provider?.environment==='test'&&
   transport?.writeExplicitRelativeCivilComparison===true&&transport.certificate===null;
- const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil,writesProtectedLedgerViews,writesCoordinatedLedgerChoice,writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView,writesUnifiedLedgerComparisonViews);
+ const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil,writesProtectedLedgerViews,writesCoordinatedLedgerChoice,writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView,writesUnifiedLedgerComparisonViews,stated?.resource);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
  // Conservative cheap filter before loading the separate C04 interpreter.
@@ -762,6 +768,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    certificate:recognition.wire.recognitionDigest(recognition.certificate),
    ...(scoped?{scopedRehearsal:scopedApi!.recognitionDurableScopedConceptVersion}:{}) ,
    ...(modelResource&&appModule?{applicationSemantic:modelResource.profileDigest}:{}),
+   ...(stated?{applicationStated:stated.resource.profileDigest}:{}),
    ...(scopedRecord?{scopedCompoundWriter:modelResource&&appModule?appModule.applicationSemanticPurpose:scopedBudgetedWriter?scopedRecord.recognitionBudgetedScopedCompoundWriterTestVersion:
     scopedRecord.recognitionScopedCompoundWriterTestVersion}:{}),
    ...(monthlyApi?{scopedMonthlyCost:monthlyApi.syntheticSharedMonthlyAiCostVersion}:{})},
@@ -772,7 +779,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  let claimed=false;
  let sourceRetired=false,revokeIssuedHandle:(()=>void)|undefined;
  let revokeSectionChainParent:(()=>void)|undefined;
- const selectedSectionEdit=!!publication&&transport?.writeSectionChainEdit===true&&body.text.length<=256&&/^\s*в\s+разделе/iu.test(body.text)&&
+ const selectedSectionEdit=!!publication&&transport?.writeSectionChainEdit===true&&/^\s*в\s+разделе/iu.test(body.text)&&
   (await import('./analyzer-recognition-section-chain.ts')).potentialRecognitionSectionChainEdit(body.text);
  const selectedSectionRestore=!!publication&&transport?.writeSectionChainRestore===true&&body.text.length<=144&&/^\s*(?:вернись|возвращайся|верни)/iu.test(body.text)&&
   (await import('./analyzer-recognition-section-chain.ts')).potentialRecognitionSectionReportReturn(body.text);
@@ -821,6 +828,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  };
  const current=async(db:PoolClient)=>{
   await authorize(db);
+  if(stated&&branch){
+   if(statedApi?.statedApplicationResource(branch.runtime,pool,userId)!==stated.resource)return fail('AI_STATE_CHANGED');
+   await requireDeterministicRecognitionAccess(db,branch.runtime,pool,userId);
+  }
   if(appModel){
    if(appModule?.applicationSemanticResource(appModel,pool,userId)!==modelResource)return fail('AI_STATE_CHANGED');
    await requireDeterministicRecognitionAccess(db,appModel,pool,userId);
@@ -932,6 +943,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     if(old.request.version!==nextStoreVersion||stableJSON(old.request.body)!==stableJSON(body)||
      old.request.recognition?.protocol!==request.recognition?.protocol||
      old.request.recognition?.publication!==request.recognition?.publication||
+     old.request.recognition?.applicationStated!==request.recognition?.applicationStated||
      old.request.recognition?.scopedRehearsal!==request.recognition?.scopedRehearsal||
      old.request.recognition?.scopedCompoundWriter!==request.recognition?.scopedCompoundWriter||
      old.request.recognition?.scopedMonthlyCost!==request.recognition?.scopedMonthlyCost||
@@ -1091,7 +1103,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      if(!verified.currentPeriodComparisonPolicy||!verified.currentLedgerWindowPolicy)return fail('AI_STATE_CHANGED');
      const head=await savedContext(db);
      if(!head)fail('AI_STATE_CHANGED');
-     if(applicationArchive){
+     if(applicationArchive||stated){
       // Strict application readback: an old row is never evidence of
       // current access, active lineage, cycle or statement authorization.
       const currentCycle=await analyzerCycle(db,userId);
@@ -2017,7 +2029,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const expectedBound=recognition?activeQuote?.bound:index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
     inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:modelProvider().model.bound;
    if(!policy||!isDeepStrictEqual(bound,expectedBound))return fail('ASSISTANT_MODEL_CHANGED');
-   if(scopedState)await finalSession!(db);
+   if(scopedState||stated)await finalSession!(db);
    await reserveAssistantCall(db,userId,body.id,index,scopedState?.commercialFingerprint??fingerprint,bound,claim.row,modelProvider(),
     'cashneuro-analyzer-next/1',policy,true,scopedMonthlyCost);
   };
@@ -2908,6 +2920,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       const status=executionStatus==='ok'&&staged.outcomes.some(o=>o.status!=='semantic_ready'&&o.status!=='interpreted_needs_compilation')
        ?'partial':executionStatus;
       if(requiresOwnedChoice!==!!ownedChoiceRecord)return fail('AI_STATE_CHANGED');
+      if(stated&&(!finalSession||!statedApi||!branch||receipt.calls.length!==1||slot?.state!=='received'||!slot.usage||status!=='ok'||dependencies.length||statementFiles.length||
+       !await statedApi.verifyStatedCost(db,stated.resource,body.id,fingerprint,receipt.calls,false)))return fail('AI_STATE_CHANGED');
+      if(stated)await finalSession!(db,deadline);
       const {next}=await persistRecognitionC10(db,{answer,dependencies,statementFiles,deadline,status:savedEdit?'planless':status,
        planDigest:savedEdit?null:staged.planDigest,signedPlanDigest:(savedEdit?.stage??staged).planDigest,consumed,preservePending,
        expiresAtUs:ownedChoice?.kind==='complete'?ownedChoice.parent.question.expiresAtUs:undefined,
@@ -2918,6 +2933,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
         ...(savedEdit?{savingsTargetEdit:savedEdit.receipt}:{}),...(sectionReportLabel?{sectionReportLabel}:{}),
         ...(rawExpenseReceipt?{expenseLoanFixture:rawExpenseReceipt}:{})}),
       });
+      if(stated&&branch){
+       if(!statedApi||statedApi.statedApplicationResource(branch.runtime,pool,userId)!==stated.resource||
+        !await statedApi.verifyStatedCost(db,stated.resource,body.id,fingerprint,receipt.calls,true))return fail('AI_STATE_CHANGED');
+       await requireDeterministicRecognitionAccess(db,branch.runtime,pool,userId);await finalSession!(db,deadline);
+      }
       // Candidate authority can expire/revoke while writing; rollback all C10
       // effects rather than releasing an already retired synthetic answer.
       if(deterministic&&(applicationArchive||isSyntheticRecognitionCandidateRuntime(deterministic))){

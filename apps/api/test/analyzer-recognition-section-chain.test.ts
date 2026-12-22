@@ -4,6 +4,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import test from 'node:test';
 import {parseAcceptanceFixture} from '../../../scripts/analyzer-acceptance-fixture.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {currentFormulaMoneyPublication} from '../src/analyzer-recognition-formula-publication-policy.ts';
 import {recognitionCalculatorExecutionPorts} from '../src/analyzer-recognition-calculator-execution.ts';
 import {boundAmountOutsideDomain,executeRecognitionPlan} from '../src/analyzer-recognition-execute.ts';
 import type {RecognitionPlanPorts} from '../src/analyzer-recognition-execute.ts';
@@ -311,6 +312,26 @@ test('current section edits rebuild a monetary DAG with one physical parameter a
   assert.deepEqual(calculated.metrics,{invocations:3,materializations:2});
   assert.equal(getValue(calculated,'t3'),expectedShare);
  }
+ const apply=(text:string)=>extendRecognitionSectionChainEdit(make(text,editBasis,'batch'),editBasis,root,pin,planParent,budget());
+ const batchText='В разделе 1: сумма вклада 4321 рубль; в разделе 2: срок накопления 3 месяца; пополнения в конце месяца: 2: 555 рублей / 3: 70 рублей; в разделе 3: процент 25%';
+ const batch=apply(batchText);assert.ok(batch);
+ assert.equal(batch.nodes[0]?.parameters?.['deposit.principal'],'432100');
+ assert.equal(batch.nodes[1]?.parameters?.['savings.months'],'3');
+ assert.deepEqual(batch.nodes[1]?.parameters?.['savings.additions'],[
+  {'savings.additions.month':'2','savings.additions.amount':'55500'},{'savings.additions.month':'3','savings.additions.amount':'7000'}]);
+ assert.equal(batch.nodes[2]?.parameters?.['scenario.percent'],'25');
+ const ordered=apply('В разделе 3: процент 25%; затем процент 20%');assert.equal(ordered?.nodes[2]?.parameters?.['scenario.percent'],'20');
+ const extended='В разделе 2: пополнения в конце месяца: 36: 50 рублей; срок накопления 36 месяцев';
+ assert.equal(apply(extended)?.nodes[1]?.parameters?.['savings.months'],'36');
+ for(const bad of [extended.replace('36 месяцев','35 месяцев'),batchText+'; непонятный остаток',batchText+'; процент 11%',
+  'В разделе 1: сумма вклада 5000 рублей; в разделе 3: исходная сумма 350 рублей','В разделе 3: процент 25%;',
+  batchText.replace('3: 70','2: 70')])assert.equal(apply(bad),null,bad);
+ assert.ok(batch.obligations.every(o=>o.start>=0&&o.end<=batchText.length&&o.start<o.end));
+ const batchPorts={...ports,...recognitionSectionChainPorts(batch)};
+ const assembled=await compileRecognitionPlan({...batch.source.frame,basis:editBasis,nodes:batch.nodes,bindings:batch.links.map(l=>l.binding)},batchPorts,budget());
+ assert.ok(assembled.envelope);
+ const result=await executeRecognitionPlan(assembled.envelope,batchPorts,budget());
+ assert.equal(getValue(result,'t3'),'123650');assert.deepEqual(result.metrics,{invocations:3,materializations:2});
  for(const wrong of ['В разделе 2: сумма вклада 200000 рублей','В разделе 1: сумма вклада 200000 долларов',
   'В разделе 1: ставка вклада 12%','В разделе 1: срок вклада 601 месяц','В разделе 1: сумма вклада 0 рублей',
   'В разделе 2: начальная сумма 200000 рублей','В разделе 3: исходная сумма 200000 рублей','В разделе 4: процент 15%',
@@ -371,4 +392,26 @@ test('over-limit loan total blocks its savings subtree without touching the exac
  assert.deepEqual(result.nodeStates,[['t1','ok'],['t2',boundAmountOutsideDomain],['t3','dependency_unavailable'],['t4','ok']]);
  assert.equal(getValue(result,'t4'),'20000000000000');
  assert.deepEqual(result.metrics,{invocations:2,materializations:1});
+});
+
+test('C10 reads only the consumed exact minor source; unrelated and withheld branches do not need a historical money witness',async()=>{
+ const formula=(value:string)=>'Рассчитай формулу «Деление»: a/3; где a (сумма, рубли)='+value+'. '+
+  'Процент от суммы: сумма из раздела 1 (результат формулы), процент 100%.';
+ const run=async(text:string)=>{
+  const g=await graph(text);
+  try{return {outcomes:g.proof.nodes.map(n=>({id:n.id,status:'semantic_ready' as const,nodes:[n]})),
+   execution:await executeRecognitionPlan(g.plan,g.run,budget()),planDigest:g.plan.planDigest};}
+  finally{retireRecognitionExtractionSource(g.source);}
+ };
+ const exact=await run(formula('0,03')),small=await run(formula('0,01')),other=await run(frozen);
+ assert.ok(currentFormulaMoneyPublication(exact));assert.ok(currentFormulaMoneyPublication(small));assert.ok(currentFormulaMoneyPublication(other));
+ const historic=structuredClone(exact),fact=historic.execution.outputs[0]!.outputs[0]!.fact;
+ assert.ok(fact.quality==='exact');assert.deepEqual(fact.provenance.formulaMoneyReference,{version:'exact-nonnegative-minor/1',minor:'1'});
+ delete fact.provenance.formulaMoneyReference;
+ assert.ok(currentFormulaMoneyPublication(historic),'old exactly representable and actually consumed');
+ const oldNative=fact.value as JsonObject,oldInput=oldNative['input'] as JsonObject,oldVars=oldInput.formulaVariables as JsonObject[];
+ oldVars[0]!.value='0.02';assert.equal(currentFormulaMoneyPublication(historic),false,'2/3 of a kopeck displays the same 1 but is not exact');
+ oldVars[0]!.value='0.03';
+ const consumer=historic.execution.outputs[1]!.outputs[0]!.fact;assert.equal(consumer.quality,'exact');
+ consumer.provenance.sourceReceipts=['1'.repeat(64)];assert.equal(currentFormulaMoneyPublication(historic),false,'unrelated source receipt is not a match');
 });

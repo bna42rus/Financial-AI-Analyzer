@@ -87,12 +87,13 @@ export const isRecognitionProtectedLedgerView=(value:unknown):value is Recogniti
 export type RecognitionLoanScheduleView=typeof recognitionLoanScheduleView;
 export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
 export const recognitionSavingsAdditionsEditVersion='cashneuro-recognition-savings-additions-edit/1';
-export type RecognitionSavingsEditVersion=typeof recognitionSavingsTargetEditVersion|typeof recognitionSavingsAdditionsEditVersion;
+export const recognitionContributionHorizonEditVersion='cashneuro-recognition-contribution-horizon-edit/1';
+export type RecognitionSavingsEditVersion=typeof recognitionSavingsTargetEditVersion|typeof recognitionSavingsAdditionsEditVersion|typeof recognitionContributionHorizonEditVersion;
 export function isRecognitionSavingsEditVersion(value:unknown):value is RecognitionSavingsEditVersion{
- return value===recognitionSavingsTargetEditVersion||value===recognitionSavingsAdditionsEditVersion;
+ return value===recognitionSavingsTargetEditVersion||value===recognitionSavingsAdditionsEditVersion||value===recognitionContributionHorizonEditVersion;
 }
 export function recognitionSavingsEditTextLimit(version:RecognitionSavingsEditVersion){
- return version===recognitionSavingsTargetEditVersion?240:4096;
+ return version===recognitionSavingsAdditionsEditVersion?4096:240;
 }
 export const recognitionSectionChainRestoreVersion='cashneuro-recognition-section-chain-restore/1' as const;
 export const recognitionSectionChainEditVersion='cashneuro-recognition-section-chain-edit/1' as const;

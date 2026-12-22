@@ -5,8 +5,8 @@ import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/re
 import {invokeRecognitionCalculator} from './analyzer-recognition-calculators.ts';
 import {recognitionExecutionKey,recognitionLeafSignature,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import {recognitionSavingsScheduleFixtureCapability} from './analyzer-recognition-native-calculators.ts';
-import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionCheckpointVersion,recognitionSavingsTargetEditVersion}
+import {recognitionNativeCalculator,recognitionSavingsScheduleFixtureCapability} from './analyzer-recognition-native-calculators.ts';
+import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionCheckpointVersion,recognitionSavingsTargetEditVersion,recognitionContributionHorizonEditVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {RecognitionSavingsEditVersion} from './analyzer-recognition-read-contract.ts';
 import type {PreparedRecognitionSavingsTargetEdit} from './analyzer-recognition-savings-target-edit.ts';
@@ -26,16 +26,17 @@ export type SavedSavingsTargetEdit=Readonly<{
  nativePlanDigest:string;
  answerDigest:string;
 }>;
-const planDigest=(id:string,parameters:JsonObject)=>recognitionDigest({
- steps:[{id,action:'compute',operation:executionKey,inputs:parameters}],outputs:[{ref:id,output}],
+const family=(version:RecognitionSavingsEditVersion)=>version===recognitionContributionHorizonEditVersion?recognitionNativeCalculator('savings_goal')!:recognitionSavingsScheduleFixtureCapability();
+const planDigest=(id:string,parameters:JsonObject,version:RecognitionSavingsEditVersion)=>recognitionDigest({
+ steps:[{id,action:'compute',operation:family(version).key,inputs:parameters}],outputs:[{ref:id,output}],
 });
 
-function display(calculation:NonNullable<Answer['calculation']>):Answer{
- return {registryVersion,mode:'deterministic',calculation,text:recognitionSavingsScheduleFixtureCapability().render(calculation)};
+function display(calculation:NonNullable<Answer['calculation']>,version:RecognitionSavingsEditVersion):Answer{
+ return {registryVersion,mode:'deterministic',calculation,text:family(version).render(calculation)};
 }
 export const savingsTargetEditStoredAnswer=(version:RecognitionSavingsEditVersion=recognitionSavingsTargetEditVersion):Answer=>
  ({registryVersion,mode:'deterministic',text:version===recognitionSavingsTargetEditVersion?
-  savingsTargetEditPlaceholder:'Сохранённое изменение списка пополнений.'});
+  savingsTargetEditPlaceholder:version===recognitionContributionHorizonEditVersion?'Сохранённое изменение срока накопления.':'Сохранённое изменение списка пополнений.'});
 const answerWithBasis=(answer:Answer,basis:JsonObject):Answer=>({...answer,generation:String(basis.generation),
  revision:String(basis.dataRevision),computedAt:String(basis.asOf)});
 
@@ -44,18 +45,18 @@ const answerWithBasis=(answer:Answer,basis:JsonObject):Answer=>({...answer,gener
  * lane. The original source amounts and the reconstructed display stay in memory. */
 export function stageSavingsTargetEditStorage(admitted:RecognitionSavingsTargetEditAdmission,staged:NextRecognitionStaged,answer:Answer){
  const {node,descriptor}=admitted,p=node.parameters,exec=staged.execution,root=exec?.outputs[0],item=root?.outputs[0],fact=item?.fact;
- const calculation=answer.calculation;
- if(!p||staged.planDigest!==planDigest(node.id,p)||
+ const calculation=answer.calculation,cap=family(descriptor.version);
+ if(!p||staged.planDigest!==planDigest(node.id,p,descriptor.version)||
   !same(staged.outcomes,[{id:'request',status:'semantic_ready',nodes:[node]}])||
   exec?.status!=='ok'||!same(exec.metrics,{invocations:1,materializations:0})||!same(exec.nodeStates,[[node.id,'ok']])||
   exec.outputs.length!==1||root?.status!=='ok'||root.id!==node.id||root.outputs.length!==1||item?.key!==output||
-  !calculation||calculation.kind!=='savings_schedule'||calculation.input.kind!=='savings_schedule'||
+  !calculation||calculation.kind!==cap.owner||calculation.input.kind!==cap.owner||
   !same(fact,{quality:'exact',type:'display_result',role:'display',referenceEligible:false,value:calculation,producer:node.id,
    output,basisDigest:descriptor.frame.basisDigest,provenance:{basisDigest:descriptor.frame.basisDigest,planDigest:staged.planDigest,
-    registryHash:recognitionWire.registryHash,stepId:node.id,owner:'savings_schedule',variant,
-    inputDigest:recognitionDigest({id:node.id,action:'compute',operation:executionKey,inputs:p}),
+    registryHash:recognitionWire.registryHash,stepId:node.id,owner:cap.owner,variant,
+    inputDigest:recognitionDigest({id:node.id,action:'compute',operation:cap.key,inputs:p}),
     calculatorVersion:calculation.version,sourceReceipts:[],locator:'native_result'}})||
-  !same(answer,display(calculation)))return null;
+  !same(answer,display(calculation,descriptor.version)))return null;
  return freezeRecognitionValue({receipt:{descriptor,nativePlanDigest:staged.planDigest,answerDigest:recognitionDigest(answer)},
   stage:{planDigest:null,execution:null,outcomes:[]},
   answer:savingsTargetEditStoredAnswer(descriptor.version)} satisfies {receipt:SavedSavingsTargetEdit;stage:NextRecognitionStaged;answer:Answer});
@@ -80,7 +81,7 @@ export function decodeSavedSavingsTargetEdit(value:unknown,staged:NextRecognitio
 
 export function projectSavedSavingsTargetEdit(saved:SavedSavingsTargetEdit,prepared:PreparedRecognitionSavingsTargetEdit,
  basis:JsonObject,budget:RecognitionWorkBudget):Answer|null{
- if(!same(prepared.descriptor,saved.descriptor)||saved.nativePlanDigest!==planDigest('calculator',prepared.parameters))return null;
- const calculation=invokeRecognitionCalculator(executionKey,variant,prepared.parameters,budget),answer=display(calculation);
+ if(!same(prepared.descriptor,saved.descriptor)||saved.nativePlanDigest!==planDigest('calculator',prepared.parameters,saved.descriptor.version))return null;
+ const calculation=invokeRecognitionCalculator(family(saved.descriptor.version).key,variant,prepared.parameters,budget),answer=display(calculation,saved.descriptor.version);
  return recognitionDigest(answer)===saved.answerDigest?answerWithBasis(answer,basis):null;
 }

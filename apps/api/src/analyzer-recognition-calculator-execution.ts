@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { formulaMoneyReferencePolicy } from './analyzer-recognition-formula-publication-policy.ts';
 import { financialMetric } from '../../../packages/analyzer/src/financial-metrics.ts';
 import { isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { invokeRecognitionCalculatorForReferences, type invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
@@ -139,6 +140,9 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       let native:Native,exact:ReturnType<typeof invokeRecognitionCalculatorForReferences>['exact'];
       try { ({result:native,exact}=invokeRecognitionCalculatorForReferences(capability.key,capability.variant,step.inputs,budget)); }
       catch(error) {
+        if((execution.owner==='loan_capacity'||execution.owner==='loan_term')&&error instanceof TypeError&&
+           ['CALCULATOR_POSITIVE_PAYMENT_REQUIRED','CALCULATOR_PAYMENT_TOO_SMALL','CALCULATOR_PAYMENT_BELOW_INTEREST',
+            'CALCULATOR_TERM_EXCEEDS_600_MONTHS','CALCULATOR_CAPACITY_OUTSIDE_DOMAIN'].includes(error.message))return unavailable(error.message);
         if(execution.owner==='financial_expression'&&error instanceof TypeError&&
            ['CUSTOM_FORMULA_ZERO_DENOMINATOR','CUSTOM_FORMULA_DIMENSION_MISMATCH','CALCULATOR_INPUT_INVALID'].includes(error.message))
           return unavailable(error.message);
@@ -161,7 +165,9 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         budget.tick();
         if (key === recognitionResultKey) {
           outputs[key] = { quality: 'exact', type: 'display_result', role: 'display', referenceEligible: false,
-            value: wireValue(native, budget), provenance: { ...provenance, locator: 'native_result' } };
+            value: wireValue(native, budget), provenance: { ...provenance, locator: 'native_result',
+              ...(allowedFormula&&selected.has(recognitionSectionFormulaMoney)?{formulaMoneyReference:{version:formulaMoneyReferencePolicy,
+                minor:exact?.unit==='money'?exact.value:null}}:{}) } };
           continue;
         }
         const pair = Object.entries(capability.outputs).find(([, output]) => output.wireKey === key);

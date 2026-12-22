@@ -172,8 +172,8 @@ function textFrom(raw:ScenarioResult,{input,result:r,unit}:ReturnType<typeof che
  * is not a displayed amount. Produce its exact integer in the registered
  * unit only when the original rational is representable without rounding.
  * The same checked evaluation supplies both outputs. */
-export function calculateExpressionForReferences(raw:unknown){
- const checkedValue=checked(raw),{result:r,unit}=checkedValue;
+function exactFrom(checkedValue:ReturnType<typeof checked>){
+ const {result:r,unit}=checkedValue;
  // A ratio displayed as a number does not grant a percentage reference.
  const referenceUnit=unit==='number'&&checkedValue.input.formulaOutput==='percent'?'percent':unit;
  const scale=referenceUnit==='money'||referenceUnit==='monthly_money'?100n:referenceUnit==='months'?1n:referenceUnit==='percent'?10000n:null;
@@ -182,9 +182,13 @@ export function calculateExpressionForReferences(raw:unknown){
  // The percentage variable codec receives canonical percent points with at
  // most two fractional digits, not basis points or a raw dimensionless ratio.
  const percentNumerator=integer===null?null:integer%(100n)===0n?integer/100n:integer%10n===0n?integer/10n:integer;
- const exact=integer!==null&&(referenceUnit!=='percent'||percentNumerator!==null&&abs(percentNumerator)<=variableMagnitude)?
+ return integer!==null&&(referenceUnit!=='percent'||percentNumerator!==null&&abs(percentNumerator)<=variableMagnitude)?
   {unit:referenceUnit,value:integer.toString()}:null;
- return {result:resultFrom(checkedValue),exact};
+}
+export function exactExpressionReference(raw:unknown){return exactFrom(checked(raw));}
+export function calculateExpressionForReferences(raw:unknown){
+ const checkedValue=checked(raw);
+ return {result:resultFrom(checkedValue),exact:exactFrom(checkedValue)};
 }
 export function calculateExpression(raw:unknown):ScenarioResult{return resultFrom(checked(raw));}
 export function expressionResultText(raw:ScenarioResult){return textFrom(raw,checked(raw.input));}

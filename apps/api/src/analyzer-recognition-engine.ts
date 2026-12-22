@@ -1,3 +1,7 @@
+import {CostError} from '../../../packages/analyzer/src/cost.ts';
+import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
+import {offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
+import {armStatedTurn,type StatedTurn} from './analyzer-recognition-stated-application.ts';
 import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
@@ -131,6 +135,7 @@ type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'
 export type RecognitionHttpStageObservation = Readonly<ObservationScope & {
   stage:'verified_metric_selection'; selection:RecognitionMetricSelection
 }> | Readonly<ObservationScope & { stage: 'coordinator_trace'; trace: RecognitionCoordinatorTrace }> | Readonly<ObservationScope & { sourceProofs: readonly ObservedSourceProof[] } & (
+  { stage: 'verified_model_stated_intent'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_glossary'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_deposit_intent'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
   { stage: 'verified_model_presentation'; semantic: RecognitionSemantic; sourceProof: ObservedSourceProof } |
@@ -512,7 +517,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
     const calculation = fact.value as unknown as CalculatorResult;
     if (native) {
       const interpretation=native.owner==='deposit'&&proof.node.proof==='model_only'
-        ?'Понял вопрос как расчёт остатка вклада к концу срока. ':'';
+        ?'Понял вопрос как расчёт остатка вклада к концу срока. ':proof.node.proof==='model_only'&&
+         proof.obligations.some(o=>o.atom.role==='interpreted_stated_hypothetical_outcome')?`По введённым условиям: ${native.label}. `:'';
       const text=interpretation+recognitionNativePublicText(native,calculation);
       return { label: native.label, answer: { registryVersion, mode, calculation, text } };
     }
@@ -637,7 +643,7 @@ const observedSourceProof = ({ expectedTask, obligations, node }: Meaning): Obse
 
 type ExecutionRuntime=Omit<Runtime,'credentials'|'fetcher'>;
 async function executeTurn(context: NextRecognitionPublicationContext, runtime: ExecutionRuntime, deadline: number,
-  captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test') {
+  captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test',stated?:StatedTurn) {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
   const application=runtime===applicationExecution&&deploymentScope===recognitionApplicationVersion;
   const { question: original, requestId } = context.environment;
@@ -723,6 +729,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   // independently proved whole-source ledger query as before.
   let mockProof: PositiveLedgerProof | null = null;
   let presentation: ReturnType<typeof bindRecognitionLedgerPresentation> = null;
+  let statedMoneyRefusal:string|undefined;
+  let statedOffer:ReturnType<typeof offerStatedCalculatorIntent>=null;
+  const liveStated=()=>!!source&&!!stated&&!!statedOffer&&statedIntentBelongsTo(statedOffer,source);
   let depositIntent:ReturnType<typeof proveRecognitionDepositIntentOffer>=null;
   const liveDepositIntent=()=>!!source&&!!depositIntent&&isLiveRecognitionDepositIntentOffer(depositIntent,source);
 
@@ -833,19 +842,22 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(!source||!savingsTargetEdit.matchesNode(source,node)||target.frame.basisDigest!==frame.basisDigest||
            target.frame.sourceDigest!==frame.sourceDigest||target.frame.requestId!==frame.requestId)return refused();
         const {id,action,subject,operation,parameters}=node;
-        const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id,action,subject,operation,parameters}]}));
+        const surface=target.operation==='replace_horizon'?recognitionNativeCalculator('savings_goal')!.surface:{action,subject,operation};
+        const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id,...surface,parameters}]}));
         // Only the updated inputs have spans in this turn. Other inputs
         // were authorized by the exact parent witness.
         const obligations:RecognitionSavingsScheduleSource['obligations'][number][]=[];
         const mark=(span:{start:number;end:number},path:readonly (string|number)[],
           normalized:JsonValue,role:string,unit:string|null)=>{
           budget.tick();
-          obligations.push({id:'savings-edit:'+obligations.length,...span,atom:{branch:id,owner:'savings_schedule',
+          obligations.push({id:'savings-edit:'+obligations.length,...span,atom:{branch:id,owner:node.operation!,
            kind:'parameter',path:['parameters',...path],normalized,role,unit,polarity:'positive',scope:'hypothetical'}});
         };
         if(target.operation==='replace_absolute'){
           for(const span of [target.spans.role,target.spans.value,target.spans.unit])
             mark(span,target.path,target.amountMinor,'savings.target','RUB');
+        }else if(target.operation==='replace_horizon'){
+          for(const span of [target.spans.role,target.spans.value,target.spans.unit])mark(span,target.path,target.months,'savings.months','month');
         }else{
           mark(target.label,target.path,target.additions,'end_of_model_month',null);
           for(const {month,amount} of target.rows){
@@ -913,13 +925,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             !api.readRecognitionFreshOrdinaryAfterProtected(source,frame.basis,selected,budget))return refused();
         }
         proofs=[selected.proof];
-      }else if(depositIntentSelected){
+      }else if(stated||depositIntentSelected){
         // No fallback to a different calculator, ledger, style or history.
         if(context.requiresStrictCalculatorReply||frame.basis.checkpointHead!==null||
           frame.basis.checkpointMac!==null||frame.basis.clarificationTargetDigest!==undefined||
           frame.basis.clarificationProtocol!==undefined||!source||!isIssuedRecognitionExtractionSource(source))return refused();
         const local=bindRecognitionCalculatorQuery(source,frame.basis,budget);
-        if(local.status==='proven'&&local.node.operation==='deposit')proofs=[local];
+        if(stated){if(local.status==='unresolved')statedOffer=offerStatedCalculatorIntent(source,frame.basis,budget);}
+        else if(local.status==='proven'&&local.node.operation==='deposit')proofs=[local];
         else if(local.status==='unresolved')depositIntent=proveRecognitionDepositIntentOffer(source,frame.basis,budget);
       }else if (schedule || savingsScheduleFixtureSelected) {
         if (!freshSchedule) return refused();
@@ -1167,7 +1180,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           'blocked' in group ? {id:group.id,nodes:[],facts:{origin:'local',access:'allowed',schemaOK:true,
             sourceIntact:true,proof:'unknown',modelPermitted:false}} : detectorBranch(group.id,group.ready,'local',false))};
       }
-      const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'||liveDepositIntent()?'compute':null;
+      const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'||liveDepositIntent()||liveStated()?'compute':null;
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
         branches: first ? proofs.map(p => detectorBranch(branchId(p), p, 'local', !!mockProof)) : natural
           ? [interpretationBranch(natural)] : [detectorBranch('request', null, 'local', false)] };
@@ -1176,13 +1189,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     project: async needs => {
       const style=presentation&&source?projectRecognitionLedgerStyle(presentation,source,needs):null;
       const glossaryProjection=glossary&&source?projectRecognitionGlossaryOffer(glossary,source,needs):null;
-      const deposit=liveDepositIntent();
+      const deposit=liveDepositIntent()||liveStated();
       // Choose a single independently proved lane, never union copied scopes.
       const one=[style,glossaryProjection,deposit,mockProof].filter(Boolean).length===1;
       if(one&&style)return style;
       if(one&&glossaryProjection)return glossaryProjection;
       const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit);
-      return { candidates:[deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
+      return { candidates:[statedOffer&&liveStated()?statedOffer.candidate:deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
         complete:eligible, canValidate:eligible,fullSource:!!source,context:[],requiredFeatures:[] };
     },
     countTokens: runtime.countTokens,
@@ -1201,23 +1214,29 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     dispatch: async (quote, ticket) => {
       const currentGlossary=!!glossary&&!!source&&glossary.route==='interpret'&&isLiveRecognitionGlossaryOffer(glossary,source);
-      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && !currentGlossary && !liveDepositIntent() && (!presentation || !source ||
+      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && !currentGlossary && !liveDepositIntent() && !liveStated() && (!presentation || !source ||
           presentation.envelope.detail!=='interpret' || !recognitionLedgerPresentationLive(presentation,source)))) return refused();
+      if(stated&&(!statedOffer||!source||!armStatedTurn(stated,statedOffer,source,quote)))return refused();
       dispatched=true;
-      return context.dispatchPrimary(quote);
+      try{return await context.dispatchPrimary(quote);}catch(error){
+       if(stated&&(error instanceof CostError||error instanceof AssistantError||error instanceof HttpError)&&
+          ['AI_USER_COST_EXHAUSTED','AI_COST_RECONCILIATION_REQUIRED'].includes(error.code))statedMoneyRefusal=error.code;
+       throw error;
+      }
     },
-    sourceCase: () => liveDepositIntent()?'deposit':null,
+    sourceCase: () => statedOffer&&liveStated()?statedOffer.owner:liveDepositIntent()?'deposit':null,
     verifyCandidate: async (decoded, projection, needs, _source, _local, frame, budget) => {
       const row = decoded.rows[0];
       if (!dispatched || !source || !isIssuedRecognitionExtractionSource(source) ||
           needs.length!==1 || needs[0]?.id!=='request' ||
           !isRecognitionQuotedReply(decoded,projection,source.frame)) return refused();
-      if(depositIntentSelected){
-        if(!depositIntent||proofs.length)return refused();
-        const interpreted=admitRecognitionDepositIntentCandidate(depositIntent,decoded,projection,source,frame.basis,budget);
+      if(stated||depositIntentSelected){
+        if(proofs.length)return refused();
+        const interpreted=stated?statedOffer&&admitStatedCalculatorIntent(statedOffer,decoded,projection,source,frame.basis,budget):
+         depositIntent&&admitRecognitionDepositIntentCandidate(depositIntent,decoded,projection,source,frame.basis,budget);
         if(!interpreted||interpreted.node.proof!=='model_only')return refused();
         proofs=[interpreted];
-        captureStage?.({stage:'verified_model_deposit_intent',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
+        captureStage?.({stage:stated?'verified_model_stated_intent':'verified_model_deposit_intent',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
           basisDigest:frame.basisDigest,semantic:interpreted.semantic,sourceProof:observedSourceProof(interpreted),
           sourceProofs:[observedSourceProof(interpreted)]});
         return {sourceDigest:frame.sourceDigest,basisDigest:frame.basisDigest,partition:'exact_partition',
@@ -1539,6 +1558,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const result = await coordinateRecognitionTurn({ requestId, original, basis: context.basis,
     certificate, deploymentScope, primaryProfileId: certificate?.primaryProfileId ?? 'no-model',
     deadline, tailMs: 2000, maxOutputTokens: 200 }, ports);
+  if(statedMoneyRefusal)throw new HttpError(409,statedMoneyRefusal);
   if (result.status !== 'committed') throw new HttpError(409,
     result.status === 'blocked' ? blockedStatus(result.detail) : 'AI_STATE_CHANGED');
 }
@@ -1553,13 +1573,25 @@ const applicationExecution:ExecutionRuntime=Object.freeze({...deterministicExecu
 /** Existing Recognition/C10 execution, with no test observer, fixture,
  * model allocation or credential transport admitted. Server startup does
  * not select this callable without separately issued composition authority. */
+/** Called only after source qualification by the ordinary application route. Re-proves on the actual locked frame. */
+export async function runStatedRecognitionApplication(pool:StoreArgs[0],userId:StoreArgs[1],q:Parameters<typeof runNextRecognitionPublicationRequest>[2],
+ runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5]){
+ const a=await import('./analyzer-recognition-stated-application.ts'),r=a.statedApplicationResource(runtime,pool,userId);
+ const id=typeof q==='object'&&q&&Object.getOwnPropertyDescriptor(q,'id')?.value;
+ const t=r&&typeof id==='string'&&a.issueStatedTurn(r,id),v=t&&a.readStatedTurn(t,runtime,pool,userId,id);
+ if(!r||!t||!v)throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
+ const countTokens:Runtime['countTokens']=async(_body,wireDigest,active)=>({wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,method:'certified_upper',inputBound:a.statedFixtureInputBound});
+ return runNextRecognitionPublicationRequest(pool,userId,q,r.provider,key,authorize,{certificate:r.certificate,fetcher:v.fetcher,
+  credentials:{apiKey:'synthetic-local-stated-no-credential'},statedApplication:{runtime,ticket:t}},
+  context=>executeTurn(context,{certificate:r.certificate,countTokens},performance.now()+45000,undefined,'test',t));
+}
 export async function executeDeterministicRecognitionHttpRequest(
  pool:StoreArgs[0],userId:StoreArgs[1],value:StoreArgs[2],runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5],
 ){
  if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
  if(isRecognitionApplicationRuntime(runtime,pool)){
   const {applicationSemanticResource}=await import('./analyzer-recognition-application-semantic-runtime.ts');
-  if(applicationSemanticResource(runtime,pool,userId)){
+  if(applicationSemanticResource(runtime,pool,userId)||(await import('./analyzer-recognition-stated-application.ts')).statedApplicationResource(runtime,pool,userId)){
    const result=await (await import('./analyzer-recognition-application-semantic-http.ts')).tryApplicationSemanticTask(pool,userId,value,runtime,key,authorize);
    if(result)return result;
   }

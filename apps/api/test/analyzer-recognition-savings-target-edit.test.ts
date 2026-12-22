@@ -409,3 +409,17 @@ test('the actual signed deferred reader reproduces the exact native reply only w
  data.parentExists=false;
  await assert.rejects(reader.savingsTargetEditAnswer(childDb,child,verified,now),/AI_STATE_CHANGED/);
 });
+
+test('correction of a model horizon binds only source-proved positive months, never a loan term or an achieved duration',async()=>{
+ const {proveContributionHorizon}=await import('../src/analyzer-recognition-contribution-horizon.ts');
+ const {recognitionContributionHorizonEditVersion:version}=await import('../src/analyzer-recognition-read-contract.ts');
+ const {next}=await recognizedParent(),basis={...next,savingsTargetEdit:version};
+ for(const [text,months] of [['Исправь срок накопления на 36 месяцев','36'],['Теперь горизонт накопления: восемь месяцев','8']] as const){
+  const found=proveContributionHorizon(issued(text,basis),basis,allowance());assert.ok(found,text);
+  assert.equal(found.months,months);assert.deepEqual(found.path,['savings.months']);
+  assert.match(text.slice(found.spans.unit.start,found.spans.unit.end),/^месяц/u);
+ }
+ for(const text of ['Срок накопления 36 месяцев','Исправь срок кредита на 2 месяца','Исправь срок накопления на 601 месяц',
+  'Исправь срок накопления на 0 месяцев','Исправь срок накопления на 1 год','Исправь срок накопления на 7–8 месяцев',
+  'Исправь срок накопления на 3 месяца и ставку на 8%','Теперь горизонт накопления: 12 рублей'])assert.equal(proveContributionHorizon(issued(text,basis),basis,allowance()),null,text);
+});

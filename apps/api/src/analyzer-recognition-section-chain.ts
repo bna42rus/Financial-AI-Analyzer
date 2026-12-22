@@ -1,3 +1,6 @@
+import {isDeepStrictEqual} from 'node:util';
+import {foldRecognitionText} from './analyzer-recognition-extraction.ts';
+import {parseRecognitionSavingsScheduleAdditions} from './analyzer-recognition-savings-schedule-source.ts';
 import {calculatorMoneyInputMaximumMinor,calculatorRateBasisPoints} from '../../../packages/analyzer/src/calculators.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -224,14 +227,25 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
 
-// An explicit section and a single registered input role (not a requested
-// output or the current user's real deposits). This selector is not a proof.
-const edit=/^\s*(?<selector>в\s+разделе\s+(?<index>[1-5]))\s*:\s*(?<rest>[^\r\n]+)$/diu;
-export const potentialRecognitionSectionChainEdit=(text:string)=>text.length<=256&&/^\s*в\s+разделе\s+[0-9]/iu.test(text);
+// A selector may be inherited only across a fully consumed, delimited edit
+// in the same message. A following explicit selector starts a new section.
+const selector=/^\s*(?<selector>в\s+разделе\s+(?<index>[1-5]))\s*:\s*/diu;
+export const recognitionSectionEditTextLimit=1536;
+export const potentialRecognitionSectionChainEdit=(text:string)=>text.length<=recognitionSectionEditTextLimit&&/^\s*в\s+разделе\s+[0-9]/iu.test(text);
+const maxFields=12;
+function editFields(text:string){
+ const spans:{start:number;end:number;ordered:boolean}[]=[];let start=0,ordered=false;
+ // A comma in a number or "и" inside a numeral is not a separator.
+ const delimiters=/;\s*(?:(затем)\s+)?|,\s*(затем)\s+|\s+и\s+(?=в\s+разделе\s+[1-5]\s*:)/giu;
+ for(const d of text.matchAll(delimiters)){
+  if(spans.length>=maxFields-1)return null;
+  spans.push({start,end:d.index!,ordered});start=d.index!+d[0].length;ordered=!!(d[1]||d[2]);
+ }
+ spans.push({start,end:text.length,ordered});return spans;
+}
 
-/** Shape of a new source-faithful C04 graph. Recompute all monetary values
- * from the same inherited typed nodes/links. The new literal replaces one
- * existing scalar in the selected node. Linked inputs keep their bindings. */
+/** All fields are interpreted against the same issued graph and only a fully
+ * proved final patch is returned. Never claim or publish an intermediate DAG. */
 export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,original:RecognitionSectionChain,
  parent:RecognitionCheckpoint,parentPlanDigest:string,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
  try{
@@ -242,59 +256,96 @@ export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSo
    basis.checkpointHead!==parent.head||basis.checkpointMac!==parent.mac||!(/^[a-f0-9]{64}$/u).test(parentPlanDigest)||
    source.frame.requestId===parent.head||original.nodes[0]?.id!=='t1')return null;
   const {text,lexical,syntax,incomplete}=source.evidence;
-  if(text.length>256||syntax.length||incomplete.length||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||
+  if(text.length>recognitionSectionEditTextLimit||syntax.length||incomplete.length||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||
    lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
   budget.tick(text.length+lexical.length);
-  const match=edit.exec(text);if(!match?.indices?.groups)return null;
-  const [start,end]=match.indices.groups.rest!,[selectorStart,selectorEnd]=match.indices.groups.selector!;
-  const index=Number(match.groups!.index)-1, node=original.nodes[index], sourceParameters=node?.parameters;
-  if(!node||node.id!=='t'+(index+1)||node.variant!=='registered'||!sourceParameters)return null;
-  const executionKey=recognitionExecutionKey(node),variant=node.variant;
-  const roles=lexical.flatMap(role=>{
-   budget.tick();
-   if(role.start!==start||role.end>=end||role.kind!=='parameter'||typeof sourceParameters[role.key]!=='string'||
-    original.links.some(link=>link.binding.consumer===node.id&&link.destination===role.key))return [];
-   const slot=recognitionCalculatorSlot(executionKey,variant,[role.key],budget)?.slot;
-   return slot?.role===role.key?[{role,slot}]:[];
-  });
-  if(!roles.length)return null;
-  const max=Math.max(...roles.map(x=>x.role.end)),long=roles.filter(x=>x.role.end===max);
-  if(long.length!==1)return null;
-  const {role,slot}=long[0]!, key=role.key, tail=text.slice(role.end,end);
-  const delim=/^(?:\s*[:=]\s*|\s+)/u.exec(tail);
-  if(!delim||delim[0].length===tail.length)return null;
-  const valueSpan={start:role.end+delim[0].length,end:role.end+tail.trimEnd().length};
-  const literal=slot.type==='money'&&slot.cadence==='specified_by_slot'?
-   proposeRecognitionFiniteRubleAmountAt(source,{executionKey,path:[key]},budget,valueSpan):
-   proposeRecognitionScalarAt(source,{frame:source.frame,executionKey,variant,mode:'hypothesis',path:[key],
-    ...(slot.type==='integer'&&slot.unit==='month'?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},budget,valueSpan);
-  if(literal?.status!=='scalar_proposal'||typeof literal.normalizedValue!=='string')return null;
-  const value=literal.normalizedValue;
-  if(sourceParameters[key]===value||slot.type==='money'&&BigInt(value)>calculatorMoneyInputMaximumMinor||
-    (key==='loan.principal'||key==='deposit.principal')&&value==='0'||
-    slot.type==='integer'&&slot.unit==='month'&&(Number(value)<1||Number(value)>600)||
-    slot.type==='percentage'&&literal.sourceUnit!==slot.unit)return null;
-  if(slot.type==='percentage')calculatorRateBasisPoints(value);
-  if(key===months&&Array.isArray(sourceParameters[adds])&&(sourceParameters[adds] as JsonObject[]).some(row=>
-    Number(row['savings.additions.month'])>Number(value)))return null;
-  const parameters={...sourceParameters,[key]:value};
-  const nodes=original.nodes.map((current,i)=>i===index?{...node,parameters}:current);
+  const fields=editFields(text);if(!fields)return null;
+  const obligations:Item[]=[],patches=new Map<number,JsonObject>(),seen=new Set<string>();
+  let index=-1;
+  for(const [i,field] of fields.entries()){
+   let {start,end}=field;
+   while(start<end&&/\s/u.test(text[start]!))start++;
+   while(start<end&&/\s/u.test(text[end-1]!))end--;
+   const match=selector.exec(text.slice(start,end));
+   const selectorSpan=match?.indices?.groups?.selector;
+   const selected=selectorSpan?{start:start+selectorSpan[0],end:start+selectorSpan[1]}:null;
+   if(match){index=Number(match.groups!.index)-1;start+=match[0].length;}
+   const node=original.nodes[index],originalParameters=node?.parameters;
+   if(start>=end||!node||node.id!=='t'+(index+1)||node.variant!=='registered'||!originalParameters)return null;
+   const parameters=patches.get(index)??{...originalParameters},executionKey=recognitionExecutionKey(node),variant=node.variant;
+   const prefix=fields.length===1?'chain-edit:':'chain-edit:'+i+':';
+   let key:string,value:JsonValue;
+   const list=addHead.exec(text.slice(start,end));
+   if(list&&node.operation==='savings_schedule'&&Array.isArray(parameters[adds])){
+    key=adds;
+    const valueStart=start+list[0].length;if(valueStart>=end)return null;
+    const raw=foldRecognitionText(text.slice(valueStart,end));
+    const folded={value:raw.value,spans:raw.spans.map(s=>({start:s.start+valueStart,end:s.end+valueStart}))};
+    // The final horizon is validated after all edits. No implicit truncation.
+    const parsed=parseRecognitionSavingsScheduleAdditions(source,folded,{start:0,end:folded.value.length},600,budget);
+    if(!parsed)return null;
+    value=parsed.additions;
+    const atom={branch:node.id,owner:node.operation,path:['parameters',key],normalized:value,role:key,unit:null,
+     kind:'parameter',polarity:'positive',scope:'hypothetical'} as const;
+    if(selected)obligations.push({id:prefix+'selector',...selected,atom});
+    obligations.push({id:prefix+'role',start,end:valueStart,atom});
+    for(const [j,row] of parsed.rows.entries()){
+     const m=row.month,a=row.amount;
+     obligations.push({id:prefix+j+':month',...m.span,atom:{...atom,path:['parameters',...m.path],role:'savings.additions.month',unit:'schedule_month_index',normalized:m.value}});
+     const scale='scale' in a.spans?a.spans.scale:undefined;
+     for(const [k,span] of [a.spans.value,...(scale?[scale]:[]),a.spans.unit].entries())
+      obligations.push({id:prefix+j+':amount:'+k,...span,atom:{...atom,path:['parameters',...a.path],role:'savings.additions.amount',unit:'RUB',normalized:a.normalizedValue,
+       ...('normalization'in a?{normalization:a.normalization}:{})}});
+    }
+   }else{
+    const roles=lexical.flatMap(role=>{
+     budget.tick();
+     if(role.start!==start||role.end>=end||role.kind!=='parameter'||typeof parameters[role.key]!=='string'||
+      original.links.some(link=>link.binding.consumer===node.id&&link.destination===role.key))return [];
+     const slot=recognitionCalculatorSlot(executionKey,variant,[role.key],budget)?.slot;
+     return slot?.role===role.key?[{role,slot}]:[];
+    });
+    if(!roles.length)return null;
+    const max=Math.max(...roles.map(x=>x.role.end)),long=roles.filter(x=>x.role.end===max);
+    if(long.length!==1)return null;
+    const {role,slot}=long[0]!;key=role.key;
+    const tail=text.slice(role.end,end),delim=/^(?:\s*[:=]\s*|\s+)/u.exec(tail);
+    if(!delim||delim[0].length===tail.length)return null;
+    const valueSpan={start:role.end+delim[0].length,end};
+    const literal=slot.type==='money'&&slot.cadence==='specified_by_slot'?
+     proposeRecognitionFiniteRubleAmountAt(source,{executionKey,path:[key]},budget,valueSpan):
+     proposeRecognitionScalarAt(source,{frame:source.frame,executionKey,variant,mode:'hypothesis',path:[key],
+      ...(slot.type==='integer'&&slot.unit==='month'?{normalizationScope:'complete_nominal_fixed_product' as const}:{})},budget,valueSpan);
+    if(literal?.status!=='scalar_proposal'||typeof literal.normalizedValue!=='string')return null;
+    value=literal.normalizedValue;
+    if(slot.type==='money'&&BigInt(value)>calculatorMoneyInputMaximumMinor||
+      (key==='loan.principal'||key==='deposit.principal')&&value==='0'||
+      slot.type==='integer'&&slot.unit==='month'&&(Number(value)<1||Number(value)>600)||
+      slot.type==='percentage'&&literal.sourceUnit!==slot.unit)return null;
+    if(slot.type==='percentage')calculatorRateBasisPoints(value);
+    const atom={branch:node.id,owner:node.operation!,path:['parameters',key],normalized:value,role:key,unit:literal.sourceUnit,
+     kind:'parameter',polarity:'positive',scope:'hypothetical'} as const;
+    if(selected)obligations.push({id:prefix+'selector',...selected,atom});
+    obligations.push({id:prefix+'role',start:role.start,end:role.end,atom},{id:prefix+'value',...valueSpan,atom},
+     ...(literal.spans.scale?[{id:prefix+'scale',...literal.spans.scale,atom:{...atom,normalization:literal.normalization}}]:[]));
+   }
+   const id=index+':'+key;
+   if(isDeepStrictEqual(parameters[key],value)||seen.has(id)&&!field.ordered)return null;
+   seen.add(id);parameters[key]=value;patches.set(index,parameters);
+  }
+  for(const [index,parameters] of patches){
+   if(isDeepStrictEqual(parameters,original.nodes[index]!.parameters))return null;
+   if(Array.isArray(parameters[adds])&&(parameters[adds] as JsonObject[]).some(row=>Number(row['savings.additions.month'])>Number(parameters[months])))return null;
+  }
+  const nodes=original.nodes.map((node,i)=>patches.has(i)?{...node,parameters:patches.get(i)!}:node);
   const linked=original.links.map(l=>inheritRecognitionSectionLink(l,original.source,source,parent,parentPlanDigest));
   if(linked.some(l=>l===null))return null;
   const links=linked as RecognitionSectionLink[];
-  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:original.semantic.tasks.map((task,i)=>i===index?{...task,parameters}:task)}));
-  // Do not present inherited source spans as if they were physical portions
-  // of the edit. The DAG's old spans are kept only inside signed edge lineage.
-  const atom={branch:node.id,owner:node.operation!,path:['parameters',key],normalized:value,role:key,unit:literal.sourceUnit,
-   kind:'parameter',polarity:'positive',scope:'hypothetical'} as const;
-  const obligations:Item[]=[{id:'chain-edit:selector',start:selectorStart,end:selectorEnd,atom},
-   {id:'chain-edit:role',start:role.start,end:role.end,atom},{id:'chain-edit:value',...valueSpan,atom},
-   ...(literal.spans.scale?[{id:'chain-edit:scale',...literal.spans.scale,atom:{...atom,normalization:literal.normalization}}]:[])];
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:original.semantic.tasks.map((task,i)=>patches.has(i)?{...task,parameters:patches.get(i)!}:task)}));
   const proof=freezeRecognitionValue({source,nodes,links,semantic,obligations});
   issued.add(proof);editOrigins.set(proof,original);editCounts.set(proof,edits+1);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
-
 
 const restore=/^\s*(?<action>вернись|возвращайся|верни\s+меня)\s+к\s+(?:(?:сохран[её]нному|прежнему|предыдущему)\s+)?(?:составному\s+)?(?:отч[её]ту|плану)\s+(?<label>t[1-9][0-9]{0,3})[.!?]?\s*$/diu;
 export const requestedRecognitionSectionReportLabel=(text:string)=>text.length<=144?restore.exec(text)?.groups?.label?.toLowerCase():undefined;
@@ -304,7 +355,7 @@ export const potentialRecognitionSectionReportReturn=(text:string)=>requestedRec
  * address, never an old result. A new Plan materializes each amount afresh. */
 export function restoreRecognitionSectionChain(source:RecognitionExtractionSource,basis:JsonObject,original:RecognitionSectionChain,
  active:RecognitionCheckpoint,descriptor:RecognitionSectionReportLabel,
- root:Readonly<{checkpoint:RecognitionCheckpoint;planDigest:string}>,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
+ root:Readonly<{checkpoint:RecognitionCheckpoint;planDigest:string}>,budget:RecognitionWorkBudget,activeChain?:RecognitionSectionChain):RecognitionSectionChain|null{
  try{
   if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionSectionChain(original)||editOrigins.has(original)||
    basis.sectionChainRestore!==recognitionSectionChainRestoreVersion||!recognitionHasUnfilteredLedgerScope(basis)||
@@ -313,6 +364,7 @@ export function restoreRecognitionSectionChain(source:RecognitionExtractionSourc
    !isRecognitionCheckpoint(root.checkpoint)||!(/^[a-f0-9]{64}$/u).test(root.planDigest)||
    root.checkpoint.head!==original.source.frame.requestId||source.frame.requestId===root.checkpoint.head||
    source.frame.requestId===active.head)return null;
+  if(activeChain&&(!isIssuedRecognitionSectionChain(activeChain)||activeChain.source.frame.requestId!==active.head))return null;
   const {text,lexical,syntax}=source.evidence;
   if(text.length>144||syntax.length||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||
    lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
@@ -326,6 +378,7 @@ export function restoreRecognitionSectionChain(source:RecognitionExtractionSourc
   const obligations:Item[]=[{id:'chain-return:label',start,end,atom:{branch:'t1',owner:original.nodes[0]!.operation!,path:['operation'],
    normalized:descriptor.label,role:'signed_current_report_label',unit:null,kind:'reference',polarity:'positive',scope:'hypothetical'}}];
   const proof=freezeRecognitionValue({source,nodes:original.nodes,links:links as RecognitionSectionLink[],semantic:original.semantic,obligations});
-  issued.add(proof);editOrigins.set(proof,original);editCounts.set(proof,recognitionSectionChainEditLimit);return proof;
+  issued.add(proof);editOrigins.set(proof,activeChain??original);
+  editCounts.set(proof,activeChain?(editCounts.get(activeChain)??0)+1:recognitionSectionChainEditLimit);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }

@@ -207,3 +207,13 @@ test('new budget calculators reject inconsistent evidence and preserve zero scen
  assert.throws(()=>calculateFinancial({kind:'savings_alternatives',baseRubles:'10000',percentA:'5',percentB:'5',percentC:'10'}));
  assert.throws(()=>calculateFinancial({kind:'savings_alternatives',baseRubles:'10000',percentA:'5',percentB:'10',percentC:'101'}));
 });
+
+test('an upper limit of the input codec is not the proved mathematical maximum under a payment limit',()=>{
+ const query={kind:'loan_capacity',monthlyPaymentRubles:'5000000000000.00',annualRatePercent:'0',months:2};
+ const at=calculateFinancial(query);assert.ok('metrics' in at);assert.equal(at.metrics[0]!.value,'1000000000000000');
+ assert.throws(()=>calculateFinancial({...query,monthlyPaymentRubles:'5000000000000.01'}),/CALCULATOR_CAPACITY_OUTSIDE_DOMAIN/);
+ // cap * months above the input ceiling is not by itself a rejection: a
+ // positive rate can reduce the true supported principal below that ceiling.
+ const below=calculateFinancial({...query,monthlyPaymentRubles:'5000000000000.01',annualRatePercent:'12'});
+ assert.ok('metrics' in below);assert.ok(BigInt(below.metrics[0]!.value)<1000000000000000n);
+});

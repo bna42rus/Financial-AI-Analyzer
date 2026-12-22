@@ -45,6 +45,8 @@ const definitions = [
     displayOnly: true, renderer: withAssumptions },
   { owner: 'tax_by_rules', subject: 'tax', operation: 'tax_by_rules', label: 'Налог по заданным правилам',
     displayOnly: true, renderer: withAssumptions },
+  { owner: 'loan_capacity', subject: 'loan', operation: 'loan_capacity', label: 'Сумма кредита по платежу', displayOnly: true, renderer: withAssumptions },
+  { owner: 'loan_term', subject: 'loan', operation: 'loan_term', label: 'Срок погашения по платежу', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

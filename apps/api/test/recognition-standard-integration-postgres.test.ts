@@ -88,6 +88,48 @@ test(`stock browser contracts: owned SQL window and savings ${editKind} survive 
    (SELECT count(*)::int FROM commerce.ai_cost_reservation) AS holds,
    (SELECT count(*)::int FROM commerce.analyzer_usage) AS units`)).rows[0];
   const before=await finance();assert.deepEqual([before.attempts,before.holds,before.units],[0,0,0]);
+  if(editKind==='price-change'){
+   const f=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'));
+   const graph=f.scenarios.find(s=>s.id==='typed-dependent-graph')!.turns[0]!.text,origin=await fresh(graph);
+   const stock=async(b:typeof origin,given='ok',replay=false)=>{
+    const r=await send(paths.task,b);assert.equal(r.status,200,JSON.stringify(r.value));
+    const result=asRecord(r.value.result),msg=asRecord(r.value.answer);
+    assert.deepEqual([result.status,result.understandingCalls,result.replayed,msg.mode],[given,0,replay,'deterministic']);
+    return asArray(asRecord(msg.report).sections).map(asRecord);
+   };
+   const value=(sections:Record<string,unknown>[])=>{
+    const c=asRecord(sections[2]!.calculation);
+    return asArray(c.metrics).map(asRecord).find(m=>m.metricId==='share')!.value;
+   };
+   assert.equal(value(await stock(origin)),'1020000');
+   const batch={...origin,id:randomUUID(),text:'В разделе 1: сумма вклада 4321 рубль; в разделе 2: срок накопления 3 месяца; пополнения в конце месяца: 2: 555 рублей / 3: 70 рублей; в разделе 3: процент 25%'};
+   const invalid={...origin,id:randomUUID(),text:batch.text+'; срок кредита 2 месяца'};
+   assert.equal((await send(paths.task,invalid)).status,409);assert.equal(await record(invalid.id),undefined);
+   const changed=await stock(batch);assert.equal(value(changed),'123650');
+   assert.deepEqual(await stock(batch,'ok',true),changed);
+   const back={...origin,id:randomUUID(),text:'Вернись к отчёту t1'};
+   assert.equal(value(await stock(back)),'1020000');
+   const following={...origin,id:randomUUID(),text:'В разделе 3: процент 15%'};
+   const updated=await stock(following);assert.equal(value(updated),'1530000');
+   await stop();stop=await start();
+   assert.deepEqual(await stock(following,'ok',true),updated);
+   const shown=await send(paths.state,{chatId:origin.chatId,search:''});
+   const chat=asArray(shown.value.chats).map(asRecord).find(c=>c.id===origin.chatId)!;
+   const displayed=asArray(chat.messages).map(asRecord).find(m=>m.id===following.id)!;
+   assert.equal(asRecord(displayed.recognitionDisplay).kind,'current_verified');
+   assert.deepEqual(asRecord(asRecord(displayed.answer).report).sections,updated);
+   assert.ok([403,404].includes((await send(paths.state,{chatId:origin.chatId,search:''},foreignCookie)).status));
+   await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[h.enrollment.scope.ownerId,batch.id]);
+   const revoked=await send(paths.task,following);assert.equal(revoked.status,409);assert.equal(revoked.value.answer,undefined);
+   const guarded=await fresh(graph.replace('100000 рублей','10000000000000 рублей'));
+   assert.equal((await send(paths.task,guarded)).status,409);assert.equal(await record(guarded.id),undefined);
+   const partial=await fresh(graph.replace('100000 рублей','10000 миллиардов рублей'));
+   const unavailable=await stock(partial,'partial');assert.equal(asRecord(unavailable[2]!.error).code,'UNAVAILABLE');
+   const repair={...partial,id:randomUUID(),text:'В разделе 1: сумма вклада 24321 рубль; в разделе 3: процент 25%'};
+   const repaired=await stock(repair);assert.equal(value(repaired),'658025');
+   assert.deepEqual(await stock(repair,'ok',true),repaired);
+   assert.deepEqual(await finance(),before);
+  }
   const one=await fresh('Покажи сумму расходов за январь 2024 года'),two=await fresh(pair);
   const state=(b:typeof one,cookie=ownerCookie)=>send(paths.state,{chatId:b.chatId,search:''},cookie);
   async function shown(b:typeof one,text:string){
@@ -144,6 +186,15 @@ test(`stock browser contracts: owned SQL window and savings ${editKind} survive 
   assert.equal(asRecord(lack.value.result).status,'partial');assert.equal(asRecord(lack.value.result).understandingCalls,0);
   const withheld=asRecord(asArray(asRecord(asRecord(lack.value.answer).report).sections)[1]);
   assert.equal(withheld.calculation,undefined);assert.equal(asRecord(withheld.error).code,'UNAVAILABLE');
+  const inverse=await fresh(monthly?
+   'Рассчитай кредит под заданный платеж: ставка кредита: 0% годовых; ежемесячный платеж: 999,75 рублей в месяц; срок кредита: 12 месяцев; тип платежей: аннуитет':
+   'Посчитай срок погашения кредита: аннуитет; тело кредита: 11997 рублей; размер платежа: 999,75 рублей в месяц; годовая ставка: 0% годовых');
+  const inverseReply=answer(await send(paths.task,inverse),inverse.id,'ok');
+  const inverseCalc=asRecord(inverseReply.calculation),inverseMetric=Object.fromEntries(asArray(inverseCalc.metrics).map(m=>{
+   const r=asRecord(m);return [r.metricId,r.value];}));
+  assert.equal(inverseCalc.kind,monthly?'loan_capacity':'loan_term');
+  assert.equal(monthly?inverseMetric.principal:inverseMetric.months,monthly?'1199700':'12');assert.equal(inverseMetric.interest,'0');
+  await shown(inverse,asString(inverseReply.text));
   const savingsFixture=parseAcceptanceFixture(readFileSync(new URL(
    '../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url),'utf8'));
   assert.equal(savingsFixture.sha256,'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1');
@@ -266,6 +317,7 @@ test(`stock browser contracts: owned SQL window and savings ${editKind} survive 
   await stop();stop=undefined;const cold=await h.openProvider();assert.notEqual(cold,h.provider);stop=await start(cold);
   assert.deepEqual(answer(await send(paths.task,typed),typed.id,'ok',true),typedAnswer);
   await shown(typed,asString(typedAnswer.text));
+  await shown(inverse,asString(inverseReply.text));assert.deepEqual(answer(await send(paths.task,inverse),inverse.id,'ok',true),inverseReply);
   await shown(two,display);assert.deepEqual(answer(await send(paths.task,two),two.id,'planless',true),c);
   assert.deepEqual(await record(two.id),comparison);
   for(const saved of savedSchedules){

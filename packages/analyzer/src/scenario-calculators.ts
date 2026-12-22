@@ -56,7 +56,7 @@ const openingLimit=(cash:bigint,bps:bigint)=>(cash*monthDenominator+monthDenomin
  * above the resulting bound is infeasible, even if its own regular payment is lower.
  * Repeat only when that bound decreases; no repeated generation of full loan schedules. */
 function capacityPrincipal(cap:bigint,bps:bigint,months:number,payment:(p:bigint,b:bigint,m:number)=>bigint,limit=maxPrincipal){
- let lo=0n,hi=cap*BigInt(months);if(hi>maxPrincipal)hi=maxPrincipal;if(hi>limit)hi=limit;
+ let lo=0n,hi=cap*BigInt(months);if(hi>limit)hi=limit;
  while(lo<hi){const mid=(lo+hi+1n)/2n;if(payment(mid,bps,months)<=cap)lo=mid;else hi=mid-1n;}
  while(lo){
   const ordinary=payment(lo,bps,months);let allowed=openingLimit(cap,bps);
@@ -67,7 +67,7 @@ function capacityPrincipal(cap:bigint,bps:bigint,months:number,payment:(p:bigint
  return 0n;
 }
 export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)=>string;payment:(principal:bigint,rate:bigint,months:number)=>bigint;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
- if(decisionCalculatorKinds.includes(rawInput.kind))return calculateDecisionScenario(rawInput as DecisionScenarioInput,tools,(cap,bps,n,limit)=>capacityPrincipal(cap,bps,n,tools.payment,limit));
+ if(decisionCalculatorKinds.includes(rawInput.kind))return calculateDecisionScenario(rawInput as DecisionScenarioInput,tools,(cap,bps,n,limit)=>capacityPrincipal(cap,bps,n,tools.payment,limit>maxPrincipal?maxPrincipal:limit));
  if(extraCalculatorKinds.includes(rawInput.kind))return calculateExtraScenario(rawInput as ExtraScenarioInput,tools);
  if(['investment_change','tax_by_rules','insurance_case','savings_schedule'].includes(rawInput.kind))return calculatePlanning(rawInput as PlanningInput,tools.money);
  const input=rawInput as BaseScenarioInput;
@@ -78,7 +78,11 @@ export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)
  const loan=(p:bigint,rate:string,n:number)=>tools.calculate({kind:'loan',principalRubles:decimalRubles(p),annualRatePercent:rate,months:n,payment:'annuity'}) as Extract<BasicCalculatorResult,{kind:'loan'}>;
  if(input.kind==='loan_capacity'){
   const payment=amount(input.monthlyPaymentRubles),bps=rate(input.annualRatePercent);if(!payment)fail('CALCULATOR_POSITIVE_PAYMENT_REQUIRED');
-  const principal=capacityPrincipal(payment,bps,input.months,tools.payment);
+  // A finite engine INPUT ceiling is not the answer to an unconstrained
+  // maximum. Establish the mathematical maximum under the payment cap
+  // first (bounded by 600 payments), then decide whether we can model it.
+  const principal=capacityPrincipal(payment,bps,input.months,tools.payment,payment*BigInt(input.months));
+  if(principal>maxPrincipal)fail('CALCULATOR_CAPACITY_OUTSIDE_DOMAIN');
   if(!principal)fail('CALCULATOR_PAYMENT_TOO_SMALL');const schedule=loan(principal,input.annualRatePercent,input.months);
   if(schedule.rows.some(r=>BigInt(r.paymentMinor)>payment))fail('CALCULATOR_CAPACITY_INVARIANT');
   r.title='Сумма кредита под заданный платёж';metric("principal",'Расчётная сумма кредита',principal);metric("payment",'Обычный платёж',BigInt(schedule.regularPaymentMinor));metric("interest",'Проценты',BigInt(schedule.interestMinor));r.scenarios=[schedule];r.assumptions.push('Ограничение платежа действует и на последний выравнивающий платёж. Это не одобрение банка. Страховки, комиссии и долговая нагрузка не включены.');

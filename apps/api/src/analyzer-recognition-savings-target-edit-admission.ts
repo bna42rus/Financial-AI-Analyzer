@@ -7,7 +7,7 @@ import {recognitionLeafSignature,recognitionResultKey} from './analyzer-recognit
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {recognitionPublicationReader,snapshotProof} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionContributionHorizonEditVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import {isPreparedRecognitionSavingsTargetEdit,prepareRecognitionSavingsTargetEdit,proveRecognitionSavingsEditSource}
  from './analyzer-recognition-savings-target-edit.ts';
@@ -39,7 +39,7 @@ const closed=(error:unknown)=>error instanceof RecognitionWorkLimit||error insta
  * No arbitrary parent ID, preverified caller JSON, dispatch or persistence.
  */
 export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8Array,
- activeReader?:Pick<ReturnType<typeof recognitionPublicationReader>,'readPublicationHead'>){
+ activeReader?:Pick<ReturnType<typeof recognitionPublicationReader>,'readPublicationHead'>&Partial<Pick<ReturnType<typeof recognitionPublicationReader>,'contributionOrigin'>>){
  const scope=Object.freeze({...boundScope}),reader=activeReader??recognitionPublicationReader(scope,key);
  const issued=new WeakMap<RecognitionSavingsTargetEditAdmission,Readonly<{prepared:PreparedRecognitionSavingsTargetEdit;
    source:RecognitionExtractionSource;sourceDigest:string;basisDigest:string;parentBasisDigest:string}>>();
@@ -69,8 +69,11 @@ export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8
   budget.tick();
   // Also reject the raw marker before relying on future reader integration
   // to include that kind in the authenticated basis.
-  return prior?.currentLedgerWindowPolicy&&prior.currentPeriodComparisonPolicy&&prior.callState===undefined&&
-   !prior.hasDependencies&&!Object.hasOwn(prior.expected,'savingsTargetEdit')?{active,prior}:null;
+  if(!prior?.currentLedgerWindowPolicy||!prior.currentPeriodComparisonPolicy||prior.callState!==undefined||
+    prior.hasDependencies||Object.hasOwn(prior.expected,'savingsTargetEdit'))return null;
+  const horizon=basis.savingsTargetEdit===recognitionContributionHorizonEditVersion;
+  const origin=horizon&&reader.contributionOrigin?await reader.contributionOrigin(db,prior,budget):undefined;
+  return horizon&&!origin?null:{active,prior,origin:origin||undefined};
  }
 
  function matchesNode(value:RecognitionSavingsTargetEditAdmission,source:RecognitionExtractionSource,basis:JsonObject,node:VerifiedRecognitionNode){
@@ -88,9 +91,10 @@ export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8
     const current=await currentParent(db,basis,budget);
     if(!current)return null;
     const {prior,active}=current;
-    const prepared=prepareRecognitionSavingsTargetEdit(target,source,basis,active,prior,budget);
+    const prepared=prepareRecognitionSavingsTargetEdit(target,source,basis,active,prior,budget,current.origin);
     if(!prepared)return null;
-    const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant:'registered',proof:'true',
+    const selected=target.operation==='replace_horizon'?recognitionLeafSignature('savings_goal'):leaf;
+    const node:VerifiedRecognitionNode={id:'calculator',...selected,visible:true,variant:'registered',proof:'true',
      parameters:prepared.parameters,requestedOutputs:[recognitionResultKey]};
     const value=freezeRecognitionValue({descriptor:prepared.descriptor,target,node} satisfies RecognitionSavingsTargetEditAdmission);
     issued.set(value,{prepared,source,sourceDigest:prior.recordedSourceDigest,basisDigest:source.frame.basisDigest,

@@ -44,6 +44,10 @@ const examples = [
     'Кассовый план: начальная сумма 5000 рублей; начиная с 2026-12-10; по дату 2026-12-20; события 2026-12-10 расход 6000 рублей'],
   ['tax_by_rules','tax_by_rules','Налог по заданным правилам',true,
     'Налог по заданным правилам: доход 1000 рублей; необлагаемая сумма 100 рублей; ступени до 500 рублей 10% / остальное 20%; округление до копеек'],
+  ['loan_capacity','loan_capacity','Сумма кредита по платежу',true,
+    'Рассчитай кредит под заданный платеж: ставка кредита: 0% годовых; ежемесячный платеж: 999,75 рублей в месяц; срок кредита: 12 месяцев; тип платежей: аннуитет'],
+  ['loan_term','loan_term','Срок погашения по платежу',true,
+    'Посчитай срок погашения кредита: аннуитет; тело кредита: 11997 рублей; размер платежа: 999,75 рублей в месяц; годовая ставка: 0% годовых'],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -109,6 +113,13 @@ test('the exact frozen native registrations agree through source proof, sealed P
       assert.deepEqual(nativeResult, signedShape, 'rendering must not change the calculation wire');
     } else {
       assert.equal(cap.render(nativeResult), registeredText);
+      if(owner==='loan_capacity'||owner==='loan_term'){
+        assert.ok('metrics' in nativeResult);const metrics=Object.fromEntries(nativeResult.metrics.map(m=>[m.metricId,m.value]));
+        assert.equal(owner==='loan_capacity'?metrics.principal:metrics.months,owner==='loan_capacity'?'1199700':'12');
+        assert.equal(metrics.interest,'0');
+        const assumption=bound.obligations.find(o=>o.atom.role==='explicit_fixed_monthly_annuity_model');
+        assert.ok(assumption);assert.match(text.slice(assumption.start,assumption.end),/аннуитет/u);
+      }
       if(owner==='investment_change'){
         assert.equal(nativeResult.kind,'investment_change');
         assert.ok('metrics' in nativeResult);
@@ -143,4 +154,29 @@ test('same-family variants and wrong adapter, owner, operation or scope cannot b
   const rejected = await recognitionCalculatorExecutionPorts().invoke(step, d, [], plan, budget());
   assert.equal(rejected.status, 'unavailable');
   assert.deepEqual(rejected.outputs[recognitionResultKey], { quality: 'unavailable', reason: 'calculator_variant_not_supported' });
+});
+
+test('inverse loan roles require an explicit annuity, isolated terms and the correct annual/monthly units',async()=>{
+ const cap=examples.at(-2)![4],term=examples.at(-1)![4];
+ const query=(text:string)=>{
+  const frame={requestId:'inverse-variants',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)};
+  const x=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());assert.equal(x.status,'issued');
+  return bindRecognitionCalculatorQuery(x.source,basis,budget());
+ };
+ for(const v of [cap.replace('; тип платежей: аннуитет',''),cap.replace('аннуитет','дифференцированные'),
+   cap.replace('аннуитет','равные регулярные платежи'),cap+'; аннуитет',cap.replace('0% годовых','12% в месяц'),
+   cap.replace('0% годовых','12%'),cap.replace('999,75 рублей в месяц','999,75 рублей'),cap.replace('999,75 рублей','0 рублей'),
+   cap+'; еще вычти страховку',term.replace('11997 рублей','11997 долларов'),term.replace('11997 рублей','0 рублей'),
+   term+'; выдай мне кредит',term.replace('999,75 рублей в месяц','999,75 рублей в год')]){
+   assert.notEqual(query(v).status,'proven',v);
+ }
+ for(const [text,reason] of [[term.replace('999,75 рублей','0,01 рублей').replace('0% годовых','12% годовых'),'CALCULATOR_PAYMENT_BELOW_INTEREST'],
+    [term.replace('999,75 рублей','0,01 рублей'),'CALCULATOR_TERM_EXCEEDS_600_MONTHS'],
+    [cap.replace('999,75 рублей','10000000000000 рублей'),'CALCULATOR_CAPACITY_OUTSIDE_DOMAIN']] as const){
+  const bound=issued(text),ports=recognitionCalculatorExecutionPorts(),proof={current,verifyBinding:reject,verifyNode:current};
+  const {envelope}=await compileRecognitionPlan({...bound.frame,basis,nodes:[bound.node],bindings:[]},proof,budget());assert.ok(envelope);
+  const run=await executeRecognitionPlan(envelope,{...ports,current,claimExecution:current,verifyResultBinding:reject,
+    validateMaterialized:current,materialize:async()=>{throw Error('UNEXPECTED');},classifyError:async()=>'global'},budget());
+  assert.equal(run.status,'unavailable');const fact=run.outputs[0]!.outputs[0]!.fact;assert.equal(fact.quality,'unavailable');assert.equal(fact.reason,reason);
+ }
 });

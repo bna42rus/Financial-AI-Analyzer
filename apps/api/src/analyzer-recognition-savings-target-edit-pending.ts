@@ -5,7 +5,7 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,isRecognitionSavingsEditVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsAdditionsEditVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion}
+import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,isRecognitionSavingsEditVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionExactNativeEditVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -103,7 +103,7 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
  const deposit=policy.marker==='depositEdit'?policy.request:undefined;
  const params=[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,id];
  const allowedVersions=policy.marker==='depositEdit'?[policy.version]:
-  [recognitionSavingsTargetEditVersion,recognitionSavingsAdditionsEditVersion];
+  [recognitionSavingsTargetEditVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion];
  const row=(await db.query<Row>(`SELECT t.request,t.input,t.expected,t.anchor_at::text AS "anchorExact",t.period_start::text AS "periodExact",
   w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",c.erasure_revision::text AS "erasureRevision",p.timezone,
   g.revision::text AS "globalRevision",g.generation AS "globalGeneration",g.invalidated,g.snapshot AS "globalSnapshot",

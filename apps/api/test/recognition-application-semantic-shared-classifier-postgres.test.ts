@@ -1,6 +1,7 @@
 /** End-to-end cross-product budget. No balance, cost, request, request ID or
  * assistant reply is pre-installed. The classifier worker independently earns
  * its true reservation and settles against the same actor/month in SQL. */
+import {installStatedCalculatorAuthority} from '../src/analyzer-recognition-stated-application.ts';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
@@ -54,6 +55,13 @@ for(const lane of ['exact','over'] as const)test('ordinary app uses the classifi
    return JSON.stringify({tasks:[{action:'explain',subject:'financial_concept',parameters:{financial_question:payload.original}}]});
   }catch(e){fault=e;return null;}
  });
+ const terms='Ежемесячный взнос на цель: цель 8800 рублей; начальная сумма 1600 рублей; ставка накоплений 0% годовых; срок накопления 6 месяцев';
+ const asked=terms+'. Что получится?';let financial=0;
+ installStatedCalculatorAuthority(config,rt,h.assistant,h.owner.id,async wire=>{
+  financial++;const data=JSON.parse(JSON.parse(wire).messages[1].content);assert.equal(data.original,asked);assert.deepEqual(data.context,[]);
+  return JSON.stringify({tasks:[{action:'compute',subject:'savings',operation:'goal_contribution',parameters:{'savings.target':'880000',
+   'savings.initialCapital':'160000','savings.annualRate':'0','savings.months':'6'}}]});
+ });
  const server=await createServer(config,undefined,rt),address=await server.fastify.listen({host:'127.0.0.1',port:0});
  try{
   async function fresh(text:string){
@@ -76,6 +84,18 @@ for(const lane of ['exact','over'] as const)test('ordinary app uses the classifi
   }else{
    assert.equal(r.status,409,JSON.stringify(r.value));assert.equal(r.value.code,'AI_USER_COST_EXHAUSTED');
    assert.equal(observed,0);assert.deepEqual(await h.cost(),before);
+  }
+  const beforeTerms=await h.cost(),literal=await fresh(terms),direct=await post(address,'/finance/analyzer-task',literal,h.auth.cookie);
+  assert.equal(direct.status,200);assert.equal((direct.value.result as {understandingCalls:number}).understandingCalls,0);assert.equal(financial,0);assert.deepEqual(await h.cost(),beforeTerms);
+  const actual=await fresh(asked),answer=await post(address,'/finance/analyzer-task',actual,h.auth.cookie);
+  if(lane==='exact'){
+   // After 64 RUB of classification + 11.84 RUB of actual glossary use, 35.20 RUB cannot be reserved.
+   assert.equal(answer.status,409,JSON.stringify(answer.value));assert.equal(answer.value.code,'AI_USER_COST_EXHAUSTED');assert.deepEqual(await h.cost(),beforeTerms);assert.equal(financial,0);
+  }else{
+   // The independently fixed 35.20 RUB stated-terms wire still fits after the 36 RUB public quote was refused.
+   assert.equal(answer.status,200,JSON.stringify(answer.value));assert.equal(financial,1);const value=answer.value.answer as {calculation:{metrics:{metricId:string;value:string}[]}};
+   assert.equal(value.calculation.metrics.find(m=>m.metricId==='monthly_addition')?.value,'120000');const after=await h.cost(),row=after.find(x=>x.request_id===actual.id);
+   assert.deepEqual([row?.reserved_atoms,row?.settled_atoms],['35200000000',ACTUAL.toString()]);assert.equal(exactAtoms(after),CLASSIFIER+1n+ACTUAL);
   }
   assert.deepEqual(h.counters(),{classifier:1,outbound:0});
  }finally{await server.close();retireRecognitionDeterministicRuntime(rt);retireOperatorStatementArchive(archive);key.fill(0);}

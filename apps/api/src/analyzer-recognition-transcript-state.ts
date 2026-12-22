@@ -11,7 +11,7 @@ import {isRecognitionApplicationRuntime,readRecognitionApplicationArchive,recogn
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
-type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean;applicationSemantic:boolean};
+type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean;applicationSemantic:boolean;applicationStated:boolean};
 type RecognitionDisplay=Readonly<{
  version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
  presentation?:'deposit_explanation_text';
@@ -50,6 +50,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  // a retirement marker as a candidate for opening or restoring a head.
  const markers=(await db.query<Marker>(`SELECT m.id,${isRecognitionMessageSql} AS recognized,
   COALESCE(mr.request->'recognition'->>'scopedCompoundWriter'='cashneuro-application-scoped-semantic-offline/1',false) AS "applicationSemantic",
+  COALESCE((mr.request->'recognition') ? 'applicationStated',false) AS "applicationStated",
   COALESCE(mr.expected ?| ARRAY['protectedLedgerView','protectedComparisonProfile','protectedComparisonFreshTopic'],false) AS "comparisonProtocol",
   COALESCE(mr.state='completed' AND mr.chat_id=m.chat_id AND mr.chat_epoch::text=$3 AND mr.generation::text=$4 AND
    mr.expected->>'dataRevision'=$5 AND m.answer->>'generation'=$4 AND m.answer->>'revision'=$5 AND
@@ -80,12 +81,23 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const archive=app&&readRecognitionApplicationArchive(app.runtime,app.pool);
   const usesComparison=!!archive&&recognitionRows.get(head.conversation.head)?.comparisonProtocol===true;
   const readSyntheticOnly=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
+  const statedHead=recognitionRows.get(head.conversation.head)?.applicationStated===true;
+  const statedApi=statedHead&&app&&await import('./analyzer-recognition-stated-application.ts');
+  const stated=statedApi&&app&&statedApi.statedApplicationResource(app.runtime,app.pool,userId);
   const reader=recognitionPublicationReader(scope,key,archive??recognitionCalendarTrust(provider),expenseFixture,amountFixture,
-   deterministic,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,
+   stated?false:deterministic,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,
    app?recognitionDeterministicRequestBinding(app.runtime):activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly,
-   usesComparison||readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true,false,false,false,false,usesComparison);
+   usesComparison||readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true,false,false,false,false,usesComparison,stated||undefined);
   try{
    if(app&&!archive)throw new HttpError(409,'AI_STATE_CHANGED');
+   if(statedHead&&(!stated||!app?.sessionId||!recognitionRows.get(head.conversation.head)?.current))throw new HttpError(409,'AI_STATE_CHANGED');
+   const statedSession=statedHead&&stated&&app?.sessionId?await (async()=>{
+    const {requireDeterministicRecognitionAccess}=await import('./analyzer-recognition-deterministic-runtime.ts');
+    const {withNextPublicationSession,nextPublicationSessionGuard}=await import('./analyzer-next-session-latch.ts');
+    return nextPublicationSessionGuard(withNextPublicationSession(c=>requireDeterministicRecognitionAccess(c,app.runtime,app.pool,userId),userId,app.sessionId!),userId);
+   })():undefined;
+   if(statedHead&&!statedSession)throw new HttpError(409,'AI_STATE_CHANGED');
+   if(statedSession)await statedSession(db);
    const modelHead=recognitionRows.get(head.conversation.head)?.applicationSemantic===true;
    if(modelHead&&app?.sessionId&&recognitionRows.get(head.conversation.head)?.current){
     const {readApplicationSemanticPublicationLocked}=await import('./analyzer-recognition-scoped-compound-cold-read.ts');
@@ -181,6 +193,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      loanInformation=await reader.loanTermsActiveInformation(db,head.conversation,verified,candidates);
     }
    }
+   if(statedSession)await statedSession(db);
    if(app&&readRecognitionApplicationArchive(app.runtime,app.pool)!==archive){view=null;loanInformation=null;}
   }catch(error){
    view=null;loanInformation=null;
