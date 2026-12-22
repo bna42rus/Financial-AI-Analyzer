@@ -24,6 +24,18 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_native_fence_installs_only_absent_then_verifies_without_activating_any_route(self):
+        root=Path(__file__).resolve().parent.parent
+        check=json.loads((root/'packages/database/src/analyzer-semantic-outer-schema.json').read_text())
+        ready='\n'.join(check['ready']);absent=check['absent'];ddl='BEGIN;\n'+(root/'packages/database/migrations'/check['migration']).read_text()+'\nCOMMIT;'
+        for responses,expected,err in [(['t'],[ready],None),(['f','t','','t'],[ready,absent,ddl,ready],None),
+              (['f','f'],[ready,absent],'SEMANTIC_OUTER_SCHEMA_PARTIAL'),(['f','t','','f'],[ready,absent,ddl,ready],'SEMANTIC_OUTER_SCHEMA_UNVERIFIED')]:
+            sql=Mock(side_effect=responses)
+            if err:
+                with self.assertRaisesRegex(m.m.InstallationError,err):m.ensure_native_execution_fence(root,sql)
+            else:m.ensure_native_execution_fence(root,sql)
+            self.assertEqual([x.args[0] for x in sql.call_args_list],expected)
+
     def test_explicit_150_rub_restart_reuses_the_original_cutover_after_rollback(self):
         old = {'realm': 'staging/finance', 'cost': {'projectId': 'staging/fixture'},
                'monthly': {'version': 'cashneuro-staging-monthly/1', 'limitRub': '100', 'activatedAt': '2026-11-02T13:00:00Z'}}
@@ -383,6 +395,8 @@ class UpdateTests(unittest.TestCase):
                 (source/'esbuild').touch()
                 (source/'esbuild').chmod(0o644)
                 migrations=source/'packages/database/migrations';migrations.mkdir(parents=True)
+                dbsrc=source/'packages/database/src';dbsrc.mkdir();schema='analyzer-semantic-outer-schema.json'
+                shutil.copyfile(Path(__file__).resolve().parent.parent/'packages/database/src'/schema,dbsrc/schema)
                 allowance=(Path(__file__).resolve().parent.parent/'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()
                 (migrations/'0041_legacy_analyzer_allowance.sql').write_text(allowance)
                 origin='https://test.cashneuro.ru';(source/'apps/web/dist/release.json').write_text(json.dumps({'schema':'cashneuro-web-build/1','revision':'b'*40,'profile':'finance','mode':'connected','apiOrigin':origin}))

@@ -61,9 +61,13 @@ export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-ga
 export const savingsHorizonClarificationNotice='ANALYZER_SAVINGS_HORIZON_REQUIRED';
 export const loanRateCadenceClarificationVersion='cashneuro-recognition-scalar-cadence-gap/1';
 export const loanRateCadenceClarificationNotice='ANALYZER_LOAN_RATE_CADENCE_REQUIRED';
-export type StrictCalculatorProtocol=typeof savingsHorizonClarificationVersion|typeof loanRateCadenceClarificationVersion;
+export const goalNetIncomeClarificationVersion='cashneuro-recognition-goal-income-basis/1';
+// Applies to a new confirmation only, not subsequent replay of a completed result.
+export const goalNetIncomeConfirmationWindowMs=15*60*1000;
+export const goalNetIncomeClarificationNotice='ANALYZER_GOAL_NET_INCOME_REQUIRED';
+export type StrictCalculatorProtocol=typeof goalNetIncomeClarificationVersion|typeof savingsHorizonClarificationVersion|typeof loanRateCadenceClarificationVersion;
 export const isStrictCalculatorProtocol=(v:unknown):v is StrictCalculatorProtocol=>
- v===savingsHorizonClarificationVersion||v===loanRateCadenceClarificationVersion;
+ v===savingsHorizonClarificationVersion||v===loanRateCadenceClarificationVersion||v===goalNetIncomeClarificationVersion;
 export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
 export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash_shortage_days'||v==='cash_minimum_opening';
 export const recognitionLoanScheduleView='loan_payment_interest_chart' as const;
@@ -88,12 +92,13 @@ export type RecognitionLoanScheduleView=typeof recognitionLoanScheduleView;
 export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-target-edit/1';
 export const recognitionSavingsAdditionsEditVersion='cashneuro-recognition-savings-additions-edit/1';
 export const recognitionContributionHorizonEditVersion='cashneuro-recognition-contribution-horizon-edit/1';
-export type RecognitionSavingsEditVersion=typeof recognitionSavingsTargetEditVersion|typeof recognitionSavingsAdditionsEditVersion|typeof recognitionContributionHorizonEditVersion;
+export const recognitionGoalToolSwitchVersion='cashneuro-recognition-goal-tool-switch/1';
+export type RecognitionSavingsEditVersion=typeof recognitionSavingsTargetEditVersion|typeof recognitionSavingsAdditionsEditVersion|typeof recognitionContributionHorizonEditVersion|typeof recognitionGoalToolSwitchVersion;
 export function isRecognitionSavingsEditVersion(value:unknown):value is RecognitionSavingsEditVersion{
- return value===recognitionSavingsTargetEditVersion||value===recognitionSavingsAdditionsEditVersion||value===recognitionContributionHorizonEditVersion;
+ return value===recognitionSavingsTargetEditVersion||value===recognitionSavingsAdditionsEditVersion||value===recognitionContributionHorizonEditVersion||value===recognitionGoalToolSwitchVersion;
 }
 export function recognitionSavingsEditTextLimit(version:RecognitionSavingsEditVersion){
- return version===recognitionSavingsAdditionsEditVersion?4096:240;
+ return version===recognitionSavingsAdditionsEditVersion?4096:version===recognitionGoalToolSwitchVersion?512:240;
 }
 export const recognitionSectionChainRestoreVersion='cashneuro-recognition-section-chain-restore/1' as const;
 export const recognitionSectionChainEditVersion='cashneuro-recognition-section-chain-edit/1' as const;

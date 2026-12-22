@@ -105,6 +105,7 @@ export function compareRecognitionDurableScopedSettlement(view:RecognitionDurabl
 }
 
 import {Client,type Pool,type PoolClient} from 'pg';
+import {commitApplicationOuterClaim,hasApplicationOuterClaim,type ApplicationOuterClaimPins} from './analyzer-recognition-application-outer-claim.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import {applicationSemanticResource} from './analyzer-recognition-application-semantic-runtime.ts';
 import {isAssistantProvider,type AssistantProvider} from './analyzer-assistant-provider.ts';
@@ -124,6 +125,14 @@ type Witness=Readonly<{
  recheck:()=>Promise<boolean>;
 }>;
 const witnesses=new WeakMap<RecognitionDurableScopedConceptWitness,Witness>();
+const applicationOuterPins=new WeakMap<RecognitionDurableScopedConceptWitness,ApplicationOuterClaimPins>();
+export const hasApplicationScopedWitness=(witness:RecognitionDurableScopedConceptWitness)=>applicationOuterPins.has(witness);
+export async function claimApplicationScopedNativeWork(witness:RecognitionDurableScopedConceptWitness,plan:string,authorize:(db:PoolClient)=>Promise<void>){
+ const pins=applicationOuterPins.get(witness);return !!pins&&await commitApplicationOuterClaim(pins,plan,authorize);
+}
+export async function currentApplicationScopedNativeWork(witness:RecognitionDurableScopedConceptWitness,plan:string,db:PoolClient){
+ const pins=applicationOuterPins.get(witness);return !!pins&&await hasApplicationOuterClaim(db,pins,plan);
+}
 export function readRecognitionDurableScopedConcept(witness:RecognitionDurableScopedConceptWitness,grant:RecognitionScopedPublicConceptGrant,
  source:RecognitionExtractionSource,basis:JsonObject){
  const data=witnesses.get(witness);
@@ -255,5 +264,13 @@ export async function issueRecognitionDurableScopedConcept(
    const settled=compareRecognitionDurableScopedSettlement(view,source,basis,current.calls,current.rows[0]!);
    return settled?.kind==='transport_settled'&&settled.settlementDigest===receipt.settlementDigest;
   }}));
+ if(isolated.application){
+  const profile=applicationSemanticResource(isolated.application,isolated.pool,isolated.ownerId)?.profileDigest,
+   commerce=recognitionDurableScopedCommerceFingerprint(view,source,basis);
+  if(!profile||!commerce||typeof basis.chatId!=='string'||typeof basis.chatEpoch!=='string'||typeof basis.generation!=='string')return null;
+  applicationOuterPins.set(witness,Object.freeze({pool:isolated.pool,runtime:isolated.application,user:isolated.ownerId,request:isolated.requestId,
+   chat:basis.chatId,epoch:basis.chatEpoch,generation:basis.generation,lease,profile,fingerprint:data.binding.requestFingerprint,call:view.callFingerprint,
+   commerce,settlement:receipt.settlementDigest}));
+ }
  return witness;
 }

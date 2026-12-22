@@ -16,7 +16,7 @@ import type {SealedRecognitionPlan,VerifiedRecognitionNode} from './analyzer-rec
 import {readRecognitionLedgerRows,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionScopedPublicConceptOfflineReceipt,readRecognitionScopedPublicConceptProof} from './analyzer-recognition-scoped-public-concept.ts';
 import type {RecognitionScopedPublicConceptGrant,RecognitionScopedPublicConceptProof} from './analyzer-recognition-scoped-public-concept.ts';
-import {readRecognitionDurableScopedConcept,recognitionDurableScopedConceptVersion,recheckRecognitionDurableScopedConcept}
+import {claimApplicationScopedNativeWork,hasApplicationScopedWitness,readRecognitionDurableScopedConcept,recognitionDurableScopedConceptVersion,recheckRecognitionDurableScopedConcept}
  from './analyzer-recognition-scoped-concept-durable.ts';
 import type {RecognitionDurableScopedConceptWitness} from './analyzer-recognition-scoped-concept-durable.ts';
 import {matchesRecognitionDurableScopedCompoundPresentation,recognitionDurableScopedCompoundAnswerVersion,
@@ -343,11 +343,23 @@ export async function compileRecognitionDurablyScopedCompoundPlan(witness:Recogn
 export async function executeRecognitionDurablyScopedCompoundPlan(plan:ScopedDurableCompoundPlanProof,context:CompoundContext,
  claimOuter:(plan:ScopedDurableCompoundPlanProof)=>Promise<boolean>,budget:RecognitionWorkBudget):Promise<ScopedDurableCompoundResultProof|null>{
  const state=durablePlans.get(plan),s=state?.internal;
- if(!state||!s||!live(s)||!exactContext(plan,context))return null;
+ if(!state||!s||hasApplicationScopedWitness(state.witness)||!live(s)||!exactContext(plan,context))return null;
  const key=recognitionDigest({ownerId:s.basis.ownerId!,requestId:plan.frame.requestId});
  if(usedDurableSlots.size>=maxFixtureScopedExecutions||usedDurableSlots.has(key))return null;
  usedDurableSlots.add(key); // before any await, including the outer claim
- const completed=await executeScopedCompoundCore(plan,s,context,()=>claimOuter(plan),budget);
+ return executeDurableCompoundWithClaim(plan,context,state,()=>claimOuter(plan),budget);
+}
+/** An application witness cannot fall back to the process-local fixture gate;
+ * neither an ordinary object nor a caller's boolean supplies durable authority. */
+export async function executeRecognitionApplicationCompoundPlan(plan:ScopedDurableCompoundPlanProof,context:CompoundContext,
+ authorize:(db:import('pg').PoolClient)=>Promise<void>,budget:RecognitionWorkBudget):Promise<ScopedDurableCompoundResultProof|null>{
+ const state=durablePlans.get(plan);
+ if(!state||!hasApplicationScopedWitness(state.witness)||!live(state.internal)||!exactContext(plan,context))return null;
+ return executeDurableCompoundWithClaim(plan,context,state,()=>claimApplicationScopedNativeWork(state.witness,plan.outerPlanDigest,authorize),budget);
+}
+async function executeDurableCompoundWithClaim(plan:ScopedDurableCompoundPlanProof,context:CompoundContext,state:Durable,claim:()=>Promise<boolean>,budget:RecognitionWorkBudget){
+ const s=state.internal;
+ const completed=await executeScopedCompoundCore(plan,s,context,claim,budget);
  if(!completed)return null;
  const {evidence,lineage,refresh}=completed,{native,glossary}=evidence;
  if(glossary.route!=='interpret'||evidence.interpretationReceiptDigest!==state.settlement.settlementDigest)return null;

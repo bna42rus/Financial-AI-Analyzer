@@ -137,6 +137,13 @@ const calculators = new Map(recognitionCalculatorDescriptors().map(([owner, leaf
 }));
 if (calculators.size !== recognitionCalculatorDescriptors().length) throw new Error('ANALYZER_CALCULATOR_DUPLICATE_SIGNATURE');
 
+const boundedFeeExecutionKey='exec:compute:fee:fee_tariff_bounded';
+export function registeredFeeCapAlternatives(execution:string,variant:string,path:readonly(string|number)[],choices:readonly RegistrySlot[]) {
+ return execution===boundedFeeExecutionKey&&variant==='registered'&&path.length===1&&path[0]==='scenario.maximumFee'&&
+   choices.length===2&&choices.every(x=>x.role===path[0])&&
+   choices.some(x=>x.type==='money'&&x.unit==='RUB'&&x.cadence==='specified_by_slot')&&
+   choices.some(x=>x.type==='enum'&&x.values?.length===1&&x.values[0]==='none');
+}
 const taxRulesExecutionKey='exec:compute:tax:tax_by_rules';
 /** These branches all select the single registered dependent_decimal slot.
  * Its actual dimension must additionally be proved by the variable's sibling. */
@@ -147,7 +154,7 @@ export const isRecognitionFormulaReferenceUnit=(x:unknown):x is RecognitionFormu
  typeof x==='string'&&Object.hasOwn(formulaBranches,x);
 export const recognitionFormulaVariableBranch=(u:RecognitionFormulaReferenceUnit|undefined)=>u?formulaBranches[u]:undefined;
 export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget,
-  literalBranch?: 'explicit_tax_cap_rubles'|typeof formulaBranches[RecognitionFormulaReferenceUnit]) {
+  literalBranch?: 'explicit_fee_cap_rubles'|'explicit_tax_cap_rubles'|typeof formulaBranches[RecognitionFormulaReferenceUnit]) {
   const variant = calculators.get(executionKey)?.variants.get(variantId);
   if (!variant) return undefined;
   function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
@@ -167,11 +174,13 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
   // open-end marker. Never narrow another union or allow a Ref to pick it.
   const explicitTaxCap=literalBranch==='explicit_tax_cap_rubles'&&executionKey===taxRulesExecutionKey&&variantId==='registered'&&
     path.length===3&&path[0]==='tax.bands'&&typeof path[1]==='number'&&Number.isInteger(path[1])&&path[1]>=0&&path[1]<20&&path[2]==='tax.bands.upTo';
-  const candidates=explicitTaxCap&&choices.length===2&&
+  const explicitFeeCap=literalBranch==='explicit_fee_cap_rubles'&&registeredFeeCapAlternatives(executionKey,variantId,path,choices);
+  if(literalBranch==='explicit_fee_cap_rubles'&&!explicitFeeCap)return undefined;
+  const candidates=explicitFeeCap?choices.filter(s=>s.type==='money'):explicitTaxCap&&choices.length===2&&
     choices.filter(s=>s.type==='explicit_null'&&s.role===path[2]).length===1?
     choices.filter(s=>s.type==='money'&&s.unit==='RUB'&&s.role===path[2]):choices;
   const slot = candidates[0];
-  if(literalBranch&&literalBranch!=='explicit_tax_cap_rubles'){
+  if(literalBranch&&literalBranch!=='explicit_tax_cap_rubles'&&literalBranch!=='explicit_fee_cap_rubles'){
     if(variantId!=='registered'||executionKey!=='exec:compute:financial_concept:financial_expression'||path.length!==3||
       path[0]!=='formula.variables'||!Number.isSafeInteger(path[1])||Number(path[1])<0||Number(path[1])>=16||
       path[2]!=='formula.variables.value'||slot?.type!=='dependent_decimal'||slot.role!==path[2]||

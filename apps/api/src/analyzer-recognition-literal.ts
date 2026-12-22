@@ -300,7 +300,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if(n.end>=rhs.end)return unresolved('incomplete_value');
     const key=destination.path[indexedAmount||indexedTax?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
-      indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':undefined);
+      indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':
+       destination.executionKey==='exec:compute:fee:fee_tariff_bounded'&&key==='scenario.maximumFee'?'explicit_fee_cap_rubles':undefined);
     if (!registered || registered.slot.role !== key) return unresolved('slot_or_unit');
     const {slot}=registered;
     if(alternative&&(slot.type!=='percentage'||slot.unit!=='percent'||slot.cadence!=='specified_by_slot'))return unresolved('slot_or_unit');

@@ -19,9 +19,9 @@ const cards=[
  {name:'Карта для поездок',jan:['2123','1077'],mar:['3152','1148']},
  {name:'Накопительный карман',jan:['707','2093'],mar:['100','5000']},
 ] as const;
-export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'individual_archive'|'semantic_budget'|'two_banks'='individual_archive'){
+export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'individual_archive'|'semantic_budget'|'two_banks'='individual_archive',beforeOuterMigration=false){
  assert.ok(Number.isInteger(port)&&port>=39760&&port<=39769);
- await isolatedSyntheticCreditPostgres();const pg=await postgresFixture(),key=randomBytes(32),otherKey=randomBytes(32);
+ await isolatedSyntheticCreditPostgres();const pg=await postgresFixture({beforeSemanticOuterClaimMigration:beforeOuterMigration}),key=randomBytes(32),otherKey=randomBytes(32);
  const handles:ReturnType<typeof openSyntheticStatementArchiveForHttp>[]=[];
  t.after(async()=>{for(const h of handles)retireOperatorStatementArchive(h);key.fill(0);otherKey.fill(0);await pg.close();});
  const quota=scope==='semantic_budget'?10000:25;

@@ -7,7 +7,7 @@ import {recognitionLeafSignature,recognitionResultKey} from './analyzer-recognit
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {recognitionPublicationReader,snapshotProof} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionContributionHorizonEditVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import {isPreparedRecognitionSavingsTargetEdit,prepareRecognitionSavingsTargetEdit,proveRecognitionSavingsEditSource}
  from './analyzer-recognition-savings-target-edit.ts';
@@ -71,7 +71,7 @@ export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8
   // to include that kind in the authenticated basis.
   if(!prior?.currentLedgerWindowPolicy||!prior.currentPeriodComparisonPolicy||prior.callState!==undefined||
     prior.hasDependencies||Object.hasOwn(prior.expected,'savingsTargetEdit'))return null;
-  const horizon=basis.savingsTargetEdit===recognitionContributionHorizonEditVersion;
+  const horizon=basis.savingsTargetEdit===recognitionContributionHorizonEditVersion||basis.savingsTargetEdit===recognitionGoalToolSwitchVersion;
   const origin=horizon&&reader.contributionOrigin?await reader.contributionOrigin(db,prior,budget):undefined;
   return horizon&&!origin?null:{active,prior,origin:origin||undefined};
  }
@@ -93,7 +93,7 @@ export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8
     const {prior,active}=current;
     const prepared=prepareRecognitionSavingsTargetEdit(target,source,basis,active,prior,budget,current.origin);
     if(!prepared)return null;
-    const selected=target.operation==='replace_horizon'?recognitionLeafSignature('savings_goal'):leaf;
+    const selected=target.operation==='switch_tool'?recognitionLeafSignature(target.target):target.operation==='replace_horizon'?recognitionLeafSignature('savings_goal'):leaf;
     const node:VerifiedRecognitionNode={id:'calculator',...selected,visible:true,variant:'registered',proof:'true',
      parameters:prepared.parameters,requestedOutputs:[recognitionResultKey]};
     const value=freezeRecognitionValue({descriptor:prepared.descriptor,target,node} satisfies RecognitionSavingsTargetEditAdmission);

@@ -69,7 +69,7 @@ import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionCoordinatorPorts,RecognitionPlannedObligationC10} from './analyzer-recognition-turn.ts';
 import type {SyntheticPlannedObligationCapability} from './analyzer-recognition-obligation-list-synthetic-capability.ts';
-import {isRecognitionCheckpoint,isStrictCalculatorProtocol,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isStrictCalculatorProtocol,goalNetIncomeClarificationVersion,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
@@ -121,6 +121,7 @@ type RecognitionDispatchRuntime = Readonly<{
  scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver;monthlyCost?:ScopedMonthlyCostGrant}|
   {grant:ScopedRehearsalGrant;writeCompound:true;monthlyCost?:ScopedMonthlyCostGrant}>;
  /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
+ writeGoalNetIncomeClarification?:true;
  writeSavingsHorizonClarification?:true;
  writeLoanRateCadenceClarification?:true;
  writeLoanTermsClarification?:true;
@@ -158,6 +159,7 @@ export const deterministicRecognitionOperations = Object.freeze({
  writeDepositCapitalizationEdit:true,
  writePercentageBaseEdit:true,
  writeLoanTermsClarification:true,
+ writeGoalNetIncomeClarification:true,
  writeSavingsHorizonClarification:true,
  writeLoanRateCadenceClarification:true,
  writeCashInspectionView:true,
@@ -255,6 +257,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readRecognitionCalculatorContinuation():Promise<RecognitionCalculatorClarificationCompletion|null>;
  readonly requiresStrictCalculatorReply:boolean;
  /** Store-owned capacity permission, measured also when resuming an old lease. */
+ readonly permitsGoalNetIncomeWriter?:boolean;
  readonly permitsSavingsHorizonWriter:boolean;
  readonly permitsLoanRateCadenceWriter:boolean;
  readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
@@ -743,6 +746,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(!editAdmission)return fail('AI_STATE_CHANGED');
   admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
+ const requireNetIncomeWindow=async(db:PoolClient,originalBasis:JsonObject)=>{
+  const {goalNetIncomeConfirmationOpen}=await import('./analyzer-recognition-goal-income-time.ts');
+  if(!await goalNetIncomeConfirmationOpen(db,originalBasis.asOf))return fail('AI_STATE_CHANGED');
+ };
  const bindAdmittedCalculatorReply=async(db:PoolClient,gap:RecognitionPendingCalculatorClarification,originalLength:number,originalBasis:JsonObject,expected:Expected,
   input:{now:string;global?:unknown},anchorExact:string,periodExact:string):Promise<AdmissionSource>=>{
   const calculator=await import('./analyzer-recognition-calculator-binding.ts');
@@ -751,7 +758,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(isStrictCalculatorProtocol(gap.version))return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
    return {frame,issued,catalogSource};
   }
-  const proposed=gap.version===loanRateCadenceClarificationVersion?
+  if(gap.version===goalNetIncomeClarificationVersion)await requireNetIncomeWindow(db,originalBasis);
+  const proposed=gap.version===goalNetIncomeClarificationVersion?
+   calculator.proposeGoalNetIncomeCompletion(gap,originalLength,originalBasis,issued.source,basis,budget):
+   gap.version===loanRateCadenceClarificationVersion?
    calculator.proposeRecognitionLoanRateCadenceCompletion(gap,originalLength,originalBasis,issued.source,basis,budget):
    gap.version===savingsHorizonClarificationVersion?
    calculator.proposeRecognitionSavingsHorizonCompletion(gap,originalLength,issued.source,basis,budget):
@@ -826,6 +836,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(publication&&row&&(!isRecognitionCheckpoint(row.conversation)))fail('AI_STATE_CHANGED');
   return row?.conversation??null;
  };
+ let applicationOuterStoreReady=false;
  const current=async(db:PoolClient)=>{
   await authorize(db);
   if(stated&&branch){
@@ -835,6 +846,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(appModel){
    if(appModule?.applicationSemanticResource(appModel,pool,userId)!==modelResource)return fail('AI_STATE_CHANGED');
    await requireDeterministicRecognitionAccess(db,appModel,pool,userId);
+   if(!applicationOuterStoreReady){
+    const fence=await import('./analyzer-recognition-application-outer-claim.ts');
+    if(!await fence.supportsApplicationOuterClaim(db))return fail('DEPENDENCY_UNAVAILABLE');
+    applicationOuterStoreReady=true;
+   }
   }
   if(writesUnifiedLedgerComparisonViews&&!await recognitionProtectedLedgerDatabaseCurrent(db,userId,
    applicationArchive?{archive:applicationArchive,binding:deterministicBinding}:undefined))return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -1513,6 +1529,21 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     expected.plannedObligationView='planned_obligation_list';
     await preparePlannedAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
    }
+   // The accepted net monthly declaration belongs to one signed question.
+   // The same or a new standalone monetary declaration under a different
+   // request ID is not a request for a second budget or a new planless head.
+   // A fully reformulated task is not a literal and remains eligible for its
+   // normal routing; same-ID retries already followed signed replay above.
+   if(!gap&&publication&&previous?.expected.clarificationProtocol===goalNetIncomeClarificationVersion&&
+    previous.stored.reply.answer.calculation?.kind==='goal_budget_gap'&&body.text.length<=256&&body.text.includes(':')){
+    const probe=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
+    if(probe.issued.status==='issued'){
+     const calculator=await import('./analyzer-recognition-calculator-binding.ts');
+     try{if(calculator.proveRecognitionGoalBudgetNetIncomeLiteral(probe.issued.source,probe.budget))
+      return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');}
+     finally{(await import('./analyzer-recognition-extraction-source.ts')).retireRecognitionExtractionSource(probe.issued.source);}
+    }
+   }
    if(gap&&isStrictCalculatorProtocol(gap.pending.version)){
     // Reject a revoked target before it can fall through to ordinary topic
     // recognition or silently replace the still-authenticated question.
@@ -1653,7 +1684,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     protectedLedgerAdmission=opened;
     admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
    }
-   if(publication&&!protectedView&&!independentFreshCalculator&&!expected.plannedObligationView&&!expected.cashInspectionView&&!expected.loanScheduleView&&!expected.depositExplanationView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
+   if(publication&&!protectedView&&!independentFreshCalculator&&!expected.plannedObligationView&&!expected.cashInspectionView&&!expected.loanScheduleView&&!expected.depositExplanationView&&(transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true||transport?.writeGoalNetIncomeClarification===true)&&count===maxStoredMessages-1&&!expected.clarificationTargetDigest){
     // Do not admit a durable request which can never publish its question.
     // Only a proved strict gap is refused: a complete ordinary calculation
     // still gets the final slot. Reuse this exact source if it is admitted.
@@ -1665,8 +1696,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      const calculator=await import('./analyzer-recognition-calculator-binding.ts');
      const savings=transport?.writeSavingsHorizonClarification===true&&calculator.proveRecognitionSavingsHorizonSource(issued.source,basis,budget);
      const loan=transport?.writeLoanRateCadenceClarification===true&&calculator.proveRecognitionLoanRateCadenceSource(issued.source,basis,budget);
+     const net=transport?.writeGoalNetIncomeClarification===true&&issued.source.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='budget.monthlyIncome')&&calculator.proveGoalNetIncomeGap(issued.source,basis,budget);
      capacity!.check(); // including limits caught by the scalar or whole-source binder
-     if(savings&&savings.status==='savings_horizon_source_proof'||loan&&loan.status==='loan_rate_cadence_source_proof')return fail('MESSAGE_LIMIT');
+     if(net||savings&&savings.status==='savings_horizon_source_proof'||loan&&loan.status==='loan_rate_cadence_source_proof')return fail('MESSAGE_LIMIT');
     }catch(error){if(error instanceof RecognitionWorkLimit)return fail('ASSISTANT_TURN_DEADLINE');throw error;}
     admissionSource={frame,issued,catalogSource};
    }
@@ -1982,12 +2014,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // Never re-enable /2 at the final slot from a new engine allowance or a
    // recovered older claim. No new durable field or /1 basis change.
    const writerRoom=!!publication&&!expected.clarificationTargetDigest&&
-    (transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true)&&
+    (transport?.writeSavingsHorizonClarification===true||transport?.writeLoanRateCadenceClarification===true||transport?.writeGoalNetIncomeClarification===true)&&
     await messageCount(db)<maxStoredMessages-1;
    const permitsSavingsHorizonWriter=writerRoom&&transport?.writeSavingsHorizonClarification===true;
    const permitsLoanRateCadenceWriter=writerRoom&&transport?.writeLoanRateCadenceClarification===true;
    return {checkpoint,catalogSource:admissionSource?.catalogSource??await yandexCatalogWithNameEvidence(db,userId),
-    receipt:recovered,permitsSavingsHorizonWriter,permitsLoanRateCadenceWriter};
+    receipt:recovered,permitsSavingsHorizonWriter,permitsLoanRateCadenceWriter,permitsGoalNetIncomeWriter:writerRoom&&transport?.writeGoalNetIncomeClarification===true};
   });
   const receipt=initial.receipt;
   const assertReceipt=()=>{
@@ -2249,9 +2281,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    const plan=await c09.compileRecognitionDurablyScopedCompoundPlan(witness,state.grant,state.source,state.basis,current,budget);
    if(!plan)return fail('ANALYZER_SCOPED_REHEARSAL_UNPROVED');
    let claimedOuter=false;
-   const result=await c09.executeRecognitionDurablyScopedCompoundPlan(plan,{basis:state.basis,within:scopedWithin,
-    readExactLedgerCalendar:(db,range,dataset,declared)=>ledgerCalendar.readExactRecognitionCalendarWindow(db,windowBasis,range,calendarTrust,dataset,declared)},
-    async actual=>{
+   const nativeContext:Parameters<typeof c09.executeRecognitionDurablyScopedCompoundPlan>[1]={basis:state.basis,within:scopedWithin,
+    readExactLedgerCalendar:(db,range,dataset,declared)=>ledgerCalendar.readExactRecognitionCalendarWindow(db,windowBasis,range,calendarTrust,dataset,declared)};
+   const result=appModel?await c09.executeRecognitionApplicationCompoundPlan(plan,nativeContext,authorize,budget):
+    await c09.executeRecognitionDurablyScopedCompoundPlan(plan,nativeContext,async actual=>{
      if(claimedOuter||actual!==plan)return false;claimedOuter=true;return current();
     },budget);
    const staged=result&&await staging.prepareRecognitionScopedCompoundStagedProjection(witness,state.grant,state.source,state.basis,plan,result,budget);
@@ -2263,6 +2296,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     if(await savedContext(db)||!await sameStoredSlots(db)||receipt.calls.length!==1||receipt.calls[0]?.state!=='received')
      return fail('AI_STATE_CHANGED');
     await finalSession(db,state.deadline);
+    if(appModel&&!await scopedApi.currentApplicationScopedNativeWork(witness,plan.outerPlanDigest,db))return fail('AI_STATE_CHANGED');
     lockedPublicationClient=db;
     try{
      const fresh=await staging.recheckRecognitionScopedCompoundStagedProjection(staged,state.source,state.basis,budget);
@@ -2468,7 +2502,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     ...(ownedChoice?{ownedChoice}:{}),
     ...(independentFreshCalculator?{independentFreshCalculator}:{}),
     ...(depositEdit?{depositEdit}:{}),
-    requiresStrictCalculatorReply,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
+    requiresStrictCalculatorReply,permitsGoalNetIncomeWriter:initial.permitsGoalNetIncomeWriter,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
     permitsLoanRateCadenceWriter:initial.permitsLoanRateCadenceWriter,
     readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[],rawExpenseReceipt){
@@ -2654,14 +2688,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        !isDeepStrictEqual(pending.frame,{requestId:body.id,sourceDigest,basisDigest}))return fail('NEXT_RESULT_INVALID');
       const budget=recognitionWorkBudget(deadline,()=>performance.now());
       if(isStrictCalculatorProtocol(pending.version)){
-       const loan=pending.version===loanRateCadenceClarificationVersion;
-       if(!(loan?initial.permitsLoanRateCadenceWriter:initial.permitsSavingsHorizonWriter)||expected.clarificationTargetDigest||expected.clarificationProtocol||
+       const loan=pending.version===loanRateCadenceClarificationVersion,net=pending.version===goalNetIncomeClarificationVersion;
+       if(!(net?initial.permitsGoalNetIncomeWriter:loan?initial.permitsLoanRateCadenceWriter:initial.permitsSavingsHorizonWriter)||expected.clarificationTargetDigest||expected.clarificationProtocol||
           expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||
           basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
           !isDeepStrictEqual(answerInput.notice,{kind:'clarification',code:calculator.recognitionCalculatorClarificationPrompt(pending).code})||
           answerInput.text!==calculator.recognitionCalculatorClarificationPrompt(pending).text||
           Object.keys(answerInput).some(key=>!['registryVersion','mode','notice','text'].includes(key))||
-          !(loan?calculator.matchesRecognitionLoanRateCadenceShape(pending,budget,body.text.length):
+          !(net?calculator.matchesGoalNetIncomeGap(pending,budget,body.text.length):loan?calculator.matchesRecognitionLoanRateCadenceShape(pending,budget,body.text.length):
            calculator.matchesRecognitionSavingsHorizonClarificationShape(pending,budget,body.text.length)))return fail('NEXT_RESULT_INVALID');
       }else if(!calculator.matchesRecognitionCalculatorClarificationShape(pending,budget))return fail('NEXT_RESULT_INVALID');
      }
@@ -2675,7 +2709,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        return fail('NEXT_RESULT_INVALID');
       const output=staged.execution?.outputs.length===1&&staged.execution.outputs[0];
       const fact=output&&output.outputs.length===1&&output.outputs[0]?.fact;
-      const owner=expected.clarificationProtocol===loanRateCadenceClarificationVersion?'loan':'savings_goal';
+      const owner=expected.clarificationProtocol===goalNetIncomeClarificationVersion?'goal_budget_gap':expected.clarificationProtocol===loanRateCadenceClarificationVersion?'loan':'savings_goal';
       if(answerInput.mode!=='deterministic'||answerInput.calculation?.kind!==owner||
         !fact||fact.quality!=='exact'||fact.type!=='display_result'||fact.referenceEligible||
         fact.provenance.owner!==owner||!isDeepStrictEqual(fact.value,answerInput.calculation)||
@@ -2885,6 +2919,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        const target=prior&&reader!.calculatorGapFromPublication(prior);
        if(!head||!target||target.digest!==expected.clarificationTargetDigest||head.head!==expected.checkpointHead||head.mac!==expected.checkpointMac||
         expected.clarificationProtocol!==(isStrictCalculatorProtocol(target.pending.version)?target.pending.version:undefined))return fail('AI_STATE_CHANGED');
+       if(target.pending.version===goalNetIncomeClarificationVersion)await requireNetIncomeWindow(db,target.originalBasis);
        if(issuedCalculatorContinuation)consumed=target.checkpoint;
       }
       if(performance.now()>=deadline)return fail('ASSISTANT_TURN_DEADLINE');

@@ -5,7 +5,7 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,isRecognitionSavingsEditVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion}
+import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,isRecognitionSavingsEditVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionExactNativeEditVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -15,7 +15,7 @@ import {HttpError} from './types.ts';
 
 type Scope=Parameters<typeof recognitionPublicationReader>[0];
 type Reader=ReturnType<typeof recognitionPublicationReader>;
-type SavingsReader=Pick<Reader,'recognitionBasis'|'readPublicationHead'>;
+type SavingsReader=Pick<Reader,'recognitionBasis'|'readPublicationHead'>&Partial<Pick<Reader,'contributionOrigin'>>;
 type DepositRetirement=Readonly<{reader:Reader;triggerId:string;triggerGlobalRevision:number;checkSession:(db:PoolClient)=>Promise<void>;
  originalBinding:unknown;version?:RecognitionExactNativeEditVersion}>;
 type EditRetirement=
@@ -103,7 +103,7 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
  const deposit=policy.marker==='depositEdit'?policy.request:undefined;
  const params=[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,id];
  const allowedVersions=policy.marker==='depositEdit'?[policy.version]:
-  [recognitionSavingsTargetEditVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion];
+  [recognitionSavingsTargetEditVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion];
  const row=(await db.query<Row>(`SELECT t.request,t.input,t.expected,t.anchor_at::text AS "anchorExact",t.period_start::text AS "periodExact",
   w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",c.erasure_revision::text AS "erasureRevision",p.timezone,
   g.revision::text AS "globalRevision",g.generation AS "globalGeneration",g.invalidated,g.snapshot AS "globalSnapshot",
@@ -156,6 +156,13 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
     ['dataRevision','accessRevision','erasureRevision','globalRevision','globalScope','globalSnapshotDigest','timezone','anchorAt',
      'periodStart','certificate','registryVersion','registryHash','semanticHash','planHash','promptHash','policyVersion']
      .some(field=>prior.recordedBasis[field]!==recorded[field]);
+   if(!stale&&!deposit&&prior&&(expected.savingsTargetEdit===recognitionContributionHorizonEditVersion||
+      expected.savingsTargetEdit===recognitionGoalToolSwitchVersion)){
+    // The last signed answer alone is insufficient if an original C06
+    // question has been withdrawn since the interrupted calculation.
+    const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());
+    stale=!reader.contributionOrigin||!await reader.contributionOrigin(db,prior,budget);
+   }
   }catch(error){
    // A definite scoped integrity rejection is distinct from a timeout, SQL
    // error or unknown failure. No new deposit tombstone for the latter.

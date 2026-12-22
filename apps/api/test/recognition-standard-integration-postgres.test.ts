@@ -199,6 +199,22 @@ test(editKind==='graph-edits'?'stock browser contracts: graph edits, restore and
   assert.equal(inverseCalc.kind,monthly?'loan_capacity':'loan_term');
   assert.equal(monthly?inverseMetric.principal:inverseMetric.months,monthly?'1199700':'12');assert.equal(inverseMetric.interest,'0');
   await shown(inverse,asString(inverseReply.text));
+  const scenarios=monthly?[[
+   'Рассчитай размер подушки: траты в месяц: 1250,50 рублей в месяц; месяцев резерва: 3 месяца; свободные средства: 1000 рублей',
+   'reserve','shortfall','275150'],[
+   'Посчитай на сколько хватит денег: без доходов; уже накоплено: 2501 рубль; расходы на жизнь: 1000 рублей в месяц',
+   'cash_runway','months','2'],[
+   'Расчет комиссии: на одну операцию по заданному тарифу без минимума и максимума; исходная сумма: 999,99 рублей; процент: 2%; фиксированная комиссия: 10 рублей; фактическая комиссия: 28 рублей','fee_tariff','difference','-200']]:[[
+   'Вычисли рефинансирование: оба кредита аннуитетные; остаток долга: 12000 рублей; текущая ставка: 0% годовых; текущий срок: 12 месяцев; новая ставка: 0% годовых; новый срок: 24 месяца; разовые расходы: 200 рублей',
+   'refinance','net_result','-20000'],[
+   'Ограниченная комиссия: для одной операции по указанному тарифу; исходная сумма: 999,99 рублей; процент: 2%; постоянная часть комиссии: 10 рублей; минимальная комиссия: 2 рубля; потолок комиссии: 25 рублей; списанная комиссия: 28 рублей','fee_tariff_bounded','difference','300']];
+  const typedScenarios=[];
+  for(const [text,kind,metric,value] of scenarios){
+   const b=await fresh(text!),a=answer(await send(paths.task,b),b.id,'ok'),c=asRecord(a.calculation);
+   assert.equal(c.kind,kind);assert.equal(asArray(c.metrics).map(asRecord).find(m=>m.metricId===metric)?.value,value);
+   const record0=await record(b.id);assert.deepEqual([record0.receipt.calls,record0.files,record0.operations],[[],[],[]]);
+   await shown(b,asString(a.text));typedScenarios.push({b,a});
+  }
   const savingsFixture=parseAcceptanceFixture(readFileSync(new URL(
    '../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url),'utf8'));
   assert.equal(savingsFixture.sha256,'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1');
@@ -321,6 +337,7 @@ test(editKind==='graph-edits'?'stock browser contracts: graph edits, restore and
   await stop();stop=undefined;const cold=await h.openProvider();assert.notEqual(cold,h.provider);stop=await start(cold);
   assert.deepEqual(answer(await send(paths.task,typed),typed.id,'ok',true),typedAnswer);
   await shown(typed,asString(typedAnswer.text));
+  for(const {b,a} of typedScenarios){await shown(b,asString(a.text));assert.deepEqual(answer(await send(paths.task,b),b.id,'ok',true),a);}
   await shown(inverse,asString(inverseReply.text));assert.deepEqual(answer(await send(paths.task,inverse),inverse.id,'ok',true),inverseReply);
   await shown(two,display);assert.deepEqual(answer(await send(paths.task,two),two.id,'planless',true),c);
   assert.deepEqual(await record(two.id),comparison);

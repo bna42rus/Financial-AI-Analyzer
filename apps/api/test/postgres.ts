@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import type { PoolConfig } from 'pg';
 
-type FixtureOptions = { beforePaymentPlanMigration?: boolean; name?: 'finance_staging'; privateSocket?: {
+type FixtureOptions = { beforeSemanticOuterClaimMigration?:boolean; beforePaymentPlanMigration?: boolean; name?: 'finance_staging'; privateSocket?: {
   directory:string;dataDirectory:string;port:number;
 } };
 
@@ -105,6 +105,7 @@ async function initializeFixture(options:FixtureOptions,url:URL|undefined,connec
   for(const name of ['0045_admin_operations','0046_account_deletion','0047_admin_workspace','0048_customer_allowance','0049_manual_allowance_extension','0050_yookassa_webhook','0051_signup_trial','0052_allowance_lifecycle','0053_checkout_lifecycle','0054_payment_cards','0055_periods_cards_trials','0056_maintenance','0057_bank_event_repair','0058_classifier_dictionary','0059_category_continuity','0060_analyzer_diagnostics','0061_analyzer_dispatch_ownership','0062_analyzer_diagnostic_dispatch_state','0063_import_statement_period','0064_import_statement_period_v2','0065_import_statement_totals','0066_obligations','0067_obligation_settlements','0068_analyzer_diagnostic_summary','0069_analyzer_statement_dependencies','0070_analyzer_chat_erasure','0071_analyzer_recognition_diagnostics','0072_analyzer_recorded_cash_views','0073_analyzer_planned_obligation_dependencies','0074_statement_source_attestation'])await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
   if(!options.beforePaymentPlanMigration)for(const name of ['0075_payment_plan','0076_payment_plan_lineage','0077_payment_plan_split_floor'])
     await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  if(!options.beforePaymentPlanMigration&&!options.beforeSemanticOuterClaimMigration)await owner.query(await readFile(new URL('../../../packages/database/migrations/0078_analyzer_semantic_outer_claim.sql',import.meta.url),'utf8'));
   const financePassword = randomBytes(32).toString('hex'), controlPassword = randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE finance_api LOGIN PASSWORD '${financePassword}'`);
   await owner.query(`ALTER ROLE control_api LOGIN PASSWORD '${controlPassword}'`);

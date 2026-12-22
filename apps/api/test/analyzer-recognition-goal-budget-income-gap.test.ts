@@ -198,3 +198,33 @@ test('natural budget does not source gross, duplicate obligations, unsupported r
  const withEntity=src(natural,initial,randomUUID(),[{id:'test-id',name:'бюджета',role:'account'}]);
  assert.equal(proveRecognitionNaturalGoalBudgetSource(withEntity,budget()),null);
 });
+
+test('N28 durable C06 target is distinct from the draft and keeps gross/net/period uncertainty out of executable money',async()=>{
+ const api=await import('../src/analyzer-recognition-calculator-binding.ts');
+ const {goalNetIncomeClarificationVersion:version}=await import('../src/analyzer-recognition-read-contract.ts');
+ for(const [text,minor] of [[example,'10000000'],[alternate,'600000']] as const){
+  const origin=src(text),gap=api.proveGoalNetIncomeGap(origin,initial,budget());assert.ok(gap);
+  assert.equal(isStrictCalculatorProtocol(version),true);assert.equal(api.matchesGoalNetIncomeGap(gap,budget(),text.length),true);
+  assert.equal(api.isIssuedRecognitionPendingCalculatorClarification(gap,origin),true);
+  assert.ok(!Object.hasOwn(gap.draft.parameters as JsonObject,'budget.monthlyIncome'));
+  assert.equal(api.matchesGoalNetIncomeGap({...gap,unknown:{...gap.unknown,basis:'net'}},budget(),text.length),false);
+  const c={...initial,asOf:'2026-12-18T19:00:01.000Z',checkpointHead:origin.frame.requestId,checkpointMac:'c'.repeat(64),
+   clarificationProtocol:version,clarificationTargetDigest:recognitionDigest(gap)};
+  const reply='Доход на руки: '+Number(minor)/100+' рублей в месяц';
+  const ask=(t:string,b:JsonObject=c)=>api.proposeGoalNetIncomeCompletion(gap,text.length,initial,src(t,b),b,budget());
+  const r=ask(reply);assert.equal(r.status,'completion_proposed');
+  assert.equal(r.completion.node.operation,'goal_budget_gap');assert.equal(r.completion.node.parameters!['budget.monthlyIncome'],minor);
+  for(const bad of [reply.replace('на руки','брутто'),reply.replace('в месяц','в год'),reply.replace('рублей в месяц','рублей'),
+   reply.replace(String(Number(minor)/100),'777'),reply+'; прочие доходы 5 рублей','зарплата такая же','Да'])assert.equal(ask(bad).status,'invalid_reply',bad);
+  const end=Date.parse(String(initial.asOf))+15*60*1000;
+  assert.equal(ask(reply,{...c,asOf:new Date(end-1).toISOString()}).status,'completion_proposed');
+  assert.equal(ask(reply,{...c,asOf:new Date(end).toISOString()}).status,'invalid_reply');
+  assert.equal(ask(reply,{...c,asOf:new Date(Date.parse(String(initial.asOf))-1).toISOString()}).status,'invalid_reply');
+  assert.equal(ask(reply,{...c,plannedObligationView:'planned_obligation_list'}).status,'invalid_reply');
+  assert.equal(api.proveGoalNetIncomeGap(src(text,{...initial,search:'пенсия'}),{...initial,search:'пенсия'},budget()),null);
+  assert.equal(ask(reply,{...c,accessRevision:'9999'}).status,'invalid_reply');
+  assert.equal(ask(reply,{...c,ownerId:randomUUID()}).status,'invalid_reply');
+  assert.equal(ask(reply,{...c,chatId:randomUUID()}).status,'invalid_reply');
+ }
+ assert.equal(api.proveGoalNetIncomeGap(src(example.replace('100000 рублей в месяц','100000 рублей')),initial,budget()),null);
+});

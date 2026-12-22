@@ -237,8 +237,8 @@ test('locked admission selects a single active signed original, emits one exact 
  const text='Теперь цель 60 000 рублей',source=issued(text,basis);
  const admitted=await lane.admitLocked(db,source,basis,allowance());assert.ok(admitted);
  assert.deepEqual(admitted.descriptor.parent,checkpoint);
- assert.equal(admitted.target.path[0],'savings.target');
  assert.equal(admitted.target.operation,'replace_absolute');
+ assert.equal(admitted.target.path[0],'savings.target');
  assert.equal(text.slice(admitted.target.spans.value.start,admitted.target.spans.value.end),'60 000');
  assert.deepEqual(admitted.node.parameters,{...parameters,'savings.target':'6000000'});
  assert.deepEqual(admitted.node.requestedOutputs,[recognitionResultKey]);
@@ -422,4 +422,27 @@ test('correction of a model horizon binds only source-proved positive months, ne
  for(const text of ['Срок накопления 36 месяцев','Исправь срок кредита на 2 месяца','Исправь срок накопления на 601 месяц',
   'Исправь срок накопления на 0 месяцев','Исправь срок накопления на 1 год','Исправь срок накопления на 7–8 месяцев',
   'Исправь срок накопления на 3 месяца и ставку на 8%','Теперь горизонт накопления: 12 рублей'])assert.equal(proveContributionHorizon(issued(text,basis),basis,allowance()),null,text);
+});
+
+test('financial goal transitions carry only registered compatible inputs, never a displayed result or a yield for another instrument',async()=>{
+ const api=await import('../src/analyzer-recognition-goal-tool-switch.ts');
+ const {recognitionGoalToolSwitchVersion:version}=await import('../src/analyzer-recognition-read-contract.ts');
+ const {next}=await recognizedParent(),basis={...next,savingsTargetEdit:version};
+ const parent={'savings.target':'12000000','savings.initialCapital':'2400000','savings.annualRate':'0','savings.months':'12'};
+ const home='Для той же цели рассчитай ';
+ const term='срок накопления: ежемесячный взнос 16000 рублей в месяц';
+ const dep='вклад: используй её начальный капитал и срок; ставка вклада 12% годовых; без капитализации; без пополнений';
+ for(const [cmd,wanted] of [[term,{'savings.initialCapital':'2400000','savings.target':'12000000','savings.annualRate':'0','savings.monthlyAddition':'1600000'}],
+  [dep,{'deposit.principal':'2400000','deposit.months':'12','deposit.annualRate':'12','deposit.capitalization':false}]] as const){
+  const source=issued(home+cmd,basis),proof=api.proveGoalToolSwitch(source,basis,allowance());assert.ok(proof,cmd);
+  assert.deepEqual(api.transferGoalInputs(proof,source,parent,allowance()),wanted);
+  assert.equal(api.transferGoalInputs(structuredClone(proof),source,parent,allowance()),null);
+  assert.equal(api.transferGoalInputs(proof,source,{},allowance()),null);
+ }
+ const permuted=issued('По этой же цели посчитайте вклад: без пополнений; без капитализации; используйте срок и начальный капитал; ставка вклада 12% годовых',basis);
+ assert.ok(api.proveGoalToolSwitch(permuted,basis,allowance()));
+ for(const cmd of [dep.replace('без пополнений','без капитализации'),term.replace('в месяц','в год'),term.replace('16000 рублей в месяц','прошлый результат'),
+  dep.replace('ставка вклада 12% годовых','ставка как у цели'),dep.replace('без пополнений','с пополнениями'),dep.replace('вклад','кредит')]){
+  assert.equal(api.proveGoalToolSwitch(issued(home+cmd,basis),basis,allowance()),null,cmd);
+ }
 });

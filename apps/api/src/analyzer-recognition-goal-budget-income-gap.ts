@@ -4,7 +4,7 @@
  * ledger read, financial result, or migration. */
 import {isDeepStrictEqual} from 'node:util';
 import {
- proveRecognitionGoalBudgetIncomeDraftSource,proveRecognitionGoalBudgetNetIncomeLiteral,recognitionHypotheticalClarificationScope,
+ proveRecognitionGoalBudgetIncomeDraftSource,proveRecognitionGoalBudgetNetIncomeLiteral,recognitionGoalNetIncomeScope,recognitionHypotheticalClarificationScope,
 } from './analyzer-recognition-calculator-binding.ts';
 import type {RecognitionGoalBudgetIncomeDraftSource} from './analyzer-recognition-calculator-binding.ts';
 import {recognitionCalculatorSlot,validateRecognitionStandaloneCalculatorInput} from './analyzer-recognition-calculators.ts';
@@ -20,10 +20,6 @@ import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/re
 export const goalBudgetIncomeDraftVersion='cashneuro-goal-budget-income-basis-draft/1' as const;
 const capability=recognitionNativeCalculator('goal_budget_gap')!;
 const income='budget.monthlyIncome' as const;
-const stableFields=new Set(['ownerId','chatId','chatEpoch','generation','dataRevision','accessRevision','erasureRevision',
- 'globalSnapshotDigest','globalRevision','globalScope','timezone','anchorAt','periodStart','registryVersion','registryHash','semanticHash',
- 'planHash','promptHash','policyVersion','certificate','contextVersion','checkpointHead','checkpointMac','asOf']);
-const noModel=recognitionDigest(null);
 type Scope=NonNullable<ReturnType<typeof recognitionHypotheticalClarificationScope>>;
 type Gap=Readonly<RecognitionGoalBudgetIncomeDraftSource&{
  version:typeof goalBudgetIncomeDraftVersion;owner:'goal_budget_gap';path:readonly [typeof income];missing:'net_income_basis';
@@ -31,11 +27,7 @@ type Gap=Readonly<RecognitionGoalBudgetIncomeDraftSource&{
 const admitted=new WeakMap<Gap,Readonly<{source:RecognitionExtractionSource;scope:Scope;digest:string}>>();
 const openedSources=new WeakSet<RecognitionExtractionSource>();
 const invalid=Object.freeze({status:'invalid_goal_budget_income_reply' as const});
-const scope=(basis:JsonObject,replies:boolean)=>{
- if(basis.certificate!==noModel||Object.keys(basis).some(k=>!stableFields.has(k)&&
-   !(replies&&(k==='clarificationProtocol'||k==='clarificationTargetDigest'))))return null;
- return recognitionHypotheticalClarificationScope(basis);
-};
+const scope=recognitionGoalNetIncomeScope;
 
 /** No ledger, model or public follow-up. Returning the message copy does not
  * publish it or make the partial monetary value an authorized net income. */

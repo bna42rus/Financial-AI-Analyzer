@@ -47,6 +47,11 @@ const definitions = [
     displayOnly: true, renderer: withAssumptions },
   { owner: 'loan_capacity', subject: 'loan', operation: 'loan_capacity', label: 'Сумма кредита по платежу', displayOnly: true, renderer: withAssumptions },
   { owner: 'loan_term', subject: 'loan', operation: 'loan_term', label: 'Срок погашения по платежу', displayOnly: true, renderer: withAssumptions },
+  { owner: 'reserve', subject: 'reserve', operation: 'reserve', label: 'Размер резерва', displayOnly: true, renderer: withAssumptions },
+  { owner: 'cash_runway', subject: 'cashflow', operation: 'cash_runway', label: 'На сколько хватит накоплений', displayOnly: true, renderer: withAssumptions },
+  { owner: 'refinance', subject: 'loan', operation: 'refinance_comparison', label: 'Сравнение рефинансирования', displayOnly: true, renderer: withAssumptions },
+  { owner: 'fee_tariff', subject: 'fee', operation: 'fee_assessment', label: 'Комиссия по заданному тарифу', displayOnly: true, renderer: withAssumptions },
+  { owner: 'fee_tariff_bounded', subject: 'fee', operation: 'fee_assessment', label: 'Комиссия с ограничениями', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

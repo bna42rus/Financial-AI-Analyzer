@@ -214,6 +214,7 @@ jobs:
             test/recognition-application-semantic-postgres.test.ts \
             test/recognition-application-semantic-shared-classifier-postgres.test.ts \
             test/recognition-application-stated-calculator-postgres.test.ts \
+            test/recognition-application-outer-claim-postgres.test.ts \
             test/recognition-goal-continuations-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \
             test/recognition-native-monthly-assistant-postgres.test.ts \

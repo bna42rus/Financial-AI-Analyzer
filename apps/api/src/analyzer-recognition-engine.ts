@@ -49,7 +49,7 @@ import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deter
 import { deterministicRecognitionOperations, isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion, RecognitionSelectedLoanResult, RecognitionDepositFrequencyGuide } from './analyzer-recognition-calculator-binding.ts';
-import { bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
+import { proveGoalNetIncomeGap,bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
   bindRecognitionExplicitLoanComparison, isIssuedRecognitionExplicitLoanComparison,
   bindRecognitionLoanResultQuery,isIssuedRecognitionLoanResult,recognitionLoanResultGuideText,
   isIssuedRecognitionDepositFrequencyGuide,recognitionDepositFrequencyGuideText,
@@ -842,7 +842,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(!source||!savingsTargetEdit.matchesNode(source,node)||target.frame.basisDigest!==frame.basisDigest||
            target.frame.sourceDigest!==frame.sourceDigest||target.frame.requestId!==frame.requestId)return refused();
         const {id,action,subject,operation,parameters}=node;
-        const surface=target.operation==='replace_horizon'?recognitionNativeCalculator('savings_goal')!.surface:{action,subject,operation};
+        const surface=target.operation==='switch_tool'?recognitionNativeCalculator(target.target)!.surface:target.operation==='replace_horizon'?recognitionNativeCalculator('savings_goal')!.surface:{action,subject,operation};
         const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id,...surface,parameters}]}));
         // Only the updated inputs have spans in this turn. Other inputs
         // were authorized by the exact parent witness.
@@ -853,7 +853,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           obligations.push({id:'savings-edit:'+obligations.length,...span,atom:{branch:id,owner:node.operation!,
            kind:'parameter',path:['parameters',...path],normalized,role,unit,polarity:'positive',scope:'hypothetical'}});
         };
-        if(target.operation==='replace_absolute'){
+        if(target.operation==='switch_tool'){
+          for(const row of target.marks){
+           budget.tick();
+           obligations.push({id:'savings-switch:'+obligations.length,...row.span,atom:{branch:id,owner:target.target,
+            kind:row.kind,path:row.kind==='parameter'?['parameters',row.role]:['operation'],normalized:row.value,
+            role:row.role,unit:row.unit,polarity:'positive',scope:'hypothetical'}});
+          }
+        }else if(target.operation==='replace_absolute'){
           for(const span of [target.spans.role,target.spans.value,target.spans.unit])
             mark(span,target.path,target.amountMinor,'savings.target','RUB');
         }else if(target.operation==='replace_horizon'){
@@ -1101,7 +1108,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               const calc = context.permitsSavingsHorizonWriter?
                 bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget,offerDepositFrequencyGuide):
                 bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget,offerDepositFrequencyGuide);
-              const loanGap=context.permitsLoanRateCadenceWriter&&calc.status==='unresolved'?
+              const net=context.permitsGoalNetIncomeWriter&&calc.status==='unresolved'&&
+                issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='budget.monthlyIncome')?
+                proveGoalNetIncomeGap(issuedSource,frame.basis,budget):null;
+              const loanGap=!net&&context.permitsLoanRateCadenceWriter&&calc.status==='unresolved'?
                 proveRecognitionLoanRateCadenceSource(issuedSource,frame.basis,budget):null;
               if (calc.status === 'proven') proofs = [calc];
               else if(calc.status==='deposit_frequency_guide'&&isIssuedRecognitionDepositFrequencyGuide(calc.guide,issuedSource))
@@ -1109,6 +1119,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               else if((calc.status==='clarification_pending'||calc.status==='savings_horizon_pending')&&
                 isIssuedRecognitionPendingCalculatorClarification(calc.gap,issuedSource))
                 clarification=calc.gap;
+              else if(net&&isIssuedRecognitionPendingCalculatorClarification(net,issuedSource))clarification=net;
               else if(loanGap?.status==='loan_rate_cadence_source_proof'&&isIssuedRecognitionPendingCalculatorClarification(loanGap.proof,issuedSource))
                 clarification=loanGap.proof;
               else {

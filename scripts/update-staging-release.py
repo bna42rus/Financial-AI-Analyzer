@@ -431,6 +431,23 @@ process.stdout.write(JSON.stringify([
         raise m.InstallationError('API_RUNTIME_PREFLIGHT_FAILED') from error
 
 
+def ensure_native_execution_fence(source, sql):
+    # Installed separately from activation. A partially changed cutoff cannot
+    # be repinned, overwritten or guessed from a successful ADD COLUMN.
+    checked = json.loads((source / 'packages/database/src/analyzer-semantic-outer-schema.json').read_text())
+    if checked.get('version') != 'cashneuro-application-native-outer-schema/1' or checked.get('migration') != '0078_analyzer_semantic_outer_claim.sql':
+        raise m.InstallationError('SEMANTIC_OUTER_SCHEMA_UNKNOWN')
+    probe = '\n'.join(checked['ready'])
+    if sql(probe) == 't':
+        return
+    if sql(checked['absent']) != 't':
+        raise m.InstallationError('SEMANTIC_OUTER_SCHEMA_PARTIAL')
+    ddl = (source / 'packages/database/migrations' / checked['migration']).read_text()
+    sql('BEGIN;\n' + ddl + '\nCOMMIT;')
+    if sql(probe) != 't':
+        raise m.InstallationError('SEMANTIC_OUTER_SCHEMA_UNVERIFIED')
+
+
 def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False, restart_monthly_ai_150=False):
     if restart_monthly_ai_150 and not preserve_active_ai:
         raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
@@ -611,6 +628,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
+    ensure_native_execution_fence(source, sql)
     # 0041 is a data correction with an exact legacy-source predicate. Replaying
     # it is safe and also catches old snapshots written after a runtime rollback.
     allowance = (source / 'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()

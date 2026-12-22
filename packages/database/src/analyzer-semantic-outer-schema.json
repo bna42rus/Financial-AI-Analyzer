@@ -1,0 +1,18 @@
+{
+  "version": "cashneuro-application-native-outer-schema/1",
+  "migration": "0078_analyzer_semantic_outer_claim.sql",
+  "ready": [
+    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class t ON t.oid=a.attrelid",
+    " JOIN pg_catalog.pg_proc f ON f.oid=to_regprocedure('finance.fixed_semantic_outer_claim()')",
+    " WHERE t.oid=to_regclass('finance.analyzer_task_request') AND t.relrowsecurity AND t.relforcerowsecurity",
+    " AND a.attname='semantic_outer_claim' AND a.atttypid='text'::regtype AND NOT a.attisdropped AND NOT a.attnotnull AND NOT a.atthasdef",
+    " AND encode(sha256(convert_to(f.prosrc,'UTF8')),'hex')='ca96dc4c2ef35a56e6869317b0c03279058b53cc7e798b4ebee343dc33b15deb' AND NOT f.prosecdef AND f.prorettype='trigger'::regtype",
+    " AND f.proconfig=ARRAY['search_path=pg_catalog'] AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(f.proacl,acldefault('f',f.proowner))) e",
+    "   WHERE e.grantee=0 AND e.privilege_type='EXECUTE')",
+    " AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['finance_api','control_api','mail_finance','mail_control']) u WHERE has_function_privilege(u,f.oid,'EXECUTE'))",
+    " AND EXISTS(SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid=t.oid AND c.conname='semantic_outer_claim_format' AND c.contype='c' AND c.convalidated AND c.conkey=ARRAY[a.attnum])",
+    " AND (SELECT count(*) FROM pg_catalog.pg_trigger g WHERE g.tgrelid=t.oid AND g.tgfoid=f.oid AND g.tgenabled='O' AND NOT g.tgisinternal AND g.tgqual IS NULL AND g.tgnargs=0",
+    "   AND ((g.tgname='semantic_outer_claim_on_insert' AND g.tgtype=7 AND g.tgattr::text='') OR (g.tgname='semantic_outer_claim_on_update' AND g.tgtype=19 AND g.tgattr::text=a.attnum::text)))=2) AS ready"
+  ],
+  "absent": "SELECT to_regprocedure('finance.fixed_semantic_outer_claim()') IS NULL AND EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid=to_regclass('finance.analyzer_task_request') AND relrowsecurity AND relforcerowsecurity) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=to_regclass('finance.analyzer_task_request') AND attname='semantic_outer_claim' AND NOT attisdropped) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass('finance.analyzer_task_request') AND conname='semantic_outer_claim_format') AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid=to_regclass('finance.analyzer_task_request') AND tgname IN ('semantic_outer_claim_on_insert','semantic_outer_claim_on_update')) AS absent"
+}
