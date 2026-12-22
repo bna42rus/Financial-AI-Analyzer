@@ -128,7 +128,7 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
   }
   const editReplay=await call('/finance/analyzer-task',editing);assert.equal(editReplay.statusCode,200,editReplay.body);
   assert.equal(editReplay.json().result.replayed,true);assert.deepEqual(editReplay.json().answer,edited.answer);
-  const deniedRepeat=await call('/finance/analyzer-task',{...editing,id:randomUUID(),text:editing.text.replace('200000','300000')});
+  const deniedRepeat=await call('/finance/analyzer-task',{...editing,id:randomUUID(),text:'В разделе 1: сумма вклада 300000 долларов'});
   assert.equal(deniedRepeat.statusCode,409,deniedRepeat.body);
   const other=await open();
   const foreign=await call('/finance/analyzer-task',{...other,id:randomUUID(),text:editing.text});
@@ -384,9 +384,24 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
    const replay=await call('/finance/analyzer-task',child,readerServer);
    assert.equal(replay.statusCode,200,replay.body);
    assert.deepEqual(replay.json().answer,edited.json().answer);
-   const restored=await call('/finance/analyzer-task',{...initial,id:randomUUID(),text:'Вернись к отчёту t1'});
+   const next={...initial,id:randomUUID(),text:'В разделе 1: сумма вклада 200000 рублей'};
+   const again=await call('/finance/analyzer-task',next);
+   assert.equal(again.statusCode,200,again.body);
+   const againReport=again.json().answer.report;
+   assert.equal(againReport.sections[0].calculation.input.principalRubles,'200000');
+   assert.deepEqual(againReport.sections[2].calculation.input,{kind:'percentage',baseRubles:'202000',percent:'25'});
+   assert.equal(againReport.sections[2].calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'5050000');
+   const cold=await call('/finance/analyzer-task',next,readerServer);
+   assert.equal(cold.statusCode,200,cold.body);
+   assert.deepEqual(cold.json().answer,again.json().answer);
+   const returnBody={...initial,id:randomUUID(),text:'Вернись к отчёту t1'};
+   const restored=await call('/finance/analyzer-task',returnBody);
    assert.equal(restored.statusCode,200,restored.body);
    assert.deepEqual(restored.json().answer.report,original);
+   await owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[actor,child.id]);
+   const revoked=await call('/finance/analyzer-task',returnBody,readerServer);
+   assert.equal(revoked.statusCode,409,revoked.body);
+   assert.equal(revoked.json().answer,undefined);
   });
 
   const raced={...await open(),id:randomUUID(),text};

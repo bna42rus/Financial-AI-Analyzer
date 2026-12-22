@@ -2717,8 +2717,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
          answerInput.proposal!==undefined||answerInput.report?.version!=='cashneuro-report/1')return fail('AI_STATE_CHANGED');
         consumed=live.active;
         if(requiresSectionChainEdit){
-         // The initial exact report is the first persisted result in this
-         // conversation (checked and signed with null prior checkpoint).
+         // The signed edge keeps the precise preceding report. Returning to
+         // the opening version follows the bounded authenticated chain.
          sectionReportLabel=decodeRecognitionSectionReportLabel({version:sectionReportLabelVersion,label:'t1',authorizedBy:body.id,
           origin:live.origin,originPlanDigest:live.originPlanDigest},body.id,live.active);
          if(!sectionReportLabel)return fail('AI_STATE_CHANGED');

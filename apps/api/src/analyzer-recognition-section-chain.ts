@@ -25,6 +25,8 @@ export type RecognitionSectionChain=Readonly<{source:RecognitionExtractionSource
  links:readonly RecognitionSectionLink[];obligations:readonly Item[];semantic:ReturnType<typeof decodeRecognitionSemantic>}>;
 const issued=new WeakSet<RecognitionSectionChain>();
 const editOrigins=new WeakMap<RecognitionSectionChain,RecognitionSectionChain>();
+const editCounts=new WeakMap<RecognitionSectionChain,number>();
+export const recognitionSectionChainEditLimit=5;
 export const isIssuedRecognitionSectionChain=(p:RecognitionSectionChain):boolean=>issued.has(p)&&isIssuedRecognitionExtractionSource(p.source)&&
  p.links.every(l=>isIssuedRecognitionSectionLink(l,p.source))&&(!editOrigins.has(p)||isIssuedRecognitionSectionChain(editOrigins.get(p)!));
 const signature=(s:Owner)=>recognitionLeafSignature(s);
@@ -201,7 +203,8 @@ export const potentialRecognitionSectionChainEdit=(text:string)=>text.length<=25
 export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSource,basis:JsonObject,original:RecognitionSectionChain,
  parent:RecognitionCheckpoint,parentPlanDigest:string,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
  try{
-  if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionSectionChain(original)||editOrigins.has(original)||
+  const edits=editCounts.get(original)??0;
+  if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionSectionChain(original)||edits>=recognitionSectionChainEditLimit||
    basis.sectionChainEdit!==recognitionSectionChainEditVersion||!recognitionHasUnfilteredLedgerScope(basis)||
    source.frame.basisDigest!==recognitionDigest(basis)||!isRecognitionCheckpoint(parent)||parent.head!==original.source.frame.requestId||
    basis.checkpointHead!==parent.head||basis.checkpointMac!==parent.mac||!(/^[a-f0-9]{64}$/u).test(parentPlanDigest)||
@@ -256,7 +259,7 @@ export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSo
    {id:'chain-edit:role',start:role.start,end:role.end,atom},{id:'chain-edit:value',...valueSpan,atom},
    ...(literal.spans.scale?[{id:'chain-edit:scale',...literal.spans.scale,atom:{...atom,normalization:literal.normalization}}]:[])];
   const proof=freezeRecognitionValue({source,nodes,links,semantic,obligations});
-  issued.add(proof);editOrigins.set(proof,original);return proof;
+  issued.add(proof);editOrigins.set(proof,original);editCounts.set(proof,edits+1);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
 
@@ -268,20 +271,22 @@ export const potentialRecognitionSectionReportReturn=(text:string)=>requestedRec
 /** Use a label issued only by the signed, currently active edit. It is an
  * address, never an old result. A new Plan materializes each amount afresh. */
 export function restoreRecognitionSectionChain(source:RecognitionExtractionSource,basis:JsonObject,original:RecognitionSectionChain,
- active:RecognitionCheckpoint,descriptor:RecognitionSectionReportLabel,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
+ active:RecognitionCheckpoint,descriptor:RecognitionSectionReportLabel,
+ root:Readonly<{checkpoint:RecognitionCheckpoint;planDigest:string}>,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
  try{
   if(!isIssuedRecognitionExtractionSource(source)||!isIssuedRecognitionSectionChain(original)||editOrigins.has(original)||
    basis.sectionChainRestore!==recognitionSectionChainRestoreVersion||!recognitionHasUnfilteredLedgerScope(basis)||
    source.frame.basisDigest!==recognitionDigest(basis)||!isRecognitionCheckpoint(active)||
    active.head!==descriptor.authorizedBy||active.head!==basis.checkpointHead||active.mac!==basis.checkpointMac||
-   descriptor.origin.head!==original.source.frame.requestId||source.frame.requestId===descriptor.origin.head||
+   !isRecognitionCheckpoint(root.checkpoint)||!(/^[a-f0-9]{64}$/u).test(root.planDigest)||
+   root.checkpoint.head!==original.source.frame.requestId||source.frame.requestId===root.checkpoint.head||
    source.frame.requestId===active.head)return null;
   const {text,lexical,syntax}=source.evidence;
   if(text.length>144||syntax.length||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text)||
    lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
   budget.tick(text.length+lexical.length);
   const match=restore.exec(text);if(!match?.indices?.groups||match.groups?.label?.toLowerCase()!==descriptor.label)return null;
-  const links=original.links.map(l=>inheritRecognitionSectionLink(l,original.source,source,descriptor.origin,descriptor.originPlanDigest,descriptor));
+  const links=original.links.map(l=>inheritRecognitionSectionLink(l,original.source,source,root.checkpoint,root.planDigest,descriptor));
   if(links.some(l=>l===null))return null;
   // Only the actual label occupies the new document; all old role/value
   // occurrences belong to the independently authenticated source frame.
@@ -289,6 +294,6 @@ export function restoreRecognitionSectionChain(source:RecognitionExtractionSourc
   const obligations:Item[]=[{id:'chain-return:label',start,end,atom:{branch:'t1',owner:original.nodes[0]!.operation!,path:['operation'],
    normalized:descriptor.label,role:'signed_current_report_label',unit:null,kind:'reference',polarity:'positive',scope:'hypothetical'}}];
   const proof=freezeRecognitionValue({source,nodes:original.nodes,links:links as RecognitionSectionLink[],semantic:original.semantic,obligations});
-  issued.add(proof);editOrigins.set(proof,original);return proof;
+  issued.add(proof);editOrigins.set(proof,original);editCounts.set(proof,recognitionSectionChainEditLimit);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }

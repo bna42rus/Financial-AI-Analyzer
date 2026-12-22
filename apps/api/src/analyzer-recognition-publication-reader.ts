@@ -1591,54 +1591,63 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(!view)return fail('AI_STATE_CHANGED');
   return view;
  };
- const exactSectionOrigin=async(db:PoolClient,edited:Verified)=>{
-  const label=edited.sectionReportLabel;
-  if(!label||edited.expected.sectionChainEdit!==recognitionSectionChainEditVersion)return null;
-  const valid=await readPublicationHead(db,label.origin);
-  return valid&&valid.stored.staged.planDigest===label.originPlanDigest&&valid.recordedBasis.checkpointHead===null&&
-   valid.recordedBasis.checkpointMac===null?{label,prior:valid}:null;
+ const exactSectionHistory=async(db:PoolClient,previous:Verified)=>{
+  const {recognitionSectionChainEditLimit}=await import('./analyzer-recognition-section-chain.ts');
+  const history:Verified[]=[];
+  let current=previous;
+  while(current.expected.sectionChainEdit===recognitionSectionChainEditVersion){
+   const label=current.sectionReportLabel;
+   if(!label||history.length>=recognitionSectionChainEditLimit)return null;
+   history.push(current);
+   const parent=await readPublicationHead(db,label.origin);
+   if(!parent||parent.stored.staged.planDigest!==label.originPlanDigest)return null;
+   current=parent;
+  }
+  if(current.recordedBasis.checkpointHead!==null||current.recordedBasis.checkpointMac!==null||
+   current.expected.sectionChainRestore||current.stored.reply.answer.report?.version!=='cashneuro-report/1')return null;
+  return [current,...history.reverse()];
  };
  const sectionChainPredecessorLive=async(db:PoolClient,child:Verified)=>{
   const pin={version:recognitionCheckpointVersion,head:child.expected.checkpointHead,mac:child.expected.checkpointMac};
   if(!isRecognitionCheckpoint(pin))return false;
   const prior=await readPublicationHead(db,pin);
   if(!prior)return false;
-  if(child.expected.sectionChainRestore)return !!await exactSectionOrigin(db,prior);
-  // Previously signed edits remain replayable; lacking a label only prevents
-  // them from granting the NEW named-return capability.
-  return child.expected.sectionChainEdit===recognitionSectionChainEditVersion&&
-    (!child.sectionReportLabel||child.sectionReportLabel.originPlanDigest===prior.stored.staged.planDigest);
+  if(child.expected.sectionChainRestore)return !!prior.sectionReportLabel&&!!await exactSectionHistory(db,prior);
+  if(child.expected.sectionChainEdit!==recognitionSectionChainEditVersion)return false;
+  // Legacy signed edits without a label keep their prior replay rule.
+  return !child.sectionReportLabel||child.sectionReportLabel.originPlanDigest===prior.stored.staged.planDigest&&
+    !!await exactSectionHistory(db,prior);
  };
  const readSectionChainEdit=async(db:PoolClient,active:RecognitionCheckpoint,previous:Verified,source:RecognitionExtractionSource,basis:JsonObject,budget:Budget,
   catalog?:Awaited<ReturnType<typeof yandexCatalogWithNameEvidence>>)=>{
-  // No arbitrary history selection. Exactly the active user/chat/generation head
-  // has already been checked and authenticated inside the caller's store guard.
+  // The only addresses are the active checkpoint and its authenticated predecessors.
   if(!isDeepStrictEqual(active,previous.checkpoint)||active.head!==basis.checkpointHead||active.mac!==basis.checkpointMac)return null;
-  let prior=previous,restore:Readonly<{active:RecognitionCheckpoint;activeBasis:JsonObject;label:RecognitionSectionReportLabel}>|undefined;
-  if(basis.sectionChainRestore===recognitionSectionChainRestoreVersion){
+  const restore=basis.sectionChainRestore===recognitionSectionChainRestoreVersion;
+  if(restore){
    const {requestedRecognitionSectionReportLabel}=await import('./analyzer-recognition-section-chain.ts');
-   // Reject a wrong name before reading the private origin, not after.
    if(!previous.sectionReportLabel||previous.sectionReportLabel.label!==requestedRecognitionSectionReportLabel(source.evidence.text))return null;
-   const proved=await exactSectionOrigin(db,previous);
-   if(!proved)return null;
-   prior=proved.prior;restore={active,activeBasis:previous.recordedBasis,label:proved.label};
   }else if(basis.sectionChainEdit!==recognitionSectionChainEditVersion)return null;
-  const origin=prior.checkpoint;
-  if(prior.recordedBasis.checkpointHead!==null||prior.recordedBasis.checkpointMac!==null||prior.stored.reply.answer.report?.version!=='cashneuro-report/1'||
-   prior.stored.staged.execution?.status!=='ok'||!prior.stored.staged.planDigest)return null;
-  const row=(await db.query('SELECT request FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND chat_id=$3 AND chat_epoch=$4 AND generation=$5',
-   [userId,origin.head,scope.chatId,scope.chatEpoch,scope.generation])).rows[0];
-  const text=row?.request?.body?.text;
-  if(typeof text!=='string'||text.length!==prior.recordedSourceLength)return null;
-  const opened=issueRecognitionCatalogSource({requestId:origin.head,sourceDigest:prior.recordedSourceDigest,basisDigest:prior.recordedBasisDigest},
-   text,catalog??await yandexCatalogWithNameEvidence(db,userId),budget);
-  if(opened.status!=='issued')return null;
-  const close=()=>retireRecognitionExtractionSource(opened.source);
+  const history=await exactSectionHistory(db,previous),originPlanDigest=previous.stored.staged.planDigest;
+  if(!history||!originPlanDigest)return null;
+  const records:{prior:Verified;source:RecognitionExtractionSource}[]=[];
+  const close=()=>{for(const record of records)retireRecognitionExtractionSource(record.source);};
   try{
+   const names=catalog??await yandexCatalogWithNameEvidence(db,userId);
+   for(const prior of history){
+    budget.tick();
+    const requestId=prior.checkpoint.head;
+    const row=(await db.query('SELECT request FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND chat_id=$3 AND chat_epoch=$4 AND generation=$5',
+     [userId,requestId,scope.chatId,scope.chatEpoch,scope.generation])).rows[0];
+    const text=row?.request?.body?.text;
+    if(typeof text!=='string'||text.length!==prior.recordedSourceLength){close();return null;}
+    const opened=issueRecognitionCatalogSource({requestId,sourceDigest:prior.recordedSourceDigest,basisDigest:prior.recordedBasisDigest},text,names,budget);
+    if(opened.status!=='issued'){close();return null;}
+    records.push({prior,source:opened.source});
+   }
    const {prepareRecognitionSectionChainEdit}=await import('./analyzer-recognition-section-chain-edit.ts');
-   const chain=await prepareRecognitionSectionChainEdit(prior,origin,opened.source,source,basis,budget,restore);
-   if(chain)return {chain,close,origin,originPlanDigest:prior.stored.staged.planDigest};
-  }catch(error){close();throw error;}
+   const chain=await prepareRecognitionSectionChainEdit(records,source,basis,budget,restore);
+   if(chain)return {chain,close,origin:active,originPlanDigest};
+  }catch(e){close();throw e;}
   close();return null;
  };
  return {recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
