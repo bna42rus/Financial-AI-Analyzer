@@ -40,7 +40,8 @@ export const semanticReply=JSON.stringify({tasks:[{action:'explain',subject:'fin
 export const sensitiveSentinels=['УЧЕБНЫЙ СЧЁТ СЕВЕР Д58','УЧЕБНЫЙ СЧЁТ ЮГ Д58','НЕПУБЛИЧНАЯ ВЫПИСКА Д58'] as const;
 const classificationTariff={exact:'classifier_64',over:'classifier_64_plus_atom'} as const;
 
-export async function setupBudgetedUnifiedObserved(t:TestContext,lane:keyof typeof classificationTariff){
+export async function setupBudgetedUnifiedObserved(t:TestContext,lane:keyof typeof classificationTariff,
+ book:'legacy_pair'|'one_bank_statements'='legacy_pair'){
  await isolatedSyntheticCreditPostgres();
  const pg=await postgresFixture(),scope=randomUUID().slice(0,8),owner=syntheticActor(),other=syntheticActor();
  const apps=new Set<{close():Promise<void>}>();
@@ -77,7 +78,11 @@ export async function setupBudgetedUnifiedObserved(t:TestContext,lane:keyof type
  const classifyGrant=createSyntheticSharedMonthlyCostGrant(classify,owner.id)??assert.fail('native classification test grant not issued');
  const seed=await withinSyntheticCreditActor(pg,owner.id,async db=>{
   const w=await financeView(db,owner.id),epoch=importEpoch(w),ids=[randomUUID(),randomUUID()];
-  for(const [i,bankId] of ['tbank','sber'].entries())await acceptAccount(db,owner.id,epoch,
+  // The legacy D58 setup does not consult the SQL archive. A new
+  // one-bank test must actually create both accounts at that bank before
+  // the statement files exist; never rewrite or relabel a received file.
+  const sourceBanks=book==='one_bank_statements'?['tbank','tbank']:['tbank','sber'];
+  for(const [i,bankId] of sourceBanks.entries())await acceptAccount(db,owner.id,epoch,
    {id:ids[i]!,bankId,type:'bank_account',systemName:sensitiveSentinels[i]!});
   const category=w.categories.find(c=>c.name==='Продукты'&&!c.parentId);assert.ok(category);
   const exact=await seedSyntheticMetricStatementMonth(db,owner.id,calendar,'01','all',[

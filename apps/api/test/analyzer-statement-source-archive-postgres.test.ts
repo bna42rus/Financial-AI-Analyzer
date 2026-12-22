@@ -4,11 +4,10 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {postgresFixture} from './postgres.ts';
 import {prepareFinance,financeView} from '../src/finance.ts';
-import {seedAnalyzerStandardLedger} from '../src/analyzer-standard-ledger.ts';
 import {seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
 import {openOperatorStatementArchive,retireOperatorStatementArchive,readOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
 import {readExactRecognitionCalendarWindow,readRecognitionCalendarSnapshots,recognitionCalendarTrust,verifiesRecognitionLedgerWindows} from '../src/analyzer-recognition-ledger-window.ts';
-import {recordIndependentSyntheticArchive} from './recognition-operator-statement-evidence.ts';
+import {recordIndependentSyntheticArchive,seedTwoSyntheticSameBankAccounts} from './recognition-operator-statement-evidence.ts';
 
 test('a pinned independent synthetic attestation must still match effective SQL rows, both accounts, calendar and current authorization',async()=>{
  const pg=await postgresFixture(),key=randomBytes(32);
@@ -26,7 +25,7 @@ test('a pinned independent synthetic attestation must still match effective SQL 
    await pg.owner.query("INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)",[user]);
   }
   const fixture=await within(owner,async db=>{
-   await seedAnalyzerStandardLedger(db,owner);
+   await seedTwoSyntheticSameBankAccounts(db,owner);
    // Only create source rows here. No attachment to the provider fixture and no cert minted by import.
    return seedSyntheticPurchaseMonth(db,owner,{record:async()=>{},forget(){}},'01','all');
   });
@@ -93,6 +92,15 @@ test('a pinned independent synthetic attestation must still match effective SQL 
   assert.equal(await replay(),true);
   const empty=snaps.get(fixture.emptyFile!)!.statement;
   const nonempty=fixture.seeds.find(s=>s.rows.length)!;
+  // A pre-existing file/receipt from the first bank cannot certify an owned
+  // account of another bank, even when every immutable receipt field matches.
+  const relabelSyntheticAccount=async(bank:string)=>{
+   const q=await pg.owner.query('UPDATE finance.account SET bank_id=$3 WHERE user_id=$1 AND id=$2',
+    [owner,empty.accountId,bank]);assert.equal(q.rowCount,1);
+  };
+  await relabelSyntheticAccount('sber');
+  assert.equal(await read(),null);assert.equal(await replay(),false);
+  await relabelSyntheticAccount('tbank');assert.equal(await replay(),true);
   // Both accounts belong to the same user; being a valid owned ID is insufficient.
   await replace({account_id:nonempty.accountId});assert.equal(await read(),null);
   await replace({account_id:empty.accountId});assert.equal(await replay(),true);

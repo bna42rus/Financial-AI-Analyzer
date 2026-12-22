@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { financialMetric } from '../../../packages/analyzer/src/financial-metrics.ts';
 import { isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
-import { invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
+import { invokeRecognitionCalculatorForReferences, type invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionNativeCalculatorVariant, resolveRecognitionSectionFormula } from './analyzer-recognition-native-calculators.ts';
 import type { resolveRecognitionSavingsScheduleFixture } from './analyzer-recognition-native-calculators.ts';
@@ -9,7 +9,7 @@ import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
-import { recognitionSectionFormulaMoney, recognitionSectionFormulaMonths } from './analyzer-recognition-section-links.ts';
+import { recognitionSectionFormulaMoney, recognitionSectionFormulaMonths, recognitionSectionFormulaMonthlyMoney, recognitionSectionFormulaPercent } from './analyzer-recognition-section-links.ts';
 import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 
@@ -27,19 +27,30 @@ const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined &&
 
 // No generalized 'success = all values are exact' rule for other recipes:
 // conditional schedules, solver outcomes and e.g. unreachable goals need their own receipts.
-function scalar(owner: string, result: Native, name: string, mapping: Mapping) {
+function scalar(owner: string, result: Native, name: string, mapping: Mapping,
+  exact: ReturnType<typeof invokeRecognitionCalculatorForReferences>['exact']) {
   const binding = mapping.binding;
-  if (!binding || (binding.unit !== 'money' && binding.unit !== 'count')) return;
+  if (!binding) return;
+  if(owner==='financial_expression'&&(name==='formula_monthly_money'||name==='formula_percentage')){
+    const monthly=name==='formula_monthly_money',unit=monthly?'money':'percent',role=monthly?'monthly_money':'percent';
+    if(binding.unit!==unit||binding.role!==role||mapping.metric?.unit!==unit||exact?.unit!==role)return;
+    const value=financialMetric(result,name,unit);
+    if(value!==null&&exact.value===value)return {value,locator:'metric:'+name,unit:monthly?'RUB':'basis_points',
+      encoding:monthly?'minor_integer_string':'signed_basis_points'};
+    return;
+  }
+  if(binding.unit!=='money'&&binding.unit!=='count')return;
   if (((owner === 'percentage' && name === 'share') || (owner === 'savings_schedule' && name === 'ending') ||
       (owner === 'financial_expression' && name === 'formula_money')) && mapping.metric?.unit === 'money') {
     const value = financialMetric(result, name, 'money');
-    if (value !== null) return { value, locator: 'metric:' + name, unit: 'RUB', encoding: 'minor_integer_string' };
+    if(value!==null&&(owner!=='financial_expression'||exact?.unit==='money'&&exact.value===value))
+      return { value, locator: 'metric:' + name, unit: 'RUB', encoding: 'minor_integer_string' };
     return;
   }
   if (owner === 'financial_expression' && name === 'formula_months' && binding.role === 'duration' &&
       binding.unit === 'count' && mapping.metric?.unit === 'count') {
     const value = financialMetric(result, name, 'count');
-    if (isExpressionMonthInput(value)) return { value, locator: 'metric:' + name, unit: 'month', encoding: 'integer_string' };
+    if (exact?.unit==='months'&&exact.value===value&&isExpressionMonthInput(value)) return { value, locator: 'metric:' + name, unit: 'month', encoding: 'integer_string' };
     return;
   }
   const direct = mapping.directSource;
@@ -101,7 +112,8 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       };
       const formula=sectionScope&&resolveRecognitionSectionFormula(execution,node?.variant);
       const allowedFormula=sectionScope&&formula&&selected.has(recognitionResultKey)&&
-        [...selected].every(key=>key===recognitionResultKey||key===recognitionSectionFormulaMoney||key===recognitionSectionFormulaMonths)&&
+        [...selected].every(key=>key===recognitionResultKey||key===recognitionSectionFormulaMoney||key===recognitionSectionFormulaMonths||
+          key===recognitionSectionFormulaMonthlyMoney||key===recognitionSectionFormulaPercent)&&
         sectionScope.permit(step,sources,plan,selected);
       const capability = recognitionNativeCalculatorVariant(execution, node?.variant) ?? savingsScheduleFixture?.(execution, node?.variant) ??
         (allowedFormula?formula:undefined);
@@ -124,8 +136,8 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
          !isDeepStrictEqual(step.inputs,sealedStep.inputs)))return unavailable('calculator_output_not_certified');
       if (execution.owner === 'goal_term' && step.inputs['savings.target'] === '0')
         return unavailable('calculator_nonpositive_goal_term_target');
-      let native:ReturnType<typeof invokeRecognitionCalculator>;
-      try { native=invokeRecognitionCalculator(capability.key,capability.variant,step.inputs,budget); }
+      let native:Native,exact:ReturnType<typeof invokeRecognitionCalculatorForReferences>['exact'];
+      try { ({result:native,exact}=invokeRecognitionCalculatorForReferences(capability.key,capability.variant,step.inputs,budget)); }
       catch(error) {
         if(execution.owner==='financial_expression'&&error instanceof TypeError&&
            ['CUSTOM_FORMULA_ZERO_DENOMINATOR','CUSTOM_FORMULA_DIMENSION_MISMATCH','CALCULATOR_INPUT_INVALID'].includes(error.message))
@@ -154,9 +166,13 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         }
         const pair = Object.entries(capability.outputs).find(([, output]) => output.wireKey === key);
         const descriptor = execution.outputs.find(output => output.key === key);
-        const mapped = pair && scalar(execution.owner, native, pair[0], pair[1]);
+        const mapped = pair && scalar(execution.owner, native, pair[0], pair[1],exact);
         if(allowedFormula&&key===recognitionSectionFormulaMoney&&(!mapped||mapped.value.startsWith('-'))){
           outputs[key]={quality:'unavailable',reason:'formula_not_nonnegative_ruble_amount'};
+          continue;
+        }
+        if(allowedFormula&&(key===recognitionSectionFormulaMonthlyMoney||key===recognitionSectionFormulaPercent)&&!mapped){
+          outputs[key]={quality:'unavailable',reason:'formula_not_exact_in_declared_dimension'};
           continue;
         }
         if(allowedFormula&&key===recognitionSectionFormulaMonths&&!mapped){

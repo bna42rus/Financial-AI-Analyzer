@@ -1,7 +1,7 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import {calculatorMoneyInputMaximumMinor} from '../../../packages/analyzer/src/calculators.ts';
 import {recognitionCalculatorExecutionPorts} from './analyzer-recognition-calculator-execution.ts';
-import {recognitionCalculatorSlot} from './analyzer-recognition-calculators.ts';
+import {recognitionCalculatorSlot,recognitionFormulaVariableBranch} from './analyzer-recognition-calculators.ts';
 import {boundAmountOutsideDomain,putRecognitionBoundValue} from './analyzer-recognition-execute.ts';
 import {recognitionExecutionKey,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
@@ -14,6 +14,9 @@ import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 
 const maximumInput=String(calculatorMoneyInputMaximumMinor);
+const scalarEncoding=(value:unknown,role:string):value is string=>typeof value==='string'&&
+ ((role==='monthly_money'||role==='percent')?/^(?:0|-?[1-9][0-9]*)$(?![\s\S])/u:/^(?:0|[1-9][0-9]*)$(?![\s\S])/u).test(value);
+
 
 type Compile=Parameters<typeof compileRecognitionPlan>[1];
 type Run=RecognitionPlanPorts;
@@ -78,21 +81,22 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
    (variables[path[1]] as JsonObject|undefined)?.['formula.variables.unit'];
   if(formula&&bindingUnit!==formula)return null;
   const slot=recognitionCalculatorSlot(execution.key,'registered',path,budget,
-   formula==='money'?'explicit_ruble_formula_variable':formula==='months'?'explicit_month_formula_variable':undefined)?.slot;
+   recognitionFormulaVariableBranch(formula))?.slot;
   // Validate this separately before a possible out-of-domain receipt; an
   // unknown role, tampered proof or incompatible unit is never local absence.
   if(slot?.role!==l.destination||(!formula&&(slot.type!=='money'||slot.unit!=='RUB'))||
-    r.type!==l.output.type||r.role!==l.output.role||r.provenance.unit!==l.output.unit||typeof r.value!=='string'||
-   !/^(?:0|[1-9][0-9]*)$(?![\s\S])/u.test(r.value))return null;
-  if(l.output.type==='money'&&(r.value.length>maximumInput.length||r.value.length===maximumInput.length&&r.value>maximumInput))
+    r.type!==l.output.type||r.role!==l.output.role||r.provenance.unit!==l.output.unit||!scalarEncoding(r.value,l.output.role))return null;
+  const magnitude=r.value.replace(/^-/u,'');
+  if(l.output.type==='money'&&(magnitude.length>maximumInput.length||magnitude.length===maximumInput.length&&magnitude>maximumInput))
    return {unavailable:boundAmountOutsideDomain} as const;
   const shared={snapshot:plan.basisDigest,accessRevision:String(plan.basis.accessRevision)};
   const result=bindRecognitionScalar({...shared,verified:true,success:true,accessible:true,knownOutputType:true,
    scope:plan.sourceDigest,producer:edge.producer,output:edge.output,normalizedValue:r.value,
-   dimension:l.output.type==='money'?'money':'integer',role:r.role,
+   dimension:l.output.type==='money'?'money':l.output.type==='percent'?'percentage':'integer',role:r.role,
+   ...(formula==='percent'?{basis:'dimensionless_ratio'}:{}),
    flow:l.output.flow,...(l.output.unit==='RUB'?{currency:'RUB'}:{unit:l.output.unit}),actual:false},
    {...shared,sourceScope:plan.sourceDigest,occurrence:edge.consumer,executionKey:execution.key,variant:'registered',
-    path,branchResolved:true,hypothesis:true,flow:l.flow,slotFlowProved:true,...(formula?{explicitFormulaVariable:formula}:{})},
+    path,branchResolved:true,hypothesis:true,flow:l.flow,slotFlowProved:true,...(formula==='percent'?{basis:'dimensionless_ratio'}:{}),...(formula?{explicitFormulaVariable:formula}:{})},
    {producer:edge.producer,output:edge.output,consumer:edge.consumer,uniqueBinding:true,explicitBinding:true,
     provenanceCompatible:true,explicitHypotheticalAssignment:true},budget);
   return result.status==='admit_materialization'?{value:formula?result.legacyValue:result.normalizedValue}:null;
@@ -132,7 +136,7 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
    if(d.key===recognitionResultKey)return !f.referenceEligible;
    const l=links.find(l=>l.binding.producer===r.stepId&&l.output.wire===d.key),input=inputs.get(p)?.get(r.stepId),v=f.provenance;
    if(!l||!input||r.status!=='ok'||f.quality!=='exact'||!f.referenceEligible||f.type!==l.output.type||f.role!==l.output.role||
-    typeof f.value!=='string'||!/^(?:0|[1-9][0-9]*)$/u.test(f.value)||v.owner!==l.output.owner||v.variant!=='registered'||
+    !scalarEncoding(f.value,l.output.role)||v.owner!==l.output.owner||v.variant!=='registered'||
     v.unit!==l.output.unit||v.encoding!==l.output.encoding||v.locator!==l.output.locator||v.stepId!==r.stepId||
     v.planDigest!==p.planDigest||v.registryHash!==p.registryHash||v.basisDigest!==p.basisDigest||v.inputDigest!==input.inputDigest||
     !same(v.sourceReceipts,input.sourceReceipts))return false;

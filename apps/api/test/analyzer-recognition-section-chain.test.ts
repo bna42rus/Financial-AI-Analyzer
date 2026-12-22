@@ -75,8 +75,16 @@ test('only an exact nonnegative one-off RUB formula result can feed the register
  const short=await graph('Рассчитай формулу «Гипотеза»: a*2; где a (сумма, рубли)=100000. '+
   'Процент от суммы: сумма из раздела 1 (результат формулы), процент 10%.');
  assert.equal(getValue(await executeRecognitionPlan(short.plan,short.run,budget()),'t2'),'2000000');
+ for(const [input,expected] of [['0,00','0'],['0,03','1']]){
+  const g=await graph('Рассчитай формулу «Точное деление»: a/3; где a (сумма, рубли)='+input+'. '+
+   'Процент от суммы: сумма из раздела 1 (результат формулы), процент 100%.');
+  assert.equal(getValue(await executeRecognitionPlan(g.plan,g.run,budget()),'t2'),expected);
+ }
  for(const [text,root] of [
   [formula('a','a (поток, рублей в месяц)=100000'),'ok'],
+  [formula('a/3','a (сумма, рубли)=0,01'),'ok'],
+  [formula('-a/3','a (сумма, рубли)=0,01'),'ok'],
+  [formula('a/2','a (сумма, рубли)=0,01'),'ok'],
   [formula('-a','a (одна сумма, рубли)=100000'),'ok'],
   [formula('a/b','a (одна сумма, рубли)=100000 | b (делитель, число)=0'),'unavailable'],
  ] as const){
@@ -84,6 +92,28 @@ test('only an exact nonnegative one-off RUB formula result can feed the register
   assert.equal(partial.outputs[0]?.status,root);
   assert.deepEqual(partial.nodeStates,[['t1',root],['t2','dependency_unavailable'],['t3','dependency_unavailable']]);
   assert.equal(partial.metrics.materializations,0);
+ }
+});
+test('a formula transfers an exact signed monthly amount or percentage only to a declared variable with that same dimension',async()=>{
+ const node=(name:string,expr:string,vars:string,format='')=>'Рассчитай формулу «'+name+'»: '+expr+'; где '+vars+format+'. ';
+ const monthly=node('Поток','a/2','a (денежный поток, рублей в месяц)=-246,90');
+ const ratio=node('Доля','a/b','a (часть, число)=-1 | b (целое, число)=8','; результат в процентах');
+ const payment=node('За период','a*t','a (поток, рублей в месяц)=из раздела 1 (результат формулы) | t (срок, месяцев)=2');
+ const share=node('Часть базы','p*b','p (доля, %)=из раздела 1 (результат формулы) | b (сумма, рубли)=100');
+ for(const [text,wire,value,minor] of [[monthly+payment,'financial_expression.formula_monthly_money','-123.45','-24690'],
+    [ratio+share,'financial_expression.formula_percentage','-12.5','-1250'],
+    [monthly.replace('-246,90','0')+payment,'financial_expression.formula_monthly_money','0','0']]){
+  const g=await graph(text!.trim());assert.equal(g.plan.bindings[0]?.output,wire);
+  const out=await executeRecognitionPlan(g.plan,g.run,budget());assert.equal(out.status,'ok');assert.equal(out.metrics.materializations,1);
+  const f=out.outputs[1]?.outputs[0]?.fact;assert.equal(f?.quality,'exact');
+  const native=f.value as {input:{formulaVariables:{value:string}[]},metrics:{value:string}[]};
+  assert.equal(native.input.formulaVariables[0]?.value,value);assert.equal(native.metrics[0]?.value,minor);
+ }
+ for(const text of [monthly.replace('-246,90','0,01')+payment,ratio.replace('число)=8','число)=3')+share,
+   ratio.replace('; результат в процентах','; результат числом')+share,
+   node('Большая доля','a*a','a (множитель, число)=10000000000000','; результат в процентах')+share,monthly+share,ratio+payment]){
+  const g=await graph(text.trim()),out=await executeRecognitionPlan(g.plan,g.run,budget());
+  assert.deepEqual(out.nodeStates,[['t1','ok'],['t2','dependency_unavailable']]);assert.equal(out.metrics.materializations,0);
  }
 });
 test('a formula materializes multiple registered money facts into exact decimal variables',async()=>{

@@ -1,12 +1,20 @@
 # Acceptance contract: native + one interpretation in the ordinary analyzer
 
-**Status: positive integrated model lane not verified.** This is an open, synthetic integration test specification, not 10A/10B, proof of general language coverage, an instruction to enable a live model, or a paid budget approval.
+**Status: a bounded, ordinary HTTP integration has passed on disposable PostgreSQL 18.** This is not a live-provider trial, general language coverage, formal 10A/10B, or deployment approval.
 
-## Boundary that is currently missing
+## What was proven
 
-The provider-free `issueRecognitionApplicationRuntime(config, archive)` is explicitly incompatible with a provider. It does not interpret via a model. D58/D59 have a real disposable accounting ledger and a scripted semantic exchange, but their orchestrator has an exact `(owner, session, id, text)` enrollment table, a private route/writer, and a separately selected replay mode. D59's successful mixed answer even asserts that there is **no ordinary conversation head**. It is not a substitute for one integrated stock task/state run.
+A separately constructed offline application capability accepts the standard Finance task and state routes. No request IDs, chats, phrases or expected replies are registered in the server configuration. The ordinary deterministic runtime and source-only operator boot still have no model authority. The model candidate checks the authenticated actor, current entitlement, dataset and archive; it requires genuine capped test accounting. A script can return only proposed semantics for the public clause. It never supplies the amount or definition.
 
-The input to a future positive test is a reviewable server-side *interpretation capability*, not a client flag, a list of expected questions, a callback that hands the test a fabricated HTTP answer, or a free-form provider injected alongside the deterministic runtime. The application must own the source policy, durable request selection, shared cost limit and current signed publication. Credentials, a live endpoint and a gateway making real payments are not test inputs.
+- `apps/api/test/recognition-application-semantic-postgres.test.ts`: on the same stock service, the January native total was 410.00 RUB, zero model calls. The mixed request returned the same amount plus a definition from the public server catalog, with one public-only scripted interpretation. Actual HTTP history, re-created server/runtime, changed IDs, withdrawn sources, denial to another actor, six synthetic settlements, held unknown delivery and the monthly cap were independently exercised. Two cases passed on `6a6c47c8`.
+- `apps/api/test/recognition-application-semantic-shared-classifier-postgres.test.ts`: the genuine classification worker and stock analysis shared one actor/month. In one database classification used 64.00 RUB; the real 36.00 RUB reservation brought occupancy to exactly 100.00. A model result settled at 11.84, for 75.84 RUB total. A new 36 RUB quote did not dispatch. In a separate database the classifier used 64.000000001 RUB; even the first 36 RUB quote was denied before dispatch. Both cap denials were HTTP 409 `AI_USER_COST_EXHAUSTED` with unchanged accounting. Two cases passed on `fab395bb`. The classifier and interpreter both used scripts. No network provider, credential, real payment or bank document participated.
+- Dependency identity order is normalized only on freshly re-authorized C09 compound lineage. Statements and transactions must still be complete, unique and valid. The existing generic ledger order, previous receipts and their readers are unchanged.
+
+## Boundaries still open
+
+One source-proved form is admitted: a **new standalone** question joining a certified, explicitly bounded expense total with a separately identified public glossary clause that requires interpretation. A local interpretation is never made chargeable just to pass the test. This is not arbitrary mixed-intent routing, real bank completeness, production pricing, a continuation grant, or an instruction to enable a model. D58/D59's original private routes and pre-enrolled cases cannot authorize product results. The application cannot be opted in through HTTP, claims about provenance, user-chosen providers, or a request flag.
+
+A retained local safety cap of 4,096 unique scoped executions per process is not a scalable production authority. Do not remove it or evict unresolved attempts. A future long-running composition has to prove an authoritative durable owner/request execution fence, exact committed or unresolved delivery status, and a distinct safely recoverable completed publication before retiring in-memory entries. It must not resend ambiguous attempts after any process restart. A receipt that was never published cannot be made a current answer by relabeling it.
 
 ## One stock service, ordinary input, independent observations
 

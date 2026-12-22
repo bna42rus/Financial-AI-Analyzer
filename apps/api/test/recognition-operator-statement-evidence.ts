@@ -1,11 +1,22 @@
 import {strict as assert} from 'node:assert';
-import {createHmac} from 'node:crypto';
-import type {Pool} from 'pg';
+import {createHmac,randomUUID} from 'node:crypto';
+import type {Pool,PoolClient} from 'pg';
+import {acceptAccount,financeView,importEpoch} from '../src/finance.ts';
 import type {readRecognitionCalendarSnapshots} from '../src/analyzer-recognition-ledger-window.ts';
 import type {openOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
 import {statementCalendarReceiptVersion,statementSourceRowsDigest} from '../src/analyzer-statement-calendar-proof.ts';
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
 
+/** The source archive in these legacy synthetic checks is explicitly approved
+ * for T-Bank only. Two distinct accounts must both belong to that same bank;
+ * the independent two-bank registry has a separate fixture for two profiles.
+ * No canonical S-A account, row or acceptance expectation is modified. */
+export async function seedTwoSyntheticSameBankAccounts(db:PoolClient,owner:string){
+ const ws=await financeView(db,owner);assert.equal(ws.accounts.length,0);
+ const epoch=importEpoch(ws);
+ for(const name of ['Основной учебный счёт','Дополнительный учебный счёт'])
+  await acceptAccount(db,owner,epoch,{id:randomUUID(),bankId:'tbank',type:'bank_account',systemName:name});
+}
 type Seed=Readonly<{fileId:string;accountId:string;from:string;through:string;rows:readonly unknown[]}>;
 const artificialWindows=new Set([
  '2024-01-01/2024-01-31','2024-03-01/2024-03-31',

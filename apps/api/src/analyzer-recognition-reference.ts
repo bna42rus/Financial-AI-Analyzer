@@ -1,4 +1,4 @@
-import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
+import { recognitionCalculatorSlot, recognitionFormulaVariableBranch, type RecognitionFormulaReferenceUnit } from './analyzer-recognition-calculators.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 import type { JsonValue } from './analyzer-recognition-wire.ts';
 
@@ -36,7 +36,7 @@ type Destination = Snapshot & Readonly<{
   slotFlowProved?: boolean;
   basis?: string;
   sameSourceSchedule?: boolean;
-  explicitFormulaVariable?:'money'|'months';
+  explicitFormulaVariable?:RecognitionFormulaReferenceUnit;
 }>;
 type Witness = Readonly<{
   producer: string;
@@ -62,13 +62,13 @@ export function bindRecognitionScalar(source: Producer, destination: Destination
   if (!destination.branchResolved) return reject('unresolved_branch');
   const formula=destination.explicitFormulaVariable;
   const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
-    formula==='money'?'explicit_ruble_formula_variable':formula==='months'?'explicit_month_formula_variable':undefined);
+    recognitionFormulaVariableBranch(formula));
   if (!registered) return reject('unknown_or_ambiguous_destination');
   const { slot } = registered;
   if (!destination.hypothesis) return reject('actual_or_effect_destination');
   if (!source.knownOutputType || !proof.provenanceCompatible || !knownFlows.has(source.flow)) return reject('unknown_output_or_scope');
   if (source.role !== slot.role && !proof.explicitHypotheticalAssignment) return reject('role_assignment');
-  const formulaMoney=formula==='money'&&slot.type==='dependent_decimal';
+  const formulaMoney=(formula==='money'||formula==='monthly_money')&&slot.type==='dependent_decimal';
   if (slot.type === 'money'||formulaMoney) {
     if (source.dimension !== 'money' || (!formulaMoney&&slot.unit !== 'RUB') || source.currency !== 'RUB') return reject('currency_or_dimension');
     const targetFlow = destination.flow;
@@ -76,7 +76,7 @@ export function bindRecognitionScalar(source: Producer, destination: Destination
     // Registry semantics do not come from labels supplied by either end of a
     // transfer. Finite slots accept no rate, even when both receipts call it
     // the same rate. A new cadence must be explicitly supported here.
-    if (!(formulaMoney?targetFlow==='once_amount':slot.cadence === 'month' ? targetFlow === 'monthly_rate' :
+    if (!(formulaMoney?targetFlow===(formula==='monthly_money'?'monthly_rate':'once_amount'):slot.cadence === 'month' ? targetFlow === 'monthly_rate' :
           slot.cadence === 'specified_by_slot' && finite.has(targetFlow))) return reject('schema_cadence');
     if (source.flow !== targetFlow && !(proof.explicitHypotheticalAssignment && finite.has(source.flow) && finite.has(targetFlow))) {
       return reject('cadence_change');
@@ -86,6 +86,11 @@ export function bindRecognitionScalar(source: Producer, destination: Destination
     if (destination.sameSourceSchedule && targetFlow === 'stock') return reject('double_count');
   } else if(formula==='months'&&slot.type==='dependent_decimal'){
     if(source.dimension!=='integer'||source.role!=='duration'||source.unit!=='month'||source.flow!=='duration')return reject('integer_unit');
+  } else if(formula==='percent'&&slot.type==='dependent_decimal'){
+    // A mathematical percentage, explicitly requested and assigned, is not
+    // an annual, monthly, discounted or nominal financial product rate.
+    if(source.dimension!=='percentage'||source.flow!=='percentage'||source.role!=='percent'||
+       source.unit!=='basis_points'||source.basis!=='dimensionless_ratio'||destination.basis!==source.basis)return reject('rate_basis');
   } else if (slot.type === 'percentage') {
     if (source.dimension !== 'percentage' || source.flow !== 'percentage' || source.unit !== slot.unit ||
         !source.basis || source.basis !== destination.basis) return reject('rate_basis');

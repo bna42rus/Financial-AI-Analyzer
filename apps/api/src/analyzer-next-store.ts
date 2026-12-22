@@ -1,4 +1,4 @@
-import {isRecognitionResultExplanationView,recognitionResultExplanationOwner,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,recognitionProtectedComparisonFreshTopic,readRecognitionLedgerRows} from './analyzer-recognition-read-contract.ts';
+import {isUnifiedRecognitionProtectedComparisonView,isRecognitionResultExplanationView,recognitionResultExplanationOwner,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,recognitionProtectedComparisonFreshTopic,readRecognitionLedgerRows} from './analyzer-recognition-read-contract.ts';
 import {ownedChoiceMarked,validOwnedChoiceExpected,allowedOwnedOperationListAnswer} from './analyzer-recognition-owned-choice.ts';
 import type {RecognitionOwnedChoiceGrant,OwnedChoiceRecord,RecognitionOwnedChoiceParent} from './analyzer-recognition-owned-choice.ts';
 import {hasLedgerRefresh,ledgerRefreshKeepsRecipe,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
@@ -115,6 +115,7 @@ export type ScopedRehearsalObserver=(value:Readonly<{witness:ScopedRehearsalWitn
 
 type RecognitionDispatchRuntime = Readonly<{
  certificate:RecognitionCertificate|null;credentials:unknown;fetcher?:typeof fetch;
+ applicationSemantic?:RecognitionDeterministicRuntime;
  scopedRehearsal?:Readonly<{grant:ScopedRehearsalGrant;observe:ScopedRehearsalObserver;monthlyCost?:ScopedMonthlyCostGrant}|
   {grant:ScopedRehearsalGrant;writeCompound:true;monthlyCost?:ScopedMonthlyCostGrant}>;
  /** Reader is always available. Only the isolated HTTP writer fixture may enable emission. */
@@ -335,6 +336,21 @@ export async function runSyntheticBudgetedScopedCompoundPublication(pool:Pool,us
   async()=>fail('ANALYZER_SCOPED_REHEARSAL_PUBLICATION_DENIED'));
 }
 
+/** Stock application writer, strictly offline: separate durable purpose and
+ * actual SQL archive. An existing private rehearsal cannot be promoted. */
+export async function runApplicationSemanticPublication(pool:Pool,userId:string,value:unknown,runtime:RecognitionDeterministicRuntime,
+ key:Uint8Array,authorize:NextAuthorize):Promise<NextRecognitionPublicationReply>{
+ const q=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']),id=uuid(q.id);
+ const api=await import('./analyzer-recognition-scoped-concept-durable.ts');
+ const resource=(await import('./analyzer-recognition-application-semantic-runtime.ts')).applicationSemanticResource(runtime,pool,userId);
+ const grant=resource&&api.issueApplicationScopedTurn(runtime,pool,userId,id,false);
+ const t=resource&&grant&&api.readRecognitionNativeScopedDurableGrant(grant,pool,resource.provider,userId,id);
+ if(!resource||!grant||!t||t.application!==runtime||!nextPublicationSessionGuard(authorize,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ return runNextStore(pool,userId,value,resource.provider,key,authorize,undefined,{certificate:t.certificate,
+  credentials:{apiKey:'local-offline-noncredential'},fetcher:t.fetcher,applicationSemantic:runtime,
+  scopedRehearsal:{grant,writeCompound:true,monthlyCost:resource.monthly}},async()=>fail('AI_CHAT_PROTOCOL_CHANGED'));
+}
+
 export function runDeterministicRecognitionPublicationRequest(pool:Pool,userId:string,value:unknown,runtime:RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:PublicationExecute):Promise<NextRecognitionPublicationReply>{
  return runNextStore(pool,userId,value,runtime,key,authorize,undefined,deterministicRecognitionTransport,execute);
@@ -394,6 +410,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const scoped=transport?.scopedRehearsal&&provider?scopedApi?.readRecognitionNativeScopedDurableGrant(transport.scopedRehearsal.grant,pool,provider,userId,body.id):undefined;
  if(transport?.scopedRehearsal&&(!scoped||!finalSession||!publicationExecute||!recognitionOriginalPreserved||transport.certificate!==scoped.certificate||
     transport.fetcher!==scoped.fetcher||deterministic||recurringFixture))return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const appModel=transport?.applicationSemantic;
+ if(scoped?.application!==appModel)return fail('AI_CHAT_PROTOCOL_CHANGED');
+ const appModule=appModel&&await import('./analyzer-recognition-application-semantic-runtime.ts');
+ const modelResource=appModel&&appModule?.applicationSemanticResource(appModel,pool,userId);
+ if(appModel&&(!modelResource||!scoped||!provider||provider!==modelResource.provider||!transport?.scopedRehearsal||
+    !('writeCompound' in transport.scopedRehearsal)||transport.scopedRehearsal.monthlyCost!==modelResource.monthly))return fail('AI_CHAT_PROTOCOL_CHANGED');
  const scopedMonthlyCost=transport?.scopedRehearsal&&'monthlyCost' in transport.scopedRehearsal?
   transport.scopedRehearsal.monthlyCost:undefined;
  const monthlyApi=scopedMonthlyCost!==undefined?await import('./analyzer-synthetic-shared-monthly-cost.ts'):undefined;
@@ -411,7 +433,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const ledgerCalendar=publication?await import('./analyzer-recognition-ledger-window.ts'):undefined;
  const applicationArchive=readRecognitionApplicationArchive(deterministic,pool);
  if(deterministic?.version===recognitionApplicationVersion&&(!applicationArchive||!finalSession||!recognitionOriginalPreserved))return fail('AI_CHAT_PROTOCOL_CHANGED');
- const calendarTrust=applicationArchive??ledgerCalendar?.recognitionCalendarTrust(provider);
+ const calendarTrust=modelResource?.archive??applicationArchive??ledgerCalendar?.recognitionCalendarTrust(provider);
  const scopedWriter=!!scoped&&!!transport?.scopedRehearsal&&'writeCompound' in transport.scopedRehearsal;
  const scopedRecord=scopedWriter?await import('./analyzer-recognition-scoped-compound-publication-record.ts'):undefined;
  const scopedBudgetedWriter=scopedWriter&&scopedMonthlyCost!==undefined;
@@ -439,7 +461,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  if(transport?.writeCategoryComparisonHistoryView&&!writesCategoryComparisonHistoryView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  if(transport?.writeExpenseEntityComparisonView&&!writesExpenseEntityComparisonView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  const permitsProtectedView=(expected:Expected)=>writesProtectedLedgerViews&&validProtectedLedgerViewExpected(expected)&&
-  (!applicationArchive||expected.protectedLedgerView===recognitionProtectedCategoryComparisonView)&&
+  (!applicationArchive||isUnifiedRecognitionProtectedComparisonView(expected.protectedLedgerView))&&
   permitsRecognitionProtectedLedgerProfile(expected.protectedLedgerView,expected,writesUnifiedLedgerComparisonViews,
    writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView);
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
@@ -739,7 +761,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    ...(publication?{publication:recognitionCheckpointVersion}:{}),
    certificate:recognition.wire.recognitionDigest(recognition.certificate),
    ...(scoped?{scopedRehearsal:scopedApi!.recognitionDurableScopedConceptVersion}:{}) ,
-   ...(scopedRecord?{scopedCompoundWriter:scopedBudgetedWriter?scopedRecord.recognitionBudgetedScopedCompoundWriterTestVersion:
+   ...(modelResource&&appModule?{applicationSemantic:modelResource.profileDigest}:{}),
+   ...(scopedRecord?{scopedCompoundWriter:modelResource&&appModule?appModule.applicationSemanticPurpose:scopedBudgetedWriter?scopedRecord.recognitionBudgetedScopedCompoundWriterTestVersion:
     scopedRecord.recognitionScopedCompoundWriterTestVersion}:{}),
    ...(monthlyApi?{scopedMonthlyCost:monthlyApi.syntheticSharedMonthlyAiCostVersion}:{})},
  }:{})};
@@ -798,6 +821,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  };
  const current=async(db:PoolClient)=>{
   await authorize(db);
+  if(appModel){
+   if(appModule?.applicationSemanticResource(appModel,pool,userId)!==modelResource)return fail('AI_STATE_CHANGED');
+   await requireDeterministicRecognitionAccess(db,appModel,pool,userId);
+  }
   if(writesUnifiedLedgerComparisonViews&&!await recognitionProtectedLedgerDatabaseCurrent(db,userId,
    applicationArchive?{archive:applicationArchive,binding:deterministicBinding}:undefined))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const workspace=await prepareFinance(db,userId);
@@ -1561,8 +1588,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      return fail('AI_STATE_CHANGED');
     const probe=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
     if(probe.issued.status!=='issued')return fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
-    const {selectRecognitionPrivateComparisonRoute}=await import('./analyzer-recognition-private-comparison-route.ts');
-    const selected=selectRecognitionPrivateComparisonRoute(probe.issued.source,probe.basis,probe.budget);
+    const routes=await import('./analyzer-recognition-private-comparison-route.ts');
+    const selected=(applicationArchive?routes.selectRecognitionApplicationComparisonRoute:routes.selectRecognitionPrivateComparisonRoute)(
+     probe.issued.source,probe.basis,probe.budget);
     if(selected.status==='deny'){
      if(!applicationArchive||previous?.expected.protectedLedgerView||selected.reason!=='out_of_closed_allowlist')
       return fail('AI_STATE_CHANGED');
@@ -1578,9 +1606,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      expected.protectedComparisonFreshTopic=recognitionProtectedComparisonFreshTopic;
      const child=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,false,probe);
      await prepareUnifiedFreshTopic(db,expected,now,child,previous);
-    }else if(selected.status==='ordinary')admissionSource={frame:probe.frame,issued:probe.issued,catalogSource:probe.catalogSource};
+    }else if(selected.status==='ordinary'||selected.status==='native_period_totals')admissionSource={frame:probe.frame,issued:probe.issued,catalogSource:probe.catalogSource};
     else{
-     if(applicationArchive&&selected.view!==recognitionProtectedCategoryComparisonView)return fail('AI_STATE_CHANGED');
+     if(applicationArchive&&!isUnifiedRecognitionProtectedComparisonView(selected.view))return fail('AI_STATE_CHANGED');
      if(selected.phase!=='candidate_unstamped')return fail('AI_STATE_CHANGED');
      selectedUnifiedView=selected.view;
      revokeIssuedHandle?.();revokeIssuedHandle=undefined;
@@ -1590,7 +1618,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      // second database catalog scan and no authority copied from the probe.
      unifiedSource=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,false,probe);
      if(unifiedSource.issued.status!=='issued')return fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
-     const final=selectRecognitionPrivateComparisonRoute(unifiedSource.issued.source,unifiedSource.basis,unifiedSource.budget);
+     const final=routes.selectRecognitionPrivateComparisonRoute(unifiedSource.issued.source,unifiedSource.basis,unifiedSource.budget);
      if(final.status!=='protected'||final.view!==selected.view||final.phase!=='source_matches_mode_stamp')return fail('AI_STATE_CHANGED');
     }
    }
@@ -2178,6 +2206,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       issued.quote.bound.inputTokens>modelProvider().model.bound.inputTokens||issued.quote.bound.outputTokens>modelProvider().model.bound.outputTokens||
       !isDeepStrictEqual(issued.quote.certificate.price,modelProvider().policy.price))return fail('ASSISTANT_MODEL_CHANGED');
    await contextWithin(async db=>{await finalSession(db);});
+   if(modelResource&&receipt.calls.length===0&&!scopedApi.armApplicationScopedTurn(transport.scopedRehearsal.grant,state.view,state.source,state.basis))return fail('AI_CHAT_PROTOCOL_CHANGED');
    activeQuote=issued.quote;
    try{
     await recognition.http.callRecognitionPrimary(recognition.credentials,scoped.fetcher,recognition.certificate,issued.quote,journal,
@@ -2241,8 +2270,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      // No generic checkpoint can ever disclose or continue this private nested result.
      const published=await persistRecognitionC10(db,{answer,dependencies,statementFiles,deadline:state.deadline,
       status:'ok',planDigest:fresh.marker.manifest.outerPlanDigest,signedPlanDigest:fresh.marker.manifest.outerPlanDigest,
-      bill:true,preservePending:true,
+      bill:true,preservePending:!modelResource,
       buildResult:reply=>({version:scopedRecord.recognitionScopedCompoundPublicationVersion,reply,marker:fresh.marker,presentation:fresh.presentation})});
+     if(appModel&&appModule?.applicationSemanticResource(appModel,pool,userId)!==modelResource)return fail('AI_STATE_CHANGED');
      if(!('presentation' in published.result))return fail('AI_STATE_CHANGED');
      return published.result;
     }finally{lockedPublicationClient=undefined;}

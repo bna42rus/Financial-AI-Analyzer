@@ -1,3 +1,4 @@
+import {bindRecognitionLedgerComparison} from './analyzer-recognition-ledger-comparison.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {isIssuedRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
@@ -93,4 +94,18 @@ export function selectRecognitionPrivateComparisonRoute(source:RecognitionExtrac
   if(source.evidence.lexical.some(t=>!t.quoted&&t.kind==='operation'&&t.key==='compare'))return denied('unproved_comparison');
   return denied('out_of_closed_allowlist');
  }catch(error){if(error instanceof RecognitionWorkLimit)return denied('work_limit');throw error;}
+}
+
+/** The application also owns an independent, complete two-total C04 grammar.
+ * A comparison verb is not evidence that the protected family owns a turn.
+ * This is only disjoint fresh native admission, not a financial read, model
+ * offer, recovery, or a fallback after a failed protected proof/withdrawal. */
+export function selectRecognitionApplicationComparisonRoute(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ const local=selectRecognitionPrivateComparisonRoute(source,basis,budget);
+ if(basis.checkpointHead!==null||basis.checkpointMac!==null||Object.hasOwn(basis,'protectedLedgerView')||
+    local.status!=='protected'&&(local.status!=='deny'||local.reason!=='unproved_comparison'))return local;
+ const native=bindRecognitionLedgerComparison(source,basis,budget);
+ if(native.status!=='proven')return native.reason==='work_limit'?denied('work_limit'):local;
+ if(local.status==='protected')return denied('ambiguous_route');
+ return Object.freeze({status:'native_period_totals' as const,proof:native});
 }

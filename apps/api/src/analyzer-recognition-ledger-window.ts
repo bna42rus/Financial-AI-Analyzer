@@ -1,3 +1,4 @@
+import {recognitionApplicationArchiveDatabase} from './analyzer-recognition-deterministic-runtime.ts';
 import {isRecognitionCertifiedCivilComparisonExecution,certifiedCivilComparisonBody} from './analyzer-recognition-matched-month.ts';
 export {isRecognitionCertifiedCivilComparisonExecution} from './analyzer-recognition-matched-month.ts';
 import {inspectQuarterCoverageExecution,isQuarterCoverageExecution,quarterCoverageUnavailable} from './analyzer-recognition-quarter-coverage.ts';
@@ -196,9 +197,9 @@ export async function readRecognitionCalendarSnapshots(db:PoolClient,basis:Pick<
 // The synthetic test lane previously accepted preloaded data from its own guarded
 // coordinator. A newly enrolled source never accepts caller-shaped coverage or
 // a prefabricated dataset; replay can reuse one internally read, authorized dataset.
-async function mayReadOperatorScope(db:PoolClient,owner:string,h:OperatorStatementArchive){
+async function mayReadOperatorScope(db:PoolClient,owner:string,generation:string,h:OperatorStatementArchive,accountId?:string){
  const a=await import('./analyzer-statement-source-archive.ts');
- return a.isOperatorStatementArchive(h)&&(await db.query(`SELECT 1 WHERE current_user='finance_api'
+ return a.operatorStatementArchiveAllowsWindow(h,owner,generation,accountId)&&(await db.query(`SELECT 1 WHERE current_user='finance_api'
   AND current_setting('app.user_id',true)=$1 AND current_setting('transaction_isolation')='read committed'
   AND has_table_privilege(to_regclass('finance.statement_source_attestation'),'SELECT')`,[owner])).rowCount===1;
 }
@@ -207,7 +208,7 @@ export async function readExactRecognitionCalendarWindow(
 ):Promise<Readonly<{assessment:StatementCoverageAssessment;manifest:Manifest}>|null>{
  if(!trust)return null;
  if('archiveVersion' in trust){
-  if(!await mayReadOperatorScope(db,basis.ownerId,trust))return null;
+  if(!await mayReadOperatorScope(db,basis.ownerId,basis.generation,trust))return null;
   return readLockedWindow(db,basis,range,trust);
  }
  return readLockedWindow(db,basis,range,trust,dataset,declared);
@@ -269,6 +270,48 @@ async function readLockedWindow(db:PoolClient,basis:WindowBasis,range:Recognitio
  return {assessment,manifest:Object.freeze({...range,digest,fileIds:Object.freeze(fileIds)})};
 }
 
+/** One transaction, one immutable application source, one complete monthly
+ * window per explicitly selected owned account. Unlike the fixture reader,
+ * the dataset is NEVER supplied by the caller: load it from authorized SQL
+ * and keep it only inside this one comparison. No bank/whole-owner evidence
+ * is substituted if an account has no independently certified declaration. */
+export function applicationOwnedAccountWindowReader(db:PoolClient,basis:WindowBasis,revision:string,
+ archive:OperatorStatementArchive,binding:unknown){
+ const database=recognitionApplicationArchiveDatabase(binding,archive);
+ let authorizedSnapshot:Dataset|undefined,transaction:string|undefined;
+ return async(connection:PoolClient,range:DayRange,accountId:string)=>{
+  if(connection!==db||!database||recognitionApplicationArchiveDatabase(binding,archive)!==database||
+   typeof revision!=='string'||!/^(0|[1-9]\d*)$(?![\s\S])/u.test(revision)||
+   !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u.test(accountId)||
+   !range||Object.getPrototypeOf(range)!==Object.prototype||Reflect.ownKeys(range).length!==2||
+   !Object.hasOwn(range,'from')||!Object.hasOwn(range,'through')||
+   !/^\d{4}-\d{2}-01$(?![\s\S])/u.test(range.from)||!/^\d{4}-\d{2}-\d{2}$(?![\s\S])/u.test(range.through))return null;
+  const first=new Date(range.from);
+  if(!Number.isFinite(+first)||first.toISOString().slice(0,10)!==range.from)return null;
+  first.setUTCMonth(first.getUTCMonth()+1);
+  if(Date.parse(range.through)+day!==+first||!await mayReadOperatorScope(db,basis.ownerId,basis.generation,archive,accountId))return null;
+  const owned=await db.query<{tx:string}>(`SELECT pg_current_xact_id()::text AS tx FROM finance.account a JOIN finance.workspace w ON w.user_id=a.user_id
+   WHERE a.user_id=$1 AND w.generation=$2 AND w.revision::text=$3 AND a.id=$4 AND a.merged_into_id IS NULL
+    AND a.analytics_enabled AND current_database()=$5 AND current_user='finance_api' AND session_user='finance_api'
+    AND current_setting('app.user_id',true)=$1 AND ${recognitionLocalConnectionSql} FOR SHARE OF a,w`,
+   [basis.ownerId,basis.generation,revision,accountId,database]);
+  const tx=owned.rows[0]?.tx;
+  if(owned.rowCount!==1||!tx||transaction!==undefined&&transaction!==tx)return null;
+  transaction=tx;
+  authorizedSnapshot??=await operationsDataset(db,basis.ownerId);
+  const dataset=authorizedSnapshot;
+  if(dataset.operations.length>10_000||dataset.state.generation!==basis.generation||dataset.state.revision!==revision)return null;
+  const accounts=dataset.state.accounts.filter(a=>a.id===accountId&&!a.mergedIntoId&&a.analyticsEnabled);
+  if(accounts.length!==1)return null;
+  const scoped={...dataset,state:{...dataset.state,accounts},operations:dataset.operations.filter(o=>o.accountId===accountId)};
+  const exact=await readLockedWindow(db,basis,range,archive,scoped);
+  if(!exact||!exact.manifest.fileIds.length||recognitionApplicationArchiveDatabase(binding,archive)!==database)return null;
+  return {assessment:exact.assessment,manifest:Object.freeze({...exact.manifest,digest:recognitionDigest({
+   version:'cashneuro-application-owned-account-window/1',ownerId:basis.ownerId,generation:basis.generation,
+   accountId,revision,range:{from:range.from,through:range.through},windowDigest:exact.manifest.digest})})};
+ };
+}
+
 /** Private same-month comparison only. An account is not a bank or a
  * permission to read the entire owner's period. Reuse the live calendar
  * certification, but never a declaration from a wider account set. */
@@ -298,7 +341,7 @@ export async function verifiesRecognitionLedgerWindows(db:PoolClient,basis:Windo
  if(!required.length)return manifests===undefined;
  if(!trust||!Array.isArray(manifests)||manifests.length!==required.length)return false;
  const operator='archiveVersion' in trust;
- if(operator&&!await mayReadOperatorScope(db,basis.ownerId,trust))return false;
+ if(operator&&!await mayReadOperatorScope(db,basis.ownerId,basis.generation,trust))return false;
  const dataset=(!operator&&alreadyLockedDataset)||await operationsDataset(db,basis.ownerId);
  for(const [index,range] of required.entries()){
   const m=manifests[index] as Manifest|undefined;

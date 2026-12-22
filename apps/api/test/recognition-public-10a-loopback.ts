@@ -1,8 +1,8 @@
 /** Actual HTTP for isolated open-case diagnostics. No browser, proxy, redirects, or network target option. */
 import {request as httpRequest} from 'node:http';
 export type PublicDiagnosticHttpResponse=Readonly<{statusCode:number;json():unknown;cookies:readonly string[]}>;
-export type PublicDiagnosticHttpPath='/auth/sign-in/email'|'/finance/analyzer-context'|'/finance/analyzer-chat'|'/finance/analyzer-task';
-const paths=new Set<string>(['/auth/sign-in/email','/finance/analyzer-context','/finance/analyzer-chat','/finance/analyzer-task']);
+export type PublicDiagnosticHttpPath='/auth/sign-in/email'|'/finance/analyzer-context'|'/finance/analyzer-chat'|'/finance/analyzer-task'|'/finance/analyzer-state';
+const paths=new Set<string>(['/auth/sign-in/email','/finance/analyzer-context','/finance/analyzer-chat','/finance/analyzer-task','/finance/analyzer-state']);
 export const isPublicDiagnosticHttpPath=(value:unknown):value is PublicDiagnosticHttpPath=>typeof value==='string'&&paths.has(value);
 export const publicDiagnosticLoopback='127.0.0.1';
 export function publicDiagnosticPost(port:number,path:PublicDiagnosticHttpPath,payload:Record<string,unknown>,origin:string,cookie?:string){

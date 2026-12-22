@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {inspectOperationalDraft as inspect,recognitionOperationalDraftTemplate as template} from './check-recognition-operational-draft.mjs';
+import {historicalSources,withDisposableCheckout} from './recognition-test-fixtures/reviewed-boot.mjs';
 import {inspectRecognitionCandidate} from './check-recognition-release-preflight.mjs';
 
 const oid='a'.repeat(40),tree='b'.repeat(40),pkg='c'.repeat(64),now=1000;
-const {bootPins,contractPins}=await inspectRecognitionCandidate({});
+// The draft examples require reviewed source. A new working tree cannot
+// silently supply this evidence just because the test is run inside it.
+const {bootPins,contractPins}=await withDisposableCheckout(await historicalSources(),async({preflight})=>preflight());
+const livePins=await inspectRecognitionCandidate({});
 const candidate={git:{revision:oid,tree,expectedMatch:true,clean:true},package:{approvedSha256:pkg,status:'match'},bootPins,contractPins};
 const draft=()=>{
  const x=template(candidate);
@@ -24,6 +28,14 @@ const locked=x=>{
  assert.equal(x.decision,'BLOCKED');assert.equal(x.ordinaryStartup,'UNCHANGED_DEFAULT_DISABLED');assert.equal(x.deploymentAuthorized,false);
  assert.equal(x.runtimeIssued,false);assert.equal(x.paidCalls,0);assert.equal(x.privateCorpusAccessed,false);assert.equal(x.attestationVerified,false);
 };
+test('current source with unreviewed changes cannot issue even the offline draft',()=>{
+ const measured={...candidate,bootPins:livePins.bootPins,contractPins:livePins.contractPins};
+ assert.equal(measured.bootPins.find(p=>p.file==='apps/api/src/server.ts').matches,false);
+ assert.equal(measured.bootPins.find(p=>p.file==='apps/api/src/analyzer-recognition-application-startup.ts').matches,false);
+ assert.equal(template(measured),null);
+ assert.equal(inspect(draft(),measured,now).draftStatus,'CANDIDATE_NOT_LOCALLY_PINNED');
+});
+
 test('missing draft never makes a boot decision; exact pinned checkout is mandatory even for a draft',()=>{
  const x=draft(),empty=inspect(undefined,candidate,now);locked(empty);assert.equal(empty.draftStatus,'NO_DRAFT');
  for(const current of [{...candidate,git:{...candidate.git,clean:false}},{...candidate,git:{...candidate.git,expectedMatch:false}},

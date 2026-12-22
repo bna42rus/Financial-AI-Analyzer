@@ -11,7 +11,7 @@ import {isRecognitionApplicationRuntime,readRecognitionApplicationArchive,recogn
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
-type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean};
+type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean;applicationSemantic:boolean};
 type RecognitionDisplay=Readonly<{
  version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
  presentation?:'deposit_explanation_text';
@@ -26,7 +26,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
  db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,
  syntheticViews?:Readonly<{readSyntheticLoanTerms?:true;readProtectedLedgerViews?:true}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
- application?:Readonly<{runtime:RecognitionDeterministicRuntime;pool:Pool}>,
+ application?:Readonly<{runtime:RecognitionDeterministicRuntime;pool:Pool;sessionId?:string}>,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -49,6 +49,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  // plus a task-shaped record, may only redact. The SELECT above never exposes
  // a retirement marker as a candidate for opening or restoring a head.
  const markers=(await db.query<Marker>(`SELECT m.id,${isRecognitionMessageSql} AS recognized,
+  COALESCE(mr.request->'recognition'->>'scopedCompoundWriter'='cashneuro-application-scoped-semantic-offline/1',false) AS "applicationSemantic",
   COALESCE(mr.expected ?| ARRAY['protectedLedgerView','protectedComparisonProfile','protectedComparisonFreshTopic'],false) AS "comparisonProtocol",
   COALESCE(mr.state='completed' AND mr.chat_id=m.chat_id AND mr.chat_epoch::text=$3 AND mr.generation::text=$4 AND
    mr.expected->>'dataRevision'=$5 AND m.answer->>'generation'=$4 AND m.answer->>'revision'=$5 AND
@@ -85,7 +86,17 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
    usesComparison||readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true,false,false,false,false,usesComparison);
   try{
    if(app&&!archive)throw new HttpError(409,'AI_STATE_CHANGED');
-   const verified=await reader.readPublicationHead(db,head.conversation);
+   const modelHead=recognitionRows.get(head.conversation.head)?.applicationSemantic===true;
+   if(modelHead&&app?.sessionId&&recognitionRows.get(head.conversation.head)?.current){
+    const {readApplicationSemanticPublicationLocked}=await import('./analyzer-recognition-scoped-compound-cold-read.ts');
+    const {requireDeterministicRecognitionAccess}=await import('./analyzer-recognition-deterministic-runtime.ts');
+    const {withNextPublicationSession}=await import('./analyzer-next-session-latch.ts');
+    const authorize=withNextPublicationSession(connection=>requireDeterministicRecognitionAccess(connection,app.runtime,app.pool,userId),userId,app.sessionId);
+    const opened=await readApplicationSemanticPublicationLocked(db,{runtime:app.runtime,pool:app.pool,key,ownerId:userId,
+      request:{id:head.conversation.head,chatId:scope.chatId,chatEpoch:scope.chatEpoch,generation:scope.generation},authorize});
+    if(opened){view=opened.reply.answer;viewId=head.conversation.head;}
+   }
+   const verified=modelHead?null:await reader.readPublicationHead(db,head.conversation);
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
     const row=recognitionRows.get(head.conversation.head)!;
     if(row.current){

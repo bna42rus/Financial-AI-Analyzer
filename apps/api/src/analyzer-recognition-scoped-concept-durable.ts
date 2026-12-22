@@ -1,7 +1,7 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import {projectRecognitionGlossaryOffer} from './analyzer-recognition-glossary.ts';
 import {projectRecognition,type RecognitionProjection} from './analyzer-recognition-catalogue.ts';
-import {prepareRecognitionDispatch,recognitionContract,type RecognitionCertificate,type RecognitionDispatch} from './analyzer-recognition-dispatch.ts';
+import {prepareRecognitionDispatch,recognitionDispatchBody,recognitionContract,type RecognitionCertificate,type RecognitionDispatch} from './analyzer-recognition-dispatch.ts';
 import {readRecognitionScopedPublicConcept,type RecognitionScopedPublicConceptGrant} from './analyzer-recognition-scoped-public-concept.ts';
 import {recognitionDigest,recognitionWire,freezeRecognitionValue,type JsonObject} from './analyzer-recognition-wire.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -105,6 +105,8 @@ export function compareRecognitionDurableScopedSettlement(view:RecognitionDurabl
 }
 
 import {Client,type Pool,type PoolClient} from 'pg';
+import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import {applicationSemanticResource} from './analyzer-recognition-application-semantic-runtime.ts';
 import {isAssistantProvider,type AssistantProvider} from './analyzer-assistant-provider.ts';
 import {nextStoreVersion} from './analyzer-recognition-read-contract.ts';
 import {completionEndpoints} from './benchmark-transport.ts';
@@ -138,8 +140,19 @@ export async function recheckRecognitionDurableScopedConcept(witness:Recognition
 }
 export type RecognitionNativeScopedDurableGrant=Readonly<{version:typeof recognitionDurableScopedConceptVersion}>;
 type Rehearsal=Readonly<{pool:Pool;provider:AssistantProvider;ownerId:string;requestId:string;database:string;
- certificate:RecognitionCertificate;fetcher:typeof fetch;mode:'replay_only'|'allow'}>;
+ certificate:RecognitionCertificate;fetcher:typeof fetch;mode:'replay_only'|'allow';application?:RecognitionDeterministicRuntime}>;
 const fixtures=new WeakMap<RecognitionNativeScopedDurableGrant,Rehearsal>();
+const armed=new WeakMap<RecognitionNativeScopedDurableGrant,string>();
+/** The app script may receive ONLY bytes from an actual C04-issued public
+ * projection, not any JSON a caller could construct from a finance request. */
+export function armApplicationScopedTurn(ticket:RecognitionNativeScopedDurableGrant,view:RecognitionDurableScopedConceptQuote,
+ source:RecognitionExtractionSource,basis:JsonObject){
+ const t=fixtures.get(ticket),q=readRecognitionDurableScopedQuote(view,source,basis);
+ if(!t?.application||t.mode!=='allow'||!q||armed.has(ticket)||t.requestId!==source.frame.requestId||t.ownerId!==basis.ownerId||
+  !applicationSemanticResource(t.application,t.pool,t.ownerId)||!same(t.certificate,q.quote.certificate))return false;
+ armed.set(ticket,recognitionDispatchBody(q.quote,t.certificate));return true;
+}
+
 const actor=/^synthetic-scoped-concept-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const request=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 export function createRecognitionNativeScopedDurableGrant(pool:Pool,provider:AssistantProvider,ownerId:string,requestId:string,
@@ -153,22 +166,36 @@ export function createRecognitionNativeScopedDurableGrant(pool:Pool,provider:Ass
  const unknown=Object.getOwnPropertyDescriptor(script,'deliveryUnknown')?.value===true;
  const replayOnly=Object.getOwnPropertyDescriptor(script,'replayOnly')?.value===true;
  if(!unknown&&!replayOnly&&(typeof reply!=='string'||Buffer.byteLength(reply)>wirePolicy.maxResponseBytes))return null;
+ return issueTurn(pool,provider,ownerId,requestId,cfg.database,replayOnly,async wire=>{
+  await observeDispatch(1,wire);return unknown?null:reply;
+ });
+}
+/** Per-turn ticket is derived from the authenticated resource. No caller-supplied
+ * expected question, response, request enrollment, or transport is stored. */
+export function issueApplicationScopedTurn(runtime:RecognitionDeterministicRuntime,pool:Pool,ownerId:string,id:string,read:boolean){
+ const s=applicationSemanticResource(runtime,pool,ownerId);
+ return s&&request.test(id)?issueTurn(pool,s.provider,ownerId,id,runtime.database,read,s.interpret,runtime):null;
+}
+function issueTurn(pool:Pool,provider:AssistantProvider,ownerId:string,requestId:string,database:string,replayOnly:boolean,
+ interpret:(wire:string)=>Promise<string|null>,application?:RecognitionDeterministicRuntime):RecognitionNativeScopedDurableGrant{
  const {modelVersion}=provider.model.bound;
- const certificate:RecognitionCertificate=freezeRecognitionValue({contract:recognitionContract,primaryProfileId:'native-scoped-concept-test',
-  revision:'native-scoped-concept-test/1',provider:'cloud',endpoint:completionEndpoints.cloud,model:modelVersion,counterId:'scoped-test-fixed-counter',
+ const certificate:RecognitionCertificate=freezeRecognitionValue({contract:recognitionContract,primaryProfileId:application?'application-scoped-concept-offline':'native-scoped-concept-test',
+  revision:application?'application-scoped-concept-offline/1':'native-scoped-concept-test/1',provider:'cloud',endpoint:completionEndpoints.cloud,model:modelVersion,counterId:'scoped-test-fixed-counter',
   templateHash:'scoped-test-fixed-template',deploymentScope:'test',pathMaxRequestBytes:wirePolicy.semanticMaxRequestBytes,
   maxRequestBytes:wirePolicy.semanticMaxRequestBytes,contextLimit:32768,outputLimit:900,p95Ms:30,timeoutMs:1000,features:[],price:provider.policy.price});
  let calls=0;
  const fetcher:typeof fetch=async(endpoint,options)=>{
-  if(replayOnly||String(endpoint)!==certificate.endpoint||typeof options?.body!=='string'||++calls!==1)
+  if(replayOnly||application&&!applicationSemanticResource(application,pool,ownerId)||String(endpoint)!==certificate.endpoint||typeof options?.body!=='string'||++calls!==1)
    throw new Error('SCOPED_DURABLE_TRANSPORT_DENIED');
-  await observeDispatch(calls,options.body);
-  if(unknown)throw Error('SYNTHETIC_DELIVERY_UNKNOWN');
+  if(application){if(armed.get(grant)!==options.body)throw Error('APPLICATION_PUBLIC_PROJECTION_REQUIRED');armed.delete(grant);}
+  const reply=await interpret(options.body);
+  if(reply===null)throw Error('SYNTHETIC_DELIVERY_UNKNOWN');
+  if(typeof reply!=='string'||Buffer.byteLength(reply)>wirePolicy.maxResponseBytes)throw Error('SCOPED_DURABLE_RESPONSE_DENIED');
   return Response.json({model:certificate.model,choices:[{finish_reason:'stop',message:{role:'assistant',content:reply}}],
    usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
  };
  const grant=freezeRecognitionValue({version:recognitionDurableScopedConceptVersion} as const);
- fixtures.set(grant,Object.freeze({pool,provider,ownerId,requestId,database:cfg.database,certificate,fetcher,mode:replayOnly?'replay_only':'allow'}));
+ fixtures.set(grant,Object.freeze({pool,provider,ownerId,requestId,database,certificate,fetcher,mode:replayOnly?'replay_only':'allow',...(application?{application}:{})}));
  return grant;
 }
 export function readRecognitionNativeScopedDurableGrant(grant:RecognitionNativeScopedDurableGrant,pool:Pool,provider:AssistantProvider,ownerId:string,requestId:string){

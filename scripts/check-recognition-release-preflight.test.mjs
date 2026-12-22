@@ -1,15 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,cp,rm,writeFile} from 'node:fs/promises';
-import {execFileSync,spawnSync} from 'node:child_process';
-import {tmpdir} from 'node:os';
+import {readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {recognitionOperatorReport} from './check-recognition-release-preflight.mjs';
+import {assertBoot,boot,digest,historicalHashes,historicalSources,names,pins,withDisposableCheckout} from './recognition-test-fixtures/reviewed-boot.mjs';
 
-const names=['implementation-manifest.json','registry-v11.json','model-prompt-v11.md','semantic.schema.json','plan.schema.json','request-byte-policy.json'];
-const boot=['main','server','analyzer-next-config','analyzer-recognition-application-startup','analyzer-recognition-local-composition',
-  'analyzer-recognition-local-policy','analyzer-recognition-deterministic-runtime'].map(file=>'apps/api/src/'+file+'.ts');
-const pins=names=>names.map(file=>({file,matches:true}));
 const exact={expectedSha:'1'.repeat(40),head:'1'.repeat(40),tree:'2'.repeat(40),clean:true,packageStatus:'match',
   contractPins:pins(names),bootPins:pins(boot)};
 
@@ -36,53 +31,53 @@ test('missing pins and altered checkout never borrow the test-only identity or c
   assert.ok(invalid.bootPins.every(row=>!row.matches));
 });
 
-test('CLI is read-only and fail-closed in a clean and dirty exact disposable checkout',async()=>{
-  const base=await mkdtemp(join(tmpdir(),'cn-operator-test-'));
-  const git=(...args)=>execFileSync('git',args,{cwd:base,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-  try{
-    await cp(new URL('./check-recognition-release-preflight.mjs',import.meta.url),join(base,'scripts','preflight.mjs'),{recursive:true});
-    for (const file of boot) await cp(new URL('../'+file,import.meta.url),join(base,file),{recursive:true});
-    git('init','-q');
-    git('add','--','scripts/preflight.mjs',...boot);
-    git('-c','user.name=Synthetic','-c','user.email=synthetic@example.test','commit','-qm','Synthetic source pin');
-    const checkout=git('rev-parse','HEAD');
-    const preflight=(...extra)=>spawnSync(process.execPath,['scripts/preflight.mjs','--sha',checkout,...extra],{cwd:base,encoding:'utf8'});
+test('CLI recognizes exact historical boot bytes but still blocks and stays read-only',async()=>{
+  await withDisposableCheckout(await historicalSources(),async({base,git,preflight})=>{
+    const head=git('rev-parse','HEAD');
     const clean=preflight();
-    assert.equal(clean.status,2,clean.stderr);
-    const info=JSON.parse(clean.stdout);
-    assert.equal(info.git.revision,checkout);
-    assert.equal(info.git.clean,true);
-    assert.ok(info.blockers.includes('APPROVED_PACKAGE_NOT_PROVIDED'));
-    assert.deepEqual(info.bootPins,pins(boot));
-    assert.ok(info.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
-    assert.ok(!info.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
-    assert.equal(info.deploymentAuthorized,false);
+    assert.equal(clean.git.clean,true);
+    assert.ok(clean.blockers.includes('APPROVED_PACKAGE_NOT_PROVIDED'));
+    assertBoot(clean,pins(boot));
     assert.equal(git('status','--porcelain'),'');
     const untracked=join(base,'private-fixture.bin');
     await writeFile(untracked,'synthetic non-package content');
-    const altered=preflight('--package',untracked);
-    assert.equal(altered.status,2,altered.stderr);
-    assert.doesNotMatch(altered.stdout,/private-fixture|non-package content/);
-    const blocked=JSON.parse(altered.stdout);
+    const blocked=preflight('--package',untracked);
+    assert.doesNotMatch(JSON.stringify(blocked),/private-fixture|non-package content/);
     assert.equal(blocked.git.clean,false);
     assert.ok(blocked.blockers.includes('APPROVED_PACKAGE_HASH_MISMATCH'));
-    assert.equal(git('rev-parse','HEAD'),checkout);
-    for (const changedFile of [boot[1],boot[4],boot[5]]){
-      const path=join(base,changedFile);
-      await writeFile(path,'// synthetic unreviewed boot');
-      const changed=preflight();
-      assert.equal(changed.status,2,changed.stderr);
-      const changedBoot=JSON.parse(changed.stdout);
-      assert.deepEqual(changedBoot.bootPins,boot.map(file=>({file,matches:file!==changedFile})));
-      assert.ok(changedBoot.blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
-      assert.ok(!changedBoot.blockers.includes('RECOGNITION_RUNTIME_TEST_ONLY'));
-      assert.equal(changedBoot.deploymentAuthorized,false);
-      await cp(new URL('../'+changedFile,import.meta.url),path);
+    assertBoot(blocked,pins(boot));
+    assert.equal(git('rev-parse','HEAD'),head);
+  });
+});
+test('clean current application source is measured per file, not implicitly approved by a green test',async()=>{
+  const sources=Object.fromEntries(await Promise.all(boot.map(async file=>[file,await readFile(new URL('../'+file,import.meta.url))])));
+  const measured=boot.map((file,i)=>({file,matches:digest(sources[file])===historicalHashes[i]}));
+  // These changed sources need separate review. Further files also block if changed.
+  for(const file of [boot[1],boot[3]]) assert.equal(measured.find(row=>row.file===file).matches,false,file);
+  await withDisposableCheckout(sources,async({git,preflight})=>{
+    const info=preflight();
+    assert.equal(info.git.clean,true);
+    assertBoot(info,measured);
+    assert.equal(git('status','--porcelain'),'');
+  });
+});
+test('altering any one reviewed boot source or committing its deletion independently blocks runtime identity',async()=>{
+  const sources=await historicalSources();
+  await withDisposableCheckout(sources,async({base,git,commit,preflight})=>{
+    const soleMismatch=file=>boot.map(path=>({file:path,matches:path!==file}));
+    for(const file of boot){
+      const path=join(base,file);
+      await writeFile(path,sources[file]+'\n// unreviewed fixture edit\n');
+      const altered=preflight();
+      assert.equal(altered.git.clean,false);
+      assertBoot(altered,soleMismatch(file));
+      await writeFile(path,sources[file]);
     }
-    const policy=join(base,boot[4]);
-    await rm(policy);
+    const removed=boot[4];
+    await rm(join(base,removed));
+    git('add','-u'); commit('Remove required boot source in fixture');
     const missing=preflight();
-    assert.equal(missing.status,2,missing.stderr);
-    assert.ok(JSON.parse(missing.stdout).blockers.includes('RECOGNITION_RUNTIME_SELECTION_NOT_AUDITED'));
-  }finally{await rm(base,{recursive:true,force:true});}
+    assert.equal(missing.git.clean,true);
+    assertBoot(missing,soleMismatch(removed));
+  });
 });

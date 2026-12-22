@@ -408,6 +408,9 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
    const suffix=text.slice(text.indexOf('График накоплений')).replace('итог вклада','результат формулы');
    for(const [expression,variable,status,expected] of [
     ['a*2','a (выданная сумма, рубли)=100000','ok','2020000'],
+    ['a/3','a (сумма, рубли)=0,01','partial',null],
+    ['-a/3','a (сумма, рубли)=0,01','partial',null],
+    ['a/2','a (сумма, рубли)=0,01','partial',null],
     ['a','a (поток, рублей в месяц)=100000','partial',null],
    ] as const){
     const body={...await open(),id:randomUUID(),text:'Рассчитай формулу «Гипотеза»: '+expression+'; где '+variable+'. '+suffix};
@@ -428,6 +431,28 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
     const replay=await call('/finance/analyzer-task',body,readerServer,'192.0.2.122');
     assert.equal(replay.statusCode,200,replay.body);
     assert.deepEqual(replay.json().answer,answer.answer);
+   }
+  });
+
+  await t.test('exact signed monthly and percentage values stay in their own units on authorized replay',async()=>{
+   const examples=[
+    ['Рассчитай формулу «Поток»: a/2; где a (поток, рублей в месяц)=-246,90. '+
+     'Рассчитай формулу «За период»: b*t; где b (поток, рублей в месяц)=из раздела 1 (результат формулы) | t (срок, месяцев)=2.',
+     'financial_expression.formula_monthly_money','-123.45','-24690'],
+    ['Рассчитай формулу «Доля»: a/b; где a (часть, число)=1 | b (целое, число)=8; результат в процентах. '+
+     'Рассчитай формулу «Часть базы»: p*b; где p (доля, %)=из раздела 1 (результат формулы) | b (сумма, рубли)=100.',
+     'financial_expression.formula_percentage','12.5','1250'],
+   ] as const;
+   for(const [graph,wire,expected,minor] of examples){
+    const body={...await open(),id:randomUUID(),text:graph},observe=await beginLocalRecognitionHttpObservation(owner,actor,body);
+    const reply=await call('/finance/analyzer-task',body,server,'192.0.2.122');
+    assert.equal(reply.statusCode,200,reply.body);const r=reply.json();assert.equal(r.result.status,'ok');assert.equal(r.result.understandingCalls,0);
+    const dst=r.answer.report.sections[1].calculation;assert.equal(dst.input.formulaVariables[0].value,expected);
+    assert.equal(dst.metrics[0].value,minor);const c=await observe(reply,stages.get(body.id));
+    assert.deepEqual(c.evidence.execution?.metrics,{invocations:2,materializations:1});assert.equal(c.evidence.plan?.bindings[0]?.output,wire);
+    assert.equal(c.financialAfterHash,c.financialBeforeHash);
+    const replay=await call('/finance/analyzer-task',body,readerServer,'192.0.2.122');assert.equal(replay.statusCode,200,replay.body);
+    assert.deepEqual(replay.json().answer,r.answer);
    }
   });
 

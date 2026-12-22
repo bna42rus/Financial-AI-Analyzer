@@ -168,6 +168,24 @@ function textFrom(raw:ScenarioResult,{input,result:r,unit}:ReturnType<typeof che
  const value=unit==='money'||unit==='monthly_money'?moneyDisplay(scaled(r,100n))+(unit==='monthly_money'?' в месяц':''):input.formulaOutput==='percent'?display(r,2,100n)+'%':display(r)+(unit==='months'?' мес.':unit==='count'?' оп.':'');
  return raw.title+'. Формула: '+input.formulaExpression+'. '+input.formulaVariables.map(v=>v.key.toUpperCase()+' — '+v.label).join('; ')+'. Результат: '+value+'. '+raw.assumptions.join(' ');
 }
+/** Display may round to kopecks, but an explicitly bound downstream input
+ * is not a displayed amount. Produce its exact integer in the registered
+ * unit only when the original rational is representable without rounding.
+ * The same checked evaluation supplies both outputs. */
+export function calculateExpressionForReferences(raw:unknown){
+ const checkedValue=checked(raw),{result:r,unit}=checkedValue;
+ // A ratio displayed as a number does not grant a percentage reference.
+ const referenceUnit=unit==='number'&&checkedValue.input.formulaOutput==='percent'?'percent':unit;
+ const scale=referenceUnit==='money'||referenceUnit==='monthly_money'?100n:referenceUnit==='months'?1n:referenceUnit==='percent'?10000n:null;
+ const signed=referenceUnit==='monthly_money'||referenceUnit==='percent';
+ const integer=scale!==null&&(signed||r.n>=0n)&&(r.n*scale)%r.d===0n?(r.n*scale)/r.d:null;
+ // The percentage variable codec receives canonical percent points with at
+ // most two fractional digits, not basis points or a raw dimensionless ratio.
+ const percentNumerator=integer===null?null:integer%(100n)===0n?integer/100n:integer%10n===0n?integer/10n:integer;
+ const exact=integer!==null&&(referenceUnit!=='percent'||percentNumerator!==null&&abs(percentNumerator)<=variableMagnitude)?
+  {unit:referenceUnit,value:integer.toString()}:null;
+ return {result:resultFrom(checkedValue),exact};
+}
 export function calculateExpression(raw:unknown):ScenarioResult{return resultFrom(checked(raw));}
 export function expressionResultText(raw:ScenarioResult){return textFrom(raw,checked(raw.input));}
 /** Native dispatch and canonical display share one checked rational value;

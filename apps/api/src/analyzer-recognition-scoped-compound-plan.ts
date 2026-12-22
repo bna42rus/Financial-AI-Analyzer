@@ -1,4 +1,5 @@
 import {isDeepStrictEqual as same} from 'node:util';
+import {canonicalScopedCompoundIds} from './analyzer-recognition-scoped-compound-lineage.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionExecutionKey,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
@@ -175,9 +176,6 @@ const one=(run:Awaited<ReturnType<typeof executeRecognitionPlan>>,id:string,key:
   run.outputs.length===1&&o?.id===id&&o.status==='ok'&&o.outputs.length===1&&o.outputs[0]?.key===key&&o.outputs[0].fact.quality==='exact'?
   o.outputs[0]:null;
 };
-const exactIds=(values:readonly string[])=>values.length<=1000&&values.every(x=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(x))&&
- same(values,[...new Set(values)].sort());
-
 // Both lanes use the same intact native and glossary execution adapters.
 const exactContext=(plan:CompoundGraph,context:CompoundContext)=>context.readExactLedgerCalendar&&
  recognitionDigest(context.basis)===plan.frame.basisDigest;
@@ -228,10 +226,15 @@ async function executeScopedCompoundCore(plan:CompoundGraph,s:Internal,context:C
  const refresh=async(work:RecognitionWorkBudget)=>{
   if(!await authorityCurrent(s))return null;
   const fresh=await issuer.currentLineage(nativePlan,fact,work);
-  return fresh&&await authorityCurrent(s)?fresh:null;
+  if(!fresh||!await authorityCurrent(s))return null;
+  // Native receipts authenticate a sorted transaction-set digest, even when
+  // the live graph enumerates links in account/date order. Normalize only
+  // these currently verified *new plan* pins, never a stored signed receipt.
+  const transactions=canonicalScopedCompoundIds(fresh.transactions),statements=canonicalScopedCompoundIds(fresh.statements);
+  return transactions&&statements?Object.freeze({...fresh,transactions,statements}):null;
  };
  const lineage=await refresh(budget);
- if(!lineage||!lineage.statements.length||!lineage.transactions.length||!exactIds(lineage.statements)||!exactIds(lineage.transactions)||
+ if(!lineage||
     !digest(lineage.manifestDigest)||!digest(lineage.contributorDigest)||!same(p.dependencyDigest,recognitionDigest(lineage.transactions))||
     !await authorityCurrent(s))return null;
  const evidence={version:recognitionScopedCompoundResultVersion,frame:plan.frame,partitionDigest:plan.partitionDigest,

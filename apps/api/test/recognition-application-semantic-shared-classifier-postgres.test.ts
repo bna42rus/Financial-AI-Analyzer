@@ -1,0 +1,82 @@
+/** End-to-end cross-product budget. No balance, cost, request, request ID or
+ * assistant reply is pre-installed. The classifier worker independently earns
+ * its true reservation and settles against the same actor/month in SQL. */
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {test} from 'node:test';
+import {createServer} from '../src/server.ts';
+import {createRecognitionApplicationSemanticRuntime} from '../src/analyzer-recognition-application-semantic-runtime.ts';
+import {retireRecognitionDeterministicRuntime} from '../src/analyzer-recognition-deterministic-runtime.ts';
+import {readRecognitionCalendarSnapshots} from '../src/analyzer-recognition-ledger-window.ts';
+import {openOperatorStatementArchive,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
+import {withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
+import {recordIndependentSyntheticArchive} from './recognition-operator-statement-evidence.ts';
+import {setupBudgetedUnifiedObserved,post,scopedQuestion,nativeQuestion,publicQuestion,exactAtoms} from './recognition-budgeted-unified-compound-observer.ts';
+import {CLASSIFIER,HOLD,ACTUAL,mixed,native,publicOnly} from './recognition-budgeted-observation-assertions.ts';
+
+for(const lane of ['exact','over'] as const)test('ordinary app uses the classifier and interpreter shared RUB cap: '+lane,{timeout:130_000},async t=>{
+ const h=await setupBudgetedUnifiedObserved(t,lane,'one_bank_statements');
+ // Original classifier fixture has a tariff and a worker allowlist. The
+ // standard app separately requires a current legitimate test entitlement.
+ await h.pg.owner.query(`INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at)
+  VALUES($1,$2,'{}','Paid',$4::jsonb,'Synthetic classifier and standard app','synthetic-test','active',$3,clock_timestamp())`,
+  [h.owner.id+'-grant',h.owner.email,h.owner.id,JSON.stringify({source:'override',limit:10000})]);
+ await h.stageClassifier();
+ const nativeId=randomUUID();await h.initializeNativeContext(nativeId);await h.closeBootstrap();
+ const before=await h.cost(),start=CLASSIFIER+(lane==='exact'?0n:1n);
+ assert.equal(exactAtoms(before),start);
+ assert.equal(before.length,1);assert.equal(before[0]?.step,'classification');assert.equal(before[0]?.state,'settled');
+ const profile={sourceBank:'tbank',profileId:'synthetic-cross-budget-statement',verifierId:'independent-budget-evidence',
+  keyId:'synthetic-cross-budget-receipt',hash:'8'.repeat(64),authority:'trusted_declaration_reader',sourceZone:'Europe/Moscow',tzdb:process.versions.tz!} as const;
+ const key=randomBytes(32);
+ const snaps=await withinSyntheticCreditActor(h.pg,h.owner.id,db=>readRecognitionCalendarSnapshots(db,{ownerId:h.owner.id,generation:h.seed.generation},h.seed.files));
+ assert.equal(snaps.size,2);
+ for(const seed of h.seed.seeds){
+  const origin=await h.pg.owner.query(`SELECT a.bank_id AS account_bank,f.bank AS file_bank
+   FROM finance.account a JOIN finance.ingestion_file f ON f.user_id=a.user_id
+   WHERE a.user_id=$1 AND a.id=$2 AND f.id=$3`,[h.owner.id,seed.accountId,seed.fileId]);
+  assert.deepEqual(origin.rows,[{account_bank:'tbank',file_bank:'tbank'}]);
+ }
+ await recordIndependentSyntheticArchive(h.pg.owner,{owner:h.owner.id,generation:h.seed.generation},h.seed.seeds,snaps,profile,key,'7'.repeat(64));
+ const archive=openOperatorStatementArchive(profile,key);
+ const {profile:role,baseURL,origin,authSecret,wrappingKey,pool,environment}=h.config;
+ const config={profile:role,baseURL,origin,authSecret,wrappingKey,pool,environment};
+ let observed=0,fault:unknown;let requestId='';
+ const rt=await createRecognitionApplicationSemanticRuntime(config,archive,h.assistant,h.owner.id,async wire=>{
+  observed++;
+  try{
+   assert.equal(lane,'exact');
+   publicOnly(wire,h);
+   const payload=JSON.parse(JSON.parse(wire).messages[1].content);assert.equal(payload.original,publicQuestion);
+   const rows=await h.cost();assert.equal(exactAtoms(rows),100_000_000_000n);
+   const active=rows.find(x=>x.request_id===requestId);
+   assert.equal(active?.state,'reserved');assert.equal(active.reserved_atoms,HOLD.toString());
+   return JSON.stringify({tasks:[{action:'explain',subject:'financial_concept',parameters:{financial_question:payload.original}}]});
+  }catch(e){fault=e;return null;}
+ });
+ const server=await createServer(config,undefined,rt),address=await server.fastify.listen({host:'127.0.0.1',port:0});
+ try{
+  async function fresh(text:string){
+   const chatId=randomUUID(),c=await post(address,'/finance/analyzer-chat',{id:chatId,create:true},h.auth.cookie);
+   assert.equal(c.status,200,JSON.stringify(c.value));assert.equal(c.value.id,chatId);
+   return {id:randomUUID(),chatId,chatEpoch:String(c.value.chatEpoch),generation:h.seed.generation,globalRevision:0,text};
+  }
+  const ordinary=await fresh(nativeQuestion);native(await post(address,'/finance/analyzer-task',ordinary,h.auth.cookie),ordinary);
+  assert.equal(observed,0);assert.deepEqual(await h.cost(),before);
+  const p=await fresh(scopedQuestion);requestId=p.id;
+  const r=await post(address,'/finance/analyzer-task',p,h.auth.cookie);
+  if(fault)throw fault;
+  if(lane==='exact'){
+   mixed(r,p);assert.equal(observed,1);
+   const settled=await h.cost(),row=settled.find(x=>x.request_id===p.id);assert.equal(row?.state,'settled');
+   assert.equal(row.settled_atoms,ACTUAL.toString());assert.equal(exactAtoms(settled),CLASSIFIER+ACTUAL);
+   const next=await fresh(scopedQuestion),denied=await post(address,'/finance/analyzer-task',next,h.auth.cookie);
+   assert.equal(denied.status,409,JSON.stringify(denied.value));assert.equal(denied.value.code,'AI_USER_COST_EXHAUSTED');
+   assert.deepEqual(await h.cost(),settled);assert.equal(observed,1);
+  }else{
+   assert.equal(r.status,409,JSON.stringify(r.value));assert.equal(r.value.code,'AI_USER_COST_EXHAUSTED');
+   assert.equal(observed,0);assert.deepEqual(await h.cost(),before);
+  }
+  assert.deepEqual(h.counters(),{classifier:1,outbound:0});
+ }finally{await server.close();retireRecognitionDeterministicRuntime(rt);retireOperatorStatementArchive(archive);key.fill(0);}
+});

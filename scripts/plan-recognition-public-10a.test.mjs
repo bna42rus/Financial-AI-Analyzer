@@ -120,3 +120,19 @@ test('local sweep persists each completed batch and resumes at the first missing
   assert.equal(complete.admission,'BLOCKED');
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test('stock savings supplemental evidence cannot be swapped for another target, another case or an official batch receipt',async()=>{
+ const {joinStockSavingsObservation}=await import('./plan-recognition-public-10a.mjs');
+ const caseIds=Array.from({length:12},(_,i)=>'case-'+i),turnsByCase=caseIds.map((_,i)=>i<8?2:1);
+ const b={id:'B077',dataset:'empty_workspace',capability:'empty-goal-advice',lane:'LOCAL_HTTP_PG_ELIGIBLE',
+  caseIds,turnsByCase,turns:20,oldChecks:460,sourceHashes:['f'.repeat(64)]};
+ const t={sha:'a'.repeat(40),tree:'b'.repeat(40)},p='c'.repeat(64);
+ const rows=caseIds.flatMap((caseId,i)=>Array.from({length:turnsByCase[i]},(_,j)=>({caseId,turn:j+1,caseAssertions:23,failed:[],signedContinuation:j===1})));
+ const r={version:'cashneuro-open-stock-savings-observation/1',target:t,publicBatch:'B077',fixtureSHA256:b.sourceHashes[0],
+  admission:'BLOCKED',status:'OBSERVED_NOT_ACCEPTED',browser:'NOT_RUN',cases:12,turns:20,signedContinuations:8,assertions:460,
+  matched:460,failed:0,coldHeads:12,coldSignedDisplayOnlyHeads:8,foreignDenials:12,paidCalls:0,protectedMutations:0,turnsByCase:rows};
+ assert.equal(joinStockSavingsObservation(b,r,t,p).storedAsCanonicalBatch,false);
+ for(const wrong of [{...r,admission:'PASS'},{...r,publicBatch:'B078'},{...r,target:{...t,sha:t.tree}},
+  {...r,turnsByCase:[...rows].reverse()},{...r,matched:459},{...r,coldSignedDisplayOnlyHeads:0},{...r,paidCalls:1}])
+  assert.throws(()=>joinStockSavingsObservation(b,wrong,t,p),/STOCK_SAVINGS_JOIN_FAILED/u);
+});

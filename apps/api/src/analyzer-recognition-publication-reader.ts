@@ -1,5 +1,5 @@
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
-import {isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
+import {isUnifiedRecognitionProtectedComparisonView,isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryHistoryView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
  recognitionProtectedLedgerDatabaseCurrent,protectedViewAllowsNoTransactions,validProtectedLedgerViewExpected,permitsRecognitionProtectedLedgerProfile,
  validUnifiedRecognitionOrdinaryExpected,validUnifiedRecognitionProtectedFreshTopicExpected} from './analyzer-recognition-protected-ledger-view.ts';
@@ -157,7 +157,7 @@ export function readAuthorizedRecognitionCategoryHistoryPair(proof:RecognitionAu
 }
 export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false,categoryComparisonViewEnabled=false,categoryHistoryViewEnabled=false,expenseEntityComparisonViewEnabled=false,unifiedComparisonViewsEnabled=false){
  const userId=scope.ownerId;
- // The application may reopen only its own signed /3 records. A copied
+ // The application may reopen only its own signed /3, /4 or /5 comparison records. A copied
  // binding, test-provider mode or another source profile cannot grant access.
  const applicationComparison=()=>deterministic&&unifiedComparisonViewsEnabled&&
   isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust);
@@ -181,7 +181,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
-  if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||expected.protectedLedgerView!==recognitionProtectedCategoryComparisonView)||
+  if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isUnifiedRecognitionProtectedComparisonView(expected.protectedLedgerView))||
    !permitsRecognitionProtectedLedgerProfile(expected.protectedLedgerView,expected,unifiedComparisonViewsEnabled,
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled)||
    !validProtectedLedgerViewExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
@@ -637,7 +637,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
   if(quarterPublication)quarterSources.set(verified,{text:row.request.body.text,frame:recordedFrame});
   if(protectedView.status==='protected_view')protectedLedgerSources.set(verified,{receipt:protectedView.receipt,text:row.request.body.text});
-  if(supportsCategoryHistory&&!deterministic&&!checked.calls.length&&!checked.route&&stored.reply.result.status==='ok'&&
+  if(supportsCategoryHistory&&(!deterministic||applicationComparison())&&!checked.calls.length&&!checked.route&&stored.reply.result.status==='ok'&&
     stored.reply.answer.categoryGroups?.metric==='expenses'&&stored.staged.execution?.outputs.length===1&&currentLedgerWindowPolicy)
    categoryMonthSources.set(verified,{text:row.request.body.text,frame:recordedFrame});
   if(refreshed)ledgerRefreshRows.add(verified);
@@ -1115,7 +1115,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const authorizeCategoryHistoryPair=async(db:PoolClient,source:RecognitionExtractionSource,basis:JsonObject,
   active:Verified,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint):Promise<RecognitionAuthorizedCategoryHistoryPair|null>=>{
-  if(!supportsCategoryHistory||deterministic||!isAuthenticatedRecognitionPublication(active)||
+  if(!supportsCategoryHistory||deterministic&&!applicationComparison()||!isAuthenticatedRecognitionPublication(active)||
      !categoryMonthSources.has(active)||!recognitionHasUnfilteredLedgerScope(basis)||typeof basis.asOf!=='string'||
      typeof basis.timezone!=='string'||basis.certificate!==recognitionDigest(null)||
      basis.protectedLedgerView!==recognitionProtectedCategoryHistoryView||active.checkpoint.head!==basis.checkpointHead||
@@ -1177,7 +1177,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const prepareLedgerViewAtCurrentLineage=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
   basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint)=>{
-  if(!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||view!==recognitionProtectedCategoryComparisonView)||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
+  if(!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isUnifiedRecognitionProtectedComparisonView(view))||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled))
    return null;
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);

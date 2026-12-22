@@ -868,7 +868,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         protectedLedgerView=await context.readProtectedLedgerView(source,frame.basis,budget);
         if(!protectedLedgerView)return refused();
         const view=protectedLedgerView.receipt.view;
-        if(application&&view!==recognitionProtectedCategoryComparisonView)return refused();
+        if(application&&!isUnifiedRecognitionProtectedComparisonView(view))return refused();
         if(runtime.writeUnifiedLedgerComparisonViews===true){
           if(!isUnifiedRecognitionProtectedComparisonView(view)||frame.basis.protectedLedgerView!==view||
             frame.basis.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile)return refused();
@@ -1553,10 +1553,17 @@ const applicationExecution:ExecutionRuntime=Object.freeze({...deterministicExecu
 /** Existing Recognition/C10 execution, with no test observer, fixture,
  * model allocation or credential transport admitted. Server startup does
  * not select this callable without separately issued composition authority. */
-export function executeDeterministicRecognitionHttpRequest(
+export async function executeDeterministicRecognitionHttpRequest(
  pool:StoreArgs[0],userId:StoreArgs[1],value:StoreArgs[2],runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5],
 ){
  if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
+ if(isRecognitionApplicationRuntime(runtime,pool)){
+  const {applicationSemanticResource}=await import('./analyzer-recognition-application-semantic-runtime.ts');
+  if(applicationSemanticResource(runtime,pool,userId)){
+   const result=await (await import('./analyzer-recognition-application-semantic-http.ts')).tryApplicationSemanticTask(pool,userId,value,runtime,key,authorize);
+   if(result)return result;
+  }
+ }
  const deadline=performance.now()+45000;
  return runDeterministicRecognitionPublicationRequest(pool,userId,value,runtime,key,authorize,
   context=>executeTurn(context,isRecognitionApplicationRuntime(runtime,pool)?applicationExecution:deterministicExecution,deadline,undefined,runtime.version));

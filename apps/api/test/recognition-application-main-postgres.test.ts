@@ -73,6 +73,10 @@ test('ordinary main without and with real operator fds; same owned API, archive 
   const calc=await fresh('Рассчитай 14,5% от 2310 рублей'),calcReply=await call('/finance/analyzer-task',calc);
   assert.equal(calcReply.status,200,JSON.stringify(calcReply.value));assert.equal(calcReply.value.result.status,'ok');assert.equal(calcReply.value.result.understandingCalls,0);
   assert.match(calcReply.value.answer.text,/334[,.]95\s*(?:₽|руб)/u);
+  const plainPair=await fresh('Сравни расходы за январь 2024 года и март 2024 года');
+  const ordinary=await call('/finance/analyzer-task',plainPair);assert.equal(ordinary.status,200,JSON.stringify(ordinary.value));
+  assert.equal(ordinary.value.result.status,'ok');assert.equal(ordinary.value.result.understandingCalls,0);
+  assert.match(ordinary.value.answer.text.replace(/\s/gu,' '),/Разница \(второй период минус первый\): 50,00 ₽/u);
   const pair=await fresh('Сравни расходы по категориям за январь 2024 года и за март 2024 года');
   const result=await call('/finance/analyzer-task',pair);assert.equal(result.status,200,JSON.stringify(result.value));
   assert.equal(result.value.result.understandingCalls,0);assert.match(result.value.answer.text.replace(/\s/gu,' '),/350,00 ₽ → 400,00 ₽/u);

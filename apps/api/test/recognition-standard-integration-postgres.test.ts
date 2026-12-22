@@ -122,6 +122,28 @@ test(`stock browser contracts: owned SQL window and savings ${editKind} survive 
   const share=asArray(calc.metrics).map(asRecord).find(m=>m.metricId==='share');assert.ok(share);assert.equal(share.value,'33495');
   await shown(literal,asString(literalAnswer.text));const literalRow=await record(literal.id);
   assert.deepEqual(literalRow.receipt.calls,[]);assert.deepEqual(literalRow.files,[]);assert.deepEqual(literalRow.operations,[]);
+  // Ordinary application route, fresh opaque ids only. No private writer,
+  // request registration or computational oracle from the calculator.
+  const monthly=editKind==='price-change',typed=await fresh(monthly?
+   'Рассчитай формулу «Месячный расход»: a/2; где a (поток, рублей в месяц)=-401,10. '+
+    'Рассчитай формулу «За квартал»: p*t; где p (поток, рублей в месяц)=из раздела 1 (результат формулы) | t (срок, месяцев)=3.':
+   'Рассчитай формулу «Доля»: a/b; где a (часть, число)=3 | b (целое, число)=8; результат в процентах. '+
+    'Рассчитай формулу «От суммы»: p*c; где p (доля, %)=из раздела 1 (результат формулы) | c (капитал, рубли)=20.');
+  const typedAnswer=answer(await send(paths.task,typed),typed.id,'ok');
+  const sections=asArray(asRecord(typedAnswer.report).sections),second=asRecord(asRecord(sections[1]).calculation);
+  const vars=asArray(asRecord(second.input).formulaVariables);
+  assert.deepEqual(vars[0],monthly?{key:'p',label:'поток',unit:'monthly_money',value:'-200.55'}:{key:'p',label:'доля',unit:'percent',value:'37.5'});
+  assert.equal(asRecord(asArray(second.metrics)[0]).value,monthly?'-60165':'750');
+  const typedRow=await record(typed.id);
+  assert.deepEqual([typedRow.receipt.calls,typedRow.files,typedRow.operations],[[],[],[]]);
+  assert.deepEqual(typedRow.receipt.result.staged.execution.metrics,{invocations:2,materializations:1});
+  await shown(typed,asString(typedAnswer.text));
+  const subcent=await fresh('Рассчитай формулу «Деление»: -a/3; где a (сумма, рубли)=0,01. '+
+   'Процент от суммы: сумма из раздела 1 (результат формулы), процент 100%.');
+  const lack=await send(paths.task,subcent);assert.equal(lack.status,200,JSON.stringify(lack.value));
+  assert.equal(asRecord(lack.value.result).status,'partial');assert.equal(asRecord(lack.value.result).understandingCalls,0);
+  const withheld=asRecord(asArray(asRecord(asRecord(lack.value.answer).report).sections)[1]);
+  assert.equal(withheld.calculation,undefined);assert.equal(asRecord(withheld.error).code,'UNAVAILABLE');
   const savingsFixture=parseAcceptanceFixture(readFileSync(new URL(
    '../../../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url),'utf8'));
   assert.equal(savingsFixture.sha256,'c6527548eb1118df348725c6909ee774fda30e31284e41aaa5ccf7a51aabfea1');
@@ -242,6 +264,8 @@ test(`stock browser contracts: owned SQL window and savings ${editKind} survive 
   assert.deepEqual(await finance(),before,'no commercial attempt or hold without real authority');
   // New server, new runtime and new scoped verifier. Real cookies and committed SQL are the only continuity.
   await stop();stop=undefined;const cold=await h.openProvider();assert.notEqual(cold,h.provider);stop=await start(cold);
+  assert.deepEqual(answer(await send(paths.task,typed),typed.id,'ok',true),typedAnswer);
+  await shown(typed,asString(typedAnswer.text));
   await shown(two,display);assert.deepEqual(answer(await send(paths.task,two),two.id,'planless',true),c);
   assert.deepEqual(await record(two.id),comparison);
   for(const saved of savedSchedules){

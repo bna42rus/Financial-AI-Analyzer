@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { validateHypotheticalTaxRules } from '../../../packages/analyzer/src/planning-calculators.ts';
-import { calculateExpressionWithText, isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
+import { calculateExpressionWithText, calculateExpressionForReferences, isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
@@ -138,8 +138,16 @@ const calculators = new Map(recognitionCalculatorDescriptors().map(([owner, leaf
 if (calculators.size !== recognitionCalculatorDescriptors().length) throw new Error('ANALYZER_CALCULATOR_DUPLICATE_SIGNATURE');
 
 const taxRulesExecutionKey='exec:compute:tax:tax_by_rules';
+/** These branches all select the single registered dependent_decimal slot.
+ * Its actual dimension must additionally be proved by the variable's sibling. */
+const formulaBranches={money:'explicit_ruble_formula_variable',months:'explicit_month_formula_variable',
+ monthly_money:'explicit_monthly_ruble_formula_variable',percent:'explicit_percent_formula_variable'} as const;
+export type RecognitionFormulaReferenceUnit=keyof typeof formulaBranches;
+export const isRecognitionFormulaReferenceUnit=(x:unknown):x is RecognitionFormulaReferenceUnit=>
+ typeof x==='string'&&Object.hasOwn(formulaBranches,x);
+export const recognitionFormulaVariableBranch=(u:RecognitionFormulaReferenceUnit|undefined)=>u?formulaBranches[u]:undefined;
 export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget,
-  literalBranch?: 'explicit_tax_cap_rubles'|'explicit_ruble_formula_variable'|'explicit_month_formula_variable') {
+  literalBranch?: 'explicit_tax_cap_rubles'|typeof formulaBranches[RecognitionFormulaReferenceUnit]) {
   const variant = calculators.get(executionKey)?.variants.get(variantId);
   if (!variant) return undefined;
   function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
@@ -163,13 +171,15 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
     choices.filter(s=>s.type==='explicit_null'&&s.role===path[2]).length===1?
     choices.filter(s=>s.type==='money'&&s.unit==='RUB'&&s.role===path[2]):choices;
   const slot = candidates[0];
-  if(literalBranch==='explicit_ruble_formula_variable'||literalBranch==='explicit_month_formula_variable'){
+  if(literalBranch&&literalBranch!=='explicit_tax_cap_rubles'){
     if(variantId!=='registered'||executionKey!=='exec:compute:financial_concept:financial_expression'||path.length!==3||
       path[0]!=='formula.variables'||!Number.isSafeInteger(path[1])||Number(path[1])<0||Number(path[1])>=16||
       path[2]!=='formula.variables.value'||slot?.type!=='dependent_decimal'||slot.role!==path[2]||
       slot.unitFromSibling!=='formula.variables.unit'||candidates.length!==1)return undefined;
     return {slot,decode(value:JsonValue){
-      if(literalBranch==='explicit_ruble_formula_variable')return scalarCodec(slot)(minorToMajor(value),budget);
+      // Minor RUB and basis points both scale by 100 exactly to a native
+      // variable (rubles or percentage points). These units never interchange.
+      if(literalBranch!=='explicit_month_formula_variable')return scalarCodec(slot)(minorToMajor(value),budget);
       if(!isExpressionMonthInput(value))return invalid();
       return scalarCodec(slot)(value,budget);
     }};
@@ -215,6 +225,12 @@ export function invokeRecognitionCalculator(executionKey:string,variantId:string
   const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
   // A legal wire shape is never a substitute for native financial validity.
   return decoded.variant.calculate(decoded.raw);
+}
+/** Graph facts and the visible result must come from the same native run. */
+export function invokeRecognitionCalculatorForReferences(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget){
+  const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
+  if(decoded.owner==='financial_expression')return calculateExpressionForReferences(decoded.raw);
+  return {result:decoded.variant.calculate(decoded.raw),exact:null};
 }
 /** Native presentation of verified display-only results. When the legacy
  * formatter needs the exact rational value, retain that value through the

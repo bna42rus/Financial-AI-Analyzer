@@ -4,7 +4,7 @@ import type {PoolClient} from 'pg';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import {readExactRecognitionCalendarWindow,readSyntheticExactOwnedAccountCalendarWindow} from './analyzer-recognition-ledger-window.ts';
+import {applicationOwnedAccountWindowReader,readExactRecognitionCalendarWindow,readSyntheticExactOwnedAccountCalendarWindow} from './analyzer-recognition-ledger-window.ts';
 import {recognitionLocalConnectionSql} from './analyzer-recognition-local-policy.ts';
 import {explicitMerchantDetailLabel,merchantBucketParent,readRecognitionMerchantBucket} from './analyzer-recognition-merchant-bucket.ts';
 import {bindRecognitionProtectedSubcategory} from './analyzer-recognition-expense-category-publication.ts';
@@ -233,8 +233,11 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
   if(parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
   const {readExactExpenseEntityComparison}=await import('./analyzer-recognition-exact-expense-entity-comparison.ts');
   const windowBasis={ownerId,generation,timezone,asOf};
+  const appAccount=application&&'archiveVersion' in trust&&typeof basis.dataRevision==='string'?
+   applicationOwnedAccountWindowReader(db,windowBasis,basis.dataRevision,trust,application.binding):undefined;
+  if(application&&!appAccount)return null;
   const exact=await readExactExpenseEntityComparison(db,source,basis,(c,range,data,account)=>account?
-   readSyntheticExactOwnedAccountCalendarWindow(c,windowBasis,range,trust,data,account):
+   appAccount?appAccount(c,range,account):readSyntheticExactOwnedAccountCalendarWindow(c,windowBasis,range,trust,data,account):
    readExactRecognitionCalendarWindow(c,windowBasis,range,trust,data),budget);
   return exact?finish(exact.text,exact.projection,exact.pins,exact.transactions,exact.statementFiles,undefined,undefined,exact.pins):null;
  }

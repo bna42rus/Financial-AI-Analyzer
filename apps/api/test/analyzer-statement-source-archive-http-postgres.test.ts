@@ -10,9 +10,8 @@ import {createServer as createListener} from 'node:http';
 import type {PoolClient} from 'pg';
 import {postgresFixture} from './postgres.ts';
 import {prepareFinance,financeView} from '../src/finance.ts';
-import {seedAnalyzerStandardLedger} from '../src/analyzer-standard-ledger.ts';
 import {seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
-import {recordIndependentSyntheticArchive} from './recognition-operator-statement-evidence.ts';
+import {recordIndependentSyntheticArchive,seedTwoSyntheticSameBankAccounts} from './recognition-operator-statement-evidence.ts';
 import {attachSyntheticRecognitionOperatorArchive,readRecognitionCalendarSnapshots,recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
 import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages} from '../src/analyzer-recognition-engine.ts';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
@@ -63,7 +62,7 @@ test('C10 HTTP exact total and signed empty period use live isolated operator ar
  };
  const cookie=await signIn(user),foreignCookie=await signIn(foreign);
  const prepared=await within(user,async db=>{
-  await seedAnalyzerStandardLedger(db,user);
+  await seedTwoSyntheticSameBankAccounts(db,user);
   const jan=await seedSyntheticPurchaseMonth(db,user,{record:async()=>{},forget(){}},'01','all');
   const ws=await financeView(db,user),batch=randomUUID(),march=[];
   await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",[user,batch,ws.generation,randomUUID()]);
@@ -372,7 +371,7 @@ test('current signed C10 comparison reopens across cold API processes and keeps 
   await within(actor,db=>db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')",[actor]));
  }
  const {generation,seeds,revoked}=await within(owner,async db=>{
-  await seedAnalyzerStandardLedger(db,owner);
+  await seedTwoSyntheticSameBankAccounts(db,owner);
   const jan=await seedSyntheticPurchaseMonth(db,owner,{record:async()=>{},forget(){}},'01','all');
   const workspace=await financeView(db,owner),batch=randomUUID(),march=[];
   await db.query(`INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status)

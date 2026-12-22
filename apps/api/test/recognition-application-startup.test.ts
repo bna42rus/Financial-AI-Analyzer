@@ -23,3 +23,19 @@ test('contradictory duplicate source pins are not collapsed by JSON.parse',()=>{
  assert.throws(()=>parseApplicationSourceManifestText(text.replace('{"version":','{"database":"other","version":')),/APPLICATION_SOURCE_DENIED/u);
  assert.throws(()=>parseApplicationSourceManifestText(text.replace('"sourceBank":','"keyId":"first","sourceBank":')),/APPLICATION_SOURCE_DENIED/u);
 });
+
+test('multi-source manifest binds an ordered roster of independent profiles; no wildcard, duplicate slot or fallback',async()=>{
+ const {applicationSourceRegistryManifestVersion:version}=await import('../src/analyzer-recognition-application-startup.ts');
+ const a={...profile,sourceBank:'sber',profileId:'synthetic-sber',keyId:'source-receipt-sber'};
+ const b={...profile};const profiles=[a,b];const roster={version,database,profiles};
+ assert.deepEqual(parseApplicationSourceManifestText(JSON.stringify(roster,null,2)),{database,profiles});
+ for(const bad of [{...roster,profile}, {...roster,version:applicationSourceManifestVersion},
+  {...roster,profiles:[b,a]},{...roster,profiles:[a,a]},{...roster,profiles:[a]},
+  {...roster,profiles:[{...a,sourceBank:'other'},b]},{...roster,profiles:[a,{...b,keyId:a.keyId}]},
+  {...roster,profiles:[a,{...b,profileId:a.profileId}]},{...roster,profiles:Array(9).fill(a)},
+  {...roster,profiles:Object.assign([a,b],{unlisted:b})}])assert.throws(()=>readApplicationSourceManifest(bad),/SOURCE_DENIED/u);
+ // Two verifier revisions from one bank are unambiguous: exact profile ID,
+ // key ID, verifier and all remaining pins still select exactly one slot.
+ const replacement={...a,profileId:'synthetic-sber-v2',keyId:'source-receipt-sber-v2'};
+ assert.deepEqual(readApplicationSourceManifest({...roster,profiles:[a,replacement,b]}),{database,profiles:[a,replacement,b]});
+});

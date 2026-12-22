@@ -110,10 +110,30 @@ export function checkReport(report,b,target,sources){
    if(!/^[a-f0-9]{64}$/.test(j[k]??'')||j[k]!==r.target[k])fail('BATCH_RUNTIME_PINS_CHANGED');
  return report;
 }
+// A stock continuation is a separate observation. Never import it as a 42-batch
+// receipt: the legacy operator and the stock service have different witnesses.
+export function joinStockSavingsObservation(b,report,t,planSha256){
+ const rows=report?.turnsByCase;
+ if(b.id!=='B077'||b.dataset!=='empty_workspace'||b.capability!=='empty-goal-advice'||b.lane!==local||
+    b.caseIds.length!==12||b.turns!==20||b.oldChecks!==460||b.sourceHashes.length!==1||
+    report?.version!=='cashneuro-open-stock-savings-observation/1'||report.publicBatch!==b.id||
+    report.target?.sha!==t.sha||report.target?.tree!==t.tree||report.fixtureSHA256!==b.sourceHashes[0]||
+    report.status!=='OBSERVED_NOT_ACCEPTED'||report.admission!=='BLOCKED'||report.browser!=='NOT_RUN'||
+    report.cases!==b.caseIds.length||report.turns!==b.turns||report.assertions!==b.oldChecks||
+    report.paidCalls!==0||report.protectedMutations!==0||!Array.isArray(rows)||rows.length!==b.turns)
+   fail('STOCK_SAVINGS_JOIN_FAILED');
+ const expected=b.caseIds.flatMap((id,i)=>Array.from({length:b.turnsByCase[i]},(_,j)=>[id,j+1]));
+ if(rows.some((r,i)=>r.caseId!==expected[i][0]||r.turn!==expected[i][1]||r.signedContinuation!==(r.turn===2)||
+   !Number.isSafeInteger(r.caseAssertions)||r.caseAssertions<1||!Array.isArray(r.failed)||r.failed.length>r.caseAssertions)||
+   rows.reduce((n,r)=>n+r.caseAssertions,0)!==report.assertions||rows.reduce((n,r)=>n+r.failed.length,0)!==report.failed||
+   report.matched!==report.assertions-report.failed||report.signedContinuations!==8||report.coldHeads!==12||
+   report.coldSignedDisplayOnlyHeads!==8||report.foreignDenials!==12)fail('STOCK_SAVINGS_JOIN_FAILED');
+ return {...report,planSha256,storedAsCanonicalBatch:false};
+}
 async function cli(args) {
  const [mode,flag,file,...rest]=args;
- if(!['--plan','--summary','--run','--next','--run-local','--index','--readiness'].includes(mode)||flag!=='--package'||!isAbsolute(file??'')||
-    (mode==='--run'?(rest.length!==2||!/^B[0-9]{3}$/.test(rest[1])):['--next','--run-local','--index'].includes(mode)?rest.length!==1:mode==='--readiness'?(rest.length<1||rest.length>193||(rest.length-1)%3!==0):rest.length!==0))fail('PLAN_USAGE');
+ if(!['--plan','--summary','--run','--stock-savings','--special-inventory','--next','--run-local','--index','--readiness'].includes(mode)||flag!=='--package'||!isAbsolute(file??'')||
+    (['--run','--stock-savings'].includes(mode)?(rest.length!==2||!/^B[0-9]{3}$/.test(rest[1])):['--next','--run-local','--index','--special-inventory'].includes(mode)?rest.length!==1:mode==='--readiness'?(rest.length<1||rest.length>193||(rest.length-1)%3!==0):rest.length!==0))fail('PLAN_USAGE');
  const t=target();
  const {plan,details}=withPinned10AInputs(file,root=>{const input=rowsFromPublic(root);return {plan:preparePlan(input,t),details:input.details};});
  if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
@@ -123,6 +143,12 @@ async function cli(args) {
   runnableBatches:plan.batches.filter(b=>b.lane===local).map(b=>({id:b.id,dataset:b.dataset,capability:b.capability,cases:b.caseIds.length})),
   paidCalls:0,admission:'BLOCKED'};
  if(rest[0]!==planSha256)fail('PLAN_HASH_MISMATCH');
+ if(mode==='--special-inventory'){
+  const {publicSpecialDriverInventory}=await import('./recognition-public-special-driver-inventory.mjs');
+  const inventory=withPinned10AInputs(file,root=>publicSpecialDriverInventory(plan,root,dir,planSha256));
+  if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
+  return inventory;
+ }
  const eligible=plan.batches.filter(b=>b.lane===local);
  function validate(receipt,b){
   if(receipt?.version!=='cashneuro-public-10a-batch-observation/1'||receipt.target?.sha!==t.sha||receipt.target?.tree!==t.tree||
@@ -146,6 +172,14 @@ async function cli(args) {
   if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
   return receipt;
  }
+ if(mode==='--stock-savings'){
+  const b=batchFor(plan,rest[0],rest[1]);
+  if(b.id!=='B077'||b.dataset!=='empty_workspace'||b.capability!=='empty-goal-advice')fail('STOCK_SAVINGS_SCOPE_REQUIRED');
+  const {observeStockSavings}=await import('../apps/api/test/run-recognition-stock-b077.ts');
+  const observed=await observeStockSavings(file);
+  if(JSON.stringify(target())!==JSON.stringify(t))fail('TARGET_CHANGED');
+  return joinStockSavingsObservation(b,observed,t,planSha256);
+ }
  if(mode==='--run')return run(batchFor(plan,rest[0],rest[1]));
  if(mode==='--readiness'){
   const view=public10aReadiness(plan,planSha256,details);
@@ -167,7 +201,7 @@ async function cli(args) {
 
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- try{const value=await cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--next','--run-local'].includes(process.argv[2]))process.exitCode=2;}
+ try{const value=await cli(process.argv.slice(2));console.log(JSON.stringify(value,null,2));if(['--run','--stock-savings','--next','--run-local'].includes(process.argv[2]))process.exitCode=2;}
  catch(e){console.error(JSON.stringify({version:'cashneuro-public-10a-plan-error/1',status:'NOT_RUN',admission:'BLOCKED',
   reason:/^(?:PUBLIC_10A|ACCEPTANCE|OFFLINE_RECOGNITION)_[A-Z0-9_]+$/u.test(e?.message)?e.message:'PUBLIC_10A_PREPARATION_FAILED'}));process.exitCode=2;}
 }

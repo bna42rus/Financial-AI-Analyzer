@@ -424,7 +424,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             db,s.user.id,lockedWorkspace,transcript,config.wrappingKey,isRecognitionDeterministicRuntime(deterministicRuntime,config.pool)||!!recognitionTestRuntime&&nextAccountEnabled(s.user.email,nextEmails,false),config.assistantProvider,recognitionTestRuntime?.expenseLoanFixture,recognitionTestRuntime?.purchaseAmountFixture,!!deterministicRuntime,
             {readSyntheticLoanTerms:recognitionTestRuntime?.writeLoanTermsClarification,readProtectedLedgerViews:recognitionTestRuntime?.writeProtectedLedgerViews},
             candidateSurface?recognitionDeterministicRequestBinding(candidateSurface):undefined,
-            deterministicRuntime?{runtime:deterministicRuntime,pool:config.pool}:undefined):transcript;
+            deterministicRuntime?{runtime:deterministicRuntime,pool:config.pool,sessionId:s.session.id}:undefined):transcript;
           if(recognitionTestRuntime?.writeProtectedLedgerViews){
             const {requireCurrentOwnedPublicationSession}=await import('./analyzer-next-session-latch.ts');
             await requireCurrentOwnedPublicationSession(db,{ownerId:s.user.id,sessionId:s.session.id});

@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
-import {selectRecognitionPrivateComparisonRoute as choose} from '../src/analyzer-recognition-private-comparison-route.ts';
+import {selectRecognitionApplicationComparisonRoute,selectRecognitionPrivateComparisonRoute as choose} from '../src/analyzer-recognition-private-comparison-route.ts';
 import {recognitionProtectedCategoryComparisonView as explicitView,recognitionProtectedCategoryHistoryView as historyView,
  recognitionProtectedExpenseEntityComparisonView as namedView} from '../src/analyzer-recognition-read-contract.ts';
 import {recognitionDigest,recognitionWire,type JsonObject} from '../src/analyzer-recognition-wire.ts';
@@ -96,4 +96,16 @@ test('private mode never borrows a different specialized stamp, stale source, or
  const generic=issueRecognitionExtractionSource(frame(expense,basis),expense,{basisDigest:recognitionDigest(basis),entities:[],complete:true},budget());
  assert.equal(generic.status,'issued');
  assert.deepEqual(choose(generic.source,basis,budget()),{status:'deny',reason:'unissued_or_stale_source'});
+});
+
+test('application native totals are disjoint from protected comparisons: exact whole request, never just a comparison verb',()=>{
+ const text='Сравни расходы за январь 2024 года и март 2024 года';
+ const source=issue(text),run=(q:string)=>{const src=issue(q);try{return selectRecognitionApplicationComparisonRoute(src,basis,budget()).status;}finally{retireRecognitionExtractionSource(src);}};
+ try{
+  assert.equal(choose(source,basis,budget()).status,'deny','the legacy private profile stays closed');
+  const native=selectRecognitionApplicationComparisonRoute(source,basis,budget());assert.equal(native.status,'native_period_totals');
+  if(native.status==='native_period_totals')assert.deepEqual(native.proof.periods,[{start:'2024-01-01',end:'2024-02-01'},{start:'2024-03-01',end:'2024-04-01'}]);
+  assert.equal(run('Сравни расходы по категориям за январь 2024 года и за март 2024 года'),'protected');
+  for(const other of [text+' и переведи деньги',text+' по счёту «Кошелёк»','Сравни расходы за январь 2024 года и январь 2024 года','Сравни'])assert.equal(run(other),'deny');
+ }finally{retireRecognitionExtractionSource(source);}
 });

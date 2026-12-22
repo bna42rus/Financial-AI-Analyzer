@@ -1,0 +1,127 @@
+/** Stock /finance/analyzer-task admission for an explicitly installed offline
+ * semantic resource. Only a source-proved public extent can leave this actor;
+ * the encrypted request, commercial fence and original C04 are rebuilt by
+ * the ordinary store. A recognition miss is not permission to interpret. */
+import {isDeepStrictEqual as same} from 'node:util';
+import type {Pool,PoolClient} from 'pg';
+import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
+import {CostError} from '../../../packages/analyzer/src/cost.ts';
+import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
+import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {analyzerCycle} from './analyzer.ts';
+import {applicationSemanticPurpose,applicationSemanticResource} from './analyzer-recognition-application-semantic-runtime.ts';
+import {requireDeterministicRecognitionAccess,type RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import {nextPublicationSessionGuard} from './analyzer-next-session-latch.ts';
+import {pgRevision,type Expected} from './analyzer-recognition-read-contract.ts';
+import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
+import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
+import {preparePublishedRecognitionQuestion} from './analyzer-recognition-source-admission.ts';
+import {issueRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
+import {retireRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import {admitRecognitionScopedPublicConcept} from './analyzer-recognition-scoped-public-concept.ts';
+import {readRecognitionExplicitExpenseCompoundWriterSource} from './analyzer-recognition-explicit-expense-compound-writer-source.ts';
+import {selectRecognitionPrivateComparisonRoute} from './analyzer-recognition-private-comparison-route.ts';
+import {readApplicationSemanticPublicationLocked} from './analyzer-recognition-scoped-compound-cold-read.ts';
+import {recognitionDigest} from './analyzer-recognition-wire.ts';
+import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
+import {lockExistingFinanceWorkspace} from './finance.ts';
+import {HttpError} from './types.ts';
+import {runApplicationSemanticPublication,type NextRecognitionPublicationReply} from './analyzer-next-store.ts';
+
+type Body={id:string;chatId:string;chatEpoch:string;generation:string;globalRevision:number;text:string};
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+function readBody(x:unknown):Body|null{
+ if(!x||typeof x!=='object'||Object.getPrototypeOf(x)!==Object.prototype||Reflect.ownKeys(x).length!==6)return null;
+ const fields=['id','chatId','chatEpoch','generation','globalRevision','text'];
+ if(!fields.every(k=>{const d=Object.getOwnPropertyDescriptor(x,k);return !!d?.enumerable&&Object.hasOwn(d,'value');}))return null;
+ const obj=x as Body;
+ if(![obj.id,obj.chatId,obj.chatEpoch,obj.generation].every(v=>typeof v==='string'&&v.length===36&&uuid.test(v))||
+   !Number.isSafeInteger(obj.globalRevision)||obj.globalRevision<0||typeof obj.text!=='string'||obj.text.length>16384)return null;
+ return obj;
+}
+export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:unknown,runtime:RecognitionDeterministicRuntime,
+ key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>):Promise<NextRecognitionPublicationReply|null>{
+ const resource=applicationSemanticResource(runtime,pool,ownerId),q=readBody(value);
+ if(!resource||!q)return null;
+ const terminal=nextPublicationSessionGuard(authorize,ownerId);
+ if(!terminal)throw new HttpError(401,'AUTH_REQUIRED');
+ const db=await pool.connect();let destroy=false;
+ const decision=await (async()=>{
+  try{
+   await db.query('BEGIN');
+   await db.query("SELECT set_config('app.user_id',$1,true),set_config('lock_timeout','4s',true),set_config('statement_timeout','8s',true)",[ownerId]);
+   await authorize(db);await requireDeterministicRecognitionAccess(db,runtime,pool,ownerId);
+   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['analyzer-chat:'+ownerId+':'+q.chatId]);
+   const old=(await db.query(`SELECT t.state,t.request,t.execution_until>clock_timestamp() AS "leaseActive",r.receipt
+    FROM finance.analyzer_task_request t LEFT JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id)
+    WHERE t.user_id=$1 AND t.id=$2 FOR SHARE OF t`,[ownerId,q.id])).rows[0];
+   const native=async()=>{await db.query('COMMIT');return {kind:'native'} as const;};
+   if(old){
+    if(old.request?.recognition?.scopedCompoundWriter!==applicationSemanticPurpose)return await native();
+    if(old.request.recognition.applicationSemantic!==resource.profileDigest||!same(q,old.request.body))throw new HttpError(409,'AI_REQUEST_CHANGED');
+    if(old.state!=='completed'){
+     // In particular a lost delivery acknowledgement must not cause another
+     // send: inspect the owner's original slot, never claim a replacement.
+     const slot=(await db.query('SELECT state FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3',[ownerId,q.id,'assistant_0'])).rows[0];
+     if(slot?.state==='unknown'||slot?.state==='sent')throw new HttpError(409,'ASSISTANT_DELIVERY_UNKNOWN');
+     if(old.state!=='pending')throw new HttpError(409,'AI_REQUEST_CHANGED');
+     if(old.leaseActive)throw new HttpError(409,'AI_REQUEST_IN_PROGRESS');
+     // A cap or an input rejection can have created a task but sent nothing.
+     // Only the same pinned request and a provably unused slot can re-enter;
+     // the store rechecks its original scope/source and takes the real lease.
+     if(slot||old.receipt&&(!Array.isArray(old.receipt.calls)||old.receipt.calls.length!==0||old.receipt.result||old.receipt.conversation)||
+        !await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
+     await terminal(db);await db.query('COMMIT');return {kind:'mixed'} as const;
+    }
+    const opened=await readApplicationSemanticPublicationLocked(db,{runtime,pool,key,ownerId,request:q,authorize},
+     {expectedSourceDigest:recognitionDigest(q.text),expectedGlobalRevision:q.globalRevision});
+    if(!opened)throw new HttpError(409,'AI_STATE_CHANGED');
+    await db.query('COMMIT');return {kind:'replay',reply:opened.reply} as const;
+   }
+   if(await preparePublishedRecognitionQuestion(q.text)!==q.text)return await native();
+   const workspace=await lockExistingFinanceWorkspace(db,ownerId);
+   if(workspace?.generation!==q.generation||!pgRevision(workspace?.revision))return await native();
+   const row=(await db.query(`SELECT c.erasure_revision::text AS "erasureRevision",s.epoch::text AS "accessRevision",p.timezone,
+    g.revision AS "globalRevision",g.snapshot,g.invalidated,a.conversation,clock_timestamp() AS "now"
+    FROM finance.analyzer_chat c JOIN identity.security_state s USING(user_id)
+    JOIN finance.assistant_profile p USING(user_id) JOIN finance.analyzer_globals g USING(user_id)
+    LEFT JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id,a.chat_epoch,a.generation)=(c.user_id,c.id,c.epoch,g.generation)
+    WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 AND g.generation=$4 FOR SHARE OF c,p,g`,
+    [ownerId,q.chatId,q.chatEpoch,q.generation])).rows[0];
+   // This purpose supports a standalone mixed question, not an unbound
+   // pronoun or silently carrying an older conversation into a model call.
+   if(!row||row.conversation!==null||row.invalidated!==false||Number(row.globalRevision)!==q.globalRevision||
+    !pgRevision(row.erasureRevision)||!pgRevision(row.accessRevision)||typeof row.timezone!=='string'||!row.timezone||!(row.now instanceof Date))return await native();
+   const global=globalSnapshot(row.snapshot),cycle=await analyzerCycle(db,ownerId);
+   if(!cycle||global.revision!==q.globalRevision||!same(global,row.snapshot))return await native();
+   const expected:Expected={checkpointHead:null,checkpointMac:null,recognitionScopeVersion:1,globalRevision:q.globalRevision,
+    dataRevision:workspace.revision,accessRevision:row.accessRevision,erasureRevision:row.erasureRevision,timezone:row.timezone};
+   const reader=recognitionPublicationReader({ownerId,chatId:q.chatId,chatEpoch:q.chatEpoch,generation:q.generation},key);
+   const basis=reader.recognitionBasis({expected,request:{recognition:{certificate:recognitionDigest(null)}},input:{now:row.now.toISOString(),global},anchorExact:cycle.anchorExact,periodExact:cycle.startExact},true);
+   const budget=recognitionWorkBudget(performance.now()+5000,()=>performance.now());
+   const issued=issueRecognitionCatalogSource({requestId:q.id,sourceDigest:recognitionDigest(q.text),basisDigest:recognitionDigest(basis)},q.text,await yandexCatalogWithNameEvidence(db,ownerId),budget);
+   if(issued.status!=='issued')return await native();
+   try{
+    const local=selectRecognitionPrivateComparisonRoute(issued.source,basis,budget);
+    if(local.status!=='deny'||local.reason!=='out_of_closed_allowlist')return await native();
+    const compound=admitRecognitionScopedPublicConcept(issued.source,basis,budget);
+    if(!compound||!readRecognitionExplicitExpenseCompoundWriterSource(compound,issued.source,basis,budget))return await native();
+    if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
+    await terminal(db);
+    if(applicationSemanticResource(runtime,pool,ownerId)!==resource)throw new HttpError(409,'AI_STATE_CHANGED');
+    await db.query('COMMIT');return {kind:'mixed'} as const;
+   }finally{retireRecognitionExtractionSource(issued.source);}
+  }catch(error){try{await db.query('ROLLBACK');}catch{destroy=true;}
+   if(error instanceof RecognitionWorkLimit)throw new HttpError(409,'AI_STATE_CHANGED');throw error;
+  }finally{db.release(destroy);}
+ })();
+ if(decision.kind==='native')return null;
+ if(decision.kind==='replay')return decision.reply;
+ try{return await runApplicationSemanticPublication(pool,ownerId,q,runtime,key,authorize);}
+ catch(error){
+  if((error instanceof CostError||error instanceof AssistantError)&&
+    ['AI_USER_COST_EXHAUSTED','AI_COST_RECONCILIATION_REQUIRED','ASSISTANT_DELIVERY_UNKNOWN'].includes(error.code))
+   throw new HttpError(409,error.code);
+  throw error;
+ }
+}
