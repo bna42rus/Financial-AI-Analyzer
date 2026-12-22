@@ -24,7 +24,7 @@ type FormulaProof=Readonly<{status:'proven';mode:'standalone';frame:RecognitionS
   semantic:RecognitionSemantic;node:VerifiedRecognitionNode;obligations:readonly Obligation[]}>;
 type PlanProof=Parameters<typeof compileRecognitionPlan>[1];
 type Receipt=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
-const owner='financial_expression', id='formula';
+const owner='financial_expression';
 const leaf=recognitionLeafSignature(owner), key=recognitionExecutionKey(leaf);
 const layout=recognitionCalculatorDescriptors().find(([name])=>name===owner)?.[1].variants.find(v=>v.variant==='registered')?.input;
 if(!layout)throw new TypeError('ANALYZER_FORMULA_REGISTRY_INVALID');
@@ -59,23 +59,28 @@ function at(root:JsonObject,path:readonly (string|number)[]):JsonValue|undefined
 /** One fully explicit typed formula. Math tokens and annotations are parsed by
  * the native expression grammar: they cannot authorize scope or resolve names
  * in accounts/ledger/history. No model edit is applied to any formula field. */
-export function bindRecognitionFormula(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+export function bindRecognitionFormula(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
+ extent?:Span&{id:string}){
   if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
     basis.registryVersion!==recognitionWire.registry.version||basis.registryHash!==recognitionWire.registryHash||
     !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_formula_basis');
   try{
-    const e=source.evidence;budget.tick(e.text.length+e.lexical.length);
-    const definition=proveExpressionDefinition(e.text);
+    const e=source.evidence,{start,end,id}=extent??{start:0,end:e.text.length,id:'formula'};
+    if(e.incomplete.length||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end>e.text.length||end<=start)
+      return unresolved('unproved_formula_extent');
+    budget.tick(end-start+e.lexical.length);
+    const definition=proveExpressionDefinition(e.text.slice(start,end));
     const intent=definition?.spans.intent;
     // The local grammar supplies mathematical ownership; the active dictionary
     // must independently seal the exact arithmetic intent. A leading "объясни
     // и посчитай" is two actions, not a pure calculation for this lane.
-    if(!definition||!intent||!e.lexical.some(x=>x.kind==='action'&&x.key==='compute'&&!x.quoted&&x.start===intent.start&&x.end===intent.end))
+    if(!definition||!intent||!e.lexical.some(x=>x.kind==='action'&&x.key==='compute'&&!x.quoted&&
+      x.start===start+intent.start&&x.end===start+intent.end))
       return unresolved('unproved_formula_definition');
     const {input,spans,assignments}=definition, entries:Obligation[]=[];
     const add=(path:(string|number)[],value:JsonValue,span:Span,role:string,unit:string|null=null,kind:Obligation['atom']['kind']='parameter')=>{
       entries.push({id:id+':'+entries.length,atom:{branch:id,owner,kind,path,normalized:value,role,unit,polarity:'positive',scope:'hypothetical'},
-        start:span.start,end:span.end});
+        start:start+span.start,end:start+span.end});
     };
     add(['action'],leaf.action,intent,'arithmetic_calculation',null,'intent');
     add(['subject'],leaf.subject,spans.operation,'typed_subject',null,'subject');
@@ -141,26 +146,32 @@ const mapWire=(value:unknown,budget:RecognitionWorkBudget):JsonValue=>{
 /** Request-local native display-only lane. On undefined math, no value or
  * derived reference is certified. The outer coordinator owns access, lease
  * and publication, not this source/math helper. */
-export function recognitionFormulaPorts(proof:FormulaProof):Ports{
-  const source=witnesses.get(proof);
-  if(!source||!isIssuedRecognitionExtractionSource(source))throw new TypeError('ANALYZER_UNISSUED_FORMULA');
-  return recognitionFormulaGraphPorts(source,[proof.node],(_node,budget)=>verifyRecognitionFormulaCandidate(proof,proof.expectedTask,budget));
+export function recognitionFormulaPorts(proofs:readonly FormulaProof[],planNodes?:readonly VerifiedRecognitionNode[]):Ports{
+  const source=proofs[0]&&witnesses.get(proofs[0]);
+  if(!source||!isIssuedRecognitionExtractionSource(source)||proofs.some(proof=>witnesses.get(proof)!==source))
+    throw new TypeError('ANALYZER_UNISSUED_FORMULA');
+  return recognitionFormulaGraphPorts(source,proofs.map(proof=>proof.node),(node,budget)=>{
+    const proof=proofs.find(proof=>isDeepStrictEqual(proof.node,node));
+    return !!proof&&verifyRecognitionFormulaCandidate(proof,proof.expectedTask,budget);
+  },planNodes);
 }
 
 /** The registered expression adapter, not an authority to accept arbitrary
  * values. Each caller must supply a live, whole-source C04 verifier and all
  * independently proved nodes. Inputs and outputs are still sealed by C09. */
 export function recognitionFormulaGraphPorts(source:RecognitionExtractionSource,nodes:readonly VerifiedRecognitionNode[],
- verify:(node:VerifiedRecognitionNode,budget:RecognitionWorkBudget)=>boolean):Ports{
-  if(!isIssuedRecognitionExtractionSource(source)||!nodes.length||nodes.length>2||new Set(nodes.map(n=>n.id)).size!==nodes.length)
+ verify:(node:VerifiedRecognitionNode,budget:RecognitionWorkBudget)=>boolean,planNodes=nodes):Ports{
+  if(!isIssuedRecognitionExtractionSource(source)||!nodes.length||new Set(planNodes.map(n=>n.id)).size!==planNodes.length||
+    !isDeepStrictEqual(planNodes.filter(n=>recognitionExecutionKey(n)===key),nodes))
     throw new TypeError('ANALYZER_UNISSUED_FORMULA');
   const authored=freezeRecognitionValue(structuredClone(nodes));
+  const expectedPlanNodes=freezeRecognitionValue(structuredClone(planNodes));
   const compiled=new WeakMap<SealedRecognitionPlan,Map<string,Receipt>>();
   const verified=new WeakMap<Receipt,SealedRecognitionPlan>();
   const live=(f:RecognitionSourceFrame)=>isIssuedRecognitionExtractionSource(source)&&form(f,source.frame);
-  const scope=(plan:SealedRecognitionPlan)=>live(plan)&&plan.nodes.length===authored.length&&isDeepStrictEqual(plan.nodes,authored)&&
-    plan.bindings.length===0&&isDeepStrictEqual(plan.visibleRoots,authored.map(n=>n.id))&&
-    isDeepStrictEqual(plan.plan.outputs,authored.map(n=>({ref:n.id,output:recognitionResultKey})));
+  const scope=(plan:SealedRecognitionPlan)=>live(plan)&&isDeepStrictEqual(plan.nodes,expectedPlanNodes)&&
+    plan.bindings.length===0&&isDeepStrictEqual(plan.visibleRoots,expectedPlanNodes.map(n=>n.id))&&
+    isDeepStrictEqual(plan.plan.outputs,expectedPlanNodes.map(n=>({ref:n.id,output:recognitionResultKey})));
   function stepOK(step:JsonObject,d:RecognitionExecution,plan:SealedRecognitionPlan){
     const sealed=plan.plan.steps.find(row=>row.id===step.id),node=authored.find(n=>n.id===step.id);
     return scope(plan)&&!!sealed&&!!node&&isDeepStrictEqual(step,sealed)&&recognitionStepDescriptor(plan,sealed)===d&&nativeDescriptor(d)&&

@@ -1797,6 +1797,38 @@ test('explicit typed financial formula executes through real authenticated HTTP 
   assert.equal(await reservations(body.id), 0);
 });
 
+test('independent typed formulas and native calculations share a sealed report without borrowing inputs', async () => {
+  const revision=await ensureUnfilteredRecognitionScope();
+  const percent='Рассчитай 12% от 100 рублей';
+  const defined=explicitFormula('Капитал; отдельно: оценка','a*2','a (вклад, рубли)=100,11');
+  const undefinedRatio=explicitFormula('Отношение','a/b','a (капитал, рубли)=100 | b (лимит, рубли)=0');
+  for(const [text,kinds] of [
+    [defined+parallel+percent,['financial_expression','percentage']],
+    [percent+parallel+defined,['percentage','financial_expression']],
+    [[defined,percent,undefinedRatio].join(parallel),['financial_expression','percentage',undefined]],
+  ] as const){
+    const {requestBody,reply,artifacts}=await checkedLocal(text,revision);
+    assert.equal(reply.result.status,kinds.includes(undefined)?'partial':'ok');
+    const sections=reply.answer.report!.sections;
+    assert.deepEqual(sections.map(s=>s.calculation?.kind),kinds);
+    for(const section of sections){
+      if(section.calculation?.kind==='financial_expression')
+        assert.deepEqual(section.calculation.metrics.map(m=>[m.metricId,m.value]),[['formula_money','20022']]);
+      else if(section.calculation?.kind==='percentage')
+        assert.equal(section.calculation.metrics.find(m=>m.metricId==='share')?.value,'1200');
+      else assert.match(section.error?.text??'',/делит на ноль/u);
+    }
+    const plan=artifacts.evidence.plan!;
+    assert.deepEqual(plan.bindings,[]);
+    assert.deepEqual(plan.visibleRoots,kinds.map((_k,i)=>'part-'+(i+1)));
+    assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:kinds.length,materializations:0});
+    assert.equal(await reservations(requestBody.id),0);
+    const replay=await route(local,requestBody);
+    assert.equal(replay.statusCode,200,replay.body);
+    assert.deepEqual(replay.json().answer,reply.answer);
+  }
+});
+
 test('formula without a mathematically defined value has a verified unavailable result, never a zero value or materializable output', async () => {
   const revision = await ensureUnfilteredRecognitionScope();
   const source = explicitFormula('Отношение', 'a/b', 'a (капитал, рубли)=100 | b (лимит, рубли)=0');
@@ -1884,7 +1916,8 @@ test('the explicit formula route cannot infer undeclared variables or silently d
     explicitFormula('Некорректное число', 'a*1 2', 'a (сумма, рубли)=500'),
     explicitFormula('Неверные единицы вывода', 'a/2', 'a (капитал, рубли)=100', 'числом'),
     mixedMoneyFormula + '; переведи деньги на другой счет',
-    mixedMoneyFormula + parallel + shareQuestion,
+    mixedMoneyFormula + parallel + 'Рассчитай 10% от результата предыдущей формулы',
+    'Рассчитай 12% от 100 рублей' + parallel + explicitFormula('Недостающая сумма','a+b','a (капитал, рубли)=500'),
     mixedMoneyFormula + '; затем посчитай 10% из результата: итог формулы',
   ];
   for (const text of inputs) {

@@ -26,7 +26,7 @@ const def=(name:string, formula:string, vars:string, output?:string)=>'Расс�
  ' «'+name+'»: '+formula+'; где '+vars+(output?'; результат '+output:'');
 async function pending(text:string){
  const {original,frame}=src(text),proof=bindRecognitionFormula(original,basis,budget());assert.equal(proof.status,'proven',JSON.stringify({proof,text}));
- const ports=recognitionFormulaPorts(proof),fence={current:async()=>true,claimExecution:async()=>true,classifyError:async()=>'global' as const};
+ const ports=recognitionFormulaPorts([proof]),fence={current:async()=>true,claimExecution:async()=>true,classifyError:async()=>'global' as const};
  const input={requestId:frame.requestId,sourceDigest:frame.sourceDigest,basis,nodes:[proof.node],bindings:[]};
  const built=await compileRecognitionPlan(input,{...ports,...fence},budget());
  assert.ok(built.envelope);return {original,frame,proof,ports,fence,input,plan:built.envelope};
@@ -81,7 +81,7 @@ test('an undefined denominator is reported without certifying a numeric fact; pr
  const text=def('отношение','a/b','a (капитал, рубли)=100 | b (лимит, рубли)=0');
  const {original,proof,plan,ports,fence,input}=await pending(text);
  assert.equal(verifyRecognitionFormulaCandidate(proof,{...proof.expectedTask,parameters:{...proof.node.parameters,'formula.expression':'a+b'}},budget()),false);
- assert.throws(()=>recognitionFormulaPorts(structuredClone(proof)),/UNISSUED/u);
+ assert.throws(()=>recognitionFormulaPorts([structuredClone(proof)]),/UNISSUED/u);
  assert.equal(bindRecognitionFormula(original,{...basis,accessRevision:'foreign'},budget()).status,'unresolved');
  assert.equal(bindRecognitionFormula(original,basis,budget(3)).status,'unresolved');
  await assert.rejects(compileRecognitionPlan({...input,nodes:[{...proof.node,requestedOutputs:['formula_percentage']}]},{...ports,...fence},budget()));

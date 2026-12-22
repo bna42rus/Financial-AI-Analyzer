@@ -620,16 +620,24 @@ type Segment = { start: number; end: number; id: string };
 // operator must sit between two complete, self-contained affirmative tasks.
 // An internal semicolon is deliberately left to a leaf's field grammar.
 function independentSegments(source: RecognitionExtractionSource, budget: RecognitionWorkBudget): Segment[] | null {
-  const { text, lexical, syntax } = source.evidence;
-  if (syntax.length) return null;
+  const { text, lexical, syntax, incomplete } = source.evidence;
+  if (incomplete.length) return null;
   const marks: { start: number; end: number; marker: {start:number;end:number};
     conjunction: {start:number;end:number} | null }[] = [];
   const space = /[ \t\n\r\u00a0\u202f]/u;
   const word = /[\p{L}\p{M}\p{N}_]/u;
   const beforeSpace = (at: number) => { while (at > 0 && space.test(text[at - 1]!)) { budget.tick(); at--; } return at; };
+  let syntaxIndex=0,depth=0,quotedUntil=0;
   for (const token of lexical) {
     budget.tick();
     if (token.kind !== 'marker' || token.key !== 'parallel' || token.quoted) continue;
+    while(syntaxIndex<syntax.length&&syntax[syntaxIndex]!.start<token.start){
+      budget.tick();
+      const item=syntax[syntaxIndex++]!;
+      if(item.kind==='quote')quotedUntil=Math.max(quotedUntil,item.end);
+      else if(item.start>=quotedUntil)depth+=item.kind==='group_open'?1:-1;
+    }
+    if(depth!==0||token.start<quotedUntil)continue;
     // A semicolon or comma, or a separately written copulative/adversative
     // conjunction, must introduce the explicit parallel operator. The colon
     // is optional before a new complete task, never an omitted parameter.
@@ -772,6 +780,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let month:ReturnType<typeof bindRecognitionMatchedMonth>|ReturnType<typeof bindRecognitionExplicitRelativePeriod>=null;
   let monthPorts:ReturnType<typeof recognitionCertifiedCivilComparisonPorts>|null=null;
   let registeredGraphPorts: RegisteredGraphPorts | null = null;
+  let formulaPorts: ReturnType<typeof recognitionFormulaPorts> | null = null;
   // The explicitly counterfactual parser fixture applies only to the same
   // independently proved whole-source ledger query as before.
   let mockProof: PositiveLedgerProof | null = null;
@@ -839,6 +848,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     active.bindings.length===0&&active.nodes.length===1&&active.plan.steps.length===1&&
     isDeepStrictEqual(active.plan.outputs,[{ref:id,output}]));
   function port(d: RecognitionExecution) {
+    if (formulaPorts && d.owner === formulaOwner) return formulaPorts;
     if (handledLedger(d.key) && d.owner === 'ledger') return ledger;
     if (recognitionNativeCalculatorForExecution(d) || savingsSchedulePort?.(d,'registered')) return calculator;
     throw new TypeError('ANALYZER_RECOGNITION_ADAPTER_UNSUPPORTED');
@@ -979,7 +989,15 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       } else if (source && isIssuedRecognitionExtractionSource(source)) {
         const issuedSource = source;
         const calculatorLeaves = new Map<string,PositiveCalculatorProof>();
+        const formulaLeaves = new Map<string,PositiveFormulaProof>();
         const bindLeaf = (span: Segment) => {
+          if(issuedSource.evidence.syntax.length){
+            const formula=bindRecognitionFormula(issuedSource,frame.basis,budget,span);
+            if(formula.status==='proven'){
+              formulaLeaves.set(span.id,formula);
+              return formula;
+            }
+          }
           const read = bindRecognitionLedgerQuery(issuedSource, frame.basis, budget, span);
           if (read.status === 'proven') return read.mode === 'category_groups' ? null : read;
           const calc = bindRecognitionLocalCalculatorExtent(issuedSource, frame.basis, span, budget);
@@ -1074,10 +1092,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           }
         } else if (segments) {
           const bound = segments.map(span => bindLeaf(span));
-          if (bound.every((p, i): p is NonNullable<typeof p> => !!p && p.node.id === segments[i]!.id)) proofs = bound;
+          const wholeGroup=bound.every((p,i):p is NonNullable<typeof p>=>!!p&&p.node.id===segments[i]!.id);
+          if(wholeGroup&&formulaLeaves.size&&bound.every(p=>formulaLeaves.has(p.node.id)||calculatorLeaves.has(p.node.id))){
+            proofs=bound;
+            formulaPorts=recognitionFormulaPorts([...formulaLeaves.values()],bound.map(p=>p.node));
+          }else if(wholeGroup&&!issuedSource.evidence.syntax.length)proofs=bound;
           // Keep this mixed mode data-agnostic: ledger/linked execution
           // has additional lineage and rendering contracts, not defaults.
-          else if(bound.every((p,i)=>!p||p===calculatorLeaves.get(segments[i]!.id))){
+          else if(!issuedSource.evidence.syntax.length&&bound.every((p,i)=>!p||p===calculatorLeaves.get(segments[i]!.id))){
             isolatedBranches=bindRecognitionIsolatedLocalBranches(issuedSource,frame.basis,segments,budget,calculatorLeaves);
             if(isolatedBranches)proofs=[...isolatedBranches.ready];
           }
@@ -1133,7 +1155,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
                 const formula = bindRecognitionFormula(issuedSource, frame.basis, budget);
                 if (formula.status === 'proven') {
                   proofs = [formula];
-                  registeredGraphPorts = recognitionFormulaPorts(formula);
+                  formulaPorts = recognitionFormulaPorts([formula]);
                 } else if((zeroBase=bindRecognitionZeroBaseChange(issuedSource,frame.basis,budget))){
                   proofs=[...zeroBase.proofs];registeredGraphPorts=recognitionZeroBasePorts(zeroBase);
                 } else {
@@ -1327,8 +1349,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           (proofs.length === 1 && (proofs[0]!.mode === 'hypothetical_savings_schedule' || proofs[0]!.mode === 'savings_target_edit')) &&
             !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&
-            descriptor.owner === formulaOwner && !!registeredGraphPorts) &&
+            descriptor.owner === formulaOwner && !!(registeredGraphPorts||formulaPorts)) &&
         (history?history.nodes.some(candidate=>isDeepStrictEqual(candidate,node)):proofs.some(p => isDeepStrictEqual(p.node, node))) &&
+        (!formulaPorts || descriptor.owner!==formulaOwner || await formulaPorts.verifyNode(node,descriptor,frame,budget)) &&
         (!registeredGraphPorts || await registeredGraphPorts.verifyNode(node, descriptor, frame, budget)),
       verifyBinding: async (...args) => !!registeredGraphPorts && sourceProofCurrent() && await registeredGraphPorts.verifyBinding(...args),
     },
@@ -1373,6 +1396,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         (history?history.nodes.some(n=>n.id===step.id&&recognitionExecutionKey(n)===execution.key):
          proofs.some(p => p.node.id === step.id && recognitionExecutionKey(p.node) === execution.key)) &&
         (registeredGraphPorts ? await registeredGraphPorts.validateMaterialized(step, execution, sources, envelope, budget) :
+          formulaPorts&&execution.owner===formulaOwner ? await formulaPorts.validateMaterialized(step,execution,sources,envelope,budget) :
           sources.length === 0 && isDeepStrictEqual(step, envelope.plan.steps.find(candidate => candidate.id === step.id))),
       classifyError: async () => 'global',
     }),
