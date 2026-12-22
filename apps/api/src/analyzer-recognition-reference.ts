@@ -36,7 +36,7 @@ type Destination = Snapshot & Readonly<{
   slotFlowProved?: boolean;
   basis?: string;
   sameSourceSchedule?: boolean;
-  explicitRubleFormulaVariable?:true;
+  explicitFormulaVariable?:'money'|'months';
 }>;
 type Witness = Readonly<{
   producer: string;
@@ -60,14 +60,15 @@ export function bindRecognitionScalar(source: Producer, destination: Destination
       source.scope !== destination.sourceScope || source.producer !== proof.producer ||
       source.output !== proof.output || destination.occurrence !== proof.consumer) return reject('source_binding');
   if (!destination.branchResolved) return reject('unresolved_branch');
+  const formula=destination.explicitFormulaVariable;
   const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
-    destination.explicitRubleFormulaVariable?'explicit_ruble_formula_variable':undefined);
+    formula==='money'?'explicit_ruble_formula_variable':formula==='months'?'explicit_month_formula_variable':undefined);
   if (!registered) return reject('unknown_or_ambiguous_destination');
   const { slot } = registered;
   if (!destination.hypothesis) return reject('actual_or_effect_destination');
   if (!source.knownOutputType || !proof.provenanceCompatible || !knownFlows.has(source.flow)) return reject('unknown_output_or_scope');
   if (source.role !== slot.role && !proof.explicitHypotheticalAssignment) return reject('role_assignment');
-  const formulaMoney=destination.explicitRubleFormulaVariable&&slot.type==='dependent_decimal';
+  const formulaMoney=formula==='money'&&slot.type==='dependent_decimal';
   if (slot.type === 'money'||formulaMoney) {
     if (source.dimension !== 'money' || (!formulaMoney&&slot.unit !== 'RUB') || source.currency !== 'RUB') return reject('currency_or_dimension');
     const targetFlow = destination.flow;
@@ -83,6 +84,8 @@ export function bindRecognitionScalar(source: Producer, destination: Destination
     if (source.flow === 'monthly_rate' && source.actual && !source.reconciledMonthly) return reject('monthly_coverage');
     if (source.obligationSource && targetFlow === 'stock' && !proof.availableBalanceProof) return reject('obligation_not_balance');
     if (destination.sameSourceSchedule && targetFlow === 'stock') return reject('double_count');
+  } else if(formula==='months'&&slot.type==='dependent_decimal'){
+    if(source.dimension!=='integer'||source.role!=='duration'||source.unit!=='month'||source.flow!=='duration')return reject('integer_unit');
   } else if (slot.type === 'percentage') {
     if (source.dimension !== 'percentage' || source.flow !== 'percentage' || source.unit !== slot.unit ||
         !source.basis || source.basis !== destination.basis) return reject('rate_basis');

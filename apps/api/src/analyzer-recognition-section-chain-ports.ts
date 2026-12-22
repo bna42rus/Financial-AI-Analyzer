@@ -72,25 +72,27 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
   if(!valid(plan)||!l||!original||r.quality!=='exact'||!r.referenceEligible||r.producer!==edge.producer||r.output!==edge.output||
    r.basisDigest!==plan.basisDigest||execution.key!==recognitionExecutionKey(witness.nodes[l.consumerIndex]!))return null;
   const {producer:_p,output:_o,basisDigest:_b,...rest}=r;if(!same(original,rest))return null;
-  const formula=l.destination==='formula.variables.value',path=l.binding.path.slice(1);
+  const formula=l.formulaUnit,path=l.binding.path.slice(1);
   const node=witness.nodes[l.consumerIndex]!,variables=node.parameters?.['formula.variables'];
   const bindingUnit=Array.isArray(variables)&&typeof path[1]==='number'&&
    (variables[path[1]] as JsonObject|undefined)?.['formula.variables.unit'];
-  if(formula&&bindingUnit!=='money')return null;
-  const slot=recognitionCalculatorSlot(execution.key,'registered',path,budget,formula?'explicit_ruble_formula_variable':undefined)?.slot;
+  if(formula&&bindingUnit!==formula)return null;
+  const slot=recognitionCalculatorSlot(execution.key,'registered',path,budget,
+   formula==='money'?'explicit_ruble_formula_variable':formula==='months'?'explicit_month_formula_variable':undefined)?.slot;
   // Validate this separately before a possible out-of-domain receipt; an
   // unknown role, tampered proof or incompatible unit is never local absence.
   if(slot?.role!==l.destination||(!formula&&(slot.type!=='money'||slot.unit!=='RUB'))||
-   r.type!=='money'||r.role!=='money'||r.provenance.unit!=='RUB'||typeof r.value!=='string'||
+    r.type!==l.output.type||r.role!==l.output.role||r.provenance.unit!==l.output.unit||typeof r.value!=='string'||
    !/^(?:0|[1-9][0-9]*)$(?![\s\S])/u.test(r.value))return null;
-  if(r.value.length>maximumInput.length||r.value.length===maximumInput.length&&r.value>maximumInput)
+  if(l.output.type==='money'&&(r.value.length>maximumInput.length||r.value.length===maximumInput.length&&r.value>maximumInput))
    return {unavailable:boundAmountOutsideDomain} as const;
   const shared={snapshot:plan.basisDigest,accessRevision:String(plan.basis.accessRevision)};
   const result=bindRecognitionScalar({...shared,verified:true,success:true,accessible:true,knownOutputType:true,
-   scope:plan.sourceDigest,producer:edge.producer,output:edge.output,normalizedValue:r.value,dimension:'money',role:r.role,
-   flow:l.output.flow,currency:'RUB',actual:false},
+   scope:plan.sourceDigest,producer:edge.producer,output:edge.output,normalizedValue:r.value,
+   dimension:l.output.type==='money'?'money':'integer',role:r.role,
+   flow:l.output.flow,...(l.output.unit==='RUB'?{currency:'RUB'}:{unit:l.output.unit}),actual:false},
    {...shared,sourceScope:plan.sourceDigest,occurrence:edge.consumer,executionKey:execution.key,variant:'registered',
-    path,branchResolved:true,hypothesis:true,flow:l.flow,slotFlowProved:true,...(formula?{explicitRubleFormulaVariable:true}:{})},
+    path,branchResolved:true,hypothesis:true,flow:l.flow,slotFlowProved:true,...(formula?{explicitFormulaVariable:formula}:{})},
    {producer:edge.producer,output:edge.output,consumer:edge.consumer,uniqueBinding:true,explicitBinding:true,
     provenanceCompatible:true,explicitHypotheticalAssignment:true},budget);
   return result.status==='admit_materialization'?{value:formula?result.legacyValue:result.normalizedValue}:null;
@@ -98,7 +100,7 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
  return {...native,
   async verifyNode(n,d,f){return live(f)&&d.adapter==='calculator'&&d.key===recognitionExecutionKey(n)&&witness.nodes.some(node=>same(n,node));},
   async verifyBinding(e,o,c,f){const l=find(e);
-   return live(f)&&!!l&&o.reference===true&&o.type==='money'&&o.role==='money'&&o.key===l.output.wire&&
+   return live(f)&&!!l&&o.reference===true&&o.type===l.output.type&&o.role===l.output.role&&o.key===l.output.wire&&
     c.key===recognitionExecutionKey(witness.nodes[l.consumerIndex]!);},
   async verifyResultBinding(...args){const [edge,r,_d,plan]=args,value=bindingValue(...args);if(!value)return false;
    let seen=used.get(r);if(!seen)used.set(r,seen={plan,edges:new Map()});if(seen.plan!==plan)return false;
@@ -129,9 +131,9 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
    if(!valid(p)||!await native.verifyOutput(f,d,r,e,p,budget))return false;
    if(d.key===recognitionResultKey)return !f.referenceEligible;
    const l=links.find(l=>l.binding.producer===r.stepId&&l.output.wire===d.key),input=inputs.get(p)?.get(r.stepId),v=f.provenance;
-   if(!l||!input||r.status!=='ok'||f.quality!=='exact'||!f.referenceEligible||f.type!=='money'||f.role!=='money'||
+   if(!l||!input||r.status!=='ok'||f.quality!=='exact'||!f.referenceEligible||f.type!==l.output.type||f.role!==l.output.role||
     typeof f.value!=='string'||!/^(?:0|[1-9][0-9]*)$/u.test(f.value)||v.owner!==l.output.owner||v.variant!=='registered'||
-    v.unit!=='RUB'||v.encoding!=='minor_integer_string'||v.locator!==l.output.locator||v.stepId!==r.stepId||
+    v.unit!==l.output.unit||v.encoding!==l.output.encoding||v.locator!==l.output.locator||v.stepId!==r.stepId||
     v.planDigest!==p.planDigest||v.registryHash!==p.registryHash||v.basisDigest!==p.basisDigest||v.inputDigest!==input.inputDigest||
     !same(v.sourceReceipts,input.sourceReceipts))return false;
    record(p,r.stepId,d.key,f);return true;

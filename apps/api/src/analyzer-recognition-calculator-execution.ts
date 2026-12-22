@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { financialMetric } from '../../../packages/analyzer/src/financial-metrics.ts';
+import { isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionNativeCalculatorVariant, resolveRecognitionSectionFormula } from './analyzer-recognition-native-calculators.ts';
@@ -8,7 +9,7 @@ import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
-import { recognitionSectionFormulaMoney } from './analyzer-recognition-section-links.ts';
+import { recognitionSectionFormulaMoney, recognitionSectionFormulaMonths } from './analyzer-recognition-section-links.ts';
 import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 
@@ -33,6 +34,12 @@ function scalar(owner: string, result: Native, name: string, mapping: Mapping) {
       (owner === 'financial_expression' && name === 'formula_money')) && mapping.metric?.unit === 'money') {
     const value = financialMetric(result, name, 'money');
     if (value !== null) return { value, locator: 'metric:' + name, unit: 'RUB', encoding: 'minor_integer_string' };
+    return;
+  }
+  if (owner === 'financial_expression' && name === 'formula_months' && binding.role === 'duration' &&
+      binding.unit === 'count' && mapping.metric?.unit === 'count') {
+    const value = financialMetric(result, name, 'count');
+    if (isExpressionMonthInput(value)) return { value, locator: 'metric:' + name, unit: 'month', encoding: 'integer_string' };
     return;
   }
   const direct = mapping.directSource;
@@ -94,7 +101,7 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       };
       const formula=sectionScope&&resolveRecognitionSectionFormula(execution,node?.variant);
       const allowedFormula=sectionScope&&formula&&selected.has(recognitionResultKey)&&
-        [...selected].every(key=>key===recognitionResultKey||key===recognitionSectionFormulaMoney)&&
+        [...selected].every(key=>key===recognitionResultKey||key===recognitionSectionFormulaMoney||key===recognitionSectionFormulaMonths)&&
         sectionScope.permit(step,sources,plan,selected);
       const capability = recognitionNativeCalculatorVariant(execution, node?.variant) ?? savingsScheduleFixture?.(execution, node?.variant) ??
         (allowedFormula?formula:undefined);
@@ -150,6 +157,10 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         const mapped = pair && scalar(execution.owner, native, pair[0], pair[1]);
         if(allowedFormula&&key===recognitionSectionFormulaMoney&&(!mapped||mapped.value.startsWith('-'))){
           outputs[key]={quality:'unavailable',reason:'formula_not_nonnegative_ruble_amount'};
+          continue;
+        }
+        if(allowedFormula&&key===recognitionSectionFormulaMonths&&!mapped){
+          outputs[key]={quality:'unavailable',reason:'formula_not_supported_whole_months'};
           continue;
         }
         if (!mapped || descriptor?.reference !== true || !descriptor.role || !descriptor.type ||

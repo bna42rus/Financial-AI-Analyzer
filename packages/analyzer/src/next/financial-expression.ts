@@ -19,6 +19,7 @@ type Dim=[number,number,number]; // money, time in months, operation count
 type Rat={n:bigint;d:bigint;dim:Dim};
 const dims:Record<Unit,Dim>={money:[1,0,0],monthly_money:[1,-1,0],months:[0,1,0],count:[0,0,1],number:[0,0,0],percent:[0,0,0]};
 const magnitude=10n**60n;
+const variableMagnitude=10n**24n;
 const bad=(code='CALCULATOR_INPUT_INVALID'):never=>{throw new TypeError(code);};
 const abs=(n:bigint)=>n<0n?-n:n;
 const moneyDisplay=(n:bigint)=>{const a=abs(n);return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';};
@@ -33,8 +34,11 @@ function rat(n:bigint,d:bigint,dim:Dim):Rat{
 function numeric(raw:string,unit:Unit='number'):Rat{
  const s=raw.replace(',','.');if(!/^-?(?:0|[1-9]\d*)(?:\.\d{1,6})?$/u.test(s))bad();
  const [whole,fraction='']=s.replace(/^-/u,'').split('.'),n=BigInt(whole!+fraction)*(s.startsWith('-')?-1n:1n),d=10n**BigInt(fraction.length);
- if(abs(n)>10n**24n||unit==='count'&&fraction&&BigInt(fraction)!==0n||['count','months'].includes(unit)&&n<0n||['money','monthly_money'].includes(unit)&&fraction.length>2)bad();
+ if(abs(n)>variableMagnitude||unit==='count'&&fraction&&BigInt(fraction)!==0n||['count','months'].includes(unit)&&n<0n||['money','monthly_money'].includes(unit)&&fraction.length>2)bad();
  return rat(n,d*(unit==='percent'?100n:1n),dims[unit]);
+}
+export function isExpressionMonthInput(value:unknown):value is string{
+ return typeof value==='string'&&value.length<=25&&/^(?:0|[1-9][0-9]*)$(?![\s\S])/u.test(value)&&BigInt(value)<=variableMagnitude;
 }
 type CompareOp='<'|'<='|'>'|'>='|'=='|'!=';
 type Node={kind:'number';value:string;percent:boolean}|{kind:'variable';key:string}|{kind:'negate';child:Node}|{kind:'absolute';child:Node}|{kind:'binary';op:'+'|'-'|'*'|'/'|'min'|'max'|'^';left:Node;right:Node}|{kind:'conditional';op:CompareOp;left:Node;right:Node;yes:Node;no:Node};

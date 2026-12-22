@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { validateHypotheticalTaxRules } from '../../../packages/analyzer/src/planning-calculators.ts';
-import { calculateExpressionWithText } from '../../../packages/analyzer/src/next/financial-expression.ts';
+import { calculateExpressionWithText, isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { recognitionCalculatorDescriptors, recognitionExecutionKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
@@ -139,7 +139,7 @@ if (calculators.size !== recognitionCalculatorDescriptors().length) throw new Er
 
 const taxRulesExecutionKey='exec:compute:tax:tax_by_rules';
 export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget,
-  literalBranch?: 'explicit_tax_cap_rubles'|'explicit_ruble_formula_variable') {
+  literalBranch?: 'explicit_tax_cap_rubles'|'explicit_ruble_formula_variable'|'explicit_month_formula_variable') {
   const variant = calculators.get(executionKey)?.variants.get(variantId);
   if (!variant) return undefined;
   function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
@@ -163,12 +163,17 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
     choices.filter(s=>s.type==='explicit_null'&&s.role===path[2]).length===1?
     choices.filter(s=>s.type==='money'&&s.unit==='RUB'&&s.role===path[2]):choices;
   const slot = candidates[0];
-  if(literalBranch==='explicit_ruble_formula_variable'&&variantId==='registered'&&
-    executionKey==='exec:compute:financial_concept:financial_expression'&&path.length===3&&
-    path[0]==='formula.variables'&&Number.isSafeInteger(path[1])&&Number(path[1])>=0&&Number(path[1])<16&&
-    path[2]==='formula.variables.value'&&slot?.type==='dependent_decimal'&&slot.role===path[2]&&
-    slot.unitFromSibling==='formula.variables.unit'&&candidates.length===1)
-    return {slot,decode(value:JsonValue){return scalarCodec(slot)(minorToMajor(value),budget);}};
+  if(literalBranch==='explicit_ruble_formula_variable'||literalBranch==='explicit_month_formula_variable'){
+    if(variantId!=='registered'||executionKey!=='exec:compute:financial_concept:financial_expression'||path.length!==3||
+      path[0]!=='formula.variables'||!Number.isSafeInteger(path[1])||Number(path[1])<0||Number(path[1])>=16||
+      path[2]!=='formula.variables.value'||slot?.type!=='dependent_decimal'||slot.role!==path[2]||
+      slot.unitFromSibling!=='formula.variables.unit'||candidates.length!==1)return undefined;
+    return {slot,decode(value:JsonValue){
+      if(literalBranch==='explicit_ruble_formula_variable')return scalarCodec(slot)(minorToMajor(value),budget);
+      if(!isExpressionMonthInput(value))return invalid();
+      return scalarCodec(slot)(value,budget);
+    }};
+  }
   if (!slot || !candidates.every(candidate => isDeepStrictEqual(candidate, slot)) ||
       !['money', 'percentage', 'integer'].includes(slot.type ?? '')) return undefined;
   return { slot, decode(value: JsonValue) { return scalarCodec(slot)(value, budget); } };

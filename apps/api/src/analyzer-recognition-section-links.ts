@@ -13,11 +13,17 @@ import type {RecognitionBinding} from './analyzer-recognition-plan.ts';
 type Span=Readonly<{start:number;end:number}>;
 type Section=Span&Readonly<{owner:'deposit'|'loan'|'savings_schedule'|'percentage'|'financial_expression'}>;
 export const recognitionSectionFormulaMoney='financial_expression.formula_money';
-type Output=Readonly<{owner:Section['owner'];wire:string;semantic:string;locator:string;flow:'stock'|'once_amount'|'period_total'}>;
+export const recognitionSectionFormulaMonths='financial_expression.formula_months';
+const money={unit:'RUB',type:'money',role:'money',encoding:'minor_integer_string'} as const;
+const duration={unit:'month',type:'count',role:'duration',encoding:'integer_string'} as const;
+type Output=Readonly<{owner:Section['owner'];wire:string;semantic:string;locator:string;flow:'stock'|'once_amount'|'period_total'|'duration'}&
+ (typeof money|typeof duration)>;
 const outputs:readonly Output[]=[
- ...recognitionNativeMoneyOutputs.map(({owner,output,locator,flow})=>({owner,semantic:output,wire:output,locator,flow})),
- {owner:'savings_schedule',semantic:'savings.ending',wire:'savings_schedule.ending',locator:'metric:ending',flow:'stock'},
- {owner:'financial_expression',semantic:'formula.value',wire:recognitionSectionFormulaMoney,locator:'metric:formula_money',flow:'once_amount'},
+ ...recognitionNativeMoneyOutputs.map(({owner,output,locator,flow})=>({owner,semantic:output,wire:output,locator,flow,...money})),
+ {owner:'savings_schedule',semantic:'savings.ending',wire:'savings_schedule.ending',locator:'metric:ending',flow:'stock',...money},
+ {owner:'financial_expression',semantic:'formula.value',wire:recognitionSectionFormulaMoney,locator:'metric:formula_money',flow:'once_amount',...money},
+ {owner:'financial_expression',semantic:'formula.value',wire:recognitionSectionFormulaMonths,locator:'metric:formula_months',flow:'duration',...duration},
+ {owner:'loan',semantic:'loan.months',wire:'loan.months',locator:'months',flow:'duration',...duration},
 ];
 // Only complete role cells of a specified hypothetical calculator. These are
 // not global synonyms for sums, actual balances, income, or future flows.
@@ -26,7 +32,8 @@ const destinations={
  percentage:{role:'scenario.base',labels:['сумма','базовая сумма','исходная сумма'],flow:'once_amount'},
 } as const;
 type Link=Readonly<{binding:RecognitionBinding;output:Output;destination:'savings.initialCapital'|'scenario.base'|'formula.variables.value';
- occurrence:Span;outputOccurrence:Span;consumerIndex:number;producerIndex:number;flow:'stock'|'once_amount'}>;
+ occurrence:Span;outputOccurrence:Span;consumerIndex:number;producerIndex:number;flow:'stock'|'once_amount'|'duration';
+ formulaUnit?:'money'|'months'}>;
 const issued=new WeakMap<Link,RecognitionExtractionSource>();
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
 const trim=(text:string,start:number,end:number)=>{while(start<end&&/\s/u.test(text[start]!))start++;while(end>start&&/\s/u.test(text[end-1]!))end--;return {start,end};};
@@ -44,7 +51,7 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
   if(sections.some((s,i)=>!Number.isSafeInteger(s.start)||!Number.isSafeInteger(s.end)||s.start<0||s.end>text.length||
     s.start>=s.end||i>0&&sections[i-1]!.end>=s.start))return null;
   const consumer=sections[consumerIndex]!;
-  const formula=consumer.owner==='financial_expression'&&variable?.unit==='money'&&Number.isSafeInteger(variable.index);
+  const formula=consumer.owner==='financial_expression'&&(variable?.unit==='money'||variable?.unit==='months')&&Number.isSafeInteger(variable.index);
   const destination=consumer.owner==='savings_schedule'||consumer.owner==='percentage'?destinations[consumer.owner]:null;
   if(!(formula||destination&&!variable)||!Number.isSafeInteger(cell.start)||!Number.isSafeInteger(cell.end)||
      cell.start<consumer.start||cell.end>consumer.end||cell.start>=cell.end)return null;
@@ -58,7 +65,8 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
   const sourceOwner=sections[producerIndex]!.owner;
   if(destination&&!(destination.labels as readonly string[]).includes(fold(m.groups!.label!)))return null;
   const out=part('output'),keys=new Set(lexical.filter(x=>x.kind==='output'&&x.start===out.start&&x.end===out.end&&!x.quoted).map(x=>x.key));
-  const candidates=outputs.filter(x=>x.owner===sourceOwner&&keys.has(x.semantic));if(candidates.length!==1)return null;
+  const requestedUnit=formula&&variable!.unit==='months'?'month':'RUB';
+  const candidates=outputs.filter(x=>x.owner===sourceOwner&&keys.has(x.semantic)&&x.unit===requestedUnit);if(candidates.length!==1)return null;
   const covered=syntax.filter(x=>x.start<cell.end&&x.end>cell.start);
   if(covered.length!==2||covered[0]!.kind!=='group_open'||covered[1]!.kind!=='group_close'||
     text.slice(covered[0]!.start,covered[0]!.end)!=='('||text.slice(covered[1]!.start,covered[1]!.end)!==')')return null;
@@ -67,14 +75,15 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
   const role=destination?.role??'formula.variables.value';
   const path=destination?[role]:['formula.variables',variable!.index,role];
   const slot=recognitionCalculatorSlot(recognitionExecutionKey(recognitionLeafSignature(consumer.owner)),'registered',path,budget,
-   formula?'explicit_ruble_formula_variable':undefined)?.slot;
+   formula?(requestedUnit==='month'?'explicit_month_formula_variable':'explicit_ruble_formula_variable'):undefined)?.slot;
   if(slot?.role!==role||(!formula&&(slot.type!=='money'||slot.unit!=='RUB')))return null;
   const output=candidates[0]!,occurrence=trim(text,cell.start,cell.end);
   const link:Link=freezeRecognitionValue({binding:{producer:'t'+(producerIndex+1),consumer:'t'+(consumerIndex+1),
    output:output.wire,path:['inputs',...path],proof:{version:'same-turn-section-money/1',sourceDigest:source.frame.sourceDigest,
     basisDigest:source.frame.basisDigest,sourceSection:producerIndex+1,sourceOutput:out,selector:part('selector'),
-    ...(formula?{formulaVariable:variable!.index}:{destinationLabel:part('label')}),unit:'RUB',flow:output.flow}},
-   output,destination:role,flow:destination?.flow??'once_amount',producerIndex,consumerIndex,occurrence,outputOccurrence:out});
+    ...(formula?{formulaVariable:variable!.index}:{destinationLabel:part('label')}),unit:output.unit,flow:output.flow}},
+   output,destination:role,flow:destination?.flow??(requestedUnit==='month'?'duration':'once_amount'),producerIndex,consumerIndex,occurrence,outputOccurrence:out,
+   ...(formula?{formulaUnit:requestedUnit==='month'?'months':'money'}:{})});
   issued.set(link,source);return link;
  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }

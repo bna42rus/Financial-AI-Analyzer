@@ -458,6 +458,44 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
    assert.deepEqual(replay.json().answer,edited.json().answer);
   });
 
+  await t.test('the registered loan duration is materialized in months',async()=>{
+   const graph='Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 0% годовых; срок кредита: 12 месяцев; тип платежей: аннуитет. '+
+    'Рассчитай формулу «Месячный план»: a*t; где a (поток, рублей в месяц)=1000,25 | t (срок, месяцев)=из раздела 1 (срок кредита). '+
+    'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.';
+   const body={...await open(),id:randomUUID(),text:graph},observe=await beginLocalRecognitionHttpObservation(owner,actor,body);
+   const reply=await call('/finance/analyzer-task',body,server,'192.0.2.122');
+   assert.equal(reply.statusCode,200,reply.body);
+   const result=reply.json();
+   assert.equal(result.result.status,'ok');assert.equal(result.result.understandingCalls,0);
+   const sections=result.answer.report.sections;
+   assert.deepEqual(sections[1].calculation.input.formulaVariables[1],{key:'t',label:'срок',unit:'months',value:'12'});
+   assert.equal(sections[2].calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'120030');
+   const capture=await observe(reply,stages.get(body.id));
+   assert.equal(capture.financialBeforeHash,capture.financialAfterHash);
+   assert.deepEqual(capture.evidence.execution?.metrics,{invocations:3,materializations:2});
+   assert.equal(capture.evidence.plan?.bindings[0]?.output,'loan.months');
+  });
+
+  await t.test('a whole-month formula feeds a second formula and is preserved on signed replay',async()=>{
+   const graph='Рассчитай формулу «Горизонт»: t/2; где t (срок, месяцев)=12. '+
+    'Рассчитай формулу «Месячный план»: a*t; где a (поток, рублей в месяц)=1000,25 | t (срок, месяцев)=из раздела 1 (результат формулы). '+
+    'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.';
+   const body={...await open(),id:randomUUID(),text:graph};
+   const observe=await beginLocalRecognitionHttpObservation(owner,actor,body),address='192.0.2.122';
+   const reply=await call('/finance/analyzer-task',body,server,address);
+   assert.equal(reply.statusCode,200,reply.body);
+   const result=reply.json();
+   assert.equal(result.result.status,'ok');assert.equal(result.result.understandingCalls,0);
+   assert.equal(result.answer.report.sections[1].calculation.input.formulaVariables[1].value,'6');
+   assert.equal(result.answer.report.sections[2].calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'60015');
+   const capture=await observe(reply,stages.get(body.id));
+   assert.equal(capture.financialBeforeHash,capture.financialAfterHash);
+   assert.deepEqual(capture.evidence.plan?.bindings.map(b=>b.output),['financial_expression.formula_months','financial_expression.formula_money']);
+   const replay=await call('/finance/analyzer-task',body,readerServer,address);
+   assert.equal(replay.statusCode,200,replay.body);
+   assert.deepEqual(replay.json().answer,result.answer);
+  });
+
   const raced={...await open(),id:randomUUID(),text};
   assert.equal((await call('/finance/analyzer-task',raced)).statusCode,200);
   beforeCommit=async()=>{await owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE user_id=$1 AND id=$2",[actor,raced.id]);};

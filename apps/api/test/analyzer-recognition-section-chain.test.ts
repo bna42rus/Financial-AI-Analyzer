@@ -111,6 +111,38 @@ test('a formula materializes multiple registered money facts into exact decimal 
   text.replace('c (поправка, рубли)=123,45','c (поправка, рублей в месяц)=123,45'),
  ])assert.equal(proveRecognitionSectionChain(issue(wrong),basis,budget()),null,wrong);
 });
+test('a proved loan duration supplies only a declared month variable',async()=>{
+ const text='Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 0% годовых; срок кредита: 12 месяцев; тип платежей: аннуитет. '+
+  'Рассчитай формулу «Месячный план»: a*t; где a (поток, рублей в месяц)=1000,25 | t (срок, месяцев)=из раздела 1 (срок кредита). '+
+  'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.';
+ const g=await graph(text);
+ assert.deepEqual(g.plan.bindings.map(l=>l.output),['loan.months','financial_expression.formula_money']);
+ const result=await executeRecognitionPlan(g.plan,g.run,budget());
+ assert.equal(result.status,'ok');assert.equal(getValue(result,'t3'),'120030');
+ for(const wrong of [
+  text.replace('t (срок, месяцев)','t (срок, число)'),
+  text.replace('t (срок, месяцев)','t (срок, рубли)'),
+  text.replace('из раздела 1 (срок кредита)','из раздела 1 (сумма кредита)'),
+ ])assert.equal(proveRecognitionSectionChain(issue(wrong),basis,budget()),null,wrong);
+});
+test('a formula transfers only a nonnegative whole-month result that fits its consumer',async()=>{
+ const opening='Рассчитай формулу «Горизонт»: t/2; где t (срок, месяцев)=12. ';
+ const graphText=opening+'Рассчитай формулу «Месячный план»: a*t; где a (поток, рублей в месяц)=1000,25 | '+
+  't (срок, месяцев)=из раздела 1 (результат формулы). '+
+  'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.';
+ for(const [text,expected] of [[graphText,'60015'],[graphText.replace('месяцев)=12','месяцев)=0'),'0']]){
+  const g=await graph(text!);
+  assert.deepEqual(g.plan.bindings.map(l=>l.output),['financial_expression.formula_months','financial_expression.formula_money']);
+  const result=await executeRecognitionPlan(g.plan,g.run,budget());
+  assert.equal(result.status,'ok');assert.equal(getValue(result,'t3'),expected);
+ }
+ for(const changed of ['t/5','-t','t*10^24']){
+  const g=await graph(graphText.replace('t/2',changed));
+  const result=await executeRecognitionPlan(g.plan,g.run,budget());
+  assert.deepEqual(result.nodeStates,[['t1','ok'],['t2','dependency_unavailable'],['t3','dependency_unavailable']]);
+  assert.equal(result.metrics.materializations,0);
+ }
+});
 test('unproved, incompatible or unrelated financial text cannot become independent calculations by removing its reference',()=>{
  const bad=[
   ['из раздела 1','из раздела 0'],['из раздела 1','из раздела 2'],['из раздела 1','из раздела 3'],['из раздела 2','из раздела 8'],
