@@ -744,7 +744,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       return unresolved('ambiguous_source');
     }else if(!named.size&&heads.length===1&&heads[0]!.kind==='subject'&&['loan','deposit'].includes(heads[0]!.key)){
       const h=heads[0]!;owner=h.key;head=h;
-      const natural=nominalTerms(source,owner,owners.get(owner)!,lex,h,after.end,budget,observeLoanRateGap&&!segment?unqualifiedRates:undefined,
+      const natural=nominalTerms(source,owner,owners.get(owner)!,lex,h,after.end,budget,observeLoanRateGap?unqualifiedRates:undefined,
         guideDepositFrequency?unqualifiedDepositFrequency:undefined);
       if(!natural)return unresolved('unproved_product_terms');bound.push(...natural);
     }else{
@@ -891,7 +891,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             normalizationScope:goals.has(owner)||(prepayments||loanOption)&&m.key===loanAnnualRate?'complete_nominal_fixed_product':'registered_calendar_term',
             ...(owner===goalTerm&&m.key==='savings.monthlyAddition'||
               owner==='deposit'&&shortProductFields&&m.key==='deposit.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs,
-            observeLoanRateGap&&!segment&&owner==='loan'&&m.key===loanAnnualRate&&
+            observeLoanRateGap&&owner==='loan'&&m.key===loanAnnualRate&&
             !lex.some(x=>x.kind==='unit'&&(x.key==='percent_per_year'||x.key==='percent_per_month')&&overlap(m,x))?
               unknown=>options.push(pendingLoanRate(m,rhs,unknown)):undefined);
           // The registry unit is a destination, not evidence that the
@@ -973,7 +973,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         (x.key!=='savings.annualRate'||x.sourceUnit==='percent_per_year')&&
         (x.key!==budgetExpenses&&x.key!==budgetCommitments||x.sourceUnit==='money_per_month'));
     if(observeGoalBudgetIncomeDraft&&!designBudgetIncomeBasis)return unresolved('not_one_unknown_budget_income_basis');
-    const designLoanCadence=!!observeLoanRateGap&&!segment&&owner==='loan'&&!!loanRate&&
+    const designLoanCadence=!!observeLoanRateGap&&(!segment||!!first)&&owner==='loan'&&!!loanRate&&
       missing.length===1&&gapKey===loanAnnualRate&&bound.length===loanKnown.size&&bound.every(x=>loanKnown.has(x.key));
     if(observeLoanRateGap&&!designLoanCadence)return unresolved('not_one_missing_loan_rate_cadence');
     const designLoanTerms=!!observeLoanTermsDraft&&!segment&&!newTopic&&owner==='loan'&&meta.variant==='registered'&&
@@ -1105,7 +1105,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       });
       const scope=recognitionHypotheticalClarificationScope(basis);
       if(!scope)return unresolved('unavailable_loan_cadence_scope');
-      loanRateCadenceProofs.set(proof,{source,scope});
+      if(segment)loanRateCadenceBranches.set(proof,{source,segment:Object.freeze({...segment})});
+      else loanRateCadenceProofs.set(proof,{source,scope});
       observeLoanRateGap!(proof);
       return unresolved('loan_rate_cadence_unproved');
     }
@@ -1527,6 +1528,9 @@ export function recognitionHypotheticalClarificationScope(basis:JsonObject){
 const loanRateCadenceProofs=new WeakMap<RecognitionLoanRateCadenceSourceProof,Readonly<{
   source:RecognitionExtractionSource;scope:NonNullable<ReturnType<typeof recognitionHypotheticalClarificationScope>>;
 }>>();
+const loanRateCadenceBranches=new WeakMap<RecognitionLoanRateCadenceSourceProof,Readonly<{
+  source:RecognitionExtractionSource;segment:Segment;
+}>>();
 
 /** Opt-in source only: the existing named/nominal grammar must prove the
  * entire hypothetical loan. No pending writer, Plan or continuation exists. */
@@ -1537,6 +1541,19 @@ export function proveRecognitionLoanRateCadenceSource(source:RecognitionExtracti
 }
 export function isRecognitionLoanRateCadenceSourceProof(proof:RecognitionLoanRateCadenceSourceProof,source:RecognitionExtractionSource){
   return loanRateCadenceProofs.get(proof)?.source===source&&isIssuedRecognitionExtractionSource(source);
+}
+
+/** Prove a blocked independent branch without issuing a C06 target. */
+export function proveRecognitionLoanRateCadenceBranchSource(source:RecognitionExtractionSource,basis:JsonObject,
+  budget:RecognitionWorkBudget,segment:Segment){
+  let proof:RecognitionLoanRateCadenceSourceProof|undefined;
+  bindCalculatorSource(source,basis,budget,segment,'none',x=>{proof=x;});
+  return proof;
+}
+export function isRecognitionLoanRateCadenceBranchSourceProof(proof:RecognitionLoanRateCadenceSourceProof,
+  source:RecognitionExtractionSource,segment:Segment){
+  const issued=loanRateCadenceBranches.get(proof);
+  return issued?.source===source&&isDeepStrictEqual(issued.segment,segment)&&isIssuedRecognitionExtractionSource(source);
 }
 
 /** Proves a whole, explicitly labeled, same-number nominal annual reply

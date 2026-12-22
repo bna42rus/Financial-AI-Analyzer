@@ -1507,7 +1507,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
            transactions.size||files.size||staged.planDigest!==plan.planDigest)return false;
         const rootById=new Map(roots.map(root=>[root.id,root]));
         const parts=mixed.groups.map(group=>'blocked' in group?
-          {mode:'unavailable' as const,text:'Взнос на цель не рассчитан: не указан срок накопления.'}:
+          {mode:'unavailable' as const,text:group.blocked==='savings_horizon'?
+            'Взнос на цель не рассчитан: не указан срок накопления.':
+            'Кредит не рассчитан: уточните, за какой период указана процентная ставка.'}:
           rootAnswer(rootById.get(group.id)!,'deterministic',group.ready,true).answer);
         // Keep only verified display text in source order. Never promote a
         // typed gap or a sibling value to durable C06, a Ref or a control.

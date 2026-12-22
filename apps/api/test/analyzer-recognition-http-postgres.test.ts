@@ -8,6 +8,7 @@ import {analyzerCycle} from '../src/analyzer.ts';
 import {reserveAssistantCall,settleAssistantCall} from '../src/assistant-db-accounting.ts';
 import {reserveCost,settleCost} from '../src/analyzer-cost.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
+import type { ReportSection } from '../../../packages/analyzer/src/report.ts';
 import { strict as assert } from 'node:assert';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -1808,8 +1809,8 @@ test('independent typed formulas and native calculations share a sealed report w
     [[defined,percent,undefinedRatio].join(parallel),['financial_expression','percentage',undefined]],
   ] as const){
     const {requestBody,reply,artifacts}=await checkedLocal(text,revision);
-    assert.equal(reply.result.status,kinds.includes(undefined)?'partial':'ok');
-    const sections=reply.answer.report!.sections;
+    assert.equal(reply.result.status,kinds.some(kind=>kind===undefined)?'partial':'ok');
+    const sections=reply.answer.report.sections as readonly ReportSection[];
     assert.deepEqual(sections.map(s=>s.calculation?.kind),kinds);
     for(const section of sections){
       if(section.calculation?.kind==='financial_expression')
@@ -6986,6 +6987,44 @@ test('R38 runs both proven roots around a known gap, without making it a reusabl
     assert.equal(response.json().answer.proposal,undefined);assert.equal(await reservations(body.id),0);
   }
   assert.deepEqual([legacyCalls,mockCalls],sends);assert.equal(await financeHash(a.user),before);
+});
+
+test('R38 isolates multiple missing calculator roles without guessing loan cadence',async t=>{
+  const actor=await cashViewActor('r38-missing-roles'),server=await actor.open(false);
+  t.after(()=>server.close());
+  const before=await financeHash(actor.user),calls=[legacyCalls,mockCalls];
+  const savings='Рассчитай необходимый взнос: цель накопления: 120000 рублей; имеющиеся накопления: 20000 рублей; ставка накоплений: 12% годовых';
+  const loan='Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 20%; срок кредита: 12 месяцев; тип платежей: аннуитет';
+  const percent='Рассчитай 12% от 100 рублей';
+  const send=async(text:string)=>{
+    const body=await request(server,text,actor.cookie,actor.generation);
+    const reply=await route(server,body,actor.cookie);
+    assert.equal(reply.statusCode,200,reply.body);
+    assert.equal(reply.json().result.understandingCalls,0);
+    assert.equal(await reservations(body.id),0);
+    return {body,result:reply.json()};
+  };
+  const {body,result}=await send([loan,percent,savings].join(parallel));
+  assert.equal(result.result.status,'partial');
+  const lines=result.answer.text.split('\n');
+  assert.equal(lines.length,3);
+  assert.match(lines[0],/за какой период указана процентная ставка/u);
+  assert.match(lines[1],/12,00\s*₽/u);
+  assert.match(lines[2],/не указан срок накопления/u);
+  const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[body.id])).rows[0]!.receipt;
+  assert.deepEqual(saved.calls,[]);
+  assert.deepEqual(saved.result.staged.execution.metrics,{invocations:1,materializations:0});
+  assert.ok(saved.result.staged.outcomes.every((row:Record<string,unknown>)=>!Object.hasOwn(row,'pendingClarification')));
+  const replay=await route(server,body,actor.cookie);
+  assert.equal(replay.statusCode,200,replay.body);
+  assert.deepEqual(replay.json().answer,result.answer);
+  const repaired=await send([loan.replace('20%','20% годовых'),percent].join(parallel));
+  assert.equal(repaired.result.result.status,'ok');
+  assert.deepEqual(repaired.result.answer.report.sections.map((s:{calculation:{kind:string}})=>s.calculation.kind),['loan','percentage']);
+  const ambiguous=await send([percent,loan+'; выполни перевод'].join(parallel));
+  assert.equal(ambiguous.result.result.planDigest,null);
+  assert.deepEqual([legacyCalls,mockCalls],calls);
+  assert.equal(await financeHash(actor.user),before);
 });
 
 test('R38 stays local with a certified counterfactual parser and enforces the five-branch limit',async t=>{

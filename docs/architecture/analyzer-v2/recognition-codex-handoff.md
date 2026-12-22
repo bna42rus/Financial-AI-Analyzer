@@ -1,6 +1,47 @@
 # Recognition: передача следующего блока разработки
 
-Это рабочая карта до публикации, а не разрешение на развёртывание. Начать с SHA, на котором действительно будете работать, и отдельно назвать самое свежее проверенное дерево. Не переносить результаты проверок между деревьями без повторного запуска. [Доказанные срезы и ограничения](recognition-prepublication-status.md) содержат текущие подтверждённые результаты.
+Актуальные недостатки и свидетельства ведутся в [реестре R11](r11-completion-status.md). Ниже порядок передачи Dot и детали отдельных границ. Допуск к релизу и вызовам провайдера остаётся `BLOCKED`.
+
+## Текущая передача Dot
+
+- Ветка `feature/analyzer-r11-independent-composition-20261205`. Сверить точные SHA и дерево через команды ниже. Последняя базовая полная регрессия до этой разработки прошла на `26a5662c72361c218e51f84b98f9003ea834eb6c`. Этот SHA проверил графики накоплений, смену цели и замену списка пополнений через штатные API. `81b6f3c4` добавил в тот же Plan /10 и C10 самостоятельные формулы и калькуляторы в одном отчёте. Изменения базы не требуются.
+- Ранее `e46dc08b` выполнил 42 доступные локальные партии 10A. Наблюдались 1 135 из 2 580 реплик, из них у 270 подтверждён локальный расчётный маршрут. Исходные утверждения: 3 601 совпадение, 8 139 расхождений, 7 234 без оценки. Это диагностический запуск на прежнем SHA. На новых коммитах использованы целевые тесты типов, исходных диапазонов, Plan, PostgreSQL HTTP, ответа и повтора. Полные 10A, T8, закрытая 10B и платный тест переданы следующему этапу.
+- Первый поток берёт C04–C10, сложные связи, правки и B077. Второй закрывает зарегистрированные условия и расчётные семьи, источники ставок, выписки и восстановление. Третий запускает неизменённые бесплатные 10A/T8, браузер и проверяет журнал и бюджеты. После объединения исправлений закрепить один новый SHA/tree и повторить нужные проверки. Закрытая 10B остаётся у независимого оператора. Выкладка и проверка живого профиля идут через действующие допуски.
+
+Из корня рабочей копии с Node 24, pnpm 11.25.0 и одноразовой loopback PostgreSQL 18. Передать `ZIP` как абсолютный путь к утверждённому архиву, а `SECURITY_TEST_DATABASE_URL` как локальный URL отдельного тестового экземпляра. Выделить для каждой параллельной группы свой экземпляр PostgreSQL.
+
+```bash
+branch=feature/analyzer-r11-independent-composition-20261205
+git switch "$branch"
+git pull --ff-only origin "$branch"
+test -z "$(git status --porcelain)"
+sha=$(git rev-parse HEAD)
+tree=$(git rev-parse HEAD^{tree})
+printf '%s\n' "$sha" "$tree"
+pnpm install --frozen-lockfile --ignore-scripts
+node scripts/check-recognition-release-preflight.mjs --sha "$sha" --package "$ZIP" || test "$?" -eq 2
+node scripts/check-recognition-10b-public-prelaunch.mjs --sha "$sha" --tree "$tree" || test "$?" -eq 2
+(
+  cd apps/api
+  ./node_modules/.bin/tsc --noEmit
+  node --import tsx --test test/analyzer-recognition-formula.test.ts \
+    test/analyzer-recognition-branch-isolation.test.ts test/analyzer-recognition-loan-rate-cadence.test.ts
+  node --import tsx --test --test-name-pattern 'formula|R38|durable C06 loan-rate cadence' \
+    test/analyzer-recognition-http-postgres.test.ts
+  node --import tsx --test test/recognition-standard-integration-postgres.test.ts
+)
+```
+
+Из `apps/api` на закреплённом чистом кандидате, после целевых проверок. Коды 2 у preflight и операторских запусков означают закрытый допуск. Сверять JSON, `paidCalls`, точный SHA и число сохранённых партий. [Приёмка 10A](public-10a-offline-batch-plan.md) · [Свидетельства T8](recognition-public-10a-presentation.md) · [Разрешение 10B](recognition-independent-10b-prelaunch.md)
+
+```bash
+umask 077
+plan=../../scripts/plan-recognition-public-10a.mjs
+hash=$(node --import tsx "$plan" --summary --package "$ZIP" | node -pe 'JSON.parse(require("fs").readFileSync(0)).planSha256')
+node --import tsx "$plan" --run --package "$ZIP" "$hash" B077 || test "$?" -eq 2
+node --import tsx "$plan" --run-local --package "$ZIP" "$hash" || test "$?" -eq 2
+node --import tsx "$plan" --readiness --package "$ZIP" "$hash" || test "$?" -eq 2
+```
 
 ## Не менять смысл исходных договорённостей
 
