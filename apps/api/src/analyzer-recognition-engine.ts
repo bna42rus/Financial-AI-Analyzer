@@ -25,7 +25,8 @@ import type { RecognitionMetricSelection } from './analyzer-recognition-metric-s
 import { isDeepStrictEqual } from 'node:util';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
 import { recognitionNativeCalculator, recognitionNativeCalculatorForExecution, recognitionNativeCalculatorVariant,
-  recognitionSavingsScheduleFixtureCapability, resolveRecognitionSavingsScheduleFixture }
+  recognitionSavingsScheduleFixtureCapability, recognitionSectionFormulaCapability, resolveRecognitionSectionFormula,
+  resolveRecognitionSavingsScheduleFixture }
   from './analyzer-recognition-native-calculators.ts';
 import { recognitionNativePublicText } from './analyzer-recognition-display-policy.ts';
 import { proveRecognitionSavingsScheduleSource, verifyRecognitionSavingsScheduleSource }
@@ -421,6 +422,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
           'Результата нет: формула делит на ноль.' :
         proof.mode === 'section_chain' && fact?.reason === boundAmountOutsideDomain ?
           'Связанный расчёт не выполнен: сумма из предыдущего раздела превышает допустимый предел калькулятора.' :
+        proof.mode === 'section_chain' && fact?.reason === 'dependency_unavailable' ?
+          'Связанный расчёт не выполнен: в предыдущем разделе нет подтверждённой суммы для этого входа.' :
         proof.node.operation === 'goal_term' && fact?.reason === 'calculator_goal_not_reached' ?
           'При этих условиях цель не достигается за расчётный горизонт.' :
         proof.node.operation === 'cash_schedule' && fact?.reason === 'calculator_cash_event_outside_period' ?
@@ -495,6 +498,7 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
   const native = (proof.mode === 'hypothetical_savings_schedule' || proof.mode === 'savings_target_edit' && singleton ||
     proof.mode==='section_chain'&&!singleton) && fact.provenance.owner === 'savings_schedule'
     ? recognitionSavingsScheduleFixtureCapability()
+    : proof.mode==='section_chain'&&fact.provenance.owner===formulaOwner?recognitionSectionFormulaCapability()
     : typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
   const formula = fact.provenance.owner === formulaOwner;
   const certifiedVariant = native ? native.key === descriptor && native.variant === proof.node.variant &&
@@ -1288,7 +1292,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
             descriptor.adapter === 'purchase_analysis' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
-          !!sectionChain && !!resolveRecognitionSavingsScheduleFixture(descriptor,node.variant) ||
+          !!sectionChain && !!(resolveRecognitionSavingsScheduleFixture(descriptor,node.variant)||resolveRecognitionSectionFormula(descriptor,node.variant)) ||
           proofs.some(p=>p.node.id===node.id&&(p.mode==='hypothetical_savings_schedule'||p.mode==='savings_target_edit')) &&
             !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&

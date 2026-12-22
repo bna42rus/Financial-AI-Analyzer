@@ -71,7 +71,7 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
    },{writeSectionChainEdit:true,writeSectionChainRestore:true}));
   readerServer=await createServer(boot,createRecognitionHttpTestRuntime());
   let cookie='';
-  const call=(url:string,payload:Record<string,unknown>,target=server)=>target!.fastify.inject({method:'POST',url,remoteAddress:'192.0.2.121',payload,
+  const call=(url:string,payload:Record<string,unknown>,target=server,remoteAddress='192.0.2.121')=>target!.fastify.inject({method:'POST',url,remoteAddress,payload,
    headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{})}});
   const login=await call('/auth/sign-in/email',{email,password});assert.equal(login.statusCode,200,login.body);
   cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
@@ -402,6 +402,33 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
    const revoked=await call('/finance/analyzer-task',returnBody,readerServer);
    assert.equal(revoked.statusCode,409,revoked.body);
    assert.equal(revoked.json().answer,undefined);
+  });
+
+  await t.test('a formula supplies an exact ruble result, with incompatible units kept out of the downstream calculation',async()=>{
+   const suffix=text.slice(text.indexOf('График накоплений')).replace('итог вклада','результат формулы');
+   for(const [expression,variable,status,expected] of [
+    ['a*2','a (выданная сумма, рубли)=100000','ok','2020000'],
+    ['a','a (поток, рублей в месяц)=100000','partial',null],
+   ] as const){
+    const body={...await open(),id:randomUUID(),text:'Рассчитай формулу «Гипотеза»: '+expression+'; где '+variable+'. '+suffix};
+    const observe=await beginLocalRecognitionHttpObservation(owner,actor,body);
+    const response=await call('/finance/analyzer-task',body,server,'192.0.2.122');
+    assert.equal(response.statusCode,200,response.body);
+    const answer=response.json();
+    assert.equal(answer.result.status,status);
+    assert.equal(answer.result.understandingCalls,0);
+    assert.equal(answer.answer.report.sections[0].calculation.kind,'financial_expression');
+    const third=answer.answer.report.sections[2];
+    if(expected!==null)assert.equal(third.calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,expected);
+    else assert.equal(third.error.code,'UNAVAILABLE');
+    const observed=await observe(response,stages.get(body.id));
+    assert.equal(observed.financialAfterHash,observed.financialBeforeHash);
+    assert.equal(observed.evidence.plan?.bindings[0]?.output,'financial_expression.formula_money');
+    assert.equal(observed.evidence.execution?.metrics.materializations,expected===null?0:2);
+    const replay=await call('/finance/analyzer-task',body,readerServer,'192.0.2.122');
+    assert.equal(replay.statusCode,200,replay.body);
+    assert.deepEqual(replay.json().answer,answer.answer);
+   }
   });
 
   const raced={...await open(),id:randomUUID(),text};

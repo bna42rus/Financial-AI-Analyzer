@@ -54,9 +54,12 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
   let inner=map.get(stepId);if(!inner)map.set(stepId,inner=new Map());inner.set(factKey,fact);
  }
  const native=recognitionCalculatorExecutionPorts(resolveRecognitionSavingsScheduleFixture,{witness,permit:(step,sources,plan,_outputs)=>{
-  if(!valid(plan)||sources.length!==1||!usedFor(sources[0]!.receipt,sources[0]!.binding,plan))return false;
+  if(!valid(plan))return false;
   const input=inputs.get(plan)?.get(String(step.id));
-  return !!input&&input.inputDigest===recognitionDigest(step)&&same(input.sourceReceipts,sources.map(s=>recognitionDigest(s.receipt)))&&
+  if(!input||input.inputDigest!==recognitionDigest(step)||!same(input.sourceReceipts,sources.map(s=>recognitionDigest(s.receipt))))return false;
+  const root=witness.nodes[0];
+  if(!sources.length)return root?.operation==='financial_expression'&&root.id===step.id;
+  return sources.length===1&&usedFor(sources[0]!.receipt,sources[0]!.binding,plan)&&
    !!find(sources[0]!.binding)&&sources[0]!.binding.consumer===step.id;
  }});
  function bindingValue(...[edge,r,execution,plan,budget]:Parameters<Run['verifyResultBinding']>){

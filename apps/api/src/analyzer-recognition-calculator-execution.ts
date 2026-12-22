@@ -2,12 +2,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { financialMetric } from '../../../packages/analyzer/src/financial-metrics.ts';
 import { invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
-import { recognitionNativeCalculatorVariant } from './analyzer-recognition-native-calculators.ts';
+import { recognitionNativeCalculatorVariant, resolveRecognitionSectionFormula } from './analyzer-recognition-native-calculators.ts';
 import type { resolveRecognitionSavingsScheduleFixture } from './analyzer-recognition-native-calculators.ts';
 import type { RecognitionWorkBudget } from './analyzer-recognition-dependencies.ts';
 import type { RecognitionPlanPorts } from './analyzer-recognition-execute.ts';
 import { recognitionStepDescriptor } from './analyzer-recognition-plan.ts';
 import type { SealedRecognitionPlan } from './analyzer-recognition-plan.ts';
+import { recognitionSectionFormulaMoney } from './analyzer-recognition-section-links.ts';
 import { freezeRecognitionValue, recognitionDigest } from './analyzer-recognition-wire.ts';
 import type { JsonObject, JsonValue } from './analyzer-recognition-wire.ts';
 
@@ -28,7 +29,8 @@ const object = (x: JsonValue | undefined): x is JsonObject => x !== undefined &&
 function scalar(owner: string, result: Native, name: string, mapping: Mapping) {
   const binding = mapping.binding;
   if (!binding || (binding.unit !== 'money' && binding.unit !== 'count')) return;
-  if (((owner === 'percentage' && name === 'share') || (owner === 'savings_schedule' && name === 'ending')) && mapping.metric?.unit === 'money') {
+  if (((owner === 'percentage' && name === 'share') || (owner === 'savings_schedule' && name === 'ending') ||
+      (owner === 'financial_expression' && name === 'formula_money')) && mapping.metric?.unit === 'money') {
     const value = financialMetric(result, name, 'money');
     if (value !== null) return { value, locator: 'metric:' + name, unit: 'RUB', encoding: 'minor_integer_string' };
     return;
@@ -60,10 +62,10 @@ function wireValue(value: unknown, budget: RecognitionWorkBudget): JsonValue {
 
 /** Request-local native adapter. Caller still supplies current/claim, C04
  * materialized-input checks, and proof for each specific downstream binding. */
-type SectionSchedulePermit=(step:Parameters<RecognitionPlanPorts['invoke']>[0],sources:Parameters<RecognitionPlanPorts['invoke']>[2],
+type SectionCalculatorPermit=(step:Parameters<RecognitionPlanPorts['invoke']>[0],sources:Parameters<RecognitionPlanPorts['invoke']>[2],
   plan:SealedRecognitionPlan,selected:ReadonlySet<string>)=>boolean;
 export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typeof resolveRecognitionSavingsScheduleFixture,
-  sectionScope?: Readonly<{witness:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain;permit:SectionSchedulePermit}>,
+  sectionScope?: Readonly<{witness:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain;permit:SectionCalculatorPermit}>,
   displayLoanScalar?: (stepId:string,output:string,plan:SealedRecognitionPlan)=>boolean): Ports {
   const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
@@ -90,13 +92,18 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         for (const key of selected) outputs[key] = { quality: 'unavailable', reason };
         return emit('unavailable');
       };
-      const capability = recognitionNativeCalculatorVariant(execution, node?.variant) ?? savingsScheduleFixture?.(execution, node?.variant);
+      const formula=sectionScope&&resolveRecognitionSectionFormula(execution,node?.variant);
+      const allowedFormula=sectionScope&&formula&&sources.length===0&&selected.has(recognitionResultKey)&&
+        [...selected].every(key=>key===recognitionResultKey||key===recognitionSectionFormulaMoney)&&
+        sectionScope.permit(step,sources,plan,selected);
+      const capability = recognitionNativeCalculatorVariant(execution, node?.variant) ?? savingsScheduleFixture?.(execution, node?.variant) ??
+        (allowedFormula?formula:undefined);
       if (!capability) return unavailable('calculator_variant_not_supported');
       // A modeled regular contribution is a proposed future cash flow of
       // this scenario, not actual money nor a reusable period total. Admit
       // only the native display of this bounded standalone recipe.
       if (capability.displayOnly &&
-          (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey)) &&
+          (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey)) && !allowedFormula &&
           !(execution.owner==='savings_schedule' && sources.length===1 && selected.has(recognitionResultKey) &&
             selected.size<=2 && [...selected].every(k=>k===recognitionResultKey || k==='savings_schedule.ending') &&
             sectionScope && (await import('./analyzer-recognition-section-chain.ts')).isIssuedRecognitionSectionChain(sectionScope.witness) &&
@@ -113,6 +120,9 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       let native:ReturnType<typeof invokeRecognitionCalculator>;
       try { native=invokeRecognitionCalculator(capability.key,capability.variant,step.inputs,budget); }
       catch(error) {
+        if(execution.owner==='financial_expression'&&error instanceof TypeError&&
+           ['CUSTOM_FORMULA_ZERO_DENOMINATOR','CUSTOM_FORMULA_DIMENSION_MISMATCH','CALCULATOR_INPUT_INVALID'].includes(error.message))
+          return unavailable(error.message);
         if(execution.owner==='goal_term'&&error instanceof TypeError&&error.message==='CALCULATOR_GOAL_NOT_REACHED')
           return unavailable('calculator_goal_not_reached');
         if(execution.owner==='investment_change'&&error instanceof TypeError&&error.message==='CALCULATOR_INPUT_INVALID')
@@ -138,6 +148,10 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         const pair = Object.entries(capability.outputs).find(([, output]) => output.wireKey === key);
         const descriptor = execution.outputs.find(output => output.key === key);
         const mapped = pair && scalar(execution.owner, native, pair[0], pair[1]);
+        if(allowedFormula&&key===recognitionSectionFormulaMoney&&(!mapped||mapped.value.startsWith('-'))){
+          outputs[key]={quality:'unavailable',reason:'formula_not_nonnegative_ruble_amount'};
+          continue;
+        }
         if (!mapped || descriptor?.reference !== true || !descriptor.role || !descriptor.type ||
             descriptor.type !== pair?.[1].binding?.unit || descriptor.role !== pair[1].binding?.role) {
           // No other result in this step is certified independently of a missing selection.

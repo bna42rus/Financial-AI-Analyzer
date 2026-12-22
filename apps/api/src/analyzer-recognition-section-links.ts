@@ -11,11 +11,13 @@ import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.t
 import type {RecognitionBinding} from './analyzer-recognition-plan.ts';
 
 type Span=Readonly<{start:number;end:number}>;
-type Section=Span&Readonly<{owner:'deposit'|'loan'|'savings_schedule'|'percentage'}>;
+type Section=Span&Readonly<{owner:'deposit'|'loan'|'savings_schedule'|'percentage'|'financial_expression'}>;
+export const recognitionSectionFormulaMoney='financial_expression.formula_money';
 type Output=Readonly<{owner:Section['owner'];wire:string;semantic:string;locator:string;flow:'stock'|'once_amount'|'period_total'}>;
 const outputs:readonly Output[]=[
  ...recognitionNativeMoneyOutputs.map(({owner,output,locator,flow})=>({owner,semantic:output,wire:output,locator,flow})),
  {owner:'savings_schedule',semantic:'savings.ending',wire:'savings_schedule.ending',locator:'metric:ending',flow:'stock'},
+ {owner:'financial_expression',semantic:'formula.value',wire:recognitionSectionFormulaMoney,locator:'metric:formula_money',flow:'once_amount'},
 ];
 // Only complete role cells of a specified hypothetical calculator. These are
 // not global synonyms for sums, actual balances, income, or future flows.
@@ -42,7 +44,7 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
   if(sections.some((s,i)=>!Number.isSafeInteger(s.start)||!Number.isSafeInteger(s.end)||s.start<0||s.end>text.length||
     s.start>=s.end||i>0&&sections[i-1]!.end>=s.start))return null;
   const consumer=sections[consumerIndex]!;
-  if(consumer.owner==='deposit'||consumer.owner==='loan'||!Number.isSafeInteger(cell.start)||!Number.isSafeInteger(cell.end)||
+  if((consumer.owner!=='savings_schedule'&&consumer.owner!=='percentage')||!Number.isSafeInteger(cell.start)||!Number.isSafeInteger(cell.end)||
      cell.start<consumer.start||cell.end>consumer.end||cell.start>=cell.end)return null;
   const raw=text.slice(cell.start,cell.end);
   const m=/^\s*(?<label>[\p{L}]+(?:\s+[\p{L}]+)*?)\s*(?::|=|\s)\s*(?<selector>из\s+раздела\s+(?<index>[1-8]))\s*\(\s*(?<output>[^()]+?)\s*\)\s*$/diu.exec(raw);

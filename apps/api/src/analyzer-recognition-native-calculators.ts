@@ -113,3 +113,12 @@ export function resolveRecognitionSavingsScheduleFixture(d: RecognitionExecution
   const c = recognitionSavingsScheduleFixtureCapability();
   return d.owner === c.owner && c.variant === variant && matchesExecution(c, d) ? c : undefined;
 }
+
+const sectionFormula=recognitionNativeCapability({
+  owner:'financial_expression',subject:'financial_concept',operation:'financial_expression',label:'Пользовательская формула',
+  displayOnly:true,renderer:calculatorText,
+} as const);
+export const recognitionSectionFormulaCapability=()=>sectionFormula;
+export function resolveRecognitionSectionFormula(d:RecognitionExecution,variant:unknown){
+  return d.owner===sectionFormula.owner&&variant===sectionFormula.variant&&matchesExecution(sectionFormula,d)?sectionFormula:undefined;
+}

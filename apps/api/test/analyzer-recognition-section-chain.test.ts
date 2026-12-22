@@ -64,6 +64,28 @@ test('explicit RUB scales in owned DAG inputs are applied exactly once before na
    text.replace('100,125 тыс. рублей','100 тысяч тыс. рублей'),text.replace('2,00050 тыс. рублей','2,000501 тыс. рублей'),
    text.replace('итог вклада','ежемесячное пополнение')])assert.equal(proveRecognitionSectionChain(issue(wrong),basis,budget()),null,wrong);
 });
+test('only an exact nonnegative one-off RUB formula result can feed the registered monetary chain',async()=>{
+ const native=frozen.slice(frozen.indexOf('График накоплений')).replace('итог вклада','результат формулы');
+ const formula=(expression:string,variables:string)=>'Рассчитай формулу «Гипотеза»: '+expression+'; где '+variables+'. '+native;
+ const positive=await graph(formula('a*2','a (выданная сумма, рубли)=100000'));
+ assert.deepEqual(positive.plan.bindings.map(l=>l.output),['financial_expression.formula_money','savings_schedule.ending']);
+ const complete=await executeRecognitionPlan(positive.plan,positive.run,budget());
+ assert.equal(complete.status,'ok');assert.equal(getValue(complete,'t3'),'2020000');
+ assert.deepEqual(complete.metrics,{invocations:3,materializations:2});
+ const short=await graph('Рассчитай формулу «Гипотеза»: a*2; где a (сумма, рубли)=100000. '+
+  'Процент от суммы: сумма из раздела 1 (результат формулы), процент 10%.');
+ assert.equal(getValue(await executeRecognitionPlan(short.plan,short.run,budget()),'t2'),'2000000');
+ for(const [text,root] of [
+  [formula('a','a (поток, рублей в месяц)=100000'),'ok'],
+  [formula('-a','a (одна сумма, рубли)=100000'),'ok'],
+  [formula('a/b','a (одна сумма, рубли)=100000 | b (делитель, число)=0'),'unavailable'],
+ ] as const){
+  const g=await graph(text),partial=await executeRecognitionPlan(g.plan,g.run,budget());
+  assert.equal(partial.outputs[0]?.status,root);
+  assert.deepEqual(partial.nodeStates,[['t1',root],['t2','dependency_unavailable'],['t3','dependency_unavailable']]);
+  assert.equal(partial.metrics.materializations,0);
+ }
+});
 test('unproved, incompatible or unrelated financial text cannot become independent calculations by removing its reference',()=>{
  const bad=[
   ['из раздела 1','из раздела 0'],['из раздела 1','из раздела 2'],['из раздела 1','из раздела 3'],['из раздела 2','из раздела 8'],

@@ -9,7 +9,7 @@ import {recognitionPhysicalFlowMetadata} from './analyzer-recognition-physical-f
 import { isDeepStrictEqual } from 'node:util';
 import type { Answer } from '../../../packages/analyzer/src/types.ts';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
-import type { recognitionNativeCalculator, recognitionSavingsScheduleFixtureCapability } from './analyzer-recognition-native-calculators.ts';
+import type { recognitionNativeCalculator, recognitionSavingsScheduleFixtureCapability, recognitionSectionFormulaCapability } from './analyzer-recognition-native-calculators.ts';
 import type { executeRecognitionPlan } from './analyzer-recognition-execute.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionLedgerCategoryMetadata } from './analyzer-recognition-ledger-category.ts';
@@ -18,7 +18,7 @@ import {recognitionPurchaseStatisticMetadata} from './analyzer-recognition-purch
 import { recognitionLedgerTotalMetadata } from './analyzer-recognition-ledger-display.ts';
 
 type NativePresentation = NonNullable<ReturnType<typeof recognitionNativeCalculator>> |
-  ReturnType<typeof recognitionSavingsScheduleFixtureCapability>;
+  ReturnType<typeof recognitionSavingsScheduleFixtureCapability> | ReturnType<typeof recognitionSectionFormulaCapability>;
 
 /** A public Answer projects an already verified native result. The native
  * renderer checks both kinds and stays unchanged; only the cash Answer
