@@ -33,8 +33,11 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
  return a;
 };
 
-for(const editKind of ['price-change','skipped-payments'] as const){
-test(`stock browser contracts: owned SQL window and savings ${editKind} survive a cold read without a model`,
+// Graph edits and savings edits are unrelated conversations. A fixture per family
+// preserves real loopback rate limits without turning a revoked-parent check into an HTTP 429.
+for(const editKind of ['graph-edits','price-change','skipped-payments'] as const){
+test(editKind==='graph-edits'?'stock browser contracts: graph edits, restore and partial roots preserve the signed scope':
+ `stock browser contracts: owned SQL window and savings ${editKind} survive a cold read without a model`,
  {timeout:140_000},async t=>{
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,oracle,ownerCookie,foreignCookie}=h;
@@ -88,7 +91,7 @@ test(`stock browser contracts: owned SQL window and savings ${editKind} survive 
    (SELECT count(*)::int FROM commerce.ai_cost_reservation) AS holds,
    (SELECT count(*)::int FROM commerce.analyzer_usage) AS units`)).rows[0];
   const before=await finance();assert.deepEqual([before.attempts,before.holds,before.units],[0,0,0]);
-  if(editKind==='price-change'){
+  if(editKind==='graph-edits'){
    const f=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'));
    const graph=f.scenarios.find(s=>s.id==='typed-dependent-graph')!.turns[0]!.text,origin=await fresh(graph);
    const stock=async(b:typeof origin,given='ok',replay=false)=>{
@@ -128,7 +131,8 @@ test(`stock browser contracts: owned SQL window and savings ${editKind} survive 
    const repair={...partial,id:randomUUID(),text:'В разделе 1: сумма вклада 24321 рубль; в разделе 3: процент 25%'};
    const repaired=await stock(repair);assert.equal(value(repaired),'658025');
    assert.deepEqual(await stock(repair,'ok',true),repaired);
-   assert.deepEqual(await finance(),before);
+   assert.deepEqual(await finance(),before,'graph edits leave source data and commercial accounting unchanged');
+   return;
   }
   const one=await fresh('Покажи сумму расходов за январь 2024 года'),two=await fresh(pair);
   const state=(b:typeof one,cookie=ownerCookie)=>send(paths.state,{chatId:b.chatId,search:''},cookie);
