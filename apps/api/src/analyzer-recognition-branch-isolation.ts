@@ -34,6 +34,86 @@ export type RecognitionBranchIsolationReceipt = Readonly<{
   /** Original source/group order, including blocked visible results. */
   groups: readonly Readonly<{ id: string; visible: readonly View[] }>[];
 }>;
+export type RecognitionIndependentSegment = Readonly<Span & {id:string}>;
+export const recognitionLocalDisplayGroupLimit=5; // Preserve the existing Report/1 partition bound.
+const issuedSegments=new WeakMap<RecognitionIndependentSegment,RecognitionExtractionSource>();
+// A punctuation mark alone is not independence. A dictionary parallel
+// operator must sit between two complete, self-contained affirmative tasks.
+// An internal semicolon is deliberately left to a leaf's field grammar.
+export function recognitionIndependentSegments(source: RecognitionExtractionSource,budget: RecognitionWorkBudget) {
+  if(!isIssuedRecognitionExtractionSource(source))return null;
+  const { text, lexical, syntax, incomplete } = source.evidence;
+  if (incomplete.length) return null;
+  const marks: { start: number; end: number; marker: {start:number;end:number};
+    conjunction: {start:number;end:number} | null }[] = [];
+  const space = /[ \t\n\r\u00a0\u202f]/u;
+  const word = /[\p{L}\p{M}\p{N}_]/u;
+  const beforeSpace = (at: number) => { while (at > 0 && space.test(text[at - 1]!)) { budget.tick(); at--; } return at; };
+  let syntaxIndex=0,depth=0,quotedUntil=0;
+  for (const token of lexical) {
+    budget.tick();
+    if (token.kind !== 'marker' || token.key !== 'parallel' || token.quoted) continue;
+    while(syntaxIndex<syntax.length&&syntax[syntaxIndex]!.start<token.start){
+      budget.tick();
+      const item=syntax[syntaxIndex++]!;
+      if(item.kind==='quote')quotedUntil=Math.max(quotedUntil,item.end);
+      else if(item.start>=quotedUntil)depth+=item.kind==='group_open'?1:-1;
+    }
+    if(depth!==0||token.start<quotedUntil)continue;
+    // A semicolon or comma, or a separately written copulative/adversative
+    // conjunction, must introduce the explicit parallel operator. The colon
+    // is optional before a new complete task, never an omitted parameter.
+    let left = beforeSpace(token.start), right = token.end;
+    let conjunction: {start:number;end:number} | null = null;
+    if (left < token.start && left > 0 && /^[иа]$/iu.test(text[left - 1]!) &&
+        (!text[left - 2] || !word.test(text[left - 2]!))) {
+      conjunction = { start:left - 1, end:left };
+      left = beforeSpace(left - 1);
+    }
+    if (left > 0 && (text[left - 1] === ';' || text[left - 1] === ',')) left--;
+    else if (!conjunction) continue;
+    if (text[right] === ':') right++;
+    else if (!space.test(text[right] ?? '')) continue;
+    // Report/1 only defines fact references s1..s5.
+    if (marks.length >= recognitionLocalDisplayGroupLimit - 1) return null;
+    marks.push({ start: left, end: right, marker: token, conjunction });
+  }
+  if (!marks.length) return null;
+  const segments: RecognitionIndependentSegment[] = [];
+  let start = 0;
+  for (const mark of marks) {
+    if (mark.start <= start || lexical.some(x => {
+      budget.tick();
+      if (x.start >= mark.end || x.end <= mark.start) return false;
+      if (!x.quoted && x.kind === 'marker' && x.key === 'parallel' &&
+          x.start === mark.marker.start && x.end === mark.marker.end) return false;
+      // «независимо друг от друга» includes the separate preposition «от»
+      // (range). It has no range arguments here: the whole v4 lexicalized
+      // operator consumes it. Reject entity matches, cross-boundary tokens,
+      // and distinct alternative readings of the complete operator.
+      if (!x.quoted && x.kind === 'marker' && x.key === 'range' &&
+          x.start > mark.marker.start && x.end < mark.marker.end &&
+          text.slice(x.start, x.end).toLocaleLowerCase('ru') === 'от') return false;
+      if (!x.quoted && (x.kind === 'marker' || x.kind === 'operator') && mark.conjunction &&
+          x.start === mark.conjunction.start && x.end === mark.conjunction.end) return false;
+      return true;
+    })) return null;
+    segments.push({ start, end: mark.start, id: 'part-' + (segments.length + 1) });
+    start = mark.end;
+  }
+  if (start >= text.length) return null;
+  segments.push({ start, end: text.length, id: 'part-' + (segments.length + 1) });
+  return Object.freeze(segments.map(segment=>{
+    const issued=Object.freeze(segment);
+    issuedSegments.set(issued,source);
+    return issued;
+  }));
+}
+
+export function isIssuedRecognitionIndependentSegment(segment:RecognitionIndependentSegment,source:RecognitionExtractionSource){
+  return issuedSegments.get(segment)===source&&isIssuedRecognitionExtractionSource(source);
+}
+
 type VerifyStructure = (group: RecognitionBranchStructure, source: RecognitionExtractionSource,
   budget: RecognitionWorkBudget) => boolean;
 const issued = new WeakMap<RecognitionBranchIsolationReceipt, RecognitionExtractionSource>();

@@ -1871,6 +1871,35 @@ test('modeled savings schedules compose with formulas and other native calculato
   assert.equal(await financeHash(a.user),before);
 });
 
+test('independent typed formula keeps its report tied to the verified ledger window',async()=>{
+  const revision=await ensureUnfilteredRecognitionScope();
+  const formula=explicitFormula('Проверка','a*2','a (вклад, рубли)=100,11');
+  const partial=await checkedLocal(formula+parallel+ledgerMonth,revision);
+  assert.equal(partial.reply.result.status,'partial');
+  assert.match(partial.reply.answer.report.sections[1].answer.text,/Полнота выписок не подтверждена/u);
+  assert.equal(partial.reply.answer.report.sections[0].calculation.kind,'financial_expression');
+  const sources=await seedEmptyCoverage('2020-07-01','2020-07-31');
+  const {requestBody,reply,artifacts}=await checkedLocal('Доходы за июль 2020 года'+parallel+formula,revision);
+  assert.equal(reply.result.status,'ok');
+  assert.match(reply.answer.report.sections[0].answer.text,/0,00 ₽/u);
+  assert.equal(reply.answer.report.sections[1].calculation.kind,'financial_expression');
+  assert.deepEqual(artifacts.evidence.plan!.bindings,[]);
+  assert.deepEqual(artifacts.evidence.plan!.plan.outputs,[{ref:'part-1',output:'report.total'},{ref:'part-2',output:'result.display'}]);
+  const links=(await pg.owner.query('SELECT file_id FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2 ORDER BY file_id',
+    ['first',requestBody.id])).rows.map(row=>row.file_id);
+  assert.deepEqual(links,sources);
+  const replay=await route(local,requestBody);
+  assert.equal(replay.statusCode,200,replay.body);
+  assert.deepEqual(replay.json().answer,reply.answer);
+  await pg.owner.query(`UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp(),
+    statement_account_id=NULL,statement_rows_reconciled=false WHERE user_id='first' AND id=$1`,[sources[0]]);
+  assert.equal(await messages(requestBody.id),0);
+  const stale=await route(local,requestBody);
+  assert.equal(stale.statusCode,409,stale.body);
+  assert.equal(stale.json().answer,undefined);
+  assert.equal(await reservations(requestBody.id),0);
+});
+
 test('formula without a mathematically defined value has a verified unavailable result, never a zero value or materializable output', async () => {
   const revision = await ensureUnfilteredRecognitionScope();
   const source = explicitFormula('Отношение', 'a/b', 'a (капитал, рубли)=100 | b (лимит, рубли)=0');

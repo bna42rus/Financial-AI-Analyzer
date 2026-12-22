@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {checkRecognitionBranchIsolation,isRecognitionBranchIsolationReceipt} from './analyzer-recognition-branch-isolation.ts';
+import {checkRecognitionBranchIsolation,isRecognitionBranchIsolationReceipt,recognitionLocalDisplayGroupLimit} from './analyzer-recognition-branch-isolation.ts';
 import type {RecognitionBranchIsolationReceipt,RecognitionBranchStructure} from './analyzer-recognition-branch-isolation.ts';
 import {bindRecognitionCalculatorQuery,isRecognitionLoanRateCadenceBranchSourceProof,isRecognitionSavingsHorizonBranchSourceProof,
   proveRecognitionLoanRateCadenceBranchSource,proveRecognitionSavingsHorizonBranchSource,verifyRecognitionCalculatorCandidate}
@@ -17,7 +17,6 @@ type Ready=Extract<ReturnType<typeof bindRecognitionCalculatorQuery>,{status:'pr
 type Gap=Readonly<
   {kind:'savings_horizon';proof:Extract<ReturnType<typeof proveRecognitionSavingsHorizonBranchSource>,{status:'savings_horizon_source_proof'}>['proof']}|
   {kind:'loan_rate_cadence';proof:NonNullable<ReturnType<typeof proveRecognitionLoanRateCadenceBranchSource>>}>;
-export const recognitionLocalDisplayGroupLimit=5; // Preserve the existing Report/1 partition bound.
 type Group=Readonly<{id:string;ready:Ready}|{id:string;blocked:Gap['kind']}>;
 export type RecognitionIsolatedLocalBranches=Readonly<{isolation:RecognitionBranchIsolationReceipt;
   groups:readonly Group[];ready:readonly Ready[]}>;

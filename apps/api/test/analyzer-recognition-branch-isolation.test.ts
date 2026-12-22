@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert';
 import { isDeepStrictEqual as same } from 'node:util';
 import { test } from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { checkRecognitionBranchIsolation, isRecognitionBranchIsolationReceipt } from '../src/analyzer-recognition-branch-isolation.ts';
+import { checkRecognitionBranchIsolation, isRecognitionBranchIsolationReceipt, recognitionIndependentSegments }
+  from '../src/analyzer-recognition-branch-isolation.ts';
 import type { RecognitionBranchStructure } from '../src/analyzer-recognition-branch-isolation.ts';
 import { issueRecognitionExtractionSource, retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { bindRecognitionLedgerQuery } from '../src/analyzer-recognition-ledger-binding.ts';
@@ -38,6 +39,19 @@ function attest(gold:readonly RecognitionBranchStructure[],source:ReturnType<typ
   const expected=structuredClone(gold);
   return (g:RecognitionBranchStructure,raw:typeof source)=>raw===source&&expected.some(x=>same(g,x));
 }
+
+test('only an issued top-level extent can ignore the syntax of an independent sibling',()=>{
+  const formula='Рассчитай формулу «Капитал; отдельно: оценка»: a*2; где a (вклад, рубли)=100';
+  const {source}=make([formula,first]);
+  const segments=recognitionIndependentSegments(source,budget());
+  assert.equal(segments?.length,2);
+  const ledger=segments![1]!;
+  assert.equal(bindRecognitionLedgerQuery(source,basis,budget(),ledger).status,'proven');
+  assert.equal(bindRecognitionLedgerQuery(source,basis,budget(),structuredClone(ledger)).status,'unresolved');
+  const nested=make(['('+formula,first+')']).source;
+  assert.equal(recognitionIndependentSegments(nested,budget()),null);
+  assert.equal(bindRecognitionLedgerQuery(nested,basis,budget(),ledger).status,'unresolved');
+});
 
 test('R38 admits a source-bound independent ledger node next to a known typed, blocked ledger root; C09 is still required',async()=>{
   const {source,groups,marks}=make([first,second],'; независимо друг от друга: ');

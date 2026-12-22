@@ -166,12 +166,14 @@ export function recognitionFormulaGraphPorts(source:RecognitionExtractionSource,
     throw new TypeError('ANALYZER_UNISSUED_FORMULA');
   const authored=freezeRecognitionValue(structuredClone(nodes));
   const expectedPlanNodes=freezeRecognitionValue(structuredClone(planNodes));
+  const formulaIds=new Set(authored.map(node=>node.id));
+  const formulaOutputs=authored.map(node=>({ref:node.id,output:recognitionResultKey}));
   const compiled=new WeakMap<SealedRecognitionPlan,Map<string,Receipt>>();
   const verified=new WeakMap<Receipt,SealedRecognitionPlan>();
   const live=(f:RecognitionSourceFrame)=>isIssuedRecognitionExtractionSource(source)&&form(f,source.frame);
   const scope=(plan:SealedRecognitionPlan)=>live(plan)&&isDeepStrictEqual(plan.nodes,expectedPlanNodes)&&
     plan.bindings.length===0&&isDeepStrictEqual(plan.visibleRoots,expectedPlanNodes.map(n=>n.id))&&
-    isDeepStrictEqual(plan.plan.outputs,expectedPlanNodes.map(n=>({ref:n.id,output:recognitionResultKey})));
+    isDeepStrictEqual(plan.plan.outputs.filter(row=>typeof row.ref==='string'&&formulaIds.has(row.ref)),formulaOutputs);
   function stepOK(step:JsonObject,d:RecognitionExecution,plan:SealedRecognitionPlan){
     const sealed=plan.plan.steps.find(row=>row.id===step.id),node=authored.find(n=>n.id===step.id);
     return scope(plan)&&!!sealed&&!!node&&isDeepStrictEqual(step,sealed)&&recognitionStepDescriptor(plan,sealed)===d&&nativeDescriptor(d)&&

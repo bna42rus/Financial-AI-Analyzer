@@ -9,6 +9,7 @@ import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import { maxStatementCoverageDays } from '../../../packages/finance-core/src/statement-coverage.ts';
 import { groupedLedgerPeriodEditRoot } from './analyzer-recognition-grouped-period-edit.ts';
+import { isIssuedRecognitionIndependentSegment } from './analyzer-recognition-branch-isolation.ts';
 import { isIssuedRecognitionLedgerHead, recognitionHasUnfilteredLedgerScope } from './analyzer-next-store.ts';
 import type { RecognitionLedgerHead } from './analyzer-next-store.ts';
 import { isRecognitionLedgerBank, readRecognitionLedgerRows, recognitionLedgerSumLabels } from './analyzer-recognition-read-contract.ts';
@@ -220,17 +221,20 @@ function boundaryUnique(day: string, zone: string, budget: RecognitionWorkBudget
  * operators (continuation conjunction, local prepositions and punctuation)
  * consume otherwise untagged text; this is a whole-turn grammar. */
 function parse(evidence: Evidence, today: string, budget: RecognitionWorkBudget, mode: 'standalone' | 'edit' | 'comparison_period' | 'category_groups' | 'observed' | 'fresh_metric' | 'output_choice',
-  segment?: RecognitionLedgerSegment, detachedQuotes:readonly Span[]=[], permitUnqualifiedCivilWindow=false, feeRoleConflict?:Span): ParsedTurn {
+  segment?: RecognitionLedgerSegment, detachedQuotes:readonly Span[]=[], permitUnqualifiedCivilWindow=false, feeRoleConflict?:Span,
+  separateSyntax=false): ParsedTurn {
   const { text } = evidence;
   const empty = { standalone: [], edits: [], periods: [], observed: [] };
   const begin = segment?.start ?? 0, limit = segment?.end ?? text.length;
-  // This leaf does not certify quoting/group scope. In particular a pair of
-  // delimiters outside the selected span can give the whole span another meaning.
-  if(evidence.incomplete.length||evidence.syntax.length!==detachedQuotes.length||evidence.syntax.some((token,i)=>{
+  const outside = (s: Span) => s.end <= begin || s.start >= limit;
+  // Only an issued top-level partition proves that syntax in another clause
+  // cannot enclose this range. Arbitrary substrings keep the stricter rule.
+  budget.tick(evidence.syntax.length);
+  const syntax=separateSyntax?evidence.syntax.filter(token=>!outside(token)):evidence.syntax;
+  if(evidence.incomplete.length||syntax.length!==detachedQuotes.length||syntax.some((token,i)=>{
     const quote=detachedQuotes[i];
     return !quote||token.kind!=='quote'||token.start!==quote.start||token.end!==quote.end||quote.start<limit&&quote.end>begin;
   }))return empty;
-  const outside = (s: Span) => s.end <= begin || s.start >= limit;
   const crosses = (s: Span) => s.start < begin || s.end > limit;
   const wordCounts = new Map<number, Evidence['wordNumbers'][number]>();
   for (const n of evidence.wordNumbers) {
@@ -841,7 +845,8 @@ export function bindRecognitionLedgerQuery(source: RecognitionExtractionSource, 
     if(grouped&&periodPolicy!==undefined&&periodPolicy!=='explicit_grouped_comparison'||
       periodPolicy==='explicit_grouped_comparison'&&!grouped)return unresolved('grouped_operand_not_supported');
     const matches = parse(source.evidence, today, budget, grouped?'category_groups':'standalone', segment, presentationEnvelope?.quote?[presentationEnvelope.quote]:undefined,
-      !grouped&&!segment&&!presentationEnvelope&&periodPolicy===undefined).standalone
+      !grouped&&!segment&&!presentationEnvelope&&periodPolicy===undefined,undefined,
+      !!segment&&isIssuedRecognitionIndependentSegment(segment,source)).standalone
       .filter(row => (periodPolicy === undefined || (periodPolicy === 'explicit_daily_comparison') === !!row.dailyDenominator) &&
         (!grouped && periodPolicy === undefined || !('month' in row.period))).map(row =>
       ({ ...row, period: standalonePeriod(row.period, today) }));
