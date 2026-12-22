@@ -55,15 +55,26 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   const ts=trim(0,text.length);
   const syntaxAt=(s:S)=>syntax.filter(x=>x.start<s.end&&x.end>s.start);
   const sections:RecognitionCalculatorSection[]=[],heads:S[]=[];
-  let start=ts.start,lastOwner:Owner='deposit';
+  const starts=new Map<number,{owner:Owner;end:number}>();
+  const quotes=syntax.filter(item=>item.kind==='quote');
   // A decimal point/comma or field separator does not create a new section.
   for(const x of lexical){
-   if(x.quoted||x.kind!=='operation'||x.key!=='percentage'&&x.key!=='savings_schedule')continue;
-   let before=x.start,after=x.end;while(before>start&&/\s/u.test(text[before-1]!))before--;while(after<ts.end&&/\s/u.test(text[after]!))after++;
-   if(!['.',';'].includes(text[before-1]??'')||text[after]!==':')continue;
+   budget.tick();
+   if(x.quoted)continue;
+   const native=x.kind==='operation'&&(x.key==='percentage'||x.key==='savings_schedule');
+   const namedFormula=x.kind==='action'&&x.key==='compute'&&quotes.some(q=>q.start>x.end&&q.start-x.end<=64&&
+    /^\s+[\p{L}]+(?: +[\p{L}]+)*\s+$/u.test(text.slice(x.end,q.start)));
+   if(!native&&!namedFormula)continue;
+   let before=x.start,after=x.end;while(before>ts.start&&/\s/u.test(text[before-1]!))before--;while(after<ts.end&&/\s/u.test(text[after]!))after++;
+   if(!['.',';'].includes(text[before-1]??'')||native&&text[after]!==':')continue;
+   starts.set(x.start,{owner:namedFormula?'financial_expression':x.key as Owner,end:namedFormula?after:after+1});
+  }
+  let start=ts.start,lastOwner:Owner='deposit';
+  for(const [at,next] of [...starts].sort(([a],[b])=>a-b)){
+   const before=trim(start,at).end;
    if(sections.length>=4)return null;
    const section=trim(start,before-1);if(section.start===section.end)return null;
-   sections.push({...section,owner:lastOwner});heads.push({start:x.start,end:after+1});start=x.start;lastOwner=x.key;
+   sections.push({...section,owner:lastOwner});heads.push({start:at,end:next.end});start=at;lastOwner=next.owner;
   }
   if(!sections.length)return null;
   const end=/[.!?]/u.test(text[ts.end-1]!)?trim(start,ts.end-1).end:ts.end;
@@ -88,9 +99,8 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   const p1=sections[0]!;
   const formula=syntaxAt(p1).length?bindRecognitionFormula(source,basis,budget,{...p1,id:'t1'}):null;
   // The existing two-section native calculator path keeps its own proof.
-  if(sections.length===2&&formula?.status!=='proven')return null;
-  if(formula&&formula.status!=='proven'||lexical.some(x=>x.quoted&&(formula?.status!=='proven'||x.start<p1.start||x.end>p1.end))||
-   syntax.some(x=>x.kind==='quote'&&(formula?.status!=='proven'||x.start<p1.start||x.end>p1.end)))return null;
+  if(sections.length===2&&formula?.status!=='proven'&&sections[1]?.owner!=='financial_expression')return null;
+  if(formula&&formula.status!=='proven')return null;
   const bound=formula?null:bindRecognitionCalculatorQuery(source,basis,budget,{...p1,id:'t1'});
   let p:JsonObject,rootOwner:Owner='deposit';
   if(formula?.status==='proven'){
@@ -122,6 +132,19 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   addNode(rootOwner,p);
   for(let i=1;i<sections.length;i++){
    const s=sections[i]!,owner=s.owner;
+   if(owner==='financial_expression'){
+    const pending:RecognitionSectionLink[]=[];
+    const proof=bindRecognitionFormula(source,basis,budget,{...s,id:'t'+(i+1)},(span,unit,index)=>{
+     const link=proveRecognitionSectionLink(source,sections,i,span,budget,{unit,index});
+     if(!link)return null;
+     pending.push(link);
+     return {ref:link.binding.producer,output:link.binding.output};
+    });
+    if(proof.status!=='proven'||!pending.length)return null;
+    obligations.push(...proof.obligations);links.push(...pending);
+    addNode(owner,proof.node.parameters!);
+    continue;
+   }
    if(owner!=='savings_schedule'&&owner!=='percentage')return null;const id='t'+(i+1);head(id,owner,heads[i-1]!);
    const from=heads[i-1]!.end,body=text.slice(from,s.end);
    const fields:S[]=[],params:JsonObject={};let at=from;
@@ -184,7 +207,9 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
    }
    addNode(owner,params);
   }
-  if(lexical.some(x=>(x.kind==='entity'||x.entityRef!==undefined)&&
+  const insideFormula=(x:S)=>sections.some(section=>section.owner==='financial_expression'&&x.start>=section.start&&x.end<=section.end);
+  if(lexical.some(x=>x.quoted&&!insideFormula(x))||syntax.some(x=>x.kind==='quote'&&!insideFormula(x))||
+   lexical.some(x=>(x.kind==='entity'||x.entityRef!==undefined)&&
    !links.some(l=>isStrictRecognitionMoneyOutputAnnotation(x,l.outputOccurrence))))return null;
   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:nodes.map((n,i)=>({id:n.id,...semanticSignature(sections[i]!.owner),parameters:n.parameters}))}));
   const hard={schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',presentation:'pass',effects:'pass'} as const;

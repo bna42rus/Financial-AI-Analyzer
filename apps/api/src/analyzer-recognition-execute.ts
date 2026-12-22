@@ -58,7 +58,7 @@ function need(value: unknown, code: string): asserts value {
 const own = Object.hasOwn;
 const unavailable = (reason: string): Unavailable => ({ quality: 'unavailable', reason });
 const executed = new WeakSet<SealedRecognitionPlan>();
-function putValue(step: JsonObject, path: RecognitionBinding['path'], value: JsonValue) {
+export function putRecognitionBoundValue(step: JsonObject, path: RecognitionBinding['path'], value: JsonValue) {
   let destination: JsonValue = step;
   for (const component of path.slice(0, -1)) {
     need(destination && typeof destination === 'object' && own(destination, component), 'ANALYZER_GRAPH_STALE_BINDING');
@@ -125,7 +125,7 @@ export async function executeRecognitionPlan(plan: SealedRecognitionPlan, ports:
         }
         need(own(materialized, 'value') && materialized.value !== undefined, 'ANALYZER_GRAPH_MATERIALIZATION_RECEIPT');
         if (binding.path[0] === 'variables') assertRecognitionDomain(materialized.value, budget);
-        putValue(material, binding.path, materialized.value);
+        putRecognitionBoundValue(material, binding.path, materialized.value);
         sources.push({ binding, receipt: source });
         metrics.materializations++;
       } catch (error) {

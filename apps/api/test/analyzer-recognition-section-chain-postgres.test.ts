@@ -431,6 +431,33 @@ test('HTTP executes the frozen typed opening, edit and named report return; malf
    }
   });
 
+  await t.test('bound formula variables and their downstream result survive signed replay',async()=>{
+   const graph=text.slice(0,text.indexOf('График накоплений'))+
+    'Рассчитай формулу «Поправка»: a-b+c; где a (капитал, рубли)=из раздела 1 (итог вклада) | '+
+    'b (доход, рубли)=из раздела 1 (начисленные проценты) | c (поправка, рубли)=123,45. '+
+    'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.';
+   const address='192.0.2.122',body={...await open(),id:randomUUID(),text:graph};
+   const observe=await beginLocalRecognitionHttpObservation(owner,actor,body);
+   const response=await call('/finance/analyzer-task',body,server,address);
+   assert.equal(response.statusCode,200,response.body);
+   const first=response.json(),sections=first.answer.report.sections;
+   assert.equal(first.result.status,'ok');assert.equal(first.result.understandingCalls,0);
+   assert.deepEqual(sections[1].calculation.input.formulaVariables.map((v:{value:string})=>v.value),['100000','0','123.45']);
+   assert.equal(sections[2].calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'1001235');
+   const capture=await observe(response,stages.get(body.id));
+   assert.equal(capture.financialBeforeHash,capture.financialAfterHash);
+   assert.deepEqual(capture.evidence.execution?.metrics,{invocations:3,materializations:3});
+   const revision={...body,id:randomUUID(),text:'В разделе 1: сумма вклада 200000 рублей'};
+   const edited=await call('/finance/analyzer-task',revision,server,address);
+   assert.equal(edited.statusCode,200,edited.body);
+   const changed=edited.json().answer.report.sections;
+   assert.deepEqual(changed[1].calculation.input.formulaVariables.map((v:{value:string})=>v.value),['200000','0','123.45']);
+   assert.equal(changed[2].calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'2001235');
+   const replay=await call('/finance/analyzer-task',revision,readerServer,address);
+   assert.equal(replay.statusCode,200,replay.body);
+   assert.deepEqual(replay.json().answer,edited.json().answer);
+  });
+
   const raced={...await open(),id:randomUUID(),text};
   assert.equal((await call('/finance/analyzer-task',raced)).statusCode,200);
   beforeCommit=async()=>{await owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('SYNTHETIC_TAMPER'::text)) WHERE user_id=$1 AND id=$2",[actor,raced.id]);};

@@ -80,9 +80,9 @@ function integerPower(r:Rat){if(!equalDim(r.dim,scalarDim)||r.n%r.d!==0n||abs(r.
 function exponentDimensions(base:Dim,k:bigint):Dim{const d=base.map(x=>x*Number(k)) as Dim;if(d.some(x=>Math.abs(x)>4))bad();return d;}
 /** Validate both branches dimensionally, but evaluate only the chosen one.
  * This allows a formula to explicitly guard an otherwise zero divisor. */
-function dimensions(node:Node,variables:Map<string,Rat>):Dim{
+function dimensions(node:Node,variables:ReadonlyMap<string,Dim>):Dim{
  if(node.kind==='number')return scalarDim;
- if(node.kind==='variable')return (variables.get(node.key)??bad()).dim;
+ if(node.kind==='variable')return variables.get(node.key)??bad();
  if(node.kind==='negate'||node.kind==='absolute')return dimensions(node.child,variables);
  const a=dimensions(node.left,variables),b=dimensions(node.right,variables);
  if(node.kind==='conditional'){
@@ -127,16 +127,19 @@ function evaluate(node:Node,variables:Map<string,Rat>):Rat{
  const sign=node.op==='*'?1:-1,dim=a.dim.map((v,i)=>v+sign*b.dim[i]!) as Dim;
  return node.op==='*'?rat(a.n*b.n,a.d*b.d,dim):rat(a.n*b.d,a.d*b.n,dim);
 }
-function provedDefinition(raw:unknown,parsed?:ReturnType<typeof parse>){
+function provedDefinition(raw:unknown,parsed?:ReturnType<typeof parse>,references?:ReadonlySet<string>){
  assertClosedSchema(raw,expressionSchema);const input=structuredClone(raw) as ExpressionInput;
  if(!input.formulaName.trim()||sanitizeText(input.formulaName)!==input.formulaName)bad();
- const {tree,keys}=parsed??parse(input.formulaExpression),vars=new Map<string,Rat>();
+ const {tree,keys}=parsed??parse(input.formulaExpression),vars=new Map<string,Rat>(),units=new Map<string,Dim>();
  for(const v of input.formulaVariables){
-  if(!keys.has(v.key)||vars.has(v.key)||!v.label.trim()||sanitizeText(v.label)!==v.label||v.value===undefined)return bad();
-  vars.set(v.key,numeric(v.value,v.unit));
+  if(!keys.has(v.key)||units.has(v.key)||!v.label.trim()||sanitizeText(v.label)!==v.label)return bad();
+  if(v.value===undefined){
+   if(!references?.has(v.key))return bad();
+  }else vars.set(v.key,numeric(v.value,v.unit));
+  units.set(v.key,dims[v.unit]);
  }
- if(vars.size!==keys.size)bad();
- const dimension=dimensions(tree,vars);
+ if(units.size!==keys.size)bad();
+ const dimension=dimensions(tree,units);
  const unit=(['money','monthly_money','months','count','number'] as const).find(u=>equalDim(dims[u],dimension));
  if(!unit||input.formulaOutput!==undefined&&unit!=='number')bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
  return {input,tree,vars,dimension,unit:unit!};
@@ -179,9 +182,10 @@ function valueLiteral(raw:string,unit:Unit,allowBare:boolean):string|null{
  else value=literal.replace(',','.');numeric(value,unit);return value;}catch{return null;}
 }
 type Span=Readonly<{start:number;end:number}>;
-type VariableAssignment=Readonly<{variable:FormulaVariable;spans:Readonly<Partial<Record<keyof FormulaVariable,Span>>>}>;
+type VariableAssignment=Readonly<{variable:FormulaVariable;spans:Readonly<Partial<Record<keyof FormulaVariable,Span>>>;reference?:true}>;
+type AllowReference=(variable:Readonly<Pick<FormulaVariable,'unit'|'key'>>,value:Span,position:number)=>boolean;
 function sourceSpan(indices:readonly [number,number],delta=0):Span {return {start:indices[0]+delta,end:indices[1]+delta};}
-function variableAssignments(raw:string,delta=0):VariableAssignment[]|null{
+function variableAssignments(raw:string,delta=0,allowReference?:AllowReference):VariableAssignment[]|null{
  const list=raw.split('|'),out:VariableAssignment[]=[];
  if(!list.length||list.length>16)return null;
  for(const part of list){
@@ -191,10 +195,12 @@ function variableAssignments(raw:string,delta=0):VariableAssignment[]|null{
   const unitName=foldSource(m[3]!);
   if(!Object.hasOwn(unitNames,unitName))return null;
   const unit=unitNames[unitName]!,value=m[4]?valueLiteral(m[4],unit,true):undefined;
-  if(value===null)return null;
-  out.push({variable:{key:m[1]!.toLowerCase(),label:foldSource(m[2]!),unit,...(value!==undefined?{value}:{})},
+  const key=m[1]!.toLowerCase(),valueSpan=m.indices![4]?sourceSpan(m.indices![4]!,delta):undefined;
+  const reference=value===null&&valueSpan&&allowReference?.({key,unit},valueSpan,out.length)===true;
+  if(value===null&&!reference)return null;
+  out.push({variable:{key,label:foldSource(m[2]!),unit,...(value!=null?{value}:{})},...(reference?{reference:true}:{}),
    spans:{key:sourceSpan(m.indices![1]!,delta),label:sourceSpan(m.indices![2]!,delta),unit:sourceSpan(m.indices![3]!,delta),
-    ...(m.indices![4]?{value:sourceSpan(m.indices![4]!,delta)}:{})}});
+    ...(valueSpan?{value:valueSpan}:{})}});
   delta+=part.length+1;
  }
  return new Set(out.map(v=>v.variable.key)).size===out.length?out:null;
@@ -205,10 +211,10 @@ function variablesLiteral(raw:string):FormulaVariable[]|null{
 // This is an explicit mathematical notation adapter, not an NL paraphrase.
 // The active binding and the existing draft use the same grammar/literal
 // conversion; only the former requires an arithmetic intent and all values.
-function formulaDefinition(raw:string){
+function formulaDefinition(raw:string,allowReference?:AllowReference){
  const match=/^\s*(?:((?:посчитай|рассчитай|вычисли|подсчитай)(?:те)?|посчитать|рассчитать|вычислить|подсчитать|объясни и посчитай|объясни и рассчитай)\s+)?(пользовательск(?:ая формула|ую формулу)|формул[ау]|мой показатель|мой коэффициент|показатель|коэффициент)\s+(["«“])([^"«»“”\r\n]{1,120})(["»”])\s*[:;]\s*(?:формула\s*[:=]?\s*)?([^;\r\n]{1,240});\s*(?:переменные|значения переменных|где)\s*[:=]?\s*([^;\r\n]+?)(?:;\s*результат (в процентах|числом))?\s*$/diu.exec(raw);
  if(!match||!['""','«»','“”'].includes(match[3]!+match[5]!))return null;
- const idx=match.indices!,assignments=variableAssignments(match[7]!,idx[7]![0]);if(!assignments)return null;
+ const idx=match.indices!,assignments=variableAssignments(match[7]!,idx[7]![0],allowReference);if(!assignments)return null;
  try{
   const parsed=parse(match[6]!),{keys,canonical}=parsed;
   if(assignments.some(v=>!keys.has(v.variable.key))||keys.size!==assignments.length)return null;
@@ -221,11 +227,12 @@ function formulaDefinition(raw:string){
 }
 /** Single complete definition and original-source spans. No arithmetic or
  * placeholder is executed: the native calculator owns that one operation. */
-export function proveExpressionDefinition(question:string){
- const definition=formulaDefinition(question.trimEnd().replace(/[.!?]+$/u,''));
+export function proveExpressionDefinition(question:string,allowReference?:AllowReference){
+ const definition=formulaDefinition(question.trimEnd().replace(/[.!?]+$/u,''),allowReference);
  if(!definition?.spans.intent)return null;
  const {parsed,...proof}=definition;
- try{provedDefinition(proof.input,parsed);return proof;}catch(error){if(error instanceof TypeError)return null;throw error;}
+ const references=allowReference?new Set(proof.assignments.filter(a=>a.reference).map(a=>a.variable.key)):undefined;
+ try{provedDefinition(proof.input,parsed,references);return proof;}catch(error){if(error instanceof TypeError)return null;throw error;}
 }
 export function expressionDraft(question:string):{kind:'financial_expression';values:Record<string,unknown>}|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim(),name=/^(?:посчитай|рассчитай|вычисли|объясни и посчитай) мой (?:коэффициент|показатель) ([\p{L}][\p{L} -]{0,119})$/u.exec(q);
@@ -265,7 +272,7 @@ function formulaRevision(q:string,known:Readonly<Record<string,unknown>>):Record
  // Even with missing values, the two branches must have compatible units.
  // Do not guess missing values or use a dummy value to validate arithmetic.
  try{
-  const units=new Map(variables.map(v=>[v.key,rat(1n,1n,dims[v.unit])]));
+  const units=new Map(variables.map(v=>[v.key,dims[v.unit]]));
   const dimension=dimensions(parsed.tree,units),output=values.formulaOutput??known.formulaOutput;
   if(!Object.values(dims).some(d=>equalDim(d,dimension))||output!==undefined&&!equalDim(dimension,scalarDim))return null;
  }catch{return null;}
@@ -395,10 +402,10 @@ export function sourceGroundedExpressionEdits(question:string,known:Readonly<Rec
   if(sanitizeText(x.formulaName)!==x.formulaName||!x.formulaName.trim())return false;
   const source=foldSource(question),literals=expressionLiterals(source),parsed=parse(x.formulaExpression);
   if(parsed.keys.size!==x.formulaVariables.length||new Set(x.formulaVariables.map(v=>v.key)).size!==x.formulaVariables.length||new Set(x.formulaVariables.map(v=>foldSource(v.label))).size!==x.formulaVariables.length)return false;
-  const unitMap=new Map<string,Rat>(),choices:number[][]=[];
+  const unitMap=new Map<string,Dim>(),choices:number[][]=[];
   for(const v of x.formulaVariables){
    if(!parsed.keys.has(v.key)||!v.label.trim()||sanitizeText(v.label)!==v.label||!sourceOccurrences(v.label,source).length)return false;
-   unitMap.set(v.key,rat(1n,1n,dims[v.unit]));
+   unitMap.set(v.key,dims[v.unit]);
    const matching=roleEvidence(v.label,source,literals).filter(i=>literals[i]!.unit===v.unit);
    if(v.value===undefined){if(matching.length)return false;continue;}
    const possible=matching.filter(i=>equalValue(literals[i]!.value,v.value!,v.unit));

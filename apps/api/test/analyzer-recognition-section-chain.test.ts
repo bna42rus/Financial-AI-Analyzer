@@ -86,6 +86,31 @@ test('only an exact nonnegative one-off RUB formula result can feed the register
   assert.equal(partial.metrics.materializations,0);
  }
 });
+test('a formula materializes multiple registered money facts into exact decimal variables',async()=>{
+ const text=frozen.slice(0,frozen.indexOf('График накоплений'))+
+  'Рассчитай формулу «Поправка»: a-b+c; где a (капитал, рубли)=из раздела 1 (итог вклада) | '+
+  'b (доход, рубли)=из раздела 1 (начисленные проценты) | c (поправка, рубли)=123,45. '+
+  'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.';
+ const g=await graph(text);
+ assert.deepEqual(g.plan.bindings.map(l=>[l.output,l.path]),[
+  ['deposit.ending',['inputs','formula.variables',0,'formula.variables.value']],
+  ['deposit.interest',['inputs','formula.variables',1,'formula.variables.value']],
+  ['financial_expression.formula_money',['inputs','scenario.base']],
+ ]);
+ const result=await executeRecognitionPlan(g.plan,g.run,budget());
+ assert.equal(result.status,'ok');assert.equal(getValue(result,'t3'),'1001235');
+ assert.deepEqual(result.metrics,{invocations:3,materializations:3});
+ const formula=result.outputs[1]?.outputs[0]?.fact;
+ assert.equal(formula?.quality,'exact');
+ assert.deepEqual((formula.value as {input:{formulaVariables:{value:string}[]}}).input.formulaVariables.map(v=>v.value),
+  ['100000','0','123.45']);
+ for(const wrong of [
+  text.replace('капитал, рубли','капитал, рублей в месяц'),
+  text.replace('из раздела 1 (итог вклада)','из раздела 2 (итог вклада)'),
+  text.replace('(итог вклада)','(ежемесячное пополнение)'),
+  text.replace('c (поправка, рубли)=123,45','c (поправка, рублей в месяц)=123,45'),
+ ])assert.equal(proveRecognitionSectionChain(issue(wrong),basis,budget()),null,wrong);
+});
 test('unproved, incompatible or unrelated financial text cannot become independent calculations by removing its reference',()=>{
  const bad=[
   ['из раздела 1','из раздела 0'],['из раздела 1','из раздела 2'],['из раздела 1','из раздела 3'],['из раздела 2','из раздела 8'],

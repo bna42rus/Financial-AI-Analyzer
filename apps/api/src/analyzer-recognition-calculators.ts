@@ -139,7 +139,7 @@ if (calculators.size !== recognitionCalculatorDescriptors().length) throw new Er
 
 const taxRulesExecutionKey='exec:compute:tax:tax_by_rules';
 export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget,
-  literalBranch?: 'explicit_tax_cap_rubles') {
+  literalBranch?: 'explicit_tax_cap_rubles'|'explicit_ruble_formula_variable') {
   const variant = calculators.get(executionKey)?.variants.get(variantId);
   if (!variant) return undefined;
   function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
@@ -163,6 +163,12 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
     choices.filter(s=>s.type==='explicit_null'&&s.role===path[2]).length===1?
     choices.filter(s=>s.type==='money'&&s.unit==='RUB'&&s.role===path[2]):choices;
   const slot = candidates[0];
+  if(literalBranch==='explicit_ruble_formula_variable'&&variantId==='registered'&&
+    executionKey==='exec:compute:financial_concept:financial_expression'&&path.length===3&&
+    path[0]==='formula.variables'&&Number.isSafeInteger(path[1])&&Number(path[1])>=0&&Number(path[1])<16&&
+    path[2]==='formula.variables.value'&&slot?.type==='dependent_decimal'&&slot.role===path[2]&&
+    slot.unitFromSibling==='formula.variables.unit'&&candidates.length===1)
+    return {slot,decode(value:JsonValue){return scalarCodec(slot)(minorToMajor(value),budget);}};
   if (!slot || !candidates.every(candidate => isDeepStrictEqual(candidate, slot)) ||
       !['money', 'percentage', 'integer'].includes(slot.type ?? '')) return undefined;
   return { slot, decode(value: JsonValue) { return scalarCodec(slot)(value, budget); } };

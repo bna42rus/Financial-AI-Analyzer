@@ -93,7 +93,7 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         return emit('unavailable');
       };
       const formula=sectionScope&&resolveRecognitionSectionFormula(execution,node?.variant);
-      const allowedFormula=sectionScope&&formula&&sources.length===0&&selected.has(recognitionResultKey)&&
+      const allowedFormula=sectionScope&&formula&&selected.has(recognitionResultKey)&&
         [...selected].every(key=>key===recognitionResultKey||key===recognitionSectionFormulaMoney)&&
         sectionScope.permit(step,sources,plan,selected);
       const capability = recognitionNativeCalculatorVariant(execution, node?.variant) ?? savingsScheduleFixture?.(execution, node?.variant) ??

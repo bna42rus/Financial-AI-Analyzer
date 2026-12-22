@@ -20,6 +20,8 @@ import type { JsonObject, JsonValue, RecognitionSemantic } from './analyzer-reco
 type Coverage=Parameters<typeof compareRecognitionCoverage>[0];
 type Obligation=Coverage['obligations'][number];
 type Span=Readonly<{start:number;end:number}>;
+type BoundFormulaVariable=Readonly<{ref:string;output:string}>;
+type BindFormulaVariable=(sourceValue:Span,unit:string,index:number)=>BoundFormulaVariable|null;
 type FormulaProof=Readonly<{status:'proven';mode:'standalone';frame:RecognitionSourceFrame;expectedTask:JsonObject;
   semantic:RecognitionSemantic;node:VerifiedRecognitionNode;obligations:readonly Obligation[]}>;
 type PlanProof=Parameters<typeof compileRecognitionPlan>[1];
@@ -60,7 +62,7 @@ function at(root:JsonObject,path:readonly (string|number)[]):JsonValue|undefined
  * the native expression grammar: they cannot authorize scope or resolve names
  * in accounts/ledger/history. No model edit is applied to any formula field. */
 export function bindRecognitionFormula(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
- extent?:Span&{id:string}){
+ extent?:Span&{id:string},bindVariable?:BindFormulaVariable){
   if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
     basis.registryVersion!==recognitionWire.registry.version||basis.registryHash!==recognitionWire.registryHash||
     !recognitionHasUnfilteredLedgerScope(basis))return unresolved('unavailable_formula_basis');
@@ -69,7 +71,12 @@ export function bindRecognitionFormula(source:RecognitionExtractionSource,basis:
     if(e.incomplete.length||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end>e.text.length||end<=start)
       return unresolved('unproved_formula_extent');
     budget.tick(end-start+e.lexical.length);
-    const definition=proveExpressionDefinition(e.text.slice(start,end));
+    const references=new Map<number,BoundFormulaVariable>();
+    const definition=proveExpressionDefinition(e.text.slice(start,end),bindVariable&&((variable,span,index)=>{
+      const link=bindVariable({start:start+span.start,end:start+span.end},variable.unit,index);
+      if(!link)return false;
+      references.set(index,link);return true;
+    }));
     const intent=definition?.spans.intent;
     // The local grammar supplies mathematical ownership; the active dictionary
     // must independently seal the exact arithmetic intent. A leading "объясни
@@ -89,16 +96,19 @@ export function bindRecognitionFormula(source:RecognitionExtractionSource,basis:
     add(['parameters',fields.name.key],input.formulaName,spans.name,fields.name.key);
     add(['parameters',fields.expression.key],input.formulaExpression,spans.expression,fields.expression.key);
     const variables:JsonObject[]=[];
-    for(const [index,{variable,spans}] of assignments.entries()){
+    for(const [index,{variable,spans,reference}] of assignments.entries()){
       const row:JsonObject={};
       for(const field of memberNames){
-        const span=spans[field], value=variable[field], member=members[field].key;
+        const span=spans[field], member=members[field].key;
+        const ref=reference&&field==='value'?references.get(index):undefined;
+        const value=ref?{...ref}:variable[field];
         if(!span||value===undefined)return unresolved('missing_formula_variable');
         // The native grammar has verified this decimal exactly. The C04
         // dependent-decimal wire codec requires its canonical non-padded form.
-        const canonical=field==='value'?value.replace(/(\.\d*?[1-9])0+$/u,'$1').replace(/\.0+$/u,'').replace(/^-0$/u,'0'):value;
+        const canonical=field==='value'&&typeof value==='string'?value.replace(/(\.\d*?[1-9])0+$/u,'$1').replace(/\.0+$/u,'').replace(/^-0$/u,'0'):value;
         row[member]=canonical;
-        add(['parameters',fields.list.key,index,member],canonical,span,member,field==='value'||field==='unit'?variable.unit:null);
+        add(['parameters',fields.list.key,index,member],canonical,span,member,field==='value'||field==='unit'?variable.unit:null,
+          ref?'reference':'parameter');
       }
       variables.push(row);
     }

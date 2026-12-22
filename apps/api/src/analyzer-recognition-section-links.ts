@@ -25,7 +25,7 @@ const destinations={
  savings_schedule:{role:'savings.initialCapital',labels:['начальная сумма','начальный капитал','имеющиеся накопления','уже накоплено'],flow:'stock'},
  percentage:{role:'scenario.base',labels:['сумма','базовая сумма','исходная сумма'],flow:'once_amount'},
 } as const;
-type Link=Readonly<{binding:RecognitionBinding;output:Output;destination:'savings.initialCapital'|'scenario.base';
+type Link=Readonly<{binding:RecognitionBinding;output:Output;destination:'savings.initialCapital'|'scenario.base'|'formula.variables.value';
  occurrence:Span;outputOccurrence:Span;consumerIndex:number;producerIndex:number;flow:'stock'|'once_amount'}>;
 const issued=new WeakMap<Link,RecognitionExtractionSource>();
 const fold=(s:string)=>s.toLocaleLowerCase('ru').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
@@ -35,7 +35,7 @@ const trim=(text:string,start:number,end:number)=>{while(start<end&&/\s/u.test(t
  * reference field, its named producer output and typed destination. This proves
  * one dependency, not the existence, completeness or authority of any node. */
 export function proveRecognitionSectionLink(source:RecognitionExtractionSource,sections:readonly Section[],
- consumerIndex:number,cell:Span,budget:RecognitionWorkBudget):Link|null{
+ consumerIndex:number,cell:Span,budget:RecognitionWorkBudget,variable?:Readonly<{index:number;unit:string}>):Link|null{
  try{
   if(!isIssuedRecognitionExtractionSource(source)||sections.length<2||sections.length>8||!Number.isInteger(consumerIndex)||
    consumerIndex<1||consumerIndex>=sections.length)return null;
@@ -44,15 +44,19 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
   if(sections.some((s,i)=>!Number.isSafeInteger(s.start)||!Number.isSafeInteger(s.end)||s.start<0||s.end>text.length||
     s.start>=s.end||i>0&&sections[i-1]!.end>=s.start))return null;
   const consumer=sections[consumerIndex]!;
-  if((consumer.owner!=='savings_schedule'&&consumer.owner!=='percentage')||!Number.isSafeInteger(cell.start)||!Number.isSafeInteger(cell.end)||
+  const formula=consumer.owner==='financial_expression'&&variable?.unit==='money'&&Number.isSafeInteger(variable.index);
+  const destination=consumer.owner==='savings_schedule'||consumer.owner==='percentage'?destinations[consumer.owner]:null;
+  if(!(formula||destination&&!variable)||!Number.isSafeInteger(cell.start)||!Number.isSafeInteger(cell.end)||
      cell.start<consumer.start||cell.end>consumer.end||cell.start>=cell.end)return null;
   const raw=text.slice(cell.start,cell.end);
-  const m=/^\s*(?<label>[\p{L}]+(?:\s+[\p{L}]+)*?)\s*(?::|=|\s)\s*(?<selector>из\s+раздела\s+(?<index>[1-8]))\s*\(\s*(?<output>[^()]+?)\s*\)\s*$/diu.exec(raw);
+  const selector=String.raw`(?<selector>из\s+раздела\s+(?<index>[1-8]))\s*\(\s*(?<output>[^()]+?)\s*\)\s*$`;
+  const prefix=destination?String.raw`(?<label>[\p{L}]+(?:\s+[\p{L}]+)*?)\s*(?::|=|\s)\s*`:'';
+  const m=new RegExp(String.raw`^\s*`+prefix+selector,'diu').exec(raw);
   if(!m?.indices?.groups)return null;
   const part=(key:string)=>{const [a,b]=m.indices!.groups![key]!;return {start:cell.start+a,end:cell.start+b};};
   const producerIndex=Number(m.groups!.index)-1;if(producerIndex>=consumerIndex)return null;
-  const sourceOwner=sections[producerIndex]!.owner,destination=destinations[consumer.owner];
-  if(!(destination.labels as readonly string[]).includes(fold(m.groups!.label!)))return null;
+  const sourceOwner=sections[producerIndex]!.owner;
+  if(destination&&!(destination.labels as readonly string[]).includes(fold(m.groups!.label!)))return null;
   const out=part('output'),keys=new Set(lexical.filter(x=>x.kind==='output'&&x.start===out.start&&x.end===out.end&&!x.quoted).map(x=>x.key));
   const candidates=outputs.filter(x=>x.owner===sourceOwner&&keys.has(x.semantic));if(candidates.length!==1)return null;
   const covered=syntax.filter(x=>x.start<cell.end&&x.end>cell.start);
@@ -60,13 +64,17 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
     text.slice(covered[0]!.start,covered[0]!.end)!=='('||text.slice(covered[1]!.start,covered[1]!.end)!==')')return null;
   if(lexical.some(x=>(x.kind==='entity'||x.entityRef!==undefined)&&x.start<cell.end&&x.end>cell.start&&
     !isStrictRecognitionMoneyOutputAnnotation(x,out)))return null;
-  const role=destination.role,slot=recognitionCalculatorSlot(recognitionExecutionKey(recognitionLeafSignature(consumer.owner)),'registered',[role],budget)?.slot;
-  if(slot?.role!==role||slot.type!=='money'||slot.unit!=='RUB')return null;
+  const role=destination?.role??'formula.variables.value';
+  const path=destination?[role]:['formula.variables',variable!.index,role];
+  const slot=recognitionCalculatorSlot(recognitionExecutionKey(recognitionLeafSignature(consumer.owner)),'registered',path,budget,
+   formula?'explicit_ruble_formula_variable':undefined)?.slot;
+  if(slot?.role!==role||(!formula&&(slot.type!=='money'||slot.unit!=='RUB')))return null;
   const output=candidates[0]!,occurrence=trim(text,cell.start,cell.end);
   const link:Link=freezeRecognitionValue({binding:{producer:'t'+(producerIndex+1),consumer:'t'+(consumerIndex+1),
-   output:output.wire,path:['inputs',role],proof:{version:'same-turn-section-money/1',sourceDigest:source.frame.sourceDigest,
+   output:output.wire,path:['inputs',...path],proof:{version:'same-turn-section-money/1',sourceDigest:source.frame.sourceDigest,
     basisDigest:source.frame.basisDigest,sourceSection:producerIndex+1,sourceOutput:out,selector:part('selector'),
-    destinationLabel:part('label'),unit:'RUB',flow:output.flow}},output,destination:role,flow:destination.flow,producerIndex,consumerIndex,occurrence,outputOccurrence:out});
+    ...(formula?{formulaVariable:variable!.index}:{destinationLabel:part('label')}),unit:'RUB',flow:output.flow}},
+   output,destination:role,flow:destination?.flow??'once_amount',producerIndex,consumerIndex,occurrence,outputOccurrence:out});
   issued.set(link,source);return link;
  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }

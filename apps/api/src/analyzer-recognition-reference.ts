@@ -36,6 +36,7 @@ type Destination = Snapshot & Readonly<{
   slotFlowProved?: boolean;
   basis?: string;
   sameSourceSchedule?: boolean;
+  explicitRubleFormulaVariable?:true;
 }>;
 type Witness = Readonly<{
   producer: string;
@@ -59,20 +60,22 @@ export function bindRecognitionScalar(source: Producer, destination: Destination
       source.scope !== destination.sourceScope || source.producer !== proof.producer ||
       source.output !== proof.output || destination.occurrence !== proof.consumer) return reject('source_binding');
   if (!destination.branchResolved) return reject('unresolved_branch');
-  const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget);
+  const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
+    destination.explicitRubleFormulaVariable?'explicit_ruble_formula_variable':undefined);
   if (!registered) return reject('unknown_or_ambiguous_destination');
   const { slot } = registered;
   if (!destination.hypothesis) return reject('actual_or_effect_destination');
   if (!source.knownOutputType || !proof.provenanceCompatible || !knownFlows.has(source.flow)) return reject('unknown_output_or_scope');
   if (source.role !== slot.role && !proof.explicitHypotheticalAssignment) return reject('role_assignment');
-  if (slot.type === 'money') {
-    if (source.dimension !== 'money' || slot.unit !== 'RUB' || source.currency !== slot.unit) return reject('currency_or_dimension');
+  const formulaMoney=destination.explicitRubleFormulaVariable&&slot.type==='dependent_decimal';
+  if (slot.type === 'money'||formulaMoney) {
+    if (source.dimension !== 'money' || (!formulaMoney&&slot.unit !== 'RUB') || source.currency !== 'RUB') return reject('currency_or_dimension');
     const targetFlow = destination.flow;
     if (!targetFlow || !destination.slotFlowProved) return reject('unresolved_destination_cadence');
     // Registry semantics do not come from labels supplied by either end of a
     // transfer. Finite slots accept no rate, even when both receipts call it
     // the same rate. A new cadence must be explicitly supported here.
-    if (!(slot.cadence === 'month' ? targetFlow === 'monthly_rate' :
+    if (!(formulaMoney?targetFlow==='once_amount':slot.cadence === 'month' ? targetFlow === 'monthly_rate' :
           slot.cadence === 'specified_by_slot' && finite.has(targetFlow))) return reject('schema_cadence');
     if (source.flow !== targetFlow && !(proof.explicitHypotheticalAssignment && finite.has(source.flow) && finite.has(targetFlow))) {
       return reject('cadence_change');
