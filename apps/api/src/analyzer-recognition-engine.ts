@@ -490,7 +490,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         '. В расчёте календарных дней: '+display.analysis.calendarDays+
         (fact.quality==='partial'?'. Полнота выписок не подтверждена.':'. Сверено по известным счетам.') } };
   }
-  const native = ((proof.mode === 'hypothetical_savings_schedule' || proof.mode === 'savings_target_edit') && singleton || proof.mode==='section_chain'&&!singleton) && fact.provenance.owner === 'savings_schedule'
+  const native = (proof.mode === 'hypothetical_savings_schedule' || proof.mode === 'savings_target_edit' && singleton ||
+    proof.mode==='section_chain'&&!singleton) && fact.provenance.owner === 'savings_schedule'
     ? recognitionSavingsScheduleFixtureCapability()
     : typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
   const formula = fact.provenance.owner === formulaOwner;
@@ -991,6 +992,13 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const calculatorLeaves = new Map<string,PositiveCalculatorProof>();
         const formulaLeaves = new Map<string,PositiveFormulaProof>();
         const bindLeaf = (span: Segment) => {
+          if(runtime.writeSavingsSchedule===true&&freshSchedule&&issuedSource.evidence.lexical.some(token=>{
+            budget.tick();
+            return token.kind==='operation'&&token.key==='savings_schedule'&&token.start>=span.start&&token.end<=span.end;
+          })){
+            const proven=proveRecognitionSavingsScheduleSource(issuedSource,frame.basis,budget,span);
+            if(proven)return proven;
+          }
           if(issuedSource.evidence.syntax.length){
             const formula=bindRecognitionFormula(issuedSource,frame.basis,budget,span);
             if(formula.status==='proven'){
@@ -1093,10 +1101,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         } else if (segments) {
           const bound = segments.map(span => bindLeaf(span));
           const wholeGroup=bound.every((p,i):p is NonNullable<typeof p>=>!!p&&p.node.id===segments[i]!.id);
-          if(wholeGroup&&formulaLeaves.size&&bound.every(p=>formulaLeaves.has(p.node.id)||calculatorLeaves.has(p.node.id))){
+          const scopedCalculation=!!formulaLeaves.size||bound.some(p=>p?.mode==='hypothetical_savings_schedule');
+          if(wholeGroup&&scopedCalculation&&bound.every(p=>p.mode==='hypothetical_savings_schedule'||
+            formulaLeaves.has(p.node.id)||calculatorLeaves.has(p.node.id))){
             proofs=bound;
-            formulaPorts=recognitionFormulaPorts([...formulaLeaves.values()],bound.map(p=>p.node));
-          }else if(wholeGroup&&!issuedSource.evidence.syntax.length)proofs=bound;
+            if(formulaLeaves.size)formulaPorts=recognitionFormulaPorts([...formulaLeaves.values()],bound.map(p=>p.node));
+          }else if(wholeGroup&&!scopedCalculation&&!issuedSource.evidence.syntax.length)proofs=bound;
           // Keep this mixed mode data-agnostic: ledger/linked execution
           // has additional lineage and rendering contracts, not defaults.
           else if(!issuedSource.evidence.syntax.length&&bound.every((p,i)=>!p||p===calculatorLeaves.get(segments[i]!.id))){
@@ -1346,7 +1356,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             descriptor.adapter === 'purchase_analysis' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
           !!sectionChain && !!resolveRecognitionSavingsScheduleFixture(descriptor,node.variant) ||
-          (proofs.length === 1 && (proofs[0]!.mode === 'hypothetical_savings_schedule' || proofs[0]!.mode === 'savings_target_edit')) &&
+          proofs.some(p=>p.node.id===node.id&&(p.mode==='hypothetical_savings_schedule'||p.mode==='savings_target_edit')) &&
             !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&
             descriptor.owner === formulaOwner && !!(registeredGraphPorts||formulaPorts)) &&
@@ -1569,7 +1579,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       } else answer=answerFrom(staged,dispatched,proofs);
       // Fail closed rather than guarantee a replayable partial or secondary
       // output for this lane. The ordinary store still checks its live CAS.
-      if ((savingsScheduleFixtureSelected || proofs[0]?.mode==='hypothetical_savings_schedule') &&
+      if ((savingsScheduleFixtureSelected || proofs.length===1&&proofs[0]!.mode==='hypothetical_savings_schedule') &&
           (dispatched || transactions.size || files.size || (proofs.length &&
            (!sourceProofCurrent() || plan?.bindings.length !== 0 || staged.execution?.status !== 'ok' ||
             staged.execution.metrics.invocations !== 1 || staged.execution.metrics.materializations !== 0 ||

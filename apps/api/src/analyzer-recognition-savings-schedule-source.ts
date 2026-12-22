@@ -119,17 +119,23 @@ export function parseRecognitionSavingsScheduleAdditions(source:RecognitionExtra
 /** Whole closed hypothetical task, no lookup, current account, actual
  * settlement, Ref, omitted opening balance or assumed recurring additions.
  * Only explicit unique month positions inherit the end-of-month header. */
-export function proveRecognitionSavingsScheduleSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+export function proveRecognitionSavingsScheduleSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
+ extent?:Span&{id:string}){
  if(!isIssuedRecognitionExtractionSource(source)||basis.registryVersion!==recognitionWire.registry.version||
    basis.registryHash!==recognitionWire.registryHash||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
    source.frame.basisDigest!==recognitionDigest(basis))return null;
  try{
   const {text,syntax,lexical,incomplete}=source.evidence;
-  if(incomplete.length||syntax.length||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(text))return null;
-  budget.tick(text.length+lexical.length);
-  if(lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
-  const {value,spans}=foldRecognitionText(text),head=titles.exec(value);
+  const {start,end:extentEnd,id}=extent??{start:0,end:text.length,id:'calculator'};
+  if(incomplete.length||!Number.isSafeInteger(start)||!Number.isSafeInteger(extentEnd)||start<0||extentEnd>text.length||extentEnd<=start)return null;
+  const overlaps=(span:Span)=>span.start<extentEnd&&span.end>start;
+  const clause=text.slice(start,extentEnd);
+  budget.tick(clause.length+syntax.length+lexical.length);
+  if(syntax.some(overlaps)||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(clause)||
+    lexical.some(x=>overlaps(x)&&(x.quoted||x.kind==='entity'||x.entityRef!==undefined)))return null;
+  const folded=foldRecognitionText(clause),{value}=folded,head=titles.exec(value);
   if(!head?.indices?.groups)return null;
+  const spans=start===0?folded.spans:folded.spans.map(span=>({start:start+span.start,end:start+span.end}));
   const physical=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
   const owner=physical(...head.indices.groups.owner!);
   if(!lexical.some(x=>x.kind==='operation'&&x.key===leaf.operation&&x.start===owner.start&&x.end===owner.end))return null;
@@ -181,8 +187,8 @@ export function proveRecognitionSavingsScheduleSource(source:RecognitionExtracti
   const {rows,additions}=parsed;
   const parameters:JsonObject={'savings.initialCapital':initial.literal.normalizedValue,'savings.annualRate':rate.literal.normalizedValue,
     'savings.months':term.literal.normalizedValue,...(target?{'savings.target':target.literal.normalizedValue}:{}),'savings.additions':additions};
-  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id:'calculator',...leaf,parameters}]}));
-  const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant,proof:'true',parameters,requestedOutputs:[recognitionResultKey]};
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id,...leaf,parameters}]}));
+  const node:VerifiedRecognitionNode={id,...leaf,visible:true,variant,proof:'true',parameters,requestedOutputs:[recognitionResultKey]};
   const intent=head.indices.groups.verb?physical(...head.indices.groups.verb):owner;
   const obligations:Obligation[]=[];
   const add=(path:readonly (string|number)[],normalized:JsonValue,span:Span,role:string,unit:string|null=null,

@@ -1830,6 +1830,47 @@ test('independent typed formulas and native calculations share a sealed report w
   }
 });
 
+test('modeled savings schedules compose with formulas and other native calculators in one current report',async t=>{
+  const {deterministicRecognitionOperations}=await import('../src/analyzer-next-store.ts');
+  const a=await cashViewActor('independent-schedules');
+  const server=await createServer({...config,analyzerNextEmails:[a.user+'@example.test']},
+    createRecognitionHttpTestRuntime(undefined,undefined,rememberStages,deterministicRecognitionOperations));
+  t.after(()=>server.close());
+  const before=await financeHash(a.user),calls=[legacyCalls,mockCalls];
+  const schedule='График накоплений: начальная сумма 10000 рублей; срок 4 месяца; цель 50000 рублей; ставка 0%; '+
+    'пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей';
+  const percent='Рассчитай 12% от 100 рублей';
+  const formula=explicitFormula('Проверка','a*2','a (вклад, рубли)=100,11');
+  for(const [text,kinds] of [
+    [schedule+parallel+percent,['savings_schedule','percentage']],
+    [[formula,schedule,percent].join(parallel),['financial_expression','savings_schedule','percentage']],
+    [schedule+parallel+schedule.replace('начальная сумма 10000','начальная сумма 20000'),['savings_schedule','savings_schedule']],
+  ] as const){
+    const {requestBody,reply,artifacts}=await checkedLocal(text,0,{...a,server});
+    assert.equal(reply.result.status,'ok');
+    const sections=reply.answer.report.sections as readonly ReportSection[];
+    assert.deepEqual(sections.map(s=>s.calculation?.kind),kinds);
+    const schedules=sections.flatMap(s=>s.calculation?.kind==='savings_schedule'?[s.calculation]:[]);
+    assert.deepEqual(schedules.map(s=>s.metrics.find(m=>m.metricId==='ending')?.value),
+      schedules.length===1?['5000000']:['5000000','6000000']);
+    assert.deepEqual(artifacts.evidence.plan!.bindings,[]);
+    assert.deepEqual(artifacts.evidence.execution!.metrics,{invocations:kinds.length,materializations:0});
+    assert.equal(await reservations(requestBody.id),0);
+    const reopened=await route(server,requestBody,a.cookie);
+    assert.deepEqual(reopened.json().answer,reply.answer);
+  }
+  for(const text of [schedule+parallel+'переведи деньги',
+    [formula,schedule.replace('4:10000 рублей','2:10000 рублей')].join(parallel),
+    schedule+'; затем используй итог графика в другом расчёте']){
+    const body=await request(server,text,a.cookie,a.generation),reply=await route(server,body,a.cookie);
+    assert.equal(reply.statusCode,200,reply.body);
+    assert.equal(reply.json().result.planDigest,null,text);
+    assert.equal(await reservations(body.id),0);
+  }
+  assert.deepEqual([legacyCalls,mockCalls],calls);
+  assert.equal(await financeHash(a.user),before);
+});
+
 test('formula without a mathematically defined value has a verified unavailable result, never a zero value or materializable output', async () => {
   const revision = await ensureUnfilteredRecognitionScope();
   const source = explicitFormula('Отношение', 'a/b', 'a (капитал, рубли)=100 | b (лимит, рубли)=0');
