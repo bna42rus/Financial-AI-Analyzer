@@ -790,7 +790,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  };
  const current=async(db:PoolClient)=>{
   await authorize(db);
-  if(writesUnifiedLedgerComparisonViews&&!await recognitionProtectedLedgerDatabaseCurrent(db,userId))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  if(writesUnifiedLedgerComparisonViews&&!await recognitionProtectedLedgerDatabaseCurrent(db,userId,
+   applicationArchive?{archive:applicationArchive,binding:deterministicBinding}:undefined))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const workspace=await prepareFinance(db,userId);
   if(deterministic)await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
   const chat=(await db.query<{epoch:string;erasureRevision:string}>(

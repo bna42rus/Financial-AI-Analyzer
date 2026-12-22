@@ -938,7 +938,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const readPublication=async(db:PoolClient,row:Parameters<typeof readRawPublication>[1]):Promise<Awaited<ReturnType<typeof readRawPublication>>>=>{
   const verified=await readRawPublication(db,row);
-  if(unifiedComparisonViewsEnabled&&!verified.expected.protectedLedgerView){
+  if(unifiedComparisonViewsEnabled&&!verified.expected.protectedLedgerView&&(!applicationComparison()||verified.expected.protectedComparisonFreshTopic)){
    // Native ledger receipts keep their existing signed shape. Do not let
    // an unmarked but unrelated authenticated receipt acquire this mode
    // through the general fallback or through a new parse of replay text.
@@ -1183,7 +1183,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);
   const exactTotal=view==='ledger_total_operations'&&parent?protectedLedgerTotalOrigin(parent):null;
   try{return await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget,exactTotal,
-   view===recognitionProtectedCategoryHistoryView&&parent?()=>authorizeCategoryHistoryPair(db,source,basis,parent,budget,readback,successor):undefined);}
+   view===recognitionProtectedCategoryHistoryView&&parent?()=>authorizeCategoryHistoryPair(db,source,basis,parent,budget,readback,successor):undefined,
+   applicationComparison()?{archive:calendarTrust,binding:activeDeterministicBinding}:undefined);}
   catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
  };
  const prepareLedgerView=(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,

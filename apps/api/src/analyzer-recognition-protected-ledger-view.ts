@@ -1,3 +1,4 @@
+import {recognitionApplicationArchiveDatabase} from './analyzer-recognition-deterministic-runtime.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import type {PoolClient} from 'pg';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -190,22 +191,25 @@ const rubles=(minor:string)=>{
 const reportRows=(rows:readonly Readonly<{day:string;contributionMinor:string}>[])=>
  rows.map(row=>`${row.day}: ${rubles(row.contributionMinor)}`);
 
-export async function recognitionProtectedLedgerDatabaseCurrent(db:PoolClient,ownerId:string){
- const allowed=await db.query<{ok:boolean}>(`SELECT current_database() ~ '^finance_security_test_[0-9a-f]{16}$'
+type ApplicationSource=Readonly<{archive:unknown;binding:unknown}>;
+export async function recognitionProtectedLedgerDatabaseCurrent(db:PoolClient,ownerId:string,source?:ApplicationSource){
+ const name=source&&recognitionApplicationArchiveDatabase(source.binding,source.archive);
+ if(source&&!name)return false;
+ const allowed=await db.query<{ok:boolean}>(`SELECT ${name?'current_database()=$2':"current_database() ~ '^finance_security_test_[0-9a-f]{16}$'"}
   AND current_user='finance_api' AND session_user='finance_api' AND current_setting('app.user_id',true)=$1
-  AND ${recognitionLocalConnectionSql} AS ok`,[ownerId]);
+  AND ${recognitionLocalConnectionSql} AS ok`,name?[ownerId,name]:[ownerId]);
  return allowed.rows[0]?.ok===true;
 }
 
 export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionProtectedLedgerView,source:RecognitionExtractionSource,
  basis:JsonObject,trust:WindowTrust,parent:Parent|null,budget:RecognitionWorkBudget,
- exactTotal:ProtectedLedgerTotalOrigin|null,historyGrant?:()=>Promise<RecognitionAuthorizedCategoryHistoryPair|null>):Promise<PreparedProtectedLedgerView|null>{
+ exactTotal:ProtectedLedgerTotalOrigin|null,historyGrant?:()=>Promise<RecognitionAuthorizedCategoryHistoryPair|null>,application?:ApplicationSource):Promise<PreparedProtectedLedgerView|null>{
  const {ownerId,generation,timezone,asOf}=basis;
  if(!trust||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
    basis.protectedLedgerView!==view||basis.certificate!==recognitionDigest(null)||basis.globalScope!=='unfiltered'||
    !recognitionHasUnfilteredLedgerScope(basis)||typeof ownerId!=='string'||typeof generation!=='string'||
    typeof timezone!=='string'||typeof asOf!=='string')return null;
- if(!await recognitionProtectedLedgerDatabaseCurrent(db,ownerId))return null;
+ if(!await recognitionProtectedLedgerDatabaseCurrent(db,ownerId,application))return null;
  const ledger:Pick<NextRecognitionPublicationContext,'basis'|'within'|'readExactLedgerCalendar'>={basis,within:run=>run(db),
   readExactLedgerCalendar:(connection,range,dataset,declared)=>readExactRecognitionCalendarWindow(connection,
    {ownerId,generation,timezone,asOf},range,trust,dataset,declared)};

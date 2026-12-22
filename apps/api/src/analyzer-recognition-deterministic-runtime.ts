@@ -3,7 +3,8 @@ import {isDeepStrictEqual as same} from 'node:util';
 import type {Config} from './types.ts';
 import type {SyntheticCandidateSettings} from './analyzer-recognition-synthetic-candidate-policy.ts';
 import {hasCustomerAnalyzerEntitlement} from './analyzer-access.ts';
-import {isOperatorStatementArchive,operatorStatementArchiveAllowsOwner,operatorStatementArchiveBinding,type OperatorStatementArchive} from './analyzer-statement-source-archive.ts';
+import type {OperatorStatementArchive} from './analyzer-statement-source-archive.ts';
+type ArchiveModule=typeof import('./analyzer-statement-source-archive.ts');
 import {assertRecognitionLocalComposition,isRecognitionLocalDatabase,matchesRecognitionLocalPool,recognitionLocalConnectionSql} from './analyzer-recognition-local-policy.ts';
 import {HttpError} from './types.ts';
 
@@ -33,31 +34,35 @@ export async function issueRecognitionDeterministicRuntime(pool:Pool,expectedDat
 }
 
 type ApplicationBinding=Readonly<{deterministicRecognition:typeof recognitionApplicationVersion;archiveProfile:string}>;
-const applications=new WeakMap<RecognitionDeterministicRuntime,{archive:OperatorStatementArchive;binding:ApplicationBinding}>();
+const applications=new WeakMap<RecognitionDeterministicRuntime,{archive:OperatorStatementArchive;binding:ApplicationBinding;live:ArchiveModule['isOperatorStatementArchive'];owner:ArchiveModule['operatorStatementArchiveAllowsOwner']}>();
 const applicationBindings=new WeakMap<ApplicationBinding,RecognitionDeterministicRuntime>();
 const archivePools=new WeakMap<OperatorStatementArchive,Pool>();
 /** Explicit application composition. No HTTP, environment switch, provider,
  * in-memory calendar, seeded text or task ID can confer statement authority. */
 export async function issueRecognitionApplicationRuntime(config:Config,archive:OperatorStatementArchive):Promise<RecognitionDeterministicRuntime>{
  assertRecognitionLocalComposition(config);
+ const {isOperatorStatementArchive,operatorStatementArchiveAllowsOwner,operatorStatementArchiveBinding}=await import('./analyzer-statement-source-archive.ts');
  if(!isOperatorStatementArchive(archive))throw new TypeError('ANALYZER_APPLICATION_ARCHIVE_DENIED');
  const pool=config.pool,database=await verifyRecognitionDeterministicPool(pool);
  const profile=operatorStatementArchiveBinding(archive);
  if(!profile||archivePools.has(archive)&&archivePools.get(archive)!==pool)throw new TypeError('ANALYZER_APPLICATION_ARCHIVE_DENIED');
  const binding=Object.freeze({deterministicRecognition:recognitionApplicationVersion,archiveProfile:profile});
  const runtime=Object.freeze({pool,database,version:recognitionApplicationVersion});
- archivePools.set(archive,pool);applications.set(runtime,{archive,binding});applicationBindings.set(binding,runtime);active.add(runtime);
+ archivePools.set(archive,pool);applications.set(runtime,{archive,binding,live:isOperatorStatementArchive,owner:operatorStatementArchiveAllowsOwner});applicationBindings.set(binding,runtime);active.add(runtime);
  return runtime;
 }
 export function readRecognitionApplicationArchive(runtime:unknown,pool:Pool):OperatorStatementArchive|undefined{
  if(!isRecognitionDeterministicRuntime(runtime,pool))return undefined;
- const a=applications.get(runtime);return a&&isOperatorStatementArchive(a.archive)&&archivePools.get(a.archive)===pool?a.archive:undefined;
+ const a=applications.get(runtime);return a&&a.live(a.archive)&&archivePools.get(a.archive)===pool?a.archive:undefined;
 }
 export function isRecognitionApplicationRuntime(runtime:unknown,pool:Pool):boolean{return !!readRecognitionApplicationArchive(runtime,pool);}
-export function isRecognitionApplicationArchiveBinding(binding:unknown,archive:unknown):boolean{
- if(!binding||typeof binding!=='object'||!isOperatorStatementArchive(archive))return false;
+export function recognitionApplicationArchiveDatabase(binding:unknown,archive:unknown):string|undefined{
+ if(!binding||typeof binding!=='object'||!archive)return undefined;
  const runtime=applicationBindings.get(binding as ApplicationBinding);
- return !!runtime&&readRecognitionApplicationArchive(runtime,runtime.pool)===archive;
+ return runtime&&readRecognitionApplicationArchive(runtime,runtime.pool)===archive?runtime.database:undefined;
+}
+export function isRecognitionApplicationArchiveBinding(binding:unknown,archive:unknown):boolean{
+ return recognitionApplicationArchiveDatabase(binding,archive)!==undefined;
 }
 
 async function verifyRecognitionDeterministicPool(pool:Pool,expectedDatabase?:string){
@@ -118,13 +123,13 @@ export async function requireDeterministicRecognitionAccess(db:PoolClient,runtim
  userId:string):Promise<void>{
  if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
  const application=readRecognitionApplicationArchive(runtime,pool);
- if(runtime.version===recognitionApplicationVersion&&(!application||!operatorStatementArchiveAllowsOwner(application,userId)))
+ if(runtime.version===recognitionApplicationVersion&&(!application||!applications.get(runtime)?.owner(application,userId)))
   throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
  const candidate=syntheticCandidates.get(runtime);
  if(runtime.version===recognitionSyntheticCandidateVersion&&(!candidate||!await candidate.verify(db,candidate.permit,userId)))
   throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
  if(!await hasCustomerAnalyzerEntitlement(db,userId,runtime.database))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
- if(!isRecognitionDeterministicRuntime(runtime,pool)||application&&!isOperatorStatementArchive(application)||candidate&&Date.now()>=candidate.permit.validUntilMs)throw new HttpError(503,'AI_UNAVAILABLE');
+ if(!isRecognitionDeterministicRuntime(runtime,pool)||application&&readRecognitionApplicationArchive(runtime,pool)!==application||candidate&&Date.now()>=candidate.permit.validUntilMs)throw new HttpError(503,'AI_UNAVAILABLE');
 }
 export const deterministicRecognitionBinding=Object.freeze({deterministicRecognition:deterministicRecognitionVersion});
 

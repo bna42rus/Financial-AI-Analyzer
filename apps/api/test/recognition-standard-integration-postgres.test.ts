@@ -111,6 +111,13 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
   assert.deepEqual(comparison.receipt.calls,[]);assert.doesNotMatch(comparison.answer.text,protectedAmounts);
   await shown(two,display);const outsider=await state(two,foreignCookie);
   assert.ok([403,404].includes(outsider.status));assert.doesNotMatch(JSON.stringify(outsider.value),protectedAmounts);
+  const literal=await fresh('14,5% от 2 310 рублей. Что это даст в рублях?');
+  const literalAnswer=answer(await send(paths.task,literal),literal.id,'ok');
+  const calc=asRecord(literalAnswer.calculation);assert.equal(calc.kind,'percentage');
+  assert.deepEqual(calc.input,{kind:'percentage',baseRubles:'2310',percent:'14.5'});
+  const share=asArray(calc.metrics).map(asRecord).find(m=>m.metricId==='share');assert.ok(share);assert.equal(share.value,'33495');
+  await shown(literal,asString(literalAnswer.text));const literalRow=await record(literal.id);
+  assert.deepEqual(literalRow.receipt.calls,[]);assert.deepEqual(literalRow.files,[]);assert.deepEqual(literalRow.operations,[]);
   const feb=await fresh('Покажи сумму расходов за февраль 2024 года');
   const uncovered=await send(paths.task,feb);
   if(uncovered.status===200){
@@ -119,6 +126,17 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
    assert.ok(a.analysis===undefined||asRecord(a.analysis).value==null,'absence of the entire month is not a measured zero');
    assert.doesNotMatch(asString(a.text),/\d[\d\s,.]*₽/u);
   }else assert.ok([403,409,422].includes(uncovered.status),'only explicit unavailability is allowed, not an infrastructure error');
+  // Without an interpretation authority the standard route must not complete
+  // just the financial half under cover of a successful combined answer.
+  const mixed=await fresh('Покажи сумму расходов за январь 2024 года; отдельно: Термин: аннуитетный платёж. О чём тут вообще речь?');
+  const noInterpreter=await send(paths.task,mixed);
+  if(noInterpreter.status===200){
+   const a=asRecord(noInterpreter.value.answer),z=asRecord(noInterpreter.value.result);
+   assert.equal(z.understandingCalls,0);assert.notEqual(a.mode,'ai');
+   assert.notEqual(z.status,'ok','a successful native partial answer is not a successful combined interpretation');
+   assert.ok(['unavailable','planless','partial'].includes(asString(z.status)));
+  }else assert.ok([403,409,422].includes(noInterpreter.status));
+  assert.deepEqual(await finance(),before,'no commercial attempt or hold without real authority');
   // New server, new runtime and new scoped verifier. Real cookies and committed SQL are the only continuity.
   await stop();stop=undefined;const cold=await h.openProvider();assert.notEqual(cold,h.provider);stop=await start(cold);
   await shown(two,display);assert.deepEqual(answer(await send(paths.task,two),two.id,'planless',true),c);

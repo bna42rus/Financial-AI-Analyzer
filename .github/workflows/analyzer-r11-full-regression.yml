@@ -179,6 +179,7 @@ jobs:
             test/analyzer-recognition-exact-category-dependency-digest.test.ts \
             test/analyzer-recognition-exact-unified-state.test.ts \
             test/recognition-exact-unified-archive-listener.test.ts \
+            test/recognition-application-startup.test.ts \
             test/recognition-exact-unified-archive-browser.test.mjs \
             test/recognition-unified-comparison-profile.test.ts \
             test/analyzer-recognition-synthetic-shared-monthly-cost.test.ts \
@@ -204,6 +205,7 @@ jobs:
             test/recognition-budgeted-unified-private-http-postgres.test.ts \
             test/recognition-exact-unified-archive-tcp-postgres.test.ts \
             test/recognition-standard-integration-postgres.test.ts \
+            test/recognition-application-main-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \
             test/recognition-native-monthly-assistant-postgres.test.ts \
             test/recognition-native-shared-ai-budget-postgres.test.ts

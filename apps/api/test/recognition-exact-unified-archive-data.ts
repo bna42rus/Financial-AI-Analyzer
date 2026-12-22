@@ -40,13 +40,14 @@ const independentExpected=Object.freeze({
  ]),
 });
 
-export async function setupExactUnifiedArchiveTwoMonthFixture(t:TestContext,apiPort=39765,options?:Readonly<{browserAuth:true}>){
+export async function setupExactUnifiedArchiveTwoMonthFixture(t:TestContext,apiPort=39765,options?:Readonly<{browserAuth?:true;operatorVerificationKey?:Uint8Array}>){
  assert.ok(Number.isInteger(apiPort)&&apiPort>=39760&&apiPort<=39769);
  const artifact=await inspectSyntheticCandidateArtifact();
  const expectedEntrySha256=createHash('sha256')
   .update(await readFile(new URL('./recognition-exact-unified-archive-listener.ts',import.meta.url))).digest('hex');
  await isolatedSyntheticCreditPostgres();
- const pg=await postgresFixture(),key=randomBytes(32);
+ const pg=await postgresFixture(),key=options?.operatorVerificationKey?Buffer.from(options.operatorVerificationKey):randomBytes(32);
+ assert.equal(key.byteLength,32);
  const retirements:(()=>void)[]=[];
  t.after(async()=>{for(const retire of retirements.reverse())retire();key.fill(0);await pg.close();});
  const endpoint='http://127.0.0.1:'+apiPort;

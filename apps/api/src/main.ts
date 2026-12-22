@@ -2,7 +2,7 @@ import {nextEmailSetting,nextAllSetting} from './analyzer-next-config.ts';
 import { setTimeout } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { createServer } from './server.ts';
-import type { Profile } from './types.ts';
+import type { Config,Profile } from './types.ts';
 import { runtimeKey, stagingDatabase } from './runtime-key.ts';
 import { loadAssistantProvider } from './analyzer-assistant-config.ts';
 import { testYooKassa } from './yookassa-topups.ts';
@@ -14,6 +14,15 @@ import { loadYandexAnalyzer } from './yandex-config.ts';
 const profile = process.env.API_PROFILE as Profile;
 if (!['finance', 'control'].includes(profile)) throw new Error('API_PROFILE must be finance or control');
 const environment = process.env.APP_ENV;
+// A command-line request is not authority: the selected branch below also
+// requires independently provisioned verifier material and exact live SQL.
+const args=process.argv.slice(2),sourceFlag='--recognition-application-source';
+const applicationSource=args.some(arg=>arg.startsWith(sourceFlag));
+if(applicationSource&&(args.length!==1||args[0]!==sourceFlag||environment!=='development'||profile!=='finance'||
+ ['ASSISTANT_ENABLED','AI_ENABLED','CLASSIFICATION_ENABLED','CASHNEURO_ANALYZER_NEXT_ALL','CASHNEURO_ANALYZER_DEEPSEEK',
+  'YOOKASSA_ACCESS_TEST_ENABLED','YOOKASSA_TEST_ENABLED'].some(k=>process.env[k]!==undefined&&process.env[k]!=='0')||
+ !!process.env.CASHNEURO_ANALYZER_NEXT_EMAILS))
+ throw new Error('ANALYZER_APPLICATION_COMPOSITION_DENIED');
 if (environment !== 'development' && environment !== 'staging') throw new Error('Production requires security and release acceptance');
 stagingDatabase(environment, process.env.DATABASE_URL);
 const key = await runtimeKey(environment, profile, process.env.WRAPPING_KEY_BASE64, 'base64');
@@ -30,8 +39,10 @@ const shopId=process.env.YOOKASSA_TEST_SHOP_ID??'',secret=process.env.YOOKASSA_T
 const paymentProvider=accessEnabled||topupsEnabled?createAccessPaymentProvider({shopId,secret,origin:process.env.WEB_ORIGIN!,test:true}):undefined;
 const accessPayments=accessEnabled?paymentProvider:undefined;
 const testPayments=topupsEnabled?{...testYooKassa(shopId,secret,process.env.WEB_ORIGIN!),readRefund:paymentProvider?.readRefund}:undefined;
-const server = await createServer({ profile, pool, baseURL: process.env.API_BASE_URL!, origin: process.env.WEB_ORIGIN!, authSecret: process.env.AUTH_SECRET!,
-  wrappingKey: key.bytes, kmsKey: key.kmsKey, environment, yandexAnalyzer, assistantProvider, analyzerNextEmails:nextEmailSetting(process.env.CASHNEURO_ANALYZER_NEXT_EMAILS),analyzerNextAll:nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),classificationEnabled,testPayments,accessPayments,launchLegal:process.env.CASHNEURO_LEGAL_REQUIRED==='1' });
+const config:Config={ profile, pool, baseURL: process.env.API_BASE_URL!, origin: process.env.WEB_ORIGIN!, authSecret: process.env.AUTH_SECRET!,
+  wrappingKey: key.bytes, kmsKey: key.kmsKey, environment, yandexAnalyzer, assistantProvider, analyzerNextEmails:nextEmailSetting(process.env.CASHNEURO_ANALYZER_NEXT_EMAILS),analyzerNextAll:nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),classificationEnabled,testPayments,accessPayments,launchLegal:process.env.CASHNEURO_LEGAL_REQUIRED==='1' };
+const server=applicationSource?await (await import('./analyzer-recognition-application-startup.ts')).createRecognitionApplicationServer(config):
+ await createServer(config);
 await server.app.listen(Number(process.env.PORT ?? (profile === 'control' ? 3001 : 3000)), '127.0.0.1');
 const classification=classificationEnabled&&(!assistantProvider?.readiness||assistantProvider.readiness.weak==='ready')?await import('./classification-store.ts'):undefined;
 let stopping=false;
