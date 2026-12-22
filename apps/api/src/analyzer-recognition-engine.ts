@@ -886,12 +886,27 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
            target.frame.sourceDigest!==frame.sourceDigest||target.frame.requestId!==frame.requestId)return refused();
         const {id,action,subject,operation,parameters}=node;
         const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id,action,subject,operation,parameters}]}));
-        // These are physical obligations only for the updated target. The
-        // other schedule inputs were authorized by the exact parent witness.
-        const obligations:RecognitionSavingsScheduleSource['obligations']=
-          (['role','value','unit'] as const).map(slot=>({id:'target-edit:'+slot,...target.spans[slot],
-           atom:{branch:id,owner:'savings_schedule',kind:'parameter',path:['parameters',...target.path],
-            normalized:target.amountMinor,role:'savings.target',unit:'RUB',polarity:'positive',scope:'hypothetical'}}));
+        // Only the updated inputs have spans in this turn. Other inputs
+        // were authorized by the exact parent witness.
+        const obligations:RecognitionSavingsScheduleSource['obligations'][number][]=[];
+        const mark=(span:{start:number;end:number},path:readonly (string|number)[],
+          normalized:JsonValue,role:string,unit:string|null)=>{
+          budget.tick();
+          obligations.push({id:'savings-edit:'+obligations.length,...span,atom:{branch:id,owner:'savings_schedule',
+           kind:'parameter',path:['parameters',...path],normalized,role,unit,polarity:'positive',scope:'hypothetical'}});
+        };
+        if(target.operation==='replace_absolute'){
+          for(const span of [target.spans.role,target.spans.value,target.spans.unit])
+            mark(span,target.path,target.amountMinor,'savings.target','RUB');
+        }else{
+          mark(target.label,target.path,target.additions,'end_of_model_month',null);
+          for(const {month,amount} of target.rows){
+            mark(month.span,month.path,month.value,'savings.additions.month','schedule_month_index');
+            const scale='scale' in amount.spans?amount.spans.scale:undefined;
+            for(const span of [amount.spans.value,...(scale?[scale]:[]),amount.spans.unit])
+              mark(span,amount.path,amount.normalizedValue,'savings.additions.amount','RUB');
+          }
+        }
         const proof:SavingsTargetEditMeaning={mode:'savings_target_edit',frame:descriptor.frame,semantic,expectedTask:semantic.tasks[0]!,node,obligations};
         proofs=[proof];
         captureStage?.({stage:'verified_local_semantic',requestId:frame.requestId,sourceDigest:frame.sourceDigest,

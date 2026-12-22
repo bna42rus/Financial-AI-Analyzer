@@ -54,11 +54,11 @@ import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-c
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
-import {recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionSavingsEditVersion} from './analyzer-recognition-read-contract.ts';
 import {decodeSavedSavingsTargetEdit,projectSavedSavingsTargetEdit}
  from './analyzer-recognition-savings-target-edit-publication.ts';
 import type {SavedSavingsTargetEdit} from './analyzer-recognition-savings-target-edit-publication.ts';
-import {prepareRecognitionSavingsTargetEdit,proveRecognitionSavingsTargetEditSource} from './analyzer-recognition-savings-target-edit.ts';
+import {prepareRecognitionSavingsTargetEdit,proveRecognitionSavingsEditSource} from './analyzer-recognition-savings-target-edit.ts';
 import {decodeRecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
 import type {RecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
 import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -217,7 +217,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||expected.checkpointHead!==null||expected.checkpointMac!==null||
    ['savingsTargetEdit','plannedObligationView','cashInspectionView','clarificationTargetDigest','clarificationProtocol'].some(k=>Object.hasOwn(expected,k))))
    return fail('AI_STATE_CHANGED');
-  if(Object.hasOwn(expected,'savingsTargetEdit')&&(!publication||expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||
+  if(Object.hasOwn(expected,'savingsTargetEdit')&&(!publication||!isRecognitionSavingsEditVersion(expected.savingsTargetEdit)||
    expected.recognitionScopeVersion!==1||!pgRevision(expected.erasureRevision)||!expected.checkpointHead||!expected.checkpointMac||
    Object.hasOwn(expected,'plannedObligationView')||Object.hasOwn(expected,'cashInspectionView')||
    Object.hasOwn(expected,'clarificationTargetDigest')||Object.hasOwn(expected,'clarificationProtocol')))return fail('AI_STATE_CHANGED');
@@ -409,7 +409,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   let savedEdit:SavedSavingsTargetEdit|null=null;
   if(Object.hasOwn(row.expected,'savingsTargetEdit')||Object.hasOwn(stored,'savingsTargetEdit')){
-   if(row.expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||marked.status!=='not_view'||hasDependencies||
+   if(!isRecognitionSavingsEditVersion(row.expected.savingsTargetEdit)||marked.status!=='not_view'||hasDependencies||
      checked.calls.length||Object.keys(stored).length!==3||Object.keys(checked).length!==4||Object.keys(authenticated).length!==2||
      !exactSavedViewQuota(stored.reply.quota)||recordedBasis.certificate!==recognitionDigest(null)||
      recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis))return fail('AI_STATE_CHANGED');
@@ -1376,7 +1376,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const issued=issueRecognitionCatalogSource(saved.receipt.descriptor.frame,saved.text,await yandexCatalogWithNameEvidence(db,userId),budget);
   if(issued.status!=='issued')return fail('AI_STATE_CHANGED');
   try{
-   const proof=proveRecognitionSavingsTargetEditSource(issued.source,basis,budget);
+   const proof=proveRecognitionSavingsEditSource(issued.source,basis,budget);
    const p=proof&&prepareRecognitionSavingsTargetEdit(proof,issued.source,basis,saved.receipt.descriptor.parent,native,budget);
    const answer=p&&projectSavedSavingsTargetEdit(saved.receipt,p,basis,budget);
    return answer??fail('AI_STATE_CHANGED');

@@ -6,8 +6,9 @@ import {invokeRecognitionCalculator} from './analyzer-recognition-calculators.ts
 import {recognitionExecutionKey,recognitionLeafSignature,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {recognitionSavingsScheduleFixtureCapability} from './analyzer-recognition-native-calculators.ts';
-import {isRecognitionCheckpoint,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
-import {recognitionSavingsTargetEditVersion} from './analyzer-recognition-savings-target-edit.ts';
+import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionCheckpointVersion,recognitionSavingsTargetEditVersion}
+ from './analyzer-recognition-read-contract.ts';
+import type {RecognitionSavingsEditVersion} from './analyzer-recognition-read-contract.ts';
 import type {PreparedRecognitionSavingsTargetEdit} from './analyzer-recognition-savings-target-edit.ts';
 import type {RecognitionSavingsTargetEditAdmission} from './analyzer-recognition-savings-target-edit-admission.ts';
 import type {NextRecognitionStaged,NextRecognitionPublicationReply} from './analyzer-next-store.ts';
@@ -32,7 +33,9 @@ const planDigest=(id:string,parameters:JsonObject)=>recognitionDigest({
 function display(calculation:NonNullable<Answer['calculation']>):Answer{
  return {registryVersion,mode:'deterministic',calculation,text:recognitionSavingsScheduleFixtureCapability().render(calculation)};
 }
-export const savingsTargetEditStoredAnswer=():Answer=>({registryVersion,mode:'deterministic',text:savingsTargetEditPlaceholder});
+export const savingsTargetEditStoredAnswer=(version:RecognitionSavingsEditVersion=recognitionSavingsTargetEditVersion):Answer=>
+ ({registryVersion,mode:'deterministic',text:version===recognitionSavingsTargetEditVersion?
+  savingsTargetEditPlaceholder:'Сохранённое изменение списка пополнений.'});
 const answerWithBasis=(answer:Answer,basis:JsonObject):Answer=>({...answer,generation:String(basis.generation),
  revision:String(basis.dataRevision),computedAt:String(basis.asOf)});
 
@@ -55,7 +58,7 @@ export function stageSavingsTargetEditStorage(admitted:RecognitionSavingsTargetE
   !same(answer,display(calculation)))return null;
  return freezeRecognitionValue({receipt:{descriptor,nativePlanDigest:staged.planDigest,answerDigest:recognitionDigest(answer)},
   stage:{planDigest:null,execution:null,outcomes:[]},
-  answer:savingsTargetEditStoredAnswer()} satisfies {receipt:SavedSavingsTargetEdit;stage:NextRecognitionStaged;answer:Answer});
+  answer:savingsTargetEditStoredAnswer(descriptor.version)} satisfies {receipt:SavedSavingsTargetEdit;stage:NextRecognitionStaged;answer:Answer});
 }
 
 /** Match a known authenticated child record only; this does not authenticate
@@ -64,12 +67,12 @@ export function decodeSavedSavingsTargetEdit(value:unknown,staged:NextRecognitio
  basis:JsonObject,frame:RecognitionSourceFrame,quota:Quota):SavedSavingsTargetEdit|null{
  if(!exact(value,['descriptor','answerDigest','nativePlanDigest'])||!digest(value.answerDigest)||!digest(value.nativePlanDigest)||
   !exact(value.descriptor,['version','frame','parent','parentPlanDigest'])||
-  value.descriptor.version!==recognitionSavingsTargetEditVersion||!same(value.descriptor.frame,frame)||
+  !isRecognitionSavingsEditVersion(value.descriptor.version)||value.descriptor.version!==basis.savingsTargetEdit||!same(value.descriptor.frame,frame)||
   !isRecognitionCheckpoint(value.descriptor.parent)||value.descriptor.parent.head===frame.requestId||
   value.descriptor.parent.head!==basis.checkpointHead||value.descriptor.parent.mac!==basis.checkpointMac||
-  !digest(value.descriptor.parentPlanDigest)||basis.savingsTargetEdit!==recognitionSavingsTargetEditVersion||
+  !digest(value.descriptor.parentPlanDigest)||
   !same(staged,{planDigest:null,outcomes:[],execution:null})||
-  !same(reply,{id:frame.requestId,answer:answerWithBasis(savingsTargetEditStoredAnswer(),basis),quota,
+  !same(reply,{id:frame.requestId,answer:answerWithBasis(savingsTargetEditStoredAnswer(value.descriptor.version),basis),quota,
    result:{version:recognitionCheckpointVersion,status:'planless',planDigest:null,replayed:false,
     asOfRevision:basis.dataRevision,historical:false,understandingCalls:0}}))return null;
  return freezeRecognitionValue(value as SavedSavingsTargetEdit);

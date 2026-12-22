@@ -44,6 +44,12 @@ const checkedPins=(pins,evidence)=>Object.keys(pins).map(file=>({
     evidence.some(x=>x.file===file&&x.matches===true),
 }));
 
+export function hasAllRecognitionCandidatePins({contractPins,bootPins}={}) {
+  const allMatch=(pins,evidence)=>Array.isArray(evidence)&&evidence.length===Object.keys(pins).length&&
+    checkedPins(pins,evidence).every(pin=>pin.matches);
+  return allMatch(contracts,contractPins)&&allMatch(auditedBoot,bootPins);
+}
+
 /** This is a gate, not a way to install or enable either product. There is
  * intentionally no affirmative admission path from operator-supplied JSON,
  * a connected bundle, a legacy R11 flag, or an offline syntax/fixture check. */

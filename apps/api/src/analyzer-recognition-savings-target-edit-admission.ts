@@ -7,11 +7,11 @@ import {recognitionLeafSignature,recognitionResultKey} from './analyzer-recognit
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import {recognitionPublicationReader,snapshotProof} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
-import {isPreparedRecognitionSavingsTargetEdit,prepareRecognitionSavingsTargetEdit,proveRecognitionSavingsTargetEditSource,
- recognitionSavingsTargetEditVersion} from './analyzer-recognition-savings-target-edit.ts';
-import type {PreparedRecognitionSavingsTargetEdit,RecognitionSavingsTargetEditSource}
+import {isPreparedRecognitionSavingsTargetEdit,prepareRecognitionSavingsTargetEdit,proveRecognitionSavingsEditSource}
+ from './analyzer-recognition-savings-target-edit.ts';
+import type {PreparedRecognitionSavingsTargetEdit,RecognitionSavingsEditSource}
  from './analyzer-recognition-savings-target-edit.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
@@ -22,9 +22,9 @@ type LiveRow={conversation:unknown;dataRevision:string;accessRevision:string;era
  globalRevision:string;invalidated:boolean;globalSnapshot:unknown};
 export type RecognitionSavingsTargetEditAdmission=Readonly<{
  descriptor:PreparedRecognitionSavingsTargetEdit['descriptor'];
- // Source positions are only for the new target. All other node inputs are
+ // Source positions are only for the replacement. All other node inputs are
  // authorized parent context, not source spans or Ref values.
- target:RecognitionSavingsTargetEditSource;
+ target:RecognitionSavingsEditSource;
  node:VerifiedRecognitionNode;
 }>;
 const noModelCertificate=recognitionDigest(null);
@@ -46,7 +46,7 @@ export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8
 
  async function currentParent(db:PoolClient,basis:JsonObject,budget:RecognitionWorkBudget){
   budget.tick();
-  if(basis.savingsTargetEdit!==recognitionSavingsTargetEditVersion||basis.certificate!==noModelCertificate||
+  if(!isRecognitionSavingsEditVersion(basis.savingsTargetEdit)||basis.certificate!==noModelCertificate||
     basis.ownerId!==scope.ownerId||basis.chatId!==scope.chatId||basis.chatEpoch!==scope.chatEpoch||
     basis.generation!==scope.generation||basis.globalScope!=='unfiltered'||typeof basis.globalRevision!=='number')return null;
   const row=(await db.query<LiveRow>(`SELECT a.conversation,w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",
@@ -82,8 +82,8 @@ export function recognitionSavingsTargetEditAdmission(boundScope:Scope,key:Uint8
  return Object.freeze({
   async admitLocked(db:PoolClient,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
    try{
-    if(basis.savingsTargetEdit!==recognitionSavingsTargetEditVersion||basis.certificate!==noModelCertificate)return null;
-    const target=proveRecognitionSavingsTargetEditSource(source,basis,budget);
+    if(!isRecognitionSavingsEditVersion(basis.savingsTargetEdit)||basis.certificate!==noModelCertificate)return null;
+    const target=proveRecognitionSavingsEditSource(source,basis,budget);
     if(!target||target.frame.requestId===basis.checkpointHead)return null;
     const current=await currentParent(db,basis,budget);
     if(!current)return null;

@@ -10,8 +10,10 @@ import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extrac
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {proposeRecognitionFiniteRubleAmountAt} from './analyzer-recognition-literal.ts';
 import type {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
-import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,
+ recognitionSavingsAdditionsEditVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion} from './analyzer-recognition-read-contract.ts';
+import type {RecognitionCheckpoint,RecognitionSavingsEditVersion} from './analyzer-recognition-read-contract.ts';
+import {parseRecognitionSavingsScheduleAdditions} from './analyzer-recognition-savings-schedule-source.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 
@@ -40,6 +42,14 @@ export type RecognitionSavingsTargetEditSource=Readonly<{
  spans:Readonly<{edit:Span;role:Span;value:Span;unit:Span;scale?:Span}>;
 }>;
 const issuedSources=new WeakMap<RecognitionSavingsTargetEditSource,RecognitionExtractionSource>();
+type ParsedAdditions=NonNullable<ReturnType<typeof parseRecognitionSavingsScheduleAdditions>>;
+type RecognitionSavingsAdditionsEditSource=Readonly<{
+ frame:RecognitionSourceFrame;operation:'replace_list';path:readonly ['savings.additions'];
+ rows:ParsedAdditions['rows'];additions:ParsedAdditions['additions'];label:Span;
+}>;
+export type RecognitionSavingsEditSource=RecognitionSavingsTargetEditSource|RecognitionSavingsAdditionsEditSource;
+const issuedAdditionsSources=new WeakMap<RecognitionSavingsAdditionsEditSource,RecognitionExtractionSource>();
+const additionsForm=/^(?<edit>замени(?:те)?|измени(?:те)?|поменяй(?:те)?) (?<role>список (?:пополнений|пополнения|взносов) в конце месяц(?:а|ев)) *: */du;
 // Compose a change marker, one target noun and one explicit RUB literal. No
 // relative change, new goal, second field, condition, unrelated subject or Ref.
 const role='(?<role>цель(?: накопления)?|целевая сумма|сумма цели)';
@@ -51,10 +61,36 @@ const forms=[
  new RegExp(`^(?<edit>измени(?:те)?|замени(?:те)?|поменяй(?:те)?) ${changedRole} на (?<rhs>.+)$`,'du'),
  new RegExp(`^(?<edit>пусть) ${role} будет (?<rhs>.+)$`,'du'),
 ];
-export function potentialRecognitionSavingsTargetEdit(text:string){
- if(text.length>240)return false;
+export function recognitionSavingsEditVersionForText(text:string):RecognitionSavingsEditVersion|undefined{
+ if(text.length>recognitionSavingsEditTextLimit(recognitionSavingsAdditionsEditVersion))return;
  const {value}=foldRecognitionText(text);
- return forms.some(form=>form.test(value));
+ if(text.length<=recognitionSavingsEditTextLimit(recognitionSavingsTargetEditVersion)&&forms.some(form=>form.test(value)))
+  return recognitionSavingsTargetEditVersion;
+ if(additionsForm.test(value))return recognitionSavingsAdditionsEditVersion;
+}
+export function proveRecognitionSavingsEditSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionSavingsEditSource|null{
+ if(basis.savingsTargetEdit===recognitionSavingsTargetEditVersion)return proveRecognitionSavingsTargetEditSource(source,basis,budget);
+ if(basis.savingsTargetEdit!==recognitionSavingsAdditionsEditVersion||!isIssuedRecognitionExtractionSource(source)||
+  !pinnedRegistry(basis)||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
+  source.frame.basisDigest!==recognitionDigest(basis))return null;
+ try{
+  const {text,lexical,syntax,incomplete}=source.evidence;
+  if(text.length>recognitionSavingsEditTextLimit(recognitionSavingsAdditionsEditVersion)||syntax.length||incomplete.length||
+   /[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(text))return null;
+  budget.tick(text.length+lexical.length);
+  if(!id(source.frame.requestId)||lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
+  const folded=foldRecognitionText(text),{value,spans}=folded,head=additionsForm.exec(value);
+  if(!head?.indices?.groups)return null;
+  let end=value.length;
+  if(value.endsWith('!')||value.endsWith('.')&&!lexical.some(x=>x.kind==='unit'&&x.end===spans.at(-1)?.end))end--;
+  if(end<=head[0].length)return null;
+  const parsed=parseRecognitionSavingsScheduleAdditions(source,folded,{start:head[0].length,end},600,budget);
+  if(!parsed)return null;
+  const [startRole,endRole]=head.indices.groups.role!;
+  const proof=freezeRecognitionValue({frame:source.frame,operation:'replace_list',path:['savings.additions'],
+   ...parsed,label:{start:spans[startRole]!.start,end:spans[endRole-1]!.end}} satisfies RecognitionSavingsAdditionsEditSource);
+  issuedAdditionsSources.set(proof,source);return proof;
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
 export function proveRecognitionSavingsTargetEditSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
  if(!isIssuedRecognitionExtractionSource(source)||!pinnedRegistry(basis)||basis.globalScope!=='unfiltered'||
@@ -91,7 +127,7 @@ const scopeFields=['ownerId','chatId','chatEpoch','generation','dataRevision','a
 const basisFields=[...scopeFields,'checkpointHead','checkpointMac','asOf'];
 function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,basis:JsonObject){
  const recorded=prior.recordedBasis,e=prior.expected;
- const currentFields=basis.savingsTargetEdit===recognitionSavingsTargetEditVersion?[...basisFields,'savingsTargetEdit']:basisFields;
+ const currentFields=isRecognitionSavingsEditVersion(basis.savingsTargetEdit)?[...basisFields,'savingsTargetEdit']:basisFields;
  // The marked basis is valid only on the current end of this one-hop edge.
  // An existing target edit is never reinterpreted as the original schedule.
  return isRecognitionCheckpoint(active)&&same(active,prior.checkpoint)&&exact(basis,currentFields)&&exact(recorded,basisFields)&&
@@ -110,7 +146,7 @@ function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,basis:JsonObj
   pinnedRegistry(basis)&&recognitionDigest(recorded)===prior.recordedBasisDigest;
 }
 
-export type RecognitionSavingsTargetEditDescriptor=Readonly<{version:typeof recognitionSavingsTargetEditVersion;frame:RecognitionSourceFrame;parent:RecognitionCheckpoint;parentPlanDigest:string}>;
+export type RecognitionSavingsTargetEditDescriptor=Readonly<{version:RecognitionSavingsEditVersion;frame:RecognitionSourceFrame;parent:RecognitionCheckpoint;parentPlanDigest:string}>;
 export type PreparedRecognitionSavingsTargetEdit=Readonly<{descriptor:RecognitionSavingsTargetEditDescriptor;parameters:JsonObject}>;
 const issuedPrepared=new WeakMap<PreparedRecognitionSavingsTargetEdit,RecognitionExtractionSource>();
 /** Interpreter only: the trusted caller supplies the authorized active head
@@ -119,10 +155,13 @@ const issuedPrepared=new WeakMap<PreparedRecognitionSavingsTargetEdit,Recognitio
  * verifier of publication MACs, session scope, nor permission to execute.
  * `parameters` is transient calculation input; only the descriptor is free
  * of amounts. Original output text and values never cross the parent seam. */
-export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsTargetEditSource,source:RecognitionExtractionSource,
+export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsEditSource,source:RecognitionExtractionSource,
  basis:JsonObject,active:RecognitionCheckpoint|null,prior:Prior|null,budget:RecognitionWorkBudget):PreparedRecognitionSavingsTargetEdit|null{
  try{
-  if(!active||!prior||issuedSources.get(proof)!==source||!isIssuedRecognitionExtractionSource(source)||
+  const editVersion=proof.operation==='replace_absolute'?recognitionSavingsTargetEditVersion:recognitionSavingsAdditionsEditVersion;
+  const issuedSource=proof.operation==='replace_absolute'?issuedSources.get(proof):issuedAdditionsSources.get(proof);
+  if(!active||!prior||issuedSource!==source||!isIssuedRecognitionExtractionSource(source)||
+    (basis.savingsTargetEdit??recognitionSavingsTargetEditVersion)!==editVersion||
     proof.frame.requestId===active.head||proof.frame.basisDigest!==recognitionDigest(basis)||!sameCurrentBasis(prior,active,basis))return null;
   const {stored}=prior,{reply,staged}=stored;
   if(!exact(stored,['reply','staged'])||!exact(staged,['planDigest','outcomes','execution'])||!exact(reply,['id','answer','quota','result'])||
@@ -142,8 +181,10 @@ export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsTarg
   }
   if(!p||!exact(branch,['id','status','nodes'])||branch?.id!=='request'||branch.status!=='semantic_ready'||
     !same(node,{id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:p,requestedOutputs:[output]})||
-    !exact(p,['savings.initialCapital','savings.annualRate','savings.months',target,'savings.additions'])||
-    !minor(p[target])||p[target]==='0'||p[target]===proof.amountMinor||
+    !exact(p,['savings.initialCapital','savings.annualRate','savings.months','savings.additions',...(Object.hasOwn(p,target)?[target]:[])])||
+    Object.hasOwn(p,target)&&!minor(p[target])||
+    proof.operation==='replace_absolute'&&(!minor(p[target])||p[target]==='0'||p[target]===proof.amountMinor)||
+    proof.operation==='replace_list'&&(same(schedule,proof.additions)||proof.rows.some(row=>Number(row.month.value)>Number(months)))||
     !minor(p['savings.initialCapital']))return null;
   const step={id:node!.id,action:leaf.action,operation:executionKey,inputs:p};
   const planDigest=recognitionDigest({steps:[step],outputs:[{ref:node!.id,output}]});
@@ -165,8 +206,9 @@ export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsTarg
   // C10 may compare the reread, authenticated parent bytes to this witness
   // rather than run the unchanged earlier calculation a second time.
   if(!same(invokeRecognitionCalculator(executionKey,variant,p,budget),calculation)||!isIssuedRecognitionExtractionSource(source))return null;
-  const parameters=structuredClone({...p,[target]:proof.amountMinor});
-  const prepared=freezeRecognitionValue({descriptor:{version:recognitionSavingsTargetEditVersion,frame:source.frame,parent:{...active},
+  const replacement=proof.operation==='replace_absolute'?proof.amountMinor:proof.additions;
+  const parameters=structuredClone({...p,[proof.path[0]]:replacement});
+  const prepared=freezeRecognitionValue({descriptor:{version:editVersion,frame:source.frame,parent:{...active},
     parentPlanDigest:planDigest},parameters} satisfies PreparedRecognitionSavingsTargetEdit);
   issuedPrepared.set(prepared,source);return prepared;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}

@@ -76,6 +76,46 @@ function compactCell(source:RecognitionExtractionSource,index:Span,amount:Span,p
   amount:{normalizedValue:minorValue,sourceUnit:'RUB',path:amountPath,spans:{value,unit}}} satisfies Row};
 }
 
+/** Validate exactly the supplied list inside its already-proved end-of-month field. */
+export function parseRecognitionSavingsScheduleAdditions(source:RecognitionExtractionSource,
+ {value,spans}:ReturnType<typeof foldRecognitionText>,range:Span,horizon:number,budget:RecognitionWorkBudget){
+  const physical=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
+  const trim=(start:number,end:number):Span=>{
+   while(start<end&&value[start]===' ')start++;
+   while(start<end&&value[end-1]===' ')end--;
+   return {start,end};
+  };
+  const seen=new Set<number>(),rows:Row[]=[],additions:JsonObject[]=[];
+  let at=range.start;
+  function event(a:number,b:number){
+   budget.tick();
+   const {start,end}=trim(a,b),m=item.exec(value.slice(start,end));
+   if(!m?.indices?.groups||rows.length>=120)return false;
+   const where=(key:'index'|'amount')=>{const [l,r]=m.indices!.groups![key]!;return physical(start+l,start+r);};
+   const index=where('index'),rhs=where('amount'),position=rows.length;
+   const ordinal=proposeRecognitionScheduleMonthIndexAt(source,position,budget,index);
+   let result:{month:number;row:Row}|null;
+   if(ordinal){
+    const amount=proposeRecognitionFiniteRubleAmountAt(source,{executionKey,
+      path:['savings.additions',position,'savings.additions.amount']},budget,rhs);
+    if(!amount||!minor(amount.normalizedValue))return false;
+    result={month:ordinal.month,row:{month:{span:ordinal.span,path:ordinal.path,value:ordinal.v},amount}};
+   }else result=compactCell(source,index,rhs,position,budget);
+   if(!result||result.month>horizon||seen.has(result.month))return false;
+   seen.add(result.month);rows.push(result.row);
+   additions.push({'savings.additions.month':result.row.month.value,'savings.additions.amount':result.row.amount.normalizedValue});
+
+   return true;
+  }
+  for(const s of value.slice(at,range.end).matchAll(/\//gu)){
+   const cut=range.start+s.index!;
+   if(!event(at,cut))return null;
+   at=cut+1;
+  }
+  if(!event(at,range.end))return null;
+  return {rows,additions};
+}
+
 /** Whole closed hypothetical task, no lookup, current account, actual
  * settlement, Ref, omitted opening balance or assumed recurring additions.
  * Only explicit unique month positions inherit the end-of-month header. */
@@ -136,34 +176,9 @@ export function proveRecognitionSavingsScheduleSource(source:RecognitionExtracti
     typeof rate.literal.normalizedValue!=='string'||typeof term.literal.legacyValue!=='number')return null;
   calculatorRateBasisPoints(rate.literal.normalizedValue); // Native domain; no inferred nonzero cadence.
   const horizon=term.literal.legacyValue;
-  const seen=new Set<number>(),rows:Row[]=[],additions:JsonObject[]=[];
-  at=schedule.rhs.start;
-  function event(a:number,b:number){
-   budget.tick();
-   const {start,end}=trim(a,b),m=item.exec(value.slice(start,end));
-   if(!m?.indices?.groups||rows.length>=120)return false;
-   const where=(key:'index'|'amount')=>{const [l,r]=m.indices!.groups![key]!;return physical(start+l,start+r);};
-   const index=where('index'),rhs=where('amount'),position=rows.length;
-   const ordinal=proposeRecognitionScheduleMonthIndexAt(source,position,budget,index);
-   let result:{month:number;row:Row}|null;
-   if(ordinal){
-    const amount=proposeRecognitionFiniteRubleAmountAt(source,{executionKey,
-      path:['savings.additions',position,'savings.additions.amount']},budget,rhs);
-    if(!amount||!minor(amount.normalizedValue))return false;
-    result={month:ordinal.month,row:{month:{span:ordinal.span,path:ordinal.path,value:ordinal.v},amount}};
-   }else result=compactCell(source,index,rhs,position,budget);
-   if(!result||result.month>horizon||seen.has(result.month))return false;
-   seen.add(result.month);rows.push(result.row);
-   additions.push({'savings.additions.month':result.row.month.value,'savings.additions.amount':result.row.amount.normalizedValue});
-
-   return true;
-  }
-  for(const s of value.slice(at,schedule.rhs.end).matchAll(/\//gu)){
-   const cut=schedule.rhs.start+s.index!;
-   if(!event(at,cut))return null;
-   at=cut+1;
-  }
-  if(!event(at,schedule.rhs.end))return null;
+  const parsed=parseRecognitionSavingsScheduleAdditions(source,{value,spans},schedule.rhs,horizon,budget);
+  if(!parsed)return null;
+  const {rows,additions}=parsed;
   const parameters:JsonObject={'savings.initialCapital':initial.literal.normalizedValue,'savings.annualRate':rate.literal.normalizedValue,
     'savings.months':term.literal.normalizedValue,...(target?{'savings.target':target.literal.normalizedValue}:{}),'savings.additions':additions};
   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id:'calculator',...leaf,parameters}]}));

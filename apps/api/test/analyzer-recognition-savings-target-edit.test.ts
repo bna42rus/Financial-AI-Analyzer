@@ -238,6 +238,7 @@ test('locked admission selects a single active signed original, emits one exact 
  const admitted=await lane.admitLocked(db,source,basis,allowance());assert.ok(admitted);
  assert.deepEqual(admitted.descriptor.parent,checkpoint);
  assert.equal(admitted.target.path[0],'savings.target');
+ assert.equal(admitted.target.operation,'replace_absolute');
  assert.equal(text.slice(admitted.target.spans.value.start,admitted.target.spans.value.end),'60 000');
  assert.deepEqual(admitted.node.parameters,{...parameters,'savings.target':'6000000'});
  assert.deepEqual(admitted.node.requestedOutputs,[recognitionResultKey]);

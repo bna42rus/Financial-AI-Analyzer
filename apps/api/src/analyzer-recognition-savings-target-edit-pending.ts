@@ -5,7 +5,7 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsTargetEditVersion}
+import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,isRecognitionSavingsEditVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsAdditionsEditVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionExactNativeEditVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -19,7 +19,7 @@ type SavingsReader=Pick<Reader,'recognitionBasis'|'readPublicationHead'>;
 type DepositRetirement=Readonly<{reader:Reader;triggerId:string;triggerGlobalRevision:number;checkSession:(db:PoolClient)=>Promise<void>;
  originalBinding:unknown;version?:RecognitionExactNativeEditVersion}>;
 type EditRetirement=
- Readonly<{marker:'savingsTargetEdit';version:typeof recognitionSavingsTargetEditVersion;writerOff:boolean;reader?:SavingsReader}>|
+ Readonly<{marker:'savingsTargetEdit';writerOff:boolean;reader?:SavingsReader}>|
  Readonly<{marker:'depositEdit';version:RecognitionExactNativeEditVersion;request:DepositRetirement;
   acceptsText:(text:string)=>boolean}>;
 // Pending expected/cycle fields were never licensed by a completed receipt.
@@ -56,13 +56,16 @@ function exactClaim(row:Row,scope:Scope,id:string,key:Uint8Array,policy:EditReti
    !exact(request.body,['id','chatId','chatEpoch','generation','globalRevision','text'])||
    !same([request.body.id,request.body.chatId,request.body.chatEpoch,request.body.generation],
     [id,scope.chatId,scope.chatEpoch,scope.generation])||
-   typeof request.body.text!=='string'||!request.body.text.trim()||request.body.text.length>240||
+   typeof request.body.text!=='string'||!request.body.text.trim()||
    policy.marker==='depositEdit'&&(!policy.acceptsText(request.body.text)||!same(request.binding,policy.request.originalBinding))||
    !exact(request.recognition,['protocol','publication','submitted','certificate'])||
    request.recognition.protocol!==recognitionContract.transportVersion||request.recognition.publication!==recognitionCheckpointVersion||
    request.recognition.certificate!==noModelCertificate||!isDigest(request.recognition.submitted)||
    !expected||expected.recognitionScopeVersion!==1||
-   expected[policy.marker]!==policy.version||!isUuid(expected.checkpointHead)||expected.checkpointHead===id||
+   (policy.marker==='savingsTargetEdit'?
+     !isRecognitionSavingsEditVersion(expected.savingsTargetEdit)||request.body.text.length>recognitionSavingsEditTextLimit(expected.savingsTargetEdit):
+     expected.depositEdit!==policy.version||request.body.text.length>240)||
+   !isUuid(expected.checkpointHead)||expected.checkpointHead===id||
    !isDigest(expected.checkpointMac)||!pgRevision(expected.dataRevision)||!pgRevision(expected.accessRevision)||!pgRevision(expected.erasureRevision)||
    !Number.isSafeInteger(expected.globalRevision)||typeof expected.globalRevision!=='number'||expected.globalRevision<0||
    request.body.globalRevision!==expected.globalRevision||typeof expected.timezone!=='string'||!expected.timezone||
@@ -80,7 +83,7 @@ function exactClaim(row:Row,scope:Scope,id:string,key:Uint8Array,policy:EditReti
  * the incoming request ID. Deliberate rollback can retire a clean claim;
  * timeouts and unknown/infrastructure errors never prove stale authority. */
 export function retireStaleSavingsTargetEditLocked(db:PoolClient,scope:Scope,id:string,key:Uint8Array,writerOff:boolean,reader?:SavingsReader){
- return retireStaleEditLocked(db,scope,id,key,{marker:'savingsTargetEdit',version:recognitionSavingsTargetEditVersion,writerOff,reader});
+ return retireStaleEditLocked(db,scope,id,key,{marker:'savingsTargetEdit',writerOff,reader});
 }
 
 /** An enabled, still authenticated synthetic HTTP invocation may only retire
@@ -99,6 +102,8 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
  if(!isUuid(id)||!isUuid(scope.chatId)||!isUuid(scope.chatEpoch)||!isUuid(scope.generation))return false;
  const deposit=policy.marker==='depositEdit'?policy.request:undefined;
  const params=[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,id];
+ const allowedVersions=policy.marker==='depositEdit'?[policy.version]:
+  [recognitionSavingsTargetEditVersion,recognitionSavingsAdditionsEditVersion];
  const row=(await db.query<Row>(`SELECT t.request,t.input,t.expected,t.anchor_at::text AS "anchorExact",t.period_start::text AS "periodExact",
   w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",c.erasure_revision::text AS "erasureRevision",p.timezone,
   g.revision::text AS "globalRevision",g.generation AS "globalGeneration",g.invalidated,g.snapshot AS "globalSnapshot",
@@ -110,8 +115,8 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
  LEFT JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id)=(t.user_id,t.chat_id)
  WHERE (${lockedScope}) AND (t.user_id,t.chat_id,t.chat_epoch,t.generation,t.id)=($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid)
   AND t.state='pending' AND t.reply IS NULL AND (t.execution_until IS NULL OR t.execution_until<=clock_timestamp())
-  AND t.expected->>$6::text=$7::text ${deposit?'AND '+fixedClaimTrigger:''} FOR UPDATE OF t FOR SHARE OF c`,
-  [...params,policy.marker,policy.version])).rows[0];
+  AND t.expected->>$6::text=ANY($7::text[]) ${deposit?'AND '+fixedClaimTrigger:''} FOR UPDATE OF t FOR SHARE OF c`,
+  [...params,policy.marker,allowedVersions])).rows[0];
  const claim=row&&exactClaim(row,scope,id,key,policy);
  if(!row||!claim||deposit&&(row.globalGeneration!==scope.generation||row.invalidated!==false||
   row.globalRevision!==String(deposit.triggerGlobalRevision)))return false;

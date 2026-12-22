@@ -52,7 +52,7 @@ test('exact contiguous four-level external window measures actual scope twice, n
   const exactSource={expectedSha:'1'.repeat(40),head:'1'.repeat(40),tree:'2'.repeat(40),clean:true,packageStatus:'match',
     contractPins:sourcePins(['implementation-manifest.json','registry-v11.json','model-prompt-v11.md','semantic.schema.json',
       'plan.schema.json','request-byte-policy.json']),
-    bootPins:sourcePins(['main','server','analyzer-next-config','analyzer-recognition-local-composition',
+    bootPins:sourcePins(['main','server','analyzer-next-config','analyzer-recognition-application-startup','analyzer-recognition-local-composition',
       'analyzer-recognition-local-policy','analyzer-recognition-deterministic-runtime'].map(file=>'apps/api/src/'+file+'.ts'))};
   const undecorated=recognitionOperatorReport(exactSource);
   const asserted=recognitionOperatorReport({...exactSource,privateErasureReadback:result,restoreFromBackup:'PASS'});

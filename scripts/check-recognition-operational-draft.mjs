@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
-import {inspectRecognitionCandidate} from './check-recognition-release-preflight.mjs';
+import {hasAllRecognitionCandidatePins,inspectRecognitionCandidate} from './check-recognition-release-preflight.mjs';
 
 // This script is an offline dossier checker. App code does not import it. It
 // checks attribution/binding of claimed references, not signatures or truth.
@@ -48,8 +48,6 @@ const configKeys=['profile','environment','mode','sourcePolicy','lanes','modelCo
 const releaseKeys=['revision','tree','packageSha256'];
 const recordKeys=['kind','authorityClass','binding','statementSha256','observedAtMs','validUntilMs'];
 const lanes=['public_glossary_term','optional_ledger_style'];
-const pins=(rows,count)=>Array.isArray(rows)&&rows.length===count&&
-  new Set(rows.map(r=>r?.file)).size===count&&rows.every(r=>typeof r?.file==='string'&&r.matches===true);
 const outcomes=Object.freeze({decision:'BLOCKED',ordinaryStartup:'UNCHANGED_DEFAULT_DISABLED',
   deploymentAuthorized:false,runtimeIssued:false,paidCalls:0,privateCorpusAccessed:false,attestationVerified:false});
 
@@ -57,7 +55,7 @@ const outcomes=Object.freeze({decision:'BLOCKED',ordinaryStartup:'UNCHANGED_DEFA
 export function recognitionOperationalDraftTemplate(candidate){
   const git=candidate?.git;
   if(git?.clean!==true||git.expectedMatch!==true||!digest(git.revision,40)||!digest(git.tree,40)||
-     candidate?.package?.status!=='match'||!digest(candidate.package.approvedSha256,64)||!pins(candidate.contractPins,6)||!pins(candidate.bootPins,6))return null;
+     candidate?.package?.status!=='match'||!digest(candidate.package.approvedSha256,64)||!hasAllRecognitionCandidatePins(candidate))return null;
   return {version,release:{revision:git.revision,tree:git.tree,packageSha256:candidate.package.approvedSha256},
     configuration:{profile:'finance',environment:'staging',mode:'one_model_candidate',sourcePolicy:'synthetic_accounts_only',
       lanes:[...lanes],modelCount:1,fallback:'none',maxMonthlyRub:'100',operationalPolicySha256:null,providerProfileSha256:null},

@@ -60,7 +60,9 @@ import type {RecognitionPendingCalculatorClarification,RecognitionCalculatorClar
 import {decodeRecognitionSectionReportLabel,sectionReportLabelVersion} from './analyzer-recognition-section-report-label.ts';
 import type {RecognitionSectionReportLabel} from './analyzer-recognition-section-report-label.ts';
 import type {RecognitionSavedViewReceipt} from './analyzer-recognition-saved-view-receipt.ts';
-import {isCashInspectionMode,recognitionLoanScheduleView,recognitionSavingsTargetEditVersion,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion} from './analyzer-recognition-read-contract.ts';
+import {isCashInspectionMode,isRecognitionSavingsEditVersion,recognitionLoanScheduleView,recognitionSavingsAdditionsEditVersion,
+ recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion,recognitionSectionChainEditVersion,recognitionSectionChainRestoreVersion}
+ from './analyzer-recognition-read-contract.ts';
 import type {RecognitionSavingsTargetEditAdmission} from './analyzer-recognition-savings-target-edit-admission.ts';
 import type {SavedSavingsTargetEdit} from './analyzer-recognition-savings-target-edit-publication.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
@@ -473,10 +475,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   proof.mode==='percentage_base_edit'?percentageModule?.recognitionPercentageEditLive(proof,source):depositModule?.recognitionDepositEditLive(proof,source);
  const selectedPlanned=!!publication&&transport?.plannedObligationFixtureRequestId===body.id;
  const writesApplicationSavingsEdit=!!applicationArchive&&!!finalSession&&transport?.certificate===null&&recognitionOriginalPreserved;
- const applicationEdit=writesApplicationSavingsEdit&&body.text.length<=240?
-  (await import('./analyzer-recognition-savings-target-edit.ts')).potentialRecognitionSavingsTargetEdit(body.text):false;
- const selectedEdit=applicationEdit||!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
-  transport.savingsTargetEditFixtureRequestId===body.id;
+ const applicationEdit=writesApplicationSavingsEdit&&body.text.length<=recognitionSavingsEditTextLimit(recognitionSavingsAdditionsEditVersion)?
+  (await import('./analyzer-recognition-savings-target-edit.ts')).recognitionSavingsEditVersionForText(body.text):undefined;
+ const selectedEditVersion=applicationEdit??(!!publication&&provider?.environment==='test'&&transport?.certificate===null&&
+  transport.savingsTargetEditFixtureRequestId===body.id?recognitionSavingsTargetEditVersion:undefined);
+ const selectedEdit=selectedEditVersion!==undefined;
  const editLane=selectedEdit?
   (await import('./analyzer-recognition-savings-target-edit-admission.ts')).recognitionSavingsTargetEditAdmission(
    scope,key,applicationEdit?reader:undefined):undefined;
@@ -702,7 +705,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
  const prepareEditAdmission=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string)=>{
-  if(!editLane||!recognitionOriginalPreserved||expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||
+  if(!editLane||!recognitionOriginalPreserved||expected.savingsTargetEdit!==selectedEditVersion||
    !pgRevision(expected.erasureRevision)||Object.hasOwn(expected,'clarificationTargetDigest')||
    Object.hasOwn(expected,'clarificationProtocol')||Object.hasOwn(expected,'plannedObligationView')||
    Object.hasOwn(expected,'cashInspectionView'))return fail('AI_STATE_CHANGED');
@@ -925,7 +928,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      return {isolatedViewCancelled:true as const};
     }
     const markedEdit=!!old.expected&&Object.hasOwn(old.expected,'savingsTargetEdit');
-    if((selectedEdit&&!markedEdit)||markedEdit&&(!publication||old.expected.savingsTargetEdit!==recognitionSavingsTargetEditVersion||
+    if((selectedEdit&&!markedEdit)||markedEdit&&(!publication||!isRecognitionSavingsEditVersion(old.expected.savingsTargetEdit)||
+       selectedEdit&&old.expected.savingsTargetEdit!==selectedEditVersion||
        old.chat_id!==scope.chatId||old.chat_epoch!==scope.chatEpoch||old.generation!==scope.generation))
      return fail('AI_REQUEST_CHANGED');
     if(old.state==='cancelled')fail('AI_REQUEST_CANCELLED');
@@ -1462,7 +1466,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }
    if(selectedEdit){
     if(gap||!checkpoint)return fail('AI_STATE_CHANGED');
-    expected.savingsTargetEdit=recognitionSavingsTargetEditVersion;
+    expected.savingsTargetEdit=selectedEditVersion;
     await prepareEditAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
    }
    if(selectedPlanned){
@@ -1698,7 +1702,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   }
   claimed=true;
   const expected=claim.row.expected as Expected;
-  const requiresEdit=expected.savingsTargetEdit===recognitionSavingsTargetEditVersion;
+  const requiresEdit=isRecognitionSavingsEditVersion(expected.savingsTargetEdit);
   if((expected.recurringHistoryAdapter===recurringHistoryAdapterVersion)!==!!recurringFixture||recurringFixture&&!recurringAdmission)return fail('AI_STATE_CHANGED');
   if((expected.expenseCategoryAdapter===expenseCategoryAdapterVersion)!==selectedCategory||selectedCategory&&!categoryAdmission)return fail('AI_STATE_CHANGED');
   if((expected.purchaseAmountAdapter===purchaseAmountAdapterVersion)!==selectedAmount||selectedAmount&&!amountAdmission)return fail('AI_STATE_CHANGED');

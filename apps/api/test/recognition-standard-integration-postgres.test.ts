@@ -8,6 +8,7 @@ import {evaluateChecks,parseAcceptanceFixture} from '../../../scripts/analyzer-a
 import {createServer} from '../src/server.ts';
 import {issueRecognitionApplicationRuntime,retireRecognitionDeterministicRuntime} from '../src/analyzer-recognition-deterministic-runtime.ts';
 import {recognitionCalendarTrust} from '../src/analyzer-recognition-ledger-window.ts';
+import {recognitionSavingsAdditionsEditVersion,recognitionSavingsTargetEditVersion} from '../src/analyzer-recognition-read-contract.ts';
 import {isOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
 import {setupExactUnifiedArchiveTwoMonthFixture} from './recognition-exact-unified-archive-data.ts';
 
@@ -32,7 +33,8 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
  return a;
 };
 
-test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; cold read and exact revocation do not use a model or a pilot',
+for(const editKind of ['price-change','skipped-payments'] as const){
+test(`stock browser contracts: owned SQL window and savings ${editKind} survive a cold read without a model`,
  {timeout:140_000},async t=>{
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,oracle,ownerCookie,foreignCookie}=h;
@@ -136,8 +138,9 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
    assert.deepEqual(signed.receipt.result.staged.execution.metrics,{invocations:1,materializations:0});
    savedSchedules.push({body,answer:shownSchedule});
   }
-  const priceChanges=savingsFixture.scenarios.filter(s=>s.id.startsWith('goal-price-change-'));
-  assert.equal(priceChanges.length,4);
+  const changes=savingsFixture.scenarios.filter(s=>s.id.startsWith(`goal-${editKind}-`));
+  assert.equal(changes.length,4);
+  const additions=editKind==='skipped-payments';
   const interruptEdit=async(child:typeof one)=>{
    assert.match(child.id,uuid);
    await pg.owner.query(`CREATE FUNCTION finance.fail_test_goal_edit() RETURNS trigger LANGUAGE plpgsql
@@ -156,7 +159,7 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
    }
   };
   const savedChanges=[];
-  for(const scenario of priceChanges){
+  for(const scenario of changes){
    const [original,edit]=scenario.turns;
    assert.ok(original&&edit&&scenario.turns.length===2);
    const parent=await fresh(original.text),opening=await send(paths.task,parent);
@@ -166,6 +169,14 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
    const outsider=await send(paths.task,child,foreignCookie);
    assert.equal(outsider.status,403);
    if(scenario.variant==='baseline'){
+    if(additions){
+     for(const invalid of ['1:10000 рублей / 1:0 рублей','5:0 рублей','1:0 долларов','1:0 рублей; теперь цель 60000 рублей',
+       'сохрани прошлые пополнения','1:-100 рублей','1:0 рублей /']){
+      const bad={...child,id:randomUUID(),text:'Замени список пополнений в конце месяца: '+invalid};
+      assert.equal((await send(paths.task,bad)).status,409,invalid);
+      assert.equal(await record(bad.id),undefined);
+     }
+    }
     await interruptEdit(child);
     const other={...child,id:randomUUID(),text:'Рассчитай 12% от 100 рублей'};
     const competing=await send(paths.task,other);
@@ -177,6 +188,8 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
    const signed=await record(child.id);
    assert.deepEqual([signed.files,signed.operations,signed.receipt.calls],[[],[],[]]);
    assert.equal(signed.receipt.result.savingsTargetEdit.descriptor.parent.head,parent.id);
+   assert.equal(signed.receipt.result.savingsTargetEdit.descriptor.version,additions?
+    recognitionSavingsAdditionsEditVersion:recognitionSavingsTargetEditVersion);
    assert.equal(signed.answer.calculation,undefined);
    savedChanges.push({body:child,answer:displayed});
   }
@@ -254,9 +267,9 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
   assert.doesNotMatch(JSON.stringify(withdrawn.value),protectedAmounts);
   const stale=await send(paths.task,two);assert.ok([404,409].includes(stale.status));assert.doesNotMatch(JSON.stringify(stale.value),protectedAmounts);
   assert.deepEqual(answer(await send(paths.task,one),one.id,'ok',true),j);await shown(one,asString(j.text));
-  const retiredParent=await fresh(priceChanges[0]!.turns[0]!.text);
+  const retiredParent=await fresh(changes[0]!.turns[0]!.text);
   answer(await send(paths.task,retiredParent),retiredParent.id,'ok');
-  const retiredEdit={...retiredParent,id:randomUUID(),text:priceChanges[0]!.turns[1]!.text};
+  const retiredEdit={...retiredParent,id:randomUUID(),text:changes[0]!.turns[1]!.text};
   await interruptEdit(retiredEdit);
   assert.equal((await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',
    [h.enrollment.scope.ownerId,retiredParent.id])).rowCount,1);
@@ -269,3 +282,4 @@ test('stock browser contracts: unrestricted fresh IDs use the owned SQL window; 
   assert.deepEqual(await finance(),before,'no financial data change, charge, attempt or reserve');
  }finally{await stop?.();}
 });
+}

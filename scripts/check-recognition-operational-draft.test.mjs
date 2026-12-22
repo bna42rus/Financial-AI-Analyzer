@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {inspectOperationalDraft as inspect,recognitionOperationalDraftTemplate as template} from './check-recognition-operational-draft.mjs';
+import {inspectRecognitionCandidate} from './check-recognition-release-preflight.mjs';
 
 const oid='a'.repeat(40),tree='b'.repeat(40),pkg='c'.repeat(64),now=1000;
-const pins=Array.from({length:6},(_,i)=>({file:'synthetic-'+i,matches:true}));
-const candidate={git:{revision:oid,tree,expectedMatch:true,clean:true},package:{approvedSha256:pkg,status:'match'},bootPins:pins,contractPins:pins};
+const {bootPins,contractPins}=await inspectRecognitionCandidate({});
+const candidate={git:{revision:oid,tree,expectedMatch:true,clean:true},package:{approvedSha256:pkg,status:'match'},bootPins,contractPins};
 const draft=()=>{
  const x=template(candidate);
  x.configuration.providerProfileSha256='1'.repeat(64);
@@ -26,8 +27,9 @@ const locked=x=>{
 test('missing draft never makes a boot decision; exact pinned checkout is mandatory even for a draft',()=>{
  const x=draft(),empty=inspect(undefined,candidate,now);locked(empty);assert.equal(empty.draftStatus,'NO_DRAFT');
  for(const current of [{...candidate,git:{...candidate.git,clean:false}},{...candidate,git:{...candidate.git,expectedMatch:false}},
-  {...candidate,package:{...candidate.package,status:'mismatch'}},{...candidate,bootPins:pins.slice(0,5)},
-  {...candidate,contractPins:[pins[0],...pins.slice(0,5)]}]){
+  {...candidate,package:{...candidate.package,status:'mismatch'}},{...candidate,bootPins:bootPins.slice(1)},
+  {...candidate,bootPins:[{file:'unknown.ts',matches:true},...bootPins.slice(1)]},
+  {...candidate,contractPins:[contractPins[0],...contractPins.slice(0,-1)]}]){
   assert.equal(template(current),null);
   const r=inspect(x,current,now);assert.equal(r.draftStatus,'CANDIDATE_NOT_LOCALLY_PINNED');locked(r);
  }
