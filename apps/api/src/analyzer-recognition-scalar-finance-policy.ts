@@ -3,7 +3,7 @@ import type {JsonValue} from './analyzer-recognition-wire.ts';
 /** Explicitly admitted semantic source roles. Registry v11 still independently
  * owns the codec, allowed values, units, cadence, native operation and result.
  * An ABSENT source premise never means zero, an actual account or a quote. */
-type Term=readonly [string,string|readonly string[],positive?:true];
+type Term=readonly [string,string|readonly string[]|null,positive?:true];
 type Policy=Readonly<{premise:'annuity'|'two_annuities'|'no_income'|'one_unbounded_fee'|'one_bounded_fee'|'rent_included'|'none';terms:readonly Term[];proofs?:Readonly<Record<string,readonly string[]>>;optional?:readonly Term[]}>;
 const payment=['loan.monthlyPayment','money_per_month',true] as const;
 const apr=['loan.annualRate','percent_per_year'] as const;
@@ -30,6 +30,15 @@ const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
       net_costs:['доходность после комиссий и налогов','комиссии и налоги уже учтены в доходности']}}],
  ['loan_capacity',{premise:'annuity',terms:[payment,apr,['loan.months','month']]}],
  ['loan_term',{premise:'annuity',terms:[payment,apr,['loan.principal','RUB',true]]}],
+ ['loan_budget',{premise:'none',terms:[['loan.principal','RUB',true],apr,['loan.months','month'],['loan.payment',null],
+    spendable,['budget.monthlyCashExpenses','money_per_month'],['insurance.monthly','money_per_month'],['scenario.upfrontFees','RUB']],
+    proofs:{existing_payments:['кассовые расходы включают все платежи по действующим кредитам','все платежи по действующим кредитам входят в кассовые расходы'],
+      new_payment_separate:['новый кредит не входит в кассовые расходы','платежи по новому кредиту не входят в кассовые расходы']}}],
+ ['missed_payment_budget',{premise:'none',terms:[payment,spendable,expense,['scenario.penaltyBase','RUB'],
+    ['scenario.penaltyRate','percent_per_year'],['scenario.daysLate','day'],['scenario.yearDays','day'],
+    ['scenario.fees','RUB'],['scenario.additionalInterest','RUB']],
+    proofs:{catch_up:['пропущенный платеж переносится на следующий месяц сверх обычного','в следующем месяце два платежа за этот кредит'],
+      separate_expenses:['расходы не включают этот кредитный платеж','кредитный платеж не входит в ежемесячные расходы']}}],
  ['reserve',{premise:'none',terms:[expense,['budget.reserveMonths','month'],['budget.available','RUB']]}],
  ['cash_runway',{premise:'no_income',terms:[expense,['savings.initialCapital','RUB']]}],
  ['refinance',{premise:'two_annuities',terms:[['loan.remainingBalance','RUB',true],
@@ -55,7 +64,7 @@ export const recognitionScalarFinancePolicy=(owner:string)=>sources.get(owner);
 export function ownsScalarFinanceTerms(policy:Policy,terms:readonly {key:string;sourceUnit:string|null;normalized:JsonValue}[]){
  const accepted=[...policy.terms,...(policy.optional??[])];
  return new Set(terms.map(t=>t.key)).size===terms.length&&policy.terms.every(([key])=>terms.some(t=>t.key===key))&&
-   terms.every(t=>accepted.some(([key,units,positive])=>t.key===key&&t.sourceUnit!==null&&
-      (typeof units==='string'?units===t.sourceUnit:units.includes(t.sourceUnit))&&
+   terms.every(t=>accepted.some(([key,units,positive])=>t.key===key&&
+      (units===null||typeof units==='string'?units===t.sourceUnit:t.sourceUnit!==null&&units.includes(t.sourceUnit))&&
       (!positive||typeof t.normalized==='string'&&t.normalized!=='0')));
 }

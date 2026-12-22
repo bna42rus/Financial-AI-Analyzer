@@ -306,9 +306,10 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     const key=destination.path[indexedAmount||indexedTax||indexedPriority?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
       indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':
-       destination.executionKey==='exec:compute:fee:fee_tariff_bounded'&&key==='scenario.maximumFee'?'explicit_fee_cap_rubles':undefined);
+       destination.executionKey==='exec:compute:fee:fee_tariff_bounded'&&key==='scenario.maximumFee'?'explicit_fee_cap_rubles':
+       key==='scenario.yearDays'&&destination.executionKey==='exec:compute:loan:missed_payment_budget'?'explicit_year_day_basis':undefined);
     if (!registered || registered.slot.role !== key) return unresolved('slot_or_unit');
-    const {slot}=registered;
+    const {slot}=registered,slotUnit=slot.type==='enum'&&key==='scenario.yearDays'?'day':slot.unit;
     if(alternative&&(slot.type!=='percentage'||slot.unit!=='percent'||slot.cadence!=='specified_by_slot'))return unresolved('slot_or_unit');
     let unit = trim(text, n.end, rhs.end);
     const units = new Set<string>();
@@ -374,7 +375,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if (slot.type === 'money') {
       if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' && !cadenceFromLabel :
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
-    } else if (sourceUnit !== slot.unit && !normalization) return unresolved('unit_mismatch');
+    } else if (sourceUnit !== slotUnit && !normalization) return unresolved('unit_mismatch');
     const normalized = slot.type === 'money'
       ? (scaled ? scaleExactRubles(n.value,scaled.places) : calculatorRublesMinor(n.value))
       : normalization?.canonical ??
@@ -384,7 +385,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     const decoded = registered.decode(normalized);
     return freezeRecognitionValue({ status: 'scalar_proposal' as const, frame: { requestId: frame.requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest },
       executionKey: destination.executionKey, variant: destination.variant, path: [...destination.path], role: key,
-      normalizedValue: normalized, legacyValue: decoded, sourceUnit, slotUnit: slot.unit, cadence: slot.cadence ?? null,
+      normalizedValue: normalized, legacyValue: decoded, sourceUnit, slotUnit, cadence: slot.cadence ?? null,
       ...(normalization ? {normalization:normalization.normalization} : scaled ? {normalization:abbreviatedMoneyScalePolicy} :
         cadenceFromLabel ? {normalization:cadenceFromLabel} : {}),
       consumedScale: n.consumedScale||!!scaled, spans: { value: span(n.start, n.end), ...(scaled?{scale:scaled.scale}:{}), unit } });

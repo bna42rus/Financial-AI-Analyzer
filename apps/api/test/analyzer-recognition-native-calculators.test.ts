@@ -83,6 +83,10 @@ const examples = [
     'Посчитай резерв или долг: досрочный платеж до первого начисления; обычные платежи из отдельного бюджета; постоянная ставка и равные месяцы; освободившийся платеж не перераспределять; доступная сумма: 2000 рублей; защищённый остаток: 1200 рублей; остаток долга: 3000 рублей; ставка кредита: 0% годовых; ежемесячный платеж: 100 рублей в месяц; горизонт сравнения: 3 месяца'],
   ['real_return', 'real_return', 'Реальная доходность', true,
     'Вычисли доходность после инфляции: оба процента за один и тот же период; доходность после комиссий и налогов; чистая номинальная доходность: -10%; инфляция: -5%'],
+  ['loan_budget', 'loan_budget', 'Новый кредит и ежемесячный бюджет', true,
+    'Рассчитай новый кредит и бюджет: кассовые расходы включают все платежи по действующим кредитам; новый кредит не входит в кассовые расходы; сумма кредита: 12000 рублей; ставка кредита: 0% годовых; срок кредита: 12 месяцев; тип платежей: дифференцированные; доход на руки: 6000,50 рублей в месяц; кассовые расходы за месяц: 4850 рублей в месяц; ежемесячная страховка: 125,25 рублей в месяц; разовые издержки: 75,50 рублей'],
+  ['missed_payment_budget', 'missed_payment_budget', 'Пропуск платежа и бюджет двух месяцев', true,
+    'Посчитай бюджет при просрочке: пропущенный платеж переносится на следующий месяц сверх обычного; расходы не включают этот кредитный платеж; платеж в месяц: 2000 рублей в месяц; зарплата нетто: 6000 рублей в месяц; траты в месяц: 3000 рублей в месяц; база неустойки: 2000 рублей; ставка неустойки: 18,25% годовых; дни просрочки: 10 дней; число дней в году: 365 дней; расходы на сделку: 25,50 рублей; дополнительные проценты: 15,25 рублей'],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -200,8 +204,37 @@ test('the exact frozen native registrations agree through source proof, sealed P
     assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: owner==='real_return'?'fee_tariff':'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }
-  for (const unrelated of ['deposit_net', 'loan_budget', 'bonus_goal', 'financial_expression', '__proto__'])
+  for (const unrelated of ['deposit_net', 'credit_holiday', 'bonus_goal', 'financial_expression', '__proto__'])
     assert.equal(recognitionNativeCalculator(unrelated), undefined, unrelated);
+});
+
+test('loan cash costs remain separate and penalty day count requires exact stated annual terms',()=>{
+ const opening=(owner:string)=>examples.find(x=>x[0]===owner)![4];
+ const loan=opening('loan_budget'),missed=opening('missed_payment_budget');
+ assert.equal(issued(loan.replace('дифференцированные','аннуитет')).node.parameters?.['loan.payment'],'annuity');
+ const leap=issued(missed.replace('365 дней','366 дней'));
+ assert.equal(leap.node.parameters?.['scenario.yearDays'],'366');
+ assert.ok(leap.obligations.some(row=>row.atom.role==='scenario.penaltyRate'&&row.atom.unit==='percent_per_year'));
+ for(const [text,from,to] of [
+   [loan,'; новый кредит не входит в кассовые расходы',''],
+   [loan,'кассовые расходы включают все платежи по действующим кредитам; ',''],
+   [loan,'доход на руки','доход до налогов'],
+   [loan,'4850 рублей в месяц','4850 рублей'],
+   [loan,'0% годовых','0%'],
+   [missed,'18,25% годовых','18,25%'],
+   [missed,'18,25% годовых','18,25% в месяц'],
+   [missed,'365 дней','365'],
+   [missed,'365 дней','360 дней'],
+   [missed,'10 дней','10 месяцев'],
+   [missed,'; расходы не включают этот кредитный платеж',''],
+   [missed,'пропущенный платеж переносится на следующий месяц сверх обычного; ',''],
+ ] as const){
+   const bad=text.replace(from,to);assert.notEqual(bad,text);
+   const frame={requestId:'loan-budget-invalid',sourceDigest:recognitionDigest(bad),basisDigest:recognitionDigest(basis)};
+   const src=issueRecognitionExtractionSource(frame,bad,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());
+   assert.equal(src.status,'issued');
+   assert.equal(bindRecognitionCalculatorQuery(src.source,basis,budget()).status,'unresolved',bad);
+ }
 });
 
 test('same-family variants and wrong adapter, owner, operation or scope cannot borrow native execution authority', async () => {
@@ -304,6 +337,16 @@ const checkStock=(text:string,account:string|null=null,base=starterRows)=>{
     .map(l=>({key:l.key,value:text.slice(l.start,l.end),id:l.entityRef}));
   return {entities,b:bindRecognitionCalculatorQuery(x.source,basis,budget())};
  };
+test('typed penalty interest labels may contain the stock expense name but grant no catalog access',()=>{
+ const text=examples.find(x=>x[0]==='missed_payment_budget')![4];
+ for(const source of [text,text.replace('дополнительные проценты','проценты за просрочку')]){
+  const {entities,b}=checkStock(source);assert.ok(entities.some(x=>x.value==='проценты'));
+  assert.equal(b.status,'proven');assert.equal(b.node.parameters?.['scenario.additionalInterest'],'1525');
+  assert.ok(!JSON.stringify(b.node).includes(entities.find(x=>x.value==='проценты')!.id!));
+  assert.notEqual(checkStock(source,'Проценты').b.status,'proven');
+ }
+ assert.notEqual(checkStock(text.replace('дополнительные проценты','проценты')).b.status,'proven');
+});
 test('fee terms do not lose their financial role to the starter expense category and never claim its rows',()=>{
  const rows=starterRows,check=checkStock,feeId=rows.find(x=>x.name==='Комиссии'&&x.role==='expense')!.id;
  for(const [owner,, , ,text] of examples.filter(x=>x[0]==='fee_tariff'||x[0]==='fee_tariff_bounded')){

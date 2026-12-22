@@ -63,6 +63,8 @@ const definitions = [
   { owner: 'reserve_vacation_split', subject: 'savings', operation: 'reserve_vacation_split', label: 'Резерв и отпуск', displayOnly: true, renderer: withAssumptions },
   { owner: 'reserve_debt_compare', subject: 'savings', operation: 'reserve_debt_compare', label: 'Резерв или долг', displayOnly: true, renderer: withAssumptions },
   { owner: 'real_return', subject: 'investment', operation: 'real_return', label: 'Реальная доходность', displayOnly: true, renderer: withAssumptions },
+  { owner: 'loan_budget', subject: 'loan', operation: 'loan_budget', label: 'Новый кредит и ежемесячный бюджет', displayOnly: true, renderer: withAssumptions },
+  { owner: 'missed_payment_budget', subject: 'loan', operation: 'missed_payment_budget', label: 'Пропуск платежа и бюджет двух месяцев', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

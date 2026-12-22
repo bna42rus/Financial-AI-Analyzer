@@ -23,7 +23,7 @@ import { proveRecognitionNaturalGoalBudgetSource } from './analyzer-recognition-
 import { proveRecognitionSubstitutionSource } from './analyzer-recognition-substitution-source.ts';
 import { proveExplicitPortfolioCashflowSource } from './analyzer-recognition-portfolio-source.ts';
 import { proveExplicitCashScheduleSource } from './analyzer-recognition-cash-schedule-source.ts';
-import { registeredFeeCapAlternatives, recognitionCalculatorSlot, validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
+import { registeredFeeCapAlternatives, recognitionCalculatorSlot, recognitionYearDayBasis, validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey,recognitionFamilyForOwner,verifyRecognitionProjection } from './analyzer-recognition-catalogue.ts';
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isRecognitionCatalogExpenseLabel, isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
@@ -950,7 +950,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             /^(?:без (?:верхнего предела|максимума|ограничения)|нет ограничения)$/u.test(labelFold(t.slice(rhs.start,rhs.end)))){
           options.push({key:m.key,normalized:'none',native:'none',sourceUnit:'open_ceiling',roleSpan:m,valueSpan:rhs});continue;
         }
-        if(slot.type==='enum'||slot.type==='boolean'){
+        if(slot.type==='boolean'||slot.type==='enum'&&!recognitionYearDayBasis(meta.key,meta.variant,m.key,slot)){
           const enumHits=lex.filter(x=>x.kind==='enum'&&x.start===rhs.start&&x.end===rhs.end);
           for(const hit of enumHits){
             const value=enumSlot(meta,m.key,hit,t);
@@ -1032,10 +1032,14 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         'scenario.upfrontFees','scenario.currentRent','scenario.newRent']);
       const extents=[...(feeOwner(owner)?[head]:[]),
         ...bound.filter(x=>expenseLabels.has(x.key)).map(x=>x.roleSpan)];
+      const additionalInterest=owner==='missed_payment_budget'?
+        bound.find(x=>x.key==='scenario.additionalInterest'&&x.sourceUnit==='RUB')?.roleSpan:undefined;
       const owned=bound.find(x=>x.key===budgetIncome&&x.sourceUnit==='money_per_month')?.roleSpan;
       if(catalogShadows.some(e=>{
         if(isRecognitionCatalogExpenseLabel(source,e,budget)&&
-          extents.some(s=>e.end===s.end&&e.start>s.start&&ws.test(t[e.start-1]!)))return false;
+          (extents.some(s=>e.end===s.end&&e.start>s.start&&ws.test(t[e.start-1]!))||additionalInterest&&
+           (e.start>additionalInterest.start&&e.end===additionalInterest.end&&ws.test(t[e.start-1]!)||
+            e.start===additionalInterest.start&&e.end<additionalInterest.end&&ws.test(t[e.end]!))))return false;
         // A catalog salary token before the explicit net-income qualifier
         // does not turn the stated amount into income read from transactions.
         return !owned||!isRecognitionCatalogFlowCategory(source,e,budget,'income')||e.start!==owned.start||
