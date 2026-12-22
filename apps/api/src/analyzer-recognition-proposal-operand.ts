@@ -1,0 +1,151 @@
+/** Internal, non-mutating proposal preparation. Does not stage an action,
+ * mint a confirmable ID, publish a C10, or assert acceptance. A caller must
+ * use it only in its authenticated workspace transaction. */
+import type {PoolClient} from 'pg';
+import {isDeepStrictEqual as same} from 'node:util';
+import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {ChangeError,compileAssistantChange,parseAssistantChange,type AssistantChange,type ChangeCatalog} from '../../../packages/analyzer/src/assistant-changes.ts';
+import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
+import {recognitionProposalPolicy} from './analyzer-recognition-proposal-policy.ts';
+import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import {compileRecognitionPlan,recognitionStepDescriptor,type SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
+import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
+import {recognitionDigest,recognitionWire,freezeRecognitionValue,type JsonObject} from './analyzer-recognition-wire.ts';
+import {isAuthenticatedRecognitionPublication,type recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
+import {isRecognitionCheckpoint,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {recognitionOperationListLocator,recognitionOperationListVersion,type RecognitionOperationListAnswer} from './analyzer-recognition-ledger-operation-list.ts';
+import {lockExistingFinanceWorkspace} from './finance.ts';
+import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
+import {analyzerCycle} from './analyzer.ts';
+
+type Reader=ReturnType<typeof recognitionPublicationReader>;
+// A closed assignment grammar, not test sentences. A quoted label is used
+// only in its declared field; catalog names are resolved later under SQL.
+// A sequence is accepted only when every byte belongs to a proved field,
+// separator or the one explicit operation-list scope.
+const names={'комментарий':'comment','название магазина':'merchant','категорию':'categoryName','подкатегорию':'subcategoryName',
+ 'контрагента':'counterpartyName','участие в аналитике':'inclusion','просьбу о проверке':'reviewRequested'} as const;
+const inclusion={'включить':'include','исключить':'exclude','по настройкам счёта':'default'} as const;
+const verb='(?:установи(?:ть)?|задай|задать|поставь|поставить)',target='для (?:всех )?операций из (?:последнего|предыдущего) (?:ответа|списка)';
+const before=new RegExp('^'+target+' +'+verb+' +(.+?)[.!]?$(?![\\s\\S])','iu');
+const after=new RegExp('^'+verb+' +(.+?) +'+target+'[.!]?$(?![\\s\\S])','iu');
+const fields=new RegExp('('+Object.keys(names).join('|')+') +«([^«»\\r\\n]+)»','iyu');
+const separator=/(?: *, *| +и +)/yu;
+export function explicitRecognitionSelectionAssignment(text:string){
+ if(text.length>2400||/[\r\n]/u.test(text))return null;
+ const input=(before.exec(text)??after.exec(text))?.[1];if(!input)return null;
+ const patch:Record<string,string|boolean>={};let at=0;
+ while(at<input.length){
+  fields.lastIndex=at;const f=fields.exec(input);if(!f)return null;
+  const field=names[f[1]!.toLocaleLowerCase('ru-RU') as keyof typeof names],literal=f[2]!;
+  if(!field||Object.hasOwn(patch,field))return null;
+  if(field==='inclusion'){
+   const k=literal.toLocaleLowerCase('ru-RU');if(!Object.hasOwn(inclusion,k))return null;patch[field]=inclusion[k as keyof typeof inclusion];
+  }else if(field==='reviewRequested'){
+   const k=literal.toLocaleLowerCase('ru-RU');if(k!=='да'&&k!=='нет')return null;patch[field]=k==='да';
+  }else patch[field]=literal;
+  at=fields.lastIndex;if(at===input.length)break;
+  separator.lastIndex=at;if(!separator.test(input)||separator.lastIndex===input.length)return null;at=separator.lastIndex;
+ }
+ try{return parseAssistantChange({kind:'answer_operations',patch}) as Extract<AssistantChange,{kind:'answer_operations'}>;}catch{return null;}
+}
+export function recognitionSelectionAssignmentNode(text:string){
+ const c=explicitRecognitionSelectionAssignment(text);if(!c)return null;
+ return {id:'change-selected-operations',action:'propose_change',subject:'change',operation:'answer_operations',visible:true,proof:'true' as const,
+  parameters:{'change.patch':Object.fromEntries(Object.entries(c.patch).map(([k,v])=>['change.patch.'+k,v]))},requestedOutputs:[recognitionResultKey]};
+}
+/** Build the existing Plan/10 from the independently parsed full current source,
+ * not user/model JSON. This grants no read, draft or confirmation by itself. */
+export async function compileRecognitionSelectionAssignment(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return null;
+ const node=recognitionSelectionAssignmentNode(source.evidence.text);if(!node)return null;
+ const isCurrent=(frame:typeof source.frame)=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===frame.requestId&&
+  source.frame.sourceDigest===frame.sourceDigest&&source.frame.basisDigest===frame.basisDigest;
+ const compiled=await compileRecognitionPlan({basis,requestId:source.frame.requestId,sourceDigest:source.frame.sourceDigest,nodes:[node],bindings:[]},{
+  current:async frame=>isCurrent(frame),verifyNode:async(n,d,frame)=>isCurrent(frame)&&d.owner==='proposal:answer_operations'&&d.adapter==='proposal'&&
+   same(n,recognitionSelectionAssignmentNode(source.evidence.text)),verifyBinding:async()=>false,
+ },budget);
+ return compiled.envelope??null;
+}
+const stable=['ownerId','chatId','chatEpoch','generation','dataRevision','accessRevision','erasureRevision','globalRevision','globalScope','globalSnapshotDigest','timezone','anchorAt','periodStart'] as const;
+export async function prepareRecognitionSelectionAssignment(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
+ const live=()=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===plan.requestId&&source.frame.sourceDigest===plan.sourceDigest&&source.frame.basisDigest===plan.basisDigest;
+ if(!live()||plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash)return null;
+ const step=plan.plan.steps[0]!,descriptor=recognitionStepDescriptor(plan,step),text=source.evidence.text,node=recognitionSelectionAssignmentNode(text),c=explicitRecognitionSelectionAssignment(text);
+ if(descriptor.owner!=='proposal:answer_operations'||descriptor.adapter!=='proposal'||!recognitionProposalPolicy('answer_operations')?.fixedSelectionRequired||!node||!c||
+  !same(plan.nodes[0],node)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}])||!same(step.inputs,node.parameters))return null;
+ const b=plan.basis,pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
+ if(!isRecognitionCheckpoint(pin)||pin.head===plan.requestId||!recognitionHasUnfilteredLedgerScope(b)||b.globalScope!=='unfiltered'||b.certificate!==recognitionDigest(null)||
+  typeof b.ownerId!=='string'||typeof b.chatId!=='string'||typeof b.chatEpoch!=='string'||typeof b.generation!=='string'||typeof b.asOf!=='string')return null;
+ const {ownerId,chatId,chatEpoch,generation}=b;
+ // Check the *pre-existing* authenticated SQL actor before any workspace helper.
+ if((await db.query(`SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1`,[ownerId])).rowCount!==1)return null;
+ const workspace=await lockExistingFinanceWorkspace(db,ownerId);
+ if(workspace?.generation!==generation||workspace.revision!==b.dataRevision)return null;
+ const {rows}=await db.query(`SELECT a.conversation,c.erasure_revision::text AS erase,s.epoch::text AS access,p.timezone FROM finance.assistant_conversation a
+  JOIN finance.analyzer_chat c ON (c.user_id,c.id,c.epoch)=(a.user_id,a.chat_id,a.chat_epoch)
+  JOIN identity.security_state s ON s.user_id=a.user_id JOIN finance.assistant_profile p ON p.user_id=a.user_id
+  WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1 AND a.user_id=$1 AND a.chat_id=$2 AND a.chat_epoch=$3 AND a.generation=$4 FOR SHARE OF a,c,p,s`,[ownerId,chatId,chatEpoch,generation]);
+ if(rows.length!==1||!same(rows[0].conversation,pin)||rows[0].erase!==b.erasureRevision||rows[0].access!==b.accessRevision||rows[0].timezone!==b.timezone)return null;
+ // “Последний ответ” cannot silently select an older list after an intervening response.
+ // Exclude only the current child, so an idempotent read can reproduce its original operand.
+ if(/(?:последнего|предыдущего) ответа[.! ]*$/iu.test(text)||/^для (?:всех )?операций из (?:последнего|предыдущего) ответа /iu.test(text)){
+  const latest=(await db.query('SELECT id FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id<>$3 ORDER BY created_at DESC,id DESC LIMIT 1',[ownerId,chatId,plan.requestId])).rows[0];
+  if(latest?.id!==pin.head)return null;
+ }
+ const cycle=await analyzerCycle(db,ownerId);
+ if(!cycle||cycle.startExact!==b.periodStart||cycle.anchorExact!==b.anchorAt)return null;
+ const parent=await reader.readPublicationHead(db,pin);
+ if(!parent||!same(parent.checkpoint,pin)||!parent.currentLedgerWindowPolicy||!isAuthenticatedRecognitionPublication(parent)||!await reader.ownedChoiceDisclosureCurrent(db,parent)||!live()||
+  !stable.every(k=>Object.hasOwn(b,k)&&b[k]===parent.recordedBasis[k])||parent.recordedBasis.certificate!==recognitionDigest(null)||parent.callState||
+  !Number.isFinite(Date.parse(b.asOf))||!(Date.parse(parent.recordedAt)<=Date.parse(b.asOf)))return null;
+ await reader.guardGlobal(db,parent.expected,parent.inputGlobal);
+ const a=parent.stored.reply.answer as RecognitionOperationListAnswer,e=parent.stored.staged.execution,root=e?.outputs[0],out=root?.outputs[0],fact=out?.fact;
+ if(a.mode!=='deterministic'||a.operationList?.version!==recognitionOperationListVersion||e?.status!=='ok'||e.outputs.length!==1||root?.outputs.length!==1||
+   out?.key!==recognitionResultKey||fact?.quality!=='exact'||fact.referenceEligible||fact.type!=='display_result'||fact.role!=='display'||
+   fact.provenance.locator!==recognitionOperationListLocator||fact.provenance.source!=='workspace_ledger'||fact.provenance.flow!=='operation_contributions'||
+   !same(fact.value,a.operationList)||!a.operationList.rows.length||fact.provenance.dependencyDigest!==parent.transactionDependencyDigest)return null;
+ // A dependency set can be wider than the selected transactions. Accept it
+ // ONLY when its sorted owner-scoped physical IDs independently reproduce
+ // the signed exact operation population. A linked superset remains blocked.
+ const dependencyRows=(await db.query<{id:string}>(`SELECT transaction_id AS id FROM finance.analyzer_dependency
+   WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id LIMIT 1001 FOR SHARE`,[ownerId,pin.head])).rows;
+ const dependencies=dependencyRows.map(r=>r.id);
+ if(!dependencies.length||dependencies.length>1000||recognitionDigest(dependencies)!==parent.transactionDependencyDigest)return null;
+ // Only the nominal application reader reopens the exact operation subset; expanded lineage is preserved separately.
+ const selected=parent.expected.applicationOperationList?
+  (authorize?await reader.readApplicationOperationSelection(db,pin,authorize):null):dependencies;
+ if(!selected||!selected.length||selected.length!==a.operationList.rows.length||selected.length>50||new Set(selected).size!==selected.length||
+  !selected.every(id=>dependencies.includes(id))||recognitionDigest(selected)!==fact.provenance.populationDigest)return null;
+ const rowsSelected=(await db.query<{id:string;role:string}>(`SELECT t.id,t.semantics->'role'->>'value' AS role FROM finance.transaction t
+   WHERE t.user_id=$1 AND t.id=ANY($2::uuid[]) AND t.merged_into_id IS NULL ORDER BY t.id FOR SHARE`,[ownerId,selected])).rows;
+ budget.tick(selected.length+dependencies.length+1);
+ if(!same(rowsSelected.map(r=>r.id),selected)||!live())return null;
+ // Only load tables needed by the proved field roles; do not send catalog
+ // IDs or selected operations to a model. Native matching rejects ambiguity.
+ const catalog:ChangeCatalog={accounts:[],categories:[],counterparties:[],rules:[],budgets:[]};
+ if(c.patch.categoryName!==undefined){
+  catalog.categories=(await db.query<ChangeCatalog['categories'][number]>(`SELECT id,name,parent_id AS "parentId",role,hidden FROM finance.category
+   WHERE user_id=$1 AND NOT hidden ORDER BY id LIMIT 1001 FOR SHARE`,[ownerId])).rows;
+  if(catalog.categories.length>1000)return null;
+ }
+ if(c.patch.counterpartyName!==undefined){
+  catalog.counterparties=(await db.query<ChangeCatalog['counterparties'][number]>(`SELECT id,name FROM finance.counterparty
+   WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 1001 FOR SHARE`,[ownerId])).rows;
+  if(catalog.counterparties.length>1000)return null;
+ }
+ let proposal:ReturnType<typeof compileAssistantChange>;
+ try{proposal=compileAssistantChange(c,catalog,{newId:plan.requestId,sourceAnswerId:pin.head,operationIds:selected,parseRubles:calculatorRublesMinor});}
+ catch(e){if(e instanceof ChangeError)return null;throw e;}
+ if(c.patch.categoryName!==undefined){
+  const patch=proposal.intent.patch as {categoryId:string;subcategoryId:string|null};
+  const root=catalog.categories.find(row=>row.id===patch.categoryId),leaf=patch.subcategoryId===null?undefined:catalog.categories.find(row=>row.id===patch.subcategoryId);
+  if(!root||root.parentId!==null||patch.subcategoryId!==null&&(!leaf||leaf.parentId!==root.id)||rowsSelected.some(op=>
+    !['expense','income','neutral','unresolved'].includes(op.role)||['expense','income'].includes(op.role)&&
+    [root,...(leaf?[leaf]:[])].some(cat=>cat.role!=='both'&&cat.role!==op.role)))return null;
+ }
+ const statementFiles=[...await readRecognitionStatementDependencies(db,ownerId,pin.head)].sort();
+ if(!live()||!statementFiles.length||recognitionDigest(statementFiles)!==parent.statementDependencyDigest)return null;
+ return freezeRecognitionValue({lineage:{dependencies,statementFiles},proposal,mode:'draft_only' as const,requiresConfirmation:true as const,
+  parent:pin,sourceDigest:plan.sourceDigest,planDigest:plan.planDigest,populationDigest:recognitionDigest(selected)});
+}

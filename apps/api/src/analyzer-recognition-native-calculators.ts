@@ -52,6 +52,17 @@ const definitions = [
   { owner: 'refinance', subject: 'loan', operation: 'refinance_comparison', label: 'Сравнение рефинансирования', displayOnly: true, renderer: withAssumptions },
   { owner: 'fee_tariff', subject: 'fee', operation: 'fee_assessment', label: 'Комиссия по заданному тарифу', displayOnly: true, renderer: withAssumptions },
   { owner: 'fee_tariff_bounded', subject: 'fee', operation: 'fee_assessment', label: 'Комиссия с ограничениями', displayOnly: true, renderer: withAssumptions },
+  { owner: 'minimum_down_payment', subject: 'mortgage', operation: 'minimum_down_payment', label: 'Минимальный взнос при заданном платеже', displayOnly: true, renderer: withAssumptions },
+  { owner: 'secured_loan', subject: 'mortgage', operation: 'secured_loan', label: 'Кредит с первоначальным взносом', displayOnly: true, renderer: withAssumptions },
+  { owner: 'affordability', subject: 'mortgage', operation: 'affordability', label: 'Покупка и финансовый резерв', displayOnly: true, renderer: withAssumptions },
+  { owner: 'income_stress', subject: 'budget', operation: 'income_stress', label: 'Сценарий снижения дохода', displayOnly: true, renderer: withAssumptions },
+  { owner: 'rent_increase', subject: 'budget', operation: 'rent_increase', label: 'Сценарий повышения аренды', displayOnly: true, renderer: withAssumptions },
+  { owner: 'income_allocation', subject: 'budget', operation: 'budget_distribution', label: 'Распределение дохода по целям', displayOnly: true, renderer: withAssumptions },
+  { owner: 'salary_allocation', subject: 'budget', operation: 'budget_distribution', label: 'Распределение зарплаты', displayOnly: true, renderer: withAssumptions },
+  { owner: 'priority_allocation', subject: 'budget', operation: 'budget_distribution', label: 'Распределение по указанным приоритетам', displayOnly: true, renderer: withAssumptions },
+  { owner: 'reserve_vacation_split', subject: 'savings', operation: 'reserve_vacation_split', label: 'Резерв и отпуск', displayOnly: true, renderer: withAssumptions },
+  { owner: 'reserve_debt_compare', subject: 'savings', operation: 'reserve_debt_compare', label: 'Резерв или долг', displayOnly: true, renderer: withAssumptions },
+  { owner: 'real_return', subject: 'investment', operation: 'real_return', label: 'Реальная доходность', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

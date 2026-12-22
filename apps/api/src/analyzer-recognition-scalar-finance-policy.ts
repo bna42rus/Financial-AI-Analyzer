@@ -4,13 +4,30 @@ import type {JsonValue} from './analyzer-recognition-wire.ts';
  * owns the codec, allowed values, units, cadence, native operation and result.
  * An ABSENT source premise never means zero, an actual account or a quote. */
 type Term=readonly [string,string|readonly string[],positive?:true];
-type Policy=Readonly<{premise:'annuity'|'two_annuities'|'no_income'|'one_unbounded_fee'|'one_bounded_fee'|'none';terms:readonly Term[];optional?:readonly Term[]}>;
+type Policy=Readonly<{premise:'annuity'|'two_annuities'|'no_income'|'one_unbounded_fee'|'one_bounded_fee'|'rent_included'|'none';terms:readonly Term[];proofs?:Readonly<Record<string,readonly string[]>>;optional?:readonly Term[]}>;
 const payment=['loan.monthlyPayment','money_per_month',true] as const;
 const apr=['loan.annualRate','percent_per_year'] as const;
 const expense=['budget.monthlyExpenses','money_per_month'] as const;
+const spendable=['budget.monthlyIncome','money_per_month'] as const;
+const horizon=['scenario.months','month'] as const;
+const secured:readonly Term[]=[['scenario.price','RUB',true],apr,['loan.months','month'],
+  ['insurance.monthly','money_per_month'],['scenario.upfrontFees','RUB']];
 const fee:readonly Term[]=[['scenario.base','RUB'],['scenario.percent','percent'],['scenario.fixedFee','RUB']];
 const actualFee=['scenario.actualFee','RUB'] as const;
 const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
+ ['reserve_vacation_split',{premise:'none',terms:[['budget.available','RUB'],['budget.reserveCurrent','RUB'],['budget.reserveTarget','RUB'],
+    ['budget.vacationCurrent','RUB'],['budget.vacationTarget','RUB'],horizon],proofs:{
+      unallocated:['свободная сумма сверх уже отложенного','доступная сумма не включает накопленный резерв и отпуск'],
+      priority:['сначала пополнить резерв до цели затем отпуск','приоритет резерва до целевой суммы перед отпуском'],
+      no_interest:['без процентов на накопления','доходность накоплений не учитывается']}}],
+ ['reserve_debt_compare',{premise:'none',terms:[['budget.available','RUB'],['budget.reserve','RUB'],['loan.remainingBalance','RUB',true],apr,payment,['loan.months','month']],
+    proofs:{prepay_first:['досрочный платеж до первого начисления','сначала досрочное погашение до начисления процентов'],
+      separate_regular:['обычные платежи из отдельного бюджета','обычные платежи финансируются отдельно'],
+      flat_rate:['постоянная ставка и равные месяцы','фиксированная ставка с равными месяцами'],
+      cash_not_reinvested:['освободившийся платеж не перераспределять','высвободившийся платеж не перераспределяется']}}],
+ ['real_return',{premise:'none',terms:[['investment.netReturn','percent'],['investment.inflation','percent']],
+    proofs:{same_interval:['оба процента за один и тот же период','оба показателя за один период'],
+      net_costs:['доходность после комиссий и налогов','комиссии и налоги уже учтены в доходности']}}],
  ['loan_capacity',{premise:'annuity',terms:[payment,apr,['loan.months','month']]}],
  ['loan_term',{premise:'annuity',terms:[payment,apr,['loan.principal','RUB',true]]}],
  ['reserve',{premise:'none',terms:[expense,['budget.reserveMonths','month'],['budget.available','RUB']]}],
@@ -21,10 +38,17 @@ const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
  ['fee_tariff',{premise:'one_unbounded_fee',terms:[...fee,actualFee]}],
  ['fee_tariff_bounded',{premise:'one_bounded_fee',terms:[...fee,['scenario.minimumFee','RUB'],
     ['scenario.maximumFee',['RUB','open_ceiling']]],optional:[actualFee]}],
+ ['minimum_down_payment',{premise:'annuity',terms:[...secured,['loan.monthlyPayment','money_per_month']]}],
+ ['secured_loan',{premise:'annuity',terms:[...secured,['mortgage.downPayment','RUB']]}],
+ ['affordability',{premise:'none',terms:[['scenario.price','RUB',true],['budget.available','RUB'],spendable,expense,['budget.reserve','RUB'],horizon]}],
+ ['income_stress',{premise:'none',terms:[['savings.initialCapital','RUB'],spendable,expense,['scenario.incomeDrop','percent'],horizon]}],
+ ['rent_increase',{premise:'rent_included',terms:[['calendar.initial','RUB'],spendable,expense,
+    ['scenario.currentRent','money_per_month'],['scenario.newRent','money_per_month'],horizon]}],
 ]);
 for(const p of sources.values()){
  for(const t of [...p.terms,...(p.optional??[])]){if(Array.isArray(t[1]))Object.freeze(t[1]);Object.freeze(t);}
  if(p.optional)Object.freeze(p.optional);
+ if(p.proofs){for(const x of Object.values(p.proofs))Object.freeze(x);Object.freeze(p.proofs);}
  Object.freeze(p.terms);Object.freeze(p);
 }
 export const recognitionScalarFinancePolicy=(owner:string)=>sources.get(owner);

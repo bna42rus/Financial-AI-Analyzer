@@ -7,7 +7,7 @@ import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognit
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {isRecognitionCheckpoint,isRecognitionOwnedChoiceVersion,pgRevision,recognitionCheckpointVersion,
- recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+ applicationOperationListProfile,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionOwnedChoiceVersion} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionStaged} from './analyzer-next-store.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject} from './analyzer-recognition-wire.ts';
@@ -57,15 +57,19 @@ const us=(x:unknown):x is string=>typeof x==='string'&&/^[1-9][0-9]{14,18}$(?![\
 const day=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$(?![\s\S])/u.test(x);
 const known=['deposit.principal','deposit.annualRate','deposit.months'];
 const cap=()=>recognitionNativeCalculator('deposit')!;
-export const ownedChoiceMarked=(e:Expected)=>Object.hasOwn(e,'ownedChoiceVersion')||Object.hasOwn(e,'ownedChoiceTargetDigest')||Object.hasOwn(e,'ownedChoiceStandalone')||Object.hasOwn(e,'ownedChoiceMerchantGroups');
+export const ownedChoiceMarked=(e:Expected)=>Object.hasOwn(e,'applicationOperationList')||Object.hasOwn(e,'ownedChoiceVersion')||Object.hasOwn(e,'ownedChoiceTargetDigest')||Object.hasOwn(e,'ownedChoiceStandalone')||Object.hasOwn(e,'ownedChoiceMerchantGroups');
 export const ownedChoicePin=(e:Expected)=>{
  const pin={version:recognitionCheckpointVersion,head:e.checkpointHead,mac:e.checkpointMac};
  return isRecognitionCheckpoint(pin)?pin:null;
 };
 const expectedKeys=['checkpointMac','checkpointHead','recognitionScopeVersion','erasureRevision',
- 'globalRevision','dataRevision','accessRevision','timezone','ownedChoiceVersion','ownedChoiceTargetDigest','ownedChoiceStandalone','ownedChoiceMerchantGroups'];
+ 'globalRevision','dataRevision','accessRevision','timezone','ownedChoiceVersion','ownedChoiceTargetDigest','ownedChoiceStandalone','ownedChoiceMerchantGroups','applicationOperationList'];
+/** This stamp narrows authority; it cannot grant an archive or a real application binding. */
+export const isApplicationOperationListExpected=(e:Expected)=>e.applicationOperationList===applicationOperationListProfile&&
+ e.ownedChoiceVersion===recognitionLedgerOutputChoice&&e.ownedChoiceStandalone===true&&e.checkpointHead===null&&e.checkpointMac===null&&
+ !Object.hasOwn(e,'ownedChoiceTargetDigest')&&!Object.hasOwn(e,'ownedChoiceMerchantGroups');
 export const validOwnedChoiceExpected=(e:Expected)=>isRecognitionOwnedChoiceVersion(e.ownedChoiceVersion)&&e.recognitionScopeVersion===1&&
- pgRevision(e.erasureRevision)&&Reflect.ownKeys(e).every(k=>typeof k==='string'&&expectedKeys.includes(k))&&
+ pgRevision(e.erasureRevision)&&(!Object.hasOwn(e,'applicationOperationList')||isApplicationOperationListExpected(e))&&Reflect.ownKeys(e).every(k=>typeof k==='string'&&expectedKeys.includes(k))&&
  (!Object.hasOwn(e,'ownedChoiceStandalone')||e.ownedChoiceStandalone===true&&e.ownedChoiceVersion===recognitionLedgerOutputChoice&&
    !Object.hasOwn(e,'ownedChoiceTargetDigest'))&&
  (!Object.hasOwn(e,'ownedChoiceMerchantGroups')||e.ownedChoiceMerchantGroups===true&&

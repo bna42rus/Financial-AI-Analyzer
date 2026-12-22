@@ -102,6 +102,9 @@ test('application native totals are disjoint from protected comparisons: exact w
  const text='Сравни расходы за январь 2024 года и март 2024 года';
  const source=issue(text),run=(q:string)=>{const src=issue(q);try{return selectRecognitionApplicationComparisonRoute(src,basis,budget()).status;}finally{retireRecognitionExtractionSource(src);}};
  try{
+  const range=accounts.replace('за октябрь 2026 года','с 2026-10-01 по 2026-11-30');
+  assert.equal(choose(issue(range),basis,budget()).status,'deny','an interval cannot promote the historical private admission');
+  assert.equal(run(range),'protected','only the ordinary current archive route may request this interval');
   assert.equal(choose(source,basis,budget()).status,'deny','the legacy private profile stays closed');
   const native=selectRecognitionApplicationComparisonRoute(source,basis,budget());assert.equal(native.status,'native_period_totals');
   if(native.status==='native_period_totals')assert.deepEqual(native.proof.periods,[{start:'2024-01-01',end:'2024-02-01'},{start:'2024-03-01',end:'2024-04-01'}]);

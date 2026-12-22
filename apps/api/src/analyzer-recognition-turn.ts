@@ -99,6 +99,12 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
     candidates: readonly string[]; complete: boolean; context: readonly JsonValue[];
     canValidate: boolean; fullSource: boolean; requiredFeatures: readonly string[];
   }>>;
+  /** Only a nominal R17 pair can narrow the source sent to the interpreter. No arbitrary replacement strings. */
+  scopedPair?:Readonly<{
+    active:()=>{pair:import('./analyzer-recognition-stated-pair.ts').StatedPair;source:import('./analyzer-recognition-extraction-source.ts').RecognitionExtractionSource}|null;
+    arm:(q:import('./analyzer-recognition-stated-pair.ts').StatedPairQuote)=>boolean;
+    bound:(q:import('./analyzer-recognition-stated-pair.ts').CheckedStatedPair)=>Bound|null;
+  }>;
   countTokens: Parameters<typeof prepareRecognitionDispatch>[2]['countTokens'];
   defaultUnsentOptionalPresentation?: (needs: readonly Branch[], source: Source, frame: Frame,
     budget: RecognitionWorkBudget) => Promise<Bound | null>;
@@ -287,6 +293,28 @@ export async function coordinateRecognitionTurn<Ticket>(
       let verified: Bound | null = null;
       let verifiedOrigin: 'local' | 'model' = 'model';
       try {
+        if(ports.scopedPair){
+          const scoped=ports.scopedPair.active(),pairApi=await import('./analyzer-recognition-stated-pair.ts');
+          if(!scoped||!certificate||deploymentScope!=='test'||certificate.primaryProfileId!==primaryProfileId||
+            scoped.source.evidence.text!==original||scoped.source.frame.requestId!==requestId||scoped.source.frame.basisDigest!==frame.basisDigest||
+            scoped.source.frame.sourceDigest!==frame.sourceDigest)throw new TypeError('ANALYZER_SCOPED_PAIR_FRAME');
+          const projection=pairApi.readStatedPairProjection(scoped.pair,scoped.source,basis);
+          if(!projection||projection.sections.length!==needs.length||!projection.sections.every((x,i)=>x.id===needs[i]?.id)||
+             local.branches.length!==2||!local.branches.every(b=>needs.some(n=>n.id===b.id)||projection.native.includes(b.id)&&b.facts.proof==='true'))
+             throw new TypeError('ANALYZER_SCOPED_PAIR_PARTITION');
+          const q=await pairApi.quoteStatedPair(scoped.pair,scoped.source,basis,certificate,deadline,
+             {now:ports.now,current,countTokens:ports.countTokens},maxOutputTokens,tailMs);
+          const wire=q&&pairApi.readStatedPairQuote(q,scoped.pair,scoped.source,basis);
+          if(!q||!wire||!await current()||!ports.scopedPair.arm(q))throw new TypeError('ANALYZER_SCOPED_PAIR_QUOTE');
+          mark('dispatch_port_entered');
+          const reply=await ports.dispatch(wire,ticket);
+          mark('dispatch_port_returned');
+          if(!await current())throw new TypeError('ANALYZER_BASIS_STALE');
+          const checked=pairApi.admitStatedPairReply(q,scoped.pair,scoped.source,basis,reply.value,budget);
+          const interpreted=checked&&snapshot(ports.scopedPair.bound(checked));
+          if(!interpreted||!sameReceipt(interpreted)||!rowsMatch(interpreted.branches,needs)||interpreted.partition!=='exact_partition')throw new TypeError('ANALYZER_VALIDATION_RECEIPT');
+          verified=interpreted;mark('model_verified');
+        }else{
         const slice = snapshot(await ports.project(needs, source, frame, budget));
         if (!slice.canValidate || !slice.fullSource) throw new TypeError('ANALYZER_PROJECTION_INCOMPLETE');
         const projectionBasis = { requestId, sourceDigest: frame.sourceDigest, basisDigest: frame.basisDigest,
@@ -325,6 +353,7 @@ export async function coordinateRecognitionTurn<Ticket>(
           }
           verified = checked;
           mark('model_verified');
+        }
         }
       } catch (error) {
         const transportBlock = terminalTransportDetail(error);

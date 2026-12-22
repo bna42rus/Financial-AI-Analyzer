@@ -18,6 +18,17 @@ async function fixture(t:TestContext,port:number){
   catch(e){await app.close();retireRecognitionDeterministicRuntime(runtime);throw e;}
   return async()=>{try{await app.close();}finally{retireRecognitionDeterministicRuntime(runtime);}};
  };
+ const interrupt=async(id:string,run:()=>Promise<{status:number}>)=>{
+  assert.match(id,/^[a-f0-9-]{36}$/u);
+  await h.pg.owner.query(`CREATE FUNCTION finance.stop_net_income_test() RETURNS trigger LANGUAGE plpgsql
+   AS $$ BEGIN RAISE EXCEPTION 'synthetic publication interrupted'; END; $$;
+   CREATE TRIGGER stop_net_income_test BEFORE INSERT ON finance.analyzer_message FOR EACH ROW
+   WHEN (NEW.id='${id}'::uuid) EXECUTE FUNCTION finance.stop_net_income_test()`);
+  try{const r=await run();assert.ok([409,500].includes(r.status));}
+  finally{await h.pg.owner.query('DROP TRIGGER stop_net_income_test ON finance.analyzer_message;DROP FUNCTION finance.stop_net_income_test()');}
+  const row=(await h.pg.owner.query('SELECT state,execution_token,reply FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,id])).rows[0];
+  assert.deepEqual(row,{state:'pending',execution_token:null,reply:null});
+ };
  const send=async(path:string,body:object|null,cookie=h.ownerCookie)=>{
   const r=await fetch(h.config.baseURL+path,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(12000),
    headers:{origin:h.config.origin,cookie,...body===null?{}:{'content-type':'application/json'}},...body===null?{}:{body:JSON.stringify(body)}});
@@ -37,7 +48,7 @@ async function fixture(t:TestContext,port:number){
    const chatId=randomUUID(),c=await send('/finance/analyzer-chat',{id:chatId,create:true});assert.equal(c.status,200);
    return {id:randomUUID(),text,chatId,chatEpoch:c.value.chatEpoch,generation,globalRevision};
   };
- return {h,user,send,task,count,noCost,fresh,restart};
+ return {h,user,send,task,count,noCost,fresh,restart,interrupt};
 }
 
 test('ordinary goal horizon correction reopens both signed C06 origins, recalculates and refuses withdrawn input', {timeout:140_000},async t=>{
@@ -115,14 +126,16 @@ test('ordinary goal-to-term and goal-to-deposit transitions require explicitly c
  assert.equal((await task(a)).status,409);assert.equal((await task(b)).status,200);assert.equal(await noCost(),0);
 });
 
+const goalBudgetQuestion='Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; месячный доход: 100000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 5000 рублей в месяц';
+
 test('ordinary target budget obtains a signed net-income confirmation without treating salary as disposable cash', {timeout:140_000},async t=>{
- const {h,user,send,task,count,noCost,fresh,restart}=await fixture(t,39763);
+ const {h,user,send,task,count,noCost,fresh,restart,interrupt}=await fixture(t,39763);
  const {goalNetIncomeConfirmationOpen}=await import('../src/analyzer-recognition-goal-income-time.ts');
  const dbClock=(await h.pg.owner.query("SELECT clock_timestamp()-interval '16 minutes' AS old, clock_timestamp()-interval '14 minutes' AS latest,clock_timestamp()+interval '1 minute' AS future")).rows[0];
  for(const [stamp,allowed] of [[dbClock.old,false],[dbClock.latest,true],[dbClock.future,false]] as const){
   assert.equal(await goalNetIncomeConfirmationOpen(h.pg.owner,stamp.toISOString()),allowed);
  }
- const full='Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; месячный доход: 100000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 5000 рублей в месяц';
+ const full=goalBudgetQuestion;
  const a=await fresh(full),pending=await task(a);assert.equal(pending.status,200,JSON.stringify(pending.value));
  assert.equal(pending.value.answer.notice?.code,'ANALYZER_GOAL_NET_INCOME_REQUIRED',JSON.stringify(pending.value));
  assert.equal(pending.value.result.planDigest,null);assert.equal(pending.value.answer.calculation,undefined);
@@ -135,6 +148,28 @@ test('ordinary target budget obtains a signed net-income confirmation without tr
   assert.equal(denied.status,409,JSON.stringify(denied.value));assert.equal(await count(wrong.id),0);
  }
  const good=answer('Доход на руки: сто тысяч рублей в месяц');assert.equal((await task(good,h.foreignCookie)).status,403);
+ await interrupt(good.id,()=>task(good));
+ // Exercise the real CAS SQL under the ordinary role and guards. A genuine
+ // but still fresh, unpaid interrupted claim cannot be retired even when every
+ // non-time prerequisite matches.
+ const claim=(await h.pg.owner.query(`SELECT t.expected,t.request,t.input,a.conversation,r.receipt FROM finance.analyzer_task_request t
+  JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id)=(t.user_id,t.chat_id)
+  LEFT JOIN finance.assistant_run r ON (r.user_id,r.request_id)=(t.user_id,t.id)
+  WHERE (t.user_id,t.id)=($1,$2)`,[user,good.id])).rows[0];
+ const clock=(await h.pg.owner.query("SELECT input->>'now' AS stamp FROM finance.analyzer_task_request WHERE (user_id,id)=($1,$2)",[user,a.id])).rows[0];
+ const {createHash}=await import('node:crypto'),{stableJSON}=await import('../src/finance-history.ts');
+ const fp=createHash('sha256').update(claim.request.version+'\0'+stableJSON(claim.request)).digest('hex');
+ const {retireExpiredNetClaimLocked}=await import('../src/analyzer-recognition-goal-income-retirement.ts');
+ const client=await h.pg.finance.connect();
+ try{
+  await client.query('BEGIN');await client.query("SELECT set_config('app.user_id',$1,true)",[user]);
+  for(const key of ['access-cycle:'+user,'finance-workspace:'+user,'analyzer-chat:'+user+':'+good.chatId])
+   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[key]);
+  await client.query('SELECT id FROM finance.analyzer_task_request WHERE (user_id,id)=($1,$2) FOR UPDATE',[user,good.id]);
+  assert.equal(await retireExpiredNetClaimLocked(client,{ownerId:user,chatId:good.chatId,chatEpoch:good.chatEpoch,generation:good.generation},{
+   id:good.id,request:claim.request,expected:claim.expected,storedInput:claim.input,source:claim.conversation,sourceBasis:{asOf:clock.stamp},
+   digest:claim.expected.clarificationTargetDigest,fingerprint:fp}),false);
+ }finally{await client.query('ROLLBACK');client.release();}
  await restart();
  const got=await task(good);assert.equal(got.status,200,JSON.stringify(got.value));assert.equal(got.value.result.understandingCalls,0);
  const calc=got.value.answer.calculation;assert.equal(calc.kind,'goal_budget_gap');assert.equal(calc.input.monthlyIncomeRubles,'100000');
@@ -161,4 +196,56 @@ test('ordinary target budget obtains a signed net-income confirmation without tr
    entry.id!==good.id||(!entry.answer?.calculation&&entry.recognitionDisplay?.kind!=='current_verified')));
  }else assert.equal(after.status,409);
  assert.equal(await noCost(),0);
+});
+
+// Opt-in only: exercise a real elapsed 15-minute TTL across stock HTTP and
+// PostgreSQL. No trusted source timestamp, helper, clock or claim is replaced.
+// Resource owner must allocate the cluster for the entire elapsed interval.
+test('elapsed N28 interrupted claim retires only on the exact authenticated retry after true DB-clock expiry', {
+ skip:process.env.CASHNEURO_TEST_ELAPSED_N28!=='1',timeout:21*60*1000,
+},async t=>{
+ const {h,user,task,fresh,restart,interrupt,noCost}=await fixture(t,39764);
+ const replyText='Доход на руки: 100000 рублей в месяц';
+ // An already completed answer must still replay after expiry. Two
+ // deliberately isolated journal sentinels must not be retired, even though
+ // this no-provider fixture performs no real dispatch or paid request.
+ const settled=await fresh(goalBudgetQuestion);assert.equal((await task(settled)).status,200);
+ const done={...settled,id:randomUUID(),text:replyText},doneAnswer=await task(done);assert.equal(doneAnswer.status,200);
+ const uncertain=[];
+ for(const state of ['received','unknown'] as const){
+  const init=await fresh(goalBudgetQuestion);assert.equal((await task(init)).status,200);
+  const x={...init,id:randomUUID(),text:replyText};await interrupt(x.id,()=>task(x));
+  const result=(await h.pg.owner.query('SELECT request FROM finance.analyzer_task_request WHERE (user_id,id)=($1,$2)',[user,x.id])).rows[0];
+  const {createHash}=await import('node:crypto'),{stableJSON}=await import('../src/finance-history.ts');
+  const fingerprint=createHash('sha256').update(result.request.version+'\0'+stableJSON(result.request)).digest('hex');
+  const receipt={fingerprint,calls:[{phase:'understand',state,fingerprint:'0'.repeat(64)}]};
+  await h.pg.owner.query(`INSERT INTO finance.assistant_run(user_id,request_id,workflow,receipt) VALUES($1,$2,$3,$4)
+   ON CONFLICT(user_id,request_id) DO UPDATE SET receipt=excluded.receipt
+   WHERE finance.assistant_run.receipt=jsonb_build_object('fingerprint',$5::text,'calls','[]'::jsonb)`,
+   [user,x.id,result.request.version,JSON.stringify(receipt),fingerprint]);
+  uncertain.push({x,receipt});
+ }
+ const first=await fresh(goalBudgetQuestion),q=await task(first);
+ assert.equal(q.status,200);assert.equal(q.value.answer.notice.code,'ANALYZER_GOAL_NET_INCOME_REQUIRED');
+ const req={...first,id:randomUUID(),text:'Доход на руки: 100000 рублей в месяц'};
+ await interrupt(req.id,()=>task(req));
+ const base=(await h.pg.owner.query("SELECT input->>'now' AS stamp FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2",[user,first.id])).rows[0].stamp;
+ const pause=Number((await h.pg.owner.query("SELECT ceil(extract(epoch from ($1::timestamptz+interval '15 minutes'-clock_timestamp()))*1000)::integer ms",[base])).rows[0].ms);
+ assert.ok(pause>0&&pause<=900000);await new Promise(r=>setTimeout(r,pause+100));
+ await restart();
+ assert.equal((await task(req,h.foreignCookie)).status,403);
+ assert.equal((await task({...req,text:'Доход на руки: 80000 рублей в месяц'})).status,409);
+ const still=async()=>(await h.pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE (user_id,id)=($1,$2)',[user,req.id])).rows[0].state;
+ assert.equal(await still(),'pending');const cancelled=await task(req);
+ assert.equal(cancelled.status,409,JSON.stringify(cancelled.value));assert.equal(cancelled.value.code,'AI_REQUEST_CANCELLED');assert.equal(await still(),'cancelled');
+ const validHistorical=await task(done);assert.equal(validHistorical.status,200);
+ assert.equal(validHistorical.value.result.replayed,true);assert.deepEqual(validHistorical.value.answer,doneAnswer.value.answer);
+ for(const {x,receipt} of uncertain){
+  const held=await task(x);assert.equal(held.status,409);
+  const kept=(await h.pg.owner.query(`SELECT t.state,r.receipt FROM finance.analyzer_task_request t JOIN finance.assistant_run r
+   ON (r.user_id,r.request_id)=(t.user_id,t.id) WHERE (t.user_id,t.id)=($1,$2)`,[user,x.id])).rows[0];
+  assert.deepEqual(kept,{state:'pending',receipt});assert.equal((await h.pg.owner.query('SELECT 1 FROM finance.analyzer_task_cancel WHERE (user_id,request_id)=($1,$2)',[user,x.id])).rowCount,0);
+ }
+ const facts=(await h.pg.owner.query('SELECT (SELECT count(*)::int FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)) answers,(SELECT count(*)::int FROM finance.analyzer_task_cancel WHERE (user_id,request_id)=($1,$2)) tombstones',[user,req.id])).rows[0];
+ assert.deepEqual(facts,{answers:0,tombstones:1});assert.equal(await noCost(),0);
 });

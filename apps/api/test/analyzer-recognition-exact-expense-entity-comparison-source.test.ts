@@ -38,8 +38,11 @@ const simple='Сравни расходы по счетам «Личный ре�
 const group='Сравни расходы по категориям «Ремонт» и «Связь и интернет» за октябрь 2026';
 const slice=(t:string,{start,end}:{start:number;end:number})=>t.slice(start,end);
 
-test('one net metric and one complete dated month select separately named, same-role operands in original order',()=>{
+test('one net metric and one explicitly dated closed interval select separately named, same-role operands in original order',()=>{
  for(const specimen of [
+  {text:simple.replace('за октябрь 2026','с 2026-10-02 по 2026-10-31'),role:'account',names:accounts,display:'pair',from:'2026-10-02',to:'2026-11-01'},
+  {text:group.replace('за октябрь 2026','с 29 февраля по 2 марта 2024'),role:'category',names:categories,display:'pair',from:'2024-02-29',to:'2024-03-03'},
+  {text:simple.replace('за октябрь 2026','с 2026-10-01 по 2026-11-30'),role:'account',names:accounts,display:'pair',from:'2026-10-01',to:'2026-12-01'},
   {text:simple+'. Покажи разницу в рублях',role:'account',names:accounts,display:'pair_and_ruble_difference',from:'2026-10-01',to:'2026-11-01'},
   {text:'Сопоставить траты по счёту "Семейный кошелёк" и по счёту "Личный резерв №2" за ноябрь 2026 года.',
    role:'account',names:[accounts[1]!,accounts[0]!],display:'pair',from:'2026-11-01',to:'2026-12-01'},
@@ -84,8 +87,11 @@ test('reject differing or absent roles, guessed aliases and dates, ambiguous cat
   simple.replace('октябрь 2026','октябрь'),
   simple.replace('октябрь 2026','прошлый месяц'),
   simple.replace('октябрь 2026','декабрь 2026'),
-  simple.replace('за октябрь 2026','с 2026-10-02 по 2026-10-31'),
-  simple.replace('за октябрь 2026','с 2026-10-01 по 2026-11-30'),
+  simple.replace('за октябрь 2026','с 28 февраля по 29 февраля 2025'),
+  simple.replace('за октябрь 2026','с 1 марта по 28 февраля 2024'),
+  simple.replace('за октябрь 2026','с 1 марта по 28 апреля'),
+  simple.replace('за октябрь 2026','с 2026-10-01 по 2027-01-03'),
+  simple.replace('за октябрь 2026','с 1900-01-01 по 2026-01-01'),
   simple.replace('за октябрь 2026','за октябрь 2026 и ноябрь 2026'),
   simple.replace('расходы','валовые расходы'),
   simple.replace('расходы','доходы'),
@@ -113,7 +119,7 @@ test('reject differing or absent roles, guessed aliases and dates, ambiguous cat
  assert.equal(prove(issue(simple),basis,budget(3)),null);
 });
 
-test('unchanged A04-03/A03-07 originals preserve names, difference request, one-month limit and immutable grades',()=>{
+test('unchanged A04-03/A03-07 originals preserve names, difference request, same explicit interval and immutable grades',()=>{
  const raw=readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url));
  assert.equal(createHash('sha256').update(raw).digest('hex'),'e492dcf3eb759550fbaceb33a9a9d148a6ca6a7ccf98f9b5f06130dae9debc9f');
  const fixture=parseAcceptanceFixture(raw.toString('utf8')),scenarios=fixture.scenarios.filter(s=>/^expenses-two-(?:accounts|categories)-/u.test(s.id));
@@ -126,8 +132,8 @@ test('unchanged A04-03/A03-07 originals preserve names, difference request, one-
  for(const scenario of scenarios){
   assert.equal(scenario.turns.length,1);
   const text=scenario.turns[0]!.text,source=issue(text,basis,catalog),proof=prove(source,basis,budget());
-  assert.equal(Boolean(proof),!scenario.id.endsWith('-structural'),scenario.id);
-  if(!proof)continue;
+  assert.ok(proof,scenario.id);
+  if(scenario.id.endsWith('-structural'))assert.deepEqual(proof.selector.period,{start:'2026-10-01',end:'2026-12-01'});
   const isAccount=scenario.id.includes('-accounts-');
   assert.equal(proof.selector.role,isAccount?'account':'category');
   assert.equal(proof.selector.result,isAccount?'pair_and_ruble_difference':'pair');

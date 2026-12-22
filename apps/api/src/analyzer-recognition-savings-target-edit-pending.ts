@@ -1,3 +1,4 @@
+import {recognitionPendingLockedScope as lockedScope,recognitionFixedClaimTrigger as fixedClaimTrigger} from './analyzer-recognition-pending-locks.ts';
 import {createHash,createHmac} from 'node:crypto';
 import {isDeepStrictEqual as same} from 'node:util';
 import type {PoolClient} from 'pg';
@@ -24,23 +25,14 @@ type EditRetirement=
   acceptsText:(text:string)=>boolean}>;
 // Pending expected/cycle fields were never licensed by a completed receipt.
 // Deposit cleanup relies on the same installed immutable INSERT boundary.
-const fixedClaimTrigger=`EXISTS(SELECT 1 FROM pg_catalog.pg_trigger tr
- WHERE tr.tgrelid='finance.analyzer_task_request'::regclass
-  AND tr.tgname='fixed_claim' AND tr.tgtype=19 AND NOT tr.tgisinternal AND tr.tgenabled IN ('O','A')
-  AND tr.tgfoid=pg_catalog.to_regprocedure('finance.fixed_task_claim()'))`;
+
 
 const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&
  Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const isUuid=(v:unknown):v is string=>{try{return typeof v==='string'&&v.length===36&&uuid(v)===v;}catch{return false;}};
 const isDigest=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v);
 const noModelCertificate=recognitionDigest(null);
-const lockedScope=`current_user='finance_api' AND current_setting('app.user_id',true)=$1 AND NOT EXISTS (
- SELECT 1 FROM (VALUES (hashtextextended('access-cycle:'||$1,0)),(hashtextextended('finance-workspace:'||$1,0)),
-  (hashtextextended('analyzer-chat:'||$1||':'||$2::uuid::text,0))) AS wanted(k)
- WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l
-  WHERE l.locktype='advisory' AND l.pid=pg_backend_pid() AND l.granted AND l.mode='ExclusiveLock' AND l.objsubid=1
-   AND l.classid::bigint=((wanted.k >> 32) & 4294967295::bigint) AND l.objid::bigint=(wanted.k & 4294967295::bigint))
-)`;
+
 type Row={request:unknown;expected:unknown;input:unknown;anchorExact:string;periodExact:string;
  dataRevision:string;accessRevision:string;erasureRevision:string;timezone:string|null;
  globalRevision:string|null;globalGeneration:string|null;invalidated:boolean|null;globalSnapshot:unknown;

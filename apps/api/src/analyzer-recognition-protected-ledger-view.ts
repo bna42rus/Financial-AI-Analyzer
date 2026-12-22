@@ -1,3 +1,4 @@
+import {expenseEntityWindowKind} from './analyzer-recognition-exact-civil-window.ts';
 import {recognitionApplicationArchiveDatabase} from './analyzer-recognition-deterministic-runtime.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import type {PoolClient} from 'pg';
@@ -31,9 +32,10 @@ const subcategoryVersion='cashneuro-recognition-protected-ledger-view/2';
 export const protectedCategoryComparisonVersion='cashneuro-recognition-protected-ledger-view/3' as const;
 export const protectedCategoryHistoryVersion='cashneuro-recognition-protected-ledger-view/4' as const;
 export const protectedExpenseEntityComparisonVersion='cashneuro-recognition-protected-ledger-view/5' as const;
-const viewVersion=(view:RecognitionProtectedLedgerView)=>view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
+export const protectedExpenseEntityIntervalVersion='cashneuro-recognition-protected-ledger-view/6' as const;
+const viewVersion=(view:RecognitionProtectedLedgerView,range=false)=>view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
  view===recognitionProtectedCategoryHistoryView?protectedCategoryHistoryVersion:
- view===recognitionProtectedExpenseEntityComparisonView?protectedExpenseEntityComparisonVersion:view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
+ view===recognitionProtectedExpenseEntityComparisonView?(range?protectedExpenseEntityIntervalVersion:protectedExpenseEntityComparisonVersion):view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
 export const permitsRecognitionProtectedLedgerMode=(view:unknown,comparison:boolean,history:boolean,entityComparison=false)=>
  (view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history&&
  (view===recognitionProtectedExpenseEntityComparisonView)===entityComparison;
@@ -61,7 +63,7 @@ type CategoryHistoryMember=Readonly<{checkpoint:RecognitionCheckpoint;planDigest
 type CategoryHistoryPins=Readonly<CategoryComparisonPins&{accountsDigest:string;members:[CategoryHistoryMember,CategoryHistoryMember]}>;
 export type ProtectedLedgerViewReceipt=Readonly<{
  version:typeof version|typeof subcategoryVersion|typeof protectedCategoryComparisonVersion|typeof protectedCategoryHistoryVersion|
- typeof protectedExpenseEntityComparisonVersion;view:RecognitionProtectedLedgerView;
+ typeof protectedExpenseEntityComparisonVersion|typeof protectedExpenseEntityIntervalVersion;view:RecognitionProtectedLedgerView;
  frame:RecognitionSourceFrame;parent:RecognitionCheckpoint|null;proofDigest:string;projectionDigest:string;
  transactionsDigest:string;statementFilesDigest:string;categoryComparison?:CategoryComparisonPins;categoryHistory?:CategoryHistoryPins;
  entityComparison?:ExpenseEntityComparisonPins;
@@ -101,13 +103,11 @@ function protectedCategoryHistoryPinsShape(value:unknown,parent:unknown,requestI
   value.roots[0].window.through<value.roots[1].window.from&&
   same([initial.manifestDigest,recent.manifestDigest].sort(),value.roots.map(r=>r.manifestDigest).sort());
 }
-function protectedExpenseEntityComparisonPinsShape(value:unknown){
+function protectedExpenseEntityComparisonPinsShape(value:unknown,range:boolean){
  if(!fields(value,['planDigest','partitionDigest','role','window','roots'])||!digest(value.planDigest)||!digest(value.partitionDigest)||
    (value.role!=='account'&&value.role!=='category')||!fields(value.window,['from','through'])||
-   !day(value.window.from)||!day(value.window.through)||value.window.from.slice(8)!=='01'||
+   expenseEntityWindowKind(value.window.from,value.window.through)!==(range?'bounded_range':'calendar_month')||
    !Array.isArray(value.roots)||value.roots.length!==2)return false;
- const month=new Date(Date.parse(value.window.from));month.setUTCMonth(month.getUTCMonth()+1);
- if(Date.parse(value.window.through)+86_400_000!==+month)return false;
  const root=(r:unknown,id:string)=>fields(r,['rootId','selectorDigest','manifestDigest','terminalDigest','transactionsDigest','statementFilesDigest'])&&
   r.rootId===id&&[r.selectorDigest,r.manifestDigest,r.terminalDigest,r.transactionsDigest,r.statementFilesDigest].every(digest)?r:null;
  const a=root(value.roots[0],'ledger-expense-entity-first'),b=root(value.roots[1],'ledger-expense-entity-second');
@@ -170,10 +170,10 @@ export function inspectProtectedLedgerViewStage(value:unknown,frame:RecognitionS
  const entity=plain(receipt)&&receipt.view===recognitionProtectedExpenseEntityComparisonView;
  if(!fields(receipt,comparison?[...oldReceiptFields,'categoryComparison']:history?[...oldReceiptFields,'categoryHistory']:
     entity?[...oldReceiptFields,'entityComparison']:oldReceiptFields)||
-   !isRecognitionProtectedLedgerView(receipt.view)||receipt.version!==viewVersion(receipt.view)||!same(receipt.frame,frame)||
+   !isRecognitionProtectedLedgerView(receipt.view)||receipt.version!==viewVersion(receipt.view,entity&&receipt.version===protectedExpenseEntityIntervalVersion)||!same(receipt.frame,frame)||
    comparison&&!protectedComparisonPinsShape(receipt.categoryComparison)||
    history&&!protectedCategoryHistoryPinsShape(receipt.categoryHistory,receipt.parent,frame.requestId)||
-   entity&&!protectedExpenseEntityComparisonPinsShape(receipt.entityComparison)||
+   entity&&!protectedExpenseEntityComparisonPinsShape(receipt.entityComparison,receipt.version===protectedExpenseEntityIntervalVersion)||
    ![receipt.proofDigest,receipt.projectionDigest,receipt.transactionsDigest,receipt.statementFilesDigest].every(digest)||
    (protectedLedgerViewIsStandalone(receipt.view)?receipt.parent!==null:
     !fields(receipt.parent,['version','head','mac'])||!isRecognitionCheckpoint(receipt.parent)||receipt.parent.head===frame.requestId))return invalid;
@@ -216,14 +216,15 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
  const finish=(text:string,projection:Parameters<typeof recognitionDigest>[0],proof:Parameters<typeof recognitionDigest>[0],
   transactions:readonly string[],statementFiles:readonly string[],categoryComparison?:CategoryComparisonPins,categoryHistory?:CategoryHistoryPins,
   entityComparison?:ExpenseEntityComparisonPins)=>{
+  const range=!!entityComparison&&expenseEntityWindowKind(entityComparison.window.from,entityComparison.window.through)==='bounded_range';
   if((!transactions.length&&!protectedViewAllowsNoTransactions(view))||!statementFiles.length||!isIssuedRecognitionExtractionSource(source)||
     (view===recognitionProtectedCategoryComparisonView)!==!!categoryComparison||
     (view===recognitionProtectedCategoryHistoryView)!==!!categoryHistory||
     (view===recognitionProtectedExpenseEntityComparisonView)!==!!entityComparison||
-    entityComparison&&!protectedExpenseEntityComparisonPinsShape(entityComparison)||
+    entityComparison&&!protectedExpenseEntityComparisonPinsShape(entityComparison,range)||
     categoryHistory&&!protectedCategoryHistoryPinsShape(categoryHistory,parent?.checkpoint,source.frame.requestId)||
     categoryComparison&&!protectedComparisonPinsShape(categoryComparison))return null;
-  const receipt:ProtectedLedgerViewReceipt={version:viewVersion(view),view,frame:source.frame,parent:parent?.checkpoint??null,
+  const receipt:ProtectedLedgerViewReceipt={version:viewVersion(view,range),view,frame:source.frame,parent:parent?.checkpoint??null,
    proofDigest:recognitionDigest(proof),projectionDigest:recognitionDigest(projection),
    transactionsDigest:recognitionDigest(transactions),statementFilesDigest:recognitionDigest(statementFiles),
    ...(categoryComparison?{categoryComparison}:{}),...(categoryHistory?{categoryHistory}:{}),...(entityComparison?{entityComparison}:{})};
@@ -238,7 +239,7 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
   if(application&&!appAccount)return null;
   const exact=await readExactExpenseEntityComparison(db,source,basis,(c,range,data,account)=>account?
    appAccount?appAccount(c,range,account):readSyntheticExactOwnedAccountCalendarWindow(c,windowBasis,range,trust,data,account):
-   readExactRecognitionCalendarWindow(c,windowBasis,range,trust,data),budget);
+   readExactRecognitionCalendarWindow(c,windowBasis,range,trust,data),budget,!!appAccount);
   return exact?finish(exact.text,exact.projection,exact.pins,exact.transactions,exact.statementFiles,undefined,undefined,exact.pins):null;
  }
  if(view===recognitionProtectedCategoryComparisonView){

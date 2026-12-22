@@ -1,3 +1,4 @@
+import {allocateStatedCash} from './ordered-allocation.ts';
 import {minimumMonthlyTopUp,monthlyInterest} from '../monthly-account-core.ts';
 import {fixedPaymentDebt} from '../debt-fixed-core.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
@@ -413,8 +414,9 @@ export function calculateDecisionScenario(input:DecisionScenarioInput,tools:{mon
  };
  if(input.kind==='reserve_vacation_split'){
   const available=a(input.availableRubles),rc=a(input.reserveCurrentRubles),rt=a(input.reserveTargetRubles),vc=a(input.vacationCurrentRubles),vt=a(input.vacationTargetRubles);
-  const reserve=min(available,max(0n,rt-rc)),vacation=min(available-reserve,max(0n,vt-vc)),gap=max(0n,vt-vc-vacation);
-  r.title='Распределение между резервом и отпуском';m('reserve','В резерв',reserve);m('vacation','На отпуск',vacation);m('unallocated','Не распределено',available-reserve-vacation);m('reserve_gap','Недостаёт до резерва',max(0n,rt-rc-reserve));m('vacation_gap','Недостаёт до отпуска',gap);m('monthly_addition','Пополнение на отпуск в месяц',(gap+BigInt(input.months)-1n)/BigInt(input.months));
+  const distribution=allocateStatedCash(available,0n,[max(0n,rt-rc),max(0n,vt-vc)]);
+  const [reserve,vacation]=[distribution.assignments[0]!,distribution.assignments[1]!],gap=max(0n,vt-vc-vacation);
+  r.title='Распределение между резервом и отпуском';m('reserve','В резерв',reserve);m('vacation','На отпуск',vacation);m('unallocated','Не распределено',distribution.remaining);m('reserve_gap','Недостаёт до резерва',max(0n,rt-rc-reserve));m('vacation_gap','Недостаёт до отпуска',gap);m('monthly_addition','Пополнение на отпуск в месяц',(gap+BigInt(input.months)-1n)/BigInt(input.months));
   r.assumptions.push('Доступная сумма задана сверх уже распределённых накоплений. Приоритет в этом варианте — сначала резерв до целевой суммы, затем отпуск. Доходность не предполагается.');
  }else if(input.kind==='reserve_debt_compare'){
   const available=a(input.availableRubles),reserve=a(input.reserveRubles),p=a(input.principalRubles),rate=a(input.annualRatePercent),payment=a(input.monthlyPaymentRubles);

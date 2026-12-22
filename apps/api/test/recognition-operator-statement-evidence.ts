@@ -19,6 +19,9 @@ export async function seedTwoSyntheticSameBankAccounts(db:PoolClient,owner:strin
 }
 type Seed=Readonly<{fileId:string;accountId:string;from:string;through:string;rows:readonly unknown[]}>;
 const artificialWindows=new Set([
+ // Separate synthetic statement fixture for the stock multi-month comparison;
+ // neither this declaration nor its synthetic verifier is used by production.
+ '2024-01-01/2024-02-29',
  '2024-01-01/2024-01-31','2024-03-01/2024-03-31',
  '2024-03-01/2024-03-10','2024-03-11/2024-03-31','2024-03-01/2024-03-18','2024-03-14/2024-03-31',
 ]);

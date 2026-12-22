@@ -66,11 +66,11 @@ export function isIssuedRecognitionCatalogSource(source:RecognitionExtractionSou
  * binding. The scope-specific binder must independently discharge the
  * occurrence using grammar and may not transfer its ID into a Plan. */
 export function isRecognitionCatalogFlowCategory(source: RecognitionExtractionSource,
-  occurrence: RecognitionExtractionSource['evidence']['lexical'][number], budget: RecognitionWorkBudget) {
+  occurrence: RecognitionExtractionSource['evidence']['lexical'][number], budget: RecognitionWorkBudget, requiredRole?:'income'|'expense') {
   if (!isIssuedRecognitionExtractionSource(source) || occurrence.kind !== 'entity' ||
       occurrence.key !== 'category' || occurrence.quoted || !occurrence.entityRef) return false;
   const row = authorizedNames.get(source)?.get('category')?.get(occurrence.entityRef);
-  if (!row?.exactName || !row.financeRole || row.parentId) return false;
+  if (!row?.exactName || !row.financeRole || requiredRole&&row.financeRole!==requiredRole || row.parentId) return false;
   budget.tick(source.evidence.lexical.length);
   return source.evidence.lexical.includes(occurrence);
 }

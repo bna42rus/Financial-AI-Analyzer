@@ -182,6 +182,8 @@ jobs:
             test/recognition-application-startup.test.ts \
             test/recognition-application-account-source.test.ts \
             test/analyzer-recognition-stated-intent.test.ts \
+            test/analyzer-recognition-stated-pair.test.ts \
+            test/analyzer-recognition-proposal-operand.test.ts \
             test/analyzer-recognition-savings-target-edit.test.ts \
             test/recognition-exact-unified-archive-browser.test.mjs \
             test/recognition-unified-comparison-profile.test.ts \
@@ -209,11 +211,14 @@ jobs:
             test/recognition-exact-unified-archive-tcp-postgres.test.ts \
             test/recognition-standard-integration-postgres.test.ts \
             test/recognition-application-main-postgres.test.ts \
+            test/recognition-application-operation-list-postgres.test.ts \
             test/recognition-application-comparison-views-postgres.test.ts \
             test/recognition-application-multibank-main-postgres.test.ts \
             test/recognition-application-semantic-postgres.test.ts \
             test/recognition-application-semantic-shared-classifier-postgres.test.ts \
             test/recognition-application-stated-calculator-postgres.test.ts \
+            test/recognition-application-stated-pair-postgres.test.ts \
+            test/recognition-financial-scenarios-postgres.test.ts \
             test/recognition-application-outer-claim-postgres.test.ts \
             test/recognition-goal-continuations-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \

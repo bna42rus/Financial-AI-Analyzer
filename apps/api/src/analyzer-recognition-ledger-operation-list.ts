@@ -132,7 +132,9 @@ export async function readRecognitionOperationList(context:Context,selector:Reco
   if(missing.size||!cleanIds(statementFiles)||!live())return null;
   const display:RecognitionOperationList={version:recognitionOperationListVersion,metric:selector.metric,...range,
    rows:witness.rows.map(({day,contributionMinor})=>({day,contributionMinor})).sort(order)};
-  return freezeRecognitionValue({display,transactions,statementFiles,manifestDigest:certified.manifest.digest,
+  // Internal only: the exact terminal contributors are not the linked invalidation closure.
+  // Never project these identifiers to an Answer, staged display, or browser.
+  return freezeRecognitionValue({display,selectedOperationIds:[...witness.result.operationIds],transactions,statementFiles,manifestDigest:certified.manifest.digest,
    queryDigest:recognitionDigest(query),populationDigest:recognitionDigest(witness.result.operationIds)});
  });
 }

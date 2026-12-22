@@ -19,7 +19,7 @@ const cards=[
  {name:'Карта для поездок',jan:['2123','1077'],mar:['3152','1148']},
  {name:'Накопительный карман',jan:['707','2093'],mar:['100','5000']},
 ] as const;
-export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'individual_archive'|'semantic_budget'|'two_banks'='individual_archive',beforeOuterMigration=false){
+export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'individual_archive'|'semantic_budget'|'two_banks'|'interval_archive'='individual_archive',beforeOuterMigration=false,operationListEdges=false){
  assert.ok(Number.isInteger(port)&&port>=39760&&port<=39769);
  await isolatedSyntheticCreditPostgres();const pg=await postgresFixture({beforeSemanticOuterClaimMigration:beforeOuterMigration}),key=randomBytes(32),otherKey=randomBytes(32);
  const handles:ReturnType<typeof openSyntheticStatementArchiveForHttp>[]=[];
@@ -50,23 +50,25 @@ export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'i
    const bank=scope==='two_banks'&&i===1?'sber':'tbank';
    const accountId=randomUUID();await acceptAccount(db,owner.id,epoch,{id:accountId,type:'bank_account',bankId:bank,systemName:spec.name});
    for(const month of months){
-    const from='2024-'+month+'-01',through='2024-'+month+'-31';
-    const rows=[],txs:string[]=[];const inputs=month==='01'?spec.jan:spec.mar;
+    const from='2024-'+month+'-01',through=scope==='interval_archive'&&month==='01'?'2024-02-29':'2024-'+month+'-31';
+    const rows=[],txs:string[]=[];const inputs:string[]=[...(month==='01'?spec.jan:spec.mar)];
+    // The operation-list-specific fixture puts precisely 50/51 independent transactions in January/March.
+    if(operationListEdges&&i===0)for(let k=0;k<(month==='01'?44:45);k++)inputs.push(String(3100+k));
     const batch=randomUUID(),file=randomUUID(),total=inputs.reduce((a,v)=>a+BigInt(v),0n);
     await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",[owner.id,batch,epoch.generation,randomUUID()]);
     await db.query(`INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,
      statement_from,statement_through,statement_basis,statement_declared_rows,statement_rows_reconciled,
      statement_totals_status,statement_opening_minor,statement_closing_minor,statement_credit_minor,statement_debit_minor)
-     VALUES($1,$2,$3,1,$9,$4,2,false,$5,$6,'operation',2,true,'reconciled',500000,$7,0,$8)`,
-     [owner.id,file,batch,file.replace(/-/gu,'').repeat(2),from,through,String(500000n-total),String(total),bank]);
+     VALUES($1,$2,$3,1,$9,$4,$10,false,$5,$6,'operation',$10,true,'reconciled',500000,$7,0,$8)`,
+     [owner.id,file,batch,file.replace(/-/gu,'').repeat(2),from,through,String(500000n-total),String(total),bank,inputs.length]);
     for(const [j,value] of inputs.entries()){
-     const day={precision:'day' as const,date:'2024-'+month+'-'+String(10+i*2+j)},amountMinor='-'+value;
+     const day={precision:'day' as const,date:'2024-'+month+'-'+String(10+i*2+(j%15))},amountMinor='-'+value;
      const o=await acceptObservation(db,owner.id,epoch,randomUUID(),null,{accountId,operationDate:day,postedDate:day,amountMinor,currency:'RUB',
       merchantText:'Учебный получатель',description:'Независимая синтетическая операция',bankCategory:'Учебный расход',
       bankRefHmac:null,versions:{parser:'synthetic-stock-comparison',normalizer:'1',sanitizer:'1'}},'purchase');
      const now=await financeView(db,owner.id);
      await editFinance(db,owner.id,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
-      intent:{kind:'operation',id:o.transactionId,patch:{role:'expense',categoryId:groups[j]!,subcategoryId:null}}});
+      intent:{kind:'operation',id:o.transactionId,patch:{role:'expense',categoryId:groups[j%groups.length]!,subcategoryId:null}}});
      await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
       VALUES($1,$2,$3,$4,'imported','existing',$5,'bank_account',repeat('d',64),'debit')`,[owner.id,randomUUID(),file,j+1,o.observationId]);
      txs.push(o.transactionId);rows.push({ordinal:j+1,accountId,operationDate:day,postedDate:day,currency:'RUB',amountMinor});
@@ -96,7 +98,7 @@ export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'i
    keys:Buffer.concat([mode==='wrong-b'?randomBytes(32):otherKey,key])};
  },open(){
   assert.notEqual(scope,'two_banks','the multi-source scenario uses the ordinary OS process');
-  const h=scope==='semantic_budget'?openOperatorStatementArchive(approval,key):openSyntheticStatementArchiveForHttp(key,{ownerId:owner.id,generation,files:seeds.map(s=>({fileId:s.fileId,accountId:s.accountId}))});
+  const h=scope==='semantic_budget'||scope==='interval_archive'?openOperatorStatementArchive(approval,key):openSyntheticStatementArchiveForHttp(key,{ownerId:owner.id,generation,files:seeds.map(s=>({fileId:s.fileId,accountId:s.accountId}))});
   handles.push(h);return h;
  },async withdraw(index:number,month:typeof months[number]){
   const r=records.find(r=>r.index===index&&r.month===month);assert.ok(r);

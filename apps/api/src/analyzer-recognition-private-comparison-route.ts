@@ -1,3 +1,4 @@
+import {expenseEntityCalendarMonth} from './analyzer-recognition-exact-civil-window.ts';
 import {bindRecognitionLedgerComparison} from './analyzer-recognition-ledger-comparison.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -60,6 +61,10 @@ function ordinaryStandalone(proof:Native,budget:RecognitionWorkBudget):boolean{
  * confirm this exact mode; an old proof cannot cross those basis identities. */
 export function selectRecognitionPrivateComparisonRoute(source:RecognitionExtractionSource,basis:JsonObject,
  budget:RecognitionWorkBudget):RecognitionPrivateComparisonRoute{
+ return selectScopedComparisonRoute(source,basis,budget,false);
+}
+function selectScopedComparisonRoute(source:RecognitionExtractionSource,basis:JsonObject,
+ budget:RecognitionWorkBudget,ordinaryArchive:boolean):RecognitionPrivateComparisonRoute{
  if(!closedBasis(source,basis))return denied('unissued_or_stale_source');
  const stamped=Object.hasOwn(basis,'protectedLedgerView'),mode=basis.protectedLedgerView;
  if(stamped&&!views.has(mode)||incompatibleModeFields.some(k=>Object.hasOwn(basis,k)))return denied('unapproved_or_mismatched_stamp');
@@ -77,7 +82,7 @@ export function selectRecognitionPrivateComparisonRoute(source:RecognitionExtrac
   const history=proveRecognitionExactCategoryComparisonHistorySource(source,basis,shared);
   if(history)candidates.push({view:recognitionProtectedCategoryHistoryView,proof:history});
   const named=proveRecognitionExactExpenseEntityComparisonSource(source,basis,shared);
-  if(named)candidates.push({view:recognitionProtectedExpenseEntityComparisonView,proof:named});
+  if(named&&(ordinaryArchive||expenseEntityCalendarMonth(named.selector.period)))candidates.push({view:recognitionProtectedExpenseEntityComparisonView,proof:named});
   const native=bindRecognitionLedgerQuery(source,basis,shared);
   const local=native.status==='proven'&&ordinaryStandalone(native,shared)?native:null;
   if(limited)return denied('work_limit');
@@ -101,7 +106,7 @@ export function selectRecognitionPrivateComparisonRoute(source:RecognitionExtrac
  * This is only disjoint fresh native admission, not a financial read, model
  * offer, recovery, or a fallback after a failed protected proof/withdrawal. */
 export function selectRecognitionApplicationComparisonRoute(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
- const local=selectRecognitionPrivateComparisonRoute(source,basis,budget);
+ const local=selectScopedComparisonRoute(source,basis,budget,true);
  if(basis.checkpointHead!==null||basis.checkpointMac!==null||Object.hasOwn(basis,'protectedLedgerView')||
     local.status!=='protected'&&(local.status!=='deny'||local.reason!=='unproved_comparison'))return local;
  const native=bindRecognitionLedgerComparison(source,basis,budget);

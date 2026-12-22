@@ -1,7 +1,9 @@
+import {applicationOperationListProfile} from './analyzer-recognition-read-contract.ts';
 import {CostError} from '../../../packages/analyzer/src/cost.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import {offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
-import {armStatedTurn,type StatedTurn} from './analyzer-recognition-stated-application.ts';
+import {offerStatedPair,readStatedPairProjection,readStatedPairQuote,readCheckedStatedPair,statedPairNative,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
+import {armPairedStatedTurn,registeredApplicationPurpose,pairedApplicationPurpose,armStatedTurn,type StatedTurn} from './analyzer-recognition-stated-application.ts';
 import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
@@ -655,8 +657,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const beforePublication=depositIntentFixture&&!depositIntentSelected?undefined:runtime.beforePublication;
 
   if(context.ownedChoice){
-    if(runtime.writeOwnedChoiceClarification!==true||runtime.certificate!==null||deploymentScope!=='test'||
-      (context.ownedChoice.version===recognitionCoordinatedLedgerChoice)!==(runtime.writeCoordinatedLedgerChoice===true))
+    const marked=Object.hasOwn(context.basis,'applicationOperationList');
+    if(runtime.certificate!==null||(marked?(!application||context.basis.applicationOperationList!==applicationOperationListProfile||
+      context.ownedChoice.kind!=='standalone_ledger_rows'||context.basis.ownedChoiceStandalone!==true):
+      (runtime.writeOwnedChoiceClarification!==true||deploymentScope!=='test'||
+       (context.ownedChoice.version===recognitionCoordinatedLedgerChoice)!==(runtime.writeCoordinatedLedgerChoice===true))))
       throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionOwnedChoiceHttp}=await import('./analyzer-recognition-owned-choice-http.ts');
     return executeRecognitionOwnedChoiceHttp(context,context.ownedChoice,deadline,beforePublication,captureStage);
@@ -730,6 +735,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let mockProof: PositiveLedgerProof | null = null;
   let presentation: ReturnType<typeof bindRecognitionLedgerPresentation> = null;
   let statedMoneyRefusal:string|undefined;
+  const registeredPair=stated?.version===registeredApplicationPurpose,paired=registeredPair||stated?.version===pairedApplicationPurpose;
+  let pairOffer:ReturnType<typeof offerStatedPair>=null,pairQuote:StatedPairQuote|null=null,pairCheck:Parameters<typeof readCheckedStatedPair>[0]|null=null;
+  const livePair=()=>!!source&&!!paired&&!!pairOffer&&!!readStatedPairProjection(pairOffer,source,context.basis);
   let statedOffer:ReturnType<typeof offerStatedCalculatorIntent>=null;
   const liveStated=()=>!!source&&!!stated&&!!statedOffer&&statedIntentBelongsTo(statedOffer,source);
   let depositIntent:ReturnType<typeof proveRecognitionDepositIntentOffer>=null;
@@ -763,7 +771,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       (p.mode !== 'edit' && p.mode !== 'fresh_ledger_metric' && p.mode!=='ledger_refresh' && p.mode!=='merchant_regroup' && p.mode!=='grouped_period_edit' || !!ledgerHead && isIssuedRecognitionLedgerHead(ledgerHead, source!.frame)) &&
       (p.mode !== 'calculator_clarification' || isIssuedRecognitionCalculatorContinuation(p,source!.frame)) &&
       (!('textDetail' in p) || !!presentation && recognitionLedgerPresentationLive(presentation,source!)));
-  const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedBranches ? 'request' : proof.node.id;
+  const branchId = (proof: Meaning) => proofs.length === 1 && !isolatedBranches && !paired ? 'request' : proof.node.id;
   const matchesIsolatedOutcomes = (mixed:RecognitionIsolatedLocalBranches,outcomes:Staged['outcomes']) =>
     outcomes.length===mixed.groups.length && mixed.groups.every((group,i)=>{
       const row=outcomes[i];
@@ -803,6 +811,15 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const localTicket = Object.freeze({});
   const ports: RecognitionCoordinatorPorts<object> = {
     now: () => performance.now(),
+    ...(paired&&stated?{scopedPair:{
+      active:()=>source&&pairOffer&&livePair()?{pair:pairOffer,source}:null,
+      arm:q=>{if(!source||!pairOffer||!armPairedStatedTurn(stated,q,pairOffer,source,context.basis))return false;pairQuote=q;return true;},
+      bound:check=>{if(!source||!pairOffer||!dispatched||!pairQuote)return null;
+       const all=readCheckedStatedPair(check,pairOffer,source,context.basis),native=statedPairNative(pairOffer,source,context.basis);
+       if(!all||!native||native.length!==proofs.length||!native.every((p,i)=>p===proofs[i]))return null;
+       pairCheck=check;proofs=[...all];
+       return {...source.frame,partition:'exact_partition' as const,branches:all.filter(p=>p.node.proof==='model_only').map(p=>({...interpretationBranch('compute',p),id:p.node.id}))};},
+    } satisfies NonNullable<RecognitionCoordinatorPorts<object>['scopedPair']>}:{}),
     ...(context.plannedObligationView?{plannedObligationView:{resolveAdmitted:context.plannedObligationView.resolveAdmitted,
       publish:async(ticket,staged,placeholder,live,publicationDeadline)=>{
         if(ticket!==localTicket||runtime.plannedObligationFixtureRequestId!==requestId||plan||dispatched)return false;
@@ -938,7 +955,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           frame.basis.checkpointMac!==null||frame.basis.clarificationTargetDigest!==undefined||
           frame.basis.clarificationProtocol!==undefined||!source||!isIssuedRecognitionExtractionSource(source))return refused();
         const local=bindRecognitionCalculatorQuery(source,frame.basis,budget);
-        if(stated){if(local.status==='unresolved')statedOffer=offerStatedCalculatorIntent(source,frame.basis,budget);}
+        if(paired){
+          if(local.status!=='unresolved'||!stated||!(pairOffer=offerStatedPair(source,frame.basis,budget,registeredPair?'registered_scalar':'original')))return refused();
+          const native=statedPairNative(pairOffer,source,frame.basis);if(!native)return refused();proofs=[...native];
+        }else if(stated){if(local.status==='unresolved')statedOffer=offerStatedCalculatorIntent(source,frame.basis,budget);}
         else if(local.status==='proven'&&local.node.operation==='deposit')proofs=[local];
         else if(local.status==='unresolved')depositIntent=proveRecognitionDepositIntentOffer(source,frame.basis,budget);
       }else if (schedule || savingsScheduleFixtureSelected) {
@@ -1191,6 +1211,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           'blocked' in group ? {id:group.id,nodes:[],facts:{origin:'local',access:'allowed',schemaOK:true,
             sourceIntact:true,proof:'unknown',modelPermitted:false}} : detectorBranch(group.id,group.ready,'local',false))};
       }
+      if(paired){
+        if(!pairOffer||!source)return refused();const o=readStatedPairProjection(pairOffer,source,frame.basis);
+        if(!o||o.sections.length+proofs.length!==2)return refused();
+        return {...sourceReceipt,partition:'exact_partition',branches:['part-1','part-2'].map(id=>{
+          const p=proofs.find(p=>p.node.id===id);if(p)return detectorBranch(id,p,'local',false);
+          if(!o.sections.some(s=>s.id===id))throw new TypeError('ANALYZER_SCOPED_PAIR_PARTITION');return {...interpretationBranch('compute'),id};
+        })};
+      }
       const natural = glossary?.route==='interpret'?'explain':presentation?.envelope.detail==='interpret'||liveDepositIntent()||liveStated()?'compute':null;
       return { ...sourceReceipt, partition: first && !mockProof ? 'exact_partition' : 'opaque',
         branches: first ? proofs.map(p => detectorBranch(branchId(p), p, 'local', !!mockProof)) : natural
@@ -1225,9 +1253,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     dispatch: async (quote, ticket) => {
       const currentGlossary=!!glossary&&!!source&&glossary.route==='interpret'&&isLiveRecognitionGlossaryOffer(glossary,source);
-      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && !currentGlossary && !liveDepositIntent() && !liveStated() && (!presentation || !source ||
+      if (!certificate || ticket!==localTicket || dispatched || (!mockProof && !currentGlossary && !livePair() && !liveDepositIntent() && !liveStated() && (!presentation || !source ||
           presentation.envelope.detail!=='interpret' || !recognitionLedgerPresentationLive(presentation,source)))) return refused();
-      if(stated&&(!statedOffer||!source||!armStatedTurn(stated,statedOffer,source,quote)))return refused();
+      if(paired){if(!source||!pairOffer||!pairQuote||readStatedPairQuote(pairQuote,pairOffer,source,context.basis)!==quote)return refused();}
+      else if(stated&&(!statedOffer||!source||!armStatedTurn(stated,statedOffer,source,quote)))return refused();
       dispatched=true;
       try{return await context.dispatchPrimary(quote);}catch(error){
        if(stated&&(error instanceof CostError||error instanceof AssistantError||error instanceof HttpError)&&
@@ -1301,6 +1330,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(!sourceProofCurrent()||!matchesIsolatedOutcomes(isolatedBranches,outcomes))return refused();
         return {nodes:isolatedBranches.ready.map(proof=>proof.node),bindings:[]};
       }
+      if(paired&&(!source||!pairOffer||!pairCheck||!dispatched||readCheckedStatedPair(pairCheck,pairOffer,source,context.basis)?.length!==2))return refused();
       if (!sourceProofCurrent() || outcomes.length !== proofs.length || !proofs.every(p => {
         const branch = outcomes.find(o => o.id === branchId(p));
         return branch?.status === (p.node.proof==='model_only'?'interpreted_needs_compilation':'semantic_ready') &&
@@ -1340,6 +1370,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       verifyIndependentOutput: async () => false,
       claimExecution: async envelope => {
         if (ticket !== localTicket || plan || !await current() || !sourceProofCurrent()) return false;
+        if(paired){
+          const approved=pairCheck&&pairOffer&&source&&readCheckedStatedPair(pairCheck,pairOffer,source,context.basis);
+          if(!approved||approved.length!==2||approved.some((p,i)=>p!==proofs[i])||!dispatched||!isDeepStrictEqual(approved.map(p=>p.node),envelope.nodes)||
+             !isDeepStrictEqual(envelope.visibleRoots,['part-1','part-2'])||envelope.bindings.length||envelope.pruned.length||envelope.blocked.length||
+             envelope.plan.steps.length!==2||!isDeepStrictEqual(envelope.plan.outputs,envelope.visibleRoots.map(ref=>({ref,output:recognitionResultKey}))))return false;
+        }
         if(loanComparison){
           const roots=loanComparison.proofs.map(proof=>proof.node);
           if(envelope.bindings.length||envelope.blocked.length||envelope.pruned.length||envelope.plan.steps.length!==2||
@@ -1551,6 +1587,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
            (!sourceProofCurrent() || plan?.bindings.length !== 0 || staged.execution?.status !== 'ok' ||
             staged.execution.metrics.invocations !== 1 || staged.execution.metrics.materializations !== 0 ||
             answer.mode !== 'deterministic' || answer.calculation?.kind !== 'savings_schedule')))) return false;
+      if(paired&&(!pairCheck||!pairOffer||!source||!readCheckedStatedPair(pairCheck,pairOffer,source,context.basis)||!dispatched||!plan||
+        staged.planDigest!==plan.planDigest||staged.execution?.status!=='ok'||staged.execution.metrics.invocations!==2||
+        staged.execution.metrics.materializations!==0||transactions.size||files.size||staged.outcomes.length!==2||answer.mode!=='ai'||!!answer.calculation||
+        answer.report?.sections.length!==2||!answer.report.sections.every((s,i)=>s.index===i+1&&!!s.calculation&&!s.error&&!s.answer)))return false;
       await beforePublication?.();
       const committed=await context.commit(staged, answer, [...transactions].sort(), deadline, [...files].sort());
       const rows=staged.execution?.outputs;
@@ -1586,8 +1626,8 @@ const applicationExecution:ExecutionRuntime=Object.freeze({...deterministicExecu
  * not select this callable without separately issued composition authority. */
 /** Called only after source qualification by the ordinary application route. Re-proves on the actual locked frame. */
 export async function runStatedRecognitionApplication(pool:StoreArgs[0],userId:StoreArgs[1],q:Parameters<typeof runNextRecognitionPublicationRequest>[2],
- runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5]){
- const a=await import('./analyzer-recognition-stated-application.ts'),r=a.statedApplicationResource(runtime,pool,userId);
+ runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5],lane:import('./analyzer-recognition-stated-application.ts').StatedLane='single'){
+ const a=await import('./analyzer-recognition-stated-application.ts'),r=a.statedApplicationResource(runtime,pool,userId,lane);
  const id=typeof q==='object'&&q&&Object.getOwnPropertyDescriptor(q,'id')?.value;
  const t=r&&typeof id==='string'&&a.issueStatedTurn(r,id),v=t&&a.readStatedTurn(t,runtime,pool,userId,id);
  if(!r||!t||!v)throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
@@ -1602,7 +1642,8 @@ export async function executeDeterministicRecognitionHttpRequest(
  if(!isRecognitionDeterministicRuntime(runtime,pool))throw new HttpError(503,'AI_UNAVAILABLE');
  if(isRecognitionApplicationRuntime(runtime,pool)){
   const {applicationSemanticResource}=await import('./analyzer-recognition-application-semantic-runtime.ts');
-  if(applicationSemanticResource(runtime,pool,userId)||(await import('./analyzer-recognition-stated-application.ts')).statedApplicationResource(runtime,pool,userId)){
+  const {statedApplicationResource}=await import('./analyzer-recognition-stated-application.ts');
+  if(applicationSemanticResource(runtime,pool,userId)||statedApplicationResource(runtime,pool,userId)||statedApplicationResource(runtime,pool,userId,'pair')||statedApplicationResource(runtime,pool,userId,'registered_pair')){
    const result=await (await import('./analyzer-recognition-application-semantic-http.ts')).tryApplicationSemanticTask(pool,userId,value,runtime,key,authorize);
    if(result)return result;
   }

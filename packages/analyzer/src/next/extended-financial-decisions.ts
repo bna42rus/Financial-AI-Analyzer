@@ -1,5 +1,6 @@
 /** Dimension-aware formula and bounded fee contracts. Closed arithmetic only.
  * A stock divided by a monthly flow yields a duration, never a percentage. */
+import {allocateStatedCash} from './ordered-allocation.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {foldSource} from './source-literals.ts';
@@ -60,12 +61,12 @@ export function calculateExtendedDecision(raw:unknown):ScenarioResult{
   add('months','Полных месяцев покрытия',whole,'count');add('remaining','Остаток после полных месяцев',capital%monthly);
   r.assumptions.push('Накопления (рубли) / обязательные расходы (рубли в месяц) = месяцы. Это не безразмерный коэффициент. Расходы считаются постоянными, без доходности, пополнений и инфляции.');
  }else{
-  const income=money(input.monthlyIncomeRubles),essential=money(input.monthlyExpensesRubles),available=max(0n,income-essential),deficit=max(0n,essential-income);let remaining=available;
+  const income=money(input.monthlyIncomeRubles),essential=money(input.monthlyExpensesRubles),targets=input.allocationTargets.map(t=>money(t.amountRubles));
+  const {available,deficit,remaining,assignments}=allocateStatedCash(income,essential,targets);
   r.title='Распределение ежемесячного дохода по заданным приоритетам';
   add('monthly_income','Чистый доход за месяц',income);add('monthly_expenses','Обязательные расходы за месяц',essential);add('available','Доступно после обязательств за месяц',available);
-  for(const [index,t] of input.allocationTargets.entries()){const target=money(t.amountRubles),assigned=min(remaining,target);remaining-=assigned;add('allocation_'+(index+1),t.label+' — выделено',assigned);add('shortfall_'+(index+1),t.label+' — не хватает',target-assigned);}
+  for(const [index,t] of input.allocationTargets.entries()){const target=targets[index]!,assigned=assignments[index]!;add('allocation_'+(index+1),t.label+' — выделено',assigned);add('shortfall_'+(index+1),t.label+' — не хватает',target-assigned);}
   add('remaining','Нераспределено за месяц',remaining);add('deficit','Дефицит обязательств за месяц',deficit);
-  if(r.metrics.filter(m=>m.metricId?.startsWith('allocation_')).reduce((n,m)=>n+BigInt(m.value),remaining)!==available)bad();
   r.assumptions.push('Сначала обязательства; оставшаяся сумма распределяется по явно заданной очередности целей. Никаких переводов или изменения бюджета; нераспределённая сумма не является банковским остатком.');
  }
  return r;

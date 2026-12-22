@@ -1,6 +1,7 @@
 /** Closed, source-grounded financial decisions. All monetary operands are
  * explicit. No arbitrary evaluation, user-supplied code, private reads,
  * implicit allocation priorities, stored financial changes or model calls. */
+import {allocateStatedCash} from './ordered-allocation.ts';
 import {foldSource} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {factDisplay} from '../fact-display.ts';
@@ -10,8 +11,6 @@ export type ExplicitDecisionInput=
  |{kind:'formula';name:string;operation:'ratio'|'percent'|'sum'|'difference';a:bigint;b:bigint;unit:'money'|'count'}
  |{kind:'missing';subject:'allocation'|'formula';reason?:'unit'|'operand'};
 const money=(n:bigint)=>factDisplay(n.toString(),'money');
-const min=(a:bigint,b:bigint)=>a<b?a:b;
-const max=(a:bigint,b:bigint)=>a>b?a:b;
 const amount='([\\d][\\d ]*(?:[.,]\\d{1,2})?\\s*(?:рублей|рубля|рубль|руб\\.?|₽))';
 const operand='([+-]?\\d[\\d ]*(?:[.,]\\d{1,2})?)\\s*(рублей|рубля|рубль|руб\\.?|₽|операций|операции|операция|шт\\.?)';
 const unit=(u:string)=>/^(?:операци|шт)/u.test(u)?'count':'money';
@@ -62,7 +61,6 @@ export function evaluateExplicitFinancialDecision(input:ExplicitDecisionInput):D
 }
 
 export function allocationValues(input:Extract<ExplicitDecisionInput,{kind:'allocation'}>){
- const {income,essential,reserve,goal,leisure}=input,flow=income-essential,available=max(0n,flow),r=min(available,reserve),g=min(available-r,goal),l=min(available-r-g,leisure),left=available-r-g-l,deficit=max(0n,-flow);
- if(r+g+l+left!==available||income+deficit!==essential+available)throw new TypeError('ALLOCATION_INVARIANT');
- return {flow,available,r,g,l,left,deficit};
+ const a=allocateStatedCash(input.income,input.essential,[input.reserve,input.goal,input.leisure]);
+ return {flow:a.flow,available:a.available,r:a.assignments[0]!,g:a.assignments[1]!,l:a.assignments[2]!,left:a.remaining,deficit:a.deficit};
 }

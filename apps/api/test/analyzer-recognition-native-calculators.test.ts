@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import {allocateStatedCash} from '../../../packages/analyzer/src/next/ordered-allocation.ts';
 import { starterCategories } from '../../../packages/finance-core/src/starter.ts';
 import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
 import { calculatorText } from '../../../packages/analyzer/src/calculators.ts';
@@ -60,6 +61,28 @@ const examples = [
     'Расчет комиссии: на одну операцию по заданному тарифу без минимума и максимума; исходная сумма: 999,99 рублей; процент: 2%; фиксированная комиссия: 10 рублей; фактическая комиссия: 28 рублей'],
   ['fee_tariff_bounded','fee_assessment','Комиссия с ограничениями',true,
     'Ограниченная комиссия: для одной операции по указанному тарифу; исходная сумма: 999,99 рублей; процент: 2%; постоянная часть комиссии: 10 рублей; минимальная комиссия: 2 рубля; потолок комиссии: 25 рублей; списанная комиссия: 28 рублей'],
+  ['minimum_down_payment','minimum_down_payment','Минимальный взнос при заданном платеже',true,
+    'Посчитай минимальный первоначальный взнос: аннуитет; цена покупки: 15000 рублей; размер платежа: 1000 рублей в месяц; ставка кредита: 0% годовых; срок кредита: 12 месяцев; ежемесячная страховка: 100 рублей в месяц; разовые издержки: 50 рублей'],
+  ['secured_loan','secured_loan','Кредит с первоначальным взносом',true,
+    'Рассчитай кредит с первоначальным взносом: аннуитет; цена покупки: 15000 рублей; первый взнос: 4200 рублей; ставка кредита: 0% годовых; срок кредита: 12 месяцев; страховка в месяц: 100 рублей в месяц; разовые комиссии: 50 рублей'],
+  ['affordability','affordability','Покупка и финансовый резерв',true,
+    'Вычисли доступность покупки: цена покупки: 10000 рублей; свободные средства: 12000 рублей; доход на руки: 5000 рублей в месяц; расходы на жизнь: 4000 рублей в месяц; защищенный остаток: 3000 рублей; горизонт сценария: 3 месяца'],
+  ['income_stress','income_stress','Сценарий снижения дохода',true,
+    'Посчитай снижение дохода: уже накоплено: 500 рублей; зарплата нетто: 1000 рублей в месяц; траты в месяц: 900 рублей в месяц; падение дохода: 20%; срок сценария: 6 месяцев'],
+  ['rent_increase','rent_increase','Сценарий повышения аренды',true,
+    'Рассчитай рост арендной платы: исходные расходы уже включают прежнюю аренду; начальный денежный остаток: 200 рублей; доход на руки: 2000 рублей в месяц; траты в месяц: 1600 рублей в месяц; текущая аренда: 500 рублей в месяц; новая аренда: 1100 рублей в месяц; горизонт сценария: 3 месяца'],
+  ['income_allocation','budget_distribution','Распределение дохода по целям',true,
+    'Распределение дохода: чистый доход: 100000 рублей в месяц; обязательные расходы: 60000 рублей в месяц; взнос в резерв: 30000 рублей; взнос на цель: 20000 рублей; порядок за месяц: обязательные расходы, резерв, цель'],
+  ['salary_allocation','budget_distribution','Распределение зарплаты',true,
+    'Распределение зарплаты: порядок за месяц: обязательные расходы, резерв, цель, досуг; доход на руки: 100000 рублей в месяц; обязательные расходы: 60000 рублей в месяц; взнос в резерв: 30000 рублей; взнос на цель: 20000 рублей; сумма на досуг: 5000 рублей'],
+  ['priority_allocation','budget_distribution','Распределение по указанным приоритетам',true,
+    'Распределение по приоритетам за месяц: зарплата нетто: 100000 рублей в месяц; расходы на жизнь: 60000 рублей в месяц; приоритеты: «Отдых» = 30000 рублей | «Ремонт» = 20000 рублей | «Резерв» = 10000 рублей'],
+  ['reserve_vacation_split', 'reserve_vacation_split', 'Резерв и отпуск', true,
+    'Рассчитай резерв и отпуск: свободная сумма сверх уже отложенного; приоритет резерва до целевой суммы перед отпуском; без процентов на накопления; свободные средства: 2000 рублей; уже в резерве: 400 рублей; целевой размер резерва: 1200 рублей; уже на отпуск: 100 рублей; целевая сумма отпуска: 1800 рублей; горизонт сценария: 3 месяца'],
+  ['reserve_debt_compare', 'reserve_debt_compare', 'Резерв или долг', true,
+    'Посчитай резерв или долг: досрочный платеж до первого начисления; обычные платежи из отдельного бюджета; постоянная ставка и равные месяцы; освободившийся платеж не перераспределять; доступная сумма: 2000 рублей; защищённый остаток: 1200 рублей; остаток долга: 3000 рублей; ставка кредита: 0% годовых; ежемесячный платеж: 100 рублей в месяц; горизонт сравнения: 3 месяца'],
+  ['real_return', 'real_return', 'Реальная доходность', true,
+    'Вычисли доходность после инфляции: оба процента за один и тот же период; доходность после комиссий и налогов; чистая номинальная доходность: -10%; инфляция: -5%'],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -132,6 +155,26 @@ test('the exact frozen native registrations agree through source proof, sealed P
         const assumption=bound.obligations.find(o=>o.atom.role==='explicit_fixed_monthly_annuity_model');
         assert.ok(assumption);assert.match(text.slice(assumption.start,assumption.end),/аннуитет/u);
       }
+      if(owner==='real_return'){
+        assert.equal(nativeResult.kind,'real_return');assert.equal(nativeResult.realReturnPercent,'-5.26');
+      }else if(owner==='reserve_vacation_split'||owner==='reserve_debt_compare'){
+        assert.ok('metrics' in nativeResult);const m=Object.fromEntries(nativeResult.metrics.map(m=>[m.metricId,m.value]));
+        if(owner==='reserve_vacation_split')assert.deepEqual([m.reserve,m.vacation,m.vacation_gap,m.monthly_addition],['80000','120000','50000','16667']);
+        else assert.deepEqual([m.reserve_balance,m.debt_balance,m.reserve_cash,m.debt_gap],['190000','70000','120000','120000']);
+      }
+      if(owner==='priority_allocation'||owner==='income_allocation'||owner==='salary_allocation'){
+        assert.ok('metrics' in nativeResult);const m=Object.fromEntries(nativeResult.metrics.map(m=>[m.metricId,m.value]));
+        if(owner==='priority_allocation')assert.deepEqual([m.allocation_1,m.allocation_2,m.allocation_3,m.remaining,m.deficit],['3000000','1000000','0','0','0']);
+        else assert.deepEqual([m.reserve,m.goal,m.leisure,m.remaining,m.deficit],['3000000','1000000',owner==='salary_allocation'?'0':undefined,'0','0']);
+      }
+      if(owner==='minimum_down_payment'||owner==='secured_loan'||owner==='affordability'||owner==='income_stress'||owner==='rent_increase'){
+        assert.ok('metrics' in nativeResult);const m=Object.fromEntries(nativeResult.metrics.map(m=>[m.metricId,m.value]));
+        if(owner==='minimum_down_payment')assert.deepEqual([m.down_payment,m.principal,m.payment,m.initial_cash,m.interest],['420000','1080000','100000','425000','0']);
+        if(owner==='secured_loan')assert.deepEqual([m.principal,m.payment,m.interest,m.cost,m.total_cost],['1080000','100000','0','125000','1625000']);
+        if(owner==='affordability'){assert.deepEqual([m.cashflow,m.ending],['100000','500000']);assert.match(registeredText,/резерв нарушается/u);}
+        if(owner==='income_stress')assert.deepEqual([m.monthly_income,m.cashflow,m.ending,m.first_shortage],['80000','-10000','-10000','6']);
+        if(owner==='rent_increase')assert.deepEqual([m.monthly_expenses,m.change,m.ending],['220000','-60000','-40000']);
+      }
       if(owner==='fee_tariff'||owner==='fee_tariff_bounded'){
         assert.ok('metrics' in nativeResult);const m=Object.fromEntries(nativeResult.metrics.map(m=>[m.metricId,m.value]));
         assert.deepEqual([m.expected,m.actual,m.difference,m.unbounded],owner==='fee_tariff'?
@@ -154,10 +197,10 @@ test('the exact frozen native registrations agree through source proof, sealed P
         assert.match(registeredText,/Налоги не включены/u);
       }
     }
-    assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: 'real_return' } } as CalculatorResult),
+    assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: owner==='real_return'?'fee_tariff':'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }
-  for (const unrelated of ['deposit_net', 'secured_loan', 'bonus_goal', 'financial_expression', '__proto__'])
+  for (const unrelated of ['deposit_net', 'loan_budget', 'bonus_goal', 'financial_expression', '__proto__'])
     assert.equal(recognitionNativeCalculator(unrelated), undefined, unrelated);
 });
 
@@ -250,11 +293,9 @@ test('manual fee bounds distinguish zero, stated open, absent and unknown; an ac
  }
 });
 
-test('fee terms do not lose their financial role to the starter expense category and never claim its rows',()=>{
- const rows:{role:string;name:string;id:string;parentId:string|null}[]=Object.entries(starterCategories).flatMap(([role,groups])=>groups.flatMap((group,i)=>group.map((name,j)=>({
+const starterRows:{role:string;name:string;id:string;parentId:string|null}[]=Object.entries(starterCategories).flatMap(([role,groups])=>groups.flatMap((group,i)=>group.map((name,j)=>({
      role,name,id:role+':'+i+':'+j,parentId:j?role+':'+i+':0':null}))));
- const feeId=rows.find(x=>x.name==='Комиссии'&&x.role==='expense')!.id;
- const check=(text:string,account:string|null=null,base=rows)=>{
+const checkStock=(text:string,account:string|null=null,base=starterRows)=>{
   const categories=base,accounts=account?[{id:'other-account',name:account}]:[];
   const x=issueRecognitionCatalogSource({requestId:'stock-fee',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)},text,
    {catalog:{accounts,categories,counterparties:[]},exactNames:{categories:new Set(categories.map(x=>x.id)),
@@ -263,6 +304,8 @@ test('fee terms do not lose their financial role to the starter expense category
     .map(l=>({key:l.key,value:text.slice(l.start,l.end),id:l.entityRef}));
   return {entities,b:bindRecognitionCalculatorQuery(x.source,basis,budget())};
  };
+test('fee terms do not lose their financial role to the starter expense category and never claim its rows',()=>{
+ const rows=starterRows,check=checkStock,feeId=rows.find(x=>x.name==='Комиссии'&&x.role==='expense')!.id;
  for(const [owner,, , ,text] of examples.filter(x=>x[0]==='fee_tariff'||x[0]==='fee_tariff_bounded')){
    const {entities,b}=check(text);assert.ok(entities.some(x=>x.id===feeId));
    assert.equal(b.status,'proven',JSON.stringify({owner,entities,b}));assert.equal(b.node.operation,owner);
@@ -275,4 +318,83 @@ test('fee terms do not lose their financial role to the starter expense category
    assert.notEqual(check(text,null,[...rows,{id:'duplicate-fees',role:'expense',parentId:null,name:'Комиссии'}]).b.status,'proven');
    assert.notEqual(check(text,null,rows.map(r=>r.id===feeId?{...r,role:'income'}:r)).b.status,'proven');
  }
+});
+
+test('secured and household scenarios require source roles for insurance, cash income, rent overlap and horizon',async()=>{
+ const subset=examples.filter(x=>['minimum_down_payment','secured_loan','affordability','income_stress','rent_increase'].includes(x[0]));
+ for(const [owner,,,,text] of subset){
+  const {entities,b}=checkStock(text);assert.equal(b.status,'proven',JSON.stringify({owner,entities,b}));assert.equal(b.node.operation,owner);
+  for(const x of entities)assert.ok(x.id&&!JSON.stringify(b.node).includes(x.id));
+  const rejected=[text+'; проверь реальный счет'];
+  if(owner==='minimum_down_payment'||owner==='secured_loan')rejected.push(text.replace('аннуитет; ',''),
+    text.replace('0% годовых','0%'),text.replace('100 рублей в месяц','100 рублей в год'),text.replace(/; разовые (?:издержки|комиссии): 50 рублей/u,''));
+  else rejected.push(text.replace(' на руки','').replace(' нетто',''),text.replace('на руки','до налогов').replace('нетто','до налогов'),
+      text.replace(/(\d+) рублей в месяц/u,'$1 рублей в год'));
+  if(owner==='rent_increase')rejected.push(text.replace('исходные расходы уже включают прежнюю аренду; ',''),text.replace('уже включают','не включают'));
+  for(const invalid of rejected)assert.notEqual(checkStock(invalid).b.status,'proven',invalid);
+ }
+ const byOwner=(o:string)=>subset.find(x=>x[0]===o)![4];
+ for(const [text,reason] of [[byOwner('income_stress').replace('20%','101%'),'CALCULATOR_INCOME_DROP_OUT_OF_RANGE'],
+  [byOwner('secured_loan').replace('4200 рублей','15000 рублей'),'CALCULATOR_DOWN_PAYMENT_MUST_BE_BELOW_PRICE'],
+  [byOwner('rent_increase').replace('500 рублей в месяц','1800 рублей в месяц'),'CALCULATOR_RENT_INCREASE_INPUT']] as const){
+  const b=issued(text),{envelope}=await compileRecognitionPlan({...b.frame,basis,nodes:[b.node],bindings:[]},{current,verifyBinding:reject,verifyNode:current},budget());assert.ok(envelope);
+  const out=await executeRecognitionPlan(envelope,{...recognitionCalculatorExecutionPorts(),current,claimExecution:current,
+     verifyResultBinding:reject,validateMaterialized:current,materialize:async()=>{throw Error('UNEXPECTED');},
+     classifyError:async()=>'global'},budget());assert.equal(out.status,'unavailable');
+  const f=out.outputs[0]!.outputs[0]!.fact;assert.equal(f.quality,'unavailable');assert.equal(f.reason,reason);
+ }
+});
+
+test('one conservation rule for fixed and arbitrary priorities; order matters and no unknown/monthly/category substitution',async()=>{
+ for(const income of [0n,1n,123n,1000000000000000n])for(const essential of [0n,2n,101n,1000000000000000n])
+ for(const targets of [[],[0n],[1n,2n,120n],[800000000000000n,0n,999999999999999n]]){
+  const before=[...targets],r=allocateStatedCash(income,essential,targets),net=income-essential;
+  assert.equal(r.available,net>0n?net:0n);assert.equal(r.deficit,net<0n?-net:0n);
+  let desiredBefore=0n;
+  for(const [i,t] of targets.entries()){
+   const free=net-desiredBefore;assert.equal(r.assignments[i],free<=0n?0n:free>=t?t:free);desiredBefore+=t;
+  }
+  assert.equal(r.remaining+r.assignments.reduce((n,x)=>n+x,0n),r.available);assert.deepEqual(targets,before);
+ }
+ assert.throws(()=>allocateStatedCash(1n,0n,[-1n]),/CALCULATOR_INPUT_INVALID/);
+ assert.throws(()=>allocateStatedCash(1n,0n,Array<bigint>(21).fill(1n)),/CALCULATOR_INPUT_INVALID/);
+ const authored=examples.filter(x=>['income_allocation','salary_allocation','priority_allocation'].includes(x[0]));
+ for(const [owner,,,,text] of authored){
+  const yes=checkStock(text);assert.equal(yes.b.status,'proven',owner);assert.deepEqual(yes.b.node.requestedOutputs,[recognitionResultKey]);
+  for(const e of yes.entities)assert.ok(e.id&&!JSON.stringify(yes.b.node).includes(e.id));
+  const negatives=[text.replace('зарплата нетто','начисленная зарплата').replace('чистый доход','доход до налога').replace('доход на руки','зарплата'),
+    text.replace('100000 рублей в месяц','100000 рублей'),text.replace('60000 рублей в месяц','60000 рублей в год'),
+    text+'; переведи деньги на цели',text+'; из категории «Ремонт»'];
+  if(owner==='priority_allocation')negatives.push(text.replace('«Резерв»','«ремонт»'),text.replace('«Ремонт» = 20000 рублей','«Ремонт» = сколько осталось'),
+    text.replace('20000 рублей |','20000 долларов |'),text.replace(' | «Резерв»',' + «Резерв»'),text.replace('«Ремонт»','по счету «Ремонт»'));
+  else negatives.push(text.replace('взнос в резерв','накоплено в резерве'),text.replace('обязательные расходы, резерв, цель','обязательные расходы, цель, резерв'));
+  for(const invalid of negatives)assert.notEqual(checkStock(invalid).b.status,'proven',invalid);
+ }
+ const priority=authored.find(x=>x[0]==='priority_allocation')![4];
+ const recomputed=issued(priority.replace('«Отдых» = 30000 рублей | «Ремонт» = 20000 рублей','«Ремонт» = 20000 рублей | «Свет для съёмки» = 30000 рублей'));
+ const {envelope}=await compileRecognitionPlan({...recomputed.frame,basis,nodes:[recomputed.node],bindings:[]},{current,verifyBinding:reject,verifyNode:current},budget());assert.ok(envelope);
+ const out=await executeRecognitionPlan(envelope,{...recognitionCalculatorExecutionPorts(),current,claimExecution:current,
+     verifyResultBinding:reject,validateMaterialized:current,materialize:async()=>{throw Error('UNEXPECTED');},classifyError:async()=>'global'},budget());
+ assert.equal(out.status,'ok');const f=out.outputs[0]!.outputs[0]!.fact;assert.equal(f.quality,'exact');assert.equal(f.referenceEligible,false);
+ const native=f.value as unknown as CalculatorResult;assert.ok('metrics' in native);const m=native.metrics;
+ assert.deepEqual(m.filter(x=>x.metricId?.startsWith('allocation_')).map(x=>[x.label,x.value]),[
+  ['Ремонт — выделено','2000000'],['Свет для съёмки — выделено','2000000'],['Резерв — выделено','0']]);
+});
+
+test('whole named comparison must own all cash, timeline and period roles; a loan term and a gross yield are not substitutes',()=>{
+ const text=(owner:string)=>examples.find(x=>x[0]===owner)![4];
+ const split=text('reserve_vacation_split'),debt=text('reserve_debt_compare'),real=text('real_return');
+ for(const valid of [split,debt,real,real.replace('-10%','0%'),real.replace('-5%','4%'),split.replace('400 рублей','1400 рублей')])
+  { const {entities,b}=checkStock(valid);assert.equal(b.status,'proven',JSON.stringify({valid,entities,b}));
+    for(const entity of entities)assert.ok(entity.id&&!JSON.stringify(b.node).includes(entity.id)); }
+ for(const invalid of [
+  split.replace('свободная сумма сверх уже отложенного; ',''),split.replace('приоритет резерва до целевой суммы перед отпуском','сначала отпуск'),
+  split.replace('без процентов на накопления','с начислением процентов'),split+'; переведи деньги',
+  debt.replace('горизонт сравнения','срок кредита'),debt.replace('обычные платежи из отдельного бюджета; ',''),
+  debt.replace('освободившийся платеж не перераспределять','высвободившийся платеж на вклад'),debt.replace('0% годовых','2% в месяц'),
+  debt.replace('100 рублей в месяц','100 рублей'),debt.replace('до первого начисления','после начисления'),
+  real.replace('оба процента за один и тот же период; ',''),real.replace('доходность после комиссий и налогов; ',''),
+  real.replace('после комиссий и налогов','до налога'),real.replace('-5%','-100%'),real.replace('-5%','-101%'),real.replace('-10%','10% годовых'),
+  real.replace('-10%','10–20%'),real+'; покажи реальные данные',real.replace('инфляция:','инфляция по счёту:')])
+  assert.notEqual(checkStock(invalid).b.status,'proven',invalid);
 });

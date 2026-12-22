@@ -422,7 +422,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           const transcript=await analyzer!.analyzerState(db,s.user.id,request.body,!!tasks||!!config.analyzerAdapter||!!config.yandexAnalyzer?.transport.allowed(s.user.email),!!tasks||!!config.yandexAnalyzer);
           const safeTranscript=recognitionTranscript?await recognitionTranscript.projectRecognitionTranscript(
             db,s.user.id,lockedWorkspace,transcript,config.wrappingKey,isRecognitionDeterministicRuntime(deterministicRuntime,config.pool)||!!recognitionTestRuntime&&nextAccountEnabled(s.user.email,nextEmails,false),config.assistantProvider,recognitionTestRuntime?.expenseLoanFixture,recognitionTestRuntime?.purchaseAmountFixture,!!deterministicRuntime,
-            {readSyntheticLoanTerms:recognitionTestRuntime?.writeLoanTermsClarification,readProtectedLedgerViews:recognitionTestRuntime?.writeProtectedLedgerViews},
+            {...(recognitionTestRuntime?.writeOwnedChoiceClarification?{previewSessionId:s.session.id}:{}),readSyntheticLoanTerms:recognitionTestRuntime?.writeLoanTermsClarification,readProtectedLedgerViews:recognitionTestRuntime?.writeProtectedLedgerViews},
             candidateSurface?recognitionDeterministicRequestBinding(candidateSurface):undefined,
             deterministicRuntime?{runtime:deterministicRuntime,pool:config.pool,sessionId:s.session.id}:undefined):transcript;
           if(recognitionTestRuntime?.writeProtectedLedgerViews){

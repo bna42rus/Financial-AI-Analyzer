@@ -11,6 +11,10 @@ import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts
 import {createRecognitionHttpTestRuntime,isDeliveredRecognitionHttpStages,type RecognitionHttpStageObservation} from '../src/analyzer-recognition-engine.ts';
 import type {NextRecognitionPublicationReply} from '../src/analyzer-next-store.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
+import {prepareRecognitionDraftOutput,recheckRecognitionDraftOutput} from '../src/analyzer-recognition-proposal-output.ts';
+import {compileRecognitionSelectionAssignment,prepareRecognitionSelectionAssignment} from '../src/analyzer-recognition-proposal-operand.ts';
+import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
+import {retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {envelope,hashPassword,token} from '../src/crypto.ts';
 import {readRecognitionOperationList,verifyRecognitionLedgerOutputChoicePublication,type RecognitionOperationListAnswer} from '../src/analyzer-recognition-ledger-operation-list.ts';
 import {isRecognitionLedgerOutputChoiceSelector,type RecognitionLedgerOutputChoiceSelector} from '../src/analyzer-recognition-ledger-output-choice-c06.ts';
@@ -249,6 +253,44 @@ test('protected ledger views retain exact category share, merchant and total con
   const valid=(staged=r.stored.staged,answer=bare,selection=selector)=>
    verifyRecognitionLedgerOutputChoicePublication(staged,answer,r.recordedBasis,selection,'rows',lineage,accountsDigest);
   assert.equal(valid(),true);
+  // Read-only candidate operand: start with an actual, current HTTP/SQL C10
+  // list. This does not claim that the proposal HTTP route is installed.
+  const draftBasis={...r.recordedBasis,checkpointHead:h.head,checkpointMac:h.mac,asOf:(await db.query('SELECT clock_timestamp() AS t')).rows[0].t.toISOString()};
+  const text='Задай комментарий «Моя заметка» для операций из последнего списка',id=randomUUID();
+  const frame={requestId:id,sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(draftBasis)};
+  const b=()=>recognitionWorkBudget(performance.now()+5000);
+  const source=issueRecognitionCatalogSource(frame,text,await yandexCatalogWithNameEvidence(db,owner),b());assert.ok(source.status==='issued');
+  const plan=await compileRecognitionSelectionAssignment(source.source,draftBasis,b());assert.ok(plan);
+  const protectedCounts=()=>db.query(`SELECT w.revision::text,(SELECT count(*)::text FROM finance.action a WHERE a.user_id=w.user_id) AS actions,
+   (SELECT count(*)::text FROM finance.transaction t WHERE t.user_id=w.user_id) AS transactions,
+   (SELECT count(*)::text FROM finance.analyzer_message m WHERE m.user_id=w.user_id) AS messages FROM finance.workspace w WHERE w.user_id=$1`,[owner]).then(v=>v.rows);
+  const initial=await protectedCounts(),draft=await prepareRecognitionSelectionAssignment(db,reader,plan,source.source,b());
+  assert.ok(draft);assert.equal(draft.mode,'draft_only');assert.equal(draft.requiresConfirmation,true);assert.ok(!Object.hasOwn(draft,'actionId'));
+  assert.equal(draft.proposal.sourceAnswerId,h.head);assert.equal(draft.proposal.intent.kind,'bulk_operations');
+  assert.deepEqual(draft.proposal.intent.operationIds,line.transactions);assert.equal(line.transactions.length,5);
+  assert.deepEqual(draft.proposal.intent.patch,{comment:'Моя заметка'});assert.deepEqual(await protectedCounts(),initial);
+  const combined=`Для операций из последнего ответа задай категорию «${categoryLabel}» и комментарий «Мои, проверенные покупки».`;
+  const nextFrame={...frame,requestId:randomUUID(),sourceDigest:recognitionDigest(combined)};
+  const openSource=async()=>{
+   const candidate=issueRecognitionCatalogSource(nextFrame,combined,await yandexCatalogWithNameEvidence(db,owner),b());assert.ok(candidate.status==='issued');
+   const bound=await compileRecognitionSelectionAssignment(candidate.source,draftBasis,b());assert.ok(bound);return {source:candidate.source,plan:bound};
+  };
+  const next=await openSource(),combinedDraft=await prepareRecognitionSelectionAssignment(db,reader,next.plan,next.source,b());assert.ok(combinedDraft);
+  assert.deepEqual(combinedDraft.proposal.intent.patch,{categoryId:category,subcategoryId:null,comment:'Мои, проверенные покупки'});
+  const prepared=await prepareRecognitionDraftOutput(db,reader,next.plan,next.source,b());assert.ok(prepared);
+  assert.deepEqual(prepared.display.fields,[{label:'Категория',value:categoryLabel},{label:'Комментарий',value:'Мои, проверенные покупки'}]);
+  for(const payload of [prepared.placeholder,prepared.record])assert.ok(!JSON.stringify(payload).includes(categoryLabel)&&!JSON.stringify(payload).includes('проверенные покупки'));
+  for(const payload of [prepared.placeholder,prepared.display,prepared.record])assert.ok(!Object.hasOwn(payload,'actionId')&&!Object.hasOwn(payload,'intent')&&!Object.hasOwn(payload,'proposal'));
+  assert.equal(await withinSyntheticCreditActor(pg,outsider,foreignDb=>prepareRecognitionDraftOutput(foreignDb,reader,next.plan,next.source,b())),null);
+  retireRecognitionExtractionSource(next.source);
+  const again=await openSource();assert.deepEqual(await recheckRecognitionDraftOutput(db,reader,again.plan,again.source,structuredClone(prepared.record),b()),prepared.display);
+  assert.equal(await recheckRecognitionDraftOutput(db,reader,again.plan,again.source,{...prepared.record,version:'other-purpose'},b()),null);
+  authority.forget(data.jan.emptyFile);
+  try{const reopened=await recheckRecognitionDraftOutput(db,reader,again.plan,again.source,prepared.record,b()).catch((e:unknown)=>{
+   if(!(e instanceof Error)||!('code' in e)||e.code!=='AI_STATE_CHANGED')throw e;return null;});assert.equal(reopened,null);}
+  finally{await authority.record(db,owner,listScope.generation,data.jan.seeds);retireRecognitionExtractionSource(again.source);}
+  assert.deepEqual(await protectedCounts(),initial);
+  retireRecognitionExtractionSource(source.source);assert.equal(await prepareRecognitionSelectionAssignment(db,reader,plan,source.source,b()),null);
   const narrowed={...selector,merchant:shop} as RecognitionLedgerOutputChoiceSelector;
   assert.equal(isRecognitionLedgerOutputChoiceSelector(narrowed),false);
   assert.equal(await readRecognitionOperationList({basis:r.recordedBasis,
@@ -264,6 +306,29 @@ test('protected ledger views retain exact category share, merchant and total con
   const extra={...bare,operationList:{...plainAnswer.operationList!,merchantCaption:shop}};
   assert.equal(valid(r.stored.staged,extra),false);
  });
+ // Stock POST and fresh HTTP instance, initially under the existing local test-list profile.
+ const httpDraft={...ordinaryList,id:randomUUID(),text:'Для всех операций из последнего списка задай комментарий «Проверено семьёй».'};
+ const sourceHead=await within(db=>readCandidateDialogueHead(db,listScope));assert.ok(sourceHead);
+ const beforeDraft=await pg.owner.query('SELECT count(*)::int AS n FROM finance.action WHERE user_id=$1',[owner]);
+ const made=await run(httpDraft);assert.equal(made.result.status,'ok');assert.equal(made.result.replayed,false);
+ assert.equal(made.answer.text,'Черновик для операций из последнего списка: 5. Комментарий: «Проверено семьёй». Ничего не изменено.');
+ assert.ok(!made.answer.proposal&&!Object.hasOwn(made.answer,'intent')&&!Object.hasOwn(made,'actionId'));
+ const rr=(await pg.owner.query(`SELECT m.answer,m.action_id,(SELECT count(*)::int FROM finance.analyzer_dependency d WHERE (d.user_id,d.message_id)=(m.user_id,m.id)) AS n
+ FROM finance.analyzer_message m WHERE m.user_id=$1 AND m.id=$2`,[owner,httpDraft.id])).rows[0]!;
+ assert.equal(rr.n,5);assert.equal(rr.action_id,null);assert.ok(!JSON.stringify(rr.answer).includes('семьёй'));
+ const coldPreviewApp=await createServer(cfg,createRecognitionHttpTestRuntime(undefined,undefined,undefined,{writeOwnedChoiceClarification:true}));
+ t.after(()=>coldPreviewApp.close());await coldPreviewApp.fastify.ready();ownerApp=coldPreviewApp;
+ const again=await run(httpDraft);assert.equal(again.result.replayed,true);assert.equal(again.answer.text,made.answer.text);assert.equal(again.result.planDigest,made.result.planDigest);
+ const statePreview=async()=>{const res=await post(api,'/finance/analyzer-state',{chatId:ordinaryList.chatId},mine.cookie);assert.equal(res.status,200);return await res.json() as {chats:{messages:{id:string;answer:{text:string;mode:string};actionId:null}[]}[]};};
+ const exposed=(await statePreview()).chats.flatMap(c=>c.messages).find(m=>m.id===httpDraft.id);assert.equal(exposed?.answer.text,made.answer.text);assert.equal(exposed?.actionId,null);
+ const wrong=await post(foreignApi,'/finance/analyzer-task',httpDraft,foreign.cookie);assert.ok([400,403,404,409].includes(wrong.status));assert.ok(!(await wrong.text()).includes('Проверено семьёй'));
+ assert.deepEqual(await within(db=>readCandidateDialogueHead(db,listScope)),sourceHead);
+ assert.deepEqual((await pg.owner.query('SELECT count(*)::int AS n FROM finance.action WHERE user_id=$1',[owner])).rows,beforeDraft.rows);
+ authority.forget(data.jan.emptyFile);
+ try{
+  const blocked=await post(api,'/finance/analyzer-task',httpDraft,mine.cookie);assert.equal(blocked.status,409);
+  const hidden=(await statePreview()).chats.flatMap(c=>c.messages).find(m=>m.id===httpDraft.id);assert.equal(hidden?.answer.mode,'unavailable');
+ }finally{await within(db=>authority.record(db,owner,listScope.generation,data.jan.seeds));}
  ownerApp=ordinaryApp;
  const protectedProfile=()=>createRecognitionHttpTestRuntime(undefined,async()=>{
   const action=beforePublish;beforePublish=undefined;await action?.();

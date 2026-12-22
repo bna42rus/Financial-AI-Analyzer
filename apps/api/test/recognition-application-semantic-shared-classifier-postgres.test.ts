@@ -1,7 +1,7 @@
 /** End-to-end cross-product budget. No balance, cost, request, request ID or
  * assistant reply is pre-installed. The classifier worker independently earns
  * its true reservation and settles against the same actor/month in SQL. */
-import {installStatedCalculatorAuthority} from '../src/analyzer-recognition-stated-application.ts';
+import {installRegisteredStatedPairAuthority,installPairedCalculatorAuthority,installStatedCalculatorAuthority} from '../src/analyzer-recognition-stated-application.ts';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
@@ -62,6 +62,8 @@ for(const lane of ['exact','over'] as const)test('ordinary app uses the classifi
   return JSON.stringify({tasks:[{action:'compute',subject:'savings',operation:'goal_contribution',parameters:{'savings.target':'880000',
    'savings.initialCapital':'160000','savings.annualRate':'0','savings.months':'6'}}]});
  });
+ let pairCalls=0;installPairedCalculatorAuthority(config,rt,h.assistant,h.owner.id,async()=>{pairCalls++;throw new Error('PAIR_MUST_BE_DENIED_BEFORE_DISPATCH');});
+ let expandedCalls=0;installRegisteredStatedPairAuthority(config,rt,h.assistant,h.owner.id,async()=>{expandedCalls++;throw new Error('EXTENDED_PAIR_MUST_BE_DENIED_BEFORE_DISPATCH');});
  const server=await createServer(config,undefined,rt),address=await server.fastify.listen({host:'127.0.0.1',port:0});
  try{
   async function fresh(text:string){
@@ -97,6 +99,12 @@ for(const lane of ['exact','over'] as const)test('ordinary app uses the classifi
    assert.equal(value.calculation.metrics.find(m=>m.metricId==='monthly_addition')?.value,'120000');const after=await h.cost(),row=after.find(x=>x.request_id===actual.id);
    assert.deepEqual([row?.reserved_atoms,row?.settled_atoms],['35200000000',ACTUAL.toString()]);assert.equal(exactAtoms(after),CLASSIFIER+1n+ACTUAL);
   }
+  const currentCost=await h.cost(),pair=await fresh('Посчитай 15% от 2847 рублей; отдельно: '+asked),refused=await post(address,'/finance/analyzer-task',pair,h.auth.cookie);
+  assert.equal(refused.status,409,JSON.stringify(refused.value));assert.equal(refused.value.code,'AI_USER_COST_EXHAUSTED');
+  assert.equal(pairCalls,0);assert.deepEqual(await h.cost(),currentCost);
+  const extra=await fresh('размер подушки: траты в месяц: 1250,50 рублей в месяц; месяцев резерва: 3 месяца; свободные средства: 1000 рублей. Что получится?; отдельно: Посчитай 15% от 2847 рублей');
+  const deniedExpanded=await post(address,'/finance/analyzer-task',extra,h.auth.cookie);assert.equal(deniedExpanded.status,409,JSON.stringify(deniedExpanded.value));
+  assert.equal(deniedExpanded.value.code,'AI_USER_COST_EXHAUSTED');assert.equal(expandedCalls,0);assert.deepEqual(await h.cost(),currentCost);
   assert.deepEqual(h.counters(),{classifier:1,outbound:0});
  }finally{await server.close();retireRecognitionDeterministicRuntime(rt);retireOperatorStatementArchive(archive);key.fill(0);}
 });

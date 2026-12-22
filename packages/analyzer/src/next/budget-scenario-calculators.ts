@@ -2,6 +2,7 @@ import {minimumMonthlyTopUp} from '../monthly-account-core.ts';
 /** Integer-only scenario adapters. All monetary values are explicit inputs
  * or typed facts bound by the existing composition engine. No inference of
  * actual available balance or future contracts from transaction history. */
+import {allocateStatedCash} from './ordered-allocation.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from '../calculators.ts';
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
@@ -106,10 +107,11 @@ export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{money:(
   result.assumptions.push('Все три сценария применяются независимо к одной исходной сумме, не складываются. Округление экономии до копейки; оставшиеся расходы — точная разность. Исходная сумма должна исключать защищённые расходы, которые нельзя сократить.');
  }else if(input.kind==='income_allocation'){
   const income=money(input.monthlyIncomeRubles),essential=money(input.monthlyExpensesRubles),reserveTarget=money(input.reserveTargetRubles),goalTarget=money(input.goalTargetRubles);
-  const flow=income-essential,available=max(0n,flow),reserve=min(available,reserveTarget),goal=min(available-reserve,goalTarget),unallocated=available-reserve-goal;
+  const {flow,assignments,remaining:unallocated,deficit}=allocateStatedCash(income,essential,[reserveTarget,goalTarget]);
+  const reserve=assignments[0]!,goal=assignments[1]!;
   result.title='Распределение ежемесячного дохода по приоритетам';
   metric('cashflow','Денежный поток после обязательств',flow);metric('reserve','В резерв',reserve);metric('goal','На цель',goal);metric('remaining','Нераспределённая сумма',unallocated);
-  metric('deficit','Дефицит обязательных расходов',max(0n,-flow));metric('reserve_shortfall','Не хватает до взноса в резерв',reserveTarget-reserve);metric('goal_shortfall','Не хватает до взноса на цель',goalTarget-goal);
+  metric('deficit','Дефицит обязательных расходов',deficit);metric('reserve_shortfall','Не хватает до взноса в резерв',reserveTarget-reserve);metric('goal_shortfall','Не хватает до взноса на цель',goalTarget-goal);
   result.assumptions.push('Сначала обязательные расходы, затем заданный взнос в резерв, потом цель. Суммы резерв/цель — целевые ежемесячные взносы, не накопленные остатки. При дефиците взносы нулевые. Никаких переводов или сохранения бюджета.');
  }else if(input.kind==='fee_tariff'){
   const base=money(input.baseRubles),bps=rate(input.percent),fixed=money(input.fixedFeeRubles),actual=money(input.actualFeeRubles),expected=round(base*bps,10000n)+fixed;

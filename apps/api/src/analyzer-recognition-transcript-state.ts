@@ -11,7 +11,7 @@ import {isRecognitionApplicationRuntime,readRecognitionApplicationArchive,recogn
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
-type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean;applicationSemantic:boolean;applicationStated:boolean};
+type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean;applicationOperationList:boolean;applicationSemantic:boolean;applicationStated:boolean;statedMarker:string|null;proposalPreview:boolean};
 type RecognitionDisplay=Readonly<{
  version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
  presentation?:'deposit_explanation_text';
@@ -25,7 +25,7 @@ const unavailable='Сохранённый расчёт недоступен. Д�
  * return unchecked saved recognition values, including at the same revision. */
 export async function projectRecognitionTranscript<T extends AnalyzerState>(
  db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,
- syntheticViews?:Readonly<{readSyntheticLoanTerms?:true;readProtectedLedgerViews?:true}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
+ syntheticViews?:Readonly<{readSyntheticLoanTerms?:true;readProtectedLedgerViews?:true;previewSessionId?:string}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
  application?:Readonly<{runtime:RecognitionDeterministicRuntime;pool:Pool;sessionId?:string}>,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
@@ -50,7 +50,10 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  // a retirement marker as a candidate for opening or restoring a head.
  const markers=(await db.query<Marker>(`SELECT m.id,${isRecognitionMessageSql} AS recognized,
   COALESCE(mr.request->'recognition'->>'scopedCompoundWriter'='cashneuro-application-scoped-semantic-offline/1',false) AS "applicationSemantic",
+  COALESCE(mr.expected ? 'applicationOperationList',false) AS "applicationOperationList",
   COALESCE((mr.request->'recognition') ? 'applicationStated',false) AS "applicationStated",
+  (mr.request->'recognition'->>'applicationStated') AS "statedMarker",
+  COALESCE(mr.expected ? 'proposalPreview',false) AS "proposalPreview",
   COALESCE(mr.expected ?| ARRAY['protectedLedgerView','protectedComparisonProfile','protectedComparisonFreshTopic'],false) AS "comparisonProtocol",
   COALESCE(mr.state='completed' AND mr.chat_id=m.chat_id AND mr.chat_epoch::text=$3 AND mr.generation::text=$4 AND
    mr.expected->>'dataRevision'=$5 AND m.answer->>'generation'=$4 AND m.answer->>'revision'=$5 AND
@@ -65,6 +68,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  const recognitionRows=new Map(markers.filter(m=>m.recognized).map(m=>[m.id,m]));
  if(!recognitionRows.size)return state;
  let view:Readonly<Answer>|null=null,viewId:string|null=null,historical=false;
+ let draftInformation:Readonly<{id:string;answer:Answer}>|null=null;
  let depositExplanationText=false;
  let loanInformation:Readonly<{id:string;answer:Answer}>|null=null;
  if(verifyHead&&isRecognitionChat&&head.headGeneration===workspace.generation&&isRecognitionCheckpoint(head.conversation)&&
@@ -81,17 +85,19 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const archive=app&&readRecognitionApplicationArchive(app.runtime,app.pool);
   const usesComparison=!!archive&&recognitionRows.get(head.conversation.head)?.comparisonProtocol===true;
   const readSyntheticOnly=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
-  const statedHead=recognitionRows.get(head.conversation.head)?.applicationStated===true;
+  const marker=recognitionRows.get(head.conversation.head),statedMarker=marker?.statedMarker,statedHead=marker?.applicationStated===true;
   const statedApi=statedHead&&app&&await import('./analyzer-recognition-stated-application.ts');
-  const stated=statedApi&&app&&statedApi.statedApplicationResource(app.runtime,app.pool,userId);
+  const stated=statedApi&&app&&statedApi.statedResourceForMarker(app.runtime,app.pool,userId,statedMarker);
   const reader=recognitionPublicationReader(scope,key,archive??recognitionCalendarTrust(provider),expenseFixture,amountFixture,
    stated?false:deterministic,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,
    app?recognitionDeterministicRequestBinding(app.runtime):activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly,
    usesComparison||readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true,false,false,false,false,usesComparison,stated||undefined);
   try{
    if(app&&!archive)throw new HttpError(409,'AI_STATE_CHANGED');
+   const listHead=recognitionRows.get(head.conversation.head)?.applicationOperationList===true;
+   if(listHead&&(!archive||!app?.sessionId||!recognitionRows.get(head.conversation.head)?.current))throw new HttpError(409,'AI_STATE_CHANGED');
    if(statedHead&&(!stated||!app?.sessionId||!recognitionRows.get(head.conversation.head)?.current))throw new HttpError(409,'AI_STATE_CHANGED');
-   const statedSession=statedHead&&stated&&app?.sessionId?await (async()=>{
+   const statedSession=(statedHead&&stated||listHead)&&app?.sessionId?await (async()=>{
     const {requireDeterministicRecognitionAccess}=await import('./analyzer-recognition-deterministic-runtime.ts');
     const {withNextPublicationSession,nextPublicationSessionGuard}=await import('./analyzer-next-session-latch.ts');
     return nextPublicationSessionGuard(withNextPublicationSession(c=>requireDeterministicRecognitionAccess(c,app.runtime,app.pool,userId),userId,app.sessionId!),userId);
@@ -186,6 +192,15 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      historical=true;
     }
     viewId=head.conversation.head;
+    if(view&&row.current&&verified.expected.ownedChoiceStandalone&&verified.expected.ownedChoiceVersion){
+     const visible=selected.messages.filter(m=>recognitionRows.get(m.id)?.current&&recognitionRows.get(m.id)?.proposalPreview).map(m=>m.id);
+     const sessionId=app?.sessionId??(readSyntheticOnly?syntheticViews?.previewSessionId:undefined);
+     if(visible.length&&sessionId){
+      const {withNextPublicationSession}=await import('./analyzer-next-session-latch.ts');
+      const authorize=withNextPublicationSession(async c=>{if(app)await (await import('./analyzer-recognition-deterministic-runtime.ts')).requireDeterministicRecognitionAccess(c,app.runtime,app.pool,userId);},userId,sessionId);
+      draftInformation=await (await import('./analyzer-recognition-proposal-output.ts')).activeRecognitionDraft(db,reader,verified,visible,authorize,recognitionWorkBudget(performance.now()+5000));
+     }
+    }
     if(view&&row.current&&verified.expected.loanTermsVersion){
      // The explanation preserves the actual question as head. Only give
      // back the latest independently verified text for that same question.
@@ -194,9 +209,9 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
     }
    }
    if(statedSession)await statedSession(db);
-   if(app&&readRecognitionApplicationArchive(app.runtime,app.pool)!==archive){view=null;loanInformation=null;}
+   if(app&&readRecognitionApplicationArchive(app.runtime,app.pool)!==archive){view=null;loanInformation=null;draftInformation=null;}
   }catch(error){
-   view=null;loanInformation=null;
+   view=null;loanInformation=null;draftInformation=null;
    // A bad immutable receipt or missing authority is unavailable. SQL/infra
    // faults propagate so a broken transaction cannot return private raw data.
    if(!(error instanceof TypeError)&&!(error instanceof RecognitionWorkLimit)&&!(error instanceof HttpError&&error.status===409))throw error;
@@ -204,7 +219,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  }
  const messages=selected.messages.map((m):Message&{recognitionDisplay?:RecognitionDisplay}=>{
   if(!recognitionRows.has(m.id))return m;
-  const displayed=view&&m.id===viewId?view:loanInformation?.id===m.id?loanInformation.answer:null;
+  const displayed=view&&m.id===viewId?view:loanInformation?.id===m.id?loanInformation.answer:draftInformation?.id===m.id?draftInformation.answer:null;
   return {id:m.id,question:m.question,createdAt:m.createdAt,actionId:null,
    answer:displayed??{mode:'unavailable',registryVersion:state.registryVersion,text:unavailable},
    recognitionDisplay:{version:transcriptVersion,kind:displayed?historical?'historical_read_only':'current_verified':'historical_unavailable',

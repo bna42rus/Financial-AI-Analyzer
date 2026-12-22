@@ -270,8 +270,10 @@ export const savingsAlternativesLiteral=Object.freeze({
  * Reads only the request's original extraction, never tokenizes a substring.
  * Does not prove a destination label, branch, intent or authority to execute. */
 function destIsInvestmentPercent(destination:Destination){
-  return destination.mode==='hypothesis'&&destination.executionKey==='exec:compute:investment:investment_change'&&
-    destination.variant==='registered'&&destination.path.length===1&&destination.path[0]==='investment.changePercent';
+  return destination.mode==='hypothesis'&&destination.variant==='registered'&&destination.path.length===1&&
+    (destination.executionKey==='exec:compute:investment:investment_change'&&destination.path[0]==='investment.changePercent'||
+     destination.executionKey==='exec:compute:investment:real_return'&&
+       (destination.path[0]==='investment.netReturn'||destination.path[0]==='investment.inflation'));
 }
 export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, destination: Destination,
   budget: RecognitionWorkBudget, rhs: Span,
@@ -287,7 +289,10 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   const alternative=destination.executionKey===savingsAlternativesLiteral.executionKey&&destination.variant==='registered'&&
     destination.path.length===2&&destination.path[0]===savingsAlternativesLiteral.role&&
     (destination.path[1]===0||destination.path[1]===1||destination.path[1]===2);
-  const indexed=indexedAmount||indexedTax||alternative;
+  const indexedPriority=destination.executionKey==='exec:compute:budget:priority_allocation'&&destination.variant==='registered'&&
+    destination.path.length===3&&destination.path[0]==='budget.allocationTargets'&&schedulePosition(destination.path[1])&&
+    destination.path[1]<20&&destination.path[2]==='budget.allocationTargets.amount';
+  const indexed=indexedAmount||indexedTax||indexedPriority||alternative;
   if (destination.mode !== 'hypothesis' || !indexed&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
@@ -298,7 +303,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
-    const key=destination.path[indexedAmount||indexedTax?2:0] as string;
+    const key=destination.path[indexedAmount||indexedTax||indexedPriority?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
       indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':
        destination.executionKey==='exec:compute:fee:fee_tariff_bounded'&&key==='scenario.maximumFee'?'explicit_fee_cap_rubles':undefined);

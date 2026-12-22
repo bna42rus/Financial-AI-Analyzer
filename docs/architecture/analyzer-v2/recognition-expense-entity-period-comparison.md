@@ -37,3 +37,25 @@ directionless request for a ruble difference displays only the absolute gap;
 a pair without that output request cannot invent one. No model is dispatched.
 Test evidence is not formal 10A/10B/T8, ordinary analyzer availability, or
 staging/deployment approval.
+
+## Stock extension: explicit closed intervals
+
+The ordinary source-backed recognition application also accepts the existing
+C04 civil interval for the two named accounts or categories. Both sides use
+the **same** explicit closed day interval; a relative/ambiguous window, an
+open/future date, or a range exceeding the statement-reader limit is not
+accepted. The Plan remains two registered read-only ledger sums. No model or
+operation mutation is introduced.
+
+An exact natural calendar month still produces exactly the old protected
+`/5` format and reader contract. Any other bounded interval produces
+`/6`, with the exact inclusive start/end dates checked in both native roots,
+the statement manifest and the signed current receipt. Old readers do not
+recognize that version. It is not valid to relabel an interval as a month
+or a month as the new version. Values, file IDs and transaction membership
+are revalidated for the exact selection during ordinary replay and reload.
+A certificate for only one side, a missing day in one selected account,
+or loss of cross-account coverage for a category cannot prove an exact
+number, including zero. This change does not implement comparing independent
+intervals per account or category, forecasts, or statement recovery, and
+is not itself a 10A/T8 or staging acceptance.

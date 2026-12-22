@@ -1,3 +1,5 @@
+import {applicationOperationListProfile} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationVersion} from './analyzer-recognition-deterministic-runtime.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import {recognitionExecutionKey,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {bindRecognitionExplicitOperationList,classifyRecognitionLedgerOutputChoiceReply,isRecognitionLedgerOutputChoiceSelector,recognitionLedgerOutputChoiceVersion} from './analyzer-recognition-ledger-output-choice-c06.ts';
@@ -184,7 +186,7 @@ export async function executeRecognitionLedgerOutputChoiceHttp(context:NextRecog
   release:async()=>{},
   ...(observeStages?{observeTrace:(trace,frame)=>observeStages({stage:'coordinator_trace',trace,...frame})}:{}),
  };
- const result=await coordinateRecognitionTurn({requestId,original:source.evidence.text,basis,certificate:null,deploymentScope:'test',
+ const result=await coordinateRecognitionTurn({requestId,original:source.evidence.text,basis,certificate:null,deploymentScope:basis.applicationOperationList===applicationOperationListProfile?recognitionApplicationVersion:'test',
   primaryProfileId:'no-model',deadline,tailMs:2000,maxOutputTokens:200},ports);
  if(result.status!=='committed')return incompatible();
 }

@@ -1,3 +1,4 @@
+import {expenseEntityWindowKind} from './analyzer-recognition-exact-civil-window.ts';
 import {recognitionApplicationArchiveDatabase} from './analyzer-recognition-deterministic-runtime.ts';
 import {isRecognitionCertifiedCivilComparisonExecution,certifiedCivilComparisonBody} from './analyzer-recognition-matched-month.ts';
 export {isRecognitionCertifiedCivilComparisonExecution} from './analyzer-recognition-matched-month.ts';
@@ -270,7 +271,7 @@ async function readLockedWindow(db:PoolClient,basis:WindowBasis,range:Recognitio
  return {assessment,manifest:Object.freeze({...range,digest,fileIds:Object.freeze(fileIds)})};
 }
 
-/** One transaction, one immutable application source, one complete monthly
+/** One transaction, one immutable application source, one complete civil
  * window per explicitly selected owned account. Unlike the fixture reader,
  * the dataset is NEVER supplied by the caller: load it from authorized SQL
  * and keep it only inside this one comparison. No bank/whole-owner evidence
@@ -284,12 +285,9 @@ export function applicationOwnedAccountWindowReader(db:PoolClient,basis:WindowBa
    typeof revision!=='string'||!/^(0|[1-9]\d*)$(?![\s\S])/u.test(revision)||
    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?![\s\S])/u.test(accountId)||
    !range||Object.getPrototypeOf(range)!==Object.prototype||Reflect.ownKeys(range).length!==2||
-   !Object.hasOwn(range,'from')||!Object.hasOwn(range,'through')||
-   !/^\d{4}-\d{2}-01$(?![\s\S])/u.test(range.from)||!/^\d{4}-\d{2}-\d{2}$(?![\s\S])/u.test(range.through))return null;
-  const first=new Date(range.from);
-  if(!Number.isFinite(+first)||first.toISOString().slice(0,10)!==range.from)return null;
-  first.setUTCMonth(first.getUTCMonth()+1);
-  if(Date.parse(range.through)+day!==+first||!await mayReadOperatorScope(db,basis.ownerId,basis.generation,archive,accountId))return null;
+   !Object.hasOwn(range,'from')||!Object.hasOwn(range,'through'))return null;
+  const shape=expenseEntityWindowKind(range.from,range.through);
+  if(!shape||!await mayReadOperatorScope(db,basis.ownerId,basis.generation,archive,accountId))return null;
   const owned=await db.query<{tx:string}>(`SELECT pg_current_xact_id()::text AS tx FROM finance.account a JOIN finance.workspace w ON w.user_id=a.user_id
    WHERE a.user_id=$1 AND w.generation=$2 AND w.revision::text=$3 AND a.id=$4 AND a.merged_into_id IS NULL
     AND a.analytics_enabled AND current_database()=$5 AND current_user='finance_api' AND session_user='finance_api'
@@ -307,7 +305,7 @@ export function applicationOwnedAccountWindowReader(db:PoolClient,basis:WindowBa
   const exact=await readLockedWindow(db,basis,range,archive,scoped);
   if(!exact||!exact.manifest.fileIds.length||recognitionApplicationArchiveDatabase(binding,archive)!==database)return null;
   return {assessment:exact.assessment,manifest:Object.freeze({...exact.manifest,digest:recognitionDigest({
-   version:'cashneuro-application-owned-account-window/1',ownerId:basis.ownerId,generation:basis.generation,
+   version:shape==='calendar_month'?'cashneuro-application-owned-account-window/1':'cashneuro-application-owned-account-window/2',ownerId:basis.ownerId,generation:basis.generation,
    accountId,revision,range:{from:range.from,through:range.through},windowDigest:exact.manifest.digest})})};
  };
 }

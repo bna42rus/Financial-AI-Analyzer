@@ -1,3 +1,4 @@
+import {expenseEntityWindowFromPeriod,expenseEntityWindowKind} from './analyzer-recognition-exact-civil-window.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import type {PoolClient} from 'pg';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -42,13 +43,9 @@ const terminalKey=(t:Terminal)=>t.operationId+'/'+t.partId;
 const currentNames=(dataset:Dataset,scope:Scope)=>scope.operands.every(({id,name})=>uuid.test(id)&&
  (scope.role==='account'?dataset.state.accounts.some(a=>a.id===id&&!a.mergedIntoId&&a.analyticsEnabled&&a.name===name):
   dataset.state.categories.some(c=>c.id===id&&c.name===name&&c.parentId===null&&!c.hidden&&c.role==='expense')));
-function exactMonth(period:Scope['period'],now:Date,timezone:string):Window|null{
- if(!Number.isFinite(+now)||!/^\d{4}-\d{2}-01$/u.test(period.start)||!/^\d{4}-\d{2}-01$/u.test(period.end)||
-   period.start<'0001-01-01'||period.end>profileCalendar(now,timezone).currentDate)return null;
- const month=new Date(period.start);
- if(!Number.isFinite(+month)||month.toISOString().slice(0,10)!==period.start)return null;
- month.setUTCMonth(month.getUTCMonth()+1);
- return month.toISOString().slice(0,10)===period.end?{from:period.start,through:new Date(+month-day).toISOString().slice(0,10)}:null;
+function exactInterval(period:Scope['period'],now:Date,timezone:string):Window|null{
+ if(!Number.isFinite(+now)||period.end>profileCalendar(now,timezone).currentDate)return null;
+ return expenseEntityWindowFromPeriod(period);
 }
 function nativeNodes(scope:Scope):readonly [VerifiedRecognitionNode,VerifiedRecognitionNode]{
  const node=(i:0|1):VerifiedRecognitionNode=>({id:roots[i],action:'compute',subject:'report',operation:'sum',visible:true,proof:'true',
@@ -129,14 +126,14 @@ async function readRoot(db:PoolClient,ownerId:string,generation:string,revision:
 /** Separate registered native sum roots; neither can accept a dependency or
  * manufacture a reference. Covers both operands or publishes neither. */
 export async function readExactExpenseEntityComparison(db:PoolClient,source:RecognitionExtractionSource,basis:JsonObject,
- coverage:ExactWindow,budget:RecognitionWorkBudget){
+ coverage:ExactWindow,budget:RecognitionWorkBudget,ordinaryArchive=false){
  const {ownerId,generation,dataRevision,timezone,asOf}=basis;
  if(typeof ownerId!=='string'||typeof generation!=='string'||typeof dataRevision!=='string'||
   typeof timezone!=='string'||typeof asOf!=='string')return null;
  try{
   const candidate=proveRecognitionExactExpenseEntityComparisonSource(source,basis,budget);
-  const now=new Date(asOf),scope=candidate?.selector,range=scope&&exactMonth(scope.period,now,timezone);
-  if(!candidate||!scope||!range||scope.metric!=='expenses'||scope.operands[0].id===scope.operands[1].id)return null;
+  const now=new Date(asOf),scope=candidate?.selector,range=scope&&exactInterval(scope.period,now,timezone);
+  if(!candidate||!scope||!range||!ordinaryArchive&&expenseEntityWindowKind(range.from,range.through)!=='calendar_month'||scope.metric!=='expenses'||scope.operands[0].id===scope.operands[1].id)return null;
   const live=()=>readRecognitionExactExpenseEntityComparisonSource(candidate,source,basis,budget)===candidate;
   return await withOperationsDatasetGraph(db,ownerId,async (dataset,graph)=>{
    if(dataset.state.generation!==generation||dataset.state.revision!==dataRevision||dataset.operations.length>10_000||
@@ -149,7 +146,7 @@ export async function readExactExpenseEntityComparison(db:PoolClient,source:Reco
      envelope.plan.steps.length!==2||!live())return null;
    let claimed=false;
    const issued=new Map<string,{receipt:Receipt;native:Awaited<ReturnType<typeof readRoot>>;pin:ExpenseEntityComparisonRootPin|null}>();
-   // Same complete unfiltered month is needed for either category; load
+   // Same complete unfiltered interval is needed for either category; load
    // that genuine proof once. Named accounts must each certify their own.
    let categoryWindow:ReturnType<ExactWindow>|undefined;
    const certified:ExactWindow=(connection,window,owned,account)=>account?

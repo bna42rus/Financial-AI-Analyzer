@@ -1,3 +1,4 @@
+import {expenseEntityWindowFromPeriod} from './analyzer-recognition-exact-civil-window.ts';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {bindRecognitionCatalogExactExpenseComparisonPair,isIssuedRecognitionCatalogExactExpenseComparisonPair,
  isIssuedRecognitionCatalogSource,type RecognitionCatalogExactExpenseComparisonPair} from './analyzer-recognition-entity-source.ts';
@@ -76,17 +77,9 @@ function surface(text:string,quotes:Pair<Span>):Readonly<{role:Role;spans:Surfac
 }
 const token=(all:readonly Lexeme[],p:Span,kind:string,key:string)=>all.some(x=>!x.quoted&&same(x,p)&&x.kind===kind&&x.key===key);
 
-function fullCalendarMonth(p:Period){
- if(!/^\d{4}-\d{2}-01$/u.test(p.start)||!/^\d{4}-\d{2}-01$/u.test(p.end))return false;
- const next=new Date(p.start+'T00:00:00.000Z');
- if(!Number.isFinite(+next))return false;
- next.setUTCMonth(next.getUTCMonth()+1);
- return next.toISOString().slice(0,10)===p.end;
-}
-
 /** Whole C04 source-only proof for two different named entities of one
  * explicitly declared scope type and the same closed, independently dated
- * net-expense month. No financial fact, Plan, lookup, selection effect,
+ * net-expense interval. No financial fact, Plan, lookup, selection effect,
  * sign convention, or broader unquoted/relative interpretation is issued. */
 export function proveRecognitionExactExpenseEntityComparisonSource(source:RecognitionExtractionSource,basis:JsonObject,
  budget:RecognitionWorkBudget):RecognitionExactExpenseEntityComparisonSource|null{
@@ -122,7 +115,7 @@ export function proveRecognitionExactExpenseEntityComparisonSource(source:Recogn
   const pair=bindRecognitionCatalogExactExpenseComparisonPair(source,role,budget);
   if(!pair)return null;
   const p=readRecognitionNamedExpensePairPeriod(source,basis,{id:'named-expense-pair-period',...spans.period},pair,budget);
-  if(p.status!=='proved_period'||!fullCalendarMonth(p.period)||
+  if(p.status!=='proved_period'||!expenseEntityWindowFromPeriod(p.period)||
      !numbers.some(n=>!n.quoted&&inside(p.span,n)&&(/^[0-9]{4}$/u.test(n.raw)||n.alternatives.some(v=>v.kind==='date'&&typeof v.value==='string'))))return null;
   const publicOperand=({id,name}:SelectorEntity):SelectorEntity=>({id,name});
   const selector={metric:'expenses' as const,role,period:p.period,
