@@ -80,6 +80,12 @@ const definitions = [
   { owner: 'custom_formula_money', subject: 'financial_concept', operation: 'custom_formula_money', label: 'Именованная денежная формула', displayOnly: true, renderer: withAssumptions },
   { owner: 'custom_formula_count', subject: 'financial_concept', operation: 'custom_formula_count', label: 'Именованная формула количества', displayOnly: true, renderer: withAssumptions },
   { owner: 'custom_formula_duration', subject: 'financial_concept', operation: 'custom_formula_duration', label: 'Именованная формула срока', displayOnly: true, renderer: withAssumptions },
+  { owner: 'ru_deposit_tax', subject: 'tax', operation: 'ru_deposit_tax', label: 'Исторический сценарий налога на проценты', displayOnly: true, renderer: withAssumptions },
+  { owner: 'ru_securities_tax', subject: 'tax', operation: 'ru_securities_tax', label: 'Исторический сценарий налога по бумагам', displayOnly: true, renderer: withAssumptions },
+  { owner: 'cashflow_calendar', subject: 'cashflow', operation: 'cashflow_calendar', label: 'Календарь по введённому плану', displayOnly: true,
+    renderer: (r:CalculatorResult)=>'По введённому плану. '+withAssumptions(r) },
+  { owner: 'bond_risk', subject: 'bond', operation: 'bond_risk', label: 'Два стресс-сценария по облигациям', displayOnly: true, renderer: withAssumptions },
+  { owner: 'debt_strategies', subject: 'loan', operation: 'debt_strategies', label: 'Очередность погашения долгов', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

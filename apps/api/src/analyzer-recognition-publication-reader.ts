@@ -52,7 +52,7 @@ import {hasCurrentRecognitionPeriodComparisonPolicy,hasUnfilteredRecognitionComp
 import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
 import {requiredRecognitionLedgerWindows,isRecognitionCertifiedCivilComparisonExecution,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
-import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,isStrictCalculatorProtocol,isGoalConfirmationProtocol,goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,isStrictCalculatorProtocol,isGoalConfirmationProtocol,validClarificationFreshCalculatorExpected,goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
@@ -194,6 +194,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled,applicationComparison())||
    !validProtectedLedgerViewExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
+  if(Object.hasOwn(expected,'clarificationFreshCalculator')&&(!publication||!validClarificationFreshCalculatorExpected(expected)||
+   row.request.recognition.certificate!==recognitionDigest(null)||!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'protectedComparisonFreshTopic')&&(!publication||!unifiedComparisonViewsEnabled||deterministic&&!applicationComparison()||
    !validUnifiedRecognitionProtectedFreshTopicExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
@@ -283,6 +285,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
    ...(expected.protectedLedgerView?{protectedLedgerView:expected.protectedLedgerView}:{}),
    ...(expected.protectedComparisonProfile?{protectedComparisonProfile:expected.protectedComparisonProfile}:{}),
+   ...(expected.clarificationFreshCalculator?{clarificationFreshCalculator:expected.clarificationFreshCalculator}:{}),
    ...(expected.protectedComparisonFreshTopic?{protectedComparisonFreshTopic:expected.protectedComparisonFreshTopic}:{}),
    ...(hasTerms&&expected.loanTermsTargetDigest?{clarificationProtocol:expected.loanTermsVersion!,clarificationTargetDigest:expected.loanTermsTargetDigest}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
@@ -670,6 +673,22 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
       recordedBasis.checkpointHead!==null||recordedBasis.checkpointMac!==null||!recognitionHasUnfilteredLedgerScope(recordedBasis)||
       !isDeepStrictEqual(stored.reply.answer,{...expected,generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now}))
     return fail('AI_STATE_CHANGED');
+  }
+  if(row.expected.clarificationFreshCalculator){
+   const b=recognitionWorkBudget(performance.now()+2000,()=>performance.now());
+   const {bindRecognitionCalculatorNewTopic}=await import('./analyzer-recognition-calculator-binding.ts');
+   const exact=issueRecognitionCatalogSource(recordedFrame,row.request.body.text,await yandexCatalogWithNameEvidence(db,userId),b);
+   if(exact.status!=='issued')return fail('AI_STATE_CHANGED');
+   try{
+    const proof=bindRecognitionCalculatorNewTopic(exact.source,recordedBasis,b);
+    if(proof.status!=='proven'||checked.calls.length||checked.route||hasDependencies||stored.reply.result.understandingCalls!==0||stored.reply.result.status!=='ok'||
+     !stored.staged.planDigest||stored.staged.execution?.status!=='ok'||stored.reply.answer.mode!=='deterministic'||
+     !isDeepStrictEqual(stored.staged.outcomes,[{id:'request',status:'semantic_ready',nodes:[proof.node]}])||stored.reply.answer.calculation?.kind!==proof.node.operation)return fail('AI_STATE_CHANGED');
+    const {invokeRecognitionCalculatorDisplay}=await import('./analyzer-recognition-calculators.ts');
+    const {recognitionExecutionKey}=await import('./analyzer-recognition-catalogue.ts');
+    const value=invokeRecognitionCalculatorDisplay(recognitionExecutionKey(proof.node),proof.node.variant!,proof.node.parameters!,b);
+    if(!isDeepStrictEqual(stored.reply.answer.calculation,value.result))return fail('AI_STATE_CHANGED');
+   }finally{retireRecognitionExtractionSource(exact.source);}
   }
   const verified={checkpoint:authenticated.checkpoint,stored,recordedBasisDigest,recordedSourceDigest,
    recordedSourceLength:row.request.body.text.length,recordedBasis,expected:row.expected,currentLedgerWindowPolicy,sectionReportLabel,recurringAnswer,

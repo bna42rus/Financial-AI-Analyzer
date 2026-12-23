@@ -91,7 +91,7 @@ export type ExpenseCategoryTerminal=Readonly<{operationId:string;componentId:str
 /** Dedicated private selection witness; never widens the period-only port. */
 export type ObserveExpenseCategoryContributors=(value:Readonly<Parameters<ObserveMetricContributors>[0]&
  {metric:'expenses';statistic:'sum';categoryId:string;subcategoryId?:string;grouping?:'subcategory';terminals:readonly ExpenseCategoryTerminal[]}>)=>void;
-export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors,observePurchaseStatistic?:ObservePurchaseStatistic,observeLedgerOperationList?:ObserveLedgerOperationList):AnalysisResult{
+export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors,observePurchaseStatistic?:ObservePurchaseStatistic,observeLedgerOperationList?:ObserveLedgerOperationList,observeScopedLedgerOperationList?:ObserveLedgerOperationList):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
  const selected=select(filter);
  const values:bigint[]=[],qualifying:OperationRow[]=[];
@@ -254,7 +254,7 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  // The operation identities come from the same terminal-part scan, not
  // preview points or the wider invalidation closure. Distinct observer ports
  // keep the pre-existing period-only witness from accepting new semantics.
- if((observeContributors||observePurchaseContributors||observeExpenseCategoryContributors||observeBankContributors||observeLedgerOperationList)&&qualifying.length<=1000&&query.comparison==='none'&&
+ if((observeContributors||observePurchaseContributors||observeExpenseCategoryContributors||observeBankContributors||observeLedgerOperationList||observeScopedLedgerOperationList)&&qualifying.length<=1000&&query.comparison==='none'&&
   !countMetric(metric)&&filter.from&&filter.through&&
   filter.from===query.filter.from&&filter.through===query.filter.through){
   const calendar=observeContributors&&query.grouping==='none'&&Object.keys(filter).length===2&&
@@ -281,13 +281,20 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    Object.keys(query.filter).length===3&&Object.keys(filter).length===3&&filter.bankId===query.filter.bankId?filter.bankId:undefined;
   const list=observeLedgerOperationList&&query.grouping==='none'&&statistic==='sum'&&(metric==='expenses'||metric==='income')&&
    Object.keys(options).length===0&&keys(2)&&qualifying.length<=ledgerOperationListCap;
+  // Distinct observer, never an expansion of the period-only /1 witness.
+  const scopedList=observeScopedLedgerOperationList&&!observeLedgerOperationList&&query.grouping==='none'&&statistic==='sum'&&
+   (metric==='expenses'||metric==='income')&&Object.keys(options).length===0&&qualifying.length<=ledgerOperationListCap&&(
+   keys(3)&&((typeof filter.bankId==='string'&&filter.bankId===query.filter.bankId)||
+    (filter.categoryIds?.length===1&&query.filter.categoryIds?.length===1&&filter.categoryIds[0]===query.filter.categoryIds[0]))||
+   keys(4)&&typeof filter.merchant==='string'&&filter.merchant===query.filter.merchant&&filter.merchantExact===true&&query.filter.merchantExact===true);
   const receive=calendar?observeContributors:samePurchaseFilter?observePurchaseContributors:undefined;
-  if((receive||categoryId||bankId||list)&&(statistic==='sum'||statistic==='mean')){
+  if((receive||categoryId||bankId||list||scopedList)&&(statistic==='sum'||statistic==='mean')){
    const ids=qualifying.map(op=>op.id).sort();
    if(new Set(ids).size===ids.length){
     const value=Object.freeze({metric,from:filter.from,through:filter.through,statistic,sum:stats.sum,operationIds:Object.freeze(ids)});
-    if(list&&observeLedgerOperationList){
-     observeLedgerOperationList(value,Object.freeze(qualifying.map((o,i)=>Object.freeze({operationId:o.id,day:operationDay(o.date),contributionMinor:values[i]!.toString()}))));
+    const listObserver=list?observeLedgerOperationList:scopedList?observeScopedLedgerOperationList:undefined;
+    if(listObserver){
+     listObserver(value,Object.freeze(qualifying.map((o,i)=>Object.freeze({operationId:o.id,day:operationDay(o.date),contributionMinor:values[i]!.toString()}))));
     }
     if(samePurchaseFilter&&includePurchaseRows&&observePurchaseContributors&&qualifying.length<=50){
      // No second aggregation: values[i] is precisely the terminal-parts
@@ -361,8 +368,8 @@ export function operationExtremum(query:Query){
 }
 
 /** Group-level statistics use the exact drill-down filter, including comparison-only buckets. */
-export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors,observePurchaseStatistic?:ObservePurchaseStatistic,observeLedgerOperationList?:ObserveLedgerOperationList){
- const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select,observeContributors,observePurchaseContributors,includePurchaseRows,observeExpenseCategoryContributors,observeBankContributors,observePurchaseStatistic,observeLedgerOperationList),stat=query.options?.statistic;
+export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog),observeContributors?:ObserveMetricContributors,observePurchaseContributors?:ObservePurchaseContributors,includePurchaseRows=false,observeExpenseCategoryContributors?:ObserveExpenseCategoryContributors,observeBankContributors?:ObserveBankContributors,observePurchaseStatistic?:ObservePurchaseStatistic,observeLedgerOperationList?:ObserveLedgerOperationList,observeScopedLedgerOperationList?:ObserveLedgerOperationList){
+ const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select,observeContributors,observePurchaseContributors,includePurchaseRows,observeExpenseCategoryContributors,observeBankContributors,observePurchaseStatistic,observeLedgerOperationList,observeScopedLedgerOperationList),stat=query.options?.statistic;
  if(operationExtremum(query)&&result.tablePoints){
   const extrema=analysis.value===null?[]:result.tablePoints.filter(point=>point.values[query.metric]===analysis.value);
   const previewSize=50;

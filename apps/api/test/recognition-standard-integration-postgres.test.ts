@@ -35,12 +35,12 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 
 // Graph edits and savings edits are unrelated conversations. A fixture per family
 // preserves real loopback rate limits without turning a revoked-parent check into an HTTP 429.
-for(const editKind of ['graph-edits','registered-enum','goal-rate','price-change','skipped-payments'] as const){
-test(editKind==='goal-rate'?'stock API: both savings families require a signed same-rate annual declaration and preserve numerical oracles on the completed turn':editKind==='registered-enum'?'stock API: an explicitly named payment scheme can be edited with another section and cold-read without losing ownership':
+for(const editKind of ['graph-edits','registered-enum','goal-rate','formula-vars','price-change','skipped-payments'] as const){
+test(editKind==='formula-vars'?'stock API: typed edits to local formula variables preserve linked operands through cold read and restore':editKind==='goal-rate'?'stock API: both savings families require a signed same-rate annual declaration and preserve numerical oracles on the completed turn':editKind==='registered-enum'?'stock API: an explicitly named payment scheme can be edited with another section and cold-read without losing ownership':
  editKind==='graph-edits'?'stock browser contracts: graph edits, restore and partial roots preserve the signed scope':
  `stock browser contracts: owned SQL window and savings ${editKind} survive a cold read without a model`,
  {timeout:140_000},async t=>{
- const port=editKind==='registered-enum'?39769:39768;
+ const port=editKind==='formula-vars'?39761:editKind==='registered-enum'?39769:39768;
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,oracle,ownerCookie,foreignCookie}=h;
  assert.equal(config.baseURL,`http://${host}:${port}`);assert.equal(config.baseURL,config.origin);
@@ -93,6 +93,23 @@ test(editKind==='goal-rate'?'stock API: both savings families require a signed s
    (SELECT count(*)::int FROM commerce.ai_cost_reservation) AS holds,
    (SELECT count(*)::int FROM commerce.analyzer_usage) AS units`)).rows[0];
   const before=await finance();assert.deepEqual([before.attempts,before.holds,before.units],[0,0,0]);
+  if(editKind==='formula-vars'){
+   const opening=await fresh('Рассчитай формулу «Начало»: a*2; где a (сумма, рубли)=100. '+
+    'Рассчитай формулу «Запас»: b+c+d; где b (капитал, рубли)=из раздела 1 (результат формулы) | c (поправка, рубли)=5 | d (компенсация, рубли)=2. '+
+    'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.');
+   const check=(a:Record<string,unknown>,n:string)=>{const cs=asArray(asRecord(a.report).sections).map(s=>asRecord(asRecord(s).calculation));
+    assert.deepEqual(cs.map(c=>c.kind),['financial_expression','financial_expression','percentage']);
+    assert.equal(asArray(cs[2]!.metrics).map(asRecord).find(m=>m.metricId==='share')!.value,n);};
+   check(answer(await send(paths.task,opening),opening.id,'ok'),'2070');
+   const blocked={...opening,id:randomUUID(),text:'В разделе 2: b=12 рублей'};assert.equal((await send(paths.task,blocked)).status,409);assert.equal(await record(blocked.id),undefined);
+   const change={...opening,id:randomUUID(),text:'В разделе 1: a=125 рублей; в разделе 2: c=−3,50 ₽; D = 7 рублей; в разделе 3: процент 20%'};
+   const changed=answer(await send(paths.task,change),change.id,'ok');check(changed,'5070');
+   const r=await record(change.id);assert.deepEqual([r.files,r.operations,r.receipt.calls],[[],[],[]]);assert.deepEqual(r.receipt.result.staged.execution.metrics,{invocations:3,materializations:2});
+   await stop();stop=await start();assert.deepEqual(answer(await send(paths.task,change),change.id,'ok',true),changed);
+   const restored={...opening,id:randomUUID(),text:'Вернись к отчёту t1'};check(answer(await send(paths.task,restored),restored.id,'ok'),'2070');
+   const next={...opening,id:randomUUID(),text:'В разделе 2: c=3 рубля'};check(answer(await send(paths.task,next),next.id,'ok'),'2050');
+   assert.ok([403,404].includes((await send(paths.state,{chatId:opening.chatId,search:''},foreignCookie)).status));assert.deepEqual(await finance(),before);return;
+  }
   if(editKind==='goal-rate'){
    const f=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-planning-deep-variants.json',import.meta.url),'utf8'));
    const histories=[];

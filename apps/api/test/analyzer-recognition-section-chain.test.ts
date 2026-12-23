@@ -11,6 +11,7 @@ import type {RecognitionPlanPorts} from '../src/analyzer-recognition-execute.ts'
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {resolveRecognitionSavingsScheduleFixture} from '../src/analyzer-recognition-native-calculators.ts';
 import {compileRecognitionPlan} from '../src/analyzer-recognition-plan.ts';
+import {explicitExpressionVariableValue} from '../../../packages/analyzer/src/next/financial-expression.ts';
 import {extendRecognitionSectionChainEdit,isIssuedRecognitionSectionChain,proveRecognitionSectionChain} from '../src/analyzer-recognition-section-chain.ts';
 import {recognitionSectionChainPorts} from '../src/analyzer-recognition-section-chain-ports.ts';
 import {recognitionCheckpointVersion,recognitionSectionChainEditVersion} from '../src/analyzer-recognition-read-contract.ts';
@@ -391,6 +392,31 @@ test('a registered payment enum can change inside one atomic graph edit; other r
  assert.equal(apply('В разделе 1: тип платежей аннуитет',[{name:'аннуитет',id:'local',role:'account'}]),null);
 });
 
+test('explicit typed formula operands preserve six native dimensions without borrowing a missing suffix',()=>{
+ for(const [raw,unit,result] of [['−1 200,50 ₽','money','-1200.5'],['10,50 рублей в месяц','monthly_money','10.5'],['7 месяцев','months','7'],['3 операции','count','3'],['2,125 число','number','2.125'],['-12,5%','percent','-12.5']]){
+  const actual=explicitExpressionVariableValue(raw!,unit);assert.ok(actual,raw);assert.equal(actual.value,result);assert.equal(actual.unit,unit);
+  assert.ok(raw!.slice(actual.number.start,actual.number.end));assert.ok(raw!.slice(actual.unitSpan.start,actual.unitSpan.end));
+ }
+ for(const [value,unit] of [['7','months'],['-1 месяцев','months'],['1,4 штук','count'],['12% годовых','percent'],['2 рубля в месяц','money'],['1 штука','number'],['1.005 ₽','monthly_money']])assert.equal(explicitExpressionVariableValue(value!,unit),null);
+});
+test('typed formula corrections address only a local variable by key; bindings, other variables and units survive the atomic edit',async()=>{
+ const opening='Рассчитай формулу «Начало»: a*2; где a (сумма, рубли)=100. '+
+  'Рассчитай формулу «Запас»: b+c+d; где b (капитал, рубли)=из раздела 1 (результат формулы) | c (поправка, рубли)=5 | d (компенсация, рубли)=2. '+
+  'Процент от суммы: сумма из раздела 2 (результат формулы), процент 10%.';
+ const pin={version:recognitionCheckpointVersion,head:'06f1d2b7-5859-4efe-a1db-8f02ee5d507c',mac:'b'.repeat(64)} as const;
+ const make=(s:string,b:JsonObject,id:string)=>{const frame={requestId:id,basisDigest:recognitionDigest(b),sourceDigest:recognitionDigest(s)};
+  const r=issueRecognitionExtractionSource(frame,s,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());assert.equal(r.status,'issued');return r.source;};
+ const root=proveRecognitionSectionChain(make(opening,basis,pin.head),basis,budget());assert.ok(root);
+ const b={...basis,checkpointHead:pin.head,checkpointMac:pin.mac,sectionChainEdit:recognitionSectionChainEditVersion},apply=(s:string)=>extendRecognitionSectionChainEdit(make(s,b,'next'),b,root,pin,'c'.repeat(64),budget());
+ const edit=apply('В разделе 1: a=125 рублей; в разделе 2: переменная c: −3,50 ₽; D = 7 рублей; в разделе 3: процент 20%');assert.ok(edit);
+ const run={...recognitionSectionChainPorts(edit),current:async()=>true,claimExecution:async()=>true,classifyError:async()=>'global' as const};
+ const built=await compileRecognitionPlan({...edit.source.frame,basis:b,nodes:edit.nodes,bindings:edit.links.map(l=>l.binding)},run,budget());assert.ok(built.envelope);
+ const out=await executeRecognitionPlan(built.envelope,run,budget());assert.equal(out.status,'ok');assert.equal(getValue(out,'t3'),'5070');
+ assert.deepEqual((root.nodes[1]!.parameters!['formula.variables'] as JsonObject[]).map(r=>r['formula.variables.value']),[{ref:'t1',output:'financial_expression.formula_money'},'5','2']);
+ for(const body of ['b=3 рубля','c=3 рубля в месяц','c=3','c=3 процента','e=3 рубля','c=3 рубля рублей','c=3.005 рубля','c=5 рублей',
+   'c=5*2 рублей','с=3 рубля','c=3 рубля; c=4 рубля','c=3 рубля; в разделе 1: b=2 рубля','c=из раздела 1 (результат формулы)'])assert.equal(apply('В разделе 2: '+body),null,body);
+ assert.ok(apply('В разделе 2: c=3 рубля; затем c=4 рубля'));
+});
 test('one fully specified native loan issues named finite transfers to savings, dependent and independent percentage branches',async()=>{
  const opening=loanHead+'. '+loanSavings+'. '+fromSavings+'. '+directPrincipal+'.';
  const g=await graph(opening);

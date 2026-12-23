@@ -173,6 +173,7 @@ jobs:
             test/analyzer-recognition-exact-expense-entity-comparison-source.test.ts \
             test/recognition-expense-entity-comparison-display.test.ts \
             test/analyzer-recognition-private-comparison-route.test.ts \
+            test/analyzer-recognition-scoped-list-source.test.ts \
             test/analyzer-recognition-fresh-ordinary-after-protected.test.ts \
             test/analyzer-recognition-local-joint-admission.test.ts \
             test/analyzer-recognition-exact-scoped-replay-enrollment.test.ts \
@@ -185,6 +186,8 @@ jobs:
             test/analyzer-recognition-stated-pair.test.ts \
             test/analyzer-recognition-declared-pair.test.ts \
             test/analyzer-recognition-declared-single.test.ts \
+            test/analyzer-recognition-alternative-c07.test.ts \
+            test/analyzer-recognition-private-native-pair.test.ts \
             test/analyzer-recognition-proposal-operand.test.ts \
             test/analyzer-recognition-savings-target-edit.test.ts \
             test/recognition-exact-unified-archive-browser.test.mjs \
@@ -217,6 +220,7 @@ jobs:
             test/recognition-catalogue-preview-postgres.test.ts \
             test/recognition-application-named-share-postgres.test.ts \
             test/recognition-fixed-proposal-postgres.test.ts \
+            test/recognition-application-scoped-list-postgres.test.ts \
             test/recognition-application-comparison-views-postgres.test.ts \
             test/recognition-application-multibank-main-postgres.test.ts \
             test/recognition-application-semantic-postgres.test.ts \
@@ -225,7 +229,15 @@ jobs:
             test/recognition-application-stated-pair-postgres.test.ts \
             test/recognition-application-declared-finance-postgres.test.ts \
             test/recognition-application-declared-single-postgres.test.ts \
+            test/recognition-application-alternative-c07-postgres.test.ts \
+            test/recognition-application-private-native-pair-postgres.test.ts \
             test/recognition-financial-scenarios-postgres.test.ts \
+            test/recognition-bonus-goal-postgres.test.ts \
+            test/recognition-named-formulas-postgres.test.ts \
+            test/recognition-historical-tax-postgres.test.ts \
+            test/recognition-manual-calendar-postgres.test.ts \
+            test/recognition-bond-risk-postgres.test.ts \
+            test/recognition-debt-strategies-postgres.test.ts \
             test/recognition-application-outer-claim-postgres.test.ts \
             test/recognition-goal-continuations-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \

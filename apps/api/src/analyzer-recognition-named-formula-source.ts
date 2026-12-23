@@ -1,5 +1,6 @@
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import {readRecognitionIndependentExtent,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
 import {proposeRecognitionScalarAt} from './analyzer-recognition-literal.ts';
 import {validateRecognitionStandaloneCalculatorInput} from './analyzer-recognition-calculators.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
@@ -20,21 +21,23 @@ const sub=(s:string)=>/^(?:операци(?:я|и|й))$/iu.test(s)?'operations':
 /** Source grammar: a quoted display name, an explicit bounded operation and
  * two independent, fully labeled operands. Name contents cannot provide
  * operators, financial values, currency or a lookup key. */
-export function proveRecognitionNamedFormula(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+export function proveRecognitionNamedFormula(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,segment?:RecognitionIndependentSegment){
  if(!isIssuedRecognitionExtractionSource(source))return null;
- const {text:t,lexical,syntax,incomplete}=source.evidence;
- if(t.length>2000||incomplete.length||syntax.length!==1||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(t))return null;
- const q=syntax[0]!;if(q.kind!=='quote'||q.end-q.start<3||q.end-q.start>122||!head.test(fold(t.slice(0,q.start))))return null;
+ const view=segment?readRecognitionIndependentExtent(source,segment,budget):source.evidence;
+ if(!view)return null;
+ const {text:t,incomplete}=source.evidence,{lexical,syntax}=view,extent=segment??{start:0,end:t.length,id:'calculator'};
+ if(t.length>2000||incomplete.length||syntax.length!==1||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(t.slice(extent.start,extent.end)))return null;
+ const q=syntax[0]!;if(q.kind!=='quote'||q.end-q.start<3||q.end-q.start>122||!head.test(fold(t.slice(extent.start,q.start))))return null;
  const name=t.slice(q.start+1,q.end-1);
  if(!name.trim()||name.trim()!==name||/[«»"<>]/u.test(name))return null;
- const intent=trim(t,0,q.start);let pos=q.end;while(pos<t.length&&/\s/u.test(t[pos]!))pos++;
+ const intent=trim(t,extent.start,q.start);let pos=q.end;while(pos<extent.end&&/\s/u.test(t[pos]!))pos++;
  if(t[pos++]!==':')return null;
  // A catalog homonym strictly inside a quoted label is literal presentation
  // text. A value, unquoted term, extra name or external reference fails closed.
  if(lexical.some(x=>x.kind==='entity'&&!(x.quoted&&x.start>q.start&&x.end<q.end)))return null;
  try{
   budget.tick(t.length+lexical.length);
-  const fields:S[]=[];let end=trim(t,pos,t.length).end;
+  const fields:S[]=[];let end=trim(t,pos,extent.end).end;
   if(t[end-1]==='.'&&!lexical.some(x=>x.kind==='unit'&&x.end===end))end--;
   for(let i=pos;i<end;i++)if(t[i]===';'){if(fields.length===2)return null;fields.push(trim(t,pos,i));pos=i+1;}
   fields.push(trim(t,pos,end));if(fields.length!==3||fields.some(f=>f.start===f.end))return null;
@@ -60,7 +63,7 @@ export function proveRecognitionNamedFormula(source:RecognitionExtractionSource,
    const cap=recognitionNativeCalculator(owner);if(!cap||!cap.displayOnly||cap.surface.subject!=='financial_concept')continue;
    const parameters:JsonObject={'formula.name':name,...(duration?{}:{'formula.operation':op!})},obligations:Item[]=[];
    const add=(path:(string|number)[],v:JsonValue,span:S,role:string,unit:string|null,kind:Item['atom']['kind']='parameter')=>{
-     budget.tick();obligations.push({id:'calculator:named-formula:'+obligations.length,...span,atom:{branch:'calculator',owner,
+     budget.tick();obligations.push({id:extent.id+':named-formula:'+obligations.length,...span,atom:{branch:extent.id,owner,
       kind,path,normalized:v,role,unit,polarity:'positive',scope:'hypothetical'}});};
    add(['action'],'compute',intent,'explicit_named_calculation',null,'intent');add(['subject'],'financial_concept',intent,'typed_subject',null,'subject');
    add(['operation'],owner,definition.span,'registry_operation',null,'operation');

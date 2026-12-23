@@ -16,7 +16,7 @@ import {readRecognitionOperationList,recognitionLedgerOutputChoiceAccountsDigest
 import {isRecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import type {RecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView} from './analyzer-recognition-read-contract.ts';
-import {recognitionApplicationSubcategoryView,recognitionApplicationNamedShareView,isApplicationProtectedComparisonView,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationScopedListView,recognitionApplicationSubcategoryView,recognitionApplicationNamedShareView,isApplicationProtectedComparisonView,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionProtectedLedgerView} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionNamedCategoryShare,recognitionNamedShareLineage} from './analyzer-recognition-top-category-share.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -34,12 +34,13 @@ export const protectedCategoryHistoryVersion='cashneuro-recognition-protected-le
 export const protectedExpenseEntityComparisonVersion='cashneuro-recognition-protected-ledger-view/5' as const;
 export const protectedExpenseEntityIntervalVersion='cashneuro-recognition-protected-ledger-view/6' as const;
 export const protectedApplicationSubcategoryVersion='cashneuro-recognition-protected-ledger-view/7' as const;
+export const protectedApplicationScopedListVersion='cashneuro-recognition-protected-ledger-view/9' as const;
 export const protectedApplicationNamedShareVersion='cashneuro-recognition-protected-ledger-view/8' as const;
-const viewVersion=(view:RecognitionProtectedLedgerView,range=false)=>view===recognitionApplicationSubcategoryView?protectedApplicationSubcategoryVersion:view===recognitionApplicationNamedShareView?protectedApplicationNamedShareVersion:view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
+const viewVersion=(view:RecognitionProtectedLedgerView,range=false)=>view===recognitionApplicationScopedListView?protectedApplicationScopedListVersion:view===recognitionApplicationSubcategoryView?protectedApplicationSubcategoryVersion:view===recognitionApplicationNamedShareView?protectedApplicationNamedShareVersion:view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
  view===recognitionProtectedCategoryHistoryView?protectedCategoryHistoryVersion:
  view===recognitionProtectedExpenseEntityComparisonView?(range?protectedExpenseEntityIntervalVersion:protectedExpenseEntityComparisonVersion):view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
 export const permitsRecognitionProtectedLedgerMode=(view:unknown,comparison:boolean,history:boolean,entityComparison=false)=>
- view!==recognitionApplicationSubcategoryView&&view!==recognitionApplicationNamedShareView&&(view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history&&
+ view!==recognitionApplicationScopedListView&&view!==recognitionApplicationSubcategoryView&&view!==recognitionApplicationNamedShareView&&(view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history&&
  (view===recognitionProtectedExpenseEntityComparisonView)===entityComparison;
 /** A unified reader needs its own signed profile, never one of the
  * independently issued same-shaped receipts. An old reader remains exact. */
@@ -51,10 +52,10 @@ export function permitsRecognitionProtectedLedgerProfile(view:unknown,basis:obje
   !marked&&permitsRecognitionProtectedLedgerMode(view,comparison,history,entityComparison);
 }
 export const protectedLedgerViewIsStandalone=(view:RecognitionProtectedLedgerView)=>
- view===recognitionApplicationSubcategoryView||view===recognitionApplicationNamedShareView||view==='named_expense_category_share'||view===recognitionProtectedSubcategoryView||view===recognitionProtectedCategoryComparisonView||
+ view===recognitionApplicationScopedListView||view===recognitionApplicationSubcategoryView||view===recognitionApplicationNamedShareView||view==='named_expense_category_share'||view===recognitionProtectedSubcategoryView||view===recognitionProtectedCategoryComparisonView||
  view===recognitionProtectedExpenseEntityComparisonView;
 export const protectedViewAllowsNoTransactions=(view:RecognitionProtectedLedgerView)=>
- view==='ledger_total_operations'||view===recognitionProtectedCategoryComparisonView||view===recognitionProtectedCategoryHistoryView||
+ view===recognitionApplicationScopedListView||view==='ledger_total_operations'||view===recognitionProtectedCategoryComparisonView||view===recognitionProtectedCategoryHistoryView||
  view===recognitionProtectedExpenseEntityComparisonView;
 export const protectedLedgerViewPlaceholder='Сохранённый просмотр финансовых данных.';
 type CategoryComparisonPins=Readonly<{planDigest:string;partitionDigest:string;
@@ -65,7 +66,7 @@ type CategoryHistoryMember=Readonly<{checkpoint:RecognitionCheckpoint;planDigest
 type CategoryHistoryPins=Readonly<CategoryComparisonPins&{accountsDigest:string;members:[CategoryHistoryMember,CategoryHistoryMember]}>;
 export type ProtectedLedgerViewReceipt=Readonly<{
  version:typeof version|typeof subcategoryVersion|typeof protectedCategoryComparisonVersion|typeof protectedCategoryHistoryVersion|
- typeof protectedExpenseEntityComparisonVersion|typeof protectedExpenseEntityIntervalVersion|typeof protectedApplicationNamedShareVersion|typeof protectedApplicationSubcategoryVersion;view:RecognitionProtectedLedgerView;
+ typeof protectedApplicationScopedListVersion|typeof protectedExpenseEntityComparisonVersion|typeof protectedExpenseEntityIntervalVersion|typeof protectedApplicationNamedShareVersion|typeof protectedApplicationSubcategoryVersion;view:RecognitionProtectedLedgerView;
  frame:RecognitionSourceFrame;parent:RecognitionCheckpoint|null;proofDigest:string;projectionDigest:string;
  transactionsDigest:string;statementFilesDigest:string;categoryComparison?:CategoryComparisonPins;categoryHistory?:CategoryHistoryPins;
  entityComparison?:ExpenseEntityComparisonPins;
@@ -254,6 +255,16 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
   if(!projection)return null;
   const pins:CategoryComparisonPins={planDigest:exact.planDigest,partitionDigest:exact.partitionDigest,roots:[...exact.roots]};
   return finish(renderExpenseCategoryComparison(projection),projection,pins,exact.transactions,exact.statementFiles,pins);
+ }
+ if(view===recognitionApplicationScopedListView){
+  if(!application||parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
+  const {executeApplicationScopedList}=await import('./analyzer-recognition-application-scoped-list.ts');
+  const result=await executeApplicationScopedList(ledger,source,budget);
+  if(!result)return null;
+  const d=result.display,kind=d.scope.kind==='bank'?'банку':d.scope.kind==='category'?'категории':'продавцу';
+  return finish([`${d.metric==='expenses'?'Расходы':'Доходы'}: учтённые операции по ${kind} «${d.scope.label}» за ${d.from} – ${d.through}.`,
+   `Количество операций: ${d.rows.length}. Итого по сверенным выпискам: ${rubles(d.totalMinor)}.`,...reportRows(d.rows),
+   ...(!d.rows.length?['В подтверждённом периоде таких операций нет.']:[])].join('\n'),d,result.proof,result.transactions,result.statementFiles);
  }
  if(view===recognitionApplicationSubcategoryView){
   if(!application||parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;

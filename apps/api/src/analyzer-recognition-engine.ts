@@ -3,7 +3,7 @@ import {CostError} from '../../../packages/analyzer/src/cost.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import {offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
 import {offerStatedPair,readStatedPairProjection,readStatedPairQuote,readCheckedStatedPair,statedPairNative,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
-import {pairLanes,singleLanes,pairProfileForPurpose,statedProfiles,declaredOutputLimit,declaredStatedPurpose} from './analyzer-recognition-stated-profiles.ts';
+import {pairLanes,singleLanes,pairProfileForPurpose,singleProfileForPurpose,declaredOutputLimit,declaredStatedPurpose} from './analyzer-recognition-stated-profiles.ts';
 import {armPairedStatedTurn,armStatedTurn,statedSingletonOutputBound,type StatedTurn} from './analyzer-recognition-stated-application.ts';
 import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isApplicationProtectedComparisonView,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
@@ -736,7 +736,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let mockProof: PositiveLedgerProof | null = null;
   let presentation: ReturnType<typeof bindRecognitionLedgerPresentation> = null;
   let statedMoneyRefusal:string|undefined;
-  const profile=pairProfileForPurpose(stated?.version),paired=!!profile;
+  const profile=pairProfileForPurpose(stated?.version),paired=!!profile,singleProfile=singleProfileForPurpose(stated?.version);
   let pairOffer:ReturnType<typeof offerStatedPair>=null,pairQuote:StatedPairQuote|null=null,pairCheck:Parameters<typeof readCheckedStatedPair>[0]|null=null;
   const livePair=()=>!!source&&!!paired&&!!pairOffer&&!!readStatedPairProjection(pairOffer,source,context.basis);
   let statedOffer:ReturnType<typeof offerStatedCalculatorIntent>=null;
@@ -959,7 +959,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(paired){
           if(local.status!=='unresolved'||!stated||!(pairOffer=offerStatedPair(source,frame.basis,budget,profile!.policy)))return refused();
           const native=statedPairNative(pairOffer,source,frame.basis);if(!native)return refused();proofs=[...native];
-        }else if(stated){if(local.status==='unresolved')statedOffer=offerStatedCalculatorIntent(source,frame.basis,budget,stated.version===statedProfiles.declared_single.purpose);}
+        }else if(stated){if(local.status==='unresolved')statedOffer=offerStatedCalculatorIntent(source,frame.basis,budget,singleProfile?.policy??'original');}
         else if(local.status==='proven'&&local.node.operation==='deposit')proofs=[local];
         else if(local.status==='unresolved')depositIntent=proveRecognitionDepositIntentOffer(source,frame.basis,budget);
       }else if (schedule || savingsScheduleFixtureSelected) {
@@ -1066,15 +1066,24 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           }
         } else if (issuedSource.evidence.lexical.some(x => x.kind === 'marker' && x.key === 'sequence' && !x.quoted) ||
                    (!segments && hasRecognitionSectionPercentageSurface(issuedSource))) {
-          // A sequence is never independence. Only an authenticated same-turn
-          // relation to one typed producer output can construct this graph.
-          const g = bindRecognitionMoneyResultPercentage(issuedSource, frame.basis, budget);
-          if (!segments && g.status === 'proven') {
-            const consumer = g.nodes[1]!, expectedTask = g.semantic.tasks[1]!;
-            reference = g;
-            registeredGraphPorts = recognitionMoneyResultPercentagePorts(g);
-            proofs = [g.producer, { status:'proven', mode:'same_turn_reference', frame:g.frame,
-              node:consumer, expectedTask, semantic:g.semantic, obligations:g.obligations.filter(x => x.atom.branch === consumer.id) }];
+          // A lexical sequence inside the registered minimum-then-surplus rule
+          // orders payments *within* one hypothetical schedule. Never grant a
+          // generic single-task fallback to a genuine inter-task reference.
+          const single=!segments&&frame.basis.checkpointHead===null&&frame.basis.checkpointMac===null&&
+            issuedSource.evidence.lexical.some(x=>x.kind==='operation'&&!x.quoted&&x.key==='debt_strategies')?
+            bindRecognitionCalculatorQuery(issuedSource,frame.basis,budget):null;
+          if(single?.status==='proven'&&single.node.operation==='debt_strategies')proofs=[single];
+          else{
+            // A sequence is never independence. Only an authenticated same-turn
+            // relation to one typed producer output can construct this graph.
+            const g = bindRecognitionMoneyResultPercentage(issuedSource, frame.basis, budget);
+            if (!segments && g.status === 'proven') {
+              const consumer = g.nodes[1]!, expectedTask = g.semantic.tasks[1]!;
+              reference = g;
+              registeredGraphPorts = recognitionMoneyResultPercentagePorts(g);
+              proofs = [g.producer, { status:'proven', mode:'same_turn_reference', frame:g.frame,
+                node:consumer, expectedTask, semantic:g.semantic, obligations:g.obligations.filter(x => x.atom.branch === consumer.id) }];
+            }
           }
         } else if (segments) {
           const bound = segments.map(span => bindLeaf(span));
@@ -1237,9 +1246,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       const one=[style,glossaryProjection,deposit,mockProof].filter(Boolean).length===1;
       if(one&&style)return style;
       if(one&&glossaryProjection)return glossaryProjection;
-      const outputBound=stated?.version===statedProfiles.declared_single.purpose&&source&&statedOffer?statedSingletonOutputBound(statedOffer,source):null;
+      const outputBound=!!singleProfile&&singleProfile.policy!=='original'&&source&&statedOffer?statedSingletonOutputBound(statedOffer,source):null;
       const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit)&&
-        (stated?.version!==statedProfiles.declared_single.purpose||outputBound!==null);
+        (!singleProfile||singleProfile.policy==='original'||outputBound!==null);
       return { candidates:[statedOffer&&liveStated()?statedOffer.candidate:deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
         complete:eligible, canValidate:eligible,fullSource:!!source,context:[],requiredFeatures:[],...(outputBound!==null?{outputTokens:outputBound}:{}) };
     },

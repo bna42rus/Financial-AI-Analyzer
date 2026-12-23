@@ -128,6 +128,32 @@ test('ordinary goal-to-term and goal-to-deposit transitions require explicitly c
 
 const goalBudgetQuestion='Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; месячный доход: 100000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 5000 рублей в месяц';
 
+test('explicit independent calculator topics advance strict and nested pending C06 without adopting old quantities or replaying the old target', {timeout:140_000},async t=>{
+ const {h,user,send,task,count,noCost,fresh,restart,interrupt}=await fixture(t,39760);
+ const scenarios=[
+  {text:'Рассчитай необходимый взнос: цель накопления: 120000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых',code:'ANALYZER_SAVINGS_HORIZON_REQUIRED',newText:'Новая задача: Вклад 10000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.',kind:'deposit',oldReply:'Срок накопления: 12 месяцев',check:(a:any)=>assert.equal(a.calculation.endingMinor,'1020100')},
+  {text:goalBudgetQuestion,code:'ANALYZER_GOAL_NET_INCOME_REQUIRED',newText:'Теперь новый вопрос: 10% от 9876 ₽.',kind:'percentage',oldReply:'Доход на руки: 100000 рублей в месяц',check:(a:any)=>assert.equal(a.calculation.metrics.find((m:any)=>m.metricId==='share').value,'98760')},
+  {text:'Рассчитай заём на 120000 под 20 процентов на 12 месяцев',code:'ANALYZER_LOAN_CURRENCY_AND_RATE_CADENCE_REQUIRED',newText:'Другая тема: Вычисли 20% от 1200 рублей.',kind:'percentage',oldReply:'Сумма кредита: 120000 ₽; ставка кредита: 20% годовых',check:(a:any)=>assert.equal(a.calculation.metrics.find((m:any)=>m.metricId==='share').value,'24000')},
+ ];
+ for(const c of scenarios){
+  const p=await fresh(c.text),opening=await task(p);assert.equal(opening.status,200,JSON.stringify(opening.value));assert.equal(opening.value.answer.notice?.code,c.code,JSON.stringify(opening.value));
+  const head=async()=>(await h.pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,p.chatId])).rows[0].conversation;
+  const parent=await head();assert.equal(parent.head,p.id);
+  for(const text of ['Новая задача: 10% от той же суммы','Новый вопрос: 9000 ₽','Новая задача: 10% от 9000 ₽; перечисли деньги']){
+   const wrong={...p,id:randomUUID(),text};assert.equal((await task(wrong)).status,409,text);assert.equal(await count(wrong.id),0);assert.deepEqual(await head(),parent);
+  }
+  const next={...p,id:randomUUID(),text:c.newText};assert.equal((await task(next,h.foreignCookie)).status,403);
+  if(c.kind==='deposit'){await interrupt(next.id,()=>task(next));assert.deepEqual(await head(),parent);await restart();}
+  const done=await task(next);assert.equal(done.status,200,JSON.stringify(done.value));assert.equal(done.value.result.status,'ok');assert.equal(done.value.answer.calculation.kind,c.kind);c.check(done.value.answer);
+  const claim=(await h.pg.owner.query('SELECT expected FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,next.id])).rows[0].expected;
+  assert.equal(claim.clarificationFreshCalculator,'cashneuro-recognition-clarification-fresh-calculator/1');assert.equal(claim.clarificationTargetDigest,undefined);assert.equal(claim.loanTermsVersion,undefined);assert.equal((await head()).head,next.id);
+  await restart();const stable=await task(next);assert.equal(stable.status,200,JSON.stringify(stable.value));assert.equal(stable.value.result.replayed,true);assert.deepEqual(stable.value.answer,done.value.answer);
+  const state=await send('/finance/analyzer-state',{chatId:p.chatId,search:''});assert.equal(state.status,200,JSON.stringify(state.value));const current=state.value.chats.find((row:{id:string})=>row.id===p.chatId).messages.find((m:{id:string})=>m.id===next.id);assert.equal(current.recognitionDisplay.kind,'current_verified');
+  const old=await task({...p,id:randomUUID(),text:c.oldReply});assert.equal(old.value.answer?.calculation,undefined,'old unfinished target may not authorize a new value');
+ }
+ assert.equal(await noCost(),0);
+});
+
 test('ordinary target budget obtains a signed net-income confirmation without treating salary as disposable cash', {timeout:140_000},async t=>{
  const {h,user,send,task,count,noCost,fresh,restart,interrupt}=await fixture(t,39763);
  const {goalNetIncomeConfirmationOpen}=await import('../src/analyzer-recognition-goal-income-time.ts');

@@ -22,6 +22,10 @@ const bondFixture=JSON.parse(readFileSync(new URL(
 const bondQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='bond-cashflows').turns[0].text;
 const portfolioQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='portfolio-cashflows').turns[0].text;
 import {netDeposit,earlyDeposit,prepayDeposit,bondDeposit,savingsRateChange} from './recognition-deposit-alternative-examples.ts';
+import {depositTax,securitiesTax} from './recognition-historical-tax-examples.ts';
+import {manualCalendar} from './recognition-manual-calendar-examples.ts';
+import {bondStress} from './recognition-bond-risk-examples.ts';
+import {debtComparison} from './recognition-debt-strategies-examples.ts';
 const examples = [
   ['loan', 'loan', 'Кредит', false, 'Кредит 12000 рублей под 0% на 1 год, дифференцированные'],
   ['deposit', 'deposit_projection', 'Вклад', false, 'Вклад 1200 рублей под 12% годовых на 2 месяца без капитализации'],
@@ -109,6 +113,11 @@ const examples = [
   ['custom_formula_money','custom_formula_money','Именованная денежная формула',true,'Рассчитай показатель «Запас»: формула A−B; B=12,25 рубля; A=10 рублей'],
   ['custom_formula_count','custom_formula_count','Именованная формула количества',true,'Рассчитай коэффициент «Доля»: A=2 штуки; B=3 штуки; формула A/B×100%'],
   ['custom_formula_duration','custom_formula_duration','Именованная формула срока',true,'Посчитай показатель «Горизонт покрытия»: формула капитал / ежемесячные расходы; ежемесячные расходы=300 рублей в месяц; капитал=1120 рублей'],
+  ['ru_deposit_tax','ru_deposit_tax','Исторический сценарий налога на проценты',true,depositTax],
+  ['ru_securities_tax','ru_securities_tax','Исторический сценарий налога по бумагам',true,securitiesTax],
+  ['cashflow_calendar','cashflow_calendar','Календарь по введённому плану',true,manualCalendar],
+  ['bond_risk','bond_risk','Два стресс-сценария по облигациям',true,bondStress],
+  ['debt_strategies','debt_strategies','Очередность погашения долгов',true,debtComparison],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -173,7 +182,7 @@ test('the exact frozen native registrations agree through source proof, sealed P
       assert.doesNotMatch(text, /Недостаёт в месяц для цели/u);
       assert.deepEqual(nativeResult, signedShape, 'rendering must not change the calculation wire');
     } else {
-      assert.equal(cap.render(nativeResult), registeredText);
+      assert.equal(cap.render(nativeResult), (owner==='cashflow_calendar'?'По введённому плану. ':'')+registeredText);
       if(owner==='loan_capacity'||owner==='loan_term'){
         assert.ok('metrics' in nativeResult);const metrics=Object.fromEntries(nativeResult.metrics.map(m=>[m.metricId,m.value]));
         assert.equal(owner==='loan_capacity'?metrics.principal:metrics.months,owner==='loan_capacity'?'1199700':'12');
@@ -226,7 +235,7 @@ test('the exact frozen native registrations agree through source proof, sealed P
     assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: owner==='real_return'?'fee_tariff':'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }
-  for (const unrelated of ['deposit_contract_daily', 'debt_strategies', 'financial_expression', '__proto__'])
+  for (const unrelated of ['deposit_contract_daily', 'deposit_contract_monthly', 'financial_expression', '__proto__'])
     assert.equal(recognitionNativeCalculator(unrelated), undefined, unrelated);
 });
 
@@ -401,6 +410,13 @@ const checkStock=(text:string,account:string|null=null,base=starterRows)=>{
     .map(l=>({key:l.key,value:text.slice(l.start,l.end),id:l.entityRef}));
   return {entities,b:bindRecognitionCalculatorQuery(x.source,basis,budget())};
  };
+test('a proved debt premise is not a permission to use a private interest account or category',()=>{
+ const {entities,b}=checkStock(debtComparison);assert.equal(b.status,'proven',JSON.stringify(entities));
+ assert.ok(entities.some(x=>x.value==='проценты'));
+ assert.ok(entities.every(e=>!JSON.stringify(b.node).includes(e.id!)));
+ assert.notEqual(checkStock(debtComparison,'Проценты').b.status,'proven');
+ assert.notEqual(checkStock(debtComparison+'; категория Проценты').b.status,'proven');
+});
 test('typed penalty interest labels may contain the stock expense name but grant no catalog access',()=>{
  const text=examples.find(x=>x[0]==='missed_payment_budget')![4];
  for(const source of [text,text.replace('дополнительные проценты','проценты за просрочку')]){

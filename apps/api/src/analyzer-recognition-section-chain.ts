@@ -1,3 +1,4 @@
+import {explicitExpressionVariableValue} from '../../../packages/analyzer/src/next/financial-expression.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {foldRecognitionText} from './analyzer-recognition-extraction.ts';
 import {parseRecognitionSavingsScheduleAdditions} from './analyzer-recognition-savings-schedule-source.ts';
@@ -282,7 +283,25 @@ export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSo
    const prefix=fields.length===1?'chain-edit:':'chain-edit:'+i+':';
    let key:string,value:JsonValue;
    const list=addHead.exec(text.slice(start,end));
-   if(list&&node.operation==='savings_schedule'&&Array.isArray(parameters[adds])){
+   let identity:string|undefined;
+   if(node.operation==='financial_expression'){
+    const variable=/^(?:переменная\s+)?(?<key>[a-zA-Z])\s*[:=]\s*(?<rhs>.+)$(?![\s\S])/diu.exec(text.slice(start,end)),idx=variable?.indices?.groups;
+    if(!variable?.groups||!idx||!/^[a-zA-Z]$/u.test(variable.groups.key!))return null;
+    key='formula.variables';const values=parameters[key],keyField='formula.variables.key',unitField='formula.variables.unit',valueField='formula.variables.value';
+    const code=variable.groups.key!.toLowerCase();if(!Array.isArray(values)||values.length>16)return null;
+    const matching=values.flatMap((row,pos)=>row&&typeof row==='object'&&!Array.isArray(row)&&row[keyField]===code?[{row,pos}]:[]);
+    if(matching.length!==1)return null;
+    const {row,pos}=matching[0]!,path=['parameters',key,pos,valueField];
+    if(typeof row[valueField]!=='string'||original.links.some(l=>l.binding.consumer===node.id&&isDeepStrictEqual(l.binding.path,['inputs',key,pos,valueField])))return null;
+    const typed=explicitExpressionVariableValue(variable.groups.rhs!,row[unitField]);if(!typed||typed.value===row[valueField])return null;
+    identity=key+':'+pos;value=values.map((entry,j)=>j===pos?{...row,[valueField]:typed.value}:entry);
+    const atom={branch:node.id,owner:node.operation,path,normalized:typed.value,role:valueField,unit:typed.unit,kind:'parameter',polarity:'positive',scope:'hypothetical'} as const;
+    if(selected)obligations.push({id:prefix+'selector',...selected,atom});
+    const right=start+idx.rhs![0];
+    obligations.push({id:prefix+'key',start:start+idx.key![0],end:start+idx.key![1],atom:{...atom,path:['parameters',key,pos,keyField],normalized:code,role:keyField,unit:null}},
+     {id:prefix+'value',start:right+typed.number.start,end:right+typed.number.end,atom},
+     {id:prefix+'unit',start:right+typed.unitSpan.start,end:right+typed.unitSpan.end,atom:{...atom,path:['parameters',key,pos,unitField],role:unitField,normalized:typed.unit}});
+   }else if(list&&node.operation==='savings_schedule'&&Array.isArray(parameters[adds])){
     key=adds;
     const valueStart=start+list[0].length;if(valueStart>=end)return null;
     const raw=foldRecognitionText(text.slice(valueStart,end));
@@ -346,7 +365,7 @@ export function extendRecognitionSectionChainEdit(source:RecognitionExtractionSo
     obligations.push({id:prefix+'role',start:role.start,end:role.end,atom},{id:prefix+'value',...valueSpan,atom},
      ...(scale?[{id:prefix+'scale',...scale,atom:{...atom,normalization}}]:[]));
    }
-   const id=index+':'+key;
+   const id=index+':'+(identity??key);
    if(isDeepStrictEqual(parameters[key],value)||seen.has(id)&&!field.ordered)return null;
    seen.add(id);parameters[key]=value;patches.set(index,parameters);
   }

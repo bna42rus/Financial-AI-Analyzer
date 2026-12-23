@@ -5,7 +5,7 @@ import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recogni
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
 import {compileRecognitionProposalPreview} from '../src/analyzer-recognition-proposal-operand.ts';
-import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview} from '../src/analyzer-recognition-read-contract.ts';
+import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionManagementPreview} from '../src/analyzer-recognition-read-contract.ts';
 import {explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode} from '../src/analyzer-recognition-proposal-catalog.ts';
 const work=()=>recognitionWorkBudget(performance.now()+5000);
 const samples=[
@@ -75,5 +75,29 @@ test('budget redistribution uses proven RUB minor inputs and has its own capabil
  }
  for(const text of ['Перенеси 0 ₽ из бюджета «А» в бюджет «Б» с текущего периода','Перенеси 5 USD из бюджета «А» в бюджет «Б» с текущего периода',
    'Уменьши лимит бюджета «А» на 5 ₽ с текущего периода','Уменьши лимит бюджета «А» до 5 ₽'])
+  assert.equal(explicitRecognitionCatalogueChange(text),null);
+});
+
+test('management grant keeps exact entity and destination roles, independent registry labels and distinct history kinds',async()=>{
+ for(const [text,kind] of [
+  ['Объедини контрагента «А» с контрагентом «Б»','manage'],
+  ['Удали категорию «Старая» со снятием назначений','manage'],
+  ['Перенеси подкатегорию «А» в категорию «Б»','manage'],
+  ['Измени условие магазина в правиле «Р» на «М»','revise_rule_merchant'],
+  ['Добавь категории из справочника: «Стоматология»','add_catalog_categories'],
+  ['Привяжи распознаваемую категорию «Такси» к категории «Транспорт»','category_binding'],
+  ['Отмени последнее подтверждённое изменение в этом чате','undo_chat_change'],
+  ['Отмени последнее объединение контрагентов в этом чате','undo_chat_counterparty_merge'],
+ ] as const){
+  const n=recognitionCataloguePreviewNode(text);assert.equal(n?.operation,kind,text);
+  for(const [v,allowed] of [[recognitionManagementPreview,true],[recognitionCatalogueDraftOutput,false],[recognitionTermsDraftOutput,false],[recognitionProposalDraftOutput,false]] as const){
+   const basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:v},frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)};
+   const r=issueRecognitionExtractionSource(frame,text,{complete:true,basisDigest:frame.basisDigest,entities:[]},work());assert.ok(r.status==='issued');
+   try{const p=await compileRecognitionProposalPreview(r.source,basis,work());assert.equal(!!p,allowed,text+' '+v);if(p)assert.deepEqual(p.plan.steps[0]!.inputs,n!.parameters);}
+   finally{retireRecognitionExtractionSource(r.source);}
+  }
+ }
+ for(const text of ['Объедини категорию «А» с контрагентом «Б»','Привяжи распознаваемую категорию «taxi» к категории «Транспорт»','Удали категорию «А»',
+  'Добавь категории из справочника: «Стоматология» и «Стоматология»','Отмени последнее объединение контрагентов в другом чате'])
   assert.equal(explicitRecognitionCatalogueChange(text),null);
 });

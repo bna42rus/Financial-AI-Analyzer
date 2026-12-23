@@ -71,6 +71,8 @@ if (createHash('sha256').update(dictionaryFile).digest('hex') !== '4cc167704f2f3
 }
 const dictionary = JSON.parse(dictionaryFile.toString('utf8')) as { entries: Entry[] };
 const wordNumberScales = recognitionWordNumberScales(dictionary.entries);
+/** Indexed by the same pinned V4 entries as C04. Cheap necessary marker probe only. */
+export const recognitionNewTaskForms=Object.freeze(dictionary.entries.filter(e=>e.target.kind==='marker'&&e.target.key==='new_task').flatMap(e=>e.forms.map(f=>foldRecognitionText(f).value)));
 const lexicalIndex = root();
 for (const entry of dictionary.entries) {
   for (const form of entry.forms) {

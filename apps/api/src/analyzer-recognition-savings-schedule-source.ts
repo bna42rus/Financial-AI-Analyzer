@@ -1,5 +1,6 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import {calculatorRateBasisPoints,calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
+import {readRecognitionIndependentExtent,isIssuedRecognitionIndependentSegment,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionExecutionKey,recognitionFamilyForOwner,recognitionLeafSignature,recognitionResultKey} from './analyzer-recognition-catalogue.ts';
@@ -129,7 +130,7 @@ export function parseRecognitionSavingsScheduleAdditions(source:RecognitionExtra
 function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
  extent?:Span&{id:string}){
  const leaf=recognitionLeafSignature(kind),executionKey=recognitionExecutionKey(leaf),surface=kind==='bonus_goal'?recognitionFamilyForOwner(kind)!.signature:leaf;
- if(kind==='bonus_goal'&&(extent||basis.checkpointHead!=null||basis.checkpointMac!=null||Object.keys(basis).some(k=>k.startsWith('clarification'))))return null;
+ if(kind==='bonus_goal'&&(extent&&(!isIssuedRecognitionIndependentSegment(extent,source)||!readRecognitionIndependentExtent(source,extent,budget))||basis.checkpointHead!=null||basis.checkpointMac!=null||Object.keys(basis).some(k=>k.startsWith('clarification'))))return null;
  if(!isIssuedRecognitionExtractionSource(source)||basis.registryVersion!==recognitionWire.registry.version||
    basis.registryHash!==recognitionWire.registryHash||(kind==='savings_schedule'&&basis.globalScope!=='unfiltered')||!recognitionHasUnfilteredLedgerScope(basis)||
    source.frame.basisDigest!==recognitionDigest(basis))return null;
@@ -248,8 +249,8 @@ function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSo
 
 export const proveRecognitionSavingsScheduleSource=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,extent?:Span&{id:string})=>
  proveTimedSource('savings_schedule',source,basis,budget,extent);
-export const proveRecognitionBonusGoalSource=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>
- proveTimedSource('bonus_goal',source,basis,budget);
+export const proveRecognitionBonusGoalSource=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:RecognitionIndependentSegment)=>
+ proveTimedSource('bonus_goal',source,basis,budget,segment);
 export function verifyRecognitionSavingsScheduleSource(proof:RecognitionSavingsScheduleSource,source:RecognitionExtractionSource,
  basis:JsonObject,task:JsonObject){
  return proof.mode==='hypothetical_savings_schedule'&&issued.get(proof)===source&&isIssuedRecognitionExtractionSource(source)&&proof.frame.basisDigest===recognitionDigest(basis)&&

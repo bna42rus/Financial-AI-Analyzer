@@ -21,8 +21,10 @@ const positive=(n:bigint)=>n>0n?n:0n;
 const min=(a:bigint,b:bigint)=>a<b?a:b;
 const round=(a:bigint,b:bigint)=>a<0n?-((-a+b/2n)/b):(a+b/2n)/b;
 function dateCheck(value:string){const d=Date.parse(value+'T00:00:00Z');if(!Number.isFinite(d)||new Date(d).toISOString().slice(0,10)!==value)fail();}
+// Versioned policy snapshot shared with the historical, manual C04 route.
+export const securitiesTaxPolicySnapshot=Object.freeze({asOf:'2026-12-06',years:Object.freeze([2025,2026])});
 function taxTerms(input:SecuritiesTaxInput,money:(v:string)=>string){
- if(input.taxYear!==2025&&input.taxYear!==2026)throw new TypeError('CALCULATOR_TAX_YEAR_UNVERIFIED');
+ if(!securitiesTaxPolicySnapshot.years.includes(input.taxYear))throw new TypeError('CALCULATOR_TAX_YEAR_UNVERIFIED');
  const m=(s:string)=>BigInt(money(s)),b=input.securitiesTaxBase;
  let base:bigint,raw:bigint|null=null,loss=0n,deduction=0n;
  if(b.mode==='confirmed_base')base=m(b.baseRubles);
@@ -69,7 +71,7 @@ export function calculateInvestmentDiagnostic(input:InvestmentDiagnosticInput,mo
   if(t.raw!==null){metric(null,'Финансовый результат до переносимых убытков и вычетов',t.raw);metric(null,'Применённый подтверждённый переносимый убыток',t.loss);metric(null,'Применённый подтверждённый вычет',t.deduction);}
   if(t.withheld!==null){metric(null,'Указанный удержанный налог по этой базе',t.withheld);metric(null,'Оценочная разница между приростом налога и удержанием',x.tax-t.withheld);}
   return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Оценка НДФЛ по соответствующей базе операций с ценными бумагами за '+input.taxYear+' год',rows:[],metrics,assumptions:[
-   'Резидент РФ, обычная соответствующая совокупность налоговых баз по п. 6 ст. 210 НК РФ без дивидендов. 13% до 2,4 млн ₽, 15% выше. Источники проверены 06.12.2026: https://www.nalog.gov.ru/new2025/ ; https://www.nalog.gov.ru/nu/ ; https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/ndfl_fl/ ; https://www.nalog.gov.ru/rn77/fl/interest/tax_deduction/fl_cb/',
+   'Резидент РФ, обычная соответствующая совокупность налоговых баз по п. 6 ст. 210 НК РФ без дивидендов. 13% до 2,4 млн ₽, 15% выше. Источники проверены '+securitiesTaxPolicySnapshot.asOf.split('-').reverse().join('.')+': https://www.nalog.gov.ru/new2025/ ; https://www.nalog.gov.ru/nu/ ; https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/ndfl_fl/ ; https://www.nalog.gov.ru/rn77/fl/interest/tax_deduction/fl_cb/',
    input.taxYear===2026?'2026 год ещё не завершён на дату проверки правил. Это предварительная оценка по введённой базе, а не итог налогового периода.':'Исторический налоговый период 2025 года.',
    'Нужна либо подтверждённая база после всех применимых корректировок, либо документированные компоненты одной совместимой налоговой категории. Не объединяются автоматически дивиденды, операции ИИС, несовместимые группы ценных бумаг и исключения. Расходы включают только признанные для этой категории затраты, в том числе НКД, если его учёт подтверждён. Переносимый убыток и вычет задаются лишь в применимой подтверждённой сумме; их право, FIFO, валютные пересчёты и распределение между категориями не вычисляются из валового оборота.',
    'Прочая база не включает повторно эту базу, зарплату или дивиденды. Налог на совокупную базу и налог без неё округлены до рубля, разность — расчётное увеличение, не официальная сумма к уплате. '+(t.withheld===null?'Удержания не учтены.':'Удержание предоставлено пользователем как относящееся именно к этой базе.'),

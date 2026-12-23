@@ -1065,6 +1065,15 @@ export function readRecognitionNamedExpensePairPeriod(source:RecognitionExtracti
     pair.operands[1].quote.end>=segment.start)return unresolved('unproved_ledger_comparison_period');
  return readLedgerOperandPeriod(source,basis,segment,budget,false,pair.operands.map(o=>o.quote));
 }
+/** Calendar-only operand in a separately proved explicit scoped list. The
+ * original quote remains in the source; it cannot overlap this civil range. */
+export function readRecognitionScopedListPeriod(source:RecognitionExtractionSource,basis:JsonObject,
+ segment:RecognitionLedgerSegment,quote:Span,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionExtractionSource(source)||source.evidence.syntax.length!==1||
+  source.evidence.syntax[0]?.kind!=='quote'||source.evidence.syntax[0].start!==quote.start||source.evidence.syntax[0].end!==quote.end||
+  quote.end>segment.start&&segment.end>quote.start)return unresolved('unproved_ledger_comparison_period');
+ return readLedgerOperandPeriod(source,basis,segment,budget,true,[quote]);
+}
 function readLedgerOperandPeriod(source: RecognitionExtractionSource, basis: JsonObject,
   segment: RecognitionLedgerSegment, budget: RecognitionWorkBudget, standalone:boolean,detachedQuotes:readonly Span[] = []) {
   if (!currentLedgerBasis(source, basis) || !segment || !Number.isSafeInteger(segment.start) ||

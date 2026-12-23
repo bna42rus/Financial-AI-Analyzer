@@ -45,7 +45,7 @@ function readBody(x:unknown):Body|null{
 }
 export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:unknown,runtime:RecognitionDeterministicRuntime,
  key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>):Promise<NextRecognitionPublicationReply|null>{
- const resource=applicationSemanticResource(runtime,pool,ownerId),singles=singleLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[r]:[];}),pairs=pairLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),q=readBody(value);
+ const resource=applicationSemanticResource(runtime,pool,ownerId),singles=singleLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),pairs=pairLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),q=readBody(value);
  if(!resource&&!singles.length&&!pairs.length||!q)return null;
  const terminal=nextPublicationSessionGuard(authorize,ownerId);
  if(!terminal)throw new HttpError(401,'AUTH_REQUIRED');
@@ -129,7 +129,7 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
      }
     }
     if(singles.length&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
-     const selected=singles.find(r=>offerStatedCalculatorIntent(issued.source,basis,budget,r.lane==='declared_single'));
+     const selected=singles.find(x=>offerStatedCalculatorIntent(issued.source,basis,budget,x.policy))?.r;
      if(selected){
       if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
       await terminal(db);if(statedApplicationResource(runtime,pool,ownerId,selected.lane)!==selected)throw new HttpError(409,'AI_STATE_CHANGED');

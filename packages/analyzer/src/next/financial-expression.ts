@@ -207,6 +207,18 @@ function valueLiteral(raw:string,unit:Unit,allowBare:boolean):string|null{
  try{let value:string;if(unit==='money'||unit==='monthly_money'){const n=BigInt(parseMoneyLiteral(literal)),a=abs(n);value=(n<0n?'-':'')+(a/100n).toString()+'.'+(a%100n).toString().padStart(2,'0');}
  else value=literal.replace(',','.');numeric(value,unit);return value;}catch{return null;}
 }
+/** A cash-analysis variable correction cites an explicit numeric span and a
+ * complete unit. The registry-proved sibling dimension is never inferred
+ * from a name, previous displayed value, or a suffix of a longer phrase. */
+export function explicitExpressionVariableValue(raw:string,unit:unknown){
+ if(typeof unit!=='string'||!expressionUnits.some(x=>x===unit)||raw.length>180)return null;
+ const hit=/^(?<number>[+−-]?(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,6})?)(?:\s*?)(?<unit>[^\s][\s\S]*)$/du.exec(raw),groups=hit?.indices?.groups;
+ if(!hit?.groups||!groups)return null;
+ const declared=foldSource(hit.groups.unit!);if(!Object.hasOwn(unitNames,declared)||unitNames[declared]!==unit)return null;
+ const literal=hit.groups.number!.replace(/^−/u,'-'),known=unitNames[declared]!,v=valueLiteral(literal,known,true);if(v===null)return null;
+ return {value:v.replace(/(\.\d*?[1-9])0+$/u,'$1').replace(/\.0+$/u,'').replace(/^-0$/u,'0'),unit:known,
+  number:{start:groups.number![0],end:groups.number![1]},unitSpan:{start:groups.unit![0],end:groups.unit![1]}};
+}
 type Span=Readonly<{start:number;end:number}>;
 type VariableAssignment=Readonly<{variable:FormulaVariable;spans:Readonly<Partial<Record<keyof FormulaVariable,Span>>>;reference?:true}>;
 type AllowReference=(variable:Readonly<Pick<FormulaVariable,'unit'|'key'>>,value:Span,position:number)=>boolean;

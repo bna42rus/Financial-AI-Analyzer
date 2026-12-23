@@ -4,17 +4,17 @@ import {isDeepStrictEqual as same} from 'node:util';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {checkRecognitionBranchIsolation,isRecognitionBranchIsolationReceipt,recognitionIndependentSegments,
  type RecognitionBranchStructure,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
-import {bindRecognitionCalculatorQuery,proveStatedIntentExtent,readStatedExtentScope,verifyRecognitionCalculatorCandidate,statedExtentCanonicalRow,type StatedIntentExtent} from './analyzer-recognition-calculator-binding.ts';
+import {bindRecognitionCalculatorQuery,bindRecognitionPrivateNativeSegment,proveStatedIntentExtent,readStatedExtentScope,verifyRecognitionCalculatorCandidate,statedExtentCanonicalRow,type StatedIntentExtent} from './analyzer-recognition-calculator-binding.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
 import {recognitionExecutionKey} from './analyzer-recognition-catalogue.ts';
 import {freezeRecognitionValue,recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
-import {pairProfileForPolicy,statedProfiles,declaredOutputLimit,declaredRowsOutputBound,type StatedPairPolicy,type PairLane} from './analyzer-recognition-stated-profiles.ts';
+import {pairProfileForPolicy,statedProfiles,declaredPairVersion,declaredOutputLimit,declaredRowsOutputBound,type StatedPairPolicy,type PairLane} from './analyzer-recognition-stated-profiles.ts';
 type Ready=Extract<ReturnType<typeof bindRecognitionCalculatorQuery>,{status:'proven'}>;
-type Item=Readonly<{kind:'native';proof:Ready;segment:RecognitionIndependentSegment}|{kind:'interpret';proof:StatedIntentExtent;segment:RecognitionIndependentSegment}>;
+type Item=Readonly<{kind:'native';proof:Ready;segment:RecognitionIndependentSegment;privateNative?:true}|{kind:'interpret';proof:StatedIntentExtent;segment:RecognitionIndependentSegment}>;
 export type StatedPair=Readonly<{version:typeof statedProfiles[PairLane]['version'];partition:string}>;
 const pairs=new WeakMap<StatedPair,{source:RecognitionExtractionSource;basis:string;items:readonly Item[];bound:NonNullable<ReturnType<typeof checkedPair>>}>();
-function checkedPair(source:RecognitionExtractionSource,items:readonly Item[],budget:RecognitionWorkBudget){
+function checkedPair(source:RecognitionExtractionSource,items:readonly Item[],budget:RecognitionWorkBudget,privateScope=false){
  const [a,b]=items;if(!a||!b||items.length!==2)return null;
  const between=source.evidence.lexical.filter(m=>m.kind==='marker'&&m.key==='parallel'&&!m.quoted&&m.start>=a.segment.end&&m.end<=b.segment.start);
  if(between.length!==1)return null;
@@ -23,7 +23,18 @@ function checkedPair(source:RecognitionExtractionSource,items:readonly Item[],bu
   if(!scope)return null;groups.push({id,start,end,frame:source.frame,effect:'read_only',consumed:[{start,end}],scope,nodes:[{id,start,end,visible:true}],dependencies:[]});}
  const checked=checkRecognitionBranchIsolation(source,groups,[{start:a.segment.end,end:b.segment.start,marker:between[0]!}],(g,s,work)=>{
   const i=groups.findIndex(candidate=>same(g,candidate)),row=items[i];return s===source&&!!row&&(row.kind==='native'?
-   verifyRecognitionCalculatorCandidate(row.proof,row.proof.expectedTask,work):!!readStatedExtentScope(row.proof,s,row.segment));},budget);
+   verifyRecognitionCalculatorCandidate(row.proof,row.proof.expectedTask,work):!!readStatedExtentScope(row.proof,s,row.segment));},budget,
+  privateScope?(literal,g,s,work)=>{
+   const row=items.find(x=>x.segment.id===g.id);
+   if(s!==source||row?.kind!=='native'||!row.privateNative||!verifyRecognitionCalculatorCandidate(row.proof,row.proof.expectedTask,work))return false;
+   // This is a physical authored display label, not a quotation containing
+   // instructions or an interpreted entity. A proof for another field cannot
+   // discharge it merely because the same text appears there.
+   return row.proof.obligations.some(o=>o.start===literal.start&&o.end===literal.end&&o.atom.branch===g.id&&
+    o.atom.kind==='parameter'&&((o.atom.role==='display_name_only'&&o.atom.path.join('.')==='parameters.formula.name')||
+      (o.atom.role==='stated_allocation_label'&&o.atom.path[0]==='parameters'&&o.atom.path[1]==='budget.allocationTargets'&&
+       typeof o.atom.path[2]==='number'&&o.atom.path[3]==='budget.allocationTargets.label')));
+  }:undefined);
  if(checked.status!=='checked'||!same(checked.receipt.order,[a.segment.id,b.segment.id])||checked.receipt.blocked.length||checked.receipt.pruned.length)return null;
  return checked.receipt;
 }
@@ -32,16 +43,19 @@ export function offerStatedPair(source:RecognitionExtractionSource,basis:JsonObj
  const profile=pairProfileForPolicy(policy);if(!profile)return null;
  try{const segments=recognitionIndependentSegments(source,budget);if(segments?.length!==2)return null;
   const items:Item[]=[];
-  for(const segment of segments){const native=bindRecognitionCalculatorQuery(source,basis,budget,segment);
+  for(const segment of segments){
+   const scoped=policy==='private_native'?bindRecognitionPrivateNativeSegment(source,basis,segment,budget):null;
+   const native=scoped??bindRecognitionCalculatorQuery(source,basis,budget,segment);
    if(native.status==='proven'){
     const leaf=typeof native.node.operation==='string'?recognitionNativeCalculator(native.node.operation):null;
     if(!leaf||leaf.key!==recognitionExecutionKey(native.node)||leaf.variant!==native.node.variant||native.node.id!==segment.id||native.node.proof!=='true'||native.node.internal||native.node.blocked||!native.node.visible||
        !verifyRecognitionCalculatorCandidate(native,native.expectedTask,budget))return null;
-    items.push({kind:'native',proof:native,segment});
-   }else{const offered=proveStatedIntentExtent(source,basis,segment,budget,policy==='declared_finance'?policy:policy==='registered_scalar');if(!offered)return null;items.push({kind:'interpret',proof:offered,segment});}
+    items.push({kind:'native',proof:native,segment,...(scoped?{privateNative:true as const}:{})});
+   }else{const offered=proveStatedIntentExtent(source,basis,segment,budget,policy==='declared_finance'||policy==='alternative_finance'||policy==='private_native'?policy:policy==='registered_scalar');if(!offered)return null;items.push({kind:'interpret',proof:offered,segment});}
   }
   if(items.every(x=>x.kind==='native'))return null; // Existing shared deterministic native route wins.
-  const bound=checkedPair(source,items,budget);if(!bound)return null;
+  if(policy==='private_native'&&!items.some(x=>x.kind==='native'&&x.privateNative))return null;
+  const bound=checkedPair(source,items,budget,policy==='private_native');if(!bound)return null;
   const handle=freezeRecognitionValue({version:profile.version,partition:recognitionDigest({...(policy!=='original'?{policy}:{}),frame:source.frame,
     items:items.map(x=>({kind:x.kind,source:x.segment,id:x.segment.id,route:x.kind==='native'?recognitionExecutionKey(x.proof.node):x.proof.candidate})),order:bound.order})});
   pairs.set(handle,{source,basis:source.frame.basisDigest,items:Object.freeze(items.map(x=>Object.freeze(x))),bound});return handle;
@@ -63,7 +77,7 @@ export type StatedPairQuote=Readonly<{version:'cashneuro-stated-pair-quote/1';pa
 const pairQuotes=new WeakMap<StatedPairQuote,{pair:StatedPair;source:RecognitionExtractionSource;quote:RecognitionDispatch;projection:RecognitionProjection}>();
 const usedPairOffers=new WeakSet<StatedPair>();
 export async function quoteStatedPair(pair:StatedPair,source:RecognitionExtractionSource,basis:JsonObject,certificate:RecognitionCertificate,
- deadline:number,ports:Parameters<typeof prepareRecognitionDispatch>[2],maxOutputTokens=pair.version===statedProfiles.declared_pair.version?declaredOutputLimit:200,tailMs=2000){
+ deadline:number,ports:Parameters<typeof prepareRecognitionDispatch>[2],maxOutputTokens=declaredPairVersion(pair.version)?declaredOutputLimit:200,tailMs=2000){
  const o=readStatedPairProjection(pair,source,basis);
  if(!o||!o.sections.length||certificate.deploymentScope!=='test'||usedPairOffers.has(pair))return null;
  // A mixed request sends only the one unresolved source clause, unchanged.
@@ -76,7 +90,7 @@ export async function quoteStatedPair(pair:StatedPair,source:RecognitionExtracti
  // The new local fixture counts completion bytes as synthetic token units.
  // Reserve only for the actual unresolved rows (+32 for JSON spacing); do
  // not call a model if not even its canonical reply fits the operator cap.
- if(pair.version===statedProfiles.declared_pair.version){
+ if(declaredPairVersion(pair.version)){
   const rows=pairs.get(pair)!.items.flatMap(x=>x.kind==='interpret'?[statedExtentCanonicalRow(x.proof,source,x.segment)]:[]);
   if(!rows.length||rows.some(x=>x===null))return null;
   const needed=declaredRowsOutputBound(rows as readonly object[]);

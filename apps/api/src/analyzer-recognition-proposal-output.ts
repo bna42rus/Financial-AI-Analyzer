@@ -12,7 +12,7 @@ import {recognitionDigest,freezeRecognitionValue} from './analyzer-recognition-w
 // protocol or a financial action. The existing journal signs the complete
 // result if/when its write/replay integration is enabled. Until then this
 // module cannot persist a message, release a stale display or enable commit.
-import {recognitionFixedProposalPreview,isSelectionPreviewVersion,recognitionBudgetDecisionPreview,isCataloguePreviewVersion,recognitionTermsDraftOutput,recognitionCatalogueDraftOutput,recognitionPreviewStep,type RecognitionPreviewVersion,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
+import {recognitionManagementPreview,recognitionFixedProposalPreview,isSelectionPreviewVersion,recognitionBudgetDecisionPreview,isCataloguePreviewVersion,recognitionTermsDraftOutput,recognitionCatalogueDraftOutput,recognitionPreviewStep,type RecognitionPreviewVersion,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import {isAuthenticatedRecognitionPublication} from './analyzer-recognition-publication-reader.ts';
 import {issueRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
 import {retireRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -121,7 +121,7 @@ export async function activeRecognitionDraft(db:PoolClient,reader:Reader,parent:
    AND t.expected->>'checkpointHead'=$8 AND t.expected->>'checkpointMac'=$9 AND t.state='completed' AND t.execution_token IS NULL AND t.execution_until IS NULL
    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel c WHERE (c.user_id,c.request_id)=(t.user_id,t.id))
    ORDER BY m.created_at DESC,t.id DESC LIMIT 1 FOR SHARE OF t,a,m`,
-  [b.ownerId,b.chatId,b.chatEpoch,b.generation,JSON.stringify(head),visible,[recognitionProposalDraftOutput,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionFixedProposalPreview],head.head,head.mac])).rows[0];
+  [b.ownerId,b.chatId,b.chatEpoch,b.generation,JSON.stringify(head),visible,[recognitionProposalDraftOutput,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionFixedProposalPreview,recognitionManagementPreview],head.head,head.mac])).rows[0];
  if(!row)return null;
  const child=await reader.readPublication(db,row);
  const answer=await reopenRecognitionDraft(db,reader,child,row.request.body.text,budget,authorize);

@@ -2,7 +2,7 @@ import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognit
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
-import {foldRecognitionText} from './analyzer-recognition-extraction.ts';
+import {foldRecognitionText,recognitionNewTaskForms} from './analyzer-recognition-extraction.ts';
 import {nowDiscourseParticle} from '../../../packages/analyzer/src/next/independent-composition.ts';
 
 type Span=Readonly<{start:number;end:number}>;
@@ -12,6 +12,13 @@ const horizontal=/^[ \t\u00a0\u202f]*$/u;
 const space=/[ \t\u00a0\u202f]/u;
 const bareTemporal=/^[а-яё]+[ \t\u00a0\u202f]+$/iu;
 const overlaps=(x:Span,y:Span)=>x.start<y.end&&y.start<x.end;
+
+/** No authority: avoids reopening a catalogue for ordinary C06 scalar replies. */
+export const potentialRecognitionNewTopic=(text:string)=>{
+ const colon=text.indexOf(':');if(colon<1||colon>256)return false;
+ const prefix=foldRecognitionText(text.slice(0,colon)).value;
+ return recognitionNewTaskForms.some(f=>prefix===f||prefix===nowDiscourseParticle+' '+f);
+};
 
 /** Scope: one complete, unquoted V4 new_task marker at the beginning, followed
  * by an explicit colon and a wholly proved new body. The already supported

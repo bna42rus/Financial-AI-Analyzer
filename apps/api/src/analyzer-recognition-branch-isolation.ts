@@ -6,6 +6,7 @@ import type { RecognitionExtractionSource, RecognitionSourceFrame } from './anal
 
 type Span = Readonly<{ start: number; end: number }>;
 type Lexical = RecognitionExtractionSource['evidence']['lexical'][number];
+type Syntax = RecognitionExtractionSource['evidence']['syntax'][number];
 type Node = Readonly<Span & { id: string; visible: boolean; blocked?: 'known_missing' | 'known_unsupported' | 'access_denied' }>;
 type Scope = Readonly<Span & { occurrence: string; owners: readonly string[] }>;
 type Edge = Readonly<{ producer: string; consumer: string }>;
@@ -114,6 +115,19 @@ export function isIssuedRecognitionIndependentSegment(segment:RecognitionIndepen
   return issuedSegments.get(segment)===source&&isIssuedRecognitionExtractionSource(source);
 }
 
+/** Read-only view of the same issued extraction, never a new evidence object.
+ * Absolutely no token, syntax envelope or number may cross the issued cut.
+ * Native calculators continue to validate their distinct full field grammars. */
+export function readRecognitionIndependentExtent(source:RecognitionExtractionSource,seg:RecognitionIndependentSegment,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionIndependentSegment(seg,source)||source.evidence.incomplete.length)return null;
+ try{
+  const {lexical,syntax,numbers,wordNumbers}=source.evidence;
+  const inside=(x:Span)=>x.start>=seg.start&&x.end<=seg.end;
+  const overlap=(x:Span)=>x.start<seg.end&&x.end>seg.start;
+  for(const rows of [lexical,syntax,numbers,wordNumbers])for(const x of rows){budget.tick();if(overlap(x)&&!inside(x))return null;}
+  return Object.freeze({lexical:Object.freeze(lexical.filter(inside)),syntax:Object.freeze(syntax.filter(inside))});
+ }catch(e){if(e instanceof RecognitionWorkLimit)return null;throw e;}
+}
 type VerifyStructure = (group: RecognitionBranchStructure, source: RecognitionExtractionSource,
   budget: RecognitionWorkBudget) => boolean;
 const issued = new WeakMap<RecognitionBranchIsolationReceipt, RecognitionExtractionSource>();
@@ -140,11 +154,12 @@ const refuse = (reason:'unissued_source'|'unproved_partition'|'unproved_structur
  * still needs all normal C04/C09/C10 checks for every retained node and Ref. */
 export function checkRecognitionBranchIsolation(source: RecognitionExtractionSource,
   groups: readonly RecognitionBranchStructure[], separators: readonly Separator[],
-  verifyStructure: VerifyStructure, budget: RecognitionWorkBudget) {
+  verifyStructure: VerifyStructure, budget: RecognitionWorkBudget,
+  proveLocalQuotedLabel?: (syntax:Syntax,group:RecognitionBranchStructure,source:RecognitionExtractionSource,budget:RecognitionWorkBudget)=>boolean) {
   if (!isIssuedRecognitionExtractionSource(source)) return refuse('unissued_source');
   const { text, lexical, syntax, numbers, wordNumbers, incomplete } = source.evidence;
   // No quoted/nested/disjunctive boundary is authorized by this slice.
-  if (groups.length<2 || groups.length!==separators.length+1 || incomplete.length || syntax.length)
+  if (groups.length<2 || groups.length!==separators.length+1 || incomplete.length || syntax.length&&!proveLocalQuotedLabel)
     return refuse('unproved_partition');
   try {
     budget.tick(text.length+groups.length+separators.length+lexical.length);
@@ -222,6 +237,15 @@ export function checkRecognitionBranchIsolation(source: RecognitionExtractionSou
       // Verify the exact submitted group (including the enumerated bindings)
       // before it can affect the outcome; no implicit defaults for missing refs.
       if (verifyStructure(g,source,budget)!==true || !isIssuedRecognitionExtractionSource(source)) return refuse('unproved_structure');
+    }
+    // Only the new source-qualified caller may retain a closed literal inside
+    // an already verified local group. Every other quote, nesting, escaped
+    // span, interpreted quote and copied label remains outside this profile.
+    for(const literal of syntax){
+      budget.tick(1+frozenGroups.length);
+      const matches=frozenGroups.filter(g=>bounded(literal,g.end,g.start));
+      if(literal.kind!=='quote'||matches.length!==1||!matches[0]!.scope.some(s=>s.start===literal.start&&s.end===literal.end)||
+        !proveLocalQuotedLabel||!proveLocalQuotedLabel(literal,matches[0]!,source,budget))return refuse('unproved_partition');
     }
     for (const g of frozenGroups) for (const edge of g.dependencies) {
       budget.tick();

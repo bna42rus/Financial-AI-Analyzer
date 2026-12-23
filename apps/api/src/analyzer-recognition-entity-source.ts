@@ -112,6 +112,15 @@ export function isRecognitionCatalogExpenseRoot(source: RecognitionExtractionSou
   return source.evidence.lexical.includes(occurrence);
 }
 
+/** Exact canonical name and role of a single physically quoted category.
+ * No selection authority: the whole scoped-list grammar owns that. */
+export function recognitionCatalogQuotedRoot(source:RecognitionExtractionSource,occurrence:RecognitionExtractionSource['evidence']['lexical'][number],role:'income'|'expense',budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionCatalogSource(source)||occurrence.kind!=='entity'||occurrence.key!=='category'||!occurrence.quoted||!occurrence.entityRef)return false;
+ const row=authorizedNames.get(source)?.get('category')?.get(occurrence.entityRef);
+ budget.tick(source.evidence.lexical.length+1);
+ return !!row?.exactName&&!row.parentId&&row.financeRole===role&&row.name===source.evidence.text.slice(occurrence.start,occurrence.end)&&source.evidence.lexical.includes(occurrence);
+}
+
 type ComparisonPairRole='account'|'category';
 type ComparisonEntity=Readonly<{id:string;name:string;quote:Span}>;
 export type RecognitionCatalogExactExpenseComparisonPair=Readonly<{

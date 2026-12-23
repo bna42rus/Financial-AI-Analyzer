@@ -1,5 +1,6 @@
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import {readRecognitionIndependentExtent,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
 import {proposeRecognitionScalarAt} from './analyzer-recognition-literal.ts';
 import {validateRecognitionStandaloneCalculatorInput} from './analyzer-recognition-calculators.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
@@ -19,12 +20,14 @@ const same=(a:Span,b:Span)=>a.start===b.start&&a.end===b.end;
 /** A single hypothetical period and explicitly ordered desired amounts. Names
  * in quoted target roles remain literal labels; they do not bind catalog IDs,
  * data, transfers, or an unlimited list. A balance is not a monthly target. */
-export function proveRecognitionAllocationSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+export function proveRecognitionAllocationSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,segment?:RecognitionIndependentSegment){
  if(!isIssuedRecognitionExtractionSource(source))return null;
- const {text:t,lexical,syntax,incomplete}=source.evidence;
- if(t.length>4096||incomplete.length||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(t))return null;
- const firstColon=t.indexOf(':');if(firstColon<1||firstColon>115)return null;
- const originalHead=trim(t,0,firstColon),heading=fold(t.slice(originalHead.start,originalHead.end));
+ const view=segment?readRecognitionIndependentExtent(source,segment,budget):source.evidence;
+ if(!view)return null;
+ const {text:t,incomplete}=source.evidence,{lexical,syntax}=view,extent=segment??{start:0,end:t.length,id:'calculator'};
+ if(t.length>4096||incomplete.length||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(t.slice(extent.start,extent.end)))return null;
+ const firstColon=t.indexOf(':',extent.start);if(firstColon<=extent.start||firstColon>=extent.end||firstColon-extent.start>115)return null;
+ const originalHead=trim(t,extent.start,firstColon),heading=fold(t.slice(originalHead.start,originalHead.end));
  if(!/распредел/u.test(heading))return null;
  try{
   budget.tick(t.length+lexical.length);
@@ -40,7 +43,7 @@ export function proveRecognitionAllocationSource(source:RecognitionExtractionSou
   const parameters:JsonObject={},obligations:Item[]=[],labels:Span[]=[];
   let incomeSpan:Span|undefined,order:Span|undefined;
   function note(path:(string|number)[],v:JsonValue,span:Span,role:string,unit:string|null,kind:Item['atom']['kind']='parameter'){
-   budget.tick();obligations.push({id:'calculator:allocation:'+obligations.length,...span,atom:{branch:'calculator',owner:cap!.owner,
+   budget.tick();obligations.push({id:extent.id+':allocation:'+obligations.length,...span,atom:{branch:extent.id,owner:cap!.owner,
     kind,path,normalized:v,role,unit,polarity:'positive',scope:'hypothetical'}});
   }
   note(['action'],'compute',originalHead,'complete_monthly_allocation',null,'intent');
@@ -51,7 +54,7 @@ export function proveRecognitionAllocationSource(source:RecognitionExtractionSou
     for(let i=s.start;i<s.end;i++)if(t[i]===delimiter){if(a.length+1>=max)return [];a.push(trim(t,last,i));last=i+1;}
     a.push(trim(t,last,s.end));return a.every(x=>x.start<x.end)?a:[];
   };
-  const clauses=pieces(trim(t,firstColon+1,t.length),';',8);if(!clauses.length)return null;
+  const clauses=pieces(trim(t,firstColon+1,extent.end),';',8);if(!clauses.length)return null;
   function scalar(path:(string|number)[],valueSpan:Span,unit:'RUB'|'money_per_month'){
     const l=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:cap!.key,variant:'registered',mode:'hypothesis',
      path,allowAbbreviatedMoneyScale:true},budget,valueSpan);

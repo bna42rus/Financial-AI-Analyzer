@@ -22,6 +22,11 @@ const fixedDebtComparison={
  cash_not_reinvested:['освободившийся платеж не перераспределять','высвободившийся платеж не перераспределяется'],
 } as const;
 const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
+ ['bond_risk',{premise:'none',terms:[['bond.quantity','count'],['bond.nominal','RUB',true],['bond.referencePrice','percent',true],
+   ['bond.priceDrop','percent'],['bond.recovery','percent']],proofs:{
+   price:['цена указана без накопленного купона','чистая цена без нкд'],
+   independent:['падение цены и дефолт отдельно','ценовой шок и дефолт независимы'],
+   nominal:['возмещение считается от номинала','база возмещения только номинал']}}],
  ['reserve_vacation_split',{premise:'none',terms:[['budget.available','RUB'],['budget.reserveCurrent','RUB'],['budget.reserveTarget','RUB'],
     ['budget.vacationCurrent','RUB'],['budget.vacationTarget','RUB'],horizon],proofs:{
       unallocated:['свободная сумма сверх уже отложенного','доступная сумма не включает накопленный резерв и отпуск'],

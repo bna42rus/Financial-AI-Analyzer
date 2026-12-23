@@ -302,7 +302,15 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     destination.path[1]<20&&destination.path[2]==='budget.allocationTargets.amount';
   const savingsRateDestination=destination.variant==='registered'&&destination.path.length===1&&destination.path[0]==='savings.annualRate'&&
     (destination.executionKey==='exec:compute:savings:savings_goal'||destination.executionKey==='exec:compute:savings:goal_term');
-  const indexed=indexedAmount||indexedTax||indexedPriority||alternative;
+  const indexedDebt=destination.executionKey==='exec:compute:loan:debt_strategies'&&destination.variant==='registered'&&destination.path.length===3&&
+    destination.path[0]==='loan.debts'&&typeof destination.path[1]==='number'&&Number.isSafeInteger(destination.path[1])&&
+    destination.path[1]>=0&&destination.path[1]<12&&['loan.debtBalance','loan.debtRate','loan.minimumPayment'].includes(String(destination.path[2]));
+  const indexedCalendar=destination.executionKey==='exec:compute:cashflow:cashflow_calendar'&&destination.variant==='registered'&&destination.path.length===3&&
+    destination.path[0]==='calendar.entries'&&typeof destination.path[1]==='number'&&Number.isSafeInteger(destination.path[1])&&
+    destination.path[1]>=0&&destination.path[1]<120&&destination.path[2]==='calendar.entries.amount';
+  const nestedTaxBase=destination.executionKey==='exec:compute:tax:ru_securities_tax'&&destination.variant==='registered'&&destination.path.length===2&&
+    destination.path[0]==='tax.securitiesTaxBase'&&['tax.confirmedBase','tax.income','tax.eligibleExpenses','tax.eligibleCarryoverLoss','tax.eligibleDeduction'].includes(String(destination.path[1]));
+  const indexed=nestedTaxBase||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt||alternative;
   if (destination.mode !== 'hypothesis' || !indexed&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
@@ -313,7 +321,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
-    const key=destination.path[indexedAmount||indexedTax||indexedPriority?2:0] as string;
+    const key=destination.path[nestedTaxBase?1:indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
       indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':
        destination.executionKey==='exec:compute:fee:fee_tariff_bounded'&&key==='scenario.maximumFee'?'explicit_fee_cap_rubles':
@@ -358,6 +366,11 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     // enclosing binder separately rejects operations mixed with item counts.
     if(!units.size&&namedFormulaOperand(destination,'count')&&slot.type==='integer'&&slot.unit==='count'&&
        /^(?:операция|операции|операций|штука|штуки|штук|шт\.?)$/iu.test(text.slice(unit.start,unit.end)))units.add('count');
+    // A piece count is a count of the instrument, not positions, lots,
+    // transactions or units of currency. No implicit lot multiplier.
+    if(!units.size&&destination.executionKey==='exec:compute:bond:bond_risk'&&destination.variant==='registered'&&
+       key==='bond.quantity'&&slot.type==='integer'&&slot.unit==='count'&&
+       /^(?:облигация|облигации|облигаций|бумага|бумаги|бумаг|штука|штуки|штук|шт\.?)$/iu.test(text.slice(unit.start,unit.end)))units.add('count');
     if(units.size!==1)return unresolved('slot_or_unit');
     const sourceUnit = [...units][0]!;
     const normalization = destination.normalizationScope && sourceUnit !== slot.unit ?

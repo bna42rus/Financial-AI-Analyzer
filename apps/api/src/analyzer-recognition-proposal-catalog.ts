@@ -2,18 +2,26 @@
  * a prior utterance, an arbitrary identifier or any selection of transactions. */
 import type {PoolClient} from 'pg';
 import {ChangeError,compileAssistantChange,parseAssistantChange,type AssistantChange,type ChangeCatalog} from '../../../packages/analyzer/src/assistant-changes.ts';
+import {categoryTargets} from '../../../packages/finance-core/src/catalog/generated/activity-v1.ts';
+import {resolveOwnCategory} from '../../../packages/finance-core/src/category-resolution.ts';
+import {selectedCategoryDefinitions,selectedCategoryOptions} from '../../../packages/finance-core/src/selected-categories.ts';
+import type {Category} from '../../../packages/finance-core/src/model.ts';
+import {validateRule} from '../../../packages/finance-core/src/rules.ts';
+import {parseIntent} from './finance.ts';
+import type {LocalChange} from '../../../packages/analyzer/src/next/change.ts';
+import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {parseNextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetLimitChange} from '../../../packages/analyzer/src/next/budget-decisions.ts';
 import {budgetLimitProposal} from './analyzer-next-budget-decisions.ts';
 import {calendarDay,parseBudgetDefinition,budgetWindow,limitMinor} from '../../../packages/finance-core/src/budgets.ts';
 import type {Budget} from '../../../packages/finance-core/src/budgets.ts';
 import {parseBudgetIntent} from './budgets.ts';
-import {recognitionBudgetDecisionPreview,recognitionPreviewStep,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput} from './analyzer-recognition-read-contract.ts';
+import {recognitionManagementPreview,recognitionBudgetDecisionPreview,recognitionPreviewStep,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput} from './analyzer-recognition-read-contract.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {recognitionProposalPolicy} from './analyzer-recognition-proposal-policy.ts';
 import {recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
-type Supported=Extract<AssistantChange,{kind:'account'|'category'|'counterparty'|'create_category'|'create_counterparty'|'rule'|'analytics'|'create_rule'|'create_budget'|'budget_limit'}>|BudgetLimitChange;
+type Supported=Extract<AssistantChange,{kind:'account'|'category'|'counterparty'|'create_category'|'create_counterparty'|'rule'|'analytics'|'create_rule'|'create_budget'|'budget_limit'|'manage'|'category_binding'|'add_catalog_categories'}>|BudgetLimitChange|Extract<LocalChange,{kind:'undo_chat_change'|'undo_chat_counterparty_merge'|'revise_rule_merchant'}>;
 const label='«([^«»\\r\\n]{1,160})»';
 const grammar=(s:string)=>new RegExp('^'+s+'[.!]?$(?![\\s\\S])','iu');
 const rename=grammar('(?:переименуй|переименовать) (сч[её]т|категорию|контрагента) '+label+' в '+label),
@@ -32,6 +40,15 @@ const numeral='((?:0|[1-9][0-9]{0,15}|[1-9][0-9]{0,2}(?:[ \\u00a0\\u202f][0-9]{3
   ',? (?:то )?(?:назначь|назначить|укажи|указать) (категорию|контрагента|название магазина) '+label);
 const reduction=grammar('(?:уменьши(?:ть)?|снизь|снизить) лимит бюджета '+label+' до '+numeral+rubles+'(?:,)? '+moment),
  transfer=grammar('(?:перенеси|перенести|перераспредели|перераспределить) '+numeral+rubles+' (?:лимита )?из бюджета '+label+' в бюджет '+label+',? '+moment);
+const merge=grammar('(?:объедини|объединить|подготовь объединение) (контрагента|категорию) '+label+' (с контрагентом|в контрагента|с категорией|в категорию) '+label),
+ move=grammar('(?:перенеси|перенести) подкатегорию '+label+' в категорию '+label),
+ del=grammar('(?:удали|удалить) (контрагента|правило|бюджет) '+label),
+ delCategory=grammar('(?:удали|удалить) категорию '+label+' (?:с заменой на категорию '+label+'|со снятием назначений)'),
+ revise=grammar('(?:замени|заменить|измени|изменить) условие магазина в правиле '+label+' на '+label),
+ binding=grammar('(?:привяжи|привязать) распознаваемую категорию '+label+' к категории '+label+'(?: и подкатегории '+label+')?'),
+ addSelected=grammar('(?:добавь|добавить) категории из справочника: (.+?)'),
+ undo=grammar('(?:отмени|отменить) последнее подтвержд[её]нное изменение в этом чате'),
+ undoMerge=grammar('(?:отмени|отменить) последнее объединение контрагентов в этом чате');
 const key=(s:string)=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е');
 export function explicitRecognitionCatalogueChange(text:string):Supported|null{
  if(text.length>1000||/[\u0000-\u001f\u007f]/u.test(text))return null;
@@ -49,12 +66,38 @@ export function explicitRecognitionCatalogueChange(text:string):Supported|null{
   const ck=key(m[2]!)==='магазин равен'?'merchantEquals':key(m[2]!)==='магазин содержит'?'merchantContains':'descriptionContains',
    ak=key(m[4]!)==='категорию'?'categoryName':key(m[4]!)==='контрагента'?'counterpartyName':'merchant';
   raw={kind:'create_rule',name:m[1]!,conditions:{[ck]:m[3]!},assignments:{[ak]:m[5]!}};
- }else return null;
+ }else if((m=merge.exec(text))){
+  // The target role is a separate slot, not guessed from a label. Reject
+  // mixed category/counterparty wording even if the labels happen to match.
+  const entity=key(m[1]!)==='категорию'?'category':'counterparty';
+  const phrase=key(m[3]!);
+  if(entity==='category'?!/категори/u.test(phrase):!/контрагент/u.test(phrase))return null;
+  raw={kind:'manage',entity,action:'merge',name:m[4]!,sourceNames:[m[2]!]};
+ }else if((m=move.exec(text)))raw={kind:'manage',entity:'category',action:'move',name:m[1]!,parentName:m[2]!};
+ else if((m=delCategory.exec(text)))raw={kind:'manage',entity:'category',action:'delete',name:m[1]!,replacementName:m[2]??null};
+ else if((m=del.exec(text)))raw={kind:'manage',entity:key(m[1]!)==='контрагента'?'counterparty':key(m[1]!)==='правило'?'rule':'budget',action:'delete',name:m[2]!};
+ else if((m=revise.exec(text)))raw={kind:'revise_rule_merchant',name:m[1]!,merchant:m[2]!};
+ else if((m=binding.exec(text))){
+  const targets=categoryTargets.filter(d=>fold(d.path.join(' / '))===fold(m![1]!)||d.labels.some(l=>fold(l)===fold(m![1]!)));
+  if(targets.length!==1)return null;raw={kind:'category_binding',targetKey:targets[0]!.key,categoryName:m[2]!,...(m[3]?{subcategoryName:m[3]}:{})};
+ }else if((m=addSelected.exec(text))){
+  const body=m[1]!,keys:string[]=[];let at=0;const q=new RegExp(label,'yu');
+  while(at<body.length){
+   q.lastIndex=at;const t=q.exec(body);if(!t)return null;
+   const targets=selectedCategoryDefinitions.filter(d=>fold(d.path.join(' / '))===fold(t[1]!)||d.labels.some(l=>fold(l)===fold(t[1]!)));
+   if(targets.length!==1||keys.includes(targets[0]!.key))return null;keys.push(targets[0]!.key);
+   at=q.lastIndex;if(at===body.length)break;const sep=/ *, *| +и +/yu;sep.lastIndex=at;if(!sep.test(body)||sep.lastIndex===body.length)return null;at=sep.lastIndex;
+  }
+  raw={kind:'add_catalog_categories',keys};
+ }else if(undoMerge.test(text))raw={kind:'undo_chat_counterparty_merge'};
+ else if(undo.test(text))raw={kind:'undo_chat_change'};
+ else return null;
  if('amountRubles' in raw)try{calculatorRublesMinor(raw.amountRubles);}catch{return null;}
  if(!recognitionProposalPolicy(raw.kind)||recognitionProposalPolicy(raw.kind)!.fixedSelectionRequired)return null;
  try{return parseNextChange(raw) as Supported;}catch(e){if(e instanceof TypeError)return null;throw e;}
 }
-export const cataloguePreviewVersion=(c:Supported):typeof recognitionCatalogueDraftOutput|typeof recognitionTermsDraftOutput|typeof recognitionBudgetDecisionPreview=>c.kind==='reduce_budget_limit'||c.kind==='transfer_budget_limit'?recognitionBudgetDecisionPreview:c.kind==='create_budget'||c.kind==='budget_limit'||c.kind==='create_rule'?recognitionTermsDraftOutput:recognitionCatalogueDraftOutput;
+export const cataloguePreviewVersion=(c:Supported):typeof recognitionCatalogueDraftOutput|typeof recognitionTermsDraftOutput|typeof recognitionBudgetDecisionPreview|typeof recognitionManagementPreview=>
+ c.kind==='manage'||c.kind==='category_binding'||c.kind==='add_catalog_categories'||c.kind==='revise_rule_merchant'||c.kind==='undo_chat_change'||c.kind==='undo_chat_counterparty_merge'?recognitionManagementPreview:c.kind==='reduce_budget_limit'||c.kind==='transfer_budget_limit'?recognitionBudgetDecisionPreview:c.kind==='create_budget'||c.kind==='budget_limit'||c.kind==='create_rule'?recognitionTermsDraftOutput:recognitionCatalogueDraftOutput;
 export function recognitionCataloguePreviewNode(text:string){
  const c=explicitRecognitionCatalogueChange(text);if(!c)return null;
  const inputs:JsonObject={};
@@ -65,7 +108,7 @@ const fold=(s:string)=>key(s.normalize('NFKC')).replace(/\s+/gu,' ').trim();
 /** The caller already obtained the authenticated actor's current, locked workspace.
  * Privately compile a non-applicable proposal. Read ONLY the proved entity role;
  * no operation selection, new financial ID allocation, action or write. */
-export async function resolveCataloguePreview(db:PoolClient,owner:string,requestId:string,c:Supported,timezone:string,asOf:string){
+export async function resolveCataloguePreview(db:PoolClient,owner:string,requestId:string,c:Supported,timezone:string,asOf:string,context:{chatId:string;generation:string;dataRevision:string}){
  if((await db.query("SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1",[owner])).rowCount!==1)return null;
  if(c.kind==='reduce_budget_limit'||c.kind==='transfer_budget_limit'){
   const budgets=(await db.query<Budget>('SELECT id,name,definition,limits,enabled,dependency_status AS "dependencyStatus",revision FROM finance.budget WHERE user_id=$1 ORDER BY id LIMIT 101 FOR SHARE',[owner])).rows;
@@ -91,14 +134,37 @@ export async function resolveCataloguePreview(db:PoolClient,owner:string,request
    return {proposal:p,bindingDigest:recognitionDigest({kind:c.kind,plan:relevant,intent:p.intent})};
   }catch(e){if(e instanceof TypeError)return null;throw e;}
  }
+ if(c.kind==='undo_chat_change'||c.kind==='undo_chat_counterparty_merge'){
+  // Authenticate the latest committed, reversible action from precisely this
+  // chat and generation, without reading its undo payload or executing it.
+  const action=(await db.query(`SELECT a.id,a.undone,a.undo_patch IS NOT NULL AS reversible,a.intent->'canonical'->>'kind' AS kind,
+    a.committed_revision::text AS revision,a.committed_at>clock_timestamp()-interval '30 days' AS recent FROM finance.action a JOIN finance.analyzer_message m ON (m.user_id,m.action_id)=(a.user_id,a.id)
+    WHERE a.user_id=$1 AND m.chat_id=$2 AND a.generation=$3 AND a.status='committed' AND m.created_at<=$4::timestamptz
+     AND a.committed_revision<=$5::bigint AND a.intent->'canonical'->>'kind' NOT IN ('undo','restore_history')
+    ORDER BY a.committed_revision DESC,a.id LIMIT 1 FOR SHARE OF a,m`,[owner,context.chatId,context.generation,asOf,context.dataRevision])).rows[0];
+  if(!action?.reversible||!action.recent||action.revision!==context.dataRevision||action.undone||c.kind==='undo_chat_counterparty_merge'&&action.kind!=='merge_counterparties')return null;
+  const p:AssistantProposal={version:'cashneuro-change-proposal/1',intent:{kind:'undo',id:requestId,value:action.id},sourceAnswerId:null,
+   title:c.kind==='undo_chat_counterparty_merge'?'Отменить последнее объединение контрагентов':'Отменить последнее изменение в этом чате',
+   description:['Найдена обратимая запись именно этого чата. Последствия отмены не проверены и отмена не выполнена.']};
+  parseIntent(p.intent);return {proposal:p,bindingDigest:recognitionDigest({kind:c.kind,action})};
+ }
  const catalog:ChangeCatalog={accounts:[],categories:[],counterparties:[],rules:[],budgets:[]};
  if(c.kind==='account')catalog.accounts=(await db.query('SELECT id,display_name AS name FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
- if(c.kind==='category'||c.kind==='create_category'||c.kind==='create_rule'&&c.assignments.categoryName)catalog.categories=(await db.query('SELECT id,name,parent_id AS "parentId",role,hidden FROM finance.category WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
- if(c.kind==='counterparty'||c.kind==='create_counterparty'||c.kind==='create_rule'&&c.assignments.counterpartyName)catalog.counterparties=(await db.query('SELECT id,name FROM finance.counterparty WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
- if(c.kind==='budget_limit'||c.kind==='create_budget')catalog.budgets=(await db.query('SELECT id,name,dependency_status FROM finance.budget WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
- if(c.kind==='rule'||c.kind==='create_rule')catalog.rules=(await db.query("SELECT id,name,enabled,priority,conditions,assignments,dependency_status FROM finance.rule WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE",[owner])).rows;
+ if(c.kind==='category'||c.kind==='create_category'||c.kind==='create_rule'&&c.assignments.categoryName||c.kind==='manage'&&c.entity==='category'||c.kind==='category_binding'||c.kind==='add_catalog_categories')catalog.categories=(await db.query('SELECT id,name,parent_id AS "parentId",role,hidden FROM finance.category WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
+ if(c.kind==='counterparty'||c.kind==='create_counterparty'||c.kind==='create_rule'&&c.assignments.counterpartyName||c.kind==='manage'&&c.entity==='counterparty')catalog.counterparties=(await db.query('SELECT id,name FROM finance.counterparty WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
+ if(c.kind==='budget_limit'||c.kind==='create_budget'||c.kind==='manage'&&c.entity==='budget')catalog.budgets=(await db.query('SELECT id,name,dependency_status FROM finance.budget WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
+ if(c.kind==='rule'||c.kind==='create_rule'||c.kind==='manage'&&c.entity==='rule'||c.kind==='revise_rule_merchant')catalog.rules=(await db.query("SELECT id,name,enabled,priority,conditions,assignments,dependency_status FROM finance.rule WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE",[owner])).rows;
  if(Object.values(catalog).some(rows=>rows.length>1000))return null;
  try{
+  if(c.kind==='revise_rule_merchant'){
+   const matches=catalog.rules.filter(r=>fold(r.name)===fold(c.name));if(matches.length!==1)return null;
+   const old=matches[0]!,before=validateRule({name:old.name,priority:old.priority,enabled:old.enabled,conditions:old.conditions,assignments:old.assignments});
+   if(!before.conditions.merchantEquals||before.conditions.merchantContains!==undefined||fold(before.conditions.merchantEquals)===fold(c.merchant))return null;
+   const patch=validateRule({...before,conditions:{...before.conditions,merchantEquals:c.merchant}});
+   const p:AssistantProposal={version:'cashneuro-change-proposal/1',intent:{kind:'rule',id:old.id,patch},sourceAnswerId:null,title:'Изменить условие правила «'+old.name+'»',
+    description:['Магазин: «'+before.conditions.merchantEquals+'» → «'+c.merchant+'». Остальные условия и назначения сохраняются. Совпадения по истории не подсчитаны.']};
+   parseIntent(p.intent);return {proposal:p,bindingDigest:recognitionDigest({kind:c.kind,before,intent:p.intent})};
+  }
   const p=compileAssistantChange(c,catalog,{newId:requestId,sourceAnswerId:null,parseRubles:calculatorRublesMinor,timezone});
   if(p.sourceAnswerId!==null)return null;
   if(c.kind==='account'||c.kind==='category'||c.kind==='counterparty'){
@@ -113,6 +179,31 @@ export async function resolveCataloguePreview(db:PoolClient,owner:string,request
    // ID. Never construct an action, reserve funds or call the persistence layer.
    const typed=parseBudgetIntent(p.intent);if(!('limitMinor' in typed)||typed.limitMinor!==calculatorRublesMinor(c.amountRubles))return null;
   }
+  if(c.kind==='manage'||c.kind==='category_binding'||c.kind==='add_catalog_categories'){
+   parseIntent(p.intent);
+   const categories=catalog.categories.map(row=>({...row,hidden:row.hidden??false})) as Category[];
+   if(c.kind==='category_binding'){
+    const resolution=resolveOwnCategory(c.targetKey,categories,'expense',{bindings:{[c.targetKey]:{categoryId:p.intent.categoryId as string,subcategoryId:(p.intent.subcategoryId??null) as string|null}}});
+    if(resolution.status!=='resolved')return null;
+   }else if(c.kind==='add_catalog_categories'){
+    const decisions=selectedCategoryOptions(categories).filter(d=>c.keys.includes(d.key));
+    if(decisions.length!==c.keys.length||decisions.some(d=>d.status==='hidden'||d.status==='ambiguous'))return null;
+    p.description=decisions.map(d=>d.label+': '+(d.status==='present'?'уже есть':'предлагается добавить'));
+   }else if(c.entity==='category'){
+    const target=categories.find(x=>x.id===p.intent.id);
+    if(!target||target.hidden)return null;
+    if(c.action==='move'){
+     const parent=categories.find(x=>x.id===p.intent.parentId);
+     if(!target.parentId||!parent||parent.parentId!==null||parent.id===target.id||parent.hidden||parent.id===target.parentId||parent.role!=='both'&&target.role!==parent.role)return null;
+    }else if(c.action==='merge'){
+     const ids=p.intent.sourceIds;if(!Array.isArray(ids)||ids.some(id=>!categories.some(x=>x.id===id&&!x.hidden&&x.parentId===target.parentId&&x.role===target.role)))return null;
+    }else if(p.intent.replacementId!==null&&!categories.some(x=>x.id===p.intent.replacementId&&!x.hidden&&x.role===target.role&&x.parentId===target.parentId))return null;
+   }
+   if(c.kind==='manage')p.description=[
+    ...(c.action==='merge'?['Источник: '+c.sourceNames!.join(', ')+'; цель: '+c.name]:c.action==='move'?['В категорию «'+c.parentName+'»']:
+      c.entity==='category'?[c.replacementName?'Замена на категорию «'+c.replacementName+'»':'Снять назначения удаляемой категории, не удалять операции']:[]),
+    'Объекты разрешены по именам текущего владельца. Точные последствия не подсчитаны.'];
+  }
   return {proposal:p,bindingDigest:recognitionDigest({kind:c.kind,intent:p.intent})};
- }catch(e){if(e instanceof ChangeError)return null;throw e;}
+ }catch(e){if(e instanceof TypeError)return null;throw e;}
 }

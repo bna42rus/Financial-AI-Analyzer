@@ -13,7 +13,7 @@ export const recognitionLedgerOutputChoiceRowsNotice='ANALYZER_LEDGER_OUTPUT_CHO
 const invalidChars=/[\r\n\v\f\p{Cf}]/u;
 const h='[ \\t\\u00a0\\u202f]';
 const outputReply=new RegExp(`^${h}*(?:(?<total>(?:общ(?:ая|ую)${h}+)?сумм[ау])|(?<rows>список(?:${h}+операций)?))[.!?]?${h}*$`,'iu');
-const listCore=new RegExp(`^${h}*(?:(?:покажи(?:те)?|выведи(?:те)?|отобрази(?:те)?)${h}+)?список${h}+(?:(?<direct>расходных|доходных)${h}+операций|операций(?:,${h}*учт[её]нных${h}+в${h}+(?<included>расходах|доходах)|${h}+по${h}+(?<metric>расходам|доходам)))${h}+`,'iu');
+export const recognitionExplicitListCore=new RegExp(`^${h}*(?:(?:покажи(?:те)?|выведи(?:те)?|отобрази(?:те)?)${h}+)?список${h}+(?:(?<direct>расходных|доходных)${h}+операций|операций(?:,${h}*учт[её]нных${h}+в${h}+(?<included>расходах|доходах)|${h}+по${h}+(?<metric>расходам|доходам)))${h}+`,'iu');
 const complete=(basis:JsonObject)=>basis.globalScope==='unfiltered'&&recognitionHasUnfilteredLedgerScope(basis)&&
   pgRevision(basis.accessRevision)&&pgRevision(basis.dataRevision)&&pgRevision(basis.erasureRevision)&&
   basis.registryVersion===recognitionWire.registry.version&&basis.registryHash===recognitionWire.registryHash&&
@@ -84,7 +84,7 @@ export function bindRecognitionExplicitOperationList(source:RecognitionExtractio
  try{
   const text=source.evidence.text;
   if(text.length>512||!intact(source,basis,budget))return null;
-  const core=listCore.exec(text);
+  const core=recognitionExplicitListCore.exec(text);
   if(!core?.groups)return null;
   const span={start:core[0].length,end:text.length};
   const listAtom=source.evidence.lexical.some(x=>x.kind==='action'&&x.key==='read'&&x.end<=span.start&&text.slice(x.start,x.end).toLowerCase()==='список');

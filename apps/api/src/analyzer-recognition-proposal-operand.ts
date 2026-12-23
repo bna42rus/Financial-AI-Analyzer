@@ -177,8 +177,8 @@ export async function prepareRecognitionCatalogueAssignment(db:PoolClient,reader
  if(!c||!node||plan.basis.proposalPreview!==cataloguePreviewVersion(c)||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
  const gate=await currentDraftParent(db,reader,plan,text,live,false);if(!gate)return null;
  budget.tick(1);
- if(typeof plan.basis.timezone!=='string'||typeof plan.basis.asOf!=='string')return null;
- const result=await resolveCataloguePreview(db,gate.ownerId,plan.requestId,c,plan.basis.timezone,plan.basis.asOf);
+ if(typeof plan.basis.timezone!=='string'||typeof plan.basis.asOf!=='string'||typeof plan.basis.chatId!=='string'||typeof plan.basis.generation!=='string'||typeof plan.basis.dataRevision!=='string')return null;
+ const result=await resolveCataloguePreview(db,gate.ownerId,plan.requestId,c,plan.basis.timezone,plan.basis.asOf,{chatId:plan.basis.chatId,generation:plan.basis.generation,dataRevision:plan.basis.dataRevision});
  // Current catalogue-only scope. No ledger row is attributed as a selected operand.
  return result&&live()?freezeRecognitionValue({...result,version:cataloguePreviewVersion(c) as ReturnType<typeof cataloguePreviewVersion>,parent:gate.pin,lineage:{dependencies:[] as string[],statementFiles:[] as string[]}}):null;
 }
