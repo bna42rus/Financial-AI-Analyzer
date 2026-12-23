@@ -12,7 +12,7 @@ import type { ReportSection } from '../../../packages/analyzer/src/report.ts';
 import { strict as assert } from 'node:assert';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { after, before, beforeEach, test, type TestContext } from 'node:test';
+import { after, before, beforeEach, describe, test, type TestContext } from 'node:test';
 import type { PoolClient } from 'pg';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import { nextPublicationSessionGuard, withNextPublicationSession } from '../src/analyzer-next-session-latch.ts';
@@ -153,7 +153,9 @@ async function naturalPresentationActor(scenario: Parameters<typeof naturalPrese
     serverConfig: { ...naturalPresentationConfig(scenario), analyzerNextEmails: [email] } };
 }
 
-before(async () => {
+async function openStockFixture() {
+  observedStages.clear(); stageDeliveries.clear(); clientIndex=0;
+  legacyCalls=0; mockCalls=0; onMock=undefined; syntheticQuestion=localQuestion; syntheticSemantic={tasks:[referenceTask]};
   pg = await postgresFixture();
   const provider = fixtureProvider('test/recognition-http');
   config = { profile: 'finance', pool: pg.finance, baseURL: 'https://api.example.test', origin: 'https://app.example.test',
@@ -176,11 +178,11 @@ before(async () => {
   firstCookie = await signIn('first');
   foreignCookie = await signIn('second');
   assert.equal((await call(local, '/finance/assistant-profile', { timezone: 'Europe/Moscow' }, firstCookie)).statusCode, 200);
-});
-after(async () => {
+}
+async function closeStockFixture() {
   await Promise.all([local?.close(), mock?.close()]);
   await pg?.close();
-});
+}
 
 async function request(server: Awaited<ReturnType<typeof createServer>>, text = localQuestion, cookie = firstCookie,
   ownerGeneration = cookie === firstCookie ? generation : foreignGeneration) {
@@ -248,6 +250,81 @@ async function financeHash(user: string | null = null) {
     (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id,c.id) FROM finance.category c WHERE $1::text IS NULL OR c.user_id=$1) AS categories`,[user]);
   return recognitionDigest(rows);
 }
+
+async function ensureUnfilteredRecognitionScope() {
+  const row = (await pg.owner.query("SELECT revision, snapshot FROM finance.analyzer_globals WHERE user_id='first'")).rows[0];
+  const revision = Number(row?.revision ?? 0);
+  if (!row || Object.keys(row.snapshot.filter).length === 0) return revision;
+  const changed = await call(local, '/finance/analyzer-context', {generation, change:{id:randomUUID(),
+    revision, filter:{}, touched:['period']}}, firstCookie);
+  assert.equal(changed.statusCode, 200, changed.body);
+  return Number(changed.json().revision);
+}
+
+// The public admin feed is a bounded sample. A change to one pinned row is
+// observable as an exact page delta only in its own unsaturated database.
+// Keep the full stock projection and its privacy assertions unchanged; never
+// clear shared receipts, enlarge the public page, or infer result membership.
+describe('stock control projection in an independent disposable database', {concurrency:false}, () => {
+ before(openStockFixture); after(closeStockFixture);
+test('safe control diagnostics recognize an exact durable local calculation without exposing private evidence', async () => {
+  const query = 'SELECT control.analyzer_diagnostics(1,false) AS projection';
+  const project = async (client: Pick<PoolClient,'query'> = pg.control) => (await client.query(query)).rows[0].projection;
+  const revision = await ensureUnfilteredRecognitionScope();
+  const before = await project();
+  assert.equal(before.summary.requests, 0);
+  assert.equal(before.omitted, 0);
+  const prompt = 'Вклад 700017 рублей под 12% годовых на 2 месяца без капитализации.';
+  const body = {...await request(local, prompt), globalRevision: revision};
+  const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', body);
+  const response = await route(local, body);
+  assert.equal(response.statusCode, 200, response.body);
+  const observation = await observe(response, observedStages.get(body.id));
+  assert.equal(response.json().result.status, 'ok');
+  assert.equal(observation.evidence.stageJournal.observedCallReceipts, 0);
+  const after = await project();
+  const server = (j: typeof after) => j.routeCounts.server ?? 0;
+  assert.equal(after.summary.requests, before.summary.requests + 1);
+  assert.equal(after.summary.completed, before.summary.completed + 1);
+  assert.equal(after.summary.errors, before.summary.errors);
+  assert.equal(server(after), server(before) + 1);
+  assert.equal(after.summary.calls, before.summary.calls);
+  assert.equal(after.monetary.paid_atoms, before.monetary.paid_atoms);
+  assert.equal(after.monetary.held_atoms, before.monetary.held_atoms);
+  assert.equal(after.records.filter((row: {status:string;route:string;server_ms:number|null}) =>
+    row.status==='completed' && row.route==='server' && row.server_ms===null).length,
+  before.records.filter((row: {status:string;route:string;server_ms:number|null}) =>
+    row.status==='completed' && row.route==='server' && row.server_ms===null).length + 1);
+  const json = JSON.stringify(after);
+  for (const privateValue of [prompt,'700017',body.id,body.chatId,body.chatEpoch,body.generation,'first@example.test',
+    observation.evidence.stageJournal.publication.mac,observation.evidence.stageJournal.publication.planDigest]) {
+    assert.ok(privateValue);
+    assert.equal(json.includes(privateValue),false);
+  }
+  await assert.rejects(pg.finance.query(query), /permission denied/u);
+  await assert.rejects(pg.control.query('SELECT receipt FROM finance.assistant_run'), /permission denied/u);
+
+  // A published success cannot be relabeled by editing its sealed receipt.
+  await assert.rejects(pg.owner.query(`UPDATE finance.assistant_run SET receipt=
+    jsonb_set(receipt,'{conversation,checkpoint,mac}',to_jsonb(repeat('f',64)),false) WHERE request_id=$1`,
+  [body.id]), /IMMUTABLE_ASSISTANT_RECEIPT/u);
+
+  // A real zero-cost planless answer has no local execution proof. A mere
+  // completed lifecycle row and absence of reservations cannot imply server.
+  const ambiguous = {...await request(local, 'Какой итог?'), globalRevision: revision};
+  const unknown = await route(local, ambiguous);
+  assert.equal(unknown.statusCode, 200, unknown.body);
+  assert.equal(unknown.json().result.status, 'planless');
+  assert.equal(unknown.json().result.understandingCalls, 0);
+  const limited = await project();
+  assert.equal(server(limited),server(after));
+  assert.equal(limited.summary.completed,after.summary.completed);
+  assert.equal(limited.summary.errors,after.summary.errors+1);
+});
+});
+
+describe('stock recognition HTTP and PostgreSQL', {concurrency:false}, () => {
+ before(openStockFixture); after(closeStockFixture);
 
 test('authenticated HTTP -> proved Semantic -> sealed Plan -> real PG read -> durable receipt; replay sends no model', async () => {
   const body = await request(local), old = await financeHash();
@@ -1737,16 +1814,6 @@ const mixedMoneyFormula = explicitFormula('Остаток', 'max(A × t - B, abs
 
 // This file also replays deliberately restrictive global revisions. Reset
 // through the authenticated route, never bypass the server snapshot guard.
-async function ensureUnfilteredRecognitionScope() {
-  const row = (await pg.owner.query("SELECT revision, snapshot FROM finance.analyzer_globals WHERE user_id='first'")).rows[0];
-  const revision = Number(row?.revision ?? 0);
-  if (!row || Object.keys(row.snapshot.filter).length === 0) return revision;
-  const changed = await call(local, '/finance/analyzer-context', {generation, change:{id:randomUUID(),
-    revision, filter:{}, touched:['period']}}, firstCookie);
-  assert.equal(changed.statusCode, 200, changed.body);
-  return Number(changed.json().revision);
-}
-
 test('explicit typed financial formula executes through real authenticated HTTP + registered graph with no model or ledger dependency', async () => {
   const revision = await ensureUnfilteredRecognitionScope();
   const formulas = [
@@ -7147,59 +7214,6 @@ test('R38 stays local with a certified counterfactual parser and enforces the fi
   assert.equal(await financeHash(a.user),before);
 });
 
-test('safe control diagnostics recognize an exact durable local calculation without exposing private evidence', async () => {
-  const query = 'SELECT control.analyzer_diagnostics(1,false) AS projection';
-  const project = async (client: Pick<PoolClient,'query'> = pg.control) => (await client.query(query)).rows[0].projection;
-  const revision = await ensureUnfilteredRecognitionScope();
-  const before = await project();
-  const prompt = 'Вклад 700017 рублей под 12% годовых на 2 месяца без капитализации.';
-  const body = {...await request(local, prompt), globalRevision: revision};
-  const observe = await beginLocalRecognitionHttpObservation(pg.owner, 'first', body);
-  const response = await route(local, body);
-  assert.equal(response.statusCode, 200, response.body);
-  const observation = await observe(response, observedStages.get(body.id));
-  assert.equal(response.json().result.status, 'ok');
-  assert.equal(observation.evidence.stageJournal.observedCallReceipts, 0);
-  const after = await project();
-  const server = (j: typeof after) => j.routeCounts.server ?? 0;
-  assert.equal(after.summary.requests, before.summary.requests + 1);
-  assert.equal(after.summary.completed, before.summary.completed + 1);
-  assert.equal(after.summary.errors, before.summary.errors);
-  assert.equal(server(after), server(before) + 1);
-  assert.equal(after.summary.calls, before.summary.calls);
-  assert.equal(after.monetary.paid_atoms, before.monetary.paid_atoms);
-  assert.equal(after.monetary.held_atoms, before.monetary.held_atoms);
-  assert.equal(after.records.filter((row: {status:string;route:string;server_ms:number|null}) =>
-    row.status==='completed' && row.route==='server' && row.server_ms===null).length,
-  before.records.filter((row: {status:string;route:string;server_ms:number|null}) =>
-    row.status==='completed' && row.route==='server' && row.server_ms===null).length + 1);
-  const json = JSON.stringify(after);
-  for (const privateValue of [prompt,'700017',body.id,body.chatId,body.chatEpoch,body.generation,'first@example.test',
-    observation.evidence.stageJournal.publication.mac,observation.evidence.stageJournal.publication.planDigest]) {
-    assert.ok(privateValue);
-    assert.equal(json.includes(privateValue),false);
-  }
-  await assert.rejects(pg.finance.query(query), /permission denied/u);
-  await assert.rejects(pg.control.query('SELECT receipt FROM finance.assistant_run'), /permission denied/u);
-
-  // A published success cannot be relabeled by editing its sealed receipt.
-  await assert.rejects(pg.owner.query(`UPDATE finance.assistant_run SET receipt=
-    jsonb_set(receipt,'{conversation,checkpoint,mac}',to_jsonb(repeat('f',64)),false) WHERE request_id=$1`,
-  [body.id]), /IMMUTABLE_ASSISTANT_RECEIPT/u);
-
-  // A real zero-cost planless answer has no local execution proof. A mere
-  // completed lifecycle row and absence of reservations cannot imply server.
-  const ambiguous = {...await request(local, 'Какой итог?'), globalRevision: revision};
-  const unknown = await route(local, ambiguous);
-  assert.equal(unknown.statusCode, 200, unknown.body);
-  assert.equal(unknown.json().result.status, 'planless');
-  assert.equal(unknown.json().result.understandingCalls, 0);
-  const limited = await project();
-  assert.equal(server(limited),server(after));
-  assert.equal(limited.summary.completed,after.summary.completed);
-  assert.equal(limited.summary.errors,after.summary.errors+1);
-});
-
 test('C10 rechecks the exact parent recipe when only that inherited authority is revoked after execution',async()=>{
  const revision=await ensureUnfilteredRecognitionScope();
  const files=await seedEmptyCoverage('2022-07-01','2022-07-31');
@@ -11012,4 +11026,6 @@ test('draft exact category comparison joins private keys in two owned windows an
  }
  assert.equal(await financeHash(user),ownBefore);assert.equal(await financeHash('second'),foreignBefore);
  assert.deepEqual([legacyCalls,mockCalls],providerBefore);
+});
+
 });

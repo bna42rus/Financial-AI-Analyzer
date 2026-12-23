@@ -395,8 +395,10 @@ class UpdateTests(unittest.TestCase):
                 (source/'esbuild').touch()
                 (source/'esbuild').chmod(0o644)
                 migrations=source/'packages/database/migrations';migrations.mkdir(parents=True)
-                dbsrc=source/'packages/database/src';dbsrc.mkdir();schema='analyzer-semantic-outer-schema.json'
-                shutil.copyfile(Path(__file__).resolve().parent.parent/'packages/database/src'/schema,dbsrc/schema)
+                realdb=Path(__file__).resolve().parent.parent/'packages/database'
+                dbsrc=source/'packages/database/src';dbsrc.mkdir()
+                for schema in (realdb/'src').glob('*-schema.json'):
+                    shutil.copyfile(schema,dbsrc/schema.name)
                 allowance=(Path(__file__).resolve().parent.parent/'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()
                 (migrations/'0041_legacy_analyzer_allowance.sql').write_text(allowance)
                 origin='https://test.cashneuro.ru';(source/'apps/web/dist/release.json').write_text(json.dumps({'schema':'cashneuro-web-build/1','revision':'b'*40,'profile':'finance','mode':'connected','apiOrigin':origin}))
