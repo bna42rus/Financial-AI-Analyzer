@@ -12,6 +12,7 @@ import {AnalyzerTopup} from './AnalyzerTopup';
 import {AnalyzerAnswerRows} from './AnalyzerAnswerRows';
 import {RecognitionPurchaseExtrema} from './RecognitionPurchaseExtrema';
 import {RecognitionPurchaseList} from './RecognitionPurchaseList';
+import {RecognitionStructuredPreview} from './RecognitionStructuredPreview';
 import {RecognitionOperationList} from './RecognitionOperationList';
 import {RecognitionCategoryGroups} from './RecognitionCategoryGroups';
 import {CalculatorDetails} from './CalculatorDetails';
@@ -190,6 +191,7 @@ export function ServerAnalyzer({visible=true,demo=false,device,state,filter,filt
   if(transcriptDisplay==='historical_replay'||transcriptDisplay==='historical_unavailable')
    return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор · сохранённый расчёт</span></div><p role={transcriptDisplay==='historical_unavailable'?'status':undefined}>{m.answer.text}</p></div>;
   const a=m.answer;
+  if(Object.hasOwn(a,'recognitionStructuredPreview'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionStructuredPreview key={m.id} message={m} workspace={state} verifiedReload={transcriptFresh&&visible&&!disabled} disabled={locked}/></div>;
   if(Object.hasOwn(a,'purchaseExtrema'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionPurchaseExtrema message={m} workspace={state}/></div>;
   if(Object.hasOwn(a,'purchaseList'))return <div className={styles.answer}><div className={styles.answerLabel}><Sparkles size={16}/><span>Анализатор</span></div><RecognitionPurchaseList message={m} workspace={state}/></div>;
   // This C04 payload is always detached from every legacy chart, drill-down

@@ -1,3 +1,4 @@
+import {cashBufferExpenseCadencePolicy,isRegisteredMonthlyFinanceRole,registeredMonthlyFinanceRolePolicy} from './analyzer-recognition-literal-normalization.ts';
 import type {JsonValue} from './analyzer-recognition-wire.ts';
 
 /** Explicitly admitted semantic source roles. Registry v11 still independently
@@ -124,10 +125,12 @@ for(const p of sources.values()){
  Object.freeze(p.terms);Object.freeze(p);
 }
 export const recognitionScalarFinancePolicy=(owner:string)=>sources.get(owner);
-export function ownsScalarFinanceTerms(policy:Policy,terms:readonly {key:string;sourceUnit:string|null;normalized:JsonValue}[]){
+export function ownsScalarFinanceTerms(policy:Policy,terms:readonly {key:string;sourceUnit:string|null;normalized:JsonValue;normalization?:string}[]){
  const accepted=[...policy.terms,...(policy.optional??[])];
  return new Set(terms.map(t=>t.key)).size===terms.length&&policy.terms.every(([key])=>terms.some(t=>t.key===key))&&
    terms.every(t=>accepted.some(([key,units,positive])=>t.key===key&&
-      (units===null||typeof units==='string'?units===t.sourceUnit:t.sourceUnit!==null&&units.includes(t.sourceUnit))&&
+      (units===null||typeof units==='string'?units===t.sourceUnit||units==='money_per_month'&&t.sourceUnit==='RUB'&&(
+        t.key==='budget.monthlyExpenses'&&t.normalization===cashBufferExpenseCadencePolicy||
+        isRegisteredMonthlyFinanceRole(t.key)&&t.normalization===registeredMonthlyFinanceRolePolicy):t.sourceUnit!==null&&units.includes(t.sourceUnit))&&
       (!positive||typeof t.normalized==='string'&&t.normalized!=='0')));
 }

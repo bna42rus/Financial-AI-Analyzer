@@ -1,5 +1,5 @@
 /** Explicit stock-HTTP local diagnostic. No production service, no 10B, no
- * model, no action/preview/commit calls. Original text only; outcomes cannot
+ * model or real mutation. Optional native preview-only journal verification. Original text only; outcomes cannot
  * grant legacy proposal-oracle equivalence. The isolated common seed is shared
  * with the previous driver, without fabricated bank statement completeness. */
 import {isDeepStrictEqual as same} from 'node:util';
@@ -11,12 +11,12 @@ import {isAbsolute} from 'node:path';
 import {registerPublicSpecialPreviewCases,publicSpecialPreviewInventory} from './recognition-public-10a-special-preview.ts';
 import {seedIsolatedProposalCommon} from './analyzer-isolated-proposal-seed.ts';
 import {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets} from '../src/analyzer-standard-ledger.ts';
-import {prepareFinance,financeView} from '../src/finance.ts';
+import {prepareFinance,financeView,commitFinance} from '../src/finance.ts';
 import {financeProfile} from '../src/finance-profile.ts';
 import {hashPassword} from '../src/crypto.ts';
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
 import {installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
-import {publicDiagnosticPost,publicDiagnosticLoopback,type PublicDiagnosticHttpPath} from './recognition-public-10a-loopback.ts';
+import {publicDiagnosticNativePreview,publicDiagnosticPost,publicDiagnosticLoopback,type PublicDiagnosticHttpPath} from './recognition-public-10a-loopback.ts';
 import {isolatedSyntheticCreditPostgres,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
 import {postgresFixture} from './postgres.ts';
 import {openOperatorStatementArchive,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
@@ -26,15 +26,16 @@ import {recognitionPublicationReader} from '../src/analyzer-recognition-publicat
 import {reopenRecognitionDraft} from '../src/analyzer-recognition-proposal-output.ts';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {createServer} from '../src/server.ts';
+import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {Config} from '../src/types.ts';
-import {evaluateChecks} from '../../../scripts/analyzer-acceptance-fixture.ts';
+import {acceptanceValueAt,evaluateChecks} from '../../../scripts/analyzer-acceptance-fixture.ts';
 const port=39770,origin='http://127.0.0.1:'+port;
 function target(){
  const git=(...args:string[])=>execFileSync('git',args,{encoding:'utf8'}).trim();
  if(git('status','--porcelain'))throw Error('PUBLIC_SPECIAL_10A_CLEAN_TREE_REQUIRED');
  return {sha:git('rev-parse','HEAD'),tree:git('rev-parse','HEAD^{tree}')};
 }
-export async function observePublic10aSpecialPreview(root:string){
+export async function observePublic10aSpecialPreview(root:string,verifyNativePreview=false){
  const plan=registerPublicSpecialPreviewCases(root),identity=target();
  // Common seed alone is deliberately not claimed as a certified bank archive.
  if(!plan.admitted.length)return {version:'cashneuro-public-10a-special-preview-stock/1',target:identity,formalAdmission:'NOT_RUN',observations:[]};
@@ -53,13 +54,13 @@ export async function observePublic10aSpecialPreview(root:string){
     SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1`,[actor]);
   await pg.owner.query(`INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at)
     VALUES($1,$2,'{}','Paid','{"source":"override","limit":10000}','Synthetic isolated proposal','synthetic-test','active',$3,clock_timestamp())`,[actor+'-grant',email,actor]);
-  const {generation,revision}=await withinSyntheticCreditActor(pg,actor,async db=>{
+  const {generation,revision,labels}=await withinSyntheticCreditActor(pg,actor,async db=>{
    await prepareFinance(db,actor);await financeProfile(db,actor,{timezone:'Europe/Moscow',followsDevice:false});
    const labels=await seedAnalyzerStandardLedger(db,actor);assert.equal(labels.size,20);
    await seedAnalyzerStandardBudgets(db,actor);
    await seedIsolatedProposalCommon(db,actor,labels);
    await db.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',[actor]); // identical old isolated final fence
-   return financeView(db,actor);
+   const w=await financeView(db,actor);return {generation:w.generation,revision:w.revision,labels};
   });
   assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.statement_source_attestation WHERE user_id=$1',[actor])).rows[0].n,0);
   const config:Config={profile:'finance',environment:'test',pool:pg.finance,baseURL:origin,origin,authSecret:randomBytes(48).toString('hex'),wrappingKey:randomBytes(32)};
@@ -72,6 +73,15 @@ export async function observePublic10aSpecialPreview(root:string){
   const ctx=await post('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:0,filter:{},touched:[]}},cookie);
   assert.equal(ctx.statusCode,200);const globalRevision=(ctx.json() as {revision:number}).revision;assert.ok(Number.isSafeInteger(globalRevision));
   const observer=await installPublic10aReadEffectsObserver(pg.owner),observations=[];
+  const oldEvents=async()=>new Map<string,number>((await pg.owner.query<{relation:string;operation:string;n:number}>('SELECT relation,operation,count(*)::int AS n FROM public_10a_effect_audit.events GROUP BY relation,operation')).rows.map(x=>[x.relation+':'+x.operation,x.n]));
+  const actionsExcept=async(id:string)=>(await pg.owner.query('SELECT to_jsonb(a)::text AS row FROM finance.action a WHERE user_id=$1 AND id<>$2 ORDER BY id',[actor,id])).rows;
+  const eventDelta=(before:Map<string,number>,after:Map<string,number>)=>[...new Set([...before.keys(),...after.keys()])].map(k=>[k,(after.get(k)??0)-(before.get(k)??0)] as const).filter(([,n])=>n!==0).sort(([a],[b])=>a.localeCompare(b));
+  const reverse=new Map([...labels].map(([label,id])=>[id,label]));
+  const reference=async(kind:string,name:string)=>{
+   if(!['category','counterparty','rule','budget'].includes(kind))throw Error('PUBLIC_SPECIAL_10A_ORACLE_KIND');
+   const sql=kind==='category'?"SELECT c.id,CASE WHEN p.id IS NULL THEN c.name ELSE p.name || ' / ' || c.name END AS name FROM finance.category c LEFT JOIN finance.category p ON (p.user_id,p.id)=(c.user_id,c.parent_id) WHERE c.user_id=$1":'SELECT id,name FROM finance.'+kind+' WHERE user_id=$1';
+   const exact=(await pg.owner.query(sql,[actor])).rows.filter(r=>r.name===name);return exact.length===1?exact[0].id:null;
+  };
   for(const {original,admission} of plan.admitted){
    assert.equal(original.turn,1);assert.equal(original.scenario.turns.length,1);
    const chat=await post('/finance/analyzer-chat',{id:randomUUID(),create:true},cookie);assert.equal(chat.statusCode,200);
@@ -107,9 +117,47 @@ export async function observePublic10aSpecialPreview(root:string){
      return answer!==null&&same(answer,seen)&&same(other,rest);
     });
    }
+   let nativePreview:unknown=null;
+   if(verifyNativePreview&&signedVisible){
+    const proposal=(raw as {answer?:{proposal?:AssistantProposal}}).answer?.proposal,oracle=original.expected.proposalOracle;
+    if(proposal&&oracle){
+     const id=randomUUID(),tool={name:'finance_action',answerId:payload.id,intent:proposal.intent};
+     const priorActions=await actionsExcept(id),before=await oldEvents();
+     // Actual altered intent request, not a simulator or string comparison
+     // disguised as authorization. No action may be written on refusal.
+     const forged=await publicDiagnosticNativePreview(port,{actionId:id,tool:{...tool,intent:{...proposal.intent,id:randomUUID()}}},origin,cookie);
+     assert.equal(forged.statusCode,409);assert.equal((forged.json() as {code?:string}).code,'ANALYZER_PROPOSAL_CHANGED');
+     assert.deepEqual(eventDelta(before,await oldEvents()),[]);
+     const rPreview=await publicDiagnosticNativePreview(port,{actionId:id,tool},origin,cookie);
+     const visible=rPreview.json() as {status?:string;actionId?:string;requiresConfirmation?:boolean;recognitionPreviewOnly?:boolean;impact?:{affectedOperationIds?:string[]}};
+     if(rPreview.statusCode===200){
+      assert.equal(visible.status,'previewed');assert.equal(visible.actionId,id);assert.equal(visible.requiresConfirmation,true);assert.equal(visible.recognitionPreviewOnly,true);
+      assert.deepEqual(eventDelta(before,await oldEvents()),[['finance.action:INSERT',1],['finance.action:UPDATE',1]]);
+      assert.deepEqual(await actionsExcept(id),priorActions);
+      const journal=(await pg.owner.query("SELECT status,intent->'recognitionPreviewOnly' AS marker FROM finance.action WHERE user_id=$1 AND id=$2",[actor,id])).rows[0];
+      assert.equal(journal?.status,'previewed');assert.equal(journal.marker?.requestId,payload.id);assert.equal(journal.marker?.proposalDigest,recognitionDigest(proposal));
+      // Exercise the guard inside a transaction explicitly rolled back on
+      // any failure. A bug cannot leave an applied operation in this fixture.
+      await withinSyntheticCreditActor(pg,actor,async db=>{await assert.rejects(commitFinance(db,actor,{actionId:id}),e=>typeof e==='object'&&e!==null&&'code'in e&&e.code==='RECOGNITION_PREVIEW_ONLY');});
+      const repeat=await publicDiagnosticNativePreview(port,{actionId:id,tool},origin,cookie);
+      assert.equal(repeat.statusCode,200);assert.deepEqual(repeat.json(),visible);
+      const reload=await publicDiagnosticNativePreview(port,{actionId:randomUUID(),tool},origin,cookie);
+      assert.equal(reload.statusCode,200);assert.deepEqual(reload.json(),visible);
+      assert.deepEqual(eventDelta(before,await oldEvents()),[['finance.action:INSERT',1],['finance.action:UPDATE',1]]);
+      const actual=visible.impact?.affectedOperationIds;if(!Array.isArray(actual))throw Error('PUBLIC_SPECIAL_10A_IMPACT_UNPROVED');
+      const observed=actual.map(x=>reverse.get(x)??-1).sort((a,b)=>a-b);
+      const refs=await Promise.all((oracle.references??[]).map(async ref=>(await reference(ref.kind,ref.name))===acceptanceValueAt(raw,ref.path)));
+      nativePreview={status:'ACTUAL_NONCOMMITTABLE_NATIVE_PREVIEW',forgeryRejected:true,commitDenied:true,idempotent:true,protectedEffectsExceptExactActionJournalVerified:true,
+       sourceMatches:oracle.source==='none'&&proposal.sourceAnswerId===null,referencesMatched:refs.filter(Boolean).length,referencesExpected:refs.length,
+       impactMatches:oracle.impact===undefined?null:same(observed,[...oracle.impact].sort((a,b)=>a-b)),labelsMatches:oracle.labels===undefined?null:false};
+     }else{
+      assert.deepEqual(eventDelta(before,await oldEvents()),[]);assert.deepEqual(await actionsExcept(id),priorActions);nativePreview={status:'ACTUAL_PREVIEW_REFUSED',httpStatus:rPreview.statusCode};
+     }
+    }
+   }
    const code=typeof raw==='object'&&raw!==null&&'code'in raw&&typeof raw.code==='string'&&/^[A-Z0-9_]{1,80}$/u.test(raw.code)?raw.code:undefined;
    observations.push({...admission,status:r.statusCode!==200?'AUTHENTIC_HTTP_REFUSAL_NOT_GRADED':signedVisible?'SIGNED_OBSERVATION_NOT_EQUIVALENT':'VISIBLE_NOT_AUTHENTICATED',
-    httpStatus:r.statusCode,...(code?{code}:{}),signedVisible,journals,financeUnchanged:true,
+    httpStatus:r.statusCode,...(code?{code}:{}),signedVisible,journals,financeUnchanged:true,nativePreview,
     legacyChecks:signedVisible?{failed:evaluateChecks(raw,original.expected.checks),statusMatches:(raw as {result?:{status?:unknown}}).result?.status===original.expected.status}:null,
     originalAssertionsCredited:0,caseGrade:'NOT_RUN'});
   }
@@ -120,7 +168,7 @@ export async function observePublic10aSpecialPreview(root:string){
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const [mode,root,...extra]=process.argv.slice(2);
- if((mode!=='--inventory'&&mode!=='--observe')||typeof root!=='string'||!isAbsolute(root)||extra.length)throw Error('PUBLIC_SPECIAL_10A_USAGE');
- const output=mode==='--inventory'?publicSpecialPreviewInventory(root).manifest:await observePublic10aSpecialPreview(root);
+ if((mode!=='--inventory'&&mode!=='--observe'&&mode!=='--observe-preview')||typeof root!=='string'||!isAbsolute(root)||extra.length)throw Error('PUBLIC_SPECIAL_10A_USAGE');
+ const output=mode==='--inventory'?publicSpecialPreviewInventory(root).manifest:await observePublic10aSpecialPreview(root,mode==='--observe-preview');
  console.log(JSON.stringify(output));
 }

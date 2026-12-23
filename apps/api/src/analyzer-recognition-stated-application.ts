@@ -2,16 +2,20 @@
  * Separate from the application glossary callback. Nothing here opens a connection to a model or accepts request text from a caller. */
 import {createHash} from 'node:crypto';
 import {stableJSON} from './finance-history.ts';
+import {nextPublicationSessionGuard} from './analyzer-next-session-latch.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import type {Pool} from 'pg';
 import type {Config} from './types.ts';
-import {readRecognitionApplicationArchive,type RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import {readRecognitionApplicationArchive,requireDeterministicRecognitionAccess,type RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import {readRecognitionStagingApplicationOwner,requireRecognitionStagingApplicationAccess,isRecognitionStagingApplicationRuntime,type RecognitionStagingApplicationRuntime} from './analyzer-recognition-staging-application-runtime.ts';
+import {readRecognitionStagingReleasePin,type StagingRecognitionReleasePin} from './analyzer-recognition-staging-release.ts';
 import {operatorStatementArchiveAllowsOwner,operatorStatementArchiveBinding} from './analyzer-statement-source-archive.ts';
 import {syntheticSharedBudgetTestProviderScope,type AssistantProvider} from './analyzer-assistant-provider.ts';
 import {createSyntheticSharedMonthlyCostGrant,isSyntheticBudgetedScopedCompoundCostGrant,type SyntheticSharedMonthlyCostGrant} from './analyzer-synthetic-shared-monthly-cost.ts';
 import {recognitionDigest,recognitionWire,freezeRecognitionValue} from './analyzer-recognition-wire.ts';
 import {recognitionDispatchBody,recognitionContract,type RecognitionDispatch,type RecognitionCertificate} from './analyzer-recognition-dispatch.ts';
+import {expandRecognitionRegistry} from './analyzer-recognition-compact.ts';
 import {completionEndpoints} from './benchmark-transport.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {statedIntentBelongsTo,statedIntentSurface,statedIntentCanonicalRow,type StatedCalculatorIntent} from './analyzer-recognition-calculator-binding.ts';
@@ -23,8 +27,11 @@ export const pairedApplicationPurpose=statedProfiles.pair.purpose;
 export const registeredApplicationPurpose=statedProfiles.registered_pair.purpose;
 const purposeOf=(lane:StatedLane)=>statedProfiles[lane].purpose;
 type Interpret=(wire:string)=>Promise<string|null>;
-type Resource=Readonly<{lane:StatedLane;runtime:RecognitionDeterministicRuntime;pool:Pool;provider:AssistantProvider;ownerId:string;monthly:SyntheticSharedMonthlyCostGrant;
- profileDigest:string;certificate:RecognitionCertificate}>;
+export type StatedApplicationRuntime=RecognitionDeterministicRuntime|RecognitionStagingApplicationRuntime;
+type Resource=Readonly<{lane:StatedLane;runtime:StatedApplicationRuntime;pool:Pool;provider:AssistantProvider;ownerId:string;monthly?:SyntheticSharedMonthlyCostGrant;
+ stage?:Readonly<{pin:StagingRecognitionReleasePin;email:string;binding:string}>;profileDigest:string;certificate:RecognitionCertificate}>;
+type Authority={resource:Resource;interpret?:Interpret;live:()=>boolean};
+const stagingAuthorities=new WeakMap<RecognitionStagingApplicationRuntime,Map<string,Map<StatedLane,Authority>>>();
 const authorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
 const pairedAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
 const registeredPairAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
@@ -76,31 +83,64 @@ function installStated(config:Config,runtime:RecognitionDeterministicRuntime,pro
  authority.set(runtime,{resource,interpret,live:()=>archive===readRecognitionApplicationArchive(runtime,pool)&&
   operatorStatementArchiveAllowsOwner(archive,ownerId)&&isSyntheticBudgetedScopedCompoundCostGrant(monthly,provider,pool,ownerId)});
 }
-export function statedApplicationResource(runtime:RecognitionDeterministicRuntime,pool:Pool,ownerId:string,lane:StatedLane='single'){const a=table(lane).get(runtime);
+function authorityFor(runtime:StatedApplicationRuntime,ownerId:string,lane:StatedLane):Authority|undefined{
+ return stagingAuthorities.get(runtime as RecognitionStagingApplicationRuntime)?.get(ownerId)?.get(lane)??table(lane).get(runtime as RecognitionDeterministicRuntime);
+}
+/** Register the independent versioned singleton and pair policies
+ * (newer role families are not supersets of earlier purpose grants) under a NEW signed release namespace. No scripted reply,
+ * synthetic grant/key or old sealed permission is inherited. */
+export function installStagingStatedCalculatorAuthorities(runtime:RecognitionStagingApplicationRuntime,pool:Pool,ownerId:string){
+ const owner=readRecognitionStagingApplicationOwner(runtime,pool,ownerId);
+ if(!owner||!isRecognitionStagingApplicationRuntime(runtime,pool))throw deny();
+ const {email,pin,provider}=owner,release=readRecognitionStagingReleasePin(pin,pool,provider,ownerId,email);
+ if(!release)throw deny();
+ let byOwner=stagingAuthorities.get(runtime);if(!byOwner){byOwner=new Map();stagingAuthorities.set(runtime,byOwner);}
+ if(byOwner.has(ownerId))throw deny();const lanes=new Map<StatedLane,Authority>();
+ for(const lane of [...singleLanes,...pairLanes]){
+  const stage=Object.freeze({pin,email,binding:release.binding});
+  const profileDigest=recognitionDigest({purpose:'cashneuro-staging-stated-calculator/1',lane,ownerId,releaseBinding:release.binding,
+   rolePolicy:statedProfiles[lane].policy,certificate:release.certificate});
+  const resource=Object.freeze({lane,runtime,pool,provider,ownerId,stage,profileDigest,certificate:release.certificate});
+  lanes.set(lane,Object.freeze({resource,live:()=>{
+   const current=readRecognitionStagingApplicationOwner(runtime,pool,ownerId);
+   return !!current&&current.email===email&&current.pin===pin&&current.provider===provider&&!!readRecognitionStagingReleasePin(pin,pool,provider,ownerId,email);
+  }}));
+ }
+ byOwner.set(ownerId,lanes);
+}
+export async function requireStatedApplicationAccess(db:PoolClient,runtime:StatedApplicationRuntime,pool:Pool,ownerId:string,authorize?:(db:PoolClient)=>Promise<void>){
+ if(isRecognitionStagingApplicationRuntime(runtime,pool)){if(!authorize||!nextPublicationSessionGuard(authorize,ownerId))throw deny();return requireRecognitionStagingApplicationAccess(db,runtime,pool,ownerId,authorize);}
+ return requireDeterministicRecognitionAccess(db,runtime as RecognitionDeterministicRuntime,pool,ownerId);
+}
+export function statedApplicationResource(runtime:StatedApplicationRuntime,pool:Pool,ownerId:string,lane:StatedLane='single'){const a=authorityFor(runtime,ownerId,lane);
  return a&&a.resource.pool===pool&&a.resource.ownerId===ownerId&&a.live()?a.resource:null;}
-export function statedResourceForMarker(runtime:RecognitionDeterministicRuntime,pool:Pool,ownerId:string,marker:unknown){
+export function statedResourceForMarker(runtime:StatedApplicationRuntime,pool:Pool,ownerId:string,marker:unknown){
  if(typeof marker!=='string')return null;
  const matches=([...singleLanes,...pairLanes] as const).map(lane=>statedApplicationResource(runtime,pool,ownerId,lane)).filter(r=>!!r&&r.profileDigest===marker);
  return matches.length===1?matches[0]!:null;
 }
 export type StatedTurn=Readonly<{version:ReturnType<typeof purposeOf>}>;
-const turns=new WeakMap<StatedTurn,{resource:Resource;id:string;fetcher:typeof fetch;secret:{wire?:string;quote?:RecognitionDispatch;parent?:string;currentPair?:()=>boolean;consumed:boolean}}>;
-export function issueStatedTurn(resource:Resource,id:string){const a=table(resource.lane).get(resource.runtime);
- if(!a||resource!==a.resource||!a.live()||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(id))return null;
+const turns=new WeakMap<StatedTurn,{resource:Resource;id:string;fetcher?:typeof fetch;guardFetch:(endpoint:Parameters<typeof fetch>[0],options?:Parameters<typeof fetch>[1])=>Promise<void>;secret:{wire?:string;quote?:RecognitionDispatch;parent?:string;currentPair?:()=>boolean;consumed:boolean}}>;
+export function issueStatedTurn(resource:Resource,id:string,authorize?:(db:PoolClient)=>Promise<void>){const a=authorityFor(resource.runtime,resource.ownerId,resource.lane);
+ if(!a||resource!==a.resource||!a.live()||resource.stage&&(!authorize||!nextPublicationSessionGuard(authorize,resource.ownerId))||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(id))return null;
  const secret:{wire?:string;quote?:RecognitionDispatch;parent?:string;currentPair?:()=>boolean;consumed:boolean}={consumed:false};const ticket:StatedTurn=Object.freeze({version:purposeOf(resource.lane)});
- const fetcher:typeof fetch=async(endpoint,options)=>{
+ const guardFetch=async(endpoint:Parameters<typeof fetch>[0],options?:Parameters<typeof fetch>[1])=>{
   const body=options?.body;if(!a.live()||String(endpoint)!==resource.certificate.endpoint||typeof body!=='string'||secret.consumed||body!==secret.wire)throw deny();
   const quote=secret.quote;secret.consumed=true;delete secret.wire;delete secret.quote;
-  if(!quote||!await liveHeldSlot(resource,id,quote,secret.parent)||!a.live()||isStatedPairLane(resource.lane)&&secret.currentPair?.()!==true)throw deny();
-  const result=await a.interpret(body);
+  if(!quote||!await liveHeldSlot(resource,id,quote,secret.parent,authorize)||!a.live()||isStatedPairLane(resource.lane)&&secret.currentPair?.()!==true)throw deny();
+ };
+ const fetcher:typeof fetch|undefined=resource.stage?undefined:async(endpoint,options)=>{
+  const quote=secret.quote;await guardFetch(endpoint,options);
+  if(!quote||!a.interpret||typeof options?.body!=='string')throw deny();
+  const result=await a.interpret(options.body);
   if(result===null||typeof result!=='string'||Buffer.byteLength(result)>recognitionWire.bytePolicy.maxResponseBytes)throw deny();
   const completion=declaredStatedLane(resource.lane)?Buffer.byteLength(result):40;
   if(completion>quote.bound.outputTokens)throw deny();
   return Response.json({model:resource.certificate.model,choices:[{finish_reason:'stop',message:{role:'assistant',content:result}}],usage:{prompt_tokens:1200,completion_tokens:completion,total_tokens:1200+completion}});
  };
- turns.set(ticket,{resource,id,secret,fetcher});return ticket;
+ turns.set(ticket,{resource,id,secret,fetcher,guardFetch});return ticket;
 }
-export function readStatedTurn(t:StatedTurn,runtime:RecognitionDeterministicRuntime,pool:Pool,ownerId:string,id:string){const e=turns.get(t);
+export function readStatedTurn(t:StatedTurn,runtime:StatedApplicationRuntime,pool:Pool,ownerId:string,id:string){const e=turns.get(t);
  return e?.id===id&&e.resource===statedApplicationResource(runtime,pool,ownerId,e.resource.lane)?{resource:e.resource,fetcher:e.fetcher}:null;}
 export function armStatedTurn(t:StatedTurn,o:StatedCalculatorIntent,s:RecognitionExtractionSource,quote:RecognitionDispatch){const e=turns.get(t);
  if(!e||isStatedPairLane(e.resource.lane)||o.version!==statedProfiles[e.resource.lane].intentVersion||!statedIntentBelongsTo(o,s)||e.secret.consumed||e.secret.wire||e.id!==s.frame.requestId||
@@ -110,11 +150,25 @@ export function armStatedTurn(t:StatedTurn,o:StatedCalculatorIntent,s:Recognitio
  if(payload.original!==s.evidence.text||!same(payload.context,[])||!same(Object.keys(payload).sort(),['context','original','registry']))return false;
  // Check the actual quoted projection belongs to this offered owner before releasing a single byte to the interpreter.
  const surface=statedIntentSurface(o,s);
- if(!surface||!Object.hasOwn(payload.registry,'signatures')||!same(Object.keys(payload.registry.signatures),['calc:'+surface.operation]))return false;
- if(declaredStatedLane(e.resource.lane)&&quote.bound.outputTokens!==statedSingletonOutputBound(o,s))return false;
+ const registry=quote.representation==='registry-compact/1'?expandRecognitionRegistry(payload.registry):payload.registry;
+ if(!surface||!registry||typeof registry!=='object'||!Object.hasOwn(registry,'signatures')||!same(Object.keys(registry.signatures),['calc:'+surface.operation]))return false;
+ if(e.resource.stage?quote.bound.outputTokens!==statedReleaseOutputBound(e.resource):declaredStatedLane(e.resource.lane)&&quote.bound.outputTokens!==statedSingletonOutputBound(o,s))return false;
  e.secret.wire=wire;e.secret.quote=quote;return true;
 }
 
+/** Only the provider's private transport can use this guard. Before raw fetch
+ * it consumes the exact issued ticket and re-reads the committed native hold. */
+export function readStagingStatedPrimaryGate(t:StatedTurn,provider:AssistantProvider,q:RecognitionDispatch){
+ const e=turns.get(t),r=e?.resource;if(!e||!r?.stage||r.provider!==provider||e.secret.quote!==q||e.secret.consumed||q.basis.requestId!==e.id||
+  r!==statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane))return null;
+ const p=readRecognitionStagingReleasePin(r.stage.pin,r.pool,provider,r.ownerId,r.stage.email);
+ return p&&same(p.certificate,q.certificate)&&q.bound.outputTokens<=statedReleaseOutputBound(r)?Object.freeze({certificate:r.certificate,guardFetch:e.guardFetch}):null;
+}
+export function statedReleaseOutputBound(r:Resource){return Math.min(declaredOutputLimit,r.certificate.outputLimit);}
+export function statedInputCounter(r:Resource){
+ if(r.stage){const p=readRecognitionStagingReleasePin(r.stage.pin,r.pool,r.provider,r.ownerId,r.stage.email);if(!p)throw deny();return p.countTokens;}
+ return async(_body:string,wireDigest:string,c:RecognitionCertificate)=>({wireDigest,model:c.model,counterId:c.counterId,templateHash:c.templateHash,method:'certified_upper' as const,inputBound:statedFixtureInputBound});
+}
 export function armPairedStatedTurn(t:StatedTurn,token:StatedPairQuote,pair:StatedPair,s:RecognitionExtractionSource,basis:JsonObject){
  const e=turns.get(t),q=readStatedPairQuote(token,pair,s,basis);
  if(!e||!isStatedPairLane(e.resource.lane)||t.version!==purposeOf(e.resource.lane)||pair.version!==statedProfiles[e.resource.lane].version||!q||!same(q.certificate,e.resource.certificate)||e.secret.consumed||e.secret.wire||
@@ -138,8 +192,9 @@ const callDigest=(q:RecognitionDispatch)=>nextCallFingerprint({phase:'understand
  prompt:recognitionContract.promptHash,schema:recognitionContract.schemaHash,
  input:{wireDigest:q.wireDigest,profile:q.certificate.primaryProfileId,revision:q.certificate.revision}});
 /** A source quotation alone is not consent to dispatch. A distinct transaction must observe the actually committed native reservation with its matching body, frame, price, owner and live lease. */
-async function liveHeldSlot(r:Resource,id:string,q:RecognitionDispatch,parent?:string){const db=await r.pool.connect();let destroy=false;
+async function liveHeldSlot(r:Resource,id:string,q:RecognitionDispatch,parent?:string,authorize?:(db:PoolClient)=>Promise<void>){const db=await r.pool.connect();let destroy=false;
  try{await db.query('BEGIN');await db.query("SELECT set_config('app.user_id',$1,true),set_config('statement_timeout','3s',true)",[r.ownerId]);
+  if(r.stage)await requireStatedApplicationAccess(db,r.runtime,r.pool,r.ownerId,authorize);
   const row=(await db.query(`SELECT t.request,t.expected,t.state,t.execution_token IS NOT NULL AND t.execution_until>clock_timestamp() AS current_lease,
    i.state AS si,i.step,i.fingerprint,c.state AS cs,c.reserved_atoms::text AS held,c.project_id,c.quoted_model_version AS qm,c.quoted_input_tokens AS qi,c.quoted_output_tokens AS qo,
    a.workflow,a.receipt FROM finance.analyzer_task_request t JOIN finance.assistant_run a ON (t.user_id,t.id)=(a.user_id,a.request_id)
@@ -172,7 +227,7 @@ export async function verifyStatedCost(db:PoolClient,r:Resource,id:string,finger
   x.fingerprint!==fingerprint||x.attempts!==1||x.holds!==1||!x.same_period||x.project_id!==r.provider.policy.projectId||x.state!==(completed?'completed':'received')||
   x.usage_state!=='reported'||x.cs!=='settled'||x.model_version!==u.modelVersion||x.qm!==u.modelVersion||x.rm!==u.modelVersion||
   x.input_tokens!==u.inputTokens||x.output_tokens!==u.outputTokens||x.ri!==u.inputTokens||x.ro!==u.outputTokens||
-  x.qi!==statedFixtureInputBound||(declaredStatedLane(r.lane)?!(Number.isSafeInteger(x.qo)&&x.qo>32&&x.qo<=declaredOutputLimit&&u.outputTokens===Buffer.byteLength(call.value)):x.qo!==200)||x.qi<u.inputTokens||x.qo<u.outputTokens||!same(x.price,r.provider.policy.price)||
+  (r.stage?!(Number.isSafeInteger(x.qi)&&x.qi>0&&x.qi+x.qo<=r.certificate.contextLimit&&x.qo===statedReleaseOutputBound(r)):x.qi!==statedFixtureInputBound||(declaredStatedLane(r.lane)?!(Number.isSafeInteger(x.qo)&&x.qo>32&&x.qo<=declaredOutputLimit&&u.outputTokens===Buffer.byteLength(call.value)):x.qo!==200))||x.qi<u.inputTokens||x.qo<u.outputTokens||!same(x.price,r.provider.policy.price)||
   x.held!==tokenCost(r.certificate.price,x.qi,x.qo).toString()||x.actual!==tokenCost(r.certificate.price,u.inputTokens,u.outputTokens).toString())return false;
  const units=(await db.query(`SELECT u.*,u.anchor_at=i.anchor_at AND u.period_start=i.period_start AS same_period FROM commerce.analyzer_usage u
   JOIN commerce.analyzer_request i USING(user_id,request_id) WHERE u.user_id=$1 AND u.request_id=$2`,[r.ownerId,id])).rows;
@@ -198,8 +253,8 @@ export function statedSingletonOutputBound(o:StatedCalculatorIntent,s:Recognitio
  const needed=declaredRowsOutputBound([row]);return needed<=declaredOutputLimit?needed:null;
 }
 async function exactDeclaredQuoteHold(db:PoolClient,r:Resource,id:string,q:RecognitionDispatch){
- const held=await db.query("SELECT quoted_output_tokens AS output FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step='assistant_0'",[r.ownerId,id]);
- return held.rowCount===1&&held.rows[0].output===q.bound.outputTokens;
+ const held=await db.query("SELECT quoted_output_tokens AS output,quoted_input_tokens AS input FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step='assistant_0'",[r.ownerId,id]);
+ return held.rowCount===1&&held.rows[0].output===q.bound.outputTokens&&(!r.stage||held.rows[0].input===q.bound.inputTokens);
 }
 /** Rebuild the original single-owner C07 quote and C04 binding from the current local catalogue.
  * No dispatch, callback or reservation occurs. Only a response for that exact wire and unchanged source yields the same real calculation. */
@@ -215,9 +270,9 @@ export async function recheckStatedCalculation(db:PoolClient,r:Resource,frame:Re
    const report=answer.report;if(answer.calculation||!report||report.version!=='cashneuro-report/1'||report.sections.length!==2)return false;
    const o=offerStatedPair(source,basis,budget,statedProfiles[r.lane].policy);if(!o)return false;
    const tok=await quoteStatedPair(o,source,basis,r.certificate,deadline,{now:()=>performance.now(),current:async()=>r===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane),
-    countTokens:async(_b,wireDigest,c)=>({wireDigest,model:c.model,counterId:c.counterId,templateHash:c.templateHash,method:'certified_upper',inputBound:statedFixtureInputBound})});
+    countTokens:statedInputCounter(r)},r.stage?statedReleaseOutputBound(r):undefined,undefined,r.stage?'staging':'test');
    const q=tok&&readStatedPairQuote(tok,o,source,basis);if(!tok||!q||call.fingerprint!==callDigest(q))return false;
-   if(declaredStatedLane(r.lane)&&!await exactDeclaredQuoteHold(db,r,frame.requestId,q))return false;
+   if((r.stage||declaredStatedLane(r.lane))&&!await exactDeclaredQuoteHold(db,r,frame.requestId,q))return false;
    const check=admitStatedPairReply(tok,o,source,basis,call.value,budget),rows=check&&readCheckedStatedPair(check,o,source,basis);
    return !!rows&&rows.length===2&&rows.every((p,i)=>{const entry=report.sections[i];
     return !!entry&&entry.index===i+1&&!!entry.calculation&&!entry.error&&!entry.answer&&p.node.id==='part-'+(i+1)&&!!p.node.parameters&&
@@ -227,11 +282,11 @@ export async function recheckStatedCalculation(db:PoolClient,r:Resource,frame:Re
   const o=offerStatedCalculatorIntent(source,basis,budget,statedProfiles[r.lane].policy);if(!o||o.owner!==answer.calculation.kind)return false;
   const qb={...frame,contextDigest:recognitionDigest([])},p=projectRecognition({candidates:[o.candidate],complete:true},qb,[],recognitionWire.bytePolicy.semanticMaxRequestBytes);
   if(p.status!=='projection_ready')return false;
-  const quote=await prepareRecognitionDispatch({original,context:[],projection:p.projection,basis:qb,deploymentScope:'test',primaryProfileId:r.certificate.primaryProfileId,
-   requiredFeatures:[],maxOutputTokens:declaredStatedLane(r.lane)?statedSingletonOutputBound(o,source)??0:200,deadline,tailMs:2000},r.certificate,{now:()=>performance.now(),current:async()=>r===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane),
-   countTokens:async(_b,wireDigest,c)=>({wireDigest,model:c.model,counterId:c.counterId,templateHash:c.templateHash,method:'certified_upper',inputBound:statedFixtureInputBound})});
+  const quote=await prepareRecognitionDispatch({original,context:[],projection:p.projection,basis:qb,deploymentScope:r.stage?'staging':'test',primaryProfileId:r.certificate.primaryProfileId,
+   requiredFeatures:[],maxOutputTokens:r.stage?statedReleaseOutputBound(r):declaredStatedLane(r.lane)?statedSingletonOutputBound(o,source)??0:200,deadline,tailMs:2000},r.certificate,{now:()=>performance.now(),current:async()=>r===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane),
+   countTokens:statedInputCounter(r)});
   if(quote.status!=='ready'||call.fingerprint!==callDigest(quote.quote))return false;
-  if(declaredStatedLane(r.lane)&&!await exactDeclaredQuoteHold(db,r,frame.requestId,quote.quote))return false;
+  if((r.stage||declaredStatedLane(r.lane))&&!await exactDeclaredQuoteHold(db,r,frame.requestId,quote.quote))return false;
   const d=partitionRecognitionQuotedReply(call.value,quote.quote,p.projection,budget,()=>o.owner),proof=admitStatedCalculatorIntent(o,d,p.projection,source,basis,budget);
   return !!proof?.node.parameters&&proof.node.proof==='model_only'&&same(answer.calculation,invokeRecognitionCalculator(recognitionExecutionKey(proof.node),'registered',proof.node.parameters,budget));
  }finally{retireRecognitionExtractionSource(source);}

@@ -6,7 +6,10 @@ import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts
 import type { AssistantModel } from './assistant-workflow.ts';
 import { assistantWorkflowVersion } from './assistant-workflow.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
-import { createCloudAssistantModel } from './assistant-transport.ts';
+import { createCloudAssistantModel,callRecognitionPrimary } from './assistant-transport.ts';
+import type {StatedTurn} from './analyzer-recognition-stated-application.ts';
+import type {RecognitionDispatch} from './analyzer-recognition-dispatch.ts';
+import type {AssistantJournal} from './assistant-workflow.ts';
 import { BenchmarkFailure,candidates,deepSeekStrongPilotProfile } from './benchmark-transport.ts';
 import {admitStrongPilot,createStrongSyntheticModel, strongPilotCatalogInspector} from './analyzer-next-strong-pilot.ts';
 import { costPolicy } from './analyzer-cost.ts';
@@ -27,6 +30,18 @@ export type AssistantProvider = { readonly pool: Pool; readonly environment: 'te
  acceptanceWorkspace?(db:PoolClient,userId:string):Promise<AcceptanceWorkspace|null|undefined>;
  forAcceptanceRequest?(db:PoolClient,userId:string,run:string,body:unknown):Promise<AssistantProvider>; };
 const providers = new WeakSet<object>();
+/** Public facts of the original credential-backed Staging provider. Acceptance
+ * overrides and test providers are never members. No keys or send function. */
+const stagingRecognitionProfiles=new WeakMap<AssistantProvider,Readonly<{sourceSha256:string;modelMetadataSha256:string;model:string;allowedEmails:readonly string[];tariffCheckedAt:string;maxContextTokens:number;maxOutputTokens:number}>>();
+export function stagingRecognitionProviderProfile(provider:AssistantProvider){return stagingRecognitionProfiles.get(provider)??null;}
+// Credentials never leave this closure. Test factories, acceptance wrappers
+// and arbitrarily supplied fetchers cannot be substituted at call time.
+const stagingRecognitionPrimary=new WeakMap<AssistantProvider,(ticket:StatedTurn,quote:RecognitionDispatch,journal:AssistantJournal)=>ReturnType<typeof callRecognitionPrimary>>();
+export async function callStagingRecognitionPrimary(provider:AssistantProvider,ticket:StatedTurn,quote:RecognitionDispatch,journal:AssistantJournal){
+ const send=stagingRecognitionPrimary.get(provider);if(!send)throw new AssistantError('ASSISTANT_MODEL_CHANGED');return send(ticket,quote,journal);
+}
+
+
 export class AssistantModelAdmissionError extends AssistantError {
   readonly diagnostic: unknown;
   constructor(diagnostic: unknown) { super('ASSISTANT_MODEL_CHANGED'); this.diagnostic=diagnostic; }
@@ -237,6 +252,22 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     },
     binding:{workflow:assistantWorkflowVersion,plan:assistantVersion,sourceSha256,modelMetadataSha256:modelAdmission?.actualHash??settings.modelMetadataSha256,modelAdmission:modelAdmission??null,
       bound:model.bound,cost:settings.cost,admission:settings.admission,...(settings.monthly ? { monthly: settings.monthly } : { maximumCalls:settings.maximumCalls,expiresAt:settings.expiresAt,tariffCheckedAt:settings.tariffCheckedAt })},
+  });
+  // Legacy monthly settings can tolerate an unversioned card change. The new
+  // signed recognition release cannot: it needs the exact fresh metadata pin,
+  // no configured strong model, bounded project and separate shared owner cap.
+  if(weakReadiness==='ready'&&strongReadiness==='disabled'&&modelAdmission?.hashMatches===true&&modelAdmission.limitsMatch===true)
+   stagingRecognitionProfiles.set(provider,Object.freeze({sourceSha256,modelMetadataSha256:settings.modelMetadataSha256,model:model.bound.modelVersion,
+    allowedEmails:Object.freeze([...settings.allowedEmails]),tariffCheckedAt:settings.tariffCheckedAt,maxContextTokens:Math.min(candidates['cloud-oss'].contextTokens,model.bound.inputTokens),maxOutputTokens:model.bound.outputTokens}));
+  if(stagingRecognitionProfiles.has(provider))stagingRecognitionPrimary.set(provider,async(ticket,quote,journal)=>{
+   const {readStagingStatedPrimaryGate}=await import('./analyzer-recognition-stated-application.ts');
+   const gate=readStagingStatedPrimaryGate(ticket,provider,quote);
+   if(!gate)throw new AssistantError('ASSISTANT_MODEL_CHANGED');
+   // The exact committed native hold, current owner and release are checked
+   // after durable reserve and before the original credential-backed fetch.
+   return callRecognitionPrimary(credentials,async(endpoint,options)=>{
+    await gate.guardFetch(endpoint,options);return fetcher(endpoint,options);
+   },gate.certificate,quote,journal,'allow');
   });
   providers.add(provider);return provider;
 }

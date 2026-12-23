@@ -65,7 +65,7 @@ const requestHeaders=new Set(['accept','content-type','content-length','origin',
  * component. Browser, normal API listener and Postgres are physically local.
  * No headers conveying extra authority and no synthetic responses on API
  * success. The only locally emitted statuses are transport rejection. */
-export async function openPilotBrowserSocket(port:number,backendPort:number,distribution:Awaited<ReturnType<typeof inspectPilotBrowserDistribution>>){
+export async function openPilotBrowserSocket(port:number,backendPort:number,distribution:Awaited<ReturnType<typeof inspectPilotBrowserDistribution>>,policy?:Readonly<{structuredPreviewOnly:true}>){
  const origin=pilotLoopbackOrigin(port),authority=new URL(origin).host;
  const backendAuthority=new URL(pilotLoopbackOrigin(backendPort)).host;
  if(backendPort===port)throw Error('PILOT_BROWSER_SOCKET_COLLISION');
@@ -75,7 +75,7 @@ export async function openPilotBrowserSocket(port:number,backendPort:number,dist
   const fail=(status:number)=>{if(res.headersSent){res.destroy();return;}res.writeHead(status,{'cache-control':'no-store'});res.end();};
   if(req.headers.host!==authority||req.headers.origin!==undefined&&req.headers.origin!==origin){fail(403);return;}
   if(distribution.staticAsset(req,res))return;
-  if(!req.url||!(req.method==='GET'?readPaths.has(req.url):req.method==='POST'&&postPaths.has(req.url))){
+  if(!req.url||!(req.method==='GET'?readPaths.has(req.url):req.method==='POST'&&(postPaths.has(req.url)||policy?.structuredPreviewOnly===true&&req.url==='/finance/analyzer-propose'))){
    if(req.url&&/^\/[a-z0-9/-]{1,80}$/u.test(req.url)&&denied.size<16)denied.add(req.url);fail(404);return;
   }
   if(!active){fail(503);return;}

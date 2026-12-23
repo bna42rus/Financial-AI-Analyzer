@@ -34,13 +34,23 @@ import { isCloudTaskProvider } from './analyzer-task-provider.ts';
 import {assertRecognitionLocalComposition,matchesRecognitionLocalPool} from './analyzer-recognition-local-policy.ts';
 import {recognitionApplicationVersion,isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess} from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import type {RecognitionStagingApplicationRuntime} from './analyzer-recognition-staging-application-runtime.ts';
+import {nativeSharedMonthlyAiCostVersion} from './analyzer-native-shared-monthly-cost.ts';
 import type { RecognitionHttpTestRuntime } from './analyzer-recognition-engine.ts';
 
 import {accountLegal,recordLegal} from './launch-legal.ts';
 import {cancelAccessCheckout,checkoutAccountState,disableAutoRenewal,firstCheckoutState,quoteAccess,startAccessCheckout,startFirstCheckout,disableFirstAutoRenewal,syncAccessCheckout} from './access-checkout.ts';
 
-export async function createServer(config: Config, recognitionTestRuntime?: RecognitionHttpTestRuntime,deterministicRuntime?:RecognitionDeterministicRuntime) {
+export async function createServer(config: Config, recognitionTestRuntime?: RecognitionHttpTestRuntime,deterministicRuntime?:RecognitionDeterministicRuntime,stagingRuntime?:RecognitionStagingApplicationRuntime) {
   if (config.assistantProvider && (config.profile !== 'finance' || !['test','staging'].includes(config.environment) || !isAssistantProvider(config.assistantProvider) || config.environment !== config.assistantProvider.environment || config.assistantProvider.pool !== config.pool || config.taskProvider || config.yandexAnalyzer || config.analyzerAdapter)) throw new Error('Assistant provider requires explicit matching acceptance configuration');
+  const stagingApi=stagingRuntime&&await import('./analyzer-recognition-staging-application-runtime.ts');
+  if(stagingRuntime&&(!stagingApi?.matchesRecognitionStagingApplicationMount(stagingRuntime,config)||config.environment!=='staging'||config.profile!=='finance'||
+    !config.assistantProvider||config.assistantProvider.policy.sharedCustomerMonthlyCost!==nativeSharedMonthlyAiCostVersion||recognitionTestRuntime||deterministicRuntime||
+    config.analyzerNextEmails||config.analyzerNextAll))throw new Error('ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED');
+  // A shared release policy without its separate runtime must not silently
+  // enter an earlier multi-call analyzer or acceptance override.
+  if(!stagingRuntime&&config.environment==='staging'&&config.assistantProvider?.policy.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion)
+   throw new Error('ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED');
   const nextEmails=validateNextConfiguration(config.analyzerNextEmails,config.profile,config.environment,config.assistantProvider,config.analyzerNextAll??false);
   if (recognitionTestRuntime && (config.profile !== 'finance' || config.environment !== 'test' ||
       !config.assistantProvider || !nextEmails?.length || config.analyzerNextAll)) throw new Error('ANALYZER_RECOGNITION_TEST_CONFIGURATION_DENIED');
@@ -51,7 +61,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
       throw new Error('ANALYZER_DETERMINISTIC_CONFIGURATION_DENIED');
   }
   const candidateRuntime=deterministicRuntime&&(isSyntheticRecognitionCandidateRuntime(deterministicRuntime)||deterministicRuntime.version===recognitionApplicationVersion)?deterministicRuntime:undefined;
-  const recognitionEngine = recognitionTestRuntime||deterministicRuntime ? await import('./analyzer-recognition-engine.ts') : null;
+  const recognitionEngine = recognitionTestRuntime||deterministicRuntime||stagingRuntime ? await import('./analyzer-recognition-engine.ts') : null;
   const recognitionTranscript = config.profile==='finance' ? await import('./analyzer-recognition-transcript-state.ts') : null;
   if (recognitionTestRuntime) recognitionEngine!.validateRecognitionHttpTestRuntime(recognitionTestRuntime!, config.assistantProvider!);
   const allStagingAnalyzer=config.environment==='staging'&&config.analyzerNextAll===true;
@@ -363,8 +373,17 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         if(request.url.includes('?')||!methodAllowed)throw new HttpError(404,'NOT_FOUND');
         const s=await current(auth,request);if(!s||!s.user.emailVerified)throw new HttpError(401,'AUTH_REQUIRED');
         const candidateSurface=candidateRuntime&&(path.startsWith('/finance/analyzer')||path==='/finance/assistant-profile')?candidateRuntime:undefined;
+        if(stagingRuntime&&stagingApi&&(path.startsWith('/finance/analyzer')||path==='/finance/assistant-profile')){
+          if(['/finance/analyzer-query','/finance/analyzer-propose','/finance/analyzer-answer-rows'].includes(path))throw new HttpError(503,'AI_UNAVAILABLE');
+          await db.query("SELECT set_config('app.user_id',$1,true)",[s.user.id]);
+          const stageOwner=stagingApi.readRecognitionStagingApplicationOwner(stagingRuntime,config.pool,s.user.id);
+          if(!stageOwner||stageOwner.provider!==config.assistantProvider||stageOwner.email!==s.user.email)throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+          const {withNextPublicationSession}=await import('./analyzer-next-session-latch.ts');
+          await stagingApi.requireRecognitionStagingApplicationAccess(db,stagingRuntime,config.pool,s.user.id,withNextPublicationSession(async()=>{},s.user.id,s.session.id));
+        }
         if(candidateSurface){
-          if(['/finance/analyzer-query','/finance/analyzer-propose','/finance/analyzer-answer-rows'].includes(path))
+          if(['/finance/analyzer-query','/finance/analyzer-answer-rows'].includes(path)||
+            path==='/finance/analyzer-propose'&&candidateSurface.version!==recognitionApplicationVersion)
             throw new HttpError(503,'AI_UNAVAILABLE');
           await db.query("SELECT set_config('app.user_id',$1,true)",[s.user.id]);
           await requireDeterministicRecognitionAccess(db,candidateSurface,config.pool,s.user.id);
@@ -381,7 +400,7 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
           const acceptanceRun=request.headers['x-cashneuro-acceptance-run'];
           let selectedProvider=config.assistantProvider;
           if(acceptanceRun!==undefined){
-            if(config.environment!=='staging'||!nextSelected||typeof acceptanceRun!=='string'||
+            if(stagingRuntime||config.environment!=='staging'||!nextSelected||typeof acceptanceRun!=='string'||
                !selectedProvider?.forAcceptanceRequest)throw new HttpError(403,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');
             try{selectedProvider=await selectedProvider.forAcceptanceRequest(db,s.user.id,acceptanceRun,request.body);}
             catch{throw new HttpError(403,'STAGING_ACCEPTANCE_AUTHORIZATION_DENIED');}
@@ -393,12 +412,14 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
             if(!session||!session.user.emailVerified||session.user.id!==s.user.id||session.user.email!==s.user.email||
                nextSelected&&session.session.id!==s.session.id)throw new HttpError(401,'AUTH_REQUIRED');
             if(config.assistantProvider&&!(await analyzerAccess(connection,session.user.id,session.user.email,config.assistantProvider,allStagingAnalyzer)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
-            if(nextSelected&&!deterministicRuntime&&!nextAccountEnabled(session.user.email,nextEmails,config.analyzerNextAll===true))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+            if(nextSelected&&!deterministicRuntime&&!stagingRuntime&&!nextAccountEnabled(session.user.email,nextEmails,config.analyzerNextAll===true))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
           };
           const authorize=nextSelected
             ?(await import('./analyzer-next-session-latch.ts')).withNextPublicationSession(authorizeRequest,s.user.id,s.session.id)
             :authorizeRequest;
-          const result=deterministicRuntime
+          const result=stagingRuntime
+            ?await recognitionEngine!.executeStagingRecognitionHttpRequest(config.pool,s.user.id,request.body,stagingRuntime,config.wrappingKey,authorize)
+            :deterministicRuntime
             ?await recognitionEngine!.executeDeterministicRecognitionHttpRequest(config.pool,s.user.id,request.body,deterministicRuntime,config.wrappingKey,authorize)
             :recognitionEngine
             ?await recognitionEngine.executeRecognitionHttpRequest(config.pool,s.user.id,request.body,selectedProvider!,config.wrappingKey,authorize,recognitionTestRuntime!)
@@ -421,10 +442,11 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         else if(path==='/finance/analyzer-state'){
           const transcript=await analyzer!.analyzerState(db,s.user.id,request.body,!!tasks||!!config.analyzerAdapter||!!config.yandexAnalyzer?.transport.allowed(s.user.email),!!tasks||!!config.yandexAnalyzer);
           const safeTranscript=recognitionTranscript?await recognitionTranscript.projectRecognitionTranscript(
-            db,s.user.id,lockedWorkspace,transcript,config.wrappingKey,isRecognitionDeterministicRuntime(deterministicRuntime,config.pool)||!!recognitionTestRuntime&&nextAccountEnabled(s.user.email,nextEmails,false),config.assistantProvider,recognitionTestRuntime?.expenseLoanFixture,recognitionTestRuntime?.purchaseAmountFixture,!!deterministicRuntime,
+            db,s.user.id,lockedWorkspace,transcript,config.wrappingKey,!!stagingRuntime||isRecognitionDeterministicRuntime(deterministicRuntime,config.pool)||!!recognitionTestRuntime&&nextAccountEnabled(s.user.email,nextEmails,false),config.assistantProvider,recognitionTestRuntime?.expenseLoanFixture,recognitionTestRuntime?.purchaseAmountFixture,!!deterministicRuntime,
             {...(recognitionTestRuntime?.writeOwnedChoiceClarification?{previewSessionId:s.session.id}:{}),readSyntheticLoanTerms:recognitionTestRuntime?.writeLoanTermsClarification,readProtectedLedgerViews:recognitionTestRuntime?.writeProtectedLedgerViews},
             candidateSurface?recognitionDeterministicRequestBinding(candidateSurface):undefined,
-            deterministicRuntime?{runtime:deterministicRuntime,pool:config.pool,sessionId:s.session.id}:undefined):transcript;
+            deterministicRuntime?{runtime:deterministicRuntime,pool:config.pool,sessionId:s.session.id}:undefined,
+            stagingRuntime?{runtime:stagingRuntime,pool:config.pool,sessionId:s.session.id}:undefined):transcript;
           if(recognitionTestRuntime?.writeProtectedLedgerViews){
             const {requireCurrentOwnedPublicationSession}=await import('./analyzer-next-session-latch.ts');
             await requireCurrentOwnedPublicationSession(db,{ownerId:s.user.id,sessionId:s.session.id});
@@ -435,7 +457,9 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         }
         else if(path==='/finance/analyzer-chat')result=await analyzer!.analyzerChat(db,s.user.id,request.body);
         else if(path==='/finance/analyzer-query')result=await analyzer!.analyzerQuery(db,s.user.id,request.body,config.analyzerAdapter,config.yandexAnalyzer,s.user.email);
-        else if(path==='/finance/analyzer-propose')result=await analyzer!.analyzerPropose(db,s.user.id,request.body);
+        else if(path==='/finance/analyzer-propose')result=candidateSurface?.version===recognitionApplicationVersion?
+          await (await import('./analyzer-recognition-structured-preview-http.ts')).recognitionStructuredCataloguePropose(db,s.user.id,request.body,candidateSurface,config.pool,config.wrappingKey,s.session.id):
+          await analyzer!.analyzerPropose(db,s.user.id,request.body);
         else if(path==='/finance/overview')result=await overview!.queryOverview(db,s.user.id,request.body);
         else if(path==='/finance/overview-views')result=await overview!.overviewViews(db,s.user.id);
         else if(path==='/finance/budgets')result=await budgets!.queryBudgets(db,s.user.id,request.body);
@@ -463,6 +487,14 @@ export async function createServer(config: Config, recognitionTestRuntime?: Reco
         else if(path==='/finance/imports')result=await importIngestion!.importHistory(db,s.user.id,request.method==='GET'?{}:request.body);
         else if(path==='/finance/edit')result=await finance.editFinance(db,s.user.id,request.body);
         else result=await finance.queryHistory(db,s.user.id,(await finance.prepareFinance(db,s.user.id)).generation,path==='/finance/history'?{}:request.body);
+        if(stagingRuntime&&stagingApi&&(path.startsWith('/finance/analyzer')||path==='/finance/assistant-profile')){
+          if(['/finance/analyzer-query','/finance/analyzer-propose','/finance/analyzer-answer-rows'].includes(path))throw new HttpError(503,'AI_UNAVAILABLE');
+          await db.query("SELECT set_config('app.user_id',$1,true)",[s.user.id]);
+          const stageOwner=stagingApi.readRecognitionStagingApplicationOwner(stagingRuntime,config.pool,s.user.id);
+          if(!stageOwner||stageOwner.provider!==config.assistantProvider||stageOwner.email!==s.user.email)throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+          const {withNextPublicationSession}=await import('./analyzer-next-session-latch.ts');
+          await stagingApi.requireRecognitionStagingApplicationAccess(db,stagingRuntime,config.pool,s.user.id,withNextPublicationSession(async()=>{},s.user.id,s.session.id));
+        }
         if(candidateSurface){
           await requireDeterministicRecognitionAccess(db,candidateSurface,config.pool,s.user.id);
           if(path==='/finance/analyzer-state'){

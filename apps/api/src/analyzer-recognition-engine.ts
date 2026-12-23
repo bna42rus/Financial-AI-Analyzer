@@ -670,6 +670,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     const {executeRecognitionOwnedChoiceHttp}=await import('./analyzer-recognition-owned-choice-http.ts');
     return executeRecognitionOwnedChoiceHttp(context,context.ownedChoice,deadline,beforePublication,captureStage);
   }
+  if(context.goalAdvice){
+    if(!application||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
+    const {executeRecognitionGoalAdviceHttp}=await import('./analyzer-recognition-goal-advice-http.ts');
+    return executeRecognitionGoalAdviceHttp(context,deadline,deploymentScope,beforePublication,captureStage);
+  }
   if(context.loanTermsC10){
     if(runtime.writeLoanTermsClarification!==true||runtime.certificate!==null)throw new HttpError(409,'AI_STATE_CHANGED');
     const {executeRecognitionLoanTermsHttp}=await import('./analyzer-recognition-loan-terms-http.ts');
@@ -819,6 +824,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   const ports: RecognitionCoordinatorPorts<object> = {
     now: () => performance.now(),
     ...(paired&&stated?{scopedPair:{
+      ...(deploymentScope==='staging'?{deploymentScope:'staging' as const}:{}),
       active:()=>source&&pairOffer&&livePair()?{pair:pairOffer,source}:null,
       arm:q=>{if(!source||!pairOffer||!armPairedStatedTurn(stated,q,pairOffer,source,context.basis))return false;pairQuote=q;return true;},
       bound:check=>{if(!source||!pairOffer||!dispatched||!pairQuote)return null;
@@ -1261,7 +1267,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       const one=[style,glossaryProjection,deposit,mockProof].filter(Boolean).length===1;
       if(one&&style)return style;
       if(one&&glossaryProjection)return glossaryProjection;
-      const outputBound=!!singleProfile&&singleProfile.policy!=='original'&&source&&statedOffer?statedSingletonOutputBound(statedOffer,source):null;
+      const outputBound=!!singleProfile&&singleProfile.policy!=='original'&&source&&statedOffer?deploymentScope==='staging'&&certificate?Math.min(declaredOutputLimit,certificate.outputLimit):statedSingletonOutputBound(statedOffer,source):null;
       const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit)&&
         (!singleProfile||singleProfile.policy==='original'||outputBound!==null);
       return { candidates:[statedOffer&&liveStated()?statedOffer.candidate:deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
@@ -1645,7 +1651,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   };
   const result = await coordinateRecognitionTurn({ requestId, original, basis: context.basis,
     certificate, deploymentScope, primaryProfileId: certificate?.primaryProfileId ?? 'no-model',
-    deadline, tailMs: 2000, maxOutputTokens: declaredStatedPurpose(stated?.version)?declaredOutputLimit:200 }, ports);
+    deadline, tailMs: 2000, maxOutputTokens: deploymentScope==='staging'&&certificate?Math.min(declaredOutputLimit,certificate.outputLimit):declaredStatedPurpose(stated?.version)?declaredOutputLimit:200 }, ports);
   if(statedMoneyRefusal)throw new HttpError(409,statedMoneyRefusal);
   if (result.status !== 'committed') throw new HttpError(409,
     result.status === 'blocked' ? blockedStatus(result.detail) : 'AI_STATE_CHANGED');
@@ -1663,15 +1669,26 @@ const applicationExecution:ExecutionRuntime=Object.freeze({...deterministicExecu
  * not select this callable without separately issued composition authority. */
 /** Called only after source qualification by the ordinary application route. Re-proves on the actual locked frame. */
 export async function runStatedRecognitionApplication(pool:StoreArgs[0],userId:StoreArgs[1],q:Parameters<typeof runNextRecognitionPublicationRequest>[2],
- runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5],lane:import('./analyzer-recognition-stated-application.ts').StatedLane='single'){
+ runtime:import('./analyzer-recognition-stated-application.ts').StatedApplicationRuntime,key:StoreArgs[4],authorize:StoreArgs[5],lane:import('./analyzer-recognition-stated-application.ts').StatedLane='single'){
  const a=await import('./analyzer-recognition-stated-application.ts'),r=a.statedApplicationResource(runtime,pool,userId,lane);
  const id=typeof q==='object'&&q&&Object.getOwnPropertyDescriptor(q,'id')?.value;
- const t=r&&typeof id==='string'&&a.issueStatedTurn(r,id),v=t&&a.readStatedTurn(t,runtime,pool,userId,id);
+ const t=r&&typeof id==='string'&&a.issueStatedTurn(r,id,authorize),v=t&&a.readStatedTurn(t,runtime,pool,userId,id);
  if(!r||!t||!v)throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
- const countTokens:Runtime['countTokens']=async(_body,wireDigest,active)=>({wireDigest,model:active.model,counterId:active.counterId,templateHash:active.templateHash,method:'certified_upper',inputBound:a.statedFixtureInputBound});
+ const countTokens:Runtime['countTokens']=a.statedInputCounter(r);
  return runNextRecognitionPublicationRequest(pool,userId,q,r.provider,key,authorize,{certificate:r.certificate,fetcher:v.fetcher,
-  credentials:{apiKey:'synthetic-local-stated-no-credential'},statedApplication:{runtime,ticket:t}},
-  context=>executeTurn(context,{certificate:r.certificate,countTokens},performance.now()+45000,undefined,'test',t));
+  credentials:r.stage?undefined:{apiKey:'synthetic-local-stated-no-credential'},statedApplication:{runtime,ticket:t}},
+  context=>executeTurn(context,{certificate:r.certificate,countTokens},performance.now()+45000,undefined,r.stage?'staging':'test',t));
+}
+/** Model-only staged serving adapter. Exact local native work is deliberately
+ * not sent to the model. Until its separate staged native runtime is mounted,
+ * an unqualified turn is refused, never routed to an older model/parser. */
+export async function executeStagingRecognitionHttpRequest(pool:StoreArgs[0],userId:StoreArgs[1],value:StoreArgs[2],
+ runtime:import('./analyzer-recognition-staging-application-runtime.ts').RecognitionStagingApplicationRuntime,key:StoreArgs[4],authorize:StoreArgs[5]){
+ const stage=await import('./analyzer-recognition-staging-application-runtime.ts');
+ if(!stage.isRecognitionStagingApplicationRuntime(runtime,pool)||!stage.readRecognitionStagingApplicationOwner(runtime,pool,userId))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
+ const result=await (await import('./analyzer-recognition-application-semantic-http.ts')).tryApplicationSemanticTask(pool,userId,value,runtime,key,authorize);
+ if(!result)throw new HttpError(409,'ANALYZER_STAGING_NATIVE_ROUTE_UNAVAILABLE');
+ return result;
 }
 export async function executeDeterministicRecognitionHttpRequest(
  pool:StoreArgs[0],userId:StoreArgs[1],value:StoreArgs[2],runtime:RecognitionDeterministicRuntime,key:StoreArgs[4],authorize:StoreArgs[5],

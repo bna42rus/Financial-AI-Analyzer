@@ -12,7 +12,7 @@ test('same old seed and exact single-turn proved owner admit only diagnostic, ne
  const turns=f.scenarios.flatMap(s=>s.turns.map((expected,i)=>({caseId:f.id+'/'+s.id,turn:i+1,fixture:f,scenario:s,expected,probeRequired:false})));
  const observed=turns.map(summarizePublicSpecialPreviewTurn),admitted=observed.filter(a=>a.admission==='SUBMIT_ORIGINAL_FRESH_CHAT_DIAGNOSTIC');
  assert.equal(admitted.length,15);
- assert.ok(admitted.every(a=>a.originalProposalOracle&&a.blockers.includes('ORIGINAL_STRUCTURED_PROPOSAL_ORACLE_REQUIRED')&&a.blockers.includes('ORIGINAL_FRESH_CHAT_HAS_NO_SIGNED_PARENT')));
+ assert.ok(admitted.every(a=>a.originalProposalOracle&&a.blockers.includes('ORIGINAL_STRUCTURED_PROPOSAL_ORACLE_REQUIRED')&&a.blockers.includes('STRUCTURED_STOCK_PREVIEW_VERIFICATION_REQUIRED')&&!a.blockers.includes('ORIGINAL_FRESH_CHAT_HAS_NO_SIGNED_PARENT')));
  for(const [i,t] of turns.entries()){
   assert.equal(observed[i]!.fixtureSha256,f.sha256);assert.equal(observed[i]!.sourceDigest,recognitionDigest(t.expected.text));assert.equal(observed[i]!.oracleDigest,recognitionDigest(t.expected));
   assert.equal(observed[i]!.caseGrade,'NOT_RUN');assert.equal(observed[i]!.originalAssertionsCredited,0);

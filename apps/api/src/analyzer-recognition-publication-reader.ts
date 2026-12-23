@@ -1,6 +1,10 @@
 import {recognitionApplicationRelationSelectionView} from './analyzer-recognition-read-contract.ts';
 import type {RelationSelectionKind} from './analyzer-recognition-relation-selection-source.ts';
-import {isCataloguePreviewVersion,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
+import {recognitionStructuredCataloguePreview,recognitionStructuredCataloguePlaceholder,isCataloguePreviewVersion,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
+import {recognitionGoalAdvicePublicationVersion,validGoalAdviceExpected} from './analyzer-recognition-read-contract.ts';
+import type {GoalAdviceRecord} from './analyzer-recognition-goal-advice-c10.ts';
+import type {GoalAdviceDraft} from './analyzer-recognition-goal-multi-draft.ts';
+import {recognitionGoalMultiDraftVersion} from './analyzer-recognition-goal-multi-draft.ts';
 import {currentFormulaMoneyPublication} from './analyzer-recognition-formula-publication-policy.ts';
 import {cadenceInvariantDepositRate,stagedSectionDeposit,unspecifiedArchivedSectionDeposit} from './analyzer-recognition-section-deposit-cadence.ts';
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
@@ -81,7 +85,7 @@ import {isApplicationOperationListExpected,ownedChoiceMarked,validOwnedChoiceExp
  buildOwnedChoiceDraft,issueOwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
 import {coordinatedLedgerChoiceQuestionNotice} from './analyzer-recognition-coordinated-ledger-choice-record.ts';
 import type {OwnedChoiceRecord,RecognitionOwnedChoiceParent,OwnedChoiceExecutionProof,OwnedChoiceResolution,OwnedLedgerStandalone} from './analyzer-recognition-owned-choice.ts';
-type PublishedResult={proposalPreview?:import('./analyzer-recognition-proposal-output.ts').RecognitionPreviewRecord;ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
+type PublishedResult={goalAdvice?:GoalAdviceRecord;proposalPreview?:import('./analyzer-recognition-proposal-output.ts').RecognitionPreviewRecord;ownedChoice?:OwnedChoiceRecord;reply:NextRecognitionPublicationReply;staged:NextRecognitionStaged;ledgerWindows?:RecognitionLedgerWindows;expenseLoanFixture?:RecognitionExpenseLoanWindowReceipt;savingsTargetEdit?:SavedSavingsTargetEdit;sectionReportLabel?:RecognitionSectionReportLabel};
 import {loanGapInformationBranch,loanGapInformationNotice} from './analyzer-recognition-loan-terms-information.ts';
 import {validLoanTermsExpected,loanTermsAnswerFromStage,loanTermsParentPin} from './analyzer-recognition-loan-terms-c10.ts';
 type LoanTermsParent=import('./analyzer-recognition-loan-terms-c10.ts').RecognitionLoanTermsParent;
@@ -185,10 +189,12 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const ownedChoiceChildren=new WeakMap<object,{record:OwnedChoiceResolution|OwnedLedgerStandalone;text:string;proof:OwnedChoiceExecutionProof}>();
  const verifiedOwnedChoiceChildren=new WeakSet<object>();
  const zeroRateOnlyRoots=new WeakSet<object>();
+ const goalAdviceTexts=new WeakMap<object,{frame:RecognitionSourceFrame;text:string}>();
  const editSources=new WeakMap<object,{receipt:SavedSavingsTargetEdit;text:string}>();
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
+  if((Object.hasOwn(expected,'goalAdviceVersion')||Object.hasOwn(expected,'goalAdviceTargetDigest'))&&(!publication||!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)||!validGoalAdviceExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'proposalPreview')&&(!publication||!validRecognitionProposalPreviewScope(expected)||
      row.request.recognition.certificate!==recognitionDigest(null)||!(ownedChoiceEnabled||deterministic&&isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust))))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isApplicationProtectedComparisonView(expected.protectedLedgerView))||
@@ -266,6 +272,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    semanticHash:recognitionWire.semanticHash,planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash,
    policyVersion:recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
+   ...(expected.goalAdviceVersion?{goalAdviceVersion:expected.goalAdviceVersion,...(expected.goalAdviceTargetDigest?{clarificationProtocol:recognitionGoalMultiDraftVersion,clarificationTargetDigest:expected.goalAdviceTargetDigest}:{})}:{}),
    ...(expected.proposalPreview?{proposalPreview:expected.proposalPreview}:{}),
    ...(expected.plannedObligationView?{plannedObligationView:expected.plannedObligationView}:{}),
    ...(expected.cashInspectionView?{cashInspectionView:expected.cashInspectionView}:{}),
@@ -369,20 +376,21 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    resultDigest:recognitionDigest(stored),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
   const proposal=stored.proposalPreview;
-  const previewSubtype=Object.hasOwn(row.expected,'proposalPreview')||Object.hasOwn(stored,'proposalPreview')||stored.reply.answer.text===recognitionProposalDraftPlaceholder;
+  const previewSubtype=Object.hasOwn(row.expected,'proposalPreview')||Object.hasOwn(stored,'proposalPreview')||(stored.reply.answer.text===recognitionProposalDraftPlaceholder||stored.reply.answer.text===recognitionStructuredCataloguePlaceholder);
   if(previewSubtype){
    // Shared view_ready is not enough to enter either family. Only a wholly
    // authenticated exact child is interpreted outside the saved-view/1 verifier.
+   const structured=row.expected.proposalPreview===recognitionStructuredCataloguePreview;
    const pd=stored.staged.planDigest,hash=(v:unknown)=>typeof v==='string'&&v.length===64&&/^[0-9a-f]{64}$/u.test(v);
    if(!validRecognitionProposalPreviewScope(row.expected)||!proposal||checked.calls.length||Object.keys(stored).length!==3||
     Object.keys(checked).length!==4||!exactSavedViewQuota(stored.reply.quota)||(isCataloguePreviewVersion(proposal.version)?deps.length!==0||statementFiles.length!==0:!deps.length||!statementFiles.length)||
     !await recognitionHasNoCommercialRows(db,userId,row.id)||!hash(pd)||proposal.version!==row.expected.proposalPreview||
-    proposal.disposition!=='not_applicable'||!hash(proposal.populationDigest)||!hash(proposal.proposalDigest)||!hash(proposal.displayDigest)||
+    proposal.disposition!==(structured?'requires_confirmation':'not_applicable')||!hash(proposal.populationDigest)||!hash(proposal.proposalDigest)||!hash(proposal.displayDigest)||
     !isDeepStrictEqual(Object.keys(proposal).sort(),['displayDigest','disposition','frame','parent','planDigest','populationDigest','proposalDigest','version'])||
     !isDeepStrictEqual(proposal.frame,{requestId:row.id,sourceDigest:recordedSourceDigest,basisDigest:recordedBasisDigest})||
-    !isDeepStrictEqual(proposal.parent,{version:recognitionCheckpointVersion,head:row.expected.checkpointHead,mac:row.expected.checkpointMac})||
+    !isDeepStrictEqual(proposal.parent,structured?null:{version:recognitionCheckpointVersion,head:row.expected.checkpointHead,mac:row.expected.checkpointMac})||
     proposal.planDigest!==pd||!isDeepStrictEqual(stored.staged,{outcomes:[{id:recognitionPreviewStep(proposal.version),status:'view_ready'}],planDigest:pd,execution:null})||
-    !isDeepStrictEqual(stored.reply.answer,{registryVersion,mode:'deterministic',text:recognitionProposalDraftPlaceholder,generation:scope.generation,
+    !isDeepStrictEqual(stored.reply.answer,{registryVersion,mode:'deterministic',text:structured?recognitionStructuredCataloguePlaceholder:recognitionProposalDraftPlaceholder,generation:scope.generation,
      revision:row.expected.dataRevision,computedAt:row.input.now})||
     !isDeepStrictEqual(stored.reply.result,{version:recognitionCheckpointVersion,status:'ok',planDigest:pd,replayed:false,
      asOfRevision:row.expected.dataRevision,historical:false,understandingCalls:0}))return fail('AI_STATE_CHANGED');
@@ -464,6 +472,17 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   assertValidSignedStrictClarification(stored,recordedFrame,
    row.request.body.text.length,recordedBasis,row.expected.recognitionScopeVersion,checked.calls.length,hasDependencies);
+  const markedGoal=Object.hasOwn(row.expected,'goalAdviceVersion');
+  if(markedGoal!==Object.hasOwn(stored,'goalAdvice')||!markedGoal&&stored.reply.answer.notice?.code==='ANALYZER_GOAL_MULTI_FIELDS_REQUIRED')return fail('AI_STATE_CHANGED');
+  if(markedGoal){
+   const record=stored.goalAdvice;
+   if(!record||record.version!==recognitionGoalAdvicePublicationVersion||Object.keys(record).length!==2||record.draft?.version!==recognitionGoalMultiDraftVersion||
+    !isDeepStrictEqual(record.draft.frame,recordedFrame)||!Array.isArray(record.draft.missing)||!Number.isSafeInteger(record.draft.turns)||record.draft.turns<1||record.draft.turns>8||
+    hasDependencies||checked.calls.length||checked.route||stored.ledgerWindows||Object.keys(stored).length!==3||!exactSavedViewQuota(stored.reply.quota)||
+    recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||!await recognitionHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
+   await guardGlobal(db,row.expected,row.input.global);
+   const cycle=await analyzerCycle(db,userId);if(!cycle||cycle.anchorExact!==recordedBasis.anchorAt||cycle.startExact!==recordedBasis.periodStart)return fail('AI_STATE_CHANGED');
+  }
   const markedChoice=ownedChoiceMarked(row.expected);
   if(markedChoice!==Object.hasOwn(stored,'ownedChoice')||!markedChoice&&
    (stored.reply.answer.notice?.code==='ANALYZER_DEPOSIT_CAPITALIZATION_FREQUENCY_REQUIRED'||
@@ -697,6 +716,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    recordedAt:row.input.now,inputGlobal:row.input.global,hasDependencies,
    transactionDependencyDigest:recognitionDigest(deps),statementDependencyDigest:recognitionDigest([...statementFiles].sort()),callState:checked.calls[0]?.state,
    currentPeriodComparisonPolicy:hasCurrentRecognitionPeriodComparisonPolicy(stored.staged.execution)} as const;
+  if(markedGoal)goalAdviceTexts.set(verified,{frame:recordedFrame,text:row.request.body.text});
   if(quarterPublication)quarterSources.set(verified,{text:row.request.body.text,frame:recordedFrame});
   if(protectedView.status==='protected_view')protectedLedgerSources.set(verified,{receipt:protectedView.receipt,text:row.request.body.text});
   if(supportsCategoryHistory&&(!deterministic||applicationComparison())&&!checked.calls.length&&!checked.route&&stored.reply.result.status==='ok'&&
@@ -1056,8 +1076,41 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    }finally{retireRecognitionExtractionSource(next.source);}
   }finally{retireRecognitionExtractionSource(original.source);}
  };
+ /** Authenticated and bounded exact chain; the returned proof is live only
+  * until the caller retires the re-issued sources. No historical search. */
+ const reopenGoalAdvice=async(db:PoolClient,head:Awaited<ReturnType<typeof readRawPublication>>,budget:ReturnType<typeof recognitionWorkBudget>)=>{
+  type Row=Awaited<ReturnType<typeof readRawPublication>>;
+  const chain:Row[]=[],seen=new Set<string>();let row=head;
+  for(;;){
+   budget.tick();const record=row.stored.goalAdvice;
+   if(!record||!goalAdviceTexts.has(row)||seen.has(row.checkpoint.head)||chain.length>=8||row.expected.goalAdviceVersion!==recognitionGoalAdvicePublicationVersion)return null;
+   seen.add(row.checkpoint.head);chain.push(row);
+   if(!row.expected.goalAdviceTargetDigest)break;
+   const pin={version:recognitionCheckpointVersion,head:row.expected.checkpointHead,mac:row.expected.checkpointMac};
+   if(!isRecognitionCheckpoint(pin))return null;
+   const parent=await readAtCheckpoint(db,pin,false,true),draft=parent?.stored.goalAdvice?.draft;
+   if(!parent||!draft||!draft.missing.length||row.expected.goalAdviceTargetDigest!==recognitionDigest(draft))return null;
+   row=parent;
+  }
+  chain.reverse();const sources:RecognitionExtractionSource[]=[],retire=()=>{for(const s of sources)retireRecognitionExtractionSource(s);};
+  const names=await yandexCatalogWithNameEvidence(db,userId),sourceApi=await import('./analyzer-recognition-goal-multi-draft.ts'),c10=await import('./analyzer-recognition-goal-advice-c10.ts');
+  let draft:GoalAdviceDraft|null=null,complete=false;
+  try{
+   for(const [i,r] of chain.entries()){
+    const raw=goalAdviceTexts.get(r)!,s=issueRecognitionCatalogSource(raw.frame,raw.text,names,budget);
+    if(s.status!=='issued')return null;sources.push(s.source);
+    draft=i===0?sourceApi.proveRecognitionGoalAdviceDraft(s.source,r.recordedBasis,budget):draft&&sourceApi.proposeRecognitionGoalAdviceReply(draft,s.source,r.recordedBasis,budget);
+    if(!draft||!isDeepStrictEqual(r.stored.goalAdvice,c10.goalAdviceRecord(draft)))return null;
+    const answer=c10.goalAdviceAnswerFromStage(draft,r.stored.staged,budget,true);
+    if(!answer||!isDeepStrictEqual(r.stored.reply.answer,{...answer,generation:scope.generation,revision:r.expected.dataRevision,computedAt:r.recordedAt})||
+     !isDeepStrictEqual(r.stored.reply.result,{version:recognitionCheckpointVersion,status:r.stored.staged.execution?.status??'planless',planDigest:r.stored.staged.planDigest,replayed:false,asOfRevision:r.expected.dataRevision,historical:false,understandingCalls:0}))return null;
+   }
+   if(!draft)return null;complete=true;return {draft,retire};
+  }finally{if(!complete)retire();}
+ };
  const readPublication=async(db:PoolClient,row:Parameters<typeof readRawPublication>[1]):Promise<Awaited<ReturnType<typeof readRawPublication>>>=>{
   const verified=await readRawPublication(db,row);
+  if(verified.expected.goalAdviceVersion){const proof=await reopenGoalAdvice(db,verified,recognitionWorkBudget(performance.now()+5000,()=>performance.now()));if(!proof)return fail('AI_STATE_CHANGED');proof.retire();}
   // Old edits may have turned a zero-rate parent into an interest-bearing
   // calculation without ever supplying a capitalization frequency. Reopen
   // only the bounded signed ancestry of a materially affected graph.
@@ -1873,5 +1926,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(e){close();throw e;}
   close();return null;
  };
- return {readApplicationRelationSelection,readApplicationOperationSelection,contributionOrigin,recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ return {reopenGoalAdvice,readApplicationRelationSelection,readApplicationOperationSelection,contributionOrigin,recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

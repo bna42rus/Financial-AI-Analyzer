@@ -6,10 +6,17 @@ const paths=new Set<string>(['/auth/sign-in/email','/finance/analyzer-context','
 export const isPublicDiagnosticHttpPath=(value:unknown):value is PublicDiagnosticHttpPath=>typeof value==='string'&&paths.has(value);
 export const publicDiagnosticLoopback='127.0.0.1';
 export function publicDiagnosticPost(port:number,path:PublicDiagnosticHttpPath,payload:Record<string,unknown>,origin:string,cookie?:string){
+ return postLocal(port,path,payload,origin,cookie,false);
+}
+/** Only the dedicated structured-preview diagnostic calls this fixed path. */
+export function publicDiagnosticNativePreview(port:number,payload:Record<string,unknown>,origin:string,cookie:string){
+ return postLocal(port,'/finance/analyzer-propose',payload,origin,cookie,true);
+}
+function postLocal(port:number,path:string,payload:Record<string,unknown>,origin:string,cookie:string|undefined,preview:boolean){
  return new Promise<PublicDiagnosticHttpResponse>((resolve,reject)=>{
   const raw=JSON.stringify(payload);
   const localFailure=()=>Error('LOOPBACK_HTTP_REQUIRED');
-  if(!isPublicDiagnosticHttpPath(path)||!Number.isSafeInteger(port)||port<1||port>65535)return reject(localFailure());
+  if((preview?path!=='/finance/analyzer-propose':!isPublicDiagnosticHttpPath(path))||!Number.isSafeInteger(port)||port<1||port>65535)return reject(localFailure());
   // node:http with a fixed numeric host and no proxy, redirects, or reused agent.
   const call=httpRequest({hostname:publicDiagnosticLoopback,port,path,method:'POST',agent:false,timeout:30_000,
    headers:{origin,'content-type':'application/json','content-length':Buffer.byteLength(raw),...(cookie?{cookie}:{})}},response=>{

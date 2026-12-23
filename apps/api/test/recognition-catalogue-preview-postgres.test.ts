@@ -49,7 +49,7 @@ test('ordinary catalogue children bind explicit roles on the current signed pare
   const self=await login(owner),foreign=await login(other),global=await post('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:0,filter:{},touched:[]}},self);
   assert.equal(global.status,200);const chatId=randomUUID(),chat=await post('/finance/analyzer-chat',{id:chatId,create:true},self);
   assert.equal(chat.status,200);const turn=(text:string)=>({id:randomUUID(),chatId,chatEpoch:String(chat.v.chatEpoch),generation,globalRevision:global.v.revision,text});
-  const noParent=await post(task,turn('Создай контрагента «Неподключённый»'),self);assert.equal(noParent.status,409);
+  const noParent=await post(task,turn('Отмени последнее подтверждённое изменение в этом чате'),self);assert.equal(noParent.status,409);
   const parent=turn('Покажи список расходных операций за январь 2024 года'),p=await post(task,parent,self);assert.equal(p.status,200,JSON.stringify(p.v));assert.ok(p.v.answer.operationList.rows.length>0);
   const noHistory=await post(task,turn('Отмени последнее объединение контрагентов в этом чате'),self);assert.equal(noHistory.status,409);
   const old=(await pg.owner.query("SELECT committed_at,committed_revision::text AS revision FROM finance.action WHERE user_id=$1 AND id=$2 AND status='committed' AND undo_patch IS NOT NULL",[ownerId,mergeId])).rows[0];assert.ok(old);

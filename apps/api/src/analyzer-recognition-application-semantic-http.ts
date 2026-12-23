@@ -4,7 +4,7 @@
  * the ordinary store. A recognition miss is not permission to interpret. */
 import {pairLanes,singleLanes,statedProfiles} from './analyzer-recognition-stated-profiles.ts';
 import {offerStatedPair} from './analyzer-recognition-stated-pair.ts';
-import {statedResourceForMarker,statedApplicationResource} from './analyzer-recognition-stated-application.ts';
+import {statedResourceForMarker,statedApplicationResource,requireStatedApplicationAccess,type StatedApplicationRuntime} from './analyzer-recognition-stated-application.ts';
 import {bindRecognitionCalculatorQuery,offerStatedCalculatorIntent} from './analyzer-recognition-calculator-binding.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import type {Pool,PoolClient} from 'pg';
@@ -14,7 +14,7 @@ import {globalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
 import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {applicationSemanticPurpose,applicationSemanticResource} from './analyzer-recognition-application-semantic-runtime.ts';
-import {requireDeterministicRecognitionAccess,type RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
+import {isRecognitionDeterministicRuntime,type RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import {nextPublicationSessionGuard} from './analyzer-next-session-latch.ts';
 import {pgRevision,type Expected} from './analyzer-recognition-read-contract.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
@@ -43,9 +43,10 @@ function readBody(x:unknown):Body|null{
    !Number.isSafeInteger(obj.globalRevision)||obj.globalRevision<0||typeof obj.text!=='string'||obj.text.length>16384)return null;
  return obj;
 }
-export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:unknown,runtime:RecognitionDeterministicRuntime,
+export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:unknown,runtime:StatedApplicationRuntime,
  key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>):Promise<NextRecognitionPublicationReply|null>{
- const resource=applicationSemanticResource(runtime,pool,ownerId),singles=singleLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),pairs=pairLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),q=readBody(value);
+ const localRuntime=isRecognitionDeterministicRuntime(runtime,pool)?runtime:undefined;
+ const resource=localRuntime&&applicationSemanticResource(localRuntime,pool,ownerId),singles=singleLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),pairs=pairLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),q=readBody(value);
  if(!resource&&!singles.length&&!pairs.length||!q)return null;
  const terminal=nextPublicationSessionGuard(authorize,ownerId);
  if(!terminal)throw new HttpError(401,'AUTH_REQUIRED');
@@ -54,7 +55,7 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
   try{
    await db.query('BEGIN');
    await db.query("SELECT set_config('app.user_id',$1,true),set_config('lock_timeout','4s',true),set_config('statement_timeout','8s',true)",[ownerId]);
-   await authorize(db);await requireDeterministicRecognitionAccess(db,runtime,pool,ownerId);
+   await authorize(db);await requireStatedApplicationAccess(db,runtime,pool,ownerId,authorize);
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['analyzer-chat:'+ownerId+':'+q.chatId]);
    const old=(await db.query(`SELECT t.state,t.request,t.execution_until>clock_timestamp() AS "leaseActive",r.receipt
     FROM finance.analyzer_task_request t LEFT JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id)
@@ -73,7 +74,7 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
      await terminal(db);await db.query('COMMIT');return {kind:'stated',lane:selected.lane} as const;
     }
     if(old.request?.recognition?.scopedCompoundWriter!==applicationSemanticPurpose)return await native();
-    if(!resource||old.request.recognition.applicationSemantic!==resource.profileDigest||!same(q,old.request.body))throw new HttpError(409,'AI_REQUEST_CHANGED');
+    if(!resource||!localRuntime||old.request.recognition.applicationSemantic!==resource.profileDigest||!same(q,old.request.body))throw new HttpError(409,'AI_REQUEST_CHANGED');
     if(old.state!=='completed'){
      // In particular a lost delivery acknowledgement must not cause another
      // send: inspect the owner's original slot, never claim a replacement.
@@ -88,7 +89,7 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
         !await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
      await terminal(db);await db.query('COMMIT');return {kind:'mixed'} as const;
     }
-    const opened=await readApplicationSemanticPublicationLocked(db,{runtime,pool,key,ownerId,request:q,authorize},
+    const opened=await readApplicationSemanticPublicationLocked(db,{runtime:localRuntime,pool,key,ownerId,request:q,authorize},
      {expectedSourceDigest:recognitionDigest(q.text),expectedGlobalRevision:q.globalRevision});
     if(!opened)throw new HttpError(409,'AI_STATE_CHANGED');
     await db.query('COMMIT');return {kind:'replay',reply:opened.reply} as const;
@@ -136,12 +137,12 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
       await db.query('COMMIT');return {kind:'stated',lane:selected.lane} as const;
      }
     }
-    if(!resource)return await native();
+    if(!resource||!localRuntime)return await native();
     const compound=admitRecognitionScopedPublicConcept(issued.source,basis,budget);
     if(!compound||!readRecognitionExplicitExpenseCompoundWriterSource(compound,issued.source,basis,budget))return await native();
     if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
     await terminal(db);
-    if(applicationSemanticResource(runtime,pool,ownerId)!==resource)throw new HttpError(409,'AI_STATE_CHANGED');
+    if(applicationSemanticResource(localRuntime,pool,ownerId)!==resource)throw new HttpError(409,'AI_STATE_CHANGED');
     await db.query('COMMIT');return {kind:'mixed'} as const;
    }finally{retireRecognitionExtractionSource(issued.source);}
   }catch(error){try{await db.query('ROLLBACK');}catch{destroy=true;}
@@ -151,7 +152,8 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
  if(decision.kind==='native')return null;
  if(decision.kind==='replay')return decision.reply;
  try{if(decision.kind==='stated')return await (await import('./analyzer-recognition-engine.ts')).runStatedRecognitionApplication(pool,ownerId,q,runtime,key,authorize,decision.lane);
-  return await runApplicationSemanticPublication(pool,ownerId,q,runtime,key,authorize);}
+  if(!localRuntime)throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
+  return await runApplicationSemanticPublication(pool,ownerId,q,localRuntime,key,authorize);}
  catch(error){
   if((error instanceof CostError||error instanceof AssistantError)&&
     ['AI_USER_COST_EXHAUSTED','AI_COST_RECONCILIATION_REQUIRED','ASSISTANT_DELIVERY_UNKNOWN'].includes(error.code))

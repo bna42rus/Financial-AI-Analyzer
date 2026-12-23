@@ -17,6 +17,7 @@ import {proveRecognitionAllocationSource} from './analyzer-recognition-allocatio
 import {proveRecognitionHypotheticalTaxSource} from './analyzer-recognition-tax-by-rules-source.ts';
 import { clarificationFreshCalculatorVersion,clarificationCrossCalculatorVersion,isClarificationCalculatorOwner,goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeConfirmationWindowMs,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
 import { calculatorRateBasisPoints, calculatorRublesMinor, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
+import {cashBufferLexical} from '../../../packages/analyzer/src/cash-buffer-lexical.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -41,7 +42,7 @@ import {recognitionSlotEnum} from './analyzer-recognition-slot-enum.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { proposeRecognitionLiteral, proposeRecognitionScalarAt, recognitionAbbreviatedMoneySuffixes } from './analyzer-recognition-literal.ts';
 import type { RecognitionUnqualifiedLoanRate } from './analyzer-recognition-literal.ts';
-import { abbreviatedMoneyScalePolicy, exactDecimalYearTermPolicy } from './analyzer-recognition-literal-normalization.ts';
+import { abbreviatedMoneyScalePolicy, exactDecimalYearTermPolicy, isRegisteredMonthlyFinanceRole } from './analyzer-recognition-literal-normalization.ts';
 import type { VerifiedRecognitionNode } from './analyzer-recognition-plan.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
 import {bindRecognitionNewTopic,isIssuedRecognitionNewTopic} from './analyzer-recognition-new-topic.ts';
@@ -227,6 +228,15 @@ const namedScalarScenarios = new Map([
   ['страховой сценарий','insurance_case'],
   ['гипотетический страховой сценарий','insurance_case'],
 ] as const);
+const bufferTitles:ReadonlyMap<string,'reserve'|'cash_runway'>=new Map([
+ ...cashBufferLexical.titles.reserve.map(t=>[t,'reserve'] as const),
+ ...cashBufferLexical.titles.cash_runway.map(t=>[t,'cash_runway'] as const),
+]);
+const bufferRoleNames:Readonly<Record<string,readonly [string,string]>>=Object.freeze({
+ 'budget.available':['availableRubles',cashBufferLexical.fields.availableRubles],
+ 'budget.reserveMonths':['reserveMonths',cashBufferLexical.fields.reserveMonths],
+ 'savings.initialCapital':['initialRubles',savingsGoalLexical.fields.initialRubles]
+});
 const investmentInitialAlias='начальная сумма';
 const insuranceOwner='insurance_case';
 const namedInsuranceFields:ReadonlyMap<string,Readonly<{name:string;label:readonly string[];type:'money'|'enum'}>>=new Map([
@@ -788,6 +798,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     };
     for(const x of heads)addTitle(headOwner(x),{start:x.start,end:x.end});
     if(declaredGoalTitle)addTitle(declaredGoalTitle.owner,declaredGoalTitle.head);
+    let bufferHeader=false;
     if((!segment||!!explicitOutcome)&&!newTopic){
       const at=t.indexOf(':',after.start);
       if(at>=0&&at<after.end){
@@ -795,6 +806,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         if(head.end>head.start&&head.end-head.start<=64){
           const owner=(namedScalarScenarios as ReadonlyMap<string,string>).get(labelFold(t.slice(head.start,head.end)));
           if(owner)addTitle(owner,head);
+          const buffer=bufferTitles.get(labelFold(t.slice(head.start,head.end)));
+          if(buffer&&!segment&&!depositIntentDraft){addTitle(buffer,head);bufferHeader=true;}
         }
       }
     }
@@ -808,7 +821,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||x.owner===insuranceOwner||stagedScalar&&allowedDraftOwner(x.owner))&&
+    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||bufferHeader||x.owner===insuranceOwner||stagedScalar&&allowedDraftOwner(x.owner))&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[], unqualifiedDepositFrequency:Span[]=[];
@@ -862,7 +875,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(prepaymentField&&!prepayments)return unresolved('unproved_loan_prepayment_input');
     const scalarFinance=recognitionScalarFinancePolicy(owner);
     if(segment&&!explicitOutcome&&categoryShadow&&!(declaredDraft&&stagedScalar&&(declaredSingleDraft||alternativeDraft?allowedDraftOwner(owner):declaredOwner(owner)))&&(!independentScalar||!feeOwner(owner)))return unresolved('ambiguous_source');
-    if(scalarFinance&&(!first&&!feeOwner(owner)&&!stagedScalar||segment&&!explicitOutcome&&!independentScalar&&!stagedScalar||newTopic||named.size!==1||meta.variant!=='registered'||terminal==='?'||
+    if(scalarFinance&&(!first&&!feeOwner(owner)&&!stagedScalar&&!bufferHeader||segment&&!explicitOutcome&&!independentScalar&&!stagedScalar||newTopic||named.size!==1||meta.variant!=='registered'||terminal==='?'||
       !/^\s*:/u.test(t.slice(head.end,after.end))))return unresolved('registered_finance_requires_explicit_hypothetical_terms');
     let explicitPremise:Span|undefined;
     const additionalPremises=new Map<string,Span>();
@@ -944,6 +957,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         for(let i=matches.length-1;i>=0;i--)if(matches[i]!.key==='loan.months')matches.splice(i,1);
         if(label&&['горизонт сравнения','горизонт сценария'].includes(labelFold(t.slice(label.start,label.end)))&&
           meta.roles.get('loan.months')?.members[0]?.name==='months')matches.push({...label,key:'loan.months'});
+      }
+      if(bufferHeader)for(const [key,role] of meta.roles){
+        const alias=bufferRoleNames[key],member=role.members[0];
+        if(!alias||role.indexed||role.members.length!==1||member?.name!==alias[0]||member.schema.role!==key)continue;
+        const end=label?(labelFold(t.slice(label.start,label.end))===alias[1]?label.end:undefined):ownedAliasEnd(t,f.start,f.end,alias[1]);
+        if(end!==undefined&&end<f.end&&!matches.some(x=>x.key===key&&x.end===end))matches.push({start:f.start,end,key});
       }
       const namedGoal=goals.has(owner);
       if(owner==='investment_change'&&keyedNamedInvestment(meta)){
@@ -1039,7 +1058,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
             mode:'hypothesis',allowAbbreviatedMoneyScale:true,// Exact zero is cadence-invariant in the existing fixed loan rule.
             // A bare nonzero rate or an incomplete prepayment loan still fails.
             normalizationScope:goals.has(owner)||(prepayments||loanOption)&&m.key===loanAnnualRate?'complete_nominal_fixed_product':'registered_calendar_term',
-            ...(owner===goalTerm&&m.key==='savings.monthlyAddition'||
+            ...(scalarFinance&&isRegisteredMonthlyFinanceRole(m.key)||owner===goalTerm&&m.key==='savings.monthlyAddition'||
               owner==='deposit'&&shortProductFields&&m.key==='deposit.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs,
             observeLoanRateGap&&owner==='loan'&&m.key===loanAnnualRate&&
             !lex.some(x=>x.kind==='unit'&&(x.key==='percent_per_year'||x.key==='percent_per_month')&&overlap(m,x))?

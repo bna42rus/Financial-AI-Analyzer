@@ -487,7 +487,7 @@ export async function previewFinance(db:PoolClient,userId:string,input:unknown){
 }
 export async function commitFinance(db:PoolClient,userId:string,input:unknown,seal?:Sealer,sessionId?:string){
  const r=object(input,['actionId','confirmReset','password']),id=uuid(r.actionId),state=await prepareFinance(db,userId),action=(await db.query('SELECT *,expires_at>clock_timestamp() AS fresh FROM finance.action WHERE user_id=$1 AND id=$2',[userId,id])).rows[0];
- if(!action)throw new HttpError(404,'NOT_FOUND');if(action.intent.canonical.kind!=='reset_financial'&&('confirmReset'in r||'password'in r))throw new TypeError('INVALID_INPUT');if(action.status==='committed'&&action.intent.canonical.receipt)return action.result;if(action.generation!==state.generation)throw new HttpError(409,'GENERATION_CHANGED');if(action.status==='committed')return action.result;
+ if(!action)throw new HttpError(404,'NOT_FOUND');if(Object.hasOwn(action.intent,'recognitionPreviewOnly'))throw new HttpError(409,'RECOGNITION_PREVIEW_ONLY');if(action.intent.canonical.kind!=='reset_financial'&&('confirmReset'in r||'password'in r))throw new TypeError('INVALID_INPUT');if(action.status==='committed'&&action.intent.canonical.receipt)return action.result;if(action.generation!==state.generation)throw new HttpError(409,'GENERATION_CHANGED');if(action.status==='committed')return action.result;
  if(action.expected_revision!==state.revision||!action.fresh)throw new HttpError(409,'FINANCE_CHANGED');
  if(action.intent.canonical.kind==='reset_financial')return commitReset(db,userId,id,action,state,seal,r.confirmReset,sessionId,r.password);
  const before=await financeView(db,userId),historyBefore=await captureHistory(db,userId),undo=await apply(db,userId,action.intent.canonical,state.revision,id);

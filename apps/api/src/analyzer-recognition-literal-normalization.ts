@@ -5,10 +5,22 @@ import type { RegistrySlot } from './analyzer-recognition-slots.ts';
 export const exactDecimalYearTermPolicy='exact_decimal_year_term_to_months_v1' as const;
 export const abbreviatedMoneyScalePolicy='explicit_single_money_scale_v1' as const;
 export const depositMonthlyCadenceFromRolePolicy='explicit_deposit_month_cadence_from_role_label_v1' as const;
+export const cashBufferExpenseCadencePolicy='explicit_cash_buffer_monthly_expense_role_v1' as const;
+export const registeredMonthlyFinanceRolePolicy='registered_manual_monthly_finance_role_v1' as const;
+// Semantic field names, not utterances. Each must also match the complete
+// dictionary token of the same role and a single registered monthly RUB slot.
+// Loan/card instalments carry the separate explicit payment-unit contract;
+// these and any income, total or one-off charge do not inherit this policy.
+const manualMonthlyLabels:ReadonlyMap<string,ReadonlySet<string>>=new Map([
+ ['budget.monthlyExpenses',new Set(['ежемесячные расходы','траты в месяц'])],
+ ['insurance.monthly',new Set(['ежемесячная страховка','страховка в месяц'])],
+]);
+export const isRegisteredMonthlyFinanceRole=(role:string)=>manualMonthlyLabels.has(role);
+export const ownsRegisteredMonthlyFinanceLabel=(role:string,label:string)=>manualMonthlyLabels.get(role)?.has(label)===true;
 const annualPenaltyRatePolicy='explicit_missed_payment_annual_penalty_v1' as const;
 export type RecognitionLiteralNormalization='whole_year_term_to_months'|typeof exactDecimalYearTermPolicy|typeof abbreviatedMoneyScalePolicy|'explicit_zero_fixed_loan_rate_invariant'|
  'explicit_zero_fixed_savings_goal_rate_invariant'|'explicit_zero_goal_term_rate_invariant'|'explicit_zero_savings_schedule_rate_invariant'|'explicit_zero_bonus_goal_rate_invariant'|
- 'explicit_goal_month_cadence_from_role_label'|typeof depositMonthlyCadenceFromRolePolicy|typeof annualPenaltyRatePolicy;
+ 'explicit_goal_month_cadence_from_role_label'|typeof depositMonthlyCadenceFromRolePolicy|typeof annualPenaltyRatePolicy|typeof cashBufferExpenseCadencePolicy|typeof registeredMonthlyFinanceRolePolicy;
 export type RecognitionLiteralNormalizationScope='registered_calendar_term'|'complete_nominal_fixed_product';
 type Value=Readonly<{canonical:string;normalization:RecognitionLiteralNormalization}>;
 

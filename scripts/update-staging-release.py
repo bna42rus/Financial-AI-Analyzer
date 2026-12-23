@@ -448,6 +448,23 @@ def ensure_native_execution_fence(source, sql):
         raise m.InstallationError('SEMANTIC_OUTER_SCHEMA_UNVERIFIED')
 
 
+def ensure_structured_preview_retirement(source, sql):
+    # Privacy retirement is required before this version may show a native
+    # structured draft. Never complete a partial/unrecognized schema blindly.
+    checked = json.loads((source / 'packages/database/src/recognition-structured-preview-schema.json').read_text())
+    if checked.get('version') != 'cashneuro-recognition-structured-preview-retirement-schema/1' or checked.get('migration') != '0079_recognition_structured_preview_retirement.sql':
+        raise m.InstallationError('STRUCTURED_PREVIEW_SCHEMA_UNKNOWN')
+    probe = '\n'.join(checked['ready'])
+    if sql(probe) == 't':
+        return
+    if sql(checked['absent']) != 't':
+        raise m.InstallationError('STRUCTURED_PREVIEW_SCHEMA_PARTIAL')
+    ddl = (source / 'packages/database/migrations' / checked['migration']).read_text()
+    sql('BEGIN;\n' + ddl + '\nCOMMIT;')
+    if sql(probe) != 't':
+        raise m.InstallationError('STRUCTURED_PREVIEW_SCHEMA_UNVERIFIED')
+
+
 def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False, restart_monthly_ai_150=False):
     if restart_monthly_ai_150 and not preserve_active_ai:
         raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
@@ -629,6 +646,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
     ensure_native_execution_fence(source, sql)
+    ensure_structured_preview_retirement(source, sql)
     # 0041 is a data correction with an exact legacy-source predicate. Replaying
     # it is safe and also catches old snapshots written after a runtime rollback.
     allowance = (source / 'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()

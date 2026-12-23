@@ -27,6 +27,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
  db:PoolClient,userId:string,workspace:Workspace,state:T,key:Uint8Array,verifyHead:boolean,provider?:AssistantProvider,expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,
  syntheticViews?:Readonly<{readSyntheticLoanTerms?:true;readProtectedLedgerViews?:true;previewSessionId?:string}>,activeDeterministicBinding?:RecognitionDeterministicBinding,
  application?:Readonly<{runtime:RecognitionDeterministicRuntime;pool:Pool;sessionId?:string}>,
+ stagingApplication?:Readonly<{runtime:import('./analyzer-recognition-staging-application-runtime.ts').RecognitionStagingApplicationRuntime;pool:Pool;sessionId:string}>,
 ):Promise<T>{
  const selected=state.chats.find(chat=>chat.messages.length);
  if(!selected?.chatEpoch)return state;
@@ -86,8 +87,11 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const usesComparison=!!archive&&recognitionRows.get(head.conversation.head)?.comparisonProtocol===true;
   const readSyntheticOnly=!deterministic&&provider?.environment==='test'&&provider.policy.projectId.startsWith('test/');
   const marker=recognitionRows.get(head.conversation.head),statedMarker=marker?.statedMarker,statedHead=marker?.applicationStated===true;
-  const statedApi=statedHead&&app&&await import('./analyzer-recognition-stated-application.ts');
-  const stated=statedApi&&app&&statedApi.statedResourceForMarker(app.runtime,app.pool,userId,statedMarker);
+  const stage=stagingApplication&&await import('./analyzer-recognition-staging-application-runtime.ts');
+  const stagedApp=stage&&stagingApplication&&stage.isRecognitionStagingApplicationRuntime(stagingApplication.runtime,stagingApplication.pool)?stagingApplication:undefined;
+  const statedApp=app??stagedApp;
+  const statedApi=statedHead&&statedApp&&await import('./analyzer-recognition-stated-application.ts');
+  const stated=statedApi&&statedApp&&statedApi.statedResourceForMarker(statedApp.runtime,statedApp.pool,userId,statedMarker);
   const reader=recognitionPublicationReader(scope,key,archive??recognitionCalendarTrust(provider),expenseFixture,amountFixture,
    stated?false:deterministic,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,
    app?recognitionDeterministicRequestBinding(app.runtime):activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly,
@@ -96,11 +100,14 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
    if(app&&!archive)throw new HttpError(409,'AI_STATE_CHANGED');
    const listHead=recognitionRows.get(head.conversation.head)?.applicationOperationList===true;
    if(listHead&&(!archive||!app?.sessionId||!recognitionRows.get(head.conversation.head)?.current))throw new HttpError(409,'AI_STATE_CHANGED');
-   if(statedHead&&(!stated||!app?.sessionId||!recognitionRows.get(head.conversation.head)?.current))throw new HttpError(409,'AI_STATE_CHANGED');
-   const statedSession=(statedHead&&stated||listHead)&&app?.sessionId?await (async()=>{
+   if(statedHead&&(!stated||!statedApp?.sessionId||!recognitionRows.get(head.conversation.head)?.current))throw new HttpError(409,'AI_STATE_CHANGED');
+   const statedSession=(statedHead&&stated||listHead)&&statedApp?.sessionId?await (async()=>{
     const {requireDeterministicRecognitionAccess}=await import('./analyzer-recognition-deterministic-runtime.ts');
     const {withNextPublicationSession,nextPublicationSessionGuard}=await import('./analyzer-next-session-latch.ts');
-    return nextPublicationSessionGuard(withNextPublicationSession(c=>requireDeterministicRecognitionAccess(c,app.runtime,app.pool,userId),userId,app.sessionId!),userId);
+    if(stagedApp&&stage&&!app){const authorize=withNextPublicationSession(async()=>{},userId,stagedApp.sessionId);
+     return async(c:PoolClient)=>stage.requireRecognitionStagingApplicationAccess(c,stagedApp.runtime,stagedApp.pool,userId,authorize);}
+    if(!app?.sessionId)return undefined;
+    return nextPublicationSessionGuard(withNextPublicationSession(c=>requireDeterministicRecognitionAccess(c,app.runtime,app.pool,userId),userId,app.sessionId),userId);
    })():undefined;
    if(statedHead&&!statedSession)throw new HttpError(409,'AI_STATE_CHANGED');
    if(statedSession)await statedSession(db);
@@ -118,7 +125,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
    if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
     const row=recognitionRows.get(head.conversation.head)!;
     if(row.current){
-     if(app){
+     if(app||stagedApp){
       // An active publication must still be the locked, non-cancelled task
       // in this chat; a completed journal row or a signed frame alone is not
       // an authorization to disclose it in a different access/quota cycle.
@@ -164,6 +171,14 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
        await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
        view=verified.stored.reply.answer;
       }
+     }else if(verified.expected.proposalPreview===(await import('./analyzer-recognition-read-contract.ts')).recognitionStructuredCataloguePreview){
+      const sessionId=app?.sessionId;
+      if(app&&sessionId){
+       const {withNextPublicationSession}=await import('./analyzer-next-session-latch.ts');
+       const authorize=withNextPublicationSession(async c=>{await (await import('./analyzer-recognition-deterministic-runtime.ts')).requireDeterministicRecognitionAccess(c,app.runtime,app.pool,userId);},userId,sessionId);
+       const raw=(await db.query('SELECT request FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[userId,verified.checkpoint.head])).rows[0]?.request?.body?.text;
+       if(typeof raw==='string')view=await (await import('./analyzer-recognition-proposal-output.ts')).reopenRecognitionDraft(db,reader,verified,raw,recognitionWorkBudget(performance.now()+5000),authorize);
+      }
      }else if(verified.expected.ownedChoiceVersion){
       if(await reader.ownedChoiceDisclosureCurrent(db,verified)){
        await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
@@ -186,7 +201,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
       await reader.guardGlobal(db,verified.expected,verified.inputGlobal);
       view=verified.stored.reply.answer;
      }
-    }else if(!app&&!verified.expected.protectedComparisonFreshTopic&&!verified.expected.loanTermsVersion&&!verified.expected.ownedChoiceVersion&&!verified.expected.protectedLedgerView){
+    }else if(!app&&!stagedApp&&!verified.expected.protectedComparisonFreshTopic&&!verified.expected.loanTermsVersion&&!verified.expected.ownedChoiceVersion&&!verified.expected.protectedLedgerView){
      view=await reader.historicalDisplay(db,head.conversation.head,verified,
       {workspace,accessRevision:head.accessRevision,erasureRevision:head.erasureRevision,timezone:head.timezone});
      historical=true;

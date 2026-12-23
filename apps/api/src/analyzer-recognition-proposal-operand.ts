@@ -1,7 +1,8 @@
-import {cataloguePreviewVersion,explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,resolveCataloguePreview} from './analyzer-recognition-proposal-catalog.ts';
+import {recognitionStructuredPreviewSchemaReady} from './analyzer-recognition-structured-preview-schema.ts';
+import {recognitionStructuredCatalogueNode,standaloneStructuredCatalogueChange,cataloguePreviewVersion,explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,resolveCataloguePreview} from './analyzer-recognition-proposal-catalog.ts';
 import {explicitRecognitionFixedProposal,recognitionFixedProposalNode,selectedProposalRelation,isRelationSelectionParent,type RelationSelectionKind,type SelectedProposal} from './analyzer-recognition-selected-proposal.ts';
 import {compileOwnedFixedSelectionChange} from './assistant-changes.ts';
-import {isCataloguePreviewVersion,recognitionFixedProposalPreview,recognitionRelationProposalPreview} from './analyzer-recognition-read-contract.ts';
+import {isCataloguePreviewVersion,recognitionStructuredCataloguePreview,recognitionFixedProposalPreview,recognitionRelationProposalPreview} from './analyzer-recognition-read-contract.ts';
 /** Internal, non-mutating proposal preparation. Does not stage an action,
  * mint a confirmable ID, publish a C10, or assert acceptance. A caller must
  * use it only in its authenticated workspace transaction. */
@@ -15,10 +16,10 @@ import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} fr
 import {compileRecognitionPlan,recognitionStepDescriptor,type SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {recognitionDigest,recognitionWire,freezeRecognitionValue,type JsonObject} from './analyzer-recognition-wire.ts';
-import {isAuthenticatedRecognitionPublication,type recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {isRecognitionCheckpoint,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {isAuthenticatedRecognitionPublication,snapshotProof,type recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
+import {isRecognitionCheckpoint,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,type RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import {recognitionOperationListLocator,recognitionOperationListVersion,type RecognitionOperationListAnswer} from './analyzer-recognition-ledger-operation-list.ts';
-import {lockExistingFinanceWorkspace} from './finance.ts';
+import {parseIntent,lockExistingFinanceWorkspace} from './finance.ts';
 import {readRecognitionStatementDependencies} from './analyzer-recognition-statement-dependencies.ts';
 import {analyzerCycle} from './analyzer.ts';
 
@@ -65,8 +66,9 @@ export const compileRecognitionProposalPreview=(source:RecognitionExtractionSour
 async function compilePreviewPlan(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,catalogue:boolean){
  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return null;
  const fixed=basis.proposalPreview===recognitionFixedProposalPreview,relation=basis.proposalPreview===recognitionRelationProposalPreview;
- const prove=catalogue?recognitionCataloguePreviewNode:fixed||relation?recognitionFixedProposalNode:recognitionSelectionAssignmentNode;
- const node=prove(source.evidence.text);if(!node||catalogue&&cataloguePreviewVersion(explicitRecognitionCatalogueChange(source.evidence.text)!)!==basis.proposalPreview)return null;
+ const structured=basis.proposalPreview===recognitionStructuredCataloguePreview;
+ const prove=structured?recognitionStructuredCatalogueNode:catalogue?recognitionCataloguePreviewNode:fixed||relation?recognitionFixedProposalNode:recognitionSelectionAssignmentNode;
+ const node=prove(source.evidence.text);if(!node||catalogue&&!structured&&cataloguePreviewVersion(explicitRecognitionCatalogueChange(source.evidence.text)!)!==basis.proposalPreview)return null;
  if(fixed||relation){const c=explicitRecognitionFixedProposal(source.evidence.text);if(!c||relation!==!!selectedProposalRelation(c))return null;}
  const isCurrent=(frame:typeof source.frame)=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===frame.requestId&&
   source.frame.sourceDigest===frame.sourceDigest&&source.frame.basisDigest===frame.basisDigest;
@@ -180,7 +182,7 @@ async function currentDraftParent(db:PoolClient,reader:Reader,plan:SealedRecogni
 export async function prepareRecognitionCatalogueAssignment(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
  const live=()=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===plan.requestId&&source.frame.sourceDigest===plan.sourceDigest&&
   source.frame.basisDigest===plan.basisDigest&&recognitionDigest(plan.basis)===plan.basisDigest;
- if(!live()||!isCataloguePreviewVersion(plan.basis.proposalPreview)||plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash)return null;
+ if(!live()||(!isCataloguePreviewVersion(plan.basis.proposalPreview)||plan.basis.proposalPreview===recognitionStructuredCataloguePreview)||plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash)return null;
  const text=source.evidence.text,c=explicitRecognitionCatalogueChange(text),node=recognitionCataloguePreviewNode(text),step=plan.plan.steps[0]!,d=recognitionStepDescriptor(plan,step);
  if(!c||!node||plan.basis.proposalPreview!==cataloguePreviewVersion(c)||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
  const gate=await currentDraftParent(db,reader,plan,text,live,false);if(!gate)return null;
@@ -263,4 +265,42 @@ export async function prepareRecognitionFixedProposal(db:PoolClient,reader:Reade
  const statementFiles=[...await readRecognitionStatementDependencies(db,ownerId,pin.head)].sort();
  if(!live()||!statementFiles.length||recognitionDigest(statementFiles)!==parent.statementDependencyDigest)return null;
  return freezeRecognitionValue({lineage:{dependencies,statementFiles},proposal:p,parent:pin,planDigest:plan.planDigest,populationDigest:recognitionDigest(selected)});
+}
+
+/** Separate structured opening proof. No old list, prior intent or fabricated
+ * financial source. The same guard accepts either the still empty original
+ * chat or, only on authenticated reopen, its exact current C10 head. */
+export async function prepareRecognitionStructuredCatalogue(db:PoolClient,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget,head?:RecognitionCheckpoint){
+ const live=()=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===plan.requestId&&source.frame.sourceDigest===plan.sourceDigest&&
+  source.frame.basisDigest===plan.basisDigest&&recognitionDigest(plan.basis)===plan.basisDigest;
+ const b=plan.basis;
+ if(!live()||b.proposalPreview!==recognitionStructuredCataloguePreview||b.checkpointHead!==null||b.checkpointMac!==null||b.certificate!==recognitionDigest(null)||
+  plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash||
+  !recognitionHasUnfilteredLedgerScope(b)||b.globalScope!=='unfiltered'||typeof b.ownerId!=='string'||typeof b.chatId!=='string'||typeof b.chatEpoch!=='string'||
+  typeof b.generation!=='string'||typeof b.dataRevision!=='string'||typeof b.timezone!=='string'||typeof b.asOf!=='string'||typeof b.globalRevision!=='number'||
+  !Number.isFinite(Date.parse(b.asOf))||head&&(!isRecognitionCheckpoint(head)||head.head!==plan.requestId))return null;
+ const text=source.evidence.text,c=explicitRecognitionCatalogueChange(text),node=recognitionStructuredCatalogueNode(text),step=plan.plan.steps[0]!,d=recognitionStepDescriptor(plan,step);
+ if(!c||!standaloneStructuredCatalogueChange(c)||!node||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
+ const {ownerId,chatId,chatEpoch,generation}=b;
+ if((await db.query("SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1",[ownerId])).rowCount!==1||!await recognitionStructuredPreviewSchemaReady(db))return null;
+ const w=await lockExistingFinanceWorkspace(db,ownerId);if(w?.generation!==generation||w.revision!==b.dataRevision)return null;
+ const rows=(await db.query(`SELECT c.erasure_revision::text AS erase,s.epoch::text AS access,p.timezone,g.snapshot,g.revision::text AS global,g.generation AS global_generation,g.invalidated
+   FROM finance.analyzer_chat c JOIN identity.security_state s ON s.user_id=c.user_id
+   JOIN finance.assistant_profile p ON p.user_id=c.user_id JOIN finance.analyzer_globals g ON g.user_id=c.user_id
+   WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 FOR SHARE OF c,s,p,g`,[ownerId,chatId,chatEpoch])).rows;
+ if(rows.length!==1||rows[0].erase!==b.erasureRevision||rows[0].access!==b.accessRevision||rows[0].timezone!==b.timezone||rows[0].invalidated||
+  rows[0].global_generation!==generation||Number(rows[0].global)!==b.globalRevision||
+  !same(snapshotProof(rows[0].snapshot,b.globalRevision),{globalSnapshotDigest:b.globalSnapshotDigest,globalScope:b.globalScope}))return null;
+ const active=(await db.query('SELECT chat_epoch,generation,conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2 FOR SHARE',[ownerId,chatId])).rows;
+ const messages=(await db.query('SELECT id FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 ORDER BY created_at,id LIMIT 2',[ownerId,chatId])).rows;
+ if(head?(active.length!==1||active[0].chat_epoch!==chatEpoch||active[0].generation!==generation||!same(active[0].conversation,head)||messages.length!==1||messages[0].id!==head.head):
+  active.length!==0||messages.length!==0)return null;
+ const cycle=await analyzerCycle(db,ownerId);if(!cycle||cycle.startExact!==b.periodStart||cycle.anchorExact!==b.anchorAt)return null;
+ budget.tick(1);
+ const result=await resolveCataloguePreview(db,ownerId,plan.requestId,c,b.timezone,b.asOf,{chatId,generation,dataRevision:b.dataRevision,structured:true});
+ if(!result||!live()||result.proposal.sourceAnswerId!==null)return null;
+ // Only valid native intent, not the model or original detection proof,
+ // becomes visible. No action journal or financial state write yet.
+ try{parseIntent(result.proposal.intent);}catch(e){if(e instanceof TypeError)return null;throw e;}
+ return freezeRecognitionValue({...result,lineage:{dependencies:[] as string[],statementFiles:[] as string[]}});
 }

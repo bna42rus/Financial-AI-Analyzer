@@ -1,3 +1,4 @@
+import {cashBufferLexical} from '../cash-buffer-lexical.ts';
 import {expressionLabels,expressionPatch} from './financial-expression.ts';
 import {isExtendedDecisionKind,extendedDecisionLabels} from './extended-financial-decisions.ts';
 import {decisionCalculatorKinds,decisionScenarioMetadata} from './decision-scenario-calculators.ts';
@@ -123,8 +124,8 @@ const target:Field=['targetRubles',savingsGoalLexical.fields.targetRubles,money]
 const addition:Field=['monthlyAdditionRubles',savingsGoalLexical.fields.monthlyAdditionRubles,money];
 const payment:Field=['monthlyPaymentRubles','ежемесячный платеж',money];
 const principal:Field=['principalRubles','сумма',money];
-const expense:Field=['monthlyExpensesRubles','ежемесячные расходы',money];
-const available:Field=['availableRubles','доступно',money];
+const expense:Field=['monthlyExpensesRubles',cashBufferLexical.fields.monthlyExpensesRubles,money];
+const available:Field=['availableRubles',cashBufferLexical.fields.availableRubles,money];
 const capital:Field=['capitalization','капитализация',capitalization];
 const fees:Field=['feesRubles','комиссии',money];
 const tax:Field=['taxRubles','налог',money];
@@ -252,7 +253,7 @@ const calculators:readonly Calculator[]=[
  {kind:'deposit_or_prepay',names:['вклад или досрочное погашение'],fields:[['principalRubles','сумма кредита',money],['annualRatePercent','ставка кредита',localLoanRate],term,
   ['cashRubles','доступная сумма',money],['depositRatePercent','ставка вклада',localLoanRate],capital,fees,tax,
  ]},
- {kind:'cash_runway',names:['накопления без дохода'],fields:[initial,expense]},
+ {kind:'cash_runway',names:cashBufferLexical.titles.cash_runway,fields:[initial,expense]},
  {kind:'rent_increase',names:['повышение аренды'],fields:[initial,income,expense,['currentRentRubles','прежняя аренда',money],['newRentRubles','новая аренда',money],term]},
  {kind:'real_return',names:['реальная доходность'],fields:[['netReturnPercent','чистая доходность',signedRate],['inflationPercent','инфляция',signedRate]]},
  {kind:'loan_capacity',names:['доступная сумма кредита'],fields:[payment,annual,term]},
@@ -287,7 +288,7 @@ const calculators:readonly Calculator[]=[
   ['priceRubles','цена',money],available,['monthlyIncomeRubles','ежемесячные доходы',money],expense,
   ['reserveRubles','резерв',money],['months','горизонт',months],
  ]},
- {kind:'reserve',names:['финансовая подушка','финансовый резерв'],fields:[expense,['reserveMonths','запас',months],available]},
+ {kind:'reserve',names:cashBufferLexical.titles.reserve,fields:[expense,['reserveMonths',cashBufferLexical.fields.reserveMonths,months],available]},
  {kind:'percentage',names:['процент от суммы'],fields:[['baseRubles','сумма',money],['percent','процент',localLoanRate]]},
  {kind:'investment_change',names:['сценарий вложения'],fields:[initial,['changePercent','изменение стоимости',signedRate],['feesRubles','комиссии',money]]},
  {kind:'portfolio_cashflow',names:['инвестиционная траектория','инвестиционный денежный поток'],fields:[initial,['changePercent','годовая доходность',signedRate],['feesRubles','комиссия при выходе',money],term,addition,['annualFeePercent','годовая комиссия',localLoanRate],['cashflow','условия выплат',portfolioTerms]]},

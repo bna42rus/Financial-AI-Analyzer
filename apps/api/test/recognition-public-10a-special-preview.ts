@@ -2,23 +2,23 @@
  * Admission is by actual registered source proof + seed profile/sequence,
  * not by a list of example phrases. No fixture or oracle is rewritten. */
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
-import {explicitRecognitionCatalogueChange,cataloguePreviewVersion} from '../src/analyzer-recognition-proposal-catalog.ts';
+import {explicitRecognitionCatalogueChange,cataloguePreviewVersion,standaloneStructuredCatalogueChange} from '../src/analyzer-recognition-proposal-catalog.ts';
 import {explicitRecognitionFixedProposal,selectedProposalRelation} from '../src/analyzer-recognition-selected-proposal.ts';
 import {explicitRecognitionSelectionAssignment} from '../src/analyzer-recognition-proposal-operand.ts';
-import {recognitionFixedProposalPreview,recognitionProposalDraftOutput,recognitionRelationProposalPreview} from '../src/analyzer-recognition-read-contract.ts';
+import {recognitionStructuredCataloguePreview,recognitionFixedProposalPreview,recognitionProposalDraftOutput,recognitionRelationProposalPreview} from '../src/analyzer-recognition-read-contract.ts';
 import {loadPinnedPublic10ARegression} from './recognition-public-10a-selection.ts';
 export type PublicSpecialTurn=ReturnType<typeof loadPinnedPublic10ARegression>[number];
 export const entitySeedProfile='standard-ledger-isolated-entity-proposals';
 const owner=(text:string)=>{
- const c=explicitRecognitionCatalogueChange(text);if(c)return {kind:c.kind,profile:cataloguePreviewVersion(c),selection:false};
- const f=explicitRecognitionFixedProposal(text);if(f)return {kind:f.kind,profile:selectedProposalRelation(f)?recognitionRelationProposalPreview:recognitionFixedProposalPreview,selection:true};
- const a=explicitRecognitionSelectionAssignment(text);return a?{kind:a.kind,profile:recognitionProposalDraftOutput,selection:true}:null;
+ const c=explicitRecognitionCatalogueChange(text);if(c)return {kind:c.kind,profile:standaloneStructuredCatalogueChange(c)?recognitionStructuredCataloguePreview:cataloguePreviewVersion(c),selection:false,standalone:standaloneStructuredCatalogueChange(c)};
+ const f=explicitRecognitionFixedProposal(text);if(f)return {kind:f.kind,profile:selectedProposalRelation(f)?recognitionRelationProposalPreview:recognitionFixedProposalPreview,selection:true,standalone:false};
+ const a=explicitRecognitionSelectionAssignment(text);return a?{kind:a.kind,profile:recognitionProposalDraftOutput,selection:true,standalone:false}:null;
 };
 export function summarizePublicSpecialPreviewTurn(row:PublicSpecialTurn){
  if(row.fixture.corpus!=='public_dev'||!['isolated_proposal','isolated_revision'].includes(row.fixture.execution??'')||row.expected!==row.scenario.turns[row.turn-1])throw Error('PUBLIC_SPECIAL_10A_PUBLIC_ONLY');
  const t=row.expected,proof=owner(t.text);
  const protectedOracle=t.proposalOracle!==undefined;
- const ownerNeedsParent=proof!==null; // v1 bounded draft profiles deliberately preserve a signed list head.
+ const ownerNeedsParent=proof!==null&&!proof.standalone; // Old bounded draft profiles still preserve a signed list head.
  // The isolated entity fixture consists of direct catalogue commands. Its
  // original common seed is reusable without injecting a hidden preceding
  // turn or signing an unattested statement window.
@@ -34,6 +34,7 @@ export function summarizePublicSpecialPreviewTurn(row:PublicSpecialTurn){
   ...(row.scenario.turns.length!==1?['ORIGINAL_SEQUENCE_DRIVER_NOT_REGISTERED']:[]),
   ...(t.route!=='server'?['LOCAL_ROUTE_NOT_DECLARED']:[]),
   ...(ownerNeedsParent&&row.turn===1?['ORIGINAL_FRESH_CHAT_HAS_NO_SIGNED_PARENT']:[]),
+  ...(proof?.standalone?['STRUCTURED_STOCK_PREVIEW_VERIFICATION_REQUIRED']:[]),
  ];
  return {caseId:row.caseId,turn:row.turn,fixtureSha256:row.fixture.sha256,execution:row.fixture.execution!,sourceDigest:recognitionDigest(t.text),
   oracleDigest:recognitionDigest(t),expectedStatus:t.status,expectedRoute:t.route,oldChecks:t.checks.length,

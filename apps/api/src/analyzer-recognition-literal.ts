@@ -1,12 +1,12 @@
 import { POSTGRES_BIGINT_MAX } from "../../../packages/finance-core/src/money.ts";
-import { calculatorRateBasisPoints, calculatorRublesMinor } from '../../../packages/analyzer/src/calculators.ts';
+import { calculatorMoneyInputMaximumMinor, calculatorRateBasisPoints, calculatorRublesMinor } from '../../../packages/analyzer/src/calculators.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { hasRecognitionDayBasisOwner, recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
-import { abbreviatedMoneyScalePolicy, depositMonthlyCadenceFromRolePolicy, registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
+import { abbreviatedMoneyScalePolicy, cashBufferExpenseCadencePolicy, registeredMonthlyFinanceRolePolicy, isRegisteredMonthlyFinanceRole, ownsRegisteredMonthlyFinanceLabel, depositMonthlyCadenceFromRolePolicy, registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
 import type { RecognitionLiteralNormalizationScope } from './analyzer-recognition-literal-normalization.ts';
 import { freezeRecognitionValue } from './analyzer-recognition-wire.ts';
 
@@ -41,6 +41,8 @@ const goalCadenceTag='explicit_goal_month_cadence_from_role_label' as const;
 // unqualified synonym in that dictionary must not infer monthly cadence.
 const monthlyDepositLabels=new Set(['пополнение вклада в месяц','ежемесячное пополнение']);
 const monthlyCadencePolicies={
+  'exec:compute:reserve:reserve':{role:'budget.monthlyExpenses',normalization:cashBufferExpenseCadencePolicy},
+  'exec:compute:cashflow:cash_runway':{role:'budget.monthlyExpenses',normalization:cashBufferExpenseCadencePolicy},
   'exec:compute:savings:goal_term':{role:'savings.monthlyAddition',normalization:goalCadenceTag},
   'exec:compute:deposit:deposit':{role:'deposit.monthlyAddition',normalization:depositMonthlyCadenceFromRolePolicy},
 } as const;
@@ -130,7 +132,7 @@ function scaleExactRubles(value:string,places:number,convert:(decimal:string)=>s
 }
 
 function ownsMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Span,unit:Span,
-  role:'savings.monthlyAddition'|'deposit.monthlyAddition',budget:RecognitionWorkBudget){
+  role:string,budget:RecognitionWorkBudget){
   const {text,syntax,lexical}=source.evidence;
   if(!bounded(label,text)||label.end>rhs.start)return false;
   let left=label.start;
@@ -154,10 +156,12 @@ function ownsMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Sp
        (l.start===unit.start&&l.end>unit.end||l.start===next))return false;
   }
   const phrase=text.slice(label.start,label.end).toLocaleLowerCase('ru').replace(/\s+/gu,' ');
+  if(isRegisteredMonthlyFinanceRole(role))return explicitlyMonthly&&ownsRegisteredMonthlyFinanceLabel(role,phrase.replaceAll('ё','е'))&&
+    (next===text.length||/[;,\r\n.?!]/u.test(text[next]!));
   if(role==='deposit.monthlyAddition')
     return explicitlyMonthly&&monthlyDepositLabels.has(phrase)&&
       (next===text.length||/[;,\r\n.?!]/u.test(text[next]!));
-  return explicitlyMonthly||phrase===savingsGoalLexical.fields.monthlyAdditionRubles;
+  return role==='savings.monthlyAddition'&&(explicitlyMonthly||phrase===savingsGoalLexical.fields.monthlyAdditionRubles);
 }
 
 const timedSavingsKeys=Object.freeze({
@@ -214,6 +218,26 @@ export function recognitionUnqualifiedLoanMagnitudeAt(source:RecognitionExtracti
     if(value==='0'||!/^(?:0|[1-9][0-9]{0,20})(?:\.[0-9]{1,2})?$/u.test(value))return null;
     return freezeRecognitionValue({value,span:span(read.n.start,read.n.end),currency:'unspecified' as const});
   }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+
+/** Exact declared magnitude when the source has NOT stated a currency.
+ * Do not turn a scaled scalar into RUB just because the user named a budget. */
+export function recognitionUnqualifiedMoneyMagnitudeAt(source:RecognitionExtractionSource,rhs:Span,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionExtractionSource(source)||!bounded(rhs,source.evidence.text))return null;
+ try{
+  const {evidence}=source,read=singleIssuedScalar(evidence,rhs,budget);
+  if(read.status!=='one'||/^[+−-]|^(?:плюс|минус)(?:\s|$)/iu.test(evidence.text.slice(rhs.start,rhs.end))||evidence.lexical.some(x=>x.kind==='entity'&&overlap(x,rhs)))return null;
+  const n=read.n;let places=0,scale:Span|undefined;
+  if(n.end!==rhs.end){
+   if(n.consumedScale)return null;
+   const suffix=trim(evidence.text,n.end,rhs.end),matches=evidence.lexical.filter(l=>l.kind==='unit'&&!l.quoted&&l.start===suffix.start&&l.end===suffix.end&&['scale_thousand','scale_million'].includes(l.key));
+   if(matches.length!==1)return null;
+   const token=matches[0]!;places=token.key==='scale_thousand'?3:6;scale=suffix;
+  }
+  const value=scaleExactRubles(n.value,places,v=>canonicalDecimal(v));
+  if(value===null||!/^(?:0|[1-9][0-9]{0,20})(?:\.[0-9]{1,2})?$/u.test(value)||BigInt(calculatorRublesMinor(value))>calculatorMoneyInputMaximumMinor)return null;
+  return freezeRecognitionValue({value,span:span(n.start,n.end),...(scale?{scale}:{}),currency:'unspecified' as const});
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
 
 /** Standalone whole-operation predicate. Reuse the same maximal issued R18/R22
@@ -413,7 +437,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
         spans:{value:span(n.start,n.end),unit}}));
     }
     const cadencePolicy=Object.hasOwn(monthlyCadencePolicies,destination.executionKey)?
-      monthlyCadencePolicies[destination.executionKey as keyof typeof monthlyCadencePolicies]:undefined;
+      monthlyCadencePolicies[destination.executionKey as keyof typeof monthlyCadencePolicies]:
+      isRegisteredMonthlyFinanceRole(key)&&destination.path.length===1?{role:key,normalization:registeredMonthlyFinanceRolePolicy}:undefined;
     const cadenceFromLabel=!scaled&&slot.type==='money'&&slot.cadence==='month'&&sourceUnit==='RUB'&&
       cadencePolicy?.role===key&&slot.role===key&&destination.variant==='registered'&&destination.cadenceRoleSpan&&
       ownsMonthlyCadence(source,destination.cadenceRoleSpan,rhs,unit,cadencePolicy.role,budget)?cadencePolicy.normalization:null;

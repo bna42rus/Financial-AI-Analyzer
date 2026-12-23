@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import type { PoolConfig } from 'pg';
 
-type FixtureOptions = { beforeSemanticOuterClaimMigration?:boolean; beforePaymentPlanMigration?: boolean; name?: 'finance_staging'; privateSocket?: {
+type FixtureOptions = { beforeSemanticOuterClaimMigration?:boolean; beforeStructuredPreviewRetirementMigration?:boolean; beforePaymentPlanMigration?: boolean; name?: 'finance_staging'; privateSocket?: {
   directory:string;dataDirectory:string;port:number;
 } };
 
@@ -106,6 +106,7 @@ async function initializeFixture(options:FixtureOptions,url:URL|undefined,connec
   if(!options.beforePaymentPlanMigration)for(const name of ['0075_payment_plan','0076_payment_plan_lineage','0077_payment_plan_split_floor'])
     await owner.query(await readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8'));
   if(!options.beforePaymentPlanMigration&&!options.beforeSemanticOuterClaimMigration)await owner.query(await readFile(new URL('../../../packages/database/migrations/0078_analyzer_semantic_outer_claim.sql',import.meta.url),'utf8'));
+  if(!options.beforePaymentPlanMigration&&!options.beforeSemanticOuterClaimMigration&&!options.beforeStructuredPreviewRetirementMigration)await owner.query(await readFile(new URL('../../../packages/database/migrations/0079_recognition_structured_preview_retirement.sql',import.meta.url),'utf8'));
   const financePassword = randomBytes(32).toString('hex'), controlPassword = randomBytes(32).toString('hex');
   await owner.query(`ALTER ROLE finance_api LOGIN PASSWORD '${financePassword}'`);
   await owner.query(`ALTER ROLE control_api LOGIN PASSWORD '${controlPassword}'`);

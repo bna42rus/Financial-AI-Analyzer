@@ -5,8 +5,8 @@ import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recogni
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
 import {compileRecognitionProposalPreview} from '../src/analyzer-recognition-proposal-operand.ts';
-import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionManagementPreview} from '../src/analyzer-recognition-read-contract.ts';
-import {explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode} from '../src/analyzer-recognition-proposal-catalog.ts';
+import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionManagementPreview,recognitionStructuredCataloguePreview,validRecognitionProposalPreviewScope} from '../src/analyzer-recognition-read-contract.ts';
+import {explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,recognitionStructuredCatalogueNode} from '../src/analyzer-recognition-proposal-catalog.ts';
 const work=()=>recognitionWorkBudget(performance.now()+5000);
 const samples=[
  ['Переименуй счет «Старая, банковская» в «На поездку».','account'],
@@ -100,4 +100,23 @@ test('management grant keeps exact entity and destination roles, independent reg
  for(const text of ['Объедини категорию «А» с контрагентом «Б»','Привяжи распознаваемую категорию «taxi» к категории «Транспорт»','Удали категорию «А»',
   'Добавь категории из справочника: «Стоматология» и «Стоматология»','Отмени последнее объединение контрагентов в другом чате'])
   assert.equal(explicitRecognitionCatalogueChange(text),null);
+});
+
+// Standalone preview is a separate authority; no prior signed parent is promoted
+// or borrowed. The same compiled catalogue operands remain registry-owned.
+test('structured catalogue /1 scope and compilation remain separate from parent-bound inert drafts',async()=>{
+ const e={checkpointHead:null,checkpointMac:null,recognitionScopeVersion:1 as const,globalRevision:3,dataRevision:'7',accessRevision:'1',erasureRevision:'0',timezone:'Europe/Moscow'};
+ const pin={checkpointHead:randomUUID(),checkpointMac:'a'.repeat(64)};
+ assert.equal(validRecognitionProposalPreviewScope({...e,proposalPreview:recognitionStructuredCataloguePreview}),true);
+ assert.equal(validRecognitionProposalPreviewScope({...e,...pin,proposalPreview:recognitionStructuredCataloguePreview}),false);
+ assert.equal(validRecognitionProposalPreviewScope({...e,proposalPreview:recognitionCatalogueDraftOutput}),false);
+ assert.equal(validRecognitionProposalPreviewScope({...e,...pin,proposalPreview:recognitionCatalogueDraftOutput}),true);
+ for(const [text,kind] of samples){
+  const n=recognitionStructuredCatalogueNode(text),old=recognitionCataloguePreviewNode(text);assert.equal(n?.operation,kind);assert.deepEqual(n?.parameters,old?.parameters);assert.notEqual(n?.id,old?.id);
+  const basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:recognitionStructuredCataloguePreview};
+  const frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)},s=issueRecognitionExtractionSource(frame,text,{complete:true,basisDigest:frame.basisDigest,entities:[]},work());assert.ok(s.status==='issued');
+  try{const p=await compileRecognitionProposalPreview(s.source,basis,work());assert.equal(p?.plan.steps[0]!.operation,'exec:propose_change:change:'+kind);assert.deepEqual(p?.plan.steps[0]!.inputs,n?.parameters);}
+  finally{retireRecognitionExtractionSource(s.source);}
+ }
+ for(const text of ['Отмени последнее изменение','Отмени последнее объединение контрагентов','Переименуй «А» в «Б»','Переименуй счёт «А» в «Б» и примени изменения'])assert.equal(recognitionStructuredCatalogueNode(text),null);
 });

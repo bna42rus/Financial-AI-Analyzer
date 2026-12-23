@@ -101,6 +101,7 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
   }>>;
   /** Only a nominal R17 pair can narrow the source sent to the interpreter. No arbitrary replacement strings. */
   scopedPair?:Readonly<{
+    deploymentScope?:'staging';
     active:()=>{pair:import('./analyzer-recognition-stated-pair.ts').StatedPair;source:import('./analyzer-recognition-extraction-source.ts').RecognitionExtractionSource}|null;
     arm:(q:import('./analyzer-recognition-stated-pair.ts').StatedPairQuote)=>boolean;
     bound:(q:import('./analyzer-recognition-stated-pair.ts').CheckedStatedPair)=>Bound|null;
@@ -295,7 +296,7 @@ export async function coordinateRecognitionTurn<Ticket>(
       try {
         if(ports.scopedPair){
           const scoped=ports.scopedPair.active(),pairApi=await import('./analyzer-recognition-stated-pair.ts');
-          if(!scoped||!certificate||deploymentScope!=='test'||certificate.primaryProfileId!==primaryProfileId||
+          if(!scoped||!certificate||deploymentScope!==(ports.scopedPair.deploymentScope??'test')||certificate.primaryProfileId!==primaryProfileId||
             scoped.source.evidence.text!==original||scoped.source.frame.requestId!==requestId||scoped.source.frame.basisDigest!==frame.basisDigest||
             scoped.source.frame.sourceDigest!==frame.sourceDigest)throw new TypeError('ANALYZER_SCOPED_PAIR_FRAME');
           const projection=pairApi.readStatedPairProjection(scoped.pair,scoped.source,basis);
@@ -303,7 +304,7 @@ export async function coordinateRecognitionTurn<Ticket>(
              local.branches.length!==2||!local.branches.every(b=>needs.some(n=>n.id===b.id)||projection.native.includes(b.id)&&b.facts.proof==='true'))
              throw new TypeError('ANALYZER_SCOPED_PAIR_PARTITION');
           const q=await pairApi.quoteStatedPair(scoped.pair,scoped.source,basis,certificate,deadline,
-             {now:ports.now,current,countTokens:ports.countTokens},maxOutputTokens,tailMs);
+             {now:ports.now,current,countTokens:ports.countTokens},maxOutputTokens,tailMs,ports.scopedPair.deploymentScope??'test');
           const wire=q&&pairApi.readStatedPairQuote(q,scoped.pair,scoped.source,basis);
           if(!q||!wire||!await current()||!ports.scopedPair.arm(q))throw new TypeError('ANALYZER_SCOPED_PAIR_QUOTE');
           mark('dispatch_port_entered');

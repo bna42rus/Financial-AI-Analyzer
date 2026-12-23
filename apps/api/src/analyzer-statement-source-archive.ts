@@ -75,6 +75,15 @@ export function isOperatorStatementArchive(h:unknown):h is OperatorStatementArch
 }
 /** Stable across reopening the SAME independently approved source. Neither
  * public archive tags nor a database row grant this binding. No key is exposed. */
+/** Structural release candidate only; an independent signed deployment
+ * permit still has to pin the registry binding and trust its operator.
+ * Do not turn a scoped fixture or zero/shared key into a live grant. */
+export function isOperatorStatementArchiveReleaseCandidate(h:OperatorStatementArchive):boolean{
+ const a=approvals.get(h);return !!a&&!a.scope&&a.sources.every(({profile,key},i)=>
+  key.byteLength===32&&key.some(x=>x!==0)&&!a.sources.slice(0,i).some(x=>x.key.every((b,j)=>b===key[j]))&&
+  profile.tzdb===process.versions.tz)&&
+  (a.sources.length===1||isDistinctOperatorStatementRegistry(a.sources.map(s=>s.profile)));
+}
 export function operatorStatementArchiveBinding(h:OperatorStatementArchive):string|undefined{
  const a=approvals.get(h);if(!a)return undefined;
  const pins=a.sources.map(s=>createHmac('sha256',s.key).update('cashneuro/application-source-binding/1:').update(

@@ -59,7 +59,7 @@ export function compactRecognitionRegistry(root: JsonValue): CompactRegistry {
   return compact;
 }
 
-function expandRecognitionRegistry(doc: CompactRegistry): JsonValue {
+export function expandRecognitionRegistry(doc: CompactRegistry): JsonValue {
   const memo = new Map<number, JsonValue>();
   const pending = new Set<number>();
   function expand(value: JsonValue): JsonValue {

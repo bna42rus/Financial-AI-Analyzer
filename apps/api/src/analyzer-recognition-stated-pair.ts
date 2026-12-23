@@ -120,9 +120,9 @@ export type StatedPairQuote=Readonly<{version:'cashneuro-stated-pair-quote/1';pa
 const pairQuotes=new WeakMap<StatedPairQuote,{pair:StatedPair;source:RecognitionExtractionSource;quote:RecognitionDispatch;projection:RecognitionProjection}>();
 const usedPairOffers=new WeakSet<StatedPair>();
 export async function quoteStatedPair(pair:StatedPair,source:RecognitionExtractionSource,basis:JsonObject,certificate:RecognitionCertificate,
- deadline:number,ports:Parameters<typeof prepareRecognitionDispatch>[2],maxOutputTokens=declaredPairVersion(pair.version)?declaredOutputLimit:200,tailMs=2000){
+ deadline:number,ports:Parameters<typeof prepareRecognitionDispatch>[2],maxOutputTokens=declaredPairVersion(pair.version)?declaredOutputLimit:200,tailMs=2000,deploymentScope:'test'|'staging'='test'){
  const o=readStatedPairProjection(pair,source,basis);
- if(!o||!o.sections.length||certificate.deploymentScope!=='test'||usedPairOffers.has(pair))return null;
+ if(!o||!o.sections.length||certificate.deploymentScope!==deploymentScope||usedPairOffers.has(pair))return null;
  // A mixed request sends only the one unresolved source clause, unchanged.
  // Two ambiguous clauses send the intact parent, including its validated cut.
  const original=o.sections.length===2?source.evidence.text:o.sections[0]!.original;
@@ -133,14 +133,14 @@ export async function quoteStatedPair(pair:StatedPair,source:RecognitionExtracti
  // The new local fixture counts completion bytes as synthetic token units.
  // Reserve only for the actual unresolved rows (+32 for JSON spacing); do
  // not call a model if not even its canonical reply fits the operator cap.
- if(declaredPairVersion(pair.version)){
+ if(deploymentScope==='test'&&declaredPairVersion(pair.version)){
   const rows=pairs.get(pair)!.items.flatMap(x=>x.kind==='interpret'?[statedExtentCanonicalRow(x.proof,source,x.segment)]:[]);
   if(!rows.length||rows.some(x=>x===null))return null;
   const needed=declaredRowsOutputBound(rows as readonly object[]);
   if(needed>output)return null;output=needed;
  }
  usedPairOffers.add(pair);
- const q=await prepareRecognitionDispatch({original,context:[],projection:plan.projection,basis:qb,deploymentScope:'test',primaryProfileId:certificate.primaryProfileId,
+ const q=await prepareRecognitionDispatch({original,context:[],projection:plan.projection,basis:qb,deploymentScope,primaryProfileId:certificate.primaryProfileId,
   requiredFeatures:[],maxOutputTokens:output,deadline,tailMs},certificate,ports);
  if(q.status!=='ready'||!readStatedPairProjection(pair,source,basis))return null;
  const token=Object.freeze({version:'cashneuro-stated-pair-quote/1' as const,partition:pair.partition,wireDigest:q.quote.wireDigest});

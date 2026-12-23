@@ -16,7 +16,7 @@ import {budgetLimitProposal} from './analyzer-next-budget-decisions.ts';
 import {calendarDay,parseBudgetDefinition,budgetWindow,limitMinor} from '../../../packages/finance-core/src/budgets.ts';
 import type {Budget} from '../../../packages/finance-core/src/budgets.ts';
 import {parseBudgetIntent} from './budgets.ts';
-import {recognitionManagementPreview,recognitionBudgetDecisionPreview,recognitionPreviewStep,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput} from './analyzer-recognition-read-contract.ts';
+import {recognitionStructuredCataloguePreview,recognitionManagementPreview,recognitionBudgetDecisionPreview,recognitionPreviewStep,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput} from './analyzer-recognition-read-contract.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {recognitionProposalPolicy} from './analyzer-recognition-proposal-policy.ts';
@@ -98,6 +98,15 @@ export function explicitRecognitionCatalogueChange(text:string):Supported|null{
 }
 export const cataloguePreviewVersion=(c:Supported):typeof recognitionCatalogueDraftOutput|typeof recognitionTermsDraftOutput|typeof recognitionBudgetDecisionPreview|typeof recognitionManagementPreview=>
  c.kind==='manage'||c.kind==='category_binding'||c.kind==='add_catalog_categories'||c.kind==='revise_rule_merchant'||c.kind==='undo_chat_change'||c.kind==='undo_chat_counterparty_merge'?recognitionManagementPreview:c.kind==='reduce_budget_limit'||c.kind==='transfer_budget_limit'?recognitionBudgetDecisionPreview:c.kind==='create_budget'||c.kind==='budget_limit'||c.kind==='create_rule'?recognitionTermsDraftOutput:recognitionCatalogueDraftOutput;
+export function standaloneStructuredCatalogueChange(c:Supported):boolean{
+ // Explicit catalogue operations only; an undo must prove historical lineage
+ // and a budget-decision/selection must prove its own extra source contract.
+ return c.kind!=='undo_chat_change'&&c.kind!=='undo_chat_counterparty_merge';
+}
+export function recognitionStructuredCatalogueNode(text:string){
+ const c=explicitRecognitionCatalogueChange(text),n=recognitionCataloguePreviewNode(text);return c&&n&&standaloneStructuredCatalogueChange(c)?
+  {...n,id:recognitionPreviewStep(recognitionStructuredCataloguePreview)}:null;
+}
 export function recognitionCataloguePreviewNode(text:string){
  const c=explicitRecognitionCatalogueChange(text);if(!c)return null;
  const inputs:JsonObject={};
@@ -108,7 +117,7 @@ const fold=(s:string)=>key(s.normalize('NFKC')).replace(/\s+/gu,' ').trim();
 /** The caller already obtained the authenticated actor's current, locked workspace.
  * Privately compile a non-applicable proposal. Read ONLY the proved entity role;
  * no operation selection, new financial ID allocation, action or write. */
-export async function resolveCataloguePreview(db:PoolClient,owner:string,requestId:string,c:Supported,timezone:string,asOf:string,context:{chatId:string;generation:string;dataRevision:string}){
+export async function resolveCataloguePreview(db:PoolClient,owner:string,requestId:string,c:Supported,timezone:string,asOf:string,context:{chatId:string;generation:string;dataRevision:string;structured?:true}){
  if((await db.query("SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1",[owner])).rowCount!==1)return null;
  if(c.kind==='reduce_budget_limit'||c.kind==='transfer_budget_limit'){
   const budgets=(await db.query<Budget>('SELECT id,name,definition,limits,enabled,dependency_status AS "dependencyStatus",revision FROM finance.budget WHERE user_id=$1 ORDER BY id LIMIT 101 FOR SHARE',[owner])).rows;
@@ -172,7 +181,7 @@ export async function resolveCataloguePreview(db:PoolClient,owner:string,request
    if(!entity||!c.patch.name||'hidden' in entity&&entity.hidden||fold(entity.name)===fold(c.patch.name)||
     rows.some(r=>r.id!==entity.id&&fold(r.name)===fold(c.patch.name!)&&(c.kind!=='category'||'parentId' in r&&'parentId' in entity&&r.parentId===entity.parentId)))return null;
   }
-  if(c.kind==='rule'&&!catalog.rules.some(r=>r.id===p.intent.id&&'dependency_status' in r&&r.dependency_status==='ready'&&r.enabled!==c.enabled))return null;
+  if(c.kind==='rule'&&!catalog.rules.some(r=>r.id===p.intent.id&&'dependency_status' in r&&r.dependency_status==='ready'&&(context.structured||r.enabled!==c.enabled)))return null;
   if(c.kind==='create_budget'||c.kind==='budget_limit'){
    if(c.kind==='budget_limit'&&!catalog.budgets.some(b=>b.id===p.intent.id&&'dependency_status' in b&&b.dependency_status==='ready'))return null;
    // Native budget definition, limit scale and period validation with an existing
