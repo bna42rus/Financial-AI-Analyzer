@@ -212,6 +212,8 @@ jobs:
             test/recognition-standard-integration-postgres.test.ts \
             test/recognition-application-main-postgres.test.ts \
             test/recognition-application-operation-list-postgres.test.ts \
+            test/recognition-catalogue-preview-postgres.test.ts \
+            test/recognition-application-named-share-postgres.test.ts \
             test/recognition-application-comparison-views-postgres.test.ts \
             test/recognition-application-multibank-main-postgres.test.ts \
             test/recognition-application-semantic-postgres.test.ts \

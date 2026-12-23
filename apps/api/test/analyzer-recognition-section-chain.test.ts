@@ -53,6 +53,17 @@ test('frozen graph opening proves roles and two native materializations; fork an
   retireRecognitionExtractionSource(g.source);
  }
 });
+test('a material deposit rate never implies monthly compounding merely because the deposit is in a graph',async()=>{
+ for(const rate of ['0,01% годовых','12% годовых']){
+  const text=frozen.replace('под 0%', 'под '+rate);
+  assert.equal(!!proveRecognitionSectionChain(issue(text),basis,budget()),false,'unproved frequency: '+rate);
+  for(const mode of ['без капитализации','с ежемесячной капитализацией']){
+   const g=await graph(text.replace('с капитализацией',mode));
+   assert.equal(g.proof.nodes[0]?.parameters?.['deposit.capitalization'],mode.startsWith('с '));
+   assert.equal((await executeRecognitionPlan(g.plan,g.run,budget())).status,'ok');
+  }
+ }
+});
 test('explicit RUB scales in owned DAG inputs are applied exactly once before named result transfers',async()=>{
  const text=frozen.replace('100000 рублей','100,125 тыс. рублей').replace('1: 2000 рублей','1: 2,00050 тыс. рублей');
  const g=await graph(text);
@@ -248,7 +259,7 @@ test('verified results above the native money input limit block only descendants
  assert.equal(over.outputs[1]!.outputs[0]!.fact.quality,'exact');
  assert.deepEqual(over.outputs[2]!.outputs[0]!.fact,{quality:'unavailable',reason:boundAmountOutsideDomain});
  assert.equal(getValue(over,'t4'),'20000000000000');assert.deepEqual(over.metrics,{invocations:3,materializations:2});
- const wide=await graph(huge.replace('под 0% на 12 месяцев','под 1000% годовых на 240 месяцев')+
+ const wide=await graph(huge.replace('под 0% на 12 месяцев с капитализацией','под 1000% годовых на 240 месяцев с ежемесячной капитализацией')+
   fork.replace('итог вклада','сумма собственных взносов'));
  const wideOutput=await executeRecognitionPlan(wide.plan,wide.run,budget());
  assert.equal(wideOutput.status,'partial');
@@ -333,7 +344,7 @@ test('current section edits rebuild a monetary DAG with one physical parameter a
  const result=await executeRecognitionPlan(assembled.envelope,batchPorts,budget());
  assert.equal(getValue(result,'t3'),'123650');assert.deepEqual(result.metrics,{invocations:3,materializations:2});
  for(const wrong of ['В разделе 2: сумма вклада 200000 рублей','В разделе 1: сумма вклада 200000 долларов',
-  'В разделе 1: ставка вклада 12%','В разделе 1: срок вклада 601 месяц','В разделе 1: сумма вклада 0 рублей',
+  'В разделе 1: ставка вклада 12%','В разделе 1: ставка вклада 12% годовых','В разделе 1: срок вклада 601 месяц','В разделе 1: сумма вклада 0 рублей',
   'В разделе 2: начальная сумма 200000 рублей','В разделе 3: исходная сумма 200000 рублей','В разделе 4: процент 15%',
   'В разделе 2: ставка накоплений 12%','В разделе 3: процент 10%','В разделе 2: цель накопления 200000 рублей']){
   assert.equal(extendRecognitionSectionChainEdit(make(wrong,editBasis,'x'),editBasis,root,pin,planParent,budget()),null,wrong);
@@ -352,6 +363,33 @@ const loanHead='Рассчитай кредит: сумма кредита: 1200
 const loanSavings='График накоплений: начальная сумма из раздела 1 (проценты по кредиту), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей';
 const fromSavings='Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%';
 const directPrincipal='Процент от суммы: сумма из раздела 1 (тело кредита), процент 2%';
+
+test('a registered payment enum can change inside one atomic graph edit; other roles, ambiguous terms and unconsumed values cannot',async()=>{
+ const text=[loanHead.replace('1 месяц','2 месяца'),loanSavings,fromSavings,directPrincipal].join('. ')+'.';
+ const parent={version:recognitionCheckpointVersion,head:'06f1d2b7-5859-4efe-a1db-8f02ee5d507c',mac:'b'.repeat(64)} as const;
+ const create=(s:string,b:JsonObject,id:string,entities:{name:string;id:string;role:string}[]=[])=>{
+  const frame={requestId:id,basisDigest:recognitionDigest(b),sourceDigest:recognitionDigest(s)};
+  const r=issueRecognitionExtractionSource(frame,s,{basisDigest:frame.basisDigest,complete:true,entities},budget());assert.equal(r.status,'issued');return r.source;
+ };
+ const src=create(text,basis,parent.head),graphRoot=proveRecognitionSectionChain(src,basis,budget());assert.ok(graphRoot);
+ const b={...basis,checkpointHead:parent.head,checkpointMac:parent.mac,sectionChainEdit:recognitionSectionChainEditVersion};
+ const apply=(s:string,entities:{name:string;id:string;role:string}[]=[])=>extendRecognitionSectionChainEdit(create(s,b,'next',entities),b,graphRoot,parent,'c'.repeat(64),budget());
+ for(const field of ['тип платежей: аннуитет','схема погашения аннуитетный','способ погашения = аннуитетные']){
+  const s='В разделе 1: '+field+'; в разделе 3: процент 25%',changed=apply(s);assert.ok(changed,s);
+  assert.equal(changed.nodes[0]?.parameters?.['loan.payment'],'annuity');
+  assert.equal(changed.nodes[2]?.parameters?.['scenario.percent'],'25');
+  const run={...recognitionSectionChainPorts(changed),current:async()=>true,claimExecution:async()=>true,classifyError:async()=>'global' as const};
+  const built=await compileRecognitionPlan({...changed.source.frame,basis:b,nodes:changed.nodes,bindings:changed.links.map(l=>l.binding)},run,budget());
+  assert.ok(built.envelope);const out=await executeRecognitionPlan(built.envelope,run,budget());assert.equal(out.status,'ok');
+  assert.equal(getValue(out,'t3'),'54508');assert.equal(getValue(out,'t4'),'24000');
+ }
+ for(const bad of ['тип платежей равные регулярные платежи','тип платежей аннуитет или дифференцированные',
+  'тип платежей дифференцированные','тип платежей 2','срок кредита аннуитет','тип платежей: ежемесячная капитализация',
+  'тип платежей «аннуитет»','тип платежей аннуитет остаток','тип платежей аннуитет; в разделе 2: исходная сумма 1 рубль'])
+  assert.equal(apply('В разделе 1: '+bad),null,bad);
+ assert.equal(apply('В разделе 2: тип платежей аннуитет'),null);
+ assert.equal(apply('В разделе 1: тип платежей аннуитет',[{name:'аннуитет',id:'local',role:'account'}]),null);
+});
 
 test('one fully specified native loan issues named finite transfers to savings, dependent and independent percentage branches',async()=>{
  const opening=loanHead+'. '+loanSavings+'. '+fromSavings+'. '+directPrincipal+'.';

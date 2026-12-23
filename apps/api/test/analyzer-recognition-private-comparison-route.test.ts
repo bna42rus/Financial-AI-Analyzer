@@ -112,3 +112,22 @@ test('application native totals are disjoint from protected comparisons: exact w
   for(const other of [text+' и переведи деньги',text+' по счёту «Кошелёк»','Сравни расходы за январь 2024 года и январь 2024 года','Сравни'])assert.equal(run(other),'deny');
  }finally{retireRecognitionExtractionSource(source);}
 });
+
+test('named expense share is an application-only, source-stamped route, never an old isolated receipt or top ranking',()=>{
+ const name='application_named_expense_category_share',q='Какой процент всех чистых расходов занимает категория «Транспорт» за январь 2024 года?';
+ for(const text of [q,q.replace('Какой процент','Какую долю'),q.replace('Транспорт','Еда вне дома')]){
+  const source=issue(text),result=selectRecognitionApplicationComparisonRoute(source,basis,budget());assert.equal(result.status,'protected');
+  assert.equal(result.view,name);assert.equal(result.phase,'candidate_unstamped');
+  assert.equal(choose(source,basis,budget()).status,'deny');
+  for(const stamp of [name,'named_expense_category_share',explicitView]){
+   const b={...basis,protectedLedgerView:stamp},stamped=issue(text,b);
+   const p=selectRecognitionApplicationComparisonRoute(stamped,b,budget());
+   if(stamp===name){assert.equal(p.status,'protected');assert.equal(p.phase,'source_matches_mode_stamp');}
+   else assert.equal(p.status,'deny');
+   assert.equal(choose(stamped,b,budget()).status,'deny');
+  }
+ }
+ for(const text of [q.replace('категория ',''),q.replace('расходов','доходов'),q+' и переведи половину',q.replace('Транспорт','Неподтверждённое имя')]){
+  assert.equal(selectRecognitionApplicationComparisonRoute(issue(text),basis,budget()).status,'deny');
+ }
+});

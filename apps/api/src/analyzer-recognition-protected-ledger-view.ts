@@ -16,7 +16,7 @@ import {readRecognitionOperationList,recognitionLedgerOutputChoiceAccountsDigest
 import {isRecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import type {RecognitionLedgerOutputChoiceSelector} from './analyzer-recognition-ledger-output-choice-c06.ts';
 import {isRecognitionCheckpoint,isRecognitionProtectedLedgerView,pgRevision,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView} from './analyzer-recognition-read-contract.ts';
-import {isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationSubcategoryView,recognitionApplicationNamedShareView,isApplicationProtectedComparisonView,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionProtectedLedgerView} from './analyzer-recognition-read-contract.ts';
 import {readRecognitionNamedCategoryShare,recognitionNamedShareLineage} from './analyzer-recognition-top-category-share.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -33,23 +33,25 @@ export const protectedCategoryComparisonVersion='cashneuro-recognition-protected
 export const protectedCategoryHistoryVersion='cashneuro-recognition-protected-ledger-view/4' as const;
 export const protectedExpenseEntityComparisonVersion='cashneuro-recognition-protected-ledger-view/5' as const;
 export const protectedExpenseEntityIntervalVersion='cashneuro-recognition-protected-ledger-view/6' as const;
-const viewVersion=(view:RecognitionProtectedLedgerView,range=false)=>view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
+export const protectedApplicationSubcategoryVersion='cashneuro-recognition-protected-ledger-view/7' as const;
+export const protectedApplicationNamedShareVersion='cashneuro-recognition-protected-ledger-view/8' as const;
+const viewVersion=(view:RecognitionProtectedLedgerView,range=false)=>view===recognitionApplicationSubcategoryView?protectedApplicationSubcategoryVersion:view===recognitionApplicationNamedShareView?protectedApplicationNamedShareVersion:view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
  view===recognitionProtectedCategoryHistoryView?protectedCategoryHistoryVersion:
  view===recognitionProtectedExpenseEntityComparisonView?(range?protectedExpenseEntityIntervalVersion:protectedExpenseEntityComparisonVersion):view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
 export const permitsRecognitionProtectedLedgerMode=(view:unknown,comparison:boolean,history:boolean,entityComparison=false)=>
- (view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history&&
+ view!==recognitionApplicationSubcategoryView&&view!==recognitionApplicationNamedShareView&&(view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history&&
  (view===recognitionProtectedExpenseEntityComparisonView)===entityComparison;
 /** A unified reader needs its own signed profile, never one of the
  * independently issued same-shaped receipts. An old reader remains exact. */
 export function permitsRecognitionProtectedLedgerProfile(view:unknown,basis:object&{protectedComparisonProfile?:unknown},unified:boolean,
- comparison:boolean,history:boolean,entityComparison:boolean){
+ comparison:boolean,history:boolean,entityComparison:boolean,application=false){
  const marked=Object.hasOwn(basis,'protectedComparisonProfile');
  return unified?!comparison&&!history&&!entityComparison&&marked&&
-  basis.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile&&isUnifiedRecognitionProtectedComparisonView(view):
+  basis.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile&&(application?isApplicationProtectedComparisonView(view):isUnifiedRecognitionProtectedComparisonView(view)):
   !marked&&permitsRecognitionProtectedLedgerMode(view,comparison,history,entityComparison);
 }
 export const protectedLedgerViewIsStandalone=(view:RecognitionProtectedLedgerView)=>
- view==='named_expense_category_share'||view===recognitionProtectedSubcategoryView||view===recognitionProtectedCategoryComparisonView||
+ view===recognitionApplicationSubcategoryView||view===recognitionApplicationNamedShareView||view==='named_expense_category_share'||view===recognitionProtectedSubcategoryView||view===recognitionProtectedCategoryComparisonView||
  view===recognitionProtectedExpenseEntityComparisonView;
 export const protectedViewAllowsNoTransactions=(view:RecognitionProtectedLedgerView)=>
  view==='ledger_total_operations'||view===recognitionProtectedCategoryComparisonView||view===recognitionProtectedCategoryHistoryView||
@@ -63,7 +65,7 @@ type CategoryHistoryMember=Readonly<{checkpoint:RecognitionCheckpoint;planDigest
 type CategoryHistoryPins=Readonly<CategoryComparisonPins&{accountsDigest:string;members:[CategoryHistoryMember,CategoryHistoryMember]}>;
 export type ProtectedLedgerViewReceipt=Readonly<{
  version:typeof version|typeof subcategoryVersion|typeof protectedCategoryComparisonVersion|typeof protectedCategoryHistoryVersion|
- typeof protectedExpenseEntityComparisonVersion|typeof protectedExpenseEntityIntervalVersion;view:RecognitionProtectedLedgerView;
+ typeof protectedExpenseEntityComparisonVersion|typeof protectedExpenseEntityIntervalVersion|typeof protectedApplicationNamedShareVersion|typeof protectedApplicationSubcategoryVersion;view:RecognitionProtectedLedgerView;
  frame:RecognitionSourceFrame;parent:RecognitionCheckpoint|null;proofDigest:string;projectionDigest:string;
  transactionsDigest:string;statementFilesDigest:string;categoryComparison?:CategoryComparisonPins;categoryHistory?:CategoryHistoryPins;
  entityComparison?:ExpenseEntityComparisonPins;
@@ -122,7 +124,7 @@ const wholeTotal=/^(?:покажи(?:те)?|выведи(?:те)?) +(?:(?:все
 export function validProtectedLedgerViewExpected(e:Expected){
  const marked=Object.hasOwn(e,'protectedComparisonProfile');
  return fields(e,marked?[...expectedFields,'protectedComparisonProfile']:expectedFields)&&
-  (!marked||e.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile&&isUnifiedRecognitionProtectedComparisonView(e.protectedLedgerView))&&
+  (!marked||e.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile&&isApplicationProtectedComparisonView(e.protectedLedgerView))&&
   isRecognitionProtectedLedgerView(e.protectedLedgerView)&&e.recognitionScopeVersion===1&&
   pgRevision(e.dataRevision)&&pgRevision(e.accessRevision)&&pgRevision(e.erasureRevision)&&
   Number.isSafeInteger(e.globalRevision)&&e.globalRevision>=0&&typeof e.timezone==='string'&&
@@ -253,6 +255,17 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
   const pins:CategoryComparisonPins={planDigest:exact.planDigest,partitionDigest:exact.partitionDigest,roots:[...exact.roots]};
   return finish(renderExpenseCategoryComparison(projection),projection,pins,exact.transactions,exact.statementFiles,pins);
  }
+ if(view===recognitionApplicationSubcategoryView){
+  if(!application||parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
+  const {readApplicationSubcategoryBreakdown}=await import('./analyzer-recognition-application-subcategory.ts');
+  const native=await readApplicationSubcategoryBreakdown({...ledger,readRecognitionExtraction:async()=>({status:'issued',source})},source,budget);
+  if(!native)return null;
+  const d=native.observed.display;
+  return finish(`Чистые расходы по подкатегориям категории «${d.label}» за ${d.from} – ${d.through}.\n`+
+   d.groups!.map(row=>`${row.label}: ${rubles(row.amountMinor)}`).join('\n')+
+   `\nИтого по сверенным выпискам: ${rubles(d.totalMinor)}.`,{...d,quality:'reconciled'},native.proof,
+   native.observed.dependencies,native.observed.statementFiles);
+ }
  if(view===recognitionProtectedSubcategoryView){
   if(parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
   const grant=bindRecognitionProtectedSubcategory(source,basis,budget);
@@ -267,17 +280,26 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
    {scope:{period:grant.period,categoryId:grant.scope.category.id,grouping:'subcategory'},queryDigest:result.queryDigest,
     contributorsDigest:recognitionDigest(result.contributors),...result.exactBreakdown},result.dependencies,result.statementFiles);
  }
- if(view==='named_expense_category_share'){
+ if(view==='named_expense_category_share'||view===recognitionApplicationNamedShareView){
+  if(view===recognitionApplicationNamedShareView&&!application)return null;
   if(parent||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
   const result=await readRecognitionNamedCategoryShare({...ledger,environment:{requestId:source.frame.requestId},
    readRecognitionExtraction:async()=>({status:'issued',source})},budget);
   if(result.status!=='verified_preflight_only')return null;
   const d=result.display,lineage=recognitionNamedShareLineage(result);
   if(!lineage)return null;
+  let proof:Parameters<typeof recognitionDigest>[0]=result.evidence;
+  if(view===recognitionApplicationNamedShareView){
+   const {readApplicationNamedSharePartition}=await import('./analyzer-recognition-application-named-share.ts');
+   const native=await readApplicationNamedSharePartition({...ledger,readRecognitionExtraction:async()=>({status:'issued',source})},
+    source,result,budget);
+   if(!native)return null;
+   proof={selection:result.evidence,native};
+  }
   const through=new Date(Date.parse(d.period.end)-86_400_000).toISOString().slice(0,10);
   return finish(`Доля категории «${d.category}» в чистых расходах за ${d.period.start} – ${through}: ${d.share}.\n`+
    `Расходы по категории: ${rubles(d.numeratorMinor)}. Все чистые расходы: ${rubles(d.denominatorMinor)}.`,
-   d,result.evidence,lineage.transactions,lineage.statementFiles);
+   d,proof,lineage.transactions,lineage.statementFiles);
  }
  if(!parent||parent.checkpoint.head!==basis.checkpointHead||parent.checkpoint.mac!==basis.checkpointMac||
   parent.recordedBasis.globalScope!=='unfiltered'||!sharedScope.every(k=>parent.recordedBasis[k]===basis[k])||

@@ -71,6 +71,11 @@ const definitions = [
   { owner: 'credit_holiday', subject: 'loan', operation: 'credit_holiday', label: 'Стоимость кредитных каникул', displayOnly: true, renderer: withAssumptions },
   { owner: 'payoff_deadline', subject: 'loan', operation: 'payoff_deadline', label: 'Досрочный взнос для закрытия к дате', displayOnly: true, renderer: withAssumptions },
   { owner: 'credit_or_save', subject: 'savings', operation: 'credit_or_save', label: 'Покупка в кредит или накопление', displayOnly: true, renderer: withAssumptions },
+  { owner: 'deposit_net', subject: 'deposit', operation: 'deposit_projection', label: 'Чистый доход вклада', displayOnly: true, renderer: withAssumptions },
+  { owner: 'deposit_early_close', subject: 'deposit', operation: 'deposit_projection', label: 'Досрочное закрытие вклада', displayOnly: true, renderer: withAssumptions },
+  { owner: 'deposit_or_prepay', subject: 'deposit', operation: 'deposit_or_prepay', label: 'Вклад или досрочное погашение', displayOnly: true, renderer: withAssumptions },
+  { owner: 'deposit_bond', subject: 'deposit', operation: 'deposit_bond', label: 'Вклад и облигации', displayOnly: true, renderer: withAssumptions },
+  { owner: 'savings_rate_change', subject: 'savings_account', operation: 'savings_rate_change', label: 'Изменение ставки накопительного счёта', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

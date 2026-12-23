@@ -21,6 +21,7 @@ const bondFixture=JSON.parse(readFileSync(new URL(
   '../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'));
 const bondQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='bond-cashflows').turns[0].text;
 const portfolioQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='portfolio-cashflows').turns[0].text;
+import {netDeposit,earlyDeposit,prepayDeposit,bondDeposit,savingsRateChange} from './recognition-deposit-alternative-examples.ts';
 const examples = [
   ['loan', 'loan', 'Кредит', false, 'Кредит 12000 рублей под 0% на 1 год, дифференцированные'],
   ['deposit', 'deposit_projection', 'Вклад', false, 'Вклад 1200 рублей под 12% годовых на 2 месяца без капитализации'],
@@ -99,6 +100,11 @@ const examples = [
     'Рассчитай закрыть кредит к сроку: начало расчета это дата первого обычного платежа; досрочный платеж до первого начисления; досрочное погашение сокращает срок; равные процентные месяцы по указанной ставке; остаток долга: 1000 рублей; ставка кредита: 0% годовых; размер платежа: 200 рублей в месяц; начало расчета: 31 января 2028 года; конец расчета: 2028-03-30'],
   ['credit_or_save', 'credit_or_save', 'Покупка в кредит или накопление', true,
     'Посчитай купить в кредит или копить: аннуитет; цена и срок одинаковы для обоих вариантов; в кредит покупка сейчас при накоплении в конце срока; капитализация ежемесячно и взносы в конце месяца; цена покупки: 12000 рублей; начальный капитал: 3000 рублей; ставка кредита: 0% годовых; ставка накоплений: 0% годовых; срок сценария: 3 месяца; страховка в месяц: 100 рублей в месяц; разовые издержки: 50 рублей'],
+  ['deposit_net','deposit_projection','Чистый доход вклада',true,netDeposit],
+  ['deposit_early_close','deposit_projection','Досрочное закрытие вклада',true,earlyDeposit],
+  ['deposit_or_prepay','deposit_or_prepay','Вклад или досрочное погашение',true,prepayDeposit],
+  ['deposit_bond','deposit_bond','Вклад и облигации',true,bondDeposit],
+  ['savings_rate_change','savings_rate_change','Изменение ставки накопительного счёта',true,savingsRateChange],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -216,7 +222,7 @@ test('the exact frozen native registrations agree through source proof, sealed P
     assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: owner==='real_return'?'fee_tariff':'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }
-  for (const unrelated of ['deposit_net', 'debt_strategies', 'bonus_goal', 'financial_expression', '__proto__'])
+  for (const unrelated of ['deposit_contract_daily', 'debt_strategies', 'bonus_goal', 'financial_expression', '__proto__'])
     assert.equal(recognitionNativeCalculator(unrelated), undefined, unrelated);
 });
 

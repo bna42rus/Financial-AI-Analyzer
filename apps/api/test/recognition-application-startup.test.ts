@@ -17,6 +17,27 @@ test('configured verifier manifest is a closed local non-secret approval and pin
   assert.throws(()=>readApplicationSourceManifest(value),/ANALYZER_APPLICATION_SOURCE_DENIED/u);
 });
 
+test('all bank source entry points use the statement calendar language without rewriting configured pins',async()=>{
+ const {applicationSourceRegistryManifestVersion:version}=await import('../src/analyzer-recognition-application-startup.ts');
+ const {openOperatorStatementArchive,openOperatorStatementArchiveRegistry,retireOperatorStatementArchive}=await import('../src/analyzer-statement-source-archive.ts');
+ const material=(n:number)=>new Uint8Array(32).fill(n);
+ const a={...profile,sourceBank:'sber',profileId:'synthetic-sber',keyId:'source-a',authority:'trusted_declaration_reader' as const,tzdb:process.versions.tz!};
+ const b={...a,sourceBank:'tbank',profileId:'synthetic-tbank',keyId:'source-b'};
+ for(const sourceZone of ['UTC','Europe/Moscow','America/New_York','Asia/Calcutta','+03:00','-05:30','GMT','EST','No/Such_Zone']){
+  const second={...b,sourceZone},single={...base,profile:second},multiple={version,database,profiles:[a,second]};
+  const roster=[{profile:a,key:material(1)},{profile:second,key:material(2)}];
+  if(['UTC','Europe/Moscow','America/New_York','Asia/Calcutta'].includes(sourceZone)){
+   assert.deepEqual(parseApplicationSourceManifestText(JSON.stringify(single)),{database,profile:second});
+   assert.deepEqual(parseApplicationSourceManifestText(JSON.stringify(multiple)),{database,profiles:[a,second]});
+   for(const archive of [openOperatorStatementArchive(second,material(2)),openOperatorStatementArchiveRegistry(roster)])retireOperatorStatementArchive(archive);
+  }else{
+   for(const m of [single,multiple])assert.throws(()=>parseApplicationSourceManifestText(JSON.stringify(m)),/APPLICATION_SOURCE_DENIED/u,sourceZone);
+   assert.throws(()=>openOperatorStatementArchive(second,material(2)),/STATEMENT_SOURCE_PROFILE_INVALID/u,sourceZone);
+   assert.throws(()=>openOperatorStatementArchiveRegistry(roster),/STATEMENT_SOURCE_PROFILE_INVALID/u,sourceZone);
+  }
+ }
+});
+
 test('contradictory duplicate source pins are not collapsed by JSON.parse',()=>{
  const text=JSON.stringify(base);
  assert.deepEqual(parseApplicationSourceManifestText(JSON.stringify(base,null,2)),{database,profile});

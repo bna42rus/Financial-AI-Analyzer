@@ -145,8 +145,10 @@ export function registeredFeeCapAlternatives(execution:string,variant:string,pat
    choices.some(x=>x.type==='enum'&&x.values?.length===1&&x.values[0]==='none');
 }
 const taxRulesExecutionKey='exec:compute:tax:tax_by_rules';
+export const hasRecognitionDayBasisOwner=(execution:string)=>execution==='exec:compute:loan:missed_payment_budget'||
+ execution==='exec:compute:savings_account:savings_rate_change';
 export const recognitionYearDayBasis=(execution:string,variant:string,key:string,slot:RegistrySlot|undefined)=>
- execution==='exec:compute:loan:missed_payment_budget'&&variant==='registered'&&key==='scenario.yearDays'&&
+ hasRecognitionDayBasisOwner(execution)&&variant==='registered'&&key==='scenario.yearDays'&&
  slot?.role===key&&slot.type==='enum'&&slot.runtimeType==='integer'&&isDeepStrictEqual(slot.values,['365','366']);
 /** These branches all select the single registered dependent_decimal slot.
  * Its actual dimension must additionally be proved by the variable's sibling. */
@@ -157,7 +159,7 @@ export const isRecognitionFormulaReferenceUnit=(x:unknown):x is RecognitionFormu
  typeof x==='string'&&Object.hasOwn(formulaBranches,x);
 export const recognitionFormulaVariableBranch=(u:RecognitionFormulaReferenceUnit|undefined)=>u?formulaBranches[u]:undefined;
 export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget,
-  literalBranch?: 'explicit_fee_cap_rubles'|'explicit_tax_cap_rubles'|'explicit_year_day_basis'|typeof formulaBranches[RecognitionFormulaReferenceUnit]) {
+  literalBranch?: 'explicit_fee_cap_rubles'|'explicit_tax_cap_rubles'|'explicit_year_day_basis'|'explicit_named_graph_enum'|typeof formulaBranches[RecognitionFormulaReferenceUnit]) {
   const variant = calculators.get(executionKey)?.variants.get(variantId);
   if (!variant) return undefined;
   function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
@@ -183,6 +185,13 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
     choices.filter(s=>s.type==='explicit_null'&&s.role===path[2]).length===1?
     choices.filter(s=>s.type==='money'&&s.unit==='RUB'&&s.role===path[2]):choices;
   const slot = candidates[0];
+  if(literalBranch==='explicit_named_graph_enum'){
+    if(variantId!=='registered'||path.length!==1||typeof path[0]!=='string'||!slot||candidates.length!==1||
+       slot.role!==path[0]||slot.type!=='enum'||slot.runtimeType!=='string'||!slot.values?.length||
+       !slot.values.every(v=>typeof v==='string'&&v.length>0)||new Set(slot.values).size!==slot.values.length||
+       !isDeepStrictEqual(slot.values,slot.runtimeConstraints?.enum))return undefined;
+    return {slot,decode(value:JsonValue){return scalarCodec(slot)(value,budget);}};
+  }
   if(literalBranch==='explicit_year_day_basis'){
     if(!slot||path.length!==1||candidates.length!==1||!recognitionYearDayBasis(executionKey,variantId,String(path[0]),slot))return undefined;
     return {slot,decode(value:JsonValue){return scalarCodec(slot)(value,budget);}};

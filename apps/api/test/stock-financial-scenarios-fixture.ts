@@ -96,7 +96,7 @@ test('stock financial sources: '+label,{timeout:100_000},async t=>{
   for(const [text,kind,metric,value] of rows){
    const body=await fresh(text),a=answer(await send(paths.task,body),body.id,'ok'),c=asRecord(a.calculation);
    assert.equal(c.kind,kind);const actual=kind==='real_return'&&metric==='realReturnPercent'?c.realReturnPercent:
-    asArray(c.metrics).map(asRecord).find(m=>m.metricId===metric)?.value;assert.equal(actual,value,kind);
+    asArray(c.metrics).map(asRecord).find(m=>metric.startsWith('label:')?m.label===metric.slice(6)&&m.metricId===undefined:m.metricId===metric)?.value;assert.equal(actual,value,kind);
    const signed=await record(body.id);assert.equal(signed.state,'completed');assert.equal(signed.conversation.head,body.id);
    assert.match(signed.conversation.mac,mac);assert.deepEqual([signed.receipt.calls,signed.files,signed.operations],[[],[],[]]);
    await shown(body,asString(a.text));saved.push({body,answer:a});

@@ -1,3 +1,5 @@
+import {cataloguePreviewVersion,explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,resolveCataloguePreview} from './analyzer-recognition-proposal-catalog.ts';
+import {isCataloguePreviewVersion} from './analyzer-recognition-read-contract.ts';
 /** Internal, non-mutating proposal preparation. Does not stage an action,
  * mint a confirmable ID, publish a C10, or assert acceptance. A caller must
  * use it only in its authenticated workspace transaction. */
@@ -56,14 +58,17 @@ export function recognitionSelectionAssignmentNode(text:string){
 }
 /** Build the existing Plan/10 from the independently parsed full current source,
  * not user/model JSON. This grants no read, draft or confirmation by itself. */
-export async function compileRecognitionSelectionAssignment(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+export const compileRecognitionSelectionAssignment=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>compilePreviewPlan(source,basis,budget,false);
+export const compileRecognitionProposalPreview=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>compilePreviewPlan(source,basis,budget,isCataloguePreviewVersion(basis.proposalPreview));
+async function compilePreviewPlan(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,catalogue:boolean){
  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return null;
- const node=recognitionSelectionAssignmentNode(source.evidence.text);if(!node)return null;
+ const prove=catalogue?recognitionCataloguePreviewNode:recognitionSelectionAssignmentNode;
+ const node=prove(source.evidence.text);if(!node||catalogue&&cataloguePreviewVersion(explicitRecognitionCatalogueChange(source.evidence.text)!)!==basis.proposalPreview)return null;
  const isCurrent=(frame:typeof source.frame)=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===frame.requestId&&
   source.frame.sourceDigest===frame.sourceDigest&&source.frame.basisDigest===frame.basisDigest;
  const compiled=await compileRecognitionPlan({basis,requestId:source.frame.requestId,sourceDigest:source.frame.sourceDigest,nodes:[node],bindings:[]},{
-  current:async frame=>isCurrent(frame),verifyNode:async(n,d,frame)=>isCurrent(frame)&&d.owner==='proposal:answer_operations'&&d.adapter==='proposal'&&
-   same(n,recognitionSelectionAssignmentNode(source.evidence.text)),verifyBinding:async()=>false,
+  current:async frame=>isCurrent(frame),verifyNode:async(n,d,frame)=>isCurrent(frame)&&d.owner==='proposal:'+node.operation&&d.adapter==='proposal'&&
+   same(n,prove(source.evidence.text)),verifyBinding:async()=>false,
  },budget);
  return compiled.envelope??null;
 }
@@ -74,37 +79,8 @@ export async function prepareRecognitionSelectionAssignment(db:PoolClient,reader
  const step=plan.plan.steps[0]!,descriptor=recognitionStepDescriptor(plan,step),text=source.evidence.text,node=recognitionSelectionAssignmentNode(text),c=explicitRecognitionSelectionAssignment(text);
  if(descriptor.owner!=='proposal:answer_operations'||descriptor.adapter!=='proposal'||!recognitionProposalPolicy('answer_operations')?.fixedSelectionRequired||!node||!c||
   !same(plan.nodes[0],node)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}])||!same(step.inputs,node.parameters))return null;
- const b=plan.basis,pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
- if(!isRecognitionCheckpoint(pin)||pin.head===plan.requestId||!recognitionHasUnfilteredLedgerScope(b)||b.globalScope!=='unfiltered'||b.certificate!==recognitionDigest(null)||
-  typeof b.ownerId!=='string'||typeof b.chatId!=='string'||typeof b.chatEpoch!=='string'||typeof b.generation!=='string'||typeof b.asOf!=='string')return null;
- const {ownerId,chatId,chatEpoch,generation}=b;
- // Check the *pre-existing* authenticated SQL actor before any workspace helper.
- if((await db.query(`SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1`,[ownerId])).rowCount!==1)return null;
- const workspace=await lockExistingFinanceWorkspace(db,ownerId);
- if(workspace?.generation!==generation||workspace.revision!==b.dataRevision)return null;
- const {rows}=await db.query(`SELECT a.conversation,c.erasure_revision::text AS erase,s.epoch::text AS access,p.timezone FROM finance.assistant_conversation a
-  JOIN finance.analyzer_chat c ON (c.user_id,c.id,c.epoch)=(a.user_id,a.chat_id,a.chat_epoch)
-  JOIN identity.security_state s ON s.user_id=a.user_id JOIN finance.assistant_profile p ON p.user_id=a.user_id
-  WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1 AND a.user_id=$1 AND a.chat_id=$2 AND a.chat_epoch=$3 AND a.generation=$4 FOR SHARE OF a,c,p,s`,[ownerId,chatId,chatEpoch,generation]);
- if(rows.length!==1||!same(rows[0].conversation,pin)||rows[0].erase!==b.erasureRevision||rows[0].access!==b.accessRevision||rows[0].timezone!==b.timezone)return null;
- // “Последний ответ” cannot silently select an older list after an intervening response.
- // Exclude only the current child, so an idempotent read can reproduce its original operand.
- if(/(?:последнего|предыдущего) ответа[.! ]*$/iu.test(text)||/^для (?:всех )?операций из (?:последнего|предыдущего) ответа /iu.test(text)){
-  const latest=(await db.query('SELECT id FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id<>$3 ORDER BY created_at DESC,id DESC LIMIT 1',[ownerId,chatId,plan.requestId])).rows[0];
-  if(latest?.id!==pin.head)return null;
- }
- const cycle=await analyzerCycle(db,ownerId);
- if(!cycle||cycle.startExact!==b.periodStart||cycle.anchorExact!==b.anchorAt)return null;
- const parent=await reader.readPublicationHead(db,pin);
- if(!parent||!same(parent.checkpoint,pin)||!parent.currentLedgerWindowPolicy||!isAuthenticatedRecognitionPublication(parent)||!await reader.ownedChoiceDisclosureCurrent(db,parent)||!live()||
-  !stable.every(k=>Object.hasOwn(b,k)&&b[k]===parent.recordedBasis[k])||parent.recordedBasis.certificate!==recognitionDigest(null)||parent.callState||
-  !Number.isFinite(Date.parse(b.asOf))||!(Date.parse(parent.recordedAt)<=Date.parse(b.asOf)))return null;
- await reader.guardGlobal(db,parent.expected,parent.inputGlobal);
- const a=parent.stored.reply.answer as RecognitionOperationListAnswer,e=parent.stored.staged.execution,root=e?.outputs[0],out=root?.outputs[0],fact=out?.fact;
- if(a.mode!=='deterministic'||a.operationList?.version!==recognitionOperationListVersion||e?.status!=='ok'||e.outputs.length!==1||root?.outputs.length!==1||
-   out?.key!==recognitionResultKey||fact?.quality!=='exact'||fact.referenceEligible||fact.type!=='display_result'||fact.role!=='display'||
-   fact.provenance.locator!==recognitionOperationListLocator||fact.provenance.source!=='workspace_ledger'||fact.provenance.flow!=='operation_contributions'||
-   !same(fact.value,a.operationList)||!a.operationList.rows.length||fact.provenance.dependencyDigest!==parent.transactionDependencyDigest)return null;
+ const gate=await currentDraftParent(db,reader,plan,text,live,true);if(!gate)return null;
+ const {ownerId,pin,parent,operationCount,fact}=gate;
  // A dependency set can be wider than the selected transactions. Accept it
  // ONLY when its sorted owner-scoped physical IDs independently reproduce
  // the signed exact operation population. A linked superset remains blocked.
@@ -115,7 +91,7 @@ export async function prepareRecognitionSelectionAssignment(db:PoolClient,reader
  // Only the nominal application reader reopens the exact operation subset; expanded lineage is preserved separately.
  const selected=parent.expected.applicationOperationList?
   (authorize?await reader.readApplicationOperationSelection(db,pin,authorize):null):dependencies;
- if(!selected||!selected.length||selected.length!==a.operationList.rows.length||selected.length>50||new Set(selected).size!==selected.length||
+ if(!selected||!selected.length||selected.length!==operationCount||selected.length>50||new Set(selected).size!==selected.length||
   !selected.every(id=>dependencies.includes(id))||recognitionDigest(selected)!==fact.provenance.populationDigest)return null;
  const rowsSelected=(await db.query<{id:string;role:string}>(`SELECT t.id,t.semantics->'role'->>'value' AS role FROM finance.transaction t
    WHERE t.user_id=$1 AND t.id=ANY($2::uuid[]) AND t.merged_into_id IS NULL ORDER BY t.id FOR SHARE`,[ownerId,selected])).rows;
@@ -148,4 +124,52 @@ export async function prepareRecognitionSelectionAssignment(db:PoolClient,reader
  if(!live()||!statementFiles.length||recognitionDigest(statementFiles)!==parent.statementDependencyDigest)return null;
  return freezeRecognitionValue({lineage:{dependencies,statementFiles},proposal,mode:'draft_only' as const,requiresConfirmation:true as const,
   parent:pin,sourceDigest:plan.sourceDigest,planDigest:plan.planDigest,populationDigest:recognitionDigest(selected)});
+}
+
+async function currentDraftParent(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,text:string,live:()=>boolean,selectedDraft:boolean){
+ const b=plan.basis,pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
+ if(!isRecognitionCheckpoint(pin)||pin.head===plan.requestId||!recognitionHasUnfilteredLedgerScope(b)||b.globalScope!=='unfiltered'||b.certificate!==recognitionDigest(null)||
+  typeof b.ownerId!=='string'||typeof b.chatId!=='string'||typeof b.chatEpoch!=='string'||typeof b.generation!=='string'||typeof b.asOf!=='string')return null;
+ const {ownerId,chatId,chatEpoch,generation}=b;
+ // Check the *pre-existing* authenticated SQL actor before any workspace helper.
+ if((await db.query(`SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1`,[ownerId])).rowCount!==1)return null;
+ const workspace=await lockExistingFinanceWorkspace(db,ownerId);
+ if(workspace?.generation!==generation||workspace.revision!==b.dataRevision)return null;
+ const {rows}=await db.query(`SELECT a.conversation,c.erasure_revision::text AS erase,s.epoch::text AS access,p.timezone FROM finance.assistant_conversation a
+  JOIN finance.analyzer_chat c ON (c.user_id,c.id,c.epoch)=(a.user_id,a.chat_id,a.chat_epoch)
+  JOIN identity.security_state s ON s.user_id=a.user_id JOIN finance.assistant_profile p ON p.user_id=a.user_id
+  WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1 AND a.user_id=$1 AND a.chat_id=$2 AND a.chat_epoch=$3 AND a.generation=$4 FOR SHARE OF a,c,p,s`,[ownerId,chatId,chatEpoch,generation]);
+ if(rows.length!==1||!same(rows[0].conversation,pin)||rows[0].erase!==b.erasureRevision||rows[0].access!==b.accessRevision||rows[0].timezone!==b.timezone)return null;
+ // “Последний ответ” cannot silently select an older list after an intervening response.
+ // Exclude only the current child, so an idempotent read can reproduce its original operand.
+ if(selectedDraft&&(/(?:последнего|предыдущего) ответа[.! ]*$/iu.test(text)||/^для (?:всех )?операций из (?:последнего|предыдущего) ответа /iu.test(text))){
+  const latest=(await db.query('SELECT id FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id<>$3 ORDER BY created_at DESC,id DESC LIMIT 1',[ownerId,chatId,plan.requestId])).rows[0];
+  if(latest?.id!==pin.head)return null;
+ }
+ const cycle=await analyzerCycle(db,ownerId);
+ if(!cycle||cycle.startExact!==b.periodStart||cycle.anchorExact!==b.anchorAt)return null;
+ const parent=await reader.readPublicationHead(db,pin);
+ if(!parent||!same(parent.checkpoint,pin)||!parent.currentLedgerWindowPolicy||!isAuthenticatedRecognitionPublication(parent)||!await reader.ownedChoiceDisclosureCurrent(db,parent)||!live()||
+  !stable.every(k=>Object.hasOwn(b,k)&&b[k]===parent.recordedBasis[k])||parent.recordedBasis.certificate!==recognitionDigest(null)||parent.callState||
+  !Number.isFinite(Date.parse(b.asOf))||!(Date.parse(parent.recordedAt)<=Date.parse(b.asOf)))return null;
+ await reader.guardGlobal(db,parent.expected,parent.inputGlobal);
+ const a=parent.stored.reply.answer as RecognitionOperationListAnswer,e=parent.stored.staged.execution,root=e?.outputs[0],out=root?.outputs[0],fact=out?.fact;
+ if(a.mode!=='deterministic'||a.operationList?.version!==recognitionOperationListVersion||e?.status!=='ok'||e.outputs.length!==1||root?.outputs.length!==1||
+   out?.key!==recognitionResultKey||fact?.quality!=='exact'||fact.referenceEligible||fact.type!=='display_result'||fact.role!=='display'||
+   fact.provenance.locator!==recognitionOperationListLocator||fact.provenance.source!=='workspace_ledger'||fact.provenance.flow!=='operation_contributions'||
+   !same(fact.value,a.operationList)||!a.operationList.rows.length||fact.provenance.dependencyDigest!==parent.transactionDependencyDigest)return null;
+ return {ownerId,pin,parent,operationCount:a.operationList.rows.length,fact};
+}
+export async function prepareRecognitionCatalogueAssignment(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+ const live=()=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===plan.requestId&&source.frame.sourceDigest===plan.sourceDigest&&
+  source.frame.basisDigest===plan.basisDigest&&recognitionDigest(plan.basis)===plan.basisDigest;
+ if(!live()||!isCataloguePreviewVersion(plan.basis.proposalPreview)||plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash)return null;
+ const text=source.evidence.text,c=explicitRecognitionCatalogueChange(text),node=recognitionCataloguePreviewNode(text),step=plan.plan.steps[0]!,d=recognitionStepDescriptor(plan,step);
+ if(!c||!node||plan.basis.proposalPreview!==cataloguePreviewVersion(c)||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
+ const gate=await currentDraftParent(db,reader,plan,text,live,false);if(!gate)return null;
+ budget.tick(1);
+ if(typeof plan.basis.timezone!=='string')return null;
+ const result=await resolveCataloguePreview(db,gate.ownerId,plan.requestId,c,plan.basis.timezone);
+ // Current catalogue-only scope. No ledger row is attributed as a selected operand.
+ return result&&live()?freezeRecognitionValue({...result,version:cataloguePreviewVersion(c) as ReturnType<typeof cataloguePreviewVersion>,parent:gate.pin,lineage:{dependencies:[] as string[],statementFiles:[] as string[]}}):null;
 }

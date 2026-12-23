@@ -2,7 +2,7 @@
  * attest a file nor replace evidence. Existing ordinary imports are never signed here. */
 import {createHmac} from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { statementCalendarReceiptVersion, verifyStatementCalendarReceipt } from './analyzer-statement-calendar-proof.ts';
+import { isStatementCalendarZone, statementCalendarReceiptVersion, verifyStatementCalendarReceipt } from './analyzer-statement-calendar-proof.ts';
 import { recognitionDigest } from './analyzer-recognition-wire.ts';
 type Gate=Parameters<typeof verifyStatementCalendarReceipt>[1];
 type Profile=Gate['profiles'] extends ReadonlyMap<string,infer V>?V:never;
@@ -19,7 +19,7 @@ const label=/^[a-z][a-z0-9_-]{0,80}$(?![\s\S])/u;
  * verifier still enforce the complete file/owner/source/profile tuple. */
 function validateSource(p:Approval,key:Uint8Array){
  if(!p||!label.test(p.sourceBank)||p.sourceBank==='other'||!label.test(p.profileId)||!label.test(p.verifierId)||!label.test(p.keyId)||
-  !/^[a-f0-9]{64}$(?![\s\S])/u.test(p.hash)||!p.sourceZone||p.sourceZone.length>100||
+  !/^[a-f0-9]{64}$(?![\s\S])/u.test(p.hash)||!isStatementCalendarZone(p.sourceZone)||
   !/^\d{4}[a-z]$(?![\s\S])/u.test(p.tzdb)||!(p.authority==='verified_bank_declaration'||p.authority==='trusted_declaration_reader')||
   !(key instanceof Uint8Array)||key.byteLength!==32)throw new TypeError('STATEMENT_SOURCE_PROFILE_INVALID');
 }

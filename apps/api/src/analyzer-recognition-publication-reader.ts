@@ -1,7 +1,8 @@
-import {recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
+import {isCataloguePreviewVersion,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
 import {currentFormulaMoneyPublication} from './analyzer-recognition-formula-publication-policy.ts';
+import {cadenceInvariantDepositRate,stagedSectionDeposit,unspecifiedArchivedSectionDeposit} from './analyzer-recognition-section-deposit-cadence.ts';
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
-import {isUnifiedRecognitionProtectedComparisonView,isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryHistoryView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
+import {isApplicationProtectedComparisonView,isRecognitionLoanTermsVersion,loanTermsGapVersion,loanTwoConfirmationsVersion,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryHistoryView,recognitionProtectedComparisonFreshTopic,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
  recognitionProtectedLedgerDatabaseCurrent,protectedViewAllowsNoTransactions,validProtectedLedgerViewExpected,permitsRecognitionProtectedLedgerProfile,
  validUnifiedRecognitionOrdinaryExpected,validUnifiedRecognitionProtectedFreshTopicExpected} from './analyzer-recognition-protected-ledger-view.ts';
@@ -181,15 +182,16 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const ownedChoiceParents=new WeakMap<object,RecognitionOwnedChoiceParent>();
  const ownedChoiceChildren=new WeakMap<object,{record:OwnedChoiceResolution|OwnedLedgerStandalone;text:string;proof:OwnedChoiceExecutionProof}>();
  const verifiedOwnedChoiceChildren=new WeakSet<object>();
+ const zeroRateOnlyRoots=new WeakSet<object>();
  const editSources=new WeakMap<object,{receipt:SavedSavingsTargetEdit;text:string}>();
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
   if(Object.hasOwn(expected,'proposalPreview')&&(!publication||!validRecognitionProposalPreviewScope(expected)||
      row.request.recognition.certificate!==recognitionDigest(null)||!(ownedChoiceEnabled||deterministic&&isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust))))return fail('AI_CHAT_PROTOCOL_CHANGED');
-  if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isUnifiedRecognitionProtectedComparisonView(expected.protectedLedgerView))||
+  if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isApplicationProtectedComparisonView(expected.protectedLedgerView))||
    !permitsRecognitionProtectedLedgerProfile(expected.protectedLedgerView,expected,unifiedComparisonViewsEnabled,
-    categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled)||
+    categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled,applicationComparison())||
    !validProtectedLedgerViewExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'protectedComparisonFreshTopic')&&(!publication||!unifiedComparisonViewsEnabled||deterministic&&!applicationComparison()||
@@ -368,13 +370,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    // authenticated exact child is interpreted outside the saved-view/1 verifier.
    const pd=stored.staged.planDigest,hash=(v:unknown)=>typeof v==='string'&&v.length===64&&/^[0-9a-f]{64}$/u.test(v);
    if(!validRecognitionProposalPreviewScope(row.expected)||!proposal||checked.calls.length||Object.keys(stored).length!==3||
-    Object.keys(checked).length!==4||!exactSavedViewQuota(stored.reply.quota)||!deps.length||!statementFiles.length||
-    !await recognitionHasNoCommercialRows(db,userId,row.id)||!hash(pd)||proposal.version!==recognitionProposalDraftOutput||
+    Object.keys(checked).length!==4||!exactSavedViewQuota(stored.reply.quota)||(isCataloguePreviewVersion(proposal.version)?deps.length!==0||statementFiles.length!==0:!deps.length||!statementFiles.length)||
+    !await recognitionHasNoCommercialRows(db,userId,row.id)||!hash(pd)||proposal.version!==row.expected.proposalPreview||
     proposal.disposition!=='not_applicable'||!hash(proposal.populationDigest)||!hash(proposal.proposalDigest)||!hash(proposal.displayDigest)||
     !isDeepStrictEqual(Object.keys(proposal).sort(),['displayDigest','disposition','frame','parent','planDigest','populationDigest','proposalDigest','version'])||
     !isDeepStrictEqual(proposal.frame,{requestId:row.id,sourceDigest:recordedSourceDigest,basisDigest:recordedBasisDigest})||
     !isDeepStrictEqual(proposal.parent,{version:recognitionCheckpointVersion,head:row.expected.checkpointHead,mac:row.expected.checkpointMac})||
-    proposal.planDigest!==pd||!isDeepStrictEqual(stored.staged,{outcomes:[{id:'change-selected-operations',status:'view_ready'}],planDigest:pd,execution:null})||
+    proposal.planDigest!==pd||!isDeepStrictEqual(stored.staged,{outcomes:[{id:recognitionPreviewStep(proposal.version),status:'view_ready'}],planDigest:pd,execution:null})||
     !isDeepStrictEqual(stored.reply.answer,{registryVersion,mode:'deterministic',text:recognitionProposalDraftPlaceholder,generation:scope.generation,
      revision:row.expected.dataRevision,computedAt:row.input.now})||
     !isDeepStrictEqual(stored.reply.result,{version:recognitionCheckpointVersion,status:'ok',planDigest:pd,replayed:false,
@@ -707,6 +709,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(percentageEditEnabled&&stored.reply.answer.calculation?.kind==='percentage'&&
     (!row.expected.depositEdit&&recordedBasis.checkpointHead===null||row.expected.depositEdit===recognitionPercentageEditVersion))
    percentageSources.set(verified,row.request.body.text);
+  if(!row.expected.sectionChainEdit&&!row.expected.sectionChainRestore&&stored.reply.answer.report?.version==='cashneuro-report/1'){
+   const deposit=stagedSectionDeposit(stored.staged);
+   if(deposit&&unspecifiedArchivedSectionDeposit(row.request.body.text)){
+    if(!cadenceInvariantDepositRate(deposit['deposit.annualRate']))return fail('AI_STATE_CHANGED');
+    zeroRateOnlyRoots.add(verified);
+   }
+  }
   authenticatedPublicationHandles.add(verified);
   return verified;
  };
@@ -1027,6 +1036,24 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const readPublication=async(db:PoolClient,row:Parameters<typeof readRawPublication>[1]):Promise<Awaited<ReturnType<typeof readRawPublication>>>=>{
   const verified=await readRawPublication(db,row);
+  // Old edits may have turned a zero-rate parent into an interest-bearing
+  // calculation without ever supplying a capitalization frequency. Reopen
+  // only the bounded signed ancestry of a materially affected graph.
+  if(verified.expected.sectionChainEdit||verified.expected.sectionChainRestore){
+   const deposit=stagedSectionDeposit(verified.stored.staged);
+   if(deposit&&!cadenceInvariantDepositRate(deposit['deposit.annualRate'])){
+    const {recognitionSectionChainEditLimit}=await import('./analyzer-recognition-section-chain.ts');
+    const visited=new Set<string>();let root=verified;
+    while(root.expected.sectionChainEdit||root.expected.sectionChainRestore){
+     const pin={version:recognitionCheckpointVersion,head:root.expected.checkpointHead,mac:root.expected.checkpointMac};
+     if(visited.size>=recognitionSectionChainEditLimit||visited.has(root.checkpoint.head)||!isRecognitionCheckpoint(pin))return fail('AI_STATE_CHANGED');
+     visited.add(root.checkpoint.head);
+     const parent=await readAtCheckpoint(db,pin,false,true);if(!parent)return fail('AI_STATE_CHANGED');
+     root=parent;
+    }
+    if(zeroRateOnlyRoots.has(root))return fail('AI_STATE_CHANGED');
+   }
+  }
   const target=netTexts.get(verified);
   if(target){
    const b=verified.recordedBasis,isChild=verified.expected.clarificationProtocol===goalNetIncomeClarificationVersion;
@@ -1290,8 +1317,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  };
  const prepareLedgerViewAtCurrentLineage=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
   basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint)=>{
-  if(!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isUnifiedRecognitionProtectedComparisonView(view))||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
-    categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled))
+  if(!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isApplicationProtectedComparisonView(view))||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
+    categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled,applicationComparison()))
    return null;
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);
   const exactTotal=view==='ledger_total_operations'&&parent?protectedLedgerTotalOrigin(parent):null;

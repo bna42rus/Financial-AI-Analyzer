@@ -14,7 +14,7 @@ import {setupExactUnifiedArchiveTwoMonthFixture} from './recognition-exact-unifi
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const mac=/^[a-f0-9]{64}$/u;
-const host='127.0.0.1',port=39768;
+const host='127.0.0.1';
 const paths={epoch:'/finance/epoch',context:'/finance/analyzer-context',chat:'/finance/analyzer-chat',
  task:'/finance/analyzer-task',state:'/finance/analyzer-state'} as const;
 const asRecord=(v:unknown):Record<string,unknown>=>{
@@ -35,10 +35,12 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 
 // Graph edits and savings edits are unrelated conversations. A fixture per family
 // preserves real loopback rate limits without turning a revoked-parent check into an HTTP 429.
-for(const editKind of ['graph-edits','price-change','skipped-payments'] as const){
-test(editKind==='graph-edits'?'stock browser contracts: graph edits, restore and partial roots preserve the signed scope':
+for(const editKind of ['graph-edits','registered-enum','price-change','skipped-payments'] as const){
+test(editKind==='registered-enum'?'stock API: an explicitly named payment scheme can be edited with another section and cold-read without losing ownership':
+ editKind==='graph-edits'?'stock browser contracts: graph edits, restore and partial roots preserve the signed scope':
  `stock browser contracts: owned SQL window and savings ${editKind} survive a cold read without a model`,
  {timeout:140_000},async t=>{
+ const port=editKind==='registered-enum'?39769:39768;
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,oracle,ownerCookie,foreignCookie}=h;
  assert.equal(config.baseURL,`http://${host}:${port}`);assert.equal(config.baseURL,config.origin);
@@ -91,6 +93,38 @@ test(editKind==='graph-edits'?'stock browser contracts: graph edits, restore and
    (SELECT count(*)::int FROM commerce.ai_cost_reservation) AS holds,
    (SELECT count(*)::int FROM commerce.analyzer_usage) AS units`)).rows[0];
   const before=await finance();assert.deepEqual([before.attempts,before.holds,before.units],[0,0,0]);
+  if(editKind==='registered-enum'){
+   const origin=await fresh('Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 12% годовых; срок кредита: 2 месяца; тип платежей: дифференцированные. '+
+    'График накоплений: начальная сумма из раздела 1 (проценты по кредиту), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей. '+
+    'Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%. Процент от суммы: сумма из раздела 1 (тело кредита), процент 2%.');
+   const open=answer(await send(paths.task,origin),origin.id,'ok');
+   const check=(r:Record<string,unknown>,scheme:string,interest:string,share:string)=>{
+    const [main,,child,sibling]=asArray(asRecord(r.report).sections).map(s=>asRecord(asRecord(s).calculation));
+    assert.equal(asRecord(main!.input).payment,scheme);assert.equal(main!.interestMinor,interest);
+    for(const [section,value] of [[child!,share],[sibling!,'24000']] as const)
+     assert.equal(asArray(section.metrics).map(asRecord).find(m=>m.metricId==='share')!.value,value);
+   };
+   check(open,'differentiated','18000','21800');
+   const denied={...origin,id:randomUUID(),text:'В разделе 1: тип платежей равные регулярные платежи; в разделе 3: процент 25%'};
+   assert.equal((await send(paths.task,denied)).status,409);assert.equal(await record(denied.id),undefined);
+   const edit={...origin,id:randomUUID(),text:'В разделе 1: тип платежей: аннуитет; в разделе 3: процент 25%'};
+   const changed=answer(await send(paths.task,edit),edit.id,'ok');check(changed,'annuity','18030','54508');
+   const saved=await record(edit.id);assert.deepEqual([saved.receipt.calls,saved.operations,saved.files],[[],[],[]]);
+   assert.deepEqual(saved.receipt.result.staged.execution.metrics,{invocations:4,materializations:3});
+   assert.equal(saved.expected.checkpointHead,origin.id);
+   await stop();stop=await start();
+   assert.deepEqual(answer(await send(paths.task,edit),edit.id,'ok',true),changed);
+   const state=await send(paths.state,{chatId:origin.chatId,search:''});
+   const chat=asArray(state.value.chats).map(asRecord).find(c=>c.id===origin.chatId)!;
+   const msg=asArray(chat.messages).map(asRecord).find(m=>m.id===edit.id)!;
+   assert.equal(asRecord(msg.recognitionDisplay).kind,'current_verified');assert.deepEqual(msg.answer,changed);
+   assert.ok([403,404].includes((await send(paths.state,{chatId:origin.chatId,search:''},foreignCookie)).status));
+   const back={...origin,id:randomUUID(),text:'Вернись к отчёту t1'};
+   check(answer(await send(paths.task,back),back.id,'ok'),'differentiated','18000','21800');
+   const again={...origin,id:randomUUID(),text:'В разделе 1: способ погашения аннуитетные'};
+   check(answer(await send(paths.task,again),again.id,'ok'),'annuity','18030','21803');
+   assert.deepEqual(await finance(),before);return;
+  }
   if(editKind==='graph-edits'){
    const f=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json',import.meta.url),'utf8'));
    const graph=f.scenarios.find(s=>s.id==='typed-dependent-graph')!.turns[0]!.text,origin=await fresh(graph);

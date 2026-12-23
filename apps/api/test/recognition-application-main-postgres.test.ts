@@ -22,7 +22,7 @@ test('ordinary main without and with real operator fds; same owned API, archive 
   verifierId:'independent-http-example',keyId:'synthetic-http-receipt',hash:'8'.repeat(64),authority:'trusted_declaration_reader',sourceZone:'Europe/Moscow',tzdb:process.versions.tz}};
  const source=join(folder,'profile'),credential=join(folder,'verification-material');
  await writeFile(source,JSON.stringify(manifest),{mode:0o600});await writeFile(credential,key,{mode:0o600});
- const start=async(mode:'stock'|'enabled'|'invalid'|'staging')=>{
+ const start=async(mode:'stock'|'enabled'|'invalid'|'bad-calendar'|'staging')=>{
   const fds=await Promise.all([open(source,'r'),open(credential,'r')]);
   const child=spawn(process.execPath,['--import','tsx','src/main.ts',...(mode==='stock'?[]:[flag])],{
    cwd:new URL('../',import.meta.url),
@@ -35,7 +35,7 @@ test('ordinary main without and with real operator fds; same owned API, archive 
   const stop=async()=>{if(child.exitCode===null&&child.signalCode===null){child.kill('SIGTERM');await Promise.race([stopped,delay(2500,undefined,{ref:false})]);}
    if(child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');}await stopped;};
   try{
-   if(mode==='invalid'||mode==='staging'){
+   if(mode==='invalid'||mode==='bad-calendar'||mode==='staging'){
     const exited=await Promise.race([stopped,delay(25000,'timeout',{ref:false})]);
     assert.notEqual(exited,'timeout');assert.notEqual(exited,0);
     assert.match(error,mode==='staging'?/ANALYZER_APPLICATION_COMPOSITION_DENIED/:/ANALYZER_APPLICATION_SOURCE_DENIED/);
@@ -64,6 +64,17 @@ test('ordinary main without and with real operator fds; same owned API, archive 
   assert.equal(off.value.taskProtocol,undefined);await stop();stop=undefined;
   stop=await start('staging');await stop();stop=undefined;
   stop=await start('invalid');await stop();stop=undefined;
+  // Valid descriptors and isolated database, but a calendar that cannot prove
+  // any statement window. Refuse before listening in both manifest versions.
+  const otherKey=randomBytes(32);
+  try{
+   const bankB={...manifest.profile,sourceZone:'+03:00'},bankA={...manifest.profile,sourceBank:'sber',profileId:'independent-sber',keyId:'sber-material'};
+   await writeFile(source,JSON.stringify({...manifest,profile:bankB}));
+   stop=await start('bad-calendar');await stop();stop=undefined;
+   await writeFile(source,JSON.stringify({version:'cashneuro-application-statement-source/2',database:opts.database,profiles:[bankA,bankB]}));
+   await writeFile(credential,Buffer.concat([otherKey,key]));
+   stop=await start('bad-calendar');await stop();stop=undefined;
+  }finally{otherKey.fill(0);await writeFile(source,JSON.stringify(manifest));await writeFile(credential,key);}
   stop=await start('enabled');
   const opened=await call('/finance/analyzer-state',{search:''});assert.equal(opened.status,200);assert.equal(opened.value.taskProtocol,'analyzer-task-protocol/2');
   const e=await call('/finance/epoch',null);assert.equal(e.status,200);

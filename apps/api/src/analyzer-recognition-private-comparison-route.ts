@@ -1,3 +1,6 @@
+import {bindRecognitionNamedCategoryShare,possibleRecognitionNamedCategoryShare,type NamedCategoryShareScope} from './analyzer-recognition-named-category-share-source.ts';
+import {bindApplicationSubcategory} from './analyzer-recognition-expense-category-publication.ts';
+import {recognitionApplicationSubcategoryView,recognitionApplicationNamedShareView} from './analyzer-recognition-read-contract.ts';
 import {expenseEntityCalendarMonth} from './analyzer-recognition-exact-civil-window.ts';
 import {bindRecognitionLedgerComparison} from './analyzer-recognition-ledger-comparison.ts';
 import {isDeepStrictEqual as same} from 'node:util';
@@ -17,6 +20,8 @@ import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject
 
 type Native=Extract<ReturnType<typeof bindRecognitionLedgerQuery>,{status:'proven'}>;
 type Selected=Readonly<
+ {view:typeof recognitionApplicationSubcategoryView;proof:Readonly<{frame:RecognitionExtractionSource['frame'];partitionDigest:string}>}|
+ {view:typeof recognitionApplicationNamedShareView;proof:NamedCategoryShareScope}|
  {view:typeof recognitionProtectedCategoryComparisonView;proof:RecognitionExactCategoryComparisonSource}|
  {view:typeof recognitionProtectedCategoryHistoryView;proof:RecognitionExactCategoryComparisonHistorySource}|
  {view:typeof recognitionProtectedExpenseEntityComparisonView;proof:RecognitionExactExpenseEntityComparisonSource}
@@ -67,7 +72,7 @@ function selectScopedComparisonRoute(source:RecognitionExtractionSource,basis:Js
  budget:RecognitionWorkBudget,ordinaryArchive:boolean):RecognitionPrivateComparisonRoute{
  if(!closedBasis(source,basis))return denied('unissued_or_stale_source');
  const stamped=Object.hasOwn(basis,'protectedLedgerView'),mode=basis.protectedLedgerView;
- if(stamped&&!views.has(mode)||incompatibleModeFields.some(k=>Object.hasOwn(basis,k)))return denied('unapproved_or_mismatched_stamp');
+ if(stamped&&!views.has(mode)&&!(ordinaryArchive&&(mode===recognitionApplicationNamedShareView||mode===recognitionApplicationSubcategoryView))||incompatibleModeFields.some(k=>Object.hasOwn(basis,k)))return denied('unapproved_or_mismatched_stamp');
  let limited=false;
  const shared:RecognitionWorkBudget={tick(amount){
   if(limited)throw new RecognitionWorkLimit();
@@ -77,6 +82,10 @@ function selectScopedComparisonRoute(source:RecognitionExtractionSource,basis:Js
  try{
   shared.tick();
   const candidates:Selected[]=[];
+  const breakdown=ordinaryArchive&&source.evidence.lexical.some(x=>x.kind==='enum'&&x.key==='analysis.grouping.subcategory')&&bindApplicationSubcategory(source,basis,shared);
+  if(breakdown)candidates.push({view:recognitionApplicationSubcategoryView,proof:{frame:source.frame,partitionDigest:recognitionDigest({frame:source.frame,category:breakdown.scope.category,period:breakdown.period,node:breakdown.node})}});
+  const share=ordinaryArchive&&possibleRecognitionNamedCategoryShare(source.evidence.text)&&bindRecognitionNamedCategoryShare(source,basis,shared);
+  if(share)candidates.push({view:recognitionApplicationNamedShareView,proof:share});
   const explicit=proveRecognitionExactCategoryComparisonSource(source,basis,shared);
   if(explicit?.metric==='expenses')candidates.push({view:recognitionProtectedCategoryComparisonView,proof:explicit});
   const history=proveRecognitionExactCategoryComparisonHistorySource(source,basis,shared);

@@ -1,0 +1,61 @@
+import {strict as assert} from 'node:assert';
+import {randomUUID} from 'node:crypto';
+import {test} from 'node:test';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
+import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
+import {compileRecognitionProposalPreview} from '../src/analyzer-recognition-proposal-operand.ts';
+import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput} from '../src/analyzer-recognition-read-contract.ts';
+import {explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode} from '../src/analyzer-recognition-proposal-catalog.ts';
+const work=()=>recognitionWorkBudget(performance.now()+5000);
+const samples=[
+ ['Переименуй счет «Старая, банковская» в «На поездку».','account'],
+ ['Переименовать категорию «А и Б» в «Новое имя».','category'],
+ ['Переименуй контрагента «А и Б» в «Новое имя»','counterparty'],
+ ['Добавить категорию расходов и доходов «А» в категории «Б»!','create_category'],
+ ['Создай нового контрагента «Клиент»','create_counterparty'],
+ ['Отключи правило «Новое имя»','rule'],
+ ['Установи общую модель учёта кредитов: «экономический смысл»','analytics'],
+] as const;
+test('seven frozen nonselection proposal families: bound current text, registry-owned slots and isolated authority',async()=>{
+ for(const [text,kind] of samples){
+  const node=recognitionCataloguePreviewNode(text);assert.equal(node?.operation,kind);
+  for(const [v,allowed] of [[recognitionCatalogueDraftOutput,true],[recognitionProposalDraftOutput,false],[recognitionTermsDraftOutput,false]] as const){
+   const basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:v};
+   const frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)};
+   const r=issueRecognitionExtractionSource(frame,text,{complete:true,basisDigest:frame.basisDigest,entities:[]},work());assert.equal(r.status,'issued');
+   if(r.status!=='issued')throw Error('missing source');const s=r.source;
+   try{const p=await compileRecognitionProposalPreview(s,basis,work());assert.equal(!!p,allowed,kind);
+    if(p){assert.equal(p.plan.steps[0]!.operation,'exec:propose_change:change:'+kind);assert.deepEqual(p.plan.steps[0]!.inputs,node?.parameters);}
+    assert.equal(await compileRecognitionProposalPreview(structuredClone(s),basis,work()),null);
+   }finally{retireRecognitionExtractionSource(s);}
+   assert.equal(await compileRecognitionProposalPreview(s,basis,work()),null);
+  }
+ }
+ for(const text of ['Переименуй «А» в «Б»','Переименуй счёт «А» в «Б» и добавь ещё','Не создай контрагента «Б»','Создай категорию «Без роли»','Отключи правило «Б»\n','Включи правило «А» для прошлого года','Переименуй магазин «А» в «Б»','Переименуй счет «А» в «Б» и примени изменения'])
+  assert.equal(explicitRecognitionCatalogueChange(text),null);
+});
+
+test('separate catalogue-terms grant: typed (kopeck) budget slots are not decimal rubles; conditions never supply assignments',async()=>{
+ for(const [text,kind,minor] of [
+  ['Добавь правило «Магазин»: если описание содержит «доставка», то назначь категорию «Покупки»','create_rule',null],
+  ['Создай бюджет «Поездки» с лимитом 1 234,05 ₽ на квартал, за вычетом возвратов, с текущего периода','create_budget','123405'],
+  ['Задай лимит бюджета «Питание»: 0,01 RUB с последующего периода','budget_limit',null],
+  ['Установи лимит бюджета «Питание»: 0,01 RUB с текущего периода','budget_limit','1'],
+ ] as const){
+  const n=recognitionCataloguePreviewNode(text);
+  if(text.includes('последующего')){assert.equal(n,null);continue;}
+  assert.equal(n?.operation,kind);if(minor!==null)assert.equal(n!.parameters['change.amountRubles'],minor);
+  else {assert.deepEqual(n!.parameters['change.conditions'],{'change.conditions.descriptionContains':'доставка'});assert.deepEqual(n!.parameters['change.assignments'],{'change.assignments.categoryName':'Покупки'});}
+  for(const [v,allowed] of [[recognitionTermsDraftOutput,true],[recognitionCatalogueDraftOutput,false],[recognitionProposalDraftOutput,false]] as const){
+   const basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:v},frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)};
+   const r=issueRecognitionExtractionSource(frame,text,{complete:true,basisDigest:frame.basisDigest,entities:[]},work());assert.ok(r.status==='issued');
+   try{const p=await compileRecognitionProposalPreview(r.source,basis,work());assert.equal(!!p,allowed,kind);if(p)assert.deepEqual(p.plan.steps[0]!.inputs,n!.parameters);}
+   finally{retireRecognitionExtractionSource(r.source);}
+  }
+ }
+ for(const text of ['Создай бюджет «А»: 10 USD на год, без вычета возвратов, с текущего периода','Создай бюджет «А»: 5 ₽ на месяц с текущего периода',
+  'Задай лимит бюджета «А»: 0,001 ₽ с текущего периода','Задай лимит бюджета «А»: 9999999999999999 ₽ с текущего периода',
+  'Создай правило «Р»: если магазин равен «М», назначь категорию «Еда», счёт «А»','Создай правило «Р»: назначь категорию «Еда»'])
+  assert.equal(explicitRecognitionCatalogueChange(text),null);
+});

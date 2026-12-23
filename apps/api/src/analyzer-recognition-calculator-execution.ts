@@ -147,6 +147,8 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
           execution.owner==='secured_loan'&&error.message==='CALCULATOR_DOWN_PAYMENT_MUST_BE_BELOW_PRICE'||
           execution.owner==='income_stress'&&error.message==='CALCULATOR_INCOME_DROP_OUT_OF_RANGE'||
           execution.owner==='rent_increase'&&error.message==='CALCULATOR_RENT_INCREASE_INPUT'||
+          execution.owner==='deposit_early_close'&&error.message==='CALCULATOR_EARLY_CLOSE_TERM'||
+          execution.owner==='deposit_or_prepay'&&error.message==='CALCULATOR_PREPAY_COMPARISON_INPUT'||
           execution.owner==='card_loan_compare'&&error.message==='CALCULATOR_PAYMENT_BELOW_INTEREST'||
           execution.owner==='payoff_deadline'&&error.message==='CALCULATOR_TERM_EXCEEDS_600_MONTHS'))return unavailable(error.message);
         if(execution.owner==='financial_expression'&&error instanceof TypeError&&

@@ -3,7 +3,7 @@ import { calculatorRateBasisPoints, calculatorRublesMinor } from '../../../packa
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import { recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
+import { hasRecognitionDayBasisOwner, recognitionCalculatorSlot } from './analyzer-recognition-calculators.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { abbreviatedMoneyScalePolicy, depositMonthlyCadenceFromRolePolicy, registeredRecognitionLiteralNormalization } from './analyzer-recognition-literal-normalization.ts';
@@ -307,7 +307,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
       indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':
        destination.executionKey==='exec:compute:fee:fee_tariff_bounded'&&key==='scenario.maximumFee'?'explicit_fee_cap_rubles':
-       key==='scenario.yearDays'&&destination.executionKey==='exec:compute:loan:missed_payment_budget'?'explicit_year_day_basis':undefined);
+       key==='scenario.yearDays'&&hasRecognitionDayBasisOwner(destination.executionKey)?'explicit_year_day_basis':undefined);
     if (!registered || registered.slot.role !== key) return unresolved('slot_or_unit');
     const {slot}=registered,slotUnit=slot.type==='enum'&&key==='scenario.yearDays'?'day':slot.unit;
     if(alternative&&(slot.type!=='percentage'||slot.unit!=='percent'||slot.cadence!=='specified_by_slot'))return unresolved('slot_or_unit');

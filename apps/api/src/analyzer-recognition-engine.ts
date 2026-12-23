@@ -4,7 +4,7 @@ import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import {offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
 import {offerStatedPair,readStatedPairProjection,readStatedPairQuote,readCheckedStatedPair,statedPairNative,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
 import {armPairedStatedTurn,registeredApplicationPurpose,pairedApplicationPurpose,armStatedTurn,type StatedTurn} from './analyzer-recognition-stated-application.ts';
-import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
+import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isApplicationProtectedComparisonView,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
  verifiesRecognitionDailyComparisonStaging,type DailyComparisonLeaf} from './analyzer-recognition-ledger-daily-comparison.ts';
@@ -904,9 +904,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         protectedLedgerView=await context.readProtectedLedgerView(source,frame.basis,budget);
         if(!protectedLedgerView)return refused();
         const view=protectedLedgerView.receipt.view;
-        if(application&&!isUnifiedRecognitionProtectedComparisonView(view))return refused();
+        if(application&&!isApplicationProtectedComparisonView(view))return refused();
         if(runtime.writeUnifiedLedgerComparisonViews===true){
-          if(!isUnifiedRecognitionProtectedComparisonView(view)||frame.basis.protectedLedgerView!==view||
+          if(!(application?isApplicationProtectedComparisonView(view):isUnifiedRecognitionProtectedComparisonView(view))||frame.basis.protectedLedgerView!==view||
             frame.basis.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile)return refused();
         }else if(Object.hasOwn(frame.basis,'protectedComparisonProfile')||
           (view===recognitionProtectedCategoryComparisonView)!==(runtime.writeCategoryComparisonView===true)||

@@ -137,9 +137,10 @@ function ledgerWindow(start:unknown,end:unknown){
 /** A local ledger leaf for a claimed recognition turn. Access, cancellation,
  * epoch, revisions, locks and request lease are owned by the existing guarded
  * store transaction, never granted by a Plan digest or by model output. */
+export type ApplicationBreakdownObservation=Extract<Awaited<ReturnType<typeof import('./analyzer-recognition-expense-category-read.ts').readRecognitionExpenseCategory>>,{status:'observed'}>;
 export function recognitionLedgerExecutionPorts(context: Context, observeMetricSelection = false, certifyExactReferences: RecognitionExtractionSource | false = false,
   purchaseGrant?:()=>PurchaseAmountGrant|null,expenseCategoryGrant?:ExpenseCategoryObservationGrant,statGrant?:(stepId:string)=>PurchaseStatProof|null,physicalGrant?:()=>PhysicalFlowProof|null,weekpartGrant?:(stepId:string)=>RecognitionWeekpartLeaf|null,
-  observeExactCategoryComparison?:RecognitionExtractionSource): Ports {
+  observeExactCategoryComparison?:RecognitionExtractionSource,observeApplicationBreakdown?:(o:ApplicationBreakdownObservation)=>void): Ports {
   const { within, basis, readRecognitionExtraction, readExactLedgerCalendar } = context;
   const basisDigest = recognitionDigest(basis);
   const { ownerId, generation, dataRevision, accessRevision, timezone, asOf } = basis;
@@ -330,6 +331,8 @@ export function recognitionLedgerExecutionPorts(context: Context, observeMetricS
             observed.display.categoryLabel!==(category.scope.subcategory?category.scope.category.name:undefined)||
             (observed.display.groups!==undefined)!==breakdown)
           return unavailable(adapter.expenseCategoryUnavailable);
+        if(observeApplicationBreakdown&&adapter.isApplicationSubcategoryGrant(category)&&observed.exactBreakdown)
+          observeApplicationBreakdown(observed);
         const {label,count,totalMinor,categoryLabel,groups}=observed.display;
         const provenance={...adapter.expenseCategoryObservationKind(!!category.scope.subcategory,breakdown),owner:'ledger',unit:'RUB',quality:'observed',
           period:category.period,queryDigest:observed.queryDigest,scopeDigest:recognitionDigest(category.node.conditions!.rows!),basisDigest,

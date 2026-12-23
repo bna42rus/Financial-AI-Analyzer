@@ -16,7 +16,7 @@ import {verifiedExpenseSubcategoryGroupValues} from './analyzer-recognition-subc
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import type {NextRecognitionStaged} from './analyzer-next-store.ts';
-import {expenseCategoryAdapterVersion,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView} from './analyzer-recognition-read-contract.ts';
+import {expenseCategoryAdapterVersion,recognitionHasUnfilteredLedgerScope,recognitionProtectedSubcategoryView,recognitionApplicationSubcategoryView,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
 import {activeRecognitionCategoryChildren,bindRecognitionCategoryChildren,categoryChildrenGrantCurrent,categoryChildrenNodeId,
@@ -58,9 +58,9 @@ export const isCategoryChildrenGrant=(g:ExpenseCategoryGrant):g is CategoryChild
 export const isCategoryOriginGrant=(g:ExpenseCategoryGrant):g is CategoryOriginGrant=>g.proof.kind==='origin';
 export const isOperationDatesGrant=(g:ExpenseCategoryGrant):g is OperationDatesGrant=>g.proof.kind==='dates';
 export const isRefundOriginGrant=(g:ExpenseCategoryGrant):g is RefundOriginGrant=>g.proof.kind==='refund-origin';
-const grants=new WeakMap<ExpenseCategoryObservationGrant,'fixture'|'protected_subcategory'>();
+const grants=new WeakMap<ExpenseCategoryObservationGrant,'fixture'|'protected_subcategory'|'application_subcategory'>();
 function bindBreakdown(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
- groups:ExpenseSubcategoryBreakdownScope,kind:'fixture'|'protected_subcategory'){
+ groups:ExpenseSubcategoryBreakdownScope,kind:'fixture'|'protected_subcategory'|'application_subcategory'){
  const period=readRecognitionSubcategoryBreakdownPeriod(source,basis,groups,budget);
  if(!period)return null;
  const grant:ExpenseCategoryObservationGrant=freezeRecognitionValue({source,scope:{category:groups.category},proof:{kind:'breakdown',value:groups},period,
@@ -76,7 +76,17 @@ export function bindRecognitionProtectedSubcategory(source:RecognitionExtraction
  const groups=bindRecognitionSubcategoryBreakdownScope(source,basis,budget);
  return groups&&bindBreakdown(source,basis,budget,groups,'protected_subcategory');
 }
-export const isRecognitionProtectedSubcategoryGrant=(g:ExpenseCategoryObservationGrant)=>grants.get(g)==='protected_subcategory';
+/** Probe the whole source before stamping; the returned candidate is not executable
+ * unless it is re-issued on the current application's signed profile and source. */
+export function bindApplicationSubcategory(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(Object.hasOwn(basis,'expenseCategoryAdapter')||basis.checkpointHead!==null||basis.checkpointMac!==null||basis.certificate!==recognitionDigest(null)||
+   Object.hasOwn(basis,'protectedLedgerView')&&(basis.protectedLedgerView!==recognitionApplicationSubcategoryView||
+    basis.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile))return null;
+ const groups=bindRecognitionSubcategoryBreakdownScope(source,basis,budget);
+ return groups&&bindBreakdown(source,basis,budget,groups,'application_subcategory');
+}
+export const isRecognitionProtectedSubcategoryGrant=(g:ExpenseCategoryObservationGrant)=>grants.get(g)==='protected_subcategory'||grants.get(g)==='application_subcategory';
+export const isApplicationSubcategoryGrant=(g:ExpenseCategoryObservationGrant)=>grants.get(g)==='application_subcategory';
 export const expenseCategoryObservationKind=(leaf:boolean,breakdown=false)=>breakdown?
  {locator:expenseSubcategoryBreakdownLocator,flow:'expense_subcategory_breakdown'}:leaf?{locator:expenseSubcategoryLocator,flow:'expense_subcategory_observation'}:
  {locator:expenseCategoryLocator,flow:'expense_category_observation'};
@@ -114,6 +124,9 @@ export function expenseCategoryGrantCurrent(g:ExpenseCategoryGrant,basis:JsonObj
  if(isOperationDatesGrant(g))return operationDatesGrantCurrent(g,basis);
  if(isRefundOriginGrant(g))return refundOriginGrantCurrent(g,basis);
  const origin=grants.get(g);
+ if(origin==='application_subcategory')return g.proof.kind==='breakdown'&&basis.protectedLedgerView===recognitionApplicationSubcategoryView&&
+  basis.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile&&!Object.hasOwn(basis,'expenseCategoryAdapter')&&
+  isIssuedRecognitionSubcategoryBreakdownScope(g.proof.value,g.source,basis);
  if(origin==='protected_subcategory')return g.proof.kind==='breakdown'&&basis.protectedLedgerView===recognitionProtectedSubcategoryView&&
   !Object.hasOwn(basis,'expenseCategoryAdapter')&&isIssuedRecognitionSubcategoryBreakdownScope(g.proof.value,g.source,basis);
  return origin==='fixture'&&basis.expenseCategoryAdapter===expenseCategoryAdapterVersion&&

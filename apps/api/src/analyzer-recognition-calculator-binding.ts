@@ -29,6 +29,7 @@ import { recognitionResultKey,recognitionFamilyForOwner,verifyRecognitionProject
 import { compareRecognitionCoverage } from './analyzer-recognition-coverage.ts';
 import { isRecognitionCatalogExpenseLabel, isRecognitionCatalogFlowCategory } from './analyzer-recognition-entity-source.ts';
 import { isIssuedRecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
+import {recognitionSlotEnum} from './analyzer-recognition-slot-enum.ts';
 import type { RecognitionExtractionSource, RecognitionSourceFrame } from './analyzer-recognition-extraction-source.ts';
 import { proposeRecognitionLiteral, proposeRecognitionScalarAt, recognitionAbbreviatedMoneySuffixes } from './analyzer-recognition-literal.ts';
 import type { RecognitionUnqualifiedLoanRate } from './analyzer-recognition-literal.ts';
@@ -352,13 +353,11 @@ function keyedNamedInvestment(meta:Owner){
 }
 function enumSlot(meta:Owner, key:string, hit:Lex, t:string) {
   const shape=meta.roles.get(key)?.members[0]?.schema;
-  if(!shape || hit.kind!=='enum'|| !hit.key.startsWith(key+'.'))return;
-  const candidate=hit.key.slice(key.length+1);
-  // “Equal regular payments” is explicitly a candidate, not proof of an annuity.
-  if(key==='loan.payment'&&candidate==='annuity'&&!/^ан+уит/iu.test(t.slice(hit.start,hit.end)))return;
-  if(shape.type==='enum'&&shape.values?.includes(candidate))return candidate;
-  if(shape.type==='boolean'&&key==='deposit.capitalization'&&['monthly','none'].includes(candidate))
-    return candidate==='monthly'; // This specific native algorithm never compounds daily.
+  // Both accumulation flags are explicitly labeled, not inherited from each other.
+  if(meta.key==='exec:compute:deposit:deposit_early_close'&&meta.variant==='registered'&&key==='deposit.closeCapitalization'&&
+     shape?.role===key&&shape.type==='boolean'&&hit.kind==='enum'&&
+     (hit.key==='deposit.capitalization.monthly'||hit.key==='deposit.capitalization.none'))return hit.key==='deposit.capitalization.monthly';
+  return recognitionSlotEnum(shape,key,hit,t);
 }
 
 // Product X RUB, "под" Y rate, "на" Z months, named payment model.
@@ -879,6 +878,16 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         }
         return (label?x.end===label.end:ws.test(t[x.end]!))?[x]:[];
       });
+      // A paired rate belongs to a time segment of the same hypothetical account.
+      // No alias from refinancing or a product quote, and no inferred annual cadence.
+      if(owner==='savings_rate_change'&&label){
+        const m=/^(?:годовая )?ставка (до|после) (?:изменения|смены ставки)$/u.exec(labelFold(t.slice(label.start,label.end)));
+        if(m){const before=m[1]==='до',key=before?'savings_account.rateBeforeChange':'savings_account.rateAfterChange';
+          const r=meta.roles.get(key),v=r?.members[0],slot=v?.schema;
+          if(!r?.indexed&&r?.members.length===1&&v?.name===(before?'annualRatePercent':'newRatePercent')&&
+             slot?.role===key&&slot.type==='percentage'&&slot.unit==='percent_per_year'&&slot.cadence==='year'&&
+             !matches.some(x=>x.key===key))matches.push({...label,key});}
+      }
       if(owner==='reserve_debt_compare'){
         // Historical /11 source has a loan.months slot but this owner models
         // a projection horizon, not loan maturity. A generic contract term
@@ -1042,7 +1051,13 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       const additionalInterest=owner==='missed_payment_budget'?
         bound.find(x=>x.key==='scenario.additionalInterest'&&x.sourceUnit==='RUB')?.roleSpan:undefined;
       const holidayInterest=owner==='credit_holiday'?bound.find(x=>x.key==='loan.interestTreatment'):undefined;
-      const interestSpans=[additionalInterest,holidayInterest?.roleSpan,holidayInterest?.valueSpan,
+      // Never resolve an arbitrary account, complete label, or stray category.
+      // Only a strict word within an already proved public premise or typed
+      // money role can be a syntactic homonym (e.g. “Комиссии по вкладу”).
+      const depositDeductions=scalarFinance&&['deposit_net','deposit_early_close','deposit_or_prepay'].includes(owner)?
+        bound.filter(x=>(x.key==='deposit.fees'||x.key==='deposit.tax')&&x.sourceUnit==='RUB').map(x=>x.roleSpan):[];
+      const interestSpans=[...depositDeductions,owner==='savings_rate_change'?additionalPremises.get('simple_basis'):undefined,
+        additionalInterest,holidayInterest?.roleSpan,holidayInterest?.valueSpan,
         owner==='payoff_deadline'?additionalPremises.get('monthly_calendar'):undefined];
       const owned=bound.find(x=>x.key===budgetIncome&&x.sourceUnit==='money_per_month')?.roleSpan;
       if(catalogShadows.some(e=>{

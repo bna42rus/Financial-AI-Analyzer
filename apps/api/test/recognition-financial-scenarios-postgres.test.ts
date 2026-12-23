@@ -63,3 +63,33 @@ registerStockFinancialScenarios('credit holiday, payoff date and credit versus s
  payoff.replace('первая указанная дата это дата обычного платежа; ',''),
  creditOrSave.replace('; общие цена и горизонт сравнения',''),
 ]);
+
+import {netDeposit,earlyDeposit,prepayDeposit,bondDeposit,savingsRateChange} from './recognition-deposit-alternative-examples.ts';
+registerStockFinancialScenarios('stated deposit alternatives and separate deductions',[
+ [netDeposit.replace('расходы на вклад','комиссии по вкладу').replace('налог по вкладу','налог на проценты'),'deposit_net','tax','135'],
+ [netDeposit,'deposit_net','net_result','1750'],
+ [netDeposit.replace('12% годовых','0% годовых'),'deposit_net','ending','119650'],
+ [earlyDeposit,'deposit_early_close','ending','121150'],
+ [prepayDeposit,'deposit_or_prepay','change','-300'],
+ [bondDeposit,'deposit_bond','label:Разница в пользу облигаций','2900'],
+],[
+ netDeposit+'; по счету «Комиссии»',
+ netDeposit.replace('все удержания в конце срока; ',''),
+ netDeposit.replace('100 рублей в месяц','100 рублей'),
+ earlyDeposit.replace('прошедший срок вклада: 1 месяц','прошедший срок вклада: 4 месяца'),
+ earlyDeposit.replace('без капитализации','ежедневная капитализация'),
+ prepayDeposit.replace('снизить платеж без изменения срока; ',''),
+ prepayDeposit.replace('300 рублей','1300 рублей'),
+ bondDeposit.replace('указаны выплаты с возвратом капитала до удержаний; ',''),
+]);
+
+registerStockFinancialScenarios('stated constant savings balance and dated rate change',[
+ [savingsRateChange,'savings_rate_change','interest','20000'],
+ [savingsRateChange.replace('36500 рублей','36600 рублей').replace('365 дней','366 дней'),'savings_rate_change','change','5000'],
+ [savingsRateChange.replace('10 дней','0 дней'),'savings_rate_change','change','5000'],
+],[
+ savingsRateChange.replace('без налога и издержек; ',''),
+ savingsRateChange.replace('365 дней','360 дней'),
+ savingsRateChange.replace('ставка после изменения','ставка рефинансирования'),
+ savingsRateChange.replace('20% годовых','20% в месяц'),
+]);

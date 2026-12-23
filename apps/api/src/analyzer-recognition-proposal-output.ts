@@ -5,14 +5,14 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
 import type {SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import {compileRecognitionSelectionAssignment,explicitRecognitionSelectionAssignment,prepareRecognitionSelectionAssignment} from './analyzer-recognition-proposal-operand.ts';
+import {compileRecognitionProposalPreview,prepareRecognitionCatalogueAssignment,explicitRecognitionSelectionAssignment,prepareRecognitionSelectionAssignment} from './analyzer-recognition-proposal-operand.ts';
 import {recognitionDigest,freezeRecognitionValue} from './analyzer-recognition-wire.ts';
 
 // A projection boundary for the ordinary C10 writer, not a second signature
 // protocol or a financial action. The existing journal signs the complete
 // result if/when its write/replay integration is enabled. Until then this
 // module cannot persist a message, release a stale display or enable commit.
-import {recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
+import {isCataloguePreviewVersion,recognitionTermsDraftOutput,recognitionCatalogueDraftOutput,recognitionPreviewStep,type RecognitionPreviewVersion,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import {isAuthenticatedRecognitionPublication} from './analyzer-recognition-publication-reader.ts';
 import {issueRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
 import {retireRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -26,6 +26,15 @@ const orderedFields=Object.keys(labels) as Array<keyof typeof labels>;
 /** Stored result contains neither intent/UUIDs nor the private field values;
  * volatile display is distinct from Answer.proposal (the legacy action UI). */
 export async function prepareRecognitionDraftOutput(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
+ if(isCataloguePreviewVersion(plan.basis.proposalPreview)){
+  const d=await prepareRecognitionCatalogueAssignment(db,reader,plan,source,budget);if(!d)return null;
+  const display=freezeRecognitionValue({version:d.version,mode:'draft_only' as const,fields:[] as readonly never[],
+   text:'Черновик: '+[d.proposal.title,...(d.proposal.intent.kind==='rule'&&d.proposal.intent.create===true?
+    ['Только для будущих операций; история не меняется',...d.proposal.description.slice(1)]:d.proposal.description)].join('. ')+'. Ничего не изменено.'});
+  const record=freezeRecognitionValue<RecognitionPreviewRecord>({version:d.version,disposition:'not_applicable',frame:{...source.frame},parent:d.parent,
+   planDigest:plan.planDigest,populationDigest:d.bindingDigest,proposalDigest:recognitionDigest(d.proposal),displayDigest:recognitionDigest(display)});
+  return freezeRecognitionValue({lineage:d.lineage,record,placeholder:{registryVersion,mode:'deterministic' as const,text:recognitionProposalDraftPlaceholder},display});
+ }
  const d=await prepareRecognitionSelectionAssignment(db,reader,plan,source,budget,authorize);
  if(!d)return null;
  const c=explicitRecognitionSelectionAssignment(source.evidence.text);if(!c)return null;
@@ -53,7 +62,7 @@ export async function recheckRecognitionDraftOutput(db:PoolClient,reader:Reader,
  return current&&same(current.record,record)?current.display:null;
 }
 
-export type RecognitionPreviewRecord=Readonly<{version:typeof recognitionProposalDraftOutput;disposition:'not_applicable';
+export type RecognitionPreviewRecord=Readonly<{version:RecognitionPreviewVersion;disposition:'not_applicable';
  frame:import('./analyzer-recognition-extraction-source.ts').RecognitionSourceFrame;parent:import('./analyzer-recognition-read-contract.ts').RecognitionCheckpoint;
  planDigest:string;populationDigest:string;proposalDigest:string;displayDigest:string}>;
 type Verified=Awaited<ReturnType<Reader['readPublication']>>;
@@ -63,14 +72,14 @@ type Verified=Awaited<ReturnType<Reader['readPublication']>>;
  * are independently rebound by the operand. No raw action is ever returned. */
 export async function reopenRecognitionDraft(db:PoolClient,reader:Reader,child:Verified,text:string,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
  if(!isAuthenticatedRecognitionPublication(child)||!validRecognitionProposalPreviewScope(child.expected)||child.callState||
-   !child.currentPeriodComparisonPolicy||!child.currentLedgerWindowPolicy||!child.hasDependencies||
-   child.recordedBasis.proposalPreview!==recognitionProposalDraftOutput||typeof child.recordedBasis.ownerId!=='string'||
+   !child.currentPeriodComparisonPolicy||!child.currentLedgerWindowPolicy||child.hasDependencies!==(child.expected.proposalPreview===recognitionProposalDraftOutput)||
+   child.recordedBasis.proposalPreview!==child.expected.proposalPreview||typeof child.recordedBasis.ownerId!=='string'||
    !await recognitionHasNoCommercialRows(db,child.recordedBasis.ownerId,child.checkpoint.head)||
    recognitionDigest(text)!==child.recordedSourceDigest)return null;
  const {staged,reply,proposalPreview}=child.stored;
  if(!proposalPreview||!same(Object.keys(child.stored).sort(),['proposalPreview','reply','staged'])||
-   proposalPreview.version!==recognitionProposalDraftOutput||proposalPreview.planDigest!==staged.planDigest||
-   !same(staged,{outcomes:[{id:'change-selected-operations',status:'view_ready'}],execution:null,planDigest:proposalPreview.planDigest})||
+   proposalPreview.version!==child.expected.proposalPreview||proposalPreview.planDigest!==staged.planDigest||
+   !same(staged,{outcomes:[{id:recognitionPreviewStep(proposalPreview.version),status:'view_ready'}],execution:null,planDigest:proposalPreview.planDigest})||
    !same(reply.result,{version:recognitionCheckpointVersion,status:'ok',planDigest:staged.planDigest,replayed:false,asOfRevision:child.expected.dataRevision,
     historical:false,understandingCalls:0})||!same(reply.answer,{registryVersion,mode:'deterministic',text:recognitionProposalDraftPlaceholder,
     generation:child.recordedBasis.generation,revision:child.expected.dataRevision,computedAt:child.recordedAt}))return null;
@@ -79,7 +88,7 @@ export async function reopenRecognitionDraft(db:PoolClient,reader:Reader,child:V
   text,await yandexCatalogWithNameEvidence(db,child.recordedBasis.ownerId),budget);
  if(src.status!=='issued')return null;
  try{
-  const plan=await compileRecognitionSelectionAssignment(src.source,child.recordedBasis,budget);
+  const plan=await compileRecognitionProposalPreview(src.source,child.recordedBasis,budget);
   if(!plan||plan.planDigest!==staged.planDigest)return null;
   const now=await prepareRecognitionDraftOutput(db,reader,plan,src.source,budget,authorize);
   return now&&same(now.record,proposalPreview)&&recognitionDigest(now.lineage.dependencies)===child.transactionDependencyDigest&&
@@ -100,11 +109,11 @@ export async function activeRecognitionDraft(db:PoolClient,reader:Reader,parent:
   FROM finance.analyzer_task_request t JOIN finance.analyzer_message m ON (m.user_id,m.id,m.chat_id)=(t.user_id,t.id,t.chat_id)
   JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id,a.chat_epoch,a.generation)=(t.user_id,t.chat_id,t.chat_epoch,t.generation)
   WHERE a.user_id=nullif(current_setting('app.user_id',true),'') AND (a.user_id,a.chat_id,a.chat_epoch,a.generation)=($1,$2,$3,$4)
-   AND a.conversation=$5::jsonb AND m.action_id IS NULL AND t.id=ANY($6::uuid[]) AND t.expected->>'proposalPreview'=$7
+   AND a.conversation=$5::jsonb AND m.action_id IS NULL AND t.id=ANY($6::uuid[]) AND t.expected->>'proposalPreview'=ANY($7::text[])
    AND t.expected->>'checkpointHead'=$8 AND t.expected->>'checkpointMac'=$9 AND t.state='completed' AND t.execution_token IS NULL AND t.execution_until IS NULL
    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel c WHERE (c.user_id,c.request_id)=(t.user_id,t.id))
    ORDER BY m.created_at DESC,t.id DESC LIMIT 1 FOR SHARE OF t,a,m`,
-  [b.ownerId,b.chatId,b.chatEpoch,b.generation,JSON.stringify(head),visible,recognitionProposalDraftOutput,head.head,head.mac])).rows[0];
+  [b.ownerId,b.chatId,b.chatEpoch,b.generation,JSON.stringify(head),visible,[recognitionProposalDraftOutput,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput],head.head,head.mac])).rows[0];
  if(!row)return null;
  const child=await reader.readPublication(db,row);
  const answer=await reopenRecognitionDraft(db,reader,child,row.request.body.text,budget,authorize);

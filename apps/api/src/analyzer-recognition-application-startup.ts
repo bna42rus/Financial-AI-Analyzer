@@ -1,3 +1,4 @@
+import {isStatementCalendarZone} from './analyzer-statement-calendar-proof.ts';
 import {fstatSync,readSync,closeSync} from 'node:fs';
 import {isRecognitionLocalDatabase,assertRecognitionLocalComposition,matchesRecognitionLocalPool} from './analyzer-recognition-local-policy.ts';
 import {createServer} from './server.ts';
@@ -20,9 +21,8 @@ function readProfile(value:unknown):Approval{
  if(!label(profileId)||!label(verifierId)||!label(sourceBank)||sourceBank==='other'||!label(keyId)||
   typeof hash!=='string'||hash.length!==64||!/^[a-f0-9]+$/u.test(hash)||
   authority!=='verified_bank_declaration'&&authority!=='trusted_declaration_reader'||
-  typeof sourceZone!=='string'||!sourceZone||sourceZone.length>100||typeof tzdb!=='string'||
+  !isStatementCalendarZone(sourceZone)||typeof tzdb!=='string'||
   !/^\d{4}[a-z]$(?![\s\S])/u.test(tzdb)||tzdb!==process.versions.tz)return denied();
- try{new Intl.DateTimeFormat('en',{timeZone:sourceZone});}catch{return denied();}
  return Object.freeze({profileId,verifierId,sourceBank,keyId,hash,authority,sourceZone,tzdb});
 }
 export function readApplicationSourceManifest(value:unknown):Manifest{

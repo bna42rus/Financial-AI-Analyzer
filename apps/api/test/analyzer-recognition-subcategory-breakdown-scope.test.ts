@@ -3,8 +3,8 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {bindRecognitionExpenseCategoryGrant,bindRecognitionProtectedSubcategory,expenseCategoryGrantCurrent} from '../src/analyzer-recognition-expense-category-publication.ts';
-import {expenseCategoryAdapterVersion,recognitionProtectedSubcategoryView} from '../src/analyzer-recognition-read-contract.ts';
+import {bindApplicationSubcategory,bindRecognitionExpenseCategoryGrant,bindRecognitionProtectedSubcategory,expenseCategoryGrantCurrent} from '../src/analyzer-recognition-expense-category-publication.ts';
+import {recognitionApplicationSubcategoryView,recognitionUnifiedProtectedComparisonProfile,expenseCategoryAdapterVersion,recognitionProtectedSubcategoryView} from '../src/analyzer-recognition-read-contract.ts';
 import {inspectProtectedLedgerViewStage,potentialProtectedLedgerView,validProtectedLedgerViewExpected} from '../src/analyzer-recognition-protected-ledger-view.ts';
 import type {JsonObject} from '../src/analyzer-recognition-wire.ts';
 import {bindRecognitionSubcategoryBreakdownScope} from '../src/analyzer-recognition-subcategory-breakdown-scope.ts';
@@ -140,4 +140,20 @@ test('protected breakdown /2 uses a separately issued root proof; /1 and fixture
   view:'named_expense_category_share'}),source.frame).status,'protected_view');
  retireRecognitionExtractionSource(source);
  assert.equal(expenseCategoryGrantCurrent(grant,bound),false);
+});
+
+test('the same four original complete sources select the stock profile only after a new mode-stamped admission',()=>{
+ const {expenseCategoryAdapter:_,...ordinary}=basis;
+ for(const scenario of cases){
+  const text=scenario.turns[0]!.text,src=issue(text,ordinary),candidate=bindApplicationSubcategory(src,ordinary,b());
+  assert.ok(candidate,text);assert.equal(expenseCategoryGrantCurrent(candidate,ordinary),false);
+  const stamped={...ordinary,protectedLedgerView:recognitionApplicationSubcategoryView,protectedComparisonProfile:recognitionUnifiedProtectedComparisonProfile};
+  const source=issue(text,stamped),grant=bindApplicationSubcategory(source,stamped,b());assert.ok(grant);
+  assert.deepEqual(grant.period,candidate.period);assert.deepEqual(grant.scope,candidate.scope);
+  assert.equal(expenseCategoryGrantCurrent(candidate,stamped),false);assert.equal(expenseCategoryGrantCurrent(grant,stamped),true);
+  assert.equal(bindRecognitionProtectedSubcategory(source,stamped,b()),null);
+  const privateStamp={...ordinary,protectedLedgerView:recognitionProtectedSubcategoryView};
+  assert.equal(bindApplicationSubcategory(issue(text,privateStamp),privateStamp,b()),null);
+  retireRecognitionExtractionSource(source);assert.equal(expenseCategoryGrantCurrent(grant,stamped),false);
+ }
 });

@@ -77,6 +77,9 @@ function canonicalZone(zone:unknown) {
   try{return new Intl.DateTimeFormat('en',{timeZone:zone}).resolvedOptions().timeZone;}
   catch{return null;}
 }
+/** Admit exactly the calendar language the window verifier can consume. Keep
+ * the supplied spelling in operator profiles; canonicalization is comparison only. */
+export function isStatementCalendarZone(zone:unknown):zone is string{return canonicalZone(zone)!==null;}
 function canonicalInstant(value:unknown){
   if(typeof value!=='string'||!utcInstant.test(value))return null;
   const n=Date.parse(value);

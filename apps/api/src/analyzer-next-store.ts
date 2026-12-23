@@ -1,5 +1,5 @@
-import {recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
-import {applicationOperationListProfile,isUnifiedRecognitionProtectedComparisonView,isRecognitionResultExplanationView,recognitionResultExplanationOwner,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,recognitionProtectedComparisonFreshTopic,readRecognitionLedgerRows} from './analyzer-recognition-read-contract.ts';
+import {recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
+import {applicationOperationListProfile,isApplicationProtectedComparisonView,isRecognitionResultExplanationView,recognitionResultExplanationOwner,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,recognitionProtectedComparisonFreshTopic,readRecognitionLedgerRows} from './analyzer-recognition-read-contract.ts';
 import {isApplicationOperationListExpected,ownedChoiceMarked,validOwnedChoiceExpected,allowedOwnedOperationListAnswer} from './analyzer-recognition-owned-choice.ts';
 import type {RecognitionOwnedChoiceGrant,OwnedChoiceRecord,RecognitionOwnedChoiceParent} from './analyzer-recognition-owned-choice.ts';
 import {hasLedgerRefresh,ledgerRefreshKeepsRecipe,ledgerRefreshSourceSpans} from './analyzer-recognition-ledger-refresh.ts';
@@ -471,9 +471,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  if(transport?.writeCategoryComparisonHistoryView&&!writesCategoryComparisonHistoryView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  if(transport?.writeExpenseEntityComparisonView&&!writesExpenseEntityComparisonView)return fail('AI_CHAT_PROTOCOL_CHANGED');
  const permitsProtectedView=(expected:Expected)=>writesProtectedLedgerViews&&validProtectedLedgerViewExpected(expected)&&
-  (!applicationArchive||isUnifiedRecognitionProtectedComparisonView(expected.protectedLedgerView))&&
+  (!applicationArchive||isApplicationProtectedComparisonView(expected.protectedLedgerView))&&
   permitsRecognitionProtectedLedgerProfile(expected.protectedLedgerView,expected,writesUnifiedLedgerComparisonViews,
-   writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView);
+   writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView,!!applicationArchive);
  const writesDepositEdit=!!publication&&transport?.writeDepositCapitalizationEdit===true&&transport.certificate===null&&
   (!!deterministic||provider?.environment==='test'&&provider.policy.projectId.startsWith('test/'));
  const writesPercentageEdit=!!publication&&transport?.writePercentageBaseEdit===true&&transport.certificate===null&&
@@ -497,7 +497,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   !scoped&&!stated&&!recurringFixture&&!writesCoordinatedLedgerChoice&&(!!applicationArchive||writesOwnedChoice);
  const previewApi=canDraft&&body.text.length<=2400?await import('./analyzer-recognition-proposal-output.ts'):undefined;
  const previewOperand=previewApi?await import('./analyzer-recognition-proposal-operand.ts'):undefined;
- const wantsDraft=!!previewOperand?.explicitRecognitionSelectionAssignment(body.text);
+ const catalogProof=previewApi?await import('./analyzer-recognition-proposal-catalog.ts'):undefined;
+ const catalogDraft=catalogProof?.explicitRecognitionCatalogueChange(body.text);
+ const wantsDraft=!!catalogDraft||!!previewOperand?.explicitRecognitionSelectionAssignment(body.text);
  const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil,writesProtectedLedgerViews,writesCoordinatedLedgerChoice,writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView,writesUnifiedLedgerComparisonViews,stated?.resource);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
@@ -592,7 +594,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   const a=await extractCalculatorAtAdmission(db,expected,input,anchor,period);
   if(a.issued.status!=='issued')return fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
   try{
-   const plan=await previewOperand.compileRecognitionSelectionAssignment(a.issued.source,a.basis,a.budget);
+   const plan=await previewOperand.compileRecognitionProposalPreview(a.issued.source,a.basis,a.budget);
    if(!plan)return fail('ANALYZER_PROPOSAL_PREVIEW_UNAVAILABLE');
    const d=await previewApi.prepareRecognitionDraftOutput(db,reader,plan,a.issued.source,a.budget,authorize);
    if(!d)return fail('ANALYZER_PROPOSAL_PREVIEW_UNAVAILABLE');
@@ -1447,7 +1449,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    if(wantsDraft){
     if(!checkpoint||!previous||!sameClarificationBasis||gap||!previous.expected.ownedChoiceVersion||!permitsOwnedChoice(previous.expected))
      return fail('ANALYZER_PROPOSAL_PREVIEW_UNAVAILABLE');
-    expected.proposalPreview=recognitionProposalDraftOutput;
+    expected.proposalPreview=catalogDraft?catalogProof!.cataloguePreviewVersion(catalogDraft):recognitionProposalDraftOutput;
     await readDraft(db,expected,input,cycle.anchorExact,cycle.startExact);
    }else if(previous?.expected.ownedChoiceVersion){
     if(!ownedChoiceApi||!checkpoint||!sameClarificationBasis||!permitsOwnedChoice(previous.expected))return fail('AI_STATE_CHANGED');
@@ -1691,7 +1693,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }
    // An editable first-turn admission error, not a signed pending question.
    // The role is unknowable from a catalog hit; no financial read or run is opened.
-   if(writesProtectedLedgerViews&&!writesCategoryComparisonView&&!writesCategoryComparisonHistoryView&&!writesExpenseEntityComparisonView&&!writesUnifiedLedgerComparisonViews&&recognitionOriginalPreserved&&!checkpoint&&!count&&!gap&&!Object.keys(global.filter).length&&
+   if(writesProtectedLedgerViews&&!writesCategoryComparisonView&&!writesCategoryComparisonHistoryView&&!writesExpenseEntityComparisonView&&(!writesUnifiedLedgerComparisonViews||applicationArchive)&&recognitionOriginalPreserved&&!checkpoint&&!count&&!gap&&!Object.keys(global.filter).length&&
     (await import('./analyzer-recognition-named-category-share-source.ts')).needsRecognitionNamedShareRestatement(
      body.text,calendar.currentDate,now.timezone,recognitionWorkBudget(performance.now()+1000)))
     return fail('ANALYZER_SHARE_NAME_ROLE_REQUIRED');
@@ -1727,7 +1729,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      await prepareUnifiedFreshTopic(db,expected,now,child,previous);
     }else if(selected.status==='ordinary'||selected.status==='native_period_totals')admissionSource={frame:probe.frame,issued:probe.issued,catalogSource:probe.catalogSource};
     else{
-     if(applicationArchive&&!isUnifiedRecognitionProtectedComparisonView(selected.view))return fail('AI_STATE_CHANGED');
+     if(applicationArchive&&!isApplicationProtectedComparisonView(selected.view))return fail('AI_STATE_CHANGED');
      if(selected.phase!=='candidate_unstamped')return fail('AI_STATE_CHANGED');
      selectedUnifiedView=selected.view;
      revokeIssuedHandle?.();revokeIssuedHandle=undefined;
@@ -2416,7 +2418,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const planDigest=d.record.planDigest;
     const {next}=await persistRecognitionC10(db,{answer,...d.lineage,status:'ok',planDigest,signedPlanDigest:planDigest,
      bill:null,preservePending:true,deadline,buildResult:reply=>({reply,proposalPreview:d.record,
-      staged:{outcomes:[{id:'change-selected-operations',status:'view_ready'}],planDigest,execution:null}})});
+      staged:{outcomes:[{id:recognitionPreviewStep(d.record.version),status:'view_ready'}],planDigest,execution:null}})});
     // Forward only a presentation reconstructed from the durable, authenticated receipt, not the pre-save native draft.
     const committed=(await own(db)).rows[0];if(!committed)return fail('AI_STATE_CHANGED');
     const verified=await reader.readPublication(db,committed);
