@@ -1,5 +1,5 @@
 import {isStatedPairLane} from './analyzer-recognition-stated-profiles.ts';
-import {recognitionFixedProposalPreview,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
+import {recognitionRelationProposalPreview,recognitionFixedProposalPreview,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
 import {applicationOperationListProfile,isApplicationProtectedComparisonView,isRecognitionResultExplanationView,recognitionResultExplanationOwner,recognitionDepositCapitalizationChoice,recognitionLedgerOutputChoice,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,recognitionProtectedComparisonFreshTopic,readRecognitionLedgerRows} from './analyzer-recognition-read-contract.ts';
 import {isApplicationOperationListExpected,ownedChoiceMarked,validOwnedChoiceExpected,allowedOwnedOperationListAnswer} from './analyzer-recognition-owned-choice.ts';
 import type {RecognitionOwnedChoiceGrant,OwnedChoiceRecord,RecognitionOwnedChoiceParent} from './analyzer-recognition-owned-choice.ts';
@@ -71,7 +71,7 @@ import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
 import type {RecognitionExtractionSource,RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionCoordinatorPorts,RecognitionPlannedObligationC10} from './analyzer-recognition-turn.ts';
 import type {SyntheticPlannedObligationCapability} from './analyzer-recognition-obligation-list-synthetic-capability.ts';
-import {isRecognitionCheckpoint,isStrictCalculatorProtocol,isGoalConfirmationProtocol,clarificationFreshCalculatorVersion,validClarificationFreshCalculatorExpected,goalRateClarificationVersion,goalNetIncomeClarificationVersion,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isStrictCalculatorProtocol,isGoalConfirmationProtocol,clarificationFreshCalculatorVersion,clarificationCrossCalculatorVersion,isClarificationCalculatorOwner,validClarificationFreshCalculatorExpected,goalRateClarificationVersion,goalNetIncomeClarificationVersion,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint,RecognitionLedgerPeriodPair,RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 
 import type {RecognitionLoanTermsC10} from './analyzer-recognition-loan-terms-c10.ts';
@@ -503,8 +503,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const previewOperand=previewApi?await import('./analyzer-recognition-proposal-operand.ts'):undefined;
  const catalogProof=previewApi?await import('./analyzer-recognition-proposal-catalog.ts'):undefined;
  const catalogDraft=catalogProof?.explicitRecognitionCatalogueChange(body.text);
- const fixedDraft=!!previewApi&&!!(await import('./analyzer-recognition-selected-proposal.ts')).explicitRecognitionFixedProposal(body.text);
- const wantsDraft=fixedDraft||!!catalogDraft||!!previewOperand?.explicitRecognitionSelectionAssignment(body.text);
+ const fixedProof=previewApi?await import('./analyzer-recognition-selected-proposal.ts'):undefined;
+ const fixedDraft=fixedProof?.explicitRecognitionFixedProposal(body.text),relationDraft=fixedDraft&&fixedProof?.selectedProposalRelation(fixedDraft);
+ const wantsDraft=!!fixedDraft||!!catalogDraft||!!previewOperand?.explicitRecognitionSelectionAssignment(body.text);
  const reader=readerModule?.recognitionPublicationReader(scope,key,calendarTrust,transport?.expenseLoanFixture,transport?.purchaseAmountFixture,!!deterministic,writesLoanTerms,writesDepositEdit,transport?.expenseCategoryFixture,recurringFixture,writesPercentageEdit,deterministicBinding||undefined,writesOwnedChoice,writesGroupedPeriodEdit,writesExplicitRelativeCivil,writesProtectedLedgerViews,writesCoordinatedLedgerChoice,writesCategoryComparisonView,writesCategoryComparisonHistoryView,writesExpenseEntityComparisonView,writesUnifiedLedgerComparisonViews,stated?.resource);
  const depositModule=writesDepositEdit&&body.text.length<=96?
   await import('./analyzer-recognition-deposit-edit.ts'):undefined;
@@ -593,18 +594,19 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   return {frame,issued,catalogSource,basis,budget,capacity};
  };
  const freshClarificationParent=(previous:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>)=>
-  reader!.calculatorGapFromPublication(previous)||reader!.loanTermsParent(previous);
+  reader!.calculatorGapFromPublication(previous)?.pending.owner??(reader!.loanTermsParent(previous)?'loan':null);
  const prepareFreshAfterClarification=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string,
-  previous:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>,admitted?:Awaited<ReturnType<typeof extractCalculatorAtAdmission>>)=>{
+  previous:NonNullable<Awaited<ReturnType<NonNullable<typeof reader>['readPublicationHead']>>>,admitted?:Readonly<{a:Awaited<ReturnType<typeof extractCalculatorAtAdmission>>;proof:IndependentFreshCalculator['proof']}>)=>{
   if(!applicationArchive||!deterministic||!publication||!finalSession||transport?.allowFreshCalculatorTopic!==true||!validClarificationFreshCalculatorExpected(expected)||
    previous.checkpoint.head!==expected.checkpointHead||previous.checkpoint.mac!==expected.checkpointMac||!freshClarificationParent(previous)||
+   expected.clarificationFreshCalculator===clarificationCrossCalculatorVersion&&freshClarificationParent(previous)!==expected.clarificationFreshCalculatorFromOwner||
    previous.expected.erasureRevision!==expected.erasureRevision||previous.expected.accessRevision!==expected.accessRevision||previous.expected.dataRevision!==expected.dataRevision||
    previous.expected.timezone!==expected.timezone||!isDeepStrictEqual(previous.inputGlobal,input.global)||previous.hasDependencies||previous.callState||
    !await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
-  const a=admitted??await extractCalculatorAtAdmission(db,expected,input,anchor,period);
+  const a=admitted?.a??await extractCalculatorAtAdmission(db,expected,input,anchor,period);
   if(a.issued.status!=='issued')return fail('ANALYZER_SOURCE_TEXT_UNAVAILABLE');
-  const calculator=await import('./analyzer-recognition-calculator-binding.ts'),proof=calculator.bindRecognitionCalculatorNewTopic(a.issued.source,a.basis,a.budget);
-  if(proof.status!=='proven')return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+  const calculator=await import('./analyzer-recognition-calculator-binding.ts'),proof=admitted?.proof??calculator.bindRecognitionFreshAfterClarification(a.issued.source,a.basis,a.budget);
+  if(proof.status!=='proven'||proof.frame!==a.issued.source.frame)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
   independentFreshCalculator={source:a.issued.source,proof};admissionSource={frame:a.frame,issued:a.issued,catalogSource:a.catalogSource};
  };
  const readDraft=async(db:PoolClient,expected:Expected,input:{now:string;global?:unknown},anchor:string,period:string)=>{
@@ -796,9 +798,9 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(!await goalNetIncomeConfirmationOpen(db,originalBasis.asOf))return fail('AI_STATE_CHANGED');
  };
  const bindAdmittedCalculatorReply=async(db:PoolClient,gap:RecognitionPendingCalculatorClarification,originalLength:number,originalBasis:JsonObject,expected:Expected,
-  input:{now:string;global?:unknown},anchorExact:string,periodExact:string):Promise<AdmissionSource>=>{
+  input:{now:string;global?:unknown},anchorExact:string,periodExact:string,retained?:Awaited<ReturnType<typeof extractCalculatorAtAdmission>>):Promise<AdmissionSource>=>{
   const calculator=await import('./analyzer-recognition-calculator-binding.ts');
-  const {frame,issued,catalogSource,basis,budget}=await extractCalculatorAtAdmission(db,expected,input,anchorExact,periodExact);
+  const {frame,issued,catalogSource,basis,budget}=await extractCalculatorAtAdmission(db,expected,input,anchorExact,periodExact,false,retained);
   if(issued.status!=='issued'){
    if(isStrictCalculatorProtocol(gap.version))return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
    return {frame,issued,catalogSource};
@@ -1462,14 +1464,22 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     previous.expected.accessRevision===expected.accessRevision&&previous.expected.dataRevision===expected.dataRevision&&
     previous.expected.timezone===expected.timezone&&isDeepStrictEqual(previous.inputGlobal,input.global)&&
     recognitionHasUnfilteredLedgerScope(previous.recordedBasis);
-   if(applicationArchive&&deterministic&&transport?.allowFreshCalculatorTopic===true&&previous&&freshClarificationParent(previous)&&(await import('./analyzer-recognition-new-topic.ts')).potentialRecognitionNewTopic(body.text)){
+   const pendingFamily=previous&&freshClarificationParent(previous);
+   let retainedScalarProbe:Awaited<ReturnType<typeof extractCalculatorAtAdmission>>|undefined;
+   if(applicationArchive&&deterministic&&transport?.allowFreshCalculatorTopic===true&&previous&&isClarificationCalculatorOwner(pendingFamily)){
+    const marker=(await import('./analyzer-recognition-new-topic.ts')).potentialRecognitionNewTopic(body.text);
+    // Without a discourse reset only a wholly authored C04 calculator from a different owner can take focus.
+    expected.clarificationFreshCalculator=marker?clarificationFreshCalculatorVersion:clarificationCrossCalculatorVersion;
+    if(!marker)expected.clarificationFreshCalculatorFromOwner=pendingFamily;
     const probe=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact);
-    const topic=probe.issued.status==='issued'&&(await import('./analyzer-recognition-new-topic.ts')).bindRecognitionNewTopic(probe.issued.source,probe.budget);
-    if(topic){
-     revokeIssuedHandle?.();revokeIssuedHandle=undefined;expected.clarificationFreshCalculator=clarificationFreshCalculatorVersion;
-     const actual=await extractCalculatorAtAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,false,probe);
-     await prepareFreshAfterClarification(db,expected,input,cycle.anchorExact,cycle.startExact,previous,actual);
-    }else{revokeIssuedHandle?.();revokeIssuedHandle=undefined;}
+    const proof=probe.issued.status==='issued'&&(await import('./analyzer-recognition-calculator-binding.ts')).bindRecognitionFreshAfterClarification(probe.issued.source,probe.basis,probe.budget);
+    if(proof&&proof.status==='proven')await prepareFreshAfterClarification(db,expected,input,cycle.anchorExact,cycle.startExact,previous,{a:probe,proof});
+    else{
+     revokeIssuedHandle?.();revokeIssuedHandle=undefined;
+     if(marker)return fail('ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+     delete expected.clarificationFreshCalculator;delete expected.clarificationFreshCalculatorFromOwner;
+     retainedScalarProbe=probe;
+    }
    }
    if(selectedDepositEdit){
     if(!checkpoint||!previous||!sameClarificationBasis||gap||!pgRevision(expected.erasureRevision))
@@ -1478,9 +1488,10 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     await prepareDepositEditAdmission(db,expected,input,cycle.anchorExact,cycle.startExact,previous);
    }
    if(wantsDraft){
-    if(!checkpoint||!previous||!sameClarificationBasis||gap||!previous.expected.ownedChoiceVersion||!permitsOwnedChoice(previous.expected))
+    if(!checkpoint||!previous||!sameClarificationBasis||gap||
+     (relationDraft?!fixedProof?.isRelationSelectionParent(previous.expected):!previous.expected.ownedChoiceVersion||!permitsOwnedChoice(previous.expected)))
      return fail('ANALYZER_PROPOSAL_PREVIEW_UNAVAILABLE');
-    expected.proposalPreview=fixedDraft?recognitionFixedProposalPreview:catalogDraft?catalogProof!.cataloguePreviewVersion(catalogDraft):recognitionProposalDraftOutput;
+    expected.proposalPreview=relationDraft?recognitionRelationProposalPreview:fixedDraft?recognitionFixedProposalPreview:catalogDraft?catalogProof!.cataloguePreviewVersion(catalogDraft):recognitionProposalDraftOutput;
     await readDraft(db,expected,input,cycle.anchorExact,cycle.startExact);
    }else if(previous?.expected.ownedChoiceVersion){
     if(!ownedChoiceApi||!checkpoint||!sameClarificationBasis||!permitsOwnedChoice(previous.expected))return fail('AI_STATE_CHANGED');
@@ -1669,7 +1680,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     // challenge includes the exact active head, MAC and target digest.
     expected.clarificationTargetDigest=gap.digest;
     if(isStrictCalculatorProtocol(gap.pending.version)||body.text.includes(':'))
-     admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,gap.originalLength,gap.originalBasis,expected,input,cycle.anchorExact,cycle.startExact);
+     admissionSource=await bindAdmittedCalculatorReply(db,gap.pending,gap.originalLength,gap.originalBasis,expected,input,cycle.anchorExact,cycle.startExact,retainedScalarProbe);
    }
    if(selectedSectionEdit||selectedSectionRestore){
     if(!checkpoint||!previous||!recognitionOriginalPreserved||gap||expected.clarificationTargetDigest||expected.clarificationProtocol||
@@ -1739,7 +1750,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // The application also owns existing native calculator/clarification
    // families. A comparison can only arise from a complete, unambiguous
    // catalogue proof. A failed comparison never falls into a different engine.
-   if(writesUnifiedLedgerComparisonViews&&(!applicationArchive||previous?.expected.protectedLedgerView||
+   if(!wantsDraft&&writesUnifiedLedgerComparisonViews&&(!applicationArchive||previous?.expected.protectedLedgerView||
     previous?.expected.protectedComparisonFreshTopic||!gap&&validUnifiedRecognitionOrdinaryExpected(expected))){
     if(gap||previous?.expected.protectedComparisonFreshTopic||!validUnifiedRecognitionOrdinaryExpected(expected))
      return fail('AI_STATE_CHANGED');
@@ -1749,7 +1760,8 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const selected=(applicationArchive?routes.selectRecognitionApplicationComparisonRoute:routes.selectRecognitionPrivateComparisonRoute)(
      probe.issued.source,probe.basis,probe.budget);
     if(selected.status==='deny'){
-     if(applicationArchive&&(await import('./analyzer-recognition-scoped-list-source.ts')).potentialApplicationScopedList(body.text))return fail('ANALYZER_OPERATION_LIST_SCOPE_REQUIRED');
+     if(applicationArchive&&((await import('./analyzer-recognition-scoped-list-source.ts')).potentialApplicationScopedList(body.text)||
+      (await import('./analyzer-recognition-relation-selection-source.ts')).potentialApplicationRelationSelection(body.text)))return fail('ANALYZER_OPERATION_LIST_SCOPE_REQUIRED');
      if(!applicationArchive||previous?.expected.protectedLedgerView||selected.reason!=='out_of_closed_allowlist')
       return fail('AI_STATE_CHANGED');
      // Not a candidate for this family. Continue the existing same-engine
@@ -1936,7 +1948,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(Object.hasOwn(expected,'protectedComparisonFreshTopic')&&
     (!writesUnifiedLedgerComparisonViews||!requiresUnifiedFreshTopic||!validUnifiedRecognitionProtectedFreshTopicExpected(expected)))
    return fail('AI_CHAT_PROTOCOL_CHANGED');
-  const requiresFreshAfterClarification=expected.clarificationFreshCalculator===clarificationFreshCalculatorVersion;
+  const requiresFreshAfterClarification=expected.clarificationFreshCalculator===clarificationFreshCalculatorVersion||expected.clarificationFreshCalculator===clarificationCrossCalculatorVersion;
   if(Object.hasOwn(expected,'clarificationFreshCalculator')&&(!requiresFreshAfterClarification||!applicationArchive||transport?.allowFreshCalculatorTopic!==true||!validClarificationFreshCalculatorExpected(expected)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const requiresExactClaim=requiresFreshAfterClarification||wantsDraft||scopedBudgetedWriter||requiresUnifiedFreshTopic||requiresOwnedChoice||requiresResultExplanationView||requiresPlanned||requiresEdit||requiresExpense||requiresSectionChainContinuation||requiresLoanTermsC10||requiresDepositEdit||selectedCategory||!!recurringFixture||!!protectedLedgerView;
   const checkCurrent=async(db:PoolClient)=>{
@@ -2915,6 +2927,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       if(requiresFreshAfterClarification){
        const proof=independentFreshCalculator?.proof,head=await savedContext(db),parent=head&&await reader!.readPublicationHead(db,head);
        if(!finalSession||!proof||issuedSource?.status!=='issued'||independentFreshCalculator!.source!==issuedSource.source||!head||!parent||!freshClarificationParent(parent)||
+        expected.clarificationFreshCalculator===clarificationCrossCalculatorVersion&&freshClarificationParent(parent)!==expected.clarificationFreshCalculatorFromOwner||
         head.head!==expected.checkpointHead||head.mac!==expected.checkpointMac||pending||receipt.calls.length||receipt.route||dependencies.length||statementFiles.length||
         !staged.planDigest||staged.execution?.status!=='ok'||answerInput.mode!=='deterministic'||answerInput.calculation?.kind!==proof.node.operation||
         !isDeepStrictEqual(staged.outcomes,[{id:'request',status:'semantic_ready',nodes:[proof.node]}])||!await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');

@@ -5,7 +5,7 @@ import { recognitionCalculatorDescriptors, recognitionExecutionKey, recognitionF
   from './analyzer-recognition-catalogue.ts';
 import type { RecognitionExecution } from './analyzer-recognition-plan.ts';
 
-const variant = 'registered';
+const directDispatch:ReadonlyMap<string,string>=new Map([['refinance_contract','parseRefinanceContract'],['savings_account_contract','parseSavingsAccountContract']]);
 const withAssumptions = (result: CalculatorResult) => calculatorText(result) + ' ' + result.assumptions.join(' ');
 function withBudgetAssumptions(result: CalculatorResult) {
   const view = 'metrics' in result && nativeGoalBudgetRecognitionPresentation(result);
@@ -80,6 +80,10 @@ const definitions = [
   { owner: 'custom_formula_money', subject: 'financial_concept', operation: 'custom_formula_money', label: 'Именованная денежная формула', displayOnly: true, renderer: withAssumptions },
   { owner: 'custom_formula_count', subject: 'financial_concept', operation: 'custom_formula_count', label: 'Именованная формула количества', displayOnly: true, renderer: withAssumptions },
   { owner: 'custom_formula_duration', subject: 'financial_concept', operation: 'custom_formula_duration', label: 'Именованная формула срока', displayOnly: true, renderer: withAssumptions },
+  { owner: 'refinance_contract', subject: 'loan', operation: 'refinance_comparison', label: 'Два полных кредитных графика', displayOnly: true, renderer: withAssumptions },
+  { owner: 'savings_account_contract', subject: 'savings_account', operation: 'savings_account_contract', label: 'Плановый накопительный счёт по датам', displayOnly: true, renderer: withAssumptions },
+  { owner: 'deposit_contract_monthly', subject: 'deposit', operation: 'deposit_projection', label: 'Договорный сценарий вклада по месяцам', displayOnly: true, renderer: withAssumptions },
+  { owner: 'deposit_contract_daily', subject: 'deposit', operation: 'deposit_projection', label: 'Договорный сценарий вклада по датам', displayOnly: true, renderer: withAssumptions },
   { owner: 'ru_deposit_tax', subject: 'tax', operation: 'ru_deposit_tax', label: 'Исторический сценарий налога на проценты', displayOnly: true, renderer: withAssumptions },
   { owner: 'ru_securities_tax', subject: 'tax', operation: 'ru_securities_tax', label: 'Исторический сценарий налога по бумагам', displayOnly: true, renderer: withAssumptions },
   { owner: 'cashflow_calendar', subject: 'cashflow', operation: 'cashflow_calendar', label: 'Календарь по введённому плану', displayOnly: true,
@@ -94,11 +98,12 @@ type Definition = Readonly<{
 }>;
 const registry = new Map(recognitionCalculatorDescriptors());
 function recognitionNativeCapability<T extends Definition>({ owner, subject, operation, label, displayOnly, renderer }: T) {
+  const direct=directDispatch.get(owner),variant=direct?'direct' as const:'registered' as const;
   const descriptor = registry.get(owner);
   const variants = descriptor?.variants.filter(x => x.variant === variant);
   const registered = variants?.[0];
   const family = recognitionFamilyForOwner(owner);
-  if (!descriptor || variants?.length !== 1 || !registered || registered.dispatch !== 'calculatorCapabilities' ||
+  if (!descriptor || variants?.length !== 1 || !registered || registered.dispatch !== (direct??'calculatorCapabilities') ||
       registered.input.type !== 'object' ||
       (family && family.cases.filter(c => c.owner === owner && c.variants.some(v => v.id === variant)).length !== 1))
     throw new Error('ANALYZER_NATIVE_CALCULATOR_CAPABILITY_MISMATCH');

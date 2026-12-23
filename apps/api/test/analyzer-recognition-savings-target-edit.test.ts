@@ -424,6 +424,21 @@ test('correction of a model horizon binds only source-proved positive months, ne
   'Исправь срок накопления на 3 месяца и ставку на 8%','Теперь горизонт накопления: 12 рублей'])assert.equal(proveContributionHorizon(issued(text,basis),basis,allowance()),null,text);
 });
 
+test('inverse goal transfer demands a newly stated input horizon and exactly the compatible source owner',async()=>{
+ const api=await import('../src/analyzer-recognition-goal-tool-switch.ts');
+ const {recognitionGoalToolReverseVersion:version,recognitionGoalToolSwitchVersion:old}=await import('../src/analyzer-recognition-read-contract.ts');
+ const {next}=await recognizedParent(),basis={...next,savingsTargetEdit:version},prefix='Для той же цели рассчитай ежемесячный взнос на цель: ';
+ const source=issued(prefix+'срок накопления восемь месяцев',basis),proof=api.proveGoalToolSwitch(source,basis,allowance());assert.ok(proof);assert.equal(proof.target,'savings_goal');
+ const prior={'savings.target':'12000000','savings.initialCapital':'2400000','savings.annualRate':'12','savings.monthlyAddition':'1600000'};
+ const expected={'savings.target':'12000000','savings.initialCapital':'2400000','savings.annualRate':'12','savings.months':'8'};
+ assert.deepEqual(api.transferGoalInputs(proof,source,prior,allowance(),'goal_term'),expected);
+ assert.equal(api.transferGoalInputs(proof,source,prior,allowance(),'savings_goal'),null);
+ assert.equal(api.transferGoalInputs(structuredClone(proof),source,prior,allowance(),'goal_term'),null);
+ assert.equal(api.transferGoalInputs(proof,source,{...prior,'savings.annualRate':null},allowance(),'goal_term'),null);
+ assert.equal(api.goalSwitchTarget('savings_goal',old),false);assert.equal(api.goalSwitchTarget('deposit',version),false);
+ assert.equal(api.proveGoalToolSwitch(issued(prefix+'срок накопления 8 месяцев',{...basis,savingsTargetEdit:old}),{...basis,savingsTargetEdit:old},allowance()),null);
+ for(const body of ['используй рассчитанный срок','срок накопления 0 месяцев','срок накопления 601 месяц','срок накопления 2 года','срок накопления 8 рублей','срок кредита 8 месяцев','срок накопления 8 месяцев; ставка накоплений 18% годовых'])assert.equal(api.proveGoalToolSwitch(issued(prefix+body,basis),basis,allowance()),null,body);
+});
 test('financial goal transitions carry only registered compatible inputs, never a displayed result or a yield for another instrument',async()=>{
  const api=await import('../src/analyzer-recognition-goal-tool-switch.ts');
  const {recognitionGoalToolSwitchVersion:version}=await import('../src/analyzer-recognition-read-contract.ts');

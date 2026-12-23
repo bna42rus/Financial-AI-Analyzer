@@ -84,15 +84,16 @@ export const isUnifiedRecognitionProtectedComparisonView=(value:unknown):value i
  typeof recognitionProtectedCategoryHistoryView|typeof recognitionProtectedExpenseEntityComparisonView=>
  value===recognitionProtectedCategoryComparisonView||value===recognitionProtectedCategoryHistoryView||
  value===recognitionProtectedExpenseEntityComparisonView;
+export const recognitionApplicationRelationSelectionView='application_relation_selection' as const;
 export const recognitionApplicationScopedListView='application_scoped_operation_list' as const;
 export const recognitionApplicationSubcategoryView='application_expense_subcategory_breakdown' as const;
 export const recognitionApplicationNamedShareView='application_named_expense_category_share' as const;
-export const isApplicationProtectedComparisonView=(value:unknown)=>isUnifiedRecognitionProtectedComparisonView(value)||value===recognitionApplicationNamedShareView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationScopedListView;
-export type RecognitionProtectedLedgerView=typeof recognitionApplicationScopedListView|typeof recognitionApplicationSubcategoryView|typeof recognitionApplicationNamedShareView|'named_expense_category_share'|'selected_merchant_operations'|'merchant_report_total_operations'|
+export const isApplicationProtectedComparisonView=(value:unknown)=>isUnifiedRecognitionProtectedComparisonView(value)||value===recognitionApplicationNamedShareView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationScopedListView||value===recognitionApplicationRelationSelectionView;
+export type RecognitionProtectedLedgerView=typeof recognitionApplicationRelationSelectionView|typeof recognitionApplicationScopedListView|typeof recognitionApplicationSubcategoryView|typeof recognitionApplicationNamedShareView|'named_expense_category_share'|'selected_merchant_operations'|'merchant_report_total_operations'|
  'ledger_total_operations'|typeof recognitionProtectedSubcategoryView|typeof recognitionProtectedCategoryComparisonView|
  typeof recognitionProtectedCategoryHistoryView|typeof recognitionProtectedExpenseEntityComparisonView;
 export const isRecognitionProtectedLedgerView=(value:unknown):value is RecognitionProtectedLedgerView=>
- value===recognitionApplicationScopedListView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationNamedShareView||value==='named_expense_category_share'||value==='selected_merchant_operations'||value==='merchant_report_total_operations'||value==='ledger_total_operations'||
+ value===recognitionApplicationRelationSelectionView||value===recognitionApplicationScopedListView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationNamedShareView||value==='named_expense_category_share'||value==='selected_merchant_operations'||value==='merchant_report_total_operations'||value==='ledger_total_operations'||
  value===recognitionProtectedSubcategoryView||value===recognitionProtectedCategoryComparisonView||value===recognitionProtectedCategoryHistoryView||
  value===recognitionProtectedExpenseEntityComparisonView;
 export type RecognitionLoanScheduleView=typeof recognitionLoanScheduleView;
@@ -100,12 +101,14 @@ export const recognitionSavingsTargetEditVersion='cashneuro-recognition-savings-
 export const recognitionSavingsAdditionsEditVersion='cashneuro-recognition-savings-additions-edit/1';
 export const recognitionContributionHorizonEditVersion='cashneuro-recognition-contribution-horizon-edit/1';
 export const recognitionGoalToolSwitchVersion='cashneuro-recognition-goal-tool-switch/1';
-export type RecognitionSavingsEditVersion=typeof recognitionSavingsTargetEditVersion|typeof recognitionSavingsAdditionsEditVersion|typeof recognitionContributionHorizonEditVersion|typeof recognitionGoalToolSwitchVersion;
+export const recognitionGoalToolReverseVersion='cashneuro-recognition-goal-tool-switch/2';
+export const isRecognitionGoalToolSwitchVersion=(v:unknown):v is typeof recognitionGoalToolSwitchVersion|typeof recognitionGoalToolReverseVersion=>v===recognitionGoalToolSwitchVersion||v===recognitionGoalToolReverseVersion;
+export type RecognitionSavingsEditVersion=typeof recognitionSavingsTargetEditVersion|typeof recognitionSavingsAdditionsEditVersion|typeof recognitionContributionHorizonEditVersion|typeof recognitionGoalToolSwitchVersion|typeof recognitionGoalToolReverseVersion;
 export function isRecognitionSavingsEditVersion(value:unknown):value is RecognitionSavingsEditVersion{
- return value===recognitionSavingsTargetEditVersion||value===recognitionSavingsAdditionsEditVersion||value===recognitionContributionHorizonEditVersion||value===recognitionGoalToolSwitchVersion;
+ return value===recognitionSavingsTargetEditVersion||value===recognitionSavingsAdditionsEditVersion||value===recognitionContributionHorizonEditVersion||isRecognitionGoalToolSwitchVersion(value);
 }
 export function recognitionSavingsEditTextLimit(version:RecognitionSavingsEditVersion){
- return version===recognitionSavingsAdditionsEditVersion?4096:version===recognitionGoalToolSwitchVersion?512:240;
+ return version===recognitionSavingsAdditionsEditVersion?4096:isRecognitionGoalToolSwitchVersion(version)?512:240;
 }
 export const recognitionSectionChainRestoreVersion='cashneuro-recognition-section-chain-restore/1' as const;
 export const recognitionSectionChainEditVersion='cashneuro-recognition-section-chain-edit/1' as const;
@@ -154,19 +157,27 @@ export const recognitionProposalDraftOutput='cashneuro-recognition-preview-only/
 export const recognitionCatalogueDraftOutput='cashneuro-recognition-catalogue-preview/1';
 export const recognitionTermsDraftOutput='cashneuro-recognition-catalogue-terms-preview/1';
 export const recognitionBudgetDecisionPreview='cashneuro-recognition-budget-decision-preview/1';
+export const recognitionRelationProposalPreview='cashneuro-recognition-relation-proposal-preview/1';
 export const recognitionManagementPreview='cashneuro-recognition-management-preview/1';
 export const recognitionFixedProposalPreview='cashneuro-recognition-fixed-proposal-preview/1';
-export const isSelectionPreviewVersion=(v:unknown)=>v===recognitionProposalDraftOutput||v===recognitionFixedProposalPreview;
+export const isSelectionPreviewVersion=(v:unknown)=>v===recognitionProposalDraftOutput||v===recognitionFixedProposalPreview||v===recognitionRelationProposalPreview;
 export const isCataloguePreviewVersion=(v:unknown)=>v===recognitionCatalogueDraftOutput||v===recognitionTermsDraftOutput||v===recognitionBudgetDecisionPreview||v===recognitionManagementPreview;
-export type RecognitionPreviewVersion=typeof recognitionManagementPreview|typeof recognitionFixedProposalPreview|typeof recognitionBudgetDecisionPreview|typeof recognitionTermsDraftOutput|typeof recognitionCatalogueDraftOutput|typeof recognitionProposalDraftOutput;
-export const recognitionPreviewStep=(v:RecognitionPreviewVersion)=>v===recognitionManagementPreview?'change-management-preview':v===recognitionFixedProposalPreview?'change-fixed-selection-preview':v===recognitionBudgetDecisionPreview?'change-budget-plan-preview':v===recognitionTermsDraftOutput?'change-catalogue-terms-preview':v===recognitionCatalogueDraftOutput?'change-catalogue-preview':'change-selected-operations';
+export type RecognitionPreviewVersion=typeof recognitionRelationProposalPreview|typeof recognitionManagementPreview|typeof recognitionFixedProposalPreview|typeof recognitionBudgetDecisionPreview|typeof recognitionTermsDraftOutput|typeof recognitionCatalogueDraftOutput|typeof recognitionProposalDraftOutput;
+export const recognitionPreviewStep=(v:RecognitionPreviewVersion)=>v===recognitionRelationProposalPreview?'change-relation-selection-preview':v===recognitionManagementPreview?'change-management-preview':v===recognitionFixedProposalPreview?'change-fixed-selection-preview':v===recognitionBudgetDecisionPreview?'change-budget-plan-preview':v===recognitionTermsDraftOutput?'change-catalogue-terms-preview':v===recognitionCatalogueDraftOutput?'change-catalogue-preview':'change-selected-operations';
 export const recognitionProposalDraftPlaceholder='Подготовлен черновик изменений. Для просмотра нужна актуальная выборка.';
 export const applicationOperationListProfile='cashneuro-application-operation-list/1' as const;
 export const clarificationFreshCalculatorVersion='cashneuro-recognition-clarification-fresh-calculator/1' as const;
-export const validClarificationFreshCalculatorExpected=(e:Expected)=>e.clarificationFreshCalculator===clarificationFreshCalculatorVersion&&
+export const clarificationCrossCalculatorVersion='cashneuro-recognition-clarification-fresh-calculator/2' as const;
+export const isClarificationCalculatorOwner=(v:unknown):v is 'loan'|'deposit'|'savings_goal'|'goal_term'|'goal_budget_gap'=>
+ v==='loan'||v==='deposit'||v==='savings_goal'||v==='goal_term'||v==='goal_budget_gap';
+export const validClarificationFreshCalculatorExpected=(e:Expected)=>{
+ const cross=e.clarificationFreshCalculator===clarificationCrossCalculatorVersion;
+ const keys=['clarificationFreshCalculator','checkpointHead','checkpointMac','recognitionScopeVersion','globalRevision','dataRevision','accessRevision','erasureRevision','timezone',...(cross?['clarificationFreshCalculatorFromOwner']:[])];
+ return (cross?isClarificationCalculatorOwner(e.clarificationFreshCalculatorFromOwner):e.clarificationFreshCalculator===clarificationFreshCalculatorVersion)&&
  e.recognitionScopeVersion===1&&pgRevision(e.erasureRevision)&&isRecognitionCheckpoint({version:recognitionCheckpointVersion,head:e.checkpointHead,mac:e.checkpointMac})&&
- Object.keys(e).length===9&&Object.keys(e).every(k=>['clarificationFreshCalculator','checkpointHead','checkpointMac','recognitionScopeVersion','globalRevision','dataRevision','accessRevision','erasureRevision','timezone'].includes(k));
-export type Expected={clarificationFreshCalculator?:typeof clarificationFreshCalculatorVersion;proposalPreview?:RecognitionPreviewVersion;applicationOperationList?:typeof applicationOperationListProfile;protectedLedgerView?:RecognitionProtectedLedgerView;protectedComparisonProfile?:typeof recognitionUnifiedProtectedComparisonProfile;protectedComparisonFreshTopic?:typeof recognitionProtectedComparisonFreshTopic;ownedChoiceMerchantGroups?:true;ownedChoiceVersion?:RecognitionOwnedChoiceVersion;ownedChoiceTargetDigest?:string;ownedChoiceStandalone?:true;recurringHistoryAdapter?:typeof recurringHistoryAdapterVersion;expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:RecognitionExactNativeEditVersion;loanTermsVersion?:RecognitionLoanTermsVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:RecognitionExpenseCalculationWindowVersion;savingsTargetEdit?:RecognitionSavingsEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;depositExplanationView?:RecognitionResultExplanationView;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
+ Object.keys(e).length===keys.length&&keys.every(k=>Object.hasOwn(e,k));
+};
+export type Expected={clarificationFreshCalculator?:typeof clarificationFreshCalculatorVersion|typeof clarificationCrossCalculatorVersion;clarificationFreshCalculatorFromOwner?:string;proposalPreview?:RecognitionPreviewVersion;applicationOperationList?:typeof applicationOperationListProfile;protectedLedgerView?:RecognitionProtectedLedgerView;protectedComparisonProfile?:typeof recognitionUnifiedProtectedComparisonProfile;protectedComparisonFreshTopic?:typeof recognitionProtectedComparisonFreshTopic;ownedChoiceMerchantGroups?:true;ownedChoiceVersion?:RecognitionOwnedChoiceVersion;ownedChoiceTargetDigest?:string;ownedChoiceStandalone?:true;recurringHistoryAdapter?:typeof recurringHistoryAdapterVersion;expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:RecognitionExactNativeEditVersion;loanTermsVersion?:RecognitionLoanTermsVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:RecognitionExpenseCalculationWindowVersion;savingsTargetEdit?:RecognitionSavingsEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;depositExplanationView?:RecognitionResultExplanationView;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 export const recognitionObservedPrefixMaxDays=3660;
 export const pgRevision=(value:unknown):value is string=>typeof value==='string'&&/^(?:0|[1-9][0-9]{0,18})$(?![\s\S])/u.test(value);
 /** Call only after the actual issued source frame and its basis digest match. */

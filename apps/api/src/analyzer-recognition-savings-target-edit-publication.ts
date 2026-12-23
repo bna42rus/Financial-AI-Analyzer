@@ -6,7 +6,7 @@ import {invokeRecognitionCalculator} from './analyzer-recognition-calculators.ts
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import type {RecognitionSourceFrame} from './analyzer-recognition-extraction-source.ts';
 import {recognitionNativeCalculator,recognitionSavingsScheduleFixtureCapability} from './analyzer-recognition-native-calculators.ts';
-import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionCheckpointVersion,recognitionSavingsTargetEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion}
+import {isRecognitionCheckpoint,isRecognitionSavingsEditVersion,recognitionCheckpointVersion,recognitionSavingsTargetEditVersion,recognitionContributionHorizonEditVersion,isRecognitionGoalToolSwitchVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {RecognitionSavingsEditVersion} from './analyzer-recognition-read-contract.ts';
 import type {PreparedRecognitionSavingsTargetEdit} from './analyzer-recognition-savings-target-edit.ts';
@@ -31,8 +31,8 @@ export type SavedSavingsTargetEdit=Readonly<{
 }>;
 type Descriptor=PreparedRecognitionSavingsTargetEdit['descriptor'];
 const family=(d:Descriptor)=>{
- if(d.version===recognitionGoalToolSwitchVersion){
-  if(!goalSwitchTarget(d.tool))throw new TypeError('ANALYZER_UNSUPPORTED_TARGET');
+ if(isRecognitionGoalToolSwitchVersion(d.version)){
+  if(!goalSwitchTarget(d.tool,d.version))throw new TypeError('ANALYZER_UNSUPPORTED_TARGET');
   return recognitionNativeCalculator(d.tool)!;
  }
  return d.version===recognitionContributionHorizonEditVersion?recognitionNativeCalculator('savings_goal')!:recognitionSavingsScheduleFixtureCapability();
@@ -46,7 +46,7 @@ function display(calculation:NonNullable<Answer['calculation']>,d:Descriptor):An
 }
 export const savingsTargetEditStoredAnswer=(version:RecognitionSavingsEditVersion=recognitionSavingsTargetEditVersion):Answer=>
  ({registryVersion,mode:'deterministic',text:version===recognitionSavingsTargetEditVersion?
-  savingsTargetEditPlaceholder:version===recognitionGoalToolSwitchVersion?'Сохранённый переход к другому расчёту.':version===recognitionContributionHorizonEditVersion?'Сохранённое изменение срока накопления.':'Сохранённое изменение списка пополнений.'});
+  savingsTargetEditPlaceholder:isRecognitionGoalToolSwitchVersion(version)?'Сохранённый переход к другому расчёту.':version===recognitionContributionHorizonEditVersion?'Сохранённое изменение срока накопления.':'Сохранённое изменение списка пополнений.'});
 const answerWithBasis=(answer:Answer,basis:JsonObject):Answer=>({...answer,generation:String(basis.generation),
  revision:String(basis.dataRevision),computedAt:String(basis.asOf)});
 
@@ -77,8 +77,8 @@ export function stageSavingsTargetEditStorage(admitted:RecognitionSavingsTargetE
 export function decodeSavedSavingsTargetEdit(value:unknown,staged:NextRecognitionStaged,reply:NextRecognitionPublicationReply,
  basis:JsonObject,frame:RecognitionSourceFrame,quota:Quota):SavedSavingsTargetEdit|null{
  if(!exact(value,['descriptor','answerDigest','nativePlanDigest'])||!digest(value.answerDigest)||!digest(value.nativePlanDigest)||
-  !object(value.descriptor)||!exact(value.descriptor,['version','frame','parent','parentPlanDigest',...(value.descriptor.version===recognitionGoalToolSwitchVersion?['tool']:[])])||
-  value.descriptor.version===recognitionGoalToolSwitchVersion&&!goalSwitchTarget(value.descriptor.tool)||
+  !object(value.descriptor)||!exact(value.descriptor,['version','frame','parent','parentPlanDigest',...(isRecognitionGoalToolSwitchVersion(value.descriptor.version)?['tool']:[])])||
+  isRecognitionGoalToolSwitchVersion(value.descriptor.version)&&!goalSwitchTarget(value.descriptor.tool,value.descriptor.version)||
   !isRecognitionSavingsEditVersion(value.descriptor.version)||value.descriptor.version!==basis.savingsTargetEdit||!same(value.descriptor.frame,frame)||
   !isRecognitionCheckpoint(value.descriptor.parent)||value.descriptor.parent.head===frame.requestId||
   value.descriptor.parent.head!==basis.checkpointHead||value.descriptor.parent.mac!==basis.checkpointMac||

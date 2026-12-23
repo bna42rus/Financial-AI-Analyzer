@@ -192,7 +192,8 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
      historical=true;
     }
     viewId=head.conversation.head;
-    if(view&&row.current&&verified.expected.ownedChoiceStandalone&&verified.expected.ownedChoiceVersion){
+    if(view&&row.current&&(verified.expected.ownedChoiceStandalone&&verified.expected.ownedChoiceVersion||
+      (await import('./analyzer-recognition-selected-proposal.ts')).isRelationSelectionParent(verified.expected))){
      const visible=selected.messages.filter(m=>recognitionRows.get(m.id)?.current&&recognitionRows.get(m.id)?.proposalPreview).map(m=>m.id);
      const sessionId=app?.sessionId??(readSyntheticOnly?syntheticViews?.previewSessionId:undefined);
      if(visible.length&&sessionId){

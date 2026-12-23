@@ -6,7 +6,7 @@ import {uuid} from '../../../packages/finance-core/src/model.ts';
 import {analyzerCycle} from './analyzer.ts';
 import {recognitionContract} from './analyzer-recognition-dispatch.ts';
 import {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
-import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,isRecognitionSavingsEditVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion}
+import {hasExactRecognitionDepositEditScope,isRecognitionCheckpoint,isRecognitionSavingsEditVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion,recognitionGoalToolReverseVersion,isRecognitionGoalToolSwitchVersion,recognitionSavingsEditTextLimit,recognitionSavingsTargetEditVersion}
  from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionExactNativeEditVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
@@ -95,7 +95,7 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
  const deposit=policy.marker==='depositEdit'?policy.request:undefined;
  const params=[scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,id];
  const allowedVersions=policy.marker==='depositEdit'?[policy.version]:
-  [recognitionSavingsTargetEditVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion];
+  [recognitionSavingsTargetEditVersion,recognitionSavingsAdditionsEditVersion,recognitionContributionHorizonEditVersion,recognitionGoalToolSwitchVersion,recognitionGoalToolReverseVersion];
  const row=(await db.query<Row>(`SELECT t.request,t.input,t.expected,t.anchor_at::text AS "anchorExact",t.period_start::text AS "periodExact",
   w.revision::text AS "dataRevision",s.epoch::text AS "accessRevision",c.erasure_revision::text AS "erasureRevision",p.timezone,
   g.revision::text AS "globalRevision",g.generation AS "globalGeneration",g.invalidated,g.snapshot AS "globalSnapshot",
@@ -149,7 +149,7 @@ async function retireStaleEditLocked(db:PoolClient,scope:Scope,id:string,key:Uin
      'periodStart','certificate','registryVersion','registryHash','semanticHash','planHash','promptHash','policyVersion']
      .some(field=>prior.recordedBasis[field]!==recorded[field]);
    if(!stale&&!deposit&&prior&&(expected.savingsTargetEdit===recognitionContributionHorizonEditVersion||
-      expected.savingsTargetEdit===recognitionGoalToolSwitchVersion)){
+      isRecognitionGoalToolSwitchVersion(expected.savingsTargetEdit))){
     // The last signed answer alone is insufficient if an original C06
     // question has been withdrawn since the interrupted calculation.
     const budget=recognitionWorkBudget(performance.now()+1000,()=>performance.now());

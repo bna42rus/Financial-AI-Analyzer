@@ -63,7 +63,7 @@ test('separate catalogue-terms grant: typed (kopeck) budget slots are not decima
 test('budget redistribution uses proven RUB minor inputs and has its own capability',async()=>{
  for(const [text,kind,minor] of [
   ['Уменьши лимит бюджета «А» до 0,01 ₽ с текущего периода','reduce_budget_limit','1'],
-  ['Перенеси 0,20 RUB из бюджета «А» в бюджет «Б» с следующего периода','transfer_budget_limit','20']
+  ['Перенеси 0,20 RUB из бюджета «А» в бюджет «Б» со следующего периода','transfer_budget_limit','20']
  ] as const){
   const n=recognitionCataloguePreviewNode(text);assert.equal(n?.operation,kind);assert.equal(n?.parameters['change.amountMinor'],minor);
   for(const [v,allowed] of [[recognitionBudgetDecisionPreview,true],[recognitionCatalogueDraftOutput,false],[recognitionTermsDraftOutput,false],[recognitionProposalDraftOutput,false]] as const){

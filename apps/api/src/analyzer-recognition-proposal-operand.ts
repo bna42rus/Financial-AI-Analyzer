@@ -1,7 +1,7 @@
 import {cataloguePreviewVersion,explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,resolveCataloguePreview} from './analyzer-recognition-proposal-catalog.ts';
-import {explicitRecognitionFixedProposal,recognitionFixedProposalNode,type SelectedProposal} from './analyzer-recognition-selected-proposal.ts';
+import {explicitRecognitionFixedProposal,recognitionFixedProposalNode,selectedProposalRelation,isRelationSelectionParent,type RelationSelectionKind,type SelectedProposal} from './analyzer-recognition-selected-proposal.ts';
 import {compileOwnedFixedSelectionChange} from './assistant-changes.ts';
-import {isCataloguePreviewVersion,recognitionFixedProposalPreview} from './analyzer-recognition-read-contract.ts';
+import {isCataloguePreviewVersion,recognitionFixedProposalPreview,recognitionRelationProposalPreview} from './analyzer-recognition-read-contract.ts';
 /** Internal, non-mutating proposal preparation. Does not stage an action,
  * mint a confirmable ID, publish a C10, or assert acceptance. A caller must
  * use it only in its authenticated workspace transaction. */
@@ -60,12 +60,14 @@ export function recognitionSelectionAssignmentNode(text:string){
 }
 /** Build the existing Plan/10 from the independently parsed full current source,
  * not user/model JSON. This grants no read, draft or confirmation by itself. */
-export const compileRecognitionSelectionAssignment=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>basis.proposalPreview===recognitionFixedProposalPreview?Promise.resolve(null):compilePreviewPlan(source,basis,budget,false);
+export const compileRecognitionSelectionAssignment=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>[recognitionRelationProposalPreview,recognitionFixedProposalPreview].includes(String(basis.proposalPreview))?Promise.resolve(null):compilePreviewPlan(source,basis,budget,false);
 export const compileRecognitionProposalPreview=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>compilePreviewPlan(source,basis,budget,isCataloguePreviewVersion(basis.proposalPreview));
 async function compilePreviewPlan(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,catalogue:boolean){
  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return null;
- const prove=catalogue?recognitionCataloguePreviewNode:basis.proposalPreview===recognitionFixedProposalPreview?recognitionFixedProposalNode:recognitionSelectionAssignmentNode;
+ const fixed=basis.proposalPreview===recognitionFixedProposalPreview,relation=basis.proposalPreview===recognitionRelationProposalPreview;
+ const prove=catalogue?recognitionCataloguePreviewNode:fixed||relation?recognitionFixedProposalNode:recognitionSelectionAssignmentNode;
  const node=prove(source.evidence.text);if(!node||catalogue&&cataloguePreviewVersion(explicitRecognitionCatalogueChange(source.evidence.text)!)!==basis.proposalPreview)return null;
+ if(fixed||relation){const c=explicitRecognitionFixedProposal(source.evidence.text);if(!c||relation!==!!selectedProposalRelation(c))return null;}
  const isCurrent=(frame:typeof source.frame)=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===frame.requestId&&
   source.frame.sourceDigest===frame.sourceDigest&&source.frame.basisDigest===frame.basisDigest;
  const compiled=await compileRecognitionPlan({basis,requestId:source.frame.requestId,sourceDigest:source.frame.sourceDigest,nodes:[node],bindings:[]},{
@@ -135,7 +137,7 @@ async function readFixedSelection(db:PoolClient,reader:Reader,gate:NonNullable<A
  return {ownerId,pin,parent,selected,dependencies,rowsSelected};
 }
 
-async function currentDraftParent(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,text:string,live:()=>boolean,selectedDraft:boolean){
+async function currentDraftBase(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,text:string,live:()=>boolean,selectedDraft:boolean){
  const b=plan.basis,pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
  if(!isRecognitionCheckpoint(pin)||pin.head===plan.requestId||!recognitionHasUnfilteredLedgerScope(b)||b.globalScope!=='unfiltered'||b.certificate!==recognitionDigest(null)||
   typeof b.ownerId!=='string'||typeof b.chatId!=='string'||typeof b.chatEpoch!=='string'||typeof b.generation!=='string'||typeof b.asOf!=='string')return null;
@@ -158,10 +160,16 @@ async function currentDraftParent(db:PoolClient,reader:Reader,plan:SealedRecogni
  const cycle=await analyzerCycle(db,ownerId);
  if(!cycle||cycle.startExact!==b.periodStart||cycle.anchorExact!==b.anchorAt)return null;
  const parent=await reader.readPublicationHead(db,pin);
- if(!parent||!same(parent.checkpoint,pin)||!parent.currentLedgerWindowPolicy||!isAuthenticatedRecognitionPublication(parent)||!await reader.ownedChoiceDisclosureCurrent(db,parent)||!live()||
+ if(!parent||!same(parent.checkpoint,pin)||!parent.currentLedgerWindowPolicy||!isAuthenticatedRecognitionPublication(parent)||!live()||
   !stable.every(k=>Object.hasOwn(b,k)&&b[k]===parent.recordedBasis[k])||parent.recordedBasis.certificate!==recognitionDigest(null)||parent.callState||
   !Number.isFinite(Date.parse(b.asOf))||!(Date.parse(parent.recordedAt)<=Date.parse(b.asOf)))return null;
  await reader.guardGlobal(db,parent.expected,parent.inputGlobal);
+ return {ownerId,pin,parent};
+}
+async function currentDraftParent(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,text:string,live:()=>boolean,selectedDraft:boolean){
+ const base=await currentDraftBase(db,reader,plan,text,live,selectedDraft);if(!base)return null;
+ const {ownerId,pin,parent}=base;
+ if(!await reader.ownedChoiceDisclosureCurrent(db,parent)||!live())return null;
  const a=parent.stored.reply.answer as RecognitionOperationListAnswer,e=parent.stored.staged.execution,root=e?.outputs[0],out=root?.outputs[0],fact=out?.fact;
  if(a.mode!=='deterministic'||a.operationList?.version!==recognitionOperationListVersion||e?.status!=='ok'||e.outputs.length!==1||root?.outputs.length!==1||
    out?.key!==recognitionResultKey||fact?.quality!=='exact'||fact.referenceEligible||fact.type!=='display_result'||fact.role!=='display'||
@@ -198,14 +206,35 @@ async function fixedProposalCatalog(db:PoolClient,owner:string,c:SelectedProposa
  if(Object.values(catalog).some(rows=>rows.length>1000))return null;
  return catalog;
 }
+async function currentRelationSelection(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,text:string,live:()=>boolean,
+ budget:RecognitionWorkBudget,kind:RelationSelectionKind,authorize?:(db:PoolClient)=>Promise<void>){
+ const base=await currentDraftBase(db,reader,plan,text,live,true);if(!base||!authorize)return null;
+ const {ownerId,pin,parent}=base;
+ if(!isRelationSelectionParent(parent.expected))return null;
+ const w=await reader.readApplicationRelationSelection(db,pin,authorize,kind);
+ const sorted=(ids:readonly string[],cap:number)=>Array.isArray(ids)&&ids.length>0&&ids.length<=cap&&ids.every((id,i)=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(id)&&(i===0||ids[i-1]!<id));
+ if(!w||w.kind!==kind||!sorted(w.selected,50)||!sorted(w.dependencies,1000)||!sorted(w.statementFiles,1000)||
+  recognitionDigest(w.selected)!==w.populationDigest||recognitionDigest(w.dependencies)!==parent.transactionDependencyDigest||
+  recognitionDigest(w.statementFiles)!==parent.statementDependencyDigest||!w.selected.every(id=>w.dependencies.includes(id))||!live())return null;
+ // Read only exact current physical selected transactions; the new reader
+ // already proved membership/unit and relation-specific source evidence.
+ const rowsSelected=(await db.query<{id:string;role:string}>(`SELECT id,semantics->'role'->>'value' AS role FROM finance.transaction
+  WHERE user_id=$1 AND id=ANY($2::uuid[]) AND merged_into_id IS NULL ORDER BY id FOR SHARE`,[ownerId,w.selected])).rows;
+ budget.tick(w.selected.length+w.dependencies.length+w.statementFiles.length+1);
+ if(!same(rowsSelected.map(r=>r.id),w.selected)||!live())return null;
+ return {ownerId,pin,parent,selected:[...w.selected],dependencies:[...w.dependencies],rowsSelected};
+}
 export async function prepareRecognitionFixedProposal(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
  const live=()=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===plan.requestId&&source.frame.sourceDigest===plan.sourceDigest&&
   source.frame.basisDigest===plan.basisDigest&&recognitionDigest(plan.basis)===plan.basisDigest;
- if(!live()||plan.basis.proposalPreview!==recognitionFixedProposalPreview||plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash)return null;
+ if(!live()||![recognitionFixedProposalPreview,recognitionRelationProposalPreview].includes(String(plan.basis.proposalPreview))||plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash)return null;
  const text=source.evidence.text,c=explicitRecognitionFixedProposal(text),node=recognitionFixedProposalNode(text),step=plan.plan.steps[0]!,d=recognitionStepDescriptor(plan,step);
  if(!c||!node||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
- const gate=await currentDraftParent(db,reader,plan,text,live,true);if(!gate)return null;
- const bound=await readFixedSelection(db,reader,gate,live,budget,authorize);if(!bound)return null;
+ const relation=selectedProposalRelation(c);
+ if(!!relation!==(plan.basis.proposalPreview===recognitionRelationProposalPreview))return null;
+ const bound=relation?await currentRelationSelection(db,reader,plan,text,live,budget,relation,authorize):await (async()=>{
+  const gate=await currentDraftParent(db,reader,plan,text,live,true);return gate?readFixedSelection(db,reader,gate,live,budget,authorize):null;
+ })();if(!bound)return null;
  const {ownerId,pin,parent,selected,dependencies,rowsSelected}=bound;
  // These existing helpers materialize an owner graph. Cap each dimension
  // before doing that work; immutable observations have SELECT, not UPDATE,

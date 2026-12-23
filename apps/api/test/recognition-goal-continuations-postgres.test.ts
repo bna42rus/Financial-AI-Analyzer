@@ -126,6 +126,60 @@ test('ordinary goal-to-term and goal-to-deposit transitions require explicitly c
  assert.equal((await task(a)).status,409);assert.equal((await task(b)).status,200);assert.equal(await noCost(),0);
 });
 
+test('signed annual savings-rate confirmation supports typed tool transitions and timeframe corrections without carrying an unrelated rate',{timeout:140_000},async t=>{
+ const {h,user,send,task,count,noCost,fresh,restart}=await fixture(t,39760);
+ const original='Ежемесячный взнос на цель: цель 120000 рублей; начальная сумма 24000 рублей; ставка 12%; срок 12 месяцев';
+ const histories=[];
+ for(const c of ['term','deposit','horizon'] as const){
+  const p=await fresh(original),gap=await task(p);assert.equal(gap.status,200,JSON.stringify(gap.value));assert.equal(gap.value.answer.notice.code,'ANALYZER_SAVINGS_RATE_PERIOD_REQUIRED');
+  const confirmed={...p,id:randomUUID(),text:'Ставка накоплений: 12% годовых'},full=await task(confirmed);assert.equal(full.status,200,JSON.stringify(full.value));assert.equal(full.value.answer.calculation.input.annualRatePercent,'12');
+  const prefix='Для той же цели рассчитай ',deposit='вклад: используй её начальный капитал и срок; ставка вклада 6% годовых; без капитализации; без пополнений';
+  for(const s of [prefix+deposit.replace('ставка вклада 6% годовых; ',''),prefix+deposit.replace('6% годовых','6% в месяц'),prefix+'срок накопления: ежемесячный взнос 16000 рублей в год']){
+   const wrong={...p,id:randomUUID(),text:s};assert.equal((await task(wrong)).status,409,s);assert.equal(await count(wrong.id),0);
+  }
+  const text=c==='term'?prefix+'срок накопления: ежемесячный взнос 16000 рублей в месяц':c==='deposit'?prefix+deposit:'Исправь срок накопления на 8 месяцев';
+  const cmd={...p,id:randomUUID(),text};assert.equal((await task(cmd,h.foreignCookie)).status,403);
+  const done=await task(cmd);assert.equal(done.status,200,JSON.stringify(done.value));assert.equal(done.value.result.status,'ok');assert.equal(done.value.result.understandingCalls,0);
+  const calc=done.value.answer.calculation;assert.equal(calc.kind,c==='term'?'goal_term':c==='deposit'?'deposit':'savings_goal');
+  assert.equal(calc.input.annualRatePercent,c==='deposit'?'6':'12');
+  if(c==='term'){assert.equal(calc.rows.length,6);assert.deepEqual(calc.rows.at(-1),{month:6,amountMinor:'1600000',closingMinor:'12390872'});}
+  if(c==='deposit'){assert.equal(calc.endingMinor,'2544000');assert.equal(calc.interestMinor,'144000');assert.equal(calc.input.targetRubles,undefined);}
+  if(c==='horizon'){assert.equal(calc.input.months,8);assert.ok(BigInt(calc.rows.at(-1).closingMinor)>=12000000n);}
+  const row=(await h.pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,cmd.id])).rows[0];assert.deepEqual(row.receipt.calls,[]);assert.equal(row.receipt.result.savingsTargetEdit.descriptor.parent.head,confirmed.id);
+  histories.push({p,cmd,answer:done.value.answer});
+ }
+ await restart();for(const {p,cmd,answer} of histories){const replay=await task(cmd);assert.equal(replay.status,200,JSON.stringify(replay.value));assert.equal(replay.value.result.replayed,true);assert.deepEqual(replay.value.answer,answer);
+  const state=await send('/finance/analyzer-state',{chatId:p.chatId,search:''});assert.equal(state.status,200);assert.equal(state.value.chats.find((row:{id:string})=>row.id===p.chatId).messages.find((m:{id:string})=>m.id===cmd.id).recognitionDisplay.kind,'current_verified');}
+ assert.equal((await h.pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,histories[0]!.p.id])).rowCount,1);
+ assert.equal((await task(histories[0]!.cmd)).status,409);assert.equal((await task(histories[1]!.cmd)).status,200);assert.equal(await noCost(),0);
+});
+
+test('inverse goal transition uses a newly declared input horizon, never the achieved duration or a different instrument rate',{timeout:140_000},async t=>{
+ const {h,user,send,task,count,noCost,fresh,restart}=await fixture(t,39760);
+ const originals=['Срок накопления: цель 120000 рублей; начальная сумма 24000 рублей; ставка 12% годовых; ежемесячное пополнение 16000 рублей',
+  'Посчитай Срок накопления: цель 120000 рублей; начальная сумма 24000 рублей; ставка 12%; ежемесячное пополнение 16000 рублей'];
+ const histories=[];
+ for(const [i,text] of originals.entries()){
+  const parent=await fresh(text);const opened=await task(parent);assert.equal(opened.status,200,JSON.stringify(opened.value));
+  const source=i?{...parent,id:randomUUID(),text:'Ставка накоплений: 12% годовых'}:parent;
+  const previous=i?await task(source):opened;assert.equal(previous.status,200,JSON.stringify(previous.value));assert.equal(previous.value.answer.calculation.kind,'goal_term');assert.equal(previous.value.answer.calculation.rows.length,6);
+  const prefix='Для той же цели рассчитай ежемесячный взнос на цель: ';
+  for(const s of [prefix+'используй тот же срок',prefix+'срок накопления 8 рублей',prefix+'срок накопления 8 месяцев; ставка накоплений 18% годовых',
+   'Для той же цели рассчитай вклад: используй её начальный капитал и срок; ставка вклада 12% годовых; без капитализации; без пополнений']){
+   const wrong={...parent,id:randomUUID(),text:s};assert.equal((await task(wrong)).status,409,s);assert.equal(await count(wrong.id),0);}
+  const newTerm=i?9:8,cmd={...parent,id:randomUUID(),text:prefix+'срок накопления '+newTerm+' месяцев'};
+  assert.equal((await task(cmd,h.foreignCookie)).status,403);
+  const result=await task(cmd);assert.equal(result.status,200,JSON.stringify(result.value));assert.equal(result.value.result.status,'ok');const calc=result.value.answer.calculation;
+  assert.deepEqual(calc.input,{kind:'savings_goal',targetRubles:'120000',initialRubles:'24000',annualRatePercent:'12',months:newTerm});assert.equal(calc.rows.length,newTerm);
+  const {receipt}=(await h.pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[user,cmd.id])).rows[0];assert.deepEqual(receipt.calls,[]);assert.equal(receipt.result.savingsTargetEdit.descriptor.parent.head,source.id);assert.equal(receipt.result.savingsTargetEdit.descriptor.version,'cashneuro-recognition-goal-tool-switch/2');
+  histories.push({parent,cmd,answer:result.value.answer});
+ }
+ await restart();for(const {parent,cmd,answer} of histories){const replay=await task(cmd);assert.equal(replay.status,200,JSON.stringify(replay.value));assert.equal(replay.value.result.replayed,true);assert.deepEqual(replay.value.answer,answer);
+  const state=await send('/finance/analyzer-state',{chatId:parent.chatId,search:''});assert.equal(state.status,200);assert.equal(state.value.chats.find((row:{id:string})=>row.id===parent.chatId).messages.find((m:{id:string})=>m.id===cmd.id).recognitionDisplay.kind,'current_verified');}
+ assert.equal((await h.pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,histories[1]!.parent.id])).rowCount,1);
+ assert.equal((await task(histories[1]!.cmd)).status,409);assert.equal((await task(histories[0]!.cmd)).status,200);assert.equal(await noCost(),0);
+});
+
 const goalBudgetQuestion='Рассчитай дефицит взноса на цель: цель накопления: 120000 рублей; имеющиеся накопления: 0 рублей; ставка накоплений: 0% годовых; срок накопления: 12 месяцев; месячный доход: 100000 рублей в месяц; ежемесячные расходы: 70000 рублей в месяц; прочие обязательства в месяц отдельно от этих расходов: 5000 рублей в месяц';
 
 test('explicit independent calculator topics advance strict and nested pending C06 without adopting old quantities or replaying the old target', {timeout:140_000},async t=>{
@@ -150,6 +204,32 @@ test('explicit independent calculator topics advance strict and nested pending C
   await restart();const stable=await task(next);assert.equal(stable.status,200,JSON.stringify(stable.value));assert.equal(stable.value.result.replayed,true);assert.deepEqual(stable.value.answer,done.value.answer);
   const state=await send('/finance/analyzer-state',{chatId:p.chatId,search:''});assert.equal(state.status,200,JSON.stringify(state.value));const current=state.value.chats.find((row:{id:string})=>row.id===p.chatId).messages.find((m:{id:string})=>m.id===next.id);assert.equal(current.recognitionDisplay.kind,'current_verified');
   const old=await task({...p,id:randomUUID(),text:c.oldReply});assert.equal(old.value.answer?.calculation,undefined,'old unfinished target may not authorize a new value');
+ }
+ assert.equal(await noCost(),0);
+});
+
+test('fully authored different-family C04 can replace C06 without a reset marker; same-family restatement still needs an explicit reset',{timeout:140_000},async t=>{
+ const {h,user,send,task,count,noCost,fresh,restart}=await fixture(t,39760);
+ const source='Рассчитай необходимый взнос: цель накопления: 660000 рублей; начальный капитал: 30000 рублей; ставка накоплений: 12% годовых';
+ for(const c of [{old:source,newText:'Вклад 1200 рублей под 12% годовых на 1 месяц без капитализации.',kind:'deposit',oldOwner:'savings_goal',expected:'121200'},
+  {old:'Кредит на 12 месяцев',newText:'Рассчитай 10% от 1450 ₽',kind:'percentage',oldOwner:'loan',expected:'14500'}]){
+  const open=await fresh(c.old),gap=await task(open);assert.equal(gap.status,200,JSON.stringify(gap.value));assert.equal(gap.value.answer.mode,'clarification');
+  const active=async()=>(await h.pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,open.chatId])).rows[0].conversation;
+  const before=await active();
+  const sameFamily=c.oldOwner==='loan'?'Рассчитай кредит: сумма кредита: 45000 рублей; ставка кредита: 1% годовых; срок кредита: 8 месяцев; тип платежей: аннуитет':source+'; срок накопления: 12 месяцев';
+  for(const text of [sameFamily,'Вклад на 2 месяца под 10% годовых','10% от той же суммы']){
+   const wrong={...open,id:randomUUID(),text};assert.equal((await task(wrong)).status,409,text);assert.equal(await count(wrong.id),0);assert.deepEqual(await active(),before);
+  }
+  const cmd={...open,id:randomUUID(),text:c.newText};const done=await task(cmd);assert.equal(done.status,200,JSON.stringify(done.value));assert.equal(done.value.result.status,'ok');const calc=done.value.answer.calculation;assert.equal(calc.kind,c.kind);
+  assert.equal(calc.kind==='deposit'?calc.endingMinor:calc.metrics.find((m:{metricId:string})=>m.metricId==='share').value,c.expected);
+  const row=(await h.pg.owner.query('SELECT expected FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,cmd.id])).rows[0];assert.equal(row.expected.clarificationFreshCalculator,'cashneuro-recognition-clarification-fresh-calculator/2');assert.equal(row.expected.clarificationFreshCalculatorFromOwner,c.oldOwner);assert.equal(row.expected.clarificationTargetDigest,undefined);
+  await restart();const rep=await task(cmd);assert.equal(rep.status,200,JSON.stringify(rep.value));assert.equal(rep.value.result.replayed,true);assert.deepEqual(rep.value.answer,done.value.answer);
+  // Even an independent successor is not exempt from the deliberately global per-chat erasure epoch.
+  // The newly signed plan is independent of the old numeric fields, but its disclosure capability is not.
+  const revision=async()=>String((await h.pg.owner.query('SELECT erasure_revision FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2',[user,open.chatId])).rows[0].erasure_revision);
+  const oldRevision=await revision();assert.equal((await h.pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,open.id])).rowCount,1);
+  assert.equal(BigInt(await revision()),BigInt(oldRevision)+1n);
+  const revoked=await task(cmd);assert.equal(revoked.status,409,JSON.stringify(revoked.value));assert.equal(revoked.value.answer,undefined);
  }
  assert.equal(await noCost(),0);
 });

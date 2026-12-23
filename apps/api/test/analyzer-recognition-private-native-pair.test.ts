@@ -53,3 +53,25 @@ test('unproved private quote, dependent/extra clause, cross-scope values, copied
  const bad={...alternativeReplies.deposit_net,parameters:{...alternativeReplies.deposit_net.parameters,'deposit.principal':'425'}} as JsonObject;
  assert.equal(admitStatedPairReply(token,p,s,base,JSON.stringify({tasks:[bad]}),budget()),null);
 });
+import {bindPrivateNativeCalculatorGroup,livePrivateNativeCalculatorGroup} from '../src/analyzer-recognition-stated-pair.ts';
+test('all-local complex-native group uses the same absolute proof partition for every exact branch; no C07 grant',()=>{
+ const natural='Посчитай 15% от 2847 рублей';
+ for(const rows of [[cases[0]!,cases[3]!],[cases[6]!,cases[5]!,cases[1]!],cases.slice(0,5),[cases[2]!,cases[4]!]]){
+  const original=rows.map(c=>c[1]).join(cut),s=extract(original),segments=recognitionIndependentSegments(s,budget());assert.ok(segments);
+  const group=bindPrivateNativeCalculatorGroup(s,base,segments,budget());assert.ok(group,original);
+  assert.ok(livePrivateNativeCalculatorGroup(group,s,base));assert.equal(livePrivateNativeCalculatorGroup({...group},s,base),false);
+  assert.deepEqual(group.proofs.map(x=>x.node.operation),rows.map(r=>r[0]));assert.deepEqual(group.proofs.map(x=>x.node.id),rows.map((_,i)=>'part-'+(i+1)));
+  for(const [i,p] of group.proofs.entries()){assert.equal(p.node.proof,'true');assert.equal(p.frame.sourceDigest,s.frame.sourceDigest);
+   const whole=bindRecognitionCalculatorQuery(extract(rows[i]![1]),base,budget());assert.equal(whole.status,'proven');assert.deepEqual(p.node.parameters,whole.node.parameters);}
+  for(const policy of ['original','registered_scalar','declared_finance','alternative_finance','private_native'] as const)assert.equal(offerStatedPair(s,base,budget(),policy),null);
+  assert.equal(bindPrivateNativeCalculatorGroup(s,base,segments.map(x=>({...x})),budget()),null);
+ }
+ const s=extract(cases[6]![1]+cut+natural),segments=recognitionIndependentSegments(s,budget());assert.ok(segments);
+ const group=bindPrivateNativeCalculatorGroup(s,base,segments,budget());assert.ok(group);assert.deepEqual(group.proofs.map(x=>x.node.operation),['bonus_goal','percentage']);
+ for(const text of [cases[0]![1]+cut+cases[6]![1].replace('рублей','долларов'),
+  cases[0]![1].replace('формула A − B','формула из второго раздела')+cut+natural,
+  cases[0]![1]+cut+publicClause,
+  natural+cut+natural]){
+  const source=extract(text),s=recognitionIndependentSegments(source,budget());assert.ok(s);assert.equal(bindPrivateNativeCalculatorGroup(source,base,s,budget()),null);
+ }
+});

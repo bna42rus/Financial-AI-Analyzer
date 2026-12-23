@@ -6,6 +6,9 @@ import {parseNextChange} from '../../../packages/analyzer/src/next/change.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
 import {recognitionProposalPolicy} from './analyzer-recognition-proposal-policy.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
+import type {RelationSelectionKind} from './analyzer-recognition-relation-selection-source.ts';
+export type {RelationSelectionKind};
+import {recognitionPreviewStep,recognitionFixedProposalPreview,recognitionRelationProposalPreview,recognitionApplicationRelationSelectionView,recognitionUnifiedProtectedComparisonProfile} from './analyzer-recognition-read-contract.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 export type SelectedProposal=Extract<NextChange,{kind:'split_purchase'|'link_refund'|'selected_shop_rule'|'categorize_purchases'|'similar_purchase_category'|'register_selected_counterparty'|'remember_answer'|'apply_rule'}>;
 const label='«([^«»\\r\\n]{1,160})»',list='из (?:последнего|предыдущего) списка',
@@ -20,7 +23,14 @@ const apply=closed('(?:проверь|примени|применить) пра�
  similar=closed('(?:назначь|назначить) похожим покупкам '+list+' категорию подтвержд[её]нного образца'),
  remember=closed('(?:запомни|создай|создать) будущее правило '+label+' по операциям '+list+': (?:назначь|назначить) (категорию|контрагента) '+label),
  register=closed('(?:зарегистрируй|зарегистрировать) получателя '+label+' для переводов '+list+' и создай правило для будущих переводов');
-export const selectedProposalNodeId='change-fixed-selection-preview';
+export const selectedProposalNodeId=recognitionPreviewStep(recognitionFixedProposalPreview);
+export const relationProposalNodeId=recognitionPreviewStep(recognitionRelationProposalPreview);
+export const selectedProposalRelation=(c:SelectedProposal):RelationSelectionKind|null=>c.kind==='link_refund'?'purchase_refund':c.kind==='register_selected_counterparty'?'bank_transfer':null;
+export function isRelationSelectionParent(expected:{protectedLedgerView?:unknown;protectedComparisonProfile?:unknown}):boolean{
+ // This is a cheap admission prefilter only. The nominal reader must still
+ // validate the dedicated profile, subtype, physical scope and signed lease.
+ return expected.protectedLedgerView===recognitionApplicationRelationSelectionView&&expected.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile;
+}
 export function explicitRecognitionFixedProposal(text:string):SelectedProposal|null{
  if(text.length>2400||/[\u0000-\u001f\u007f]/u.test(text))return null;
  let m,raw:SelectedProposal;
@@ -52,5 +62,5 @@ export function recognitionFixedProposalNode(text:string){
  for(const [k,v] of Object.entries(c))if(k!=='kind')inputs['change.'+k]=k==='parts'?
   (v as Extract<SelectedProposal,{kind:'split_purchase'}>['parts']).map(p=>({'change.parts.category':p.category,'change.parts.amountMinor':p.amountMinor})):k==='assignments'?
   Object.fromEntries(Object.entries(v).map(([field,val])=>['change.assignments.'+field,val])):v;
- return {id:selectedProposalNodeId,action:'propose_change',subject:'change',operation:c.kind,visible:true,proof:'true' as const,parameters:inputs,requestedOutputs:[recognitionResultKey]};
+ return {id:selectedProposalRelation(c)?relationProposalNodeId:selectedProposalNodeId,action:'propose_change',subject:'change',operation:c.kind,visible:true,proof:'true' as const,parameters:inputs,requestedOutputs:[recognitionResultKey]};
 }

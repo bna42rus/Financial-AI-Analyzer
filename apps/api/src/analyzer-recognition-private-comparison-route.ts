@@ -1,7 +1,8 @@
+import {bindApplicationRelationSelection,potentialApplicationRelationSelection,type RelationSelectionGrant} from './analyzer-recognition-relation-selection-source.ts';
 import {bindApplicationScopedList,potentialApplicationScopedList,type ApplicationScopedListGrant} from './analyzer-recognition-scoped-list-source.ts';
 import {bindRecognitionNamedCategoryShare,possibleRecognitionNamedCategoryShare,type NamedCategoryShareScope} from './analyzer-recognition-named-category-share-source.ts';
 import {bindApplicationSubcategory} from './analyzer-recognition-expense-category-publication.ts';
-import {recognitionApplicationScopedListView,recognitionApplicationSubcategoryView,recognitionApplicationNamedShareView} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationRelationSelectionView,recognitionApplicationScopedListView,recognitionApplicationSubcategoryView,recognitionApplicationNamedShareView} from './analyzer-recognition-read-contract.ts';
 import {expenseEntityCalendarMonth} from './analyzer-recognition-exact-civil-window.ts';
 import {bindRecognitionLedgerComparison} from './analyzer-recognition-ledger-comparison.ts';
 import {isDeepStrictEqual as same} from 'node:util';
@@ -21,6 +22,7 @@ import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject
 
 type Native=Extract<ReturnType<typeof bindRecognitionLedgerQuery>,{status:'proven'}>;
 type Selected=Readonly<
+ {view:typeof recognitionApplicationRelationSelectionView;proof:RelationSelectionGrant}|
  {view:typeof recognitionApplicationScopedListView;proof:ApplicationScopedListGrant}|
  {view:typeof recognitionApplicationSubcategoryView;proof:Readonly<{frame:RecognitionExtractionSource['frame'];partitionDigest:string}>}|
  {view:typeof recognitionApplicationNamedShareView;proof:NamedCategoryShareScope}|
@@ -74,7 +76,7 @@ function selectScopedComparisonRoute(source:RecognitionExtractionSource,basis:Js
  budget:RecognitionWorkBudget,ordinaryArchive:boolean):RecognitionPrivateComparisonRoute{
  if(!closedBasis(source,basis))return denied('unissued_or_stale_source');
  const stamped=Object.hasOwn(basis,'protectedLedgerView'),mode=basis.protectedLedgerView;
- if(stamped&&!views.has(mode)&&!(ordinaryArchive&&(mode===recognitionApplicationNamedShareView||mode===recognitionApplicationSubcategoryView||mode===recognitionApplicationScopedListView))||incompatibleModeFields.some(k=>Object.hasOwn(basis,k)))return denied('unapproved_or_mismatched_stamp');
+ if(stamped&&!views.has(mode)&&!(ordinaryArchive&&(mode===recognitionApplicationNamedShareView||mode===recognitionApplicationSubcategoryView||mode===recognitionApplicationScopedListView||mode===recognitionApplicationRelationSelectionView))||incompatibleModeFields.some(k=>Object.hasOwn(basis,k)))return denied('unapproved_or_mismatched_stamp');
  let limited=false;
  const shared:RecognitionWorkBudget={tick(amount){
   if(limited)throw new RecognitionWorkLimit();
@@ -84,6 +86,8 @@ function selectScopedComparisonRoute(source:RecognitionExtractionSource,basis:Js
  try{
   shared.tick();
   const candidates:Selected[]=[];
+  const relation=ordinaryArchive&&potentialApplicationRelationSelection(source.evidence.text)&&bindApplicationRelationSelection(source,basis,shared);
+  if(relation)candidates.push({view:recognitionApplicationRelationSelectionView,proof:relation});
   const scoped=ordinaryArchive&&potentialApplicationScopedList(source.evidence.text)&&bindApplicationScopedList(source,basis,shared);
   if(scoped)candidates.push({view:recognitionApplicationScopedListView,proof:scoped});
   const breakdown=ordinaryArchive&&source.evidence.lexical.some(x=>x.kind==='enum'&&x.key==='analysis.grouping.subcategory')&&bindApplicationSubcategory(source,basis,shared);

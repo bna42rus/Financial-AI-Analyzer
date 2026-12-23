@@ -1,10 +1,11 @@
+import {syntheticOperations} from './operations-fixture.ts';
 /** Independently authored, synthetic SQL source, no model, pre-enrolled request
  * or pilot listener. Only the operator fixture can write attestations. */
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import type {TestContext} from 'node:test';
 import {hashPassword} from '../src/crypto.ts';
-import {acceptAccount,acceptObservation,editFinance,financeView,importEpoch,prepareFinance} from '../src/finance.ts';
+import {acceptAccount,acceptCounterpartyAlias,acceptCounterpartyObservation,acceptObservation,editFinance,financeView,importEpoch,prepareFinance} from '../src/finance.ts';
 import {financeProfile} from '../src/finance-profile.ts';
 import {readRecognitionCalendarSnapshots} from '../src/analyzer-recognition-ledger-window.ts';
 import {openOperatorStatementArchive,openSyntheticStatementArchiveForHttp,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
@@ -19,8 +20,9 @@ const cards=[
  {name:'Карта для поездок',jan:['2123','1077'],mar:['3152','1148']},
  {name:'Накопительный карман',jan:['707','2093'],mar:['100','5000']},
 ] as const;
-export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'individual_archive'|'semantic_budget'|'two_banks'|'interval_archive'='individual_archive',beforeOuterMigration=false,operationListEdges=false,selectedProposalEdges=false){
+export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'individual_archive'|'semantic_budget'|'two_banks'|'interval_archive'='individual_archive',beforeOuterMigration=false,operationListEdges=false,selectedProposalEdges=false,relationSelectionEdges=false){
  assert.ok(Number.isInteger(port)&&port>=39760&&port<=39769);
+ assert.ok(!relationSelectionEdges||scope==='semantic_budget'&&!operationListEdges&&!selectedProposalEdges);
  await isolatedSyntheticCreditPostgres();const pg=await postgresFixture({beforeSemanticOuterClaimMigration:beforeOuterMigration}),key=randomBytes(32),otherKey=randomBytes(32);
  const handles:ReturnType<typeof openSyntheticStatementArchiveForHttp>[]=[];
  t.after(async()=>{for(const h of handles)retireOperatorStatementArchive(h);key.fill(0);otherKey.fill(0);await pg.close();});
@@ -46,6 +48,11 @@ export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'i
   const initial=await financeView(db,owner.id),epoch=importEpoch(initial);
   const groups=['Транспорт','Еда вне дома'].map(name=>{const c=initial.categories.find(c=>c.name===name&&c.role==='expense'&&!c.parentId);assert.ok(c);return c.id;});
   const records=[];
+  const party=randomUUID(),alias=randomUUID();
+  if(relationSelectionEdges){
+   await db.query(`INSERT INTO finance.counterparty(user_id,id,name,state) VALUES($1,$2,'Учебное банковское соответствие','discovered')`,[owner.id,party]);
+   await acceptCounterpartyAlias(db,owner.id,epoch,{id:alias,counterpartyId:party,type:'bank_account',hmac:'b'.repeat(64)});
+  }
   for(const [i,spec] of cards.entries()){
    const bank=scope==='two_banks'&&i===1?'sber':'tbank';
    const accountId=randomUUID();await acceptAccount(db,owner.id,epoch,{id:accountId,type:'bank_account',bankId:bank,systemName:spec.name});
@@ -54,11 +61,11 @@ export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'i
     const rows=[],txs:string[]=[];const inputs:string[]=[...(month==='01'?spec.jan:spec.mar)];
     // The operation-list-specific fixture puts precisely 50/51 independent transactions in January/March.
     if(operationListEdges&&i===0)for(let k=0;k<(month==='01'?44:45);k++)inputs.push(String(3100+k));
-    // The fixed-proposal fixture uses genuinely complete signed windows:
-    // same merchant/account and one manual anchor in Jan; a single purchase
-    // in Mar. Other accounts have income rows, so no fake empty statements.
+    // Relation proof (physical purchase/refund, bank identity) and the
+    // older expense-only selection are different independent fixtures.
+    if(relationSelectionEdges&&i===0&&month==='01')inputs[1]='-2000';
     if(selectedProposalEdges&&month==='03'&&i===0)inputs.splice(1);
-    const txInputs=inputs.map(value=>selectedProposalEdges&&i!==0?value:'-'+value);
+    const txInputs=inputs.map(value=>selectedProposalEdges&&i!==0?value:String(-BigInt(value)));
     const debit=txInputs.reduce((a,v)=>a+(BigInt(v)<0n?-BigInt(v):0n),0n),credit=txInputs.reduce((a,v)=>a+(BigInt(v)>0n?BigInt(v):0n),0n);
     const batch=randomUUID(),file=randomUUID();
     await db.query("INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')",[owner.id,batch,epoch.generation,randomUUID()]);
@@ -69,14 +76,24 @@ export async function setupAppComparisonBooks(t:TestContext,port:number,scope:'i
      [owner.id,file,batch,file.replace(/-/gu,'').repeat(2),from,through,String(500000n+credit-debit),String(debit),bank,inputs.length,String(credit)]);
     for(const [j,amountMinor] of txInputs.entries()){
      const day={precision:'day' as const,date:'2024-'+month+'-'+String(10+i*2+(j%15))},income=BigInt(amountMinor)>0n;
-     const o=await acceptObservation(db,owner.id,epoch,randomUUID(),null,{accountId,operationDate:day,postedDate:day,amountMinor,currency:'RUB',
+     const kind=relationSelectionEdges?(i===0?month==='01'?j===0?'purchase':'refund':'transfer_out':'fee'):income?'other':'purchase';
+     let o:{transactionId:string;observationId:string};
+     if(kind==='transfer_out'){
+      // Only this disposable trusted-import fixture can seed identity metadata.
+      // acceptObservation intentionally excludes importer-owned version fields.
+      const [transactionId]=await syntheticOperations(db,owner.id,1,accountId,groups[0]!,'Учебный получатель',{
+       kind,date:day.date,amountMinor,versions:{parser:'synthetic-stock-comparison',normalizer:'1',sanitizer:'1',counterpartyEvidence:'counterparty-identity/1'}});
+      assert.ok(transactionId);
+      const observationId=(await db.query('SELECT source_observation_id AS id FROM finance.transaction WHERE user_id=$1 AND id=$2',[owner.id,transactionId])).rows[0].id;
+      o={transactionId,observationId};await acceptCounterpartyObservation(db,owner.id,epoch,{observationId,counterpartyId:party,aliasId:alias});
+     }else o=await acceptObservation(db,owner.id,epoch,randomUUID(),null,{accountId,operationDate:day,postedDate:day,amountMinor,currency:'RUB',
       merchantText:'Учебный получатель',description:'Независимая синтетическая операция',bankCategory:'Учебный расход',
-      bankRefHmac:null,versions:{parser:'synthetic-stock-comparison',normalizer:'1',sanitizer:'1'}},income?'other':'purchase');
+      bankRefHmac:null,versions:{parser:'synthetic-stock-comparison',normalizer:'1',sanitizer:'1'}},kind);
      const now=await financeView(db,owner.id);
      await editFinance(db,owner.id,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
-      intent:{kind:'operation',id:o.transactionId,patch:income?{role:'income'}:selectedProposalEdges&&month==='01'&&j===1?{role:'expense'}:{role:'expense',categoryId:groups[j%groups.length]!,subcategoryId:null}}});
+      intent:{kind:'operation',id:o.transactionId,patch:kind==='transfer_out'?{role:'neutral'}:selectedProposalEdges&&income?{role:'income'}:selectedProposalEdges&&month==='01'&&j===1?{role:'expense'}:{role:'expense',categoryId:groups[j%groups.length]!,subcategoryId:null}}});
      await db.query(`INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,outcome,observation_id,alias_kind,alias_hmac,direction)
-      VALUES($1,$2,$3,$4,'imported','existing',$5,'bank_account',repeat('d',64),$6)`,[owner.id,randomUUID(),file,j+1,o.observationId,income?'credit':'debit']);
+      VALUES($1,$2,$3,$4,'imported','existing',$5,'bank_account',repeat('d',64),$6)`,[owner.id,randomUUID(),file,j+1,o.observationId,BigInt(amountMinor)>0n?'credit':'debit']);
      txs.push(o.transactionId);rows.push({ordinal:j+1,accountId,operationDate:day,postedDate:day,currency:'RUB',amountMinor});
     }
     records.push({index:i,month,bank,seed:{fileId:file,accountId,from,through,rows},txs});

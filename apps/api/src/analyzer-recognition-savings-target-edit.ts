@@ -19,9 +19,9 @@ import type {JsonObject} from './analyzer-recognition-wire.ts';
 
 import {isIssuedContributionHorizon,potentialContributionHorizon,proveContributionHorizon,validContributionOrigin} from './analyzer-recognition-contribution-horizon.ts';
 import type {ContributionHorizonProof,ContributionOrigin} from './analyzer-recognition-contribution-horizon.ts';
-import {isIssuedGoalToolSwitch,potentialGoalToolSwitch,proveGoalToolSwitch,transferGoalInputs} from './analyzer-recognition-goal-tool-switch.ts';
+import {isIssuedGoalToolSwitch,potentialGoalToolSwitch,potentialGoalReverseToolSwitch,proveGoalToolSwitch,transferGoalInputs} from './analyzer-recognition-goal-tool-switch.ts';
 import type {GoalToolSwitch,GoalSwitchTarget} from './analyzer-recognition-goal-tool-switch.ts';
-import {recognitionGoalToolSwitchVersion,recognitionContributionHorizonEditVersion,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
+import {recognitionGoalToolSwitchVersion,recognitionGoalToolReverseVersion,isRecognitionGoalToolSwitchVersion,recognitionContributionHorizonEditVersion,savingsHorizonClarificationVersion,goalRateClarificationVersion} from './analyzer-recognition-read-contract.ts';
 
 const owner='savings_schedule',variant='registered',target='savings.target';
 const leaf=recognitionLeafSignature(owner),executionKey=recognitionExecutionKey(leaf);
@@ -69,6 +69,7 @@ const forms=[
 ];
 export function recognitionSavingsEditVersionForText(text:string):RecognitionSavingsEditVersion|undefined{
  if(text.length>recognitionSavingsEditTextLimit(recognitionSavingsAdditionsEditVersion))return;
+ if(potentialGoalReverseToolSwitch(text))return recognitionGoalToolReverseVersion;
  if(potentialGoalToolSwitch(text))return recognitionGoalToolSwitchVersion;
  if(potentialContributionHorizon(text))return recognitionContributionHorizonEditVersion;
  const {value}=foldRecognitionText(text);
@@ -77,7 +78,7 @@ export function recognitionSavingsEditVersionForText(text:string):RecognitionSav
  if(additionsForm.test(value))return recognitionSavingsAdditionsEditVersion;
 }
 export function proveRecognitionSavingsEditSource(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionSavingsEditSource|null{
- if(basis.savingsTargetEdit===recognitionGoalToolSwitchVersion)return proveGoalToolSwitch(source,basis,budget);
+ if(isRecognitionGoalToolSwitchVersion(basis.savingsTargetEdit))return proveGoalToolSwitch(source,basis,budget);
  if(basis.savingsTargetEdit===recognitionContributionHorizonEditVersion)return proveContributionHorizon(source,basis,budget);
  if(basis.savingsTargetEdit===recognitionSavingsTargetEditVersion)return proveRecognitionSavingsTargetEditSource(source,basis,budget);
  if(basis.savingsTargetEdit!==recognitionSavingsAdditionsEditVersion||!isIssuedRecognitionExtractionSource(source)||
@@ -140,7 +141,7 @@ function sameCurrentBasis(prior:Prior,active:RecognitionCheckpoint,basis:JsonObj
  const currentFields=isRecognitionSavingsEditVersion(basis.savingsTargetEdit)?[...basisFields,'savingsTargetEdit']:basisFields;
  // The marked basis is valid only on the current end of this one-hop edge.
  // An existing target edit is never reinterpreted as the original schedule.
- return isRecognitionCheckpoint(active)&&same(active,prior.checkpoint)&&exact(basis,currentFields)&&exact(recorded,verifiedHorizonParent&&recorded.clarificationProtocol===savingsHorizonClarificationVersion?
+ return isRecognitionCheckpoint(active)&&same(active,prior.checkpoint)&&exact(basis,currentFields)&&exact(recorded,verifiedHorizonParent&&(recorded.clarificationProtocol===savingsHorizonClarificationVersion||recorded.clarificationProtocol===goalRateClarificationVersion)?
    [...basisFields,'clarificationProtocol','clarificationTargetDigest']:basisFields)&&
   !Object.hasOwn(e,'savingsTargetEdit')&&
   basis.checkpointHead===active.head&&basis.checkpointMac===active.mac&&e.recognitionScopeVersion===1&&
@@ -170,12 +171,13 @@ export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsEdit
  basis:JsonObject,active:RecognitionCheckpoint|null,prior:Prior|null,budget:RecognitionWorkBudget,origin?:ContributionOrigin):PreparedRecognitionSavingsTargetEdit|null{
  try{
   const switchTool=proof.operation==='switch_tool',horizon=proof.operation==='replace_horizon'||switchTool;
-  const editVersion=switchTool?recognitionGoalToolSwitchVersion:horizon?recognitionContributionHorizonEditVersion:proof.operation==='replace_absolute'?recognitionSavingsTargetEditVersion:recognitionSavingsAdditionsEditVersion;
+  const reverse=switchTool&&proof.target==='savings_goal';
+  const editVersion=switchTool?(reverse?recognitionGoalToolReverseVersion:recognitionGoalToolSwitchVersion):horizon?recognitionContributionHorizonEditVersion:proof.operation==='replace_absolute'?recognitionSavingsTargetEditVersion:recognitionSavingsAdditionsEditVersion;
   const issuedSource=switchTool?(isIssuedGoalToolSwitch(proof,source)?source:undefined):horizon?(isIssuedContributionHorizon(proof,source)?source:undefined):proof.operation==='replace_absolute'?issuedSources.get(proof):issuedAdditionsSources.get(proof);
-  const family=horizon?'savings_goal':owner,leaf=recognitionLeafSignature(family),executionKey=recognitionExecutionKey(leaf);
+  const family=reverse?'goal_term':horizon?'savings_goal':owner,leaf=recognitionLeafSignature(family),executionKey=recognitionExecutionKey(leaf);
   if(!active||!prior||issuedSource!==source||!isIssuedRecognitionExtractionSource(source)||
     (basis.savingsTargetEdit??recognitionSavingsTargetEditVersion)!==editVersion||
-    proof.frame.requestId===active.head||proof.frame.basisDigest!==recognitionDigest(basis)||horizon&&!validContributionOrigin(origin,prior,active,basis)||!sameCurrentBasis(prior,active,basis,horizon))return null;
+    proof.frame.requestId===active.head||proof.frame.basisDigest!==recognitionDigest(basis)||horizon&&(!validContributionOrigin(origin,prior,active,basis)||origin?.owner!==family)||!sameCurrentBasis(prior,active,basis,horizon))return null;
   const {stored}=prior,{reply,staged}=stored;
   if(!exact(stored,['reply','staged'])||!exact(staged,['planDigest','outcomes','execution'])||!exact(reply,['id','answer','quota','result'])||
     reply.id!==active.head||!exact(reply.answer,['registryVersion','generation','revision','computedAt','mode','text','calculation'])||
@@ -184,10 +186,10 @@ export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsEdit
     !reply.answer.text.trim()||reply.answer.text.length>100_000)return null;
   const branch=one(staged.outcomes),node=one(branch?.nodes),p=node?.parameters,output=recognitionResultKey;
   const months=p?.['savings.months'],rate=p?.['savings.annualRate'],schedule=p?.['savings.additions'];
-  if(typeof months!=='string'||!/^[1-9][0-9]{0,2}$/u.test(months)||Number(months)>600||
+  if((reverse?months!==undefined||!minor(p?.['savings.monthlyAddition']):typeof months!=='string'||!/^[1-9][0-9]{0,2}$/u.test(months)||Number(months)>600)||
     typeof rate!=='string'||rate.length>7||!horizon&&(!Array.isArray(schedule)||schedule.length>120)||horizon&&schedule!==undefined)return null;
   const rows=Array.isArray(schedule)?schedule:[];
-  budget.tick(Number(months)+rows.length);
+  budget.tick((reverse?0:Number(months))+rows.length);
   for(const entry of rows){
    if(!object(entry)||!exact(entry,['savings.additions.month','savings.additions.amount'])||
      typeof entry['savings.additions.month']!=='string'||!/^[1-9][0-9]{0,2}$/u.test(entry['savings.additions.month'])||
@@ -195,7 +197,7 @@ export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsEdit
   }
   if(!p||!exact(branch,['id','status','nodes'])||branch?.id!=='request'||branch.status!=='semantic_ready'||
     !same(node,{id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:p,...(!horizon||node?.requestedOutputs?{requestedOutputs:[output]}:{})})||
-    !exact(p,['savings.initialCapital','savings.annualRate','savings.months',...(horizon?[]:['savings.additions']),...(Object.hasOwn(p,target)?[target]:[])])||
+    !exact(p,['savings.initialCapital','savings.annualRate',reverse?'savings.monthlyAddition':'savings.months',...(horizon?[]:['savings.additions']),...(Object.hasOwn(p,target)?[target]:[])])||
     horizon&&(!minor(p[target])||!switchTool&&proof.months===months||!same(p,origin?.parameters))||
     Object.hasOwn(p,target)&&!minor(p[target])||
     proof.operation==='replace_absolute'&&(!minor(p[target])||p[target]==='0'||p[target]===proof.amountMinor)||
@@ -221,7 +223,7 @@ export function prepareRecognitionSavingsTargetEdit(proof:RecognitionSavingsEdit
   // C10 may compare the reread, authenticated parent bytes to this witness
   // rather than run the unchanged earlier calculation a second time.
   if(!same(invokeRecognitionCalculator(executionKey,variant,p,budget),calculation)||!isIssuedRecognitionExtractionSource(source))return null;
-  const parameters=switchTool?transferGoalInputs(proof,source,p,budget):structuredClone({...p,
+  const parameters=switchTool?transferGoalInputs(proof,source,p,budget,reverse?'goal_term':'savings_goal'):structuredClone({...p,
     [proof.path[0]]:horizon?proof.months:proof.operation==='replace_absolute'?proof.amountMinor:proof.additions});
   if(!parameters)return null;
   const prepared=freezeRecognitionValue({descriptor:{version:editVersion,frame:source.frame,parent:{...active},

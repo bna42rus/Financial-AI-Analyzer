@@ -4,7 +4,7 @@
 
 ## Текущая передача Dot
 
-- Сводку свежих отдельных и интегрированных прогонов см. в [реестре R11](r11-completion-status.md#сводка-интеграции--23-декабря-локальный-транспорт-postgresql-18). Первый интегрированный пакет опубликован как `d51d7ab4`, следующие срезы и ограничения описаны в реестре. Перед изменениями заново проверь удалённый HEAD и дерево: опубликованный Git-коммит может иметь другое имя при том же дереве локального теста; не переносить SHA-привязанные формальные свидетельства.
+- Сводку свежих отдельных и интегрированных прогонов см. в [реестре R11](r11-completion-status.md#сводка-интеграции--23-декабря-локальный-транспорт-postgresql-18). Подтверждённые публикации первого и второго пакетов: `d51d7ab4`, затем `7963419a`; у обоих собственная обычная регрессия 185/185. Следующие срезы и ограничения описаны в реестре. Перед изменениями заново проверь удалённый HEAD и дерево: опубликованный Git-коммит может иметь другое имя при том же дереве локального теста; не переносить SHA-привязанные формальные свидетельства.
 - Историческая точка Codex `66029799`: пять новых расчётов, 35 целевых проверок и шесть групп штатного HTTP/PG. Тогда оставалось 24 пары; это не сегодняшний остаток. Читай актуальную таблицу [расчётных владельцев](r11-completion-status.md#расчётные-владельцы-фактическая-граница-нового-c04c09).
 - Ветка `feature/analyzer-r11-independent-composition-20261205`. Опубликованный подтверждённый промежуточный блок `69ab22a3f47d1f666944961ba72f54889891c4f5` соответствует exact tree `0d7f5c5af22b93b2a40377b9e749ecbc5ae02b7b`, 185/185 full HTTP/PG на локальном `326426e3`. Следующие отдельные изменения и их фактические проверки перечислены в [r11-completion-status.md](r11-completion-status.md#проверка-и-продолжение-передачи-codex-от-8fd51936-22-декабря); смотреть актуальный опубликованный HEAD прежде чем продолжать. Для второго опубликованного блока `f4634e47` миграция не нужна. Следующий кандидат D70 содержит совместимую `0078_analyzer_semantic_outer_claim.sql` и проверяет точный состав схемы перед затратным маршрутом. Не устанавливать её вне согласованного релиза; объединённые проверки пока обязательны.
 - B077 штатный supplementary signed observer доступен из того же плана через `--stock-savings`. 20/20 исходных ходов и 460/460 predicates отмечены отдельно, без перевода общей 10A в PASS. `--special-inventory` сопоставляет прежние зарегистрированные special drivers с оригиналами, но не присваивает им Recognition credit.
@@ -18,6 +18,12 @@
 ./node_modules/.bin/tsc --noEmit
 node --import tsx --test --test-concurrency=1 test/recognition-application-alternative-c07-postgres.test.ts test/recognition-application-private-native-pair-postgres.test.ts test/recognition-application-semantic-shared-classifier-postgres.test.ts test/recognition-application-scoped-list-postgres.test.ts test/recognition-standard-integration-postgres.test.ts test/recognition-goal-continuations-postgres.test.ts test/recognition-catalogue-preview-postgres.test.ts test/recognition-debt-strategies-postgres.test.ts test/recognition-bond-risk-postgres.test.ts test/recognition-manual-calendar-postgres.test.ts test/recognition-historical-tax-postgres.test.ts
 node --import tsx --test test/analyzer-recognition-http-postgres.test.ts
+```
+
+Дополнительный совместный прогон четвёртого пакета перед пересчётом открытого корпуса, на отдельных локальных непересекающихся портах:
+
+```bash
+node --import tsx --test --test-concurrency=1 test/recognition-application-private-native-group-postgres.test.ts test/recognition-application-private-native-pair-postgres.test.ts test/recognition-application-relation-selection-postgres.test.ts test/recognition-relation-proposal-postgres.test.ts test/recognition-fixed-proposal-postgres.test.ts test/recognition-catalogue-preview-postgres.test.ts test/recognition-stated-deposit-contract-postgres.test.ts test/recognition-direct-financial-postgres.test.ts test/recognition-goal-continuations-postgres.test.ts
 ```
 
 Сохрани точные SHA, tree, итоговые pass/fail/skip и разницу исходного корпуса. Отдельно запускай канонический открытый драйвер 10A на том же опубликованном SHA; 42 технически допустимых партии не тождественны формальному PASS. Синтетика вместо внешнего восстановления, разрешённого банка, проверки реального тарифа или независимой 10B не засчитывается.

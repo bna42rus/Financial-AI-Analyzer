@@ -1,8 +1,8 @@
-/** Source-only pair; a registry descriptor or even a sealed pair is not an
+/** Source-only calculator partitions; a registry descriptor or even a sealed pair is not an
  * execution/transport/C10 grant. Work strictly within client-stated terms. */
 import {isDeepStrictEqual as same} from 'node:util';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {checkRecognitionBranchIsolation,isRecognitionBranchIsolationReceipt,recognitionIndependentSegments,
+import {checkRecognitionBranchIsolation,isRecognitionBranchIsolationReceipt,recognitionIndependentSegments,isIssuedRecognitionIndependentSegment,recognitionLocalDisplayGroupLimit,
  type RecognitionBranchStructure,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
 import {bindRecognitionCalculatorQuery,bindRecognitionPrivateNativeSegment,proveStatedIntentExtent,readStatedExtentScope,verifyRecognitionCalculatorCandidate,statedExtentCanonicalRow,type StatedIntentExtent} from './analyzer-recognition-calculator-binding.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -13,15 +13,20 @@ import {pairProfileForPolicy,statedProfiles,declaredPairVersion,declaredOutputLi
 type Ready=Extract<ReturnType<typeof bindRecognitionCalculatorQuery>,{status:'proven'}>;
 type Item=Readonly<{kind:'native';proof:Ready;segment:RecognitionIndependentSegment;privateNative?:true}|{kind:'interpret';proof:StatedIntentExtent;segment:RecognitionIndependentSegment}>;
 export type StatedPair=Readonly<{version:typeof statedProfiles[PairLane]['version'];partition:string}>;
-const pairs=new WeakMap<StatedPair,{source:RecognitionExtractionSource;basis:string;items:readonly Item[];bound:NonNullable<ReturnType<typeof checkedPair>>}>();
-function checkedPair(source:RecognitionExtractionSource,items:readonly Item[],budget:RecognitionWorkBudget,privateScope=false){
- const [a,b]=items;if(!a||!b||items.length!==2)return null;
- const between=source.evidence.lexical.filter(m=>m.kind==='marker'&&m.key==='parallel'&&!m.quoted&&m.start>=a.segment.end&&m.end<=b.segment.start);
- if(between.length!==1)return null;
+const pairs=new WeakMap<StatedPair,{source:RecognitionExtractionSource;basis:string;items:readonly Item[];bound:NonNullable<ReturnType<typeof checkedCalculatorPartition>>}>();
+function checkedCalculatorPartition(source:RecognitionExtractionSource,items:readonly Item[],budget:RecognitionWorkBudget,privateScope=false){
+ if(items.length<2||items.length>recognitionLocalDisplayGroupLimit)return null;
+ const separators=[];
+ for(let i=1;i<items.length;i++){
+  const a=items[i-1]!,b=items[i]!;
+  const between=source.evidence.lexical.filter(m=>{if(items.length>2)budget.tick();return m.kind==='marker'&&m.key==='parallel'&&!m.quoted&&m.start>=a.segment.end&&m.end<=b.segment.start;});
+  if(between.length!==1)return null;
+  separators.push({start:a.segment.end,end:b.segment.start,marker:between[0]!});
+ }
  const groups:RecognitionBranchStructure[]=[];
  for(const row of items){const {id,start,end}=row.segment,scope=row.kind==='native'?row.proof.obligations.map(o=>({occurrence:id+':'+o.id,start:o.start,end:o.end,owners:[id]})):readStatedExtentScope(row.proof,source,row.segment);
   if(!scope)return null;groups.push({id,start,end,frame:source.frame,effect:'read_only',consumed:[{start,end}],scope,nodes:[{id,start,end,visible:true}],dependencies:[]});}
- const checked=checkRecognitionBranchIsolation(source,groups,[{start:a.segment.end,end:b.segment.start,marker:between[0]!}],(g,s,work)=>{
+ const checked=checkRecognitionBranchIsolation(source,groups,separators,(g,s,work)=>{
   const i=groups.findIndex(candidate=>same(g,candidate)),row=items[i];return s===source&&!!row&&(row.kind==='native'?
    verifyRecognitionCalculatorCandidate(row.proof,row.proof.expectedTask,work):!!readStatedExtentScope(row.proof,s,row.segment));},budget,
   privateScope?(literal,g,s,work)=>{
@@ -35,9 +40,49 @@ function checkedPair(source:RecognitionExtractionSource,items:readonly Item[],bu
       (o.atom.role==='stated_allocation_label'&&o.atom.path[0]==='parameters'&&o.atom.path[1]==='budget.allocationTargets'&&
        typeof o.atom.path[2]==='number'&&o.atom.path[3]==='budget.allocationTargets.label')));
   }:undefined);
- if(checked.status!=='checked'||!same(checked.receipt.order,[a.segment.id,b.segment.id])||checked.receipt.blocked.length||checked.receipt.pruned.length)return null;
+ if(checked.status!=='checked'||!same(checked.receipt.order,items.map(x=>x.segment.id))||checked.receipt.blocked.length||checked.receipt.pruned.length)return null;
  return checked.receipt;
 }
+function validNativeReady(p:Ready,segment:RecognitionIndependentSegment,budget:RecognitionWorkBudget){
+ const leaf=typeof p.node.operation==='string'?recognitionNativeCalculator(p.node.operation):null;
+ return !!leaf&&leaf.key===recognitionExecutionKey(p.node)&&leaf.variant===p.node.variant&&p.node.id===segment.id&&p.node.proof==='true'&&
+  !p.node.internal&&!p.node.blocked&&p.node.visible&&verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget);
+}
+
+/** Same R17 partition and native verification as a scoped interpreted pair,
+ * with absolutely no interpretation authority, reservation, C07 or guessed
+ * partial group. A normal local calculator sibling may coexist with a
+ * source-proved private formula, ordered allocation or indexed bonus plan. */
+export type PrivateNativeCalculatorGroup=Readonly<{version:'cashneuro-private-native-calculator-group/1';proofs:readonly Ready[]}>;
+const nativeGroups=new WeakMap<PrivateNativeCalculatorGroup,{source:RecognitionExtractionSource;basis:string;bound:NonNullable<ReturnType<typeof checkedCalculatorPartition>>}>();
+export function bindPrivateNativeCalculatorGroup(source:RecognitionExtractionSource,basis:JsonObject,segments:readonly RecognitionIndependentSegment[],budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||basis.globalScope!=='unfiltered'||
+  basis.checkpointHead!==null||basis.checkpointMac!==null||segments.length<2||segments.length>recognitionLocalDisplayGroupLimit||
+  segments.some((seg,i)=>seg.id!=='part-'+(i+1)||!isIssuedRecognitionIndependentSegment(seg,source))||
+   !source.evidence.syntax.length&&!source.evidence.lexical.some(l=>l.kind==='operation'&&!l.quoted&&
+      ['bonus_goal','income_allocation','salary_allocation','priority_allocation'].includes(l.key)))return null;
+ try{
+  const items:Array<Extract<Item,{kind:'native'}>>=[];
+  for(const segment of segments){
+   const scoped=bindRecognitionPrivateNativeSegment(source,basis,segment,budget);
+   const p=scoped??bindRecognitionCalculatorQuery(source,basis,budget,segment);
+   if(p.status!=='proven'||!validNativeReady(p,segment,budget))return null;
+   items.push(Object.freeze({kind:'native',proof:p,segment,...(scoped?{privateNative:true as const}:{})}));
+  }
+  // Existing generic local group owns all its original inputs. Only the
+  // separately proved complex-local group needs the new quote-label policy.
+  if(!items.some(x=>x.privateNative))return null;
+  const bound=checkedCalculatorPartition(source,items,budget,true);
+  if(!bound)return null;
+  const group=Object.freeze({version:'cashneuro-private-native-calculator-group/1' as const,proofs:Object.freeze(items.map(x=>x.proof))});
+  nativeGroups.set(group,{source,basis:source.frame.basisDigest,bound});return group;
+ }catch(e){if(e instanceof RecognitionWorkLimit)return null;throw e;}
+}
+export function livePrivateNativeCalculatorGroup(group:PrivateNativeCalculatorGroup,source:RecognitionExtractionSource,basis:JsonObject){
+ const record=nativeGroups.get(group);return !!record&&record.source===source&&record.basis===recognitionDigest(basis)&&
+  isRecognitionBranchIsolationReceipt(record.bound,source)&&same(record.bound.order,group.proofs.map(x=>x.node.id));
+}
+
 export function offerStatedPair(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,policy:StatedPairPolicy='original'){
  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||basis.globalScope!=='unfiltered'||basis.checkpointHead!==null||basis.checkpointMac!==null)return null;
  const profile=pairProfileForPolicy(policy);if(!profile)return null;
@@ -47,15 +92,13 @@ export function offerStatedPair(source:RecognitionExtractionSource,basis:JsonObj
    const scoped=policy==='private_native'?bindRecognitionPrivateNativeSegment(source,basis,segment,budget):null;
    const native=scoped??bindRecognitionCalculatorQuery(source,basis,budget,segment);
    if(native.status==='proven'){
-    const leaf=typeof native.node.operation==='string'?recognitionNativeCalculator(native.node.operation):null;
-    if(!leaf||leaf.key!==recognitionExecutionKey(native.node)||leaf.variant!==native.node.variant||native.node.id!==segment.id||native.node.proof!=='true'||native.node.internal||native.node.blocked||!native.node.visible||
-       !verifyRecognitionCalculatorCandidate(native,native.expectedTask,budget))return null;
+    if(!validNativeReady(native,segment,budget))return null;
     items.push({kind:'native',proof:native,segment,...(scoped?{privateNative:true as const}:{})});
    }else{const offered=proveStatedIntentExtent(source,basis,segment,budget,policy==='declared_finance'||policy==='alternative_finance'||policy==='private_native'?policy:policy==='registered_scalar');if(!offered)return null;items.push({kind:'interpret',proof:offered,segment});}
   }
   if(items.every(x=>x.kind==='native'))return null; // Existing shared deterministic native route wins.
   if(policy==='private_native'&&!items.some(x=>x.kind==='native'&&x.privateNative))return null;
-  const bound=checkedPair(source,items,budget,policy==='private_native');if(!bound)return null;
+  const bound=checkedCalculatorPartition(source,items,budget,policy==='private_native');if(!bound)return null;
   const handle=freezeRecognitionValue({version:profile.version,partition:recognitionDigest({...(policy!=='original'?{policy}:{}),frame:source.frame,
     items:items.map(x=>({kind:x.kind,source:x.segment,id:x.segment.id,route:x.kind==='native'?recognitionExecutionKey(x.proof.node):x.proof.candidate})),order:bound.order})});
   pairs.set(handle,{source,basis:source.frame.basisDigest,items:Object.freeze(items.map(x=>Object.freeze(x))),bound});return handle;

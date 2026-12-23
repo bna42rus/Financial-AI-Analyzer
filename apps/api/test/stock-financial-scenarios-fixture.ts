@@ -30,7 +30,7 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 
 
 type Example=readonly [string,string,string,string,((result:Record<string,unknown>)=>void)?];
-export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39766|39767=39762){
+export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39765|39766|39767|39769=39762){
 test('stock financial sources: '+label,{timeout:100_000},async t=>{
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,ownerCookie,foreignCookie}=h;

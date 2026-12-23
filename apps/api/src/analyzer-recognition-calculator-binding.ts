@@ -1,3 +1,5 @@
+import {proveRecognitionDirectFinancialTerms} from './analyzer-recognition-direct-financial-terms.ts';
+import {proveRecognitionStatedDepositContract} from './analyzer-recognition-stated-deposit-contract.ts';
 import {proveRecognitionHistoricalTax} from './analyzer-recognition-historical-tax-source.ts';
 import {proveRecognitionManualCalendar} from './analyzer-recognition-manual-calendar-source.ts';
 import {proveRecognitionDebtStrategies} from './analyzer-recognition-debt-strategy-source.ts';
@@ -12,7 +14,7 @@ import type {RecognitionProjection} from './analyzer-recognition-catalogue.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {proveRecognitionAllocationSource} from './analyzer-recognition-allocation-source.ts';
 import {proveRecognitionHypotheticalTaxSource} from './analyzer-recognition-tax-by-rules-source.ts';
-import { goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeConfirmationWindowMs,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
+import { clarificationFreshCalculatorVersion,clarificationCrossCalculatorVersion,isClarificationCalculatorOwner,goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeConfirmationWindowMs,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
 import { calculatorRateBasisPoints, calculatorRublesMinor, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -664,10 +666,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       }
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
       if(!newTopic&&basis.checkpointHead==null&&basis.checkpointMac==null&&basis.clarificationTargetDigest===undefined&&basis.clarificationProtocol===undefined){
-       const named=proveRecognitionNamedFormula(source,budget)??proveRecognitionDebtStrategies(source,budget)??proveRecognitionManualCalendar(source,budget)??proveRecognitionHistoricalTax(source,budget);
+       const named=proveRecognitionNamedFormula(source,budget)??proveRecognitionDebtStrategies(source,budget)??proveRecognitionManualCalendar(source,budget)??proveRecognitionHistoricalTax(source,budget)??proveRecognitionStatedDepositContract(source,budget)??proveRecognitionDirectFinancialTerms(source,budget);
        if(named){
         const {leaf,surface,variant}=owners.get(named.owner)!;
-        const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:named.parameters}]}));
+        const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:'semanticParameters' in named?named.semanticParameters:named.parameters}]}));
         return admitCalculatorSource(source,semantic,{id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:named.parameters,
           requestedOutputs:[recognitionResultKey]},named.obligations,budget)??unresolved('typed_scenario_coverage_unknown');
        }
@@ -1313,7 +1315,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     }
     if(designSavingsHorizon){
       const schema=missing[0]?.[1].members[0]?.schema;
-      if(schema?.role!=='savings.months'||schema.type!=='integer'||schema.unit!=='month'||
+      if(meta.variant!=='registered'||schema?.role!=='savings.months'||schema.type!=='integer'||schema.unit!=='month'||
           schema.runtimeConstraints?.minimum!==1||schema.runtimeConstraints?.maximum!==600||
           typeof native.annualRatePercent!=='string')return unresolved('unregistered_savings_horizon_slot');
       calculatorRateBasisPoints(native.annualRatePercent);
@@ -1743,13 +1745,18 @@ export function recognitionLoanResultGuideText(guide:LoanResultGuide){
  * calculators own all manual values and optional authored quoted labels
  * locally; the caller will never include their source in C07. */
 export function bindRecognitionPrivateNativeSegment(source:RecognitionExtractionSource,basis:JsonObject,segment:RecognitionIndependentSegment,budget:RecognitionWorkBudget){
- if(!isIssuedRecognitionIndependentSegment(segment,source)||!readRecognitionIndependentExtent(source,segment,budget)||
+ const extent=readRecognitionIndependentExtent(source,segment,budget);
+ if(!isIssuedRecognitionIndependentSegment(segment,source)||!extent||
+   basis.registryVersion!==recognitionWire.registry.version||basis.registryHash!==recognitionWire.registryHash||
    basis.checkpointHead!==null||basis.checkpointMac!==null||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
    source.frame.basisDigest!==recognitionDigest(basis)||Object.keys(basis).some(k=>k.startsWith('clarification')||
      ['cashInspectionView','loanScheduleView','depositEdit','sectionChainEdit','sectionChainRestore','savingsTargetEdit','plannedObligationView'].includes(k)))return null;
- const timed=proveRecognitionBonusGoalSource(source,basis,budget,segment);
+ const ops=extent.lexical.filter(l=>{budget.tick();return l.kind==='operation'&&!l.quoted;}).map(l=>l.key);
+ const timed=ops.includes('bonus_goal')?proveRecognitionBonusGoalSource(source,basis,budget,segment):null;
  if(timed)return admitCalculatorSource(source,timed.semantic,timed.node,timed.obligations,budget);
- const p=proveRecognitionNamedFormula(source,budget,segment)??proveRecognitionAllocationSource(source,budget,segment);
+ const p=(extent.syntax.length?proveRecognitionNamedFormula(source,budget,segment):null)??
+   (extent.syntax.length||ops.some(k=>k==='income_allocation'||k==='salary_allocation'||k==='priority_allocation')?
+      proveRecognitionAllocationSource(source,budget,segment):null);
  if(!p)return null;
  const {leaf,surface,variant}=owners.get(p.owner)!;
  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id:segment.id,...surface,parameters:p.parameters}]}));
@@ -1771,6 +1778,15 @@ export function bindRecognitionCalculatorNewTopic(source:RecognitionExtractionSo
  if(!topic||!isIssuedRecognitionNewTopic(topic,source))return unresolved('unproved_new_topic');
  const result=bindCalculatorSource(source,basis,budget,{...topic.body,id:'calculator'},'none',undefined,topic);
  return result.status==='proven'?result:unresolved('unproved_new_topic_calculator');
+}
+/** This helper can prove only the new source, not authorize focus changes.
+ * C10 must authenticate the previous question and its exact owner before /2. */
+export function bindRecognitionFreshAfterClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(basis.clarificationFreshCalculator===clarificationFreshCalculatorVersion)return bindRecognitionCalculatorNewTopic(source,basis,budget);
+ if(basis.clarificationFreshCalculator!==clarificationCrossCalculatorVersion||!isClarificationCalculatorOwner(basis.clarificationFreshCalculatorFromOwner)||
+  basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined)return unresolved('invalid_fresh_calculator_scope');
+ const proof=bindRecognitionCalculatorQuery(source,basis,budget);
+ return proof.status==='proven'&&proof.node.operation!==basis.clarificationFreshCalculatorFromOwner?proof:unresolved('unproved_independent_calculator_family');
 }
 const depositFrequencyScope=Object.freeze({kind:'deposit-frequency-guide' as const});
 export function bindRecognitionCalculatorOrClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,allowPlanlessDepositFrequencyGuide=false) {

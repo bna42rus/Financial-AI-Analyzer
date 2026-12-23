@@ -159,7 +159,7 @@ export const isRecognitionFormulaReferenceUnit=(x:unknown):x is RecognitionFormu
  typeof x==='string'&&Object.hasOwn(formulaBranches,x);
 export const recognitionFormulaVariableBranch=(u:RecognitionFormulaReferenceUnit|undefined)=>u?formulaBranches[u]:undefined;
 export function recognitionCalculatorSlot(executionKey: string, variantId: string, path: readonly (string | number)[], budget: WorkBudget,
-  literalBranch?: 'explicit_fee_cap_rubles'|'explicit_tax_cap_rubles'|'explicit_year_day_basis'|'explicit_named_graph_enum'|typeof formulaBranches[RecognitionFormulaReferenceUnit]) {
+  literalBranch?: 'explicit_savings_tier'|'explicit_fee_cap_rubles'|'explicit_tax_cap_rubles'|'explicit_year_day_basis'|'explicit_named_graph_enum'|typeof formulaBranches[RecognitionFormulaReferenceUnit]) {
   const variant = calculators.get(executionKey)?.variants.get(variantId);
   if (!variant) return undefined;
   function lookup(slot: RegistrySlot, i: number): RegistrySlot[] {
@@ -177,6 +177,15 @@ export function recognitionCalculatorSlot(executionKey: string, variantId: strin
   const choices = lookup(variant.input, 0);
   // A full numeric RUB occurrence cannot mean the independently written
   // open-end marker. Never narrow another union or allow a Ref to pick it.
+  if(literalBranch==='explicit_savings_tier'){
+    if(executionKey!=='exec:compute:savings_account:savings_account_contract'||variantId!=='direct'||path.length!==3||path[0]!=='savings_account.rateSchedule'||
+      typeof path[1]!=='number'||!Number.isInteger(path[1])||path[1]<0||path[1]>=120||
+      (path[2]!=='savings_account.rateSchedule.limit'&&path[2]!=='savings_account.rateSchedule.excessRate')||choices.length!==2||
+      !choices.some(s=>s.type==='explicit_null'&&s.role===path[2]))return undefined;
+    const slot=choices.find(s=>s.role===path[2]&&(path[2]==='savings_account.rateSchedule.limit'?s.type==='money'&&s.unit==='RUB':
+      s.type==='percentage'&&s.unit==='percent_per_year'&&s.cadence==='year'));if(!slot)return undefined;
+    return {slot,decode(value:JsonValue){return scalarCodec(slot)(value,budget);}};
+  }
   const explicitTaxCap=literalBranch==='explicit_tax_cap_rubles'&&executionKey===taxRulesExecutionKey&&variantId==='registered'&&
     path.length===3&&path[0]==='tax.bands'&&typeof path[1]==='number'&&Number.isInteger(path[1])&&path[1]>=0&&path[1]<20&&path[2]==='tax.bands.upTo';
   const explicitFeeCap=literalBranch==='explicit_fee_cap_rubles'&&registeredFeeCapAlternatives(executionKey,variantId,path,choices);

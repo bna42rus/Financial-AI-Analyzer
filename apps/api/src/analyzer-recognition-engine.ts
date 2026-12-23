@@ -2,7 +2,7 @@ import {applicationOperationListProfile} from './analyzer-recognition-read-contr
 import {CostError} from '../../../packages/analyzer/src/cost.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import {offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
-import {offerStatedPair,readStatedPairProjection,readStatedPairQuote,readCheckedStatedPair,statedPairNative,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
+import {bindPrivateNativeCalculatorGroup,livePrivateNativeCalculatorGroup,offerStatedPair,readStatedPairProjection,readStatedPairQuote,readCheckedStatedPair,statedPairNative,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
 import {pairLanes,singleLanes,pairProfileForPurpose,singleProfileForPurpose,declaredOutputLimit,declaredStatedPurpose} from './analyzer-recognition-stated-profiles.ts';
 import {armPairedStatedTurn,armStatedTurn,statedSingletonOutputBound,type StatedTurn} from './analyzer-recognition-stated-application.ts';
 import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isApplicationProtectedComparisonView,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
@@ -748,12 +748,14 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let glossaryPorts: ReturnType<typeof recognitionGlossaryPorts> | null = null;
   let ledgerHead: RecognitionLedgerHead | null = null;
   let isolatedBranches: RecognitionIsolatedLocalBranches | null = null;
+  let privateNativeGroup:ReturnType<typeof bindPrivateNativeCalculatorGroup>=null;
   let savedView: RecognitionSavedViewReceipt | null = null;
   let protectedLedgerView: PreparedProtectedLedgerView | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
     (!sectionChain || !!sectionChainCurrent?.()) &&
     (!loanComparison || isIssuedRecognitionExplicitLoanComparison(loanComparison,source)) &&
     (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
+    (!privateNativeGroup||livePrivateNativeCalculatorGroup(privateNativeGroup,source,context.basis))&&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
       (p.mode !== 'hypothetical_savings_schedule' ||
@@ -997,7 +999,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           branches:[detectorBranch('request',null,'local',false)]};
         creditHead=!continuation&&certificate===null&&frame.basis.checkpointHead&&recognitionCreditScopeEdit(issuedSource,budget)?
           await context.readRecognitionCreditModeHead():null;
-        const admittedOwnChoiceRestatement=runtime.writeOwnedChoiceClarification===true&&context.independentFreshCalculator?.source===issuedSource;
+        const admittedOwnChoiceRestatement=(runtime.writeOwnedChoiceClarification===true||runtime.allowFreshCalculatorTopic===true&&!!frame.basis.clarificationFreshCalculator)&&context.independentFreshCalculator?.source===issuedSource;
         const freshTopic=admittedOwnChoiceRestatement||(!continuation&&!creditHead&&runtime.allowFreshCalculatorTopic===true&&issuedSource.evidence.text.includes(':')
           ? bindRecognitionNewTopic(issuedSource,budget):null);
         glossary=continuation||freshTopic||creditHead?null:bindRecognitionGlossary(issuedSource,frame.basis,budget);
@@ -1057,6 +1059,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           if(loanResult.status==='proven')proofs=[loanResult];
         } else if(loanPair&&loanPair.status!=='absent'){
           if(loanPair.status==='comparison'){loanComparison=loanPair.pair;proofs=[...loanComparison.proofs];}
+        } else if(segments&&application&&!runtime.certificate&&!context.requiresSectionChainContinuation&&
+           (privateNativeGroup=bindPrivateNativeCalculatorGroup(issuedSource,frame.basis,segments,budget))){
+          proofs=[...privateNativeGroup.proofs];
         } else if (issuedSource.evidence.syntax.length>=3&&/из\s+раздела/iu.test(issuedSource.evidence.text)) {
           // A graph-shaped source either proves all scoped nodes/edges, or stays unresolved; never render guessed independent totals.
           if (!segments && frame.basis.checkpointHead===null && frame.basis.checkpointMac===null && !context.requiresStrictCalculatorReply) {
@@ -1602,6 +1607,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
            (!sourceProofCurrent() || plan?.bindings.length !== 0 || staged.execution?.status !== 'ok' ||
             staged.execution.metrics.invocations !== 1 || staged.execution.metrics.materializations !== 0 ||
             answer.mode !== 'deterministic' || answer.calculation?.kind !== 'savings_schedule')))) return false;
+      if(privateNativeGroup&&(!source||!livePrivateNativeCalculatorGroup(privateNativeGroup,source,context.basis)||dispatched||!plan||
+        staged.planDigest!==plan.planDigest||plan.bindings.length||staged.execution?.status!=='ok'||
+        staged.execution.metrics.invocations!==privateNativeGroup.proofs.length||staged.execution.metrics.materializations!==0||
+        transactions.size||files.size||staged.outcomes.length!==privateNativeGroup.proofs.length||answer.mode!=='deterministic'||!!answer.calculation||
+        answer.report?.sections.length!==privateNativeGroup.proofs.length||
+        !answer.report.sections.every((s,i)=>s.index===i+1&&!!s.calculation&&!s.error&&!s.answer)))return false;
       if(paired&&(!pairCheck||!pairOffer||!source||!readCheckedStatedPair(pairCheck,pairOffer,source,context.basis)||!dispatched||!plan||
         staged.planDigest!==plan.planDigest||staged.execution?.status!=='ok'||staged.execution.metrics.invocations!==2||
         staged.execution.metrics.materializations!==0||transactions.size||files.size||staged.outcomes.length!==2||answer.mode!=='ai'||!!answer.calculation||

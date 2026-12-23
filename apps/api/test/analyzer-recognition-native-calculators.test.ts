@@ -22,6 +22,8 @@ const bondFixture=JSON.parse(readFileSync(new URL(
 const bondQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='bond-cashflows').turns[0].text;
 const portfolioQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='portfolio-cashflows').turns[0].text;
 import {netDeposit,earlyDeposit,prepayDeposit,bondDeposit,savingsRateChange} from './recognition-deposit-alternative-examples.ts';
+import {repriceLoans,savingsContract} from './recognition-direct-financial-examples.ts';
+import {monthlyContract,dailyContract} from './recognition-stated-deposit-contract-examples.ts';
 import {depositTax,securitiesTax} from './recognition-historical-tax-examples.ts';
 import {manualCalendar} from './recognition-manual-calendar-examples.ts';
 import {bondStress} from './recognition-bond-risk-examples.ts';
@@ -113,6 +115,10 @@ const examples = [
   ['custom_formula_money','custom_formula_money','Именованная денежная формула',true,'Рассчитай показатель «Запас»: формула A−B; B=12,25 рубля; A=10 рублей'],
   ['custom_formula_count','custom_formula_count','Именованная формула количества',true,'Рассчитай коэффициент «Доля»: A=2 штуки; B=3 штуки; формула A/B×100%'],
   ['custom_formula_duration','custom_formula_duration','Именованная формула срока',true,'Посчитай показатель «Горизонт покрытия»: формула капитал / ежемесячные расходы; ежемесячные расходы=300 рублей в месяц; капитал=1120 рублей'],
+  ['refinance_contract','refinance_comparison','Два полных кредитных графика',true,repriceLoans],
+  ['savings_account_contract','savings_account_contract','Плановый накопительный счёт по датам',true,savingsContract],
+  ['deposit_contract_monthly','deposit_projection','Договорный сценарий вклада по месяцам',true,monthlyContract],
+  ['deposit_contract_daily','deposit_projection','Договорный сценарий вклада по датам',true,dailyContract],
   ['ru_deposit_tax','ru_deposit_tax','Исторический сценарий налога на проценты',true,depositTax],
   ['ru_securities_tax','ru_securities_tax','Исторический сценарий налога по бумагам',true,securitiesTax],
   ['cashflow_calendar','cashflow_calendar','Календарь по введённому плану',true,manualCalendar],
@@ -140,7 +146,8 @@ test('the exact frozen native registrations agree through source proof, sealed P
     const cap = recognitionNativeCalculator(owner);
     assert.ok(cap && Object.isFrozen(cap) && Object.isFrozen(cap.leaf) &&
       Object.isFrozen(cap.surface) && Object.isFrozen(cap.input) && Object.isFrozen(cap.outputs));
-    assert.equal(cap.variant, 'registered'); assert.equal(cap.label, label); assert.equal(cap.displayOnly, displayOnly);
+    const variant=owner==='refinance_contract'||owner==='savings_account_contract'?'direct':'registered';
+    assert.equal(cap.variant, variant); assert.equal(cap.label, label); assert.equal(cap.displayOnly, displayOnly);
     const bound = issued(text);
     assert.equal(bound.expectedTask.operation, operation);
     assert.equal(bound.node.operation, owner);
@@ -154,7 +161,8 @@ test('the exact frozen native registrations agree through source proof, sealed P
     const plan = compiled.envelope;
     const d = recognitionStepDescriptor(plan, plan.plan.steps[0]!);
     assert.equal(recognitionNativeCalculatorForExecution(d), cap);
-    assert.equal(recognitionNativeCalculatorVariant(d, 'registered'), cap);
+    assert.equal(recognitionNativeCalculatorVariant(d, variant), cap);
+    assert.equal(recognitionNativeCalculatorVariant(d,variant==='direct'?'registered':'direct'),undefined);
     assert.equal(recognitionNativeCalculatorVariant(d, 'related_deposit_rate_changes'), undefined);
     assert.equal(recognitionNativeCalculatorVariant(d, undefined), undefined);
     const native = recognitionCalculatorExecutionPorts();
@@ -167,7 +175,7 @@ test('the exact frozen native registrations agree through source proof, sealed P
     const output = result.outputs[0]?.outputs[0]; assert.equal(output?.key, recognitionResultKey);
     const f = output?.fact; assert.ok(f?.quality === 'exact');
     assert.equal(f.provenance.owner, owner);
-    assert.equal(f.provenance.variant, 'registered');
+    assert.equal(f.provenance.variant, variant);
     assert.equal(f.referenceEligible, false);
     const nativeResult = f.value as unknown as CalculatorResult;
     const registeredText = calculatorText(nativeResult) + (displayOnly ? ' ' + nativeResult.assumptions.join(' ') : '');
@@ -235,7 +243,7 @@ test('the exact frozen native registrations agree through source proof, sealed P
     assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: owner==='real_return'?'fee_tariff':'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }
-  for (const unrelated of ['deposit_contract_daily', 'deposit_contract_monthly', 'financial_expression', '__proto__'])
+  for (const unrelated of ['deposit_contract_unknown', 'unregistered_calculator', 'financial_expression', '__proto__'])
     assert.equal(recognitionNativeCalculator(unrelated), undefined, unrelated);
 });
 

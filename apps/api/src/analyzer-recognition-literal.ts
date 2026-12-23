@@ -310,7 +310,18 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     destination.path[1]>=0&&destination.path[1]<120&&destination.path[2]==='calendar.entries.amount';
   const nestedTaxBase=destination.executionKey==='exec:compute:tax:ru_securities_tax'&&destination.variant==='registered'&&destination.path.length===2&&
     destination.path[0]==='tax.securitiesTaxBase'&&['tax.confirmedBase','tax.income','tax.eligibleExpenses','tax.eligibleCarryoverLoss','tax.eligibleDeduction'].includes(String(destination.path[1]));
-  const indexed=nestedTaxBase||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt||alternative;
+  const depositContractSchedule=destination.variant==='registered'&&destination.path.length===3&&
+    (destination.executionKey==='exec:compute:deposit:deposit_contract_monthly'||destination.executionKey==='exec:compute:deposit:deposit_contract_daily')&&
+    typeof destination.path[1]==='number'&&Number.isSafeInteger(destination.path[1])&&destination.path[1]>=0&&destination.path[1]<600&&
+    (destination.path[0]==='deposit.rateSchedule'&&destination.path[2]==='deposit.rateSchedule.annualRate'||
+      destination.path[0]==='deposit.contributionSchedule'&&destination.path[2]==='deposit.contributionSchedule.amount'||
+      destination.executionKey==='exec:compute:deposit:deposit_contract_daily'&&destination.path[0]==='deposit.withdrawalSchedule'&&destination.path[2]==='deposit.withdrawalSchedule.amount');
+  const accountSchedule=destination.variant==='direct'&&destination.executionKey==='exec:compute:savings_account:savings_account_contract'&&
+    destination.path.length===3&&typeof destination.path[1]==='number'&&Number.isSafeInteger(destination.path[1])&&destination.path[1]>=0&&
+    (destination.path[0]==='savings_account.rateSchedule'&&destination.path[1]<120&&
+      ['savings_account.rateSchedule.annualRate','savings_account.rateSchedule.limit','savings_account.rateSchedule.excessRate'].includes(String(destination.path[2]))||
+      (destination.path[0]==='savings_account.contributions'||destination.path[0]==='savings_account.withdrawals')&&destination.path[1]<600&&destination.path[2]===destination.path[0]+'.amount');
+  const indexed=accountSchedule||depositContractSchedule||nestedTaxBase||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt||alternative;
   if (destination.mode !== 'hypothesis' || !indexed&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
@@ -321,8 +332,9 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
-    const key=destination.path[nestedTaxBase?1:indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt?2:0] as string;
+    const key=destination.path[nestedTaxBase?1:accountSchedule||depositContractSchedule||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
+      accountSchedule&&(key==='savings_account.rateSchedule.limit'||key==='savings_account.rateSchedule.excessRate')?'explicit_savings_tier':
       indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':
        destination.executionKey==='exec:compute:fee:fee_tariff_bounded'&&key==='scenario.maximumFee'?'explicit_fee_cap_rubles':
        key==='scenario.yearDays'&&hasRecognitionDayBasisOwner(destination.executionKey)?'explicit_year_day_basis':undefined);

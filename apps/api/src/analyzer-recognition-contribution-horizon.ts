@@ -5,12 +5,12 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {bindRecognitionCalculatorQuery,proposeRecognitionSavingsHorizonCompletion,proveRecognitionSavingsHorizonSource} from './analyzer-recognition-calculator-binding.ts';
+import {bindRecognitionCalculatorQuery,proveGoalRateGap,proposeGoalRateCompletion,proposeRecognitionSavingsHorizonCompletion,proveRecognitionSavingsHorizonSource} from './analyzer-recognition-calculator-binding.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
 import {proposeRecognitionScalarAt} from './analyzer-recognition-literal.ts';
 import {isIssuedRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import {isRecognitionCheckpoint,recognitionCheckpointVersion,recognitionContributionHorizonEditVersion,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,recognitionCheckpointVersion,recognitionContributionHorizonEditVersion,savingsHorizonClarificationVersion,goalRateClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import {freezeRecognitionValue,recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
@@ -53,13 +53,14 @@ const origins=new WeakMap<object,Prior>();
  * readPublicationHead at their exact parent pin, not through historical search. */
 export function proveContributionOrigin(prior:Prior,source:RecognitionExtractionSource,budget:RecognitionWorkBudget,
  original?:Readonly<{prior:Prior;source:RecognitionExtractionSource}>){
- const b=prior.recordedBasis,expected=prior.expected;
+ const b=prior.recordedBasis,expected=prior.expected,owner=prior.stored.reply.answer.calculation?.kind;
+ if(owner!=='savings_goal'&&owner!=='goal_term')return null;
  const frame=(row:Prior,s:RecognitionExtractionSource)=>isIssuedRecognitionExtractionSource(s)&&s.frame.requestId===row.checkpoint.head&&
   s.frame.basisDigest===row.recordedBasisDigest&&s.frame.sourceDigest===row.recordedSourceDigest&&
   s.evidence.text.length===row.recordedSourceLength&&row.callState===undefined&&!row.hasDependencies;
- if(!frame(prior,source)||prior.stored.reply.answer.calculation?.kind!==cap.owner||prior.stored.reply.result.status!=='ok')return null;
+ if(!frame(prior,source)||prior.stored.reply.result.status!=='ok')return null;
  const n=prior.stored.staged.outcomes[0]?.nodes?.[0];
- if(!n?.parameters||n.operation!==cap.owner)return null;
+ if(!n?.parameters||n.operation!==owner)return null;
  if(!original){
   if(b.checkpointHead!==null||b.checkpointMac!==null||expected.clarificationTargetDigest||expected.clarificationProtocol)return null;
   const bound=bindRecognitionCalculatorQuery(source,b,budget);
@@ -68,16 +69,26 @@ export function proveContributionOrigin(prior:Prior,source:RecognitionExtraction
   const first=original.prior,firstBasis=first.recordedBasis;
   const pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
   if(!isRecognitionCheckpoint(pin)||!same(first.checkpoint,pin)||!frame(first,original.source)||!scopesAgree(firstBasis,b)||
-    firstBasis.checkpointHead!==null||firstBasis.checkpointMac!==null||expected.clarificationProtocol!==savingsHorizonClarificationVersion||
+    firstBasis.checkpointHead!==null||firstBasis.checkpointMac!==null||(expected.clarificationProtocol!==savingsHorizonClarificationVersion&&expected.clarificationProtocol!==goalRateClarificationVersion)||
     b.clarificationProtocol!==expected.clarificationProtocol||expected.clarificationTargetDigest!==b.clarificationTargetDigest||
     first.stored.reply.result.status!=='planless'||first.stored.reply.answer.mode!=='clarification')return null;
-  const gap=first.stored.staged.outcomes[0]?.pendingClarification,proved=proveRecognitionSavingsHorizonSource(original.source,firstBasis,budget);
-  if(gap?.version!==savingsHorizonClarificationVersion||proved.status!=='savings_horizon_source_proof'||
-    !same(gap,{version:savingsHorizonClarificationVersion,...proved.proof})||recognitionDigest(gap)!==b.clarificationTargetDigest)return null;
-  const reply=proposeRecognitionSavingsHorizonCompletion(gap,first.recordedSourceLength,source,b,budget);
-  if(reply.status!=='completion_proposed'||!same(reply.completion.node,n))return null;
+  const gap=first.stored.staged.outcomes[0]?.pendingClarification;
+  if(gap?.version!==expected.clarificationProtocol||recognitionDigest(gap)!==b.clarificationTargetDigest)return null;
+  if(gap.version===goalRateClarificationVersion){
+   // Rate is the user's recognized same-value annual declaration, not a
+   // market quote or a value from the rendered result. Reprove the whole
+   // original incomplete task and exact confirmation in their recorded scopes.
+   if(gap.owner!==owner||!same(gap,proveGoalRateGap(original.source,firstBasis,budget)))return null;
+   const reply=proposeGoalRateCompletion(gap,first.recordedSourceLength,firstBasis,source,b,budget);
+   if(reply.status!=='completion_proposed'||!same(reply.completion.node,n))return null;
+  }else if(gap.version===savingsHorizonClarificationVersion&&owner==='savings_goal'){
+   const proved=proveRecognitionSavingsHorizonSource(original.source,firstBasis,budget);
+   if(proved.status!=='savings_horizon_source_proof'||!same(gap,{version:savingsHorizonClarificationVersion,...proved.proof}))return null;
+   const reply=proposeRecognitionSavingsHorizonCompletion(gap,first.recordedSourceLength,source,b,budget);
+   if(reply.status!=='completion_proposed'||!same(reply.completion.node,n))return null;
+  }else return null;
  }
- const origin=Object.freeze({pin:prior.checkpoint,planDigest:prior.stored.staged.planDigest,parameters:n.parameters});
+ const origin=Object.freeze({owner,pin:prior.checkpoint,planDigest:prior.stored.staged.planDigest,parameters:n.parameters});
  origins.set(origin,prior);return origin;
 }
 export type ContributionOrigin=NonNullable<ReturnType<typeof proveContributionOrigin>>;

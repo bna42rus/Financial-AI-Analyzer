@@ -1,3 +1,5 @@
+import {recognitionApplicationRelationSelectionView} from './analyzer-recognition-read-contract.ts';
+import type {RelationSelectionKind} from './analyzer-recognition-relation-selection-source.ts';
 import {isCataloguePreviewVersion,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
 import {currentFormulaMoneyPublication} from './analyzer-recognition-formula-publication-policy.ts';
 import {cadenceInvariantDepositRate,stagedSectionDeposit,unspecifiedArchivedSectionDeposit} from './analyzer-recognition-section-deposit-cadence.ts';
@@ -285,7 +287,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
    ...(expected.protectedLedgerView?{protectedLedgerView:expected.protectedLedgerView}:{}),
    ...(expected.protectedComparisonProfile?{protectedComparisonProfile:expected.protectedComparisonProfile}:{}),
-   ...(expected.clarificationFreshCalculator?{clarificationFreshCalculator:expected.clarificationFreshCalculator}:{}),
+   ...(expected.clarificationFreshCalculator?{clarificationFreshCalculator:expected.clarificationFreshCalculator,...(expected.clarificationFreshCalculatorFromOwner?{clarificationFreshCalculatorFromOwner:expected.clarificationFreshCalculatorFromOwner}:{})}:{}),
    ...(expected.protectedComparisonFreshTopic?{protectedComparisonFreshTopic:expected.protectedComparisonFreshTopic}:{}),
    ...(hasTerms&&expected.loanTermsTargetDigest?{clarificationProtocol:expected.loanTermsVersion!,clarificationTargetDigest:expected.loanTermsTargetDigest}:{}),
    ...(publication&&expected.clarificationTargetDigest?{clarificationTargetDigest:expected.clarificationTargetDigest}:{}),
@@ -676,11 +678,11 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   if(row.expected.clarificationFreshCalculator){
    const b=recognitionWorkBudget(performance.now()+2000,()=>performance.now());
-   const {bindRecognitionCalculatorNewTopic}=await import('./analyzer-recognition-calculator-binding.ts');
+   const {bindRecognitionFreshAfterClarification}=await import('./analyzer-recognition-calculator-binding.ts');
    const exact=issueRecognitionCatalogSource(recordedFrame,row.request.body.text,await yandexCatalogWithNameEvidence(db,userId),b);
    if(exact.status!=='issued')return fail('AI_STATE_CHANGED');
    try{
-    const proof=bindRecognitionCalculatorNewTopic(exact.source,recordedBasis,b);
+    const proof=bindRecognitionFreshAfterClarification(exact.source,recordedBasis,b);
     if(proof.status!=='proven'||checked.calls.length||checked.route||hasDependencies||stored.reply.result.understandingCalls!==0||stored.reply.result.status!=='ok'||
      !stored.staged.planDigest||stored.staged.execution?.status!=='ok'||stored.reply.answer.mode!=='deterministic'||
      !isDeepStrictEqual(stored.staged.outcomes,[{id:'request',status:'semantic_ready',nodes:[proof.node]}])||stored.reply.answer.calculation?.kind!==proof.node.operation)return fail('AI_STATE_CHANGED');
@@ -718,7 +720,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   if(termsOpen)loanTermsParents.set(verified,{gap:termsOpen,digest:recognitionDigest(termsOpen),basis:recordedBasis,
     text:row.request.body.text,checkpoint:authenticated.checkpoint});
-  if(stored.reply.answer.calculation?.kind==='savings_goal'||stored.staged.outcomes[0]?.pendingClarification?.version===savingsHorizonClarificationVersion)
+  if(stored.reply.answer.calculation?.kind==='savings_goal'||stored.reply.answer.calculation?.kind==='goal_term'||stored.staged.outcomes[0]?.pendingClarification?.version===savingsHorizonClarificationVersion||
+   stored.staged.outcomes[0]?.pendingClarification?.version===goalRateClarificationVersion)
    contributionSources.set(verified,{frame:recordedFrame,text:row.request.body.text});
   if(savedEdit)editSources.set(verified,{receipt:savedEdit,text:row.request.body.text});
   if(stored.reply.answer.calculation?.kind==='loan'&&stored.staged.execution?.status==='ok')
@@ -1368,6 +1371,41 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    return fresh;
   }finally{retireRecognitionExtractionSource(opened.source);}
  };
+ /** Nominal relation-only operand grant. A protected display digest is not
+  * a selectable physical population; reopen its actual scope, current session,
+  * identity and archive and compare the entire signed receipt before issuing. */
+ const readApplicationRelationSelection=async(db:PoolClient,pin:RecognitionCheckpoint,authorize:(c:PoolClient)=>Promise<void>,expectedKind:RelationSelectionKind)=>{
+  const live=()=>deterministic&&applicationComparison()&&isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust);
+  if(!live()||!calendarTrust||!isRecognitionCheckpoint(pin)||(expectedKind!=='purchase_refund'&&expectedKind!=='bank_transfer'))return null;
+  const {nextPublicationSessionGuard}=await import('./analyzer-next-session-latch.ts');
+  const session=nextPublicationSessionGuard(authorize,userId);if(!session)return null;
+  await authorize(db);await session(db);
+  const scopeRow=(await db.query(`SELECT t.expected FROM finance.assistant_conversation a
+   JOIN finance.analyzer_chat c ON c.user_id=a.user_id AND c.id=a.chat_id AND c.epoch=a.chat_epoch
+   JOIN finance.analyzer_task_request t ON t.user_id=a.user_id
+   JOIN identity.security_state s ON s.user_id=a.user_id
+   JOIN finance.workspace w ON w.user_id=a.user_id AND w.generation=a.generation
+   JOIN finance.assistant_profile p ON p.user_id=a.user_id
+   WHERE a.user_id=nullif(current_setting('app.user_id',true),'') AND a.user_id=$1 AND a.chat_id=$2 AND a.chat_epoch=$3 AND a.generation=$4
+    AND a.conversation=$5::jsonb AND (t.chat_id,t.chat_epoch,t.generation)=(a.chat_id,a.chat_epoch,a.generation) AND t.id=$6
+    AND t.state='completed' AND t.execution_token IS NULL AND t.execution_until IS NULL
+    AND t.expected->>'dataRevision'=w.revision::text AND t.expected->>'accessRevision'=s.epoch::text
+    AND t.expected->>'erasureRevision'=c.erasure_revision::text AND t.expected->>'timezone'=p.timezone
+    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel x WHERE (x.user_id,x.request_id)=(t.user_id,t.id))
+   FOR SHARE OF a,c,t,s,w,p`,[userId,scope.chatId,scope.chatEpoch,scope.generation,JSON.stringify(pin),pin.head])).rows[0];
+  if(!scopeRow||scopeRow.expected.protectedLedgerView!==recognitionApplicationRelationSelectionView||
+   scopeRow.expected.protectedComparisonProfile!==recognitionUnifiedProtectedComparisonProfile||!validProtectedLedgerViewExpected(scopeRow.expected))return null;
+  const prior=await readPublicationHead(db,pin),saved=prior&&protectedLedgerSources.get(prior);
+  if(!prior||!saved||!isAuthenticatedRecognitionPublication(prior)||!isDeepStrictEqual(prior.expected,scopeRow.expected)||
+   saved.receipt.version!=='cashneuro-recognition-protected-ledger-view/10'||saved.receipt.view!==recognitionApplicationRelationSelectionView||
+   prior.stored.reply.result.status!=='planless'||prior.stored.reply.result.understandingCalls!==0||prior.callState)return null;
+  const fresh=await revalidateProtectedLedgerView(db,prior,{workspace:{revision:prior.expected.dataRevision},accessRevision:prior.expected.accessRevision,
+   erasureRevision:prior.expected.erasureRevision,timezone:prior.expected.timezone},recognitionWorkBudget(performance.now()+5000,()=>performance.now()));
+  const selection=fresh.relationSelection;
+  if(!selection||selection.kind!==expectedKind||recognitionDigest(selection.selected)!==selection.populationDigest||
+   recognitionDigest(selection.dependencies)!==prior.transactionDependencyDigest||recognitionDigest(selection.statementFiles)!==prior.statementDependencyDigest||!live())return null;
+  await session(db);return live()?selection:null;
+ };
  const protectedLedgerViewAnswer=async(db:PoolClient,active:RecognitionCheckpoint,verified:Verified,now:DisclosureState)=>{
   // Generic protected disclosure remains head-only; the fresh-topic gate
   // below uses only a true/no-answer authorization, never this projection.
@@ -1522,9 +1560,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  // parent may be opened only at its authenticated immediate pin; no history scan.
  const contributionOrigin=async(db:PoolClient,prior:Verified,budget:Budget)=>{
   const raw=contributionSources.get(prior);
-  if(!raw||prior.stored.reply.answer.calculation?.kind!=='savings_goal')return null;
+  if(!raw||!['savings_goal','goal_term'].includes(prior.stored.reply.answer.calculation?.kind??''))return null;
   let root:Verified|null=null;
-  if(prior.expected.clarificationProtocol===savingsHorizonClarificationVersion){
+  if(prior.expected.clarificationProtocol===savingsHorizonClarificationVersion||prior.expected.clarificationProtocol===goalRateClarificationVersion){
    const b=prior.recordedBasis,pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
    if(!isRecognitionCheckpoint(pin)||pin.head===prior.checkpoint.head)return null;
    root=await readAtCheckpoint(db,pin,false,false);
@@ -1835,5 +1873,5 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(e){close();throw e;}
   close();return null;
  };
- return {readApplicationOperationSelection,contributionOrigin,recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ return {readApplicationRelationSelection,readApplicationOperationSelection,contributionOrigin,recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }
