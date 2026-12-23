@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {offerStatedCalculatorIntent,bindRecognitionCalculatorQuery,admitStatedCalculatorIntent} from '../src/analyzer-recognition-calculator-binding.ts';
+import {statedSingletonOutputBound} from '../src/analyzer-recognition-stated-application.ts';
+import {recognitionExecutionKey,projectRecognition} from '../src/analyzer-recognition-catalogue.ts';
+import {invokeRecognitionCalculator} from '../src/analyzer-recognition-calculators.ts';
+import {issueRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
+import {partitionRecognitionQuotedReply} from '../src/analyzer-recognition-cases.ts';
+import {recognitionDigest,recognitionWire,type JsonObject} from '../src/analyzer-recognition-wire.ts';
+import {recognitionContract,prepareRecognitionDispatch,type RecognitionCertificate} from '../src/analyzer-recognition-dispatch.ts';
+import {declaredExamples,declaredReplies,olderScalarExamples} from './recognition-declared-finance-examples.ts';
+const budget=()=>recognitionWorkBudget(1000,()=>0,65_536),base={registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash,globalRevision:0,globalScope:'unfiltered',globalSnapshotDigest:'a'.repeat(64),checkpointHead:null,checkpointMac:null};
+function extract(text:string){const frame={requestId:'declared-single',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(base)};
+ const r=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());assert.equal(r.status,'issued');return r.source;}
+const cert:RecognitionCertificate={contract:recognitionContract,primaryProfileId:'local',revision:'local',deploymentScope:'test',provider:'cloud',
+ endpoint:'https://foundation-models.api.cloud.ru/v1/chat/completions',model:'unconnected-test',counterId:'fixture',templateHash:'single-layout',maxRequestBytes:262144,pathMaxRequestBytes:262144,contextLimit:8000,outputLimit:2048,p95Ms:25,timeoutMs:800,features:[],price:{currency:'RUB',version:'not-paid',inputRubPerMillion:'1',outputRubPerMillion:'1'}};
+const ports={now:()=>1,current:async()=>true,countTokens:async(_b:string,wireDigest:string)=>({wireDigest,model:cert.model,method:'exact' as const,counterId:cert.counterId,templateHash:cert.templateHash,inputBound:550})};
+function clause(text:string){return text.replace(/^(?:Посчитай|Вычисли|Рассчитай) /u,'');}
+async function run(text:string,task:JsonObject){
+ const s=extract(text);assert.equal(offerStatedCalculatorIntent(s,base,budget()),null);
+ const o=offerStatedCalculatorIntent(s,base,budget(),true);assert.ok(o,text);assert.equal(o.version,'cashneuro-stated-calculator-intent/2');
+ const maxOutputTokens=statedSingletonOutputBound(o,s);assert.ok(maxOutputTokens);
+ const body=JSON.stringify({tasks:[task]});assert.ok(Buffer.byteLength(body)<=maxOutputTokens);
+ const qb={...s.frame,contextDigest:recognitionDigest([])},p=projectRecognition({candidates:[o.candidate],complete:true},qb,[],cert.maxRequestBytes);
+ assert.equal(p.status,'projection_ready');
+ const q=await prepareRecognitionDispatch({original:text,context:[],projection:p.projection,basis:qb,deploymentScope:'test',primaryProfileId:cert.primaryProfileId,requiredFeatures:[],maxOutputTokens,deadline:13000,tailMs:2000},cert,ports);
+ assert.equal(q.status,'ready');assert.equal(JSON.parse(JSON.parse(q.quote.body).messages[1].content).original,text);
+ const decoded=partitionRecognitionQuotedReply(body,q.quote,p.projection,budget(),()=>o.owner),result=admitStatedCalculatorIntent(o,decoded,p.projection,s,base,budget());
+ assert.equal(admitStatedCalculatorIntent(o,decoded,p.projection,s,base,budget()),null);return result;
+}
+for(const [owner,text] of [...declaredExamples,...olderScalarExamples])test('single declared C07 preserves complete source and native calculation: '+owner,async()=>{
+ const literal=bindRecognitionCalculatorQuery(extract(text),base,budget());assert.equal(literal.status,'proven');
+ assert.equal(offerStatedCalculatorIntent(extract(text),base,budget(),true),null);
+ for(const original of [clause(text)+'. Что получится?','Какой будет итог? '+clause(text)]){
+  const task=Object.hasOwn(declaredReplies,owner)?(declaredReplies as unknown as Record<string,JsonObject>)[owner]!:literal.expectedTask;
+  const proved=await run(original,task);assert.ok(proved,owner);
+  assert.equal(proved.node.operation,owner);assert.equal(proved.node.proof,'model_only');assert.deepEqual(proved.node.parameters,literal.node.parameters);
+  assert.deepEqual(invokeRecognitionCalculator(recognitionExecutionKey(proved.node),proved.node.variant!,proved.node.parameters!,budget()),
+   invokeRecognitionCalculator(recognitionExecutionKey(literal.node),literal.node.variant!,literal.node.parameters!,budget()));
+ }
+});
+test('single version does not dispatch when stated conditions incomplete, dependent, mixed, quoted or historical',async()=>{
+ const t=clause(declaredExamples.find(x=>x[0]==='credit_holiday')![1]);
+ for(const malformed of [t.replace('12% годовых','12% в месяц'),t.replace('новый срок после каникул: 12 месяцев','новый срок после каникул: из прошлого расчета'),t.replace('без погашения тела в период каникул; ',''),t.replace('присоединить проценты к долгу','«присоединить проценты к долгу»'),t+'. Что получится?; отдельно: Посчитай 15% от 2847 рублей'])assert.equal(offerStatedCalculatorIntent(extract(malformed+'. Что получится?'),base,budget(),true),null);
+ const correct=t+'. Что получится?',forged={...declaredReplies.credit_holiday,parameters:{...declaredReplies.credit_holiday.parameters,'loan.holidayMonths':'3'}} as JsonObject;
+ assert.equal(await run(correct,forged),null);
+ const source=extract(correct);assert.equal(offerStatedCalculatorIntent(source,{...base,checkpointHead:'other'},budget(),true),null);
+});
+import {starterCategories} from '../../../packages/finance-core/src/starter.ts';
+import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
+test('new singleton permits only exact manual finance wording, not a homonymous account or a category lookup',()=>{
+ const stock=Object.entries(starterCategories).flatMap(([role,groups])=>groups.flatMap((group,i)=>group.map((name,j)=>({role,name,id:role+':'+i+':'+j,parentId:j?role+':'+i+':0':null}))));
+ function src(original:string,account:string|null){
+  const accounts=account?[{id:'secret-single-account-test',name:account}]:[];
+  const x=issueRecognitionCatalogSource({requestId:'stock-single',sourceDigest:recognitionDigest(original),basisDigest:recognitionDigest(base)},original,
+   {catalog:{accounts,categories:stock,counterparties:[]},exactNames:{categories:new Set(stock.map(x=>x.id)),accounts:new Set(accounts.map(x=>x.id)),counterparties:new Set<string>()}},budget());
+  assert.equal(x.status,'issued');return x.source;
+ }
+ const source=clause(declaredExamples.find(x=>x[0]==='credit_holiday')![1])+'. Что получится?';
+ const s=src(source,null);assert.ok(s.evidence.lexical.some(e=>e.kind==='entity'&&s.evidence.text.slice(e.start,e.end)==='проценты'));
+ assert.equal(offerStatedCalculatorIntent(s,base,budget()),null);
+ assert.ok(offerStatedCalculatorIntent(s,base,budget(),true));
+ for(const name of ['Проценты','отсрочка'])assert.equal(offerStatedCalculatorIntent(src(source,name),base,budget(),true),null);
+ for(const text of [source.replace('присоединить проценты к долгу','проценты'),source.replace('присоединить проценты к долгу','присоединить «Проценты» к долгу'),source.replace('0 рублей.','0 рублей; из категории Проценты.')])
+  assert.equal(offerStatedCalculatorIntent(src(text,null),base,budget(),true),null);
+});

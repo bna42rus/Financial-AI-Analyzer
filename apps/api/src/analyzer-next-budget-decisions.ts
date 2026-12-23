@@ -57,7 +57,7 @@ export function compareCategoryBudget(input:BudgetComparison,env:Environment,dat
   values:{...(report.operations.length&&!uncertainClock(f)?{category_expense_fact:categoryFact}:{}),...(budgetRows.length&&!uncertainClock(actual.filter)?{budget_expense_fact:fact}:{})}};
 }
 type Planned={budget:Budget;window:ReturnType<typeof budgetWindow>;before:bigint;after:bigint;description:string[]};
-function planOne(b:Budget,applyFrom:'current'|'next',now:Date,data:Dataset,change:(before:bigint)=>bigint):Planned{
+function planOne(b:Budget,applyFrom:'current'|'next',now:Date,data:Dataset|undefined,change:(before:bigint)=>bigint):Planned{
  const today=calendarDay(now,b.definition.timezone),current=budgetWindow(b.definition.period,today);
  if(!b.enabled||b.dependencyStatus!=='ready'||current.through<today)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
  const effective=applyFrom==='next'?current.next:current.from;
@@ -67,15 +67,16 @@ function planOne(b:Budget,applyFrom:'current'|'next',now:Date,data:Dataset,chang
  const before=BigInt(raw),after=change(before);
  if(after<0n||after===before||after>9999999999999999n)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
  const description=['Бюджет «'+label(b)+'»: '+money(before)+' → '+money(after)+'.','Период применения: '+span(window)+'.'];
- if(applyFrom==='current'){
+ if(applyFrom==='current'&&data){
   const actual=calculateBudget(b,data.rows,data.catalog,today);
   if(!actual.indicator)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
   const next=budgetIndicator(actual.indicator.factMinor,after.toString());
   description.push('Сохранённый факт: '+money(actual.indicator.factMinor)+'. Остаток лимита до: '+money(actual.indicator.remainingMinor)+', после: '+money(next.remainingMinor)+'. Превышение после: '+money(next.overMinor)+'.');
- }else description.push('Будущие расходы неизвестны; показываю изменение лимита, а не прогноз факта.');
+ }else if(applyFrom==='current')description.push('По сохранённому плану: изменение лимита, без неподтверждённого факта расходов.');
+ else description.push('Будущие расходы неизвестны; показываю изменение лимита, а не прогноз факта.');
  return {budget:b,window,before,after,description};
 }
-export function budgetLimitProposal(change:BudgetLimitChange,budgets:Budget[],data:Dataset,now:Date,requestId:string):AssistantProposal{
+export function budgetLimitProposal(change:BudgetLimitChange,budgets:Budget[],data:Dataset|undefined,now:Date,requestId:string):AssistantProposal{
  const amount=BigInt(change.amountMinor);
  const item=(p:Planned)=>({kind:'set_budget_limit' as const,id:p.budget.id,limitMinor:p.after.toString(),applyFrom:change.applyFrom});
  if(change.kind==='reduce_budget_limit'){

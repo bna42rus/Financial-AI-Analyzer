@@ -1,3 +1,5 @@
+import {proveRecognitionNamedFormula} from './analyzer-recognition-named-formula-source.ts';
+import {proveRecognitionBonusGoalSource} from './analyzer-recognition-savings-schedule-source.ts';
 import {recognitionScalarFinancePolicy,ownsScalarFinanceTerms} from './analyzer-recognition-scalar-finance-policy.ts';
 import {isIssuedRecognitionIndependentSegment,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
 import {readCheckedStatedExtentRow,type CheckedStatedExtentRow} from './analyzer-recognition-stated-pair.ts';
@@ -7,7 +9,7 @@ import type {RecognitionProjection} from './analyzer-recognition-catalogue.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {proveRecognitionAllocationSource} from './analyzer-recognition-allocation-source.ts';
 import {proveRecognitionHypotheticalTaxSource} from './analyzer-recognition-tax-by-rules-source.ts';
-import { goalNetIncomeConfirmationWindowMs,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
+import { goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeConfirmationWindowMs,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
 import { calculatorRateBasisPoints, calculatorRublesMinor, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -50,8 +52,15 @@ type OriginalIntentOwner='deposit'|'savings_goal'|'goal_term';
 const registeredScalarOwners=Object.freeze(['loan_capacity','loan_term','reserve','cash_runway','refinance','fee_tariff','fee_tariff_bounded'] as const);
 type RegisteredScalarOwner=typeof registeredScalarOwners[number];
 const registeredScalarOwner=(k:string):k is RegisteredScalarOwner=>(registeredScalarOwners as readonly string[]).includes(k)&&!!recognitionScalarFinancePolicy(k);
-type IntentOwner=OriginalIntentOwner|RegisteredScalarOwner;
-type IntentPurpose='stated_hypothesis'|'registered_scalar_pair';
+// Explicit capability snapshot. Adding a calculator, a dictionary entry, or a finance
+// source at a later revision does not silently widen this installed interpreter.
+const declaredOwners=Object.freeze(['minimum_down_payment','secured_loan','affordability','income_stress','rent_increase',
+  'reserve_vacation_split','reserve_debt_compare','real_return','loan_budget','missed_payment_budget','daily_allowance',
+  'card_grace','card_loan_compare','credit_holiday','payoff_deadline','credit_or_save'] as const);
+type DeclaredOwner=typeof declaredOwners[number];
+const declaredOwner=(k:string):k is DeclaredOwner=>(declaredOwners as readonly string[]).includes(k)&&!!recognitionScalarFinancePolicy(k);
+type IntentOwner=OriginalIntentOwner|RegisteredScalarOwner|DeclaredOwner;
+type IntentPurpose='stated_hypothesis'|'registered_scalar_pair'|'declared_finance_pair'|'declared_finance_single';
 const selectedIntentOwner=(k:string):k is OriginalIntentOwner=>k==='deposit'||k==='savings_goal'||k==='goal_term';
 type DepositIntentDraftCapture=Readonly<{purpose?:IntentPurpose;parent?:RecognitionIndependentSegment;capture:(value:DepositIntentDraft)=>void}>;
 type DepositIntentDraft=Readonly<{owner:IntentOwner;semantic:RecognitionSemantic;parameters:JsonObject;obligations:readonly Obligation[]}>;
@@ -88,12 +97,14 @@ export type RecognitionSavingsHorizonSourceProof = Readonly<{
 }>;
 export type RecognitionSavingsHorizonClarification = RecognitionSavingsHorizonSourceProof &
   Readonly<{version:typeof savingsHorizonClarificationVersion}>;
-export type RecognitionPendingCalculatorClarification = GoalNetIncomeGap | RecognitionCalculatorClarification | RecognitionSavingsHorizonClarification | RecognitionLoanRateCadenceSourceProof;
+export type RecognitionPendingCalculatorClarification = GoalRateGap | GoalNetIncomeGap | RecognitionCalculatorClarification | RecognitionSavingsHorizonClarification | RecognitionLoanRateCadenceSourceProof;
 const savingsHorizonProofs=new WeakMap<RecognitionSavingsHorizonSourceProof,RecognitionExtractionSource>();
 const savingsHorizonBranches=new WeakMap<RecognitionSavingsHorizonSourceProof,Readonly<{source:RecognitionExtractionSource;segment:Segment}>>();
 const savingsHorizonGaps=new WeakMap<RecognitionSavingsHorizonClarification,RecognitionExtractionSource>();
 
 export function recognitionCalculatorClarificationPrompt(gap:RecognitionPendingCalculatorClarification) {
+  if(gap.version===goalRateClarificationVersion)return {code:goalRateClarificationNotice,
+    text:`За какой период указана ставка ${gap.rate.value.replace('.',',')}%? Если она годовая, напишите: «Ставка накоплений: ${gap.rate.value.replace('.',',')}% годовых». Без периода я не могу рассчитать цель.`};
   if(gap.version===goalNetIncomeClarificationVersion)return {code:goalNetIncomeClarificationNotice,
     text:'Указанный ежемесячный доход — на руки или до вычета налогов? Если сумма на руки, повторите её с подписью «Доход на руки» и единицей «рублей в месяц». Сумму до налогов я не считаю доступной для накоплений.'};
   if(gap.version===loanRateCadenceClarificationVersion)return {code:loanRateCadenceClarificationNotice,
@@ -294,7 +305,7 @@ function namedReportTotal(source:RecognitionExtractionSource,lex:readonly Lex[],
 }
 
 const loanKnown=new Set(['loan.principal','loan.months','loan.payment']);
-type LoanRateGap = Readonly<{key:typeof loanAnnualRate;roleSpan:Span;valueSpan:Span;unqualifiedRate:RecognitionUnqualifiedLoanRate}>;
+type LoanRateGap = Readonly<{key:typeof loanAnnualRate|'savings.annualRate';roleSpan:Span;valueSpan:Span;unqualifiedRate:RecognitionUnqualifiedLoanRate}>;
 type Assignment=Slot|LoanRateGap;
 const pendingLoanRate=(roleSpan:Span,valueSpan:Span,unqualifiedRate:RecognitionUnqualifiedLoanRate):LoanRateGap=>
   ({key:loanAnnualRate,roleSpan:{start:roleSpan.start,end:roleSpan.end},valueSpan,unqualifiedRate});
@@ -606,9 +617,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
   observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void,
   observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void,depositIntentDraft?:DepositIntentDraftCapture,
   extraScope?:Readonly<{kind:'goal-budget-income-basis';capture:(proof:RecognitionGoalBudgetIncomeDraftSource)=>void}|
-   {kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}|{kind:'deposit-frequency-guide'}>) {
+   {kind:'goal-rate-period';capture:(gap:GoalRateGap)=>void}|{kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}|{kind:'deposit-frequency-guide'}>) {
   const guideDepositFrequency=extraScope?.kind==='deposit-frequency-guide'&&!segment&&!newTopic&&!observeLoanRateGap&&!observePrincipalRef&&
     !observeLoanTermsDraft&&!depositIntentDraft&&(missingMode==='deposit-v1'||missingMode==='savings-horizon-writer');
+  const goalRateGap=extraScope?.kind==='goal-rate-period'?extraScope.capture:undefined;
   const observeGoalBudgetIncomeDraft=extraScope?.kind==='goal-budget-income-basis'?extraScope.capture:undefined;
   const ownsLoanComparison=extraScope?.kind==='owned-loan-comparison';
   const loanResult=extraScope?.kind==='loan-result'?extraScope.scope:undefined;
@@ -622,22 +634,38 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
      observePrincipalRef||observeLoanTermsDraft))return unresolved('unproved_deposit_intent_descriptor');
   if(newTopic&&(!isIssuedRecognitionNewTopic(newTopic,source)||!segment||segment.start!==newTopic.body.start||
      segment.end!==newTopic.body.end||missingMode!=='none'||observeLoanRateGap))return unresolved('unproved_new_topic');
-  if(observeGoalBudgetIncomeDraft&&(segment||newTopic||observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft||
+  if((observeGoalBudgetIncomeDraft||goalRateGap)&&(segment||newTopic||observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft||
      depositIntentDraft||missingMode!=='none'))return unresolved('unproved_goal_budget_draft_scope');
   try {
     const {evidence:e}=source,t=e.text;
     // The clarification requires stated input clauses, not questions or
     // a conditional/quoted premise whose numeric prefix might parse.
-    if(observeGoalBudgetIncomeDraft){
+    if(observeGoalBudgetIncomeDraft||goalRateGap){
       budget.tick(t.length+e.lexical.length);
       if(e.incomplete.length||e.lexical.some(x=>x.quoted||x.kind==='entity')||
         /[?¿՞؟⁇⁈⁉？!]/u.test(t))return unresolved('unproved_goal_budget_draft_scope');
     }
-    if(!observeGoalBudgetIncomeDraft && !observeLoanRateGap && !observePrincipalRef && !observeLoanTermsDraft && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
+    if(!goalRateGap&&!observeGoalBudgetIncomeDraft && !observeLoanRateGap && !observePrincipalRef && !observeLoanTermsDraft && !segment && (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')){
       if(!newTopic&&t.trimEnd().endsWith('?')){
         const percentage=bindPercentageRubResultQuestion(source,basis,budget);if(percentage)return percentage;
       }
+      // Independent, fresh whole-source inverse. The scanner owns target, indexed
+      // bonus flows, annual cadence and end-of-model-month timing. No cached
+      // plan or observed account balance may fill any opening term.
+      if(!newTopic&&e.lexical.some(x=>x.kind==='operation'&&x.key==='bonus_goal')){
+        const proof=proveRecognitionBonusGoalSource(source,basis,budget);
+        if(proof)return admitCalculatorSource(source,proof.semantic,proof.node,proof.obligations,budget)??unresolved('bonus_goal_coverage_unknown');
+      }
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
+      if(!newTopic&&basis.checkpointHead==null&&basis.checkpointMac==null&&basis.clarificationTargetDigest===undefined&&basis.clarificationProtocol===undefined){
+       const named=proveRecognitionNamedFormula(source,budget);
+       if(named){
+        const {leaf,surface,variant}=owners.get(named.owner)!;
+        const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:named.parameters}]}));
+        return admitCalculatorSource(source,semantic,{id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:named.parameters,
+          requestedOutputs:[recognitionResultKey]},named.obligations,budget)??unresolved('named_formula_coverage_unknown');
+       }
+      }
       const allocation=!newTopic?proveRecognitionAllocationSource(source,budget):null;
       if(allocation){
         const {leaf,surface,variant}=owners.get(allocation.owner)!;
@@ -690,7 +718,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(!!loanOption!==(ownsLoanComparison===true))return unresolved('unproved_loan_comparison_scope');
     // Only the original R17 partition may supply a native scalar-finance sibling. A copied range, dependent section,
     // reply, draft or ordinary edit cannot gain the standalone source rules by presenting the same coordinates.
-    const stagedScalar=depositIntentDraft?.purpose==='registered_scalar_pair'&&!!segment&&!!depositIntentDraft.parent&&
+    const declaredSingleDraft=depositIntentDraft?.purpose==='declared_finance_single'&&!depositIntentDraft.parent;
+    const declaredDraft=declaredSingleDraft||depositIntentDraft?.purpose==='declared_finance_pair';
+    const allowedDraftOwner=(k:string):k is RegisteredScalarOwner|DeclaredOwner=>registeredScalarOwner(k)||declaredDraft&&declaredOwner(k);
+    const stagedScalar=declaredSingleDraft||(declaredDraft||depositIntentDraft?.purpose==='registered_scalar_pair')&&!!segment&&!!depositIntentDraft.parent&&
       isIssuedRecognitionIndependentSegment(depositIntentDraft.parent,source)&&segment.start>=depositIntentDraft.parent.start&&segment.end<=depositIntentDraft.parent.end;
     const independentScalar=!!segment&&isIssuedRecognitionIndependentSegment(segment,source)&&!newTopic&&!loanOption&&!depositIntentDraft&&
       !extraScope&&!observeLoanTermsDraft&&!observeLoanRateGap&&!observePrincipalRef&&missingMode==='none';
@@ -703,7 +734,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     for(const entity of e.lexical){
       budget.tick();
       if(entity.kind!=='entity'||!overlap(body,entity))continue;
-      if(segment&&(!independentScalar||!isRecognitionCatalogExpenseLabel(source,entity,budget))||!isRecognitionCatalogFlowCategory(source,entity,budget)&&!isRecognitionCatalogExpenseLabel(source,entity,budget))
+      const allowedStatedShadow=declaredDraft&&stagedScalar&&publicFinanceHomonym(source,entity,budget);
+      if(segment&&!allowedStatedShadow&&(!independentScalar||!isRecognitionCatalogExpenseLabel(source,entity,budget))||!isRecognitionCatalogFlowCategory(source,entity,budget)&&!isRecognitionCatalogExpenseLabel(source,entity,budget))
         return unresolved('ambiguous_source');
       // Two identities at one spelling are not a single category homonym.
       const extentKey=entity.start+':'+entity.end;
@@ -759,7 +791,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||x.owner===insuranceOwner||stagedScalar&&registeredScalarOwner(x.owner))&&
+    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||x.owner===insuranceOwner||stagedScalar&&allowedDraftOwner(x.owner))&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[], unqualifiedDepositFrequency:Span[]=[];
@@ -789,7 +821,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       if(proportional.status!=='operands_proved')return proportional;
       owner='percentage';head=proportional.head;bound.push(...proportional.bound);
     }
-    if(depositIntentDraft&&((stagedScalar?!(selectedIntentOwner(owner)||registeredScalarOwner(owner)):depositIntentDraft.purpose==='stated_hypothesis'?!selectedIntentOwner(owner):owner!=='deposit')||named.size!==1||!/^\s*:/u.test(t.slice(head.end,after.end))))
+    if(depositIntentDraft&&((stagedScalar?!(selectedIntentOwner(owner)||allowedDraftOwner(owner)):depositIntentDraft.purpose==='stated_hypothesis'?!selectedIntentOwner(owner):owner!=='deposit')||named.size!==1||!/^\s*:/u.test(t.slice(head.end,after.end))))
       return unresolved('unproved_named_deposit_terms');
     const meta=owners.get(owner)!;
     if(observeGoalBudgetIncomeDraft&&(owner!==goalBudget||meta.variant!=='registered'||named.size!==1||
@@ -812,7 +844,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       proveRecognitionLoanPrepaymentsField(source,prepaymentField,budget):null;
     if(prepaymentField&&!prepayments)return unresolved('unproved_loan_prepayment_input');
     const scalarFinance=recognitionScalarFinancePolicy(owner);
-    if(segment&&categoryShadow&&(!independentScalar||!feeOwner(owner)))return unresolved('ambiguous_source');
+    if(segment&&categoryShadow&&!(declaredDraft&&stagedScalar&&(declaredSingleDraft?allowedDraftOwner(owner):declaredOwner(owner)))&&(!independentScalar||!feeOwner(owner)))return unresolved('ambiguous_source');
     if(scalarFinance&&(!first&&!feeOwner(owner)&&!stagedScalar||segment&&!independentScalar&&!stagedScalar||newTopic||named.size!==1||meta.variant!=='registered'||terminal==='?'||
       !/^\s*:/u.test(t.slice(head.end,after.end))))return unresolved('registered_finance_requires_explicit_hypothetical_terms');
     let explicitPremise:Span|undefined;
@@ -994,7 +1026,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
               owner==='deposit'&&shortProductFields&&m.key==='deposit.monthlyAddition'?{cadenceRoleSpan:m}:{})},budget,rhs,
             observeLoanRateGap&&owner==='loan'&&m.key===loanAnnualRate&&
             !lex.some(x=>x.kind==='unit'&&(x.key==='percent_per_year'||x.key==='percent_per_month')&&overlap(m,x))?
-              unknown=>options.push(pendingLoanRate(m,rhs,unknown)):undefined);
+              unknown=>options.push(pendingLoanRate(m,rhs,unknown)):goalRateGap&&(owner===savingsGoal||owner===goalTerm)&&m.key==='savings.annualRate'&&
+             !lex.some(x=>x.kind==='unit'&&(x.key==='percent_per_year'||x.key==='percent_per_month')&&overlap(m,x))?
+              unknown=>options.push({...pendingLoanRate(m,rhs,unknown),key:'savings.annualRate'}):undefined);
           // The registry unit is a destination, not evidence that the
           // author stated RUB. Each insurance amount must own its actual unit.
           if(namedInsurance&&(val.status!=='scalar_proposal'||val.sourceUnit!=='RUB'))
@@ -1061,6 +1095,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         owner==='payoff_deadline'?additionalPremises.get('monthly_calendar'):undefined];
       const owned=bound.find(x=>x.key===budgetIncome&&x.sourceUnit==='money_per_month')?.roleSpan;
       if(catalogShadows.some(e=>{
+        // In /3 an allowed public catalogue homonym may be part of an exact
+        // source-policy premise, never an identity, private name or free-form value.
+        if(declaredDraft&&stagedScalar&&(declaredSingleDraft?allowedDraftOwner(owner):declaredOwner(owner))&&publicFinanceHomonym(source,e,budget)&&
+           [...additionalPremises.values()].some(s=>e.start>=s.start&&e.end<=s.end&&(e.start>s.start||e.end<s.end)))return false;
         const strictInterest=interestSpans.some(s=>s&&e.start>=s.start&&e.end<=s.end&&
           (e.start>s.start||e.end<s.end)&&(e.start===s.start||ws.test(t[e.start-1]!))&&(e.end===s.end||ws.test(t[e.end]!)));
         if((strictInterest||extents.some(s=>e.end===s.end&&e.start>s.start&&ws.test(t[e.start-1]!)))&&
@@ -1108,6 +1146,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         (x.key!=='savings.annualRate'||x.sourceUnit==='percent_per_year')&&
         (x.key!==budgetExpenses&&x.key!==budgetCommitments||x.sourceUnit==='money_per_month'));
     if(observeGoalBudgetIncomeDraft&&!designBudgetIncomeBasis)return unresolved('not_one_unknown_budget_income_basis');
+    const goalFamily=owner===savingsGoal||owner===goalTerm?owner:null;
+    const designGoalRate=!!goalRateGap&&!!goalFamily&&loanRate?.key==='savings.annualRate'&&missing.length===1&&gapKey===loanRate.key&&
+      bound.length===3&&bound.every(x=>goalRateKnown(goalFamily).includes(x.key)&&
+        (x.key==='savings.months'?x.sourceUnit==='month'&&!x.normalization:x.key==='savings.monthlyAddition'?
+         x.sourceUnit==='money_per_month'&&!x.normalization||x.sourceUnit==='RUB'&&x.normalization==='explicit_goal_month_cadence_from_role_label':x.sourceUnit==='RUB'&&!x.normalization));
+    if(goalRateGap&&!designGoalRate)return unresolved('not_one_missing_goal_rate_period');
     const designLoanCadence=!!observeLoanRateGap&&(!segment||!!first)&&owner==='loan'&&!!loanRate&&
       missing.length===1&&gapKey===loanAnnualRate&&bound.length===loanKnown.size&&bound.every(x=>loanKnown.has(x.key));
     if(observeLoanRateGap&&!designLoanCadence)return unresolved('not_one_missing_loan_rate_cadence');
@@ -1126,7 +1170,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       bound.every(x=>savingsHorizonKnown.has(x.key)&&!x.normalization);
     // C06 v1 is still deposit-only and cannot carry the separate
     // decimal-year provenance. Savings horizon uses a distinct draft version.
-    if(missing.length&&!designDepositFrequency&&!designBudgetIncomeBasis&&!designSavingsHorizon&&!designLoanCadence&&!designPrincipalRef&&!designLoanTerms&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
+    if(missing.length&&!designGoalRate&&!designDepositFrequency&&!designBudgetIncomeBasis&&!designSavingsHorizon&&!designLoanCadence&&!designPrincipalRef&&!designLoanTerms&&(missingMode!=='deposit-v1'&&missingMode!=='savings-horizon-writer'||segment||!first||owner!=='deposit'||missing.length!==1||
         !gapKey||!firstGapKeys.has(gapKey)||bound.some(x=>!firstGapDraftFields.has(x.key)||
           x.normalization===exactDecimalYearTermPolicy)))
       return unresolved('missing_calculator_role');
@@ -1231,6 +1275,15 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       observePrincipalRef!(proof);
       return unresolved('loan_principal_requires_result');
     }
+    if(designGoalRate&&goalFamily&&goalRateGap&&loanRate){
+      const schema=missing[0]?.[1].members[0]?.schema,draft=semantic.tasks[0]!;
+      if(meta.variant!=='registered'||schema?.role!=='savings.annualRate'||schema.type!=='percentage'||schema.unit!=='percent_per_year'||schema.cadence!=='year'||
+        !verifyCalculatorSourceClaims(draft,obligations,source,budget)||!recognitionHypotheticalClarificationScope(basis))return unresolved('invalid_goal_rate_target');
+      const gap:GoalRateGap=freezeRecognitionValue({version:goalRateClarificationVersion,frame:source.frame,owner:goalFamily,executionKey:meta.key,variant:'registered',
+        path:['savings.annualRate'],destinationUnit:'percent_per_year',descriptorDigest:recognitionDigest(schema),draft,obligations,
+        rate:{...loanRate.unqualifiedRate,occurrence:'calculator:savings.annualRate',spans:{...loanRate.unqualifiedRate.spans,role:loanRate.roleSpan}}});
+      goalRateGaps.set(gap,source);goalRateGap(gap);return unresolved('savings_rate_period_unproved');
+    }
     if(designLoanCadence&&loanRate){
       const schema=missing[0]?.[1].members[0]?.schema;
       if(meta.variant!=='registered'||schema?.role!==loanAnnualRate||schema.type!=='percentage'||
@@ -1302,7 +1355,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       return unresolved('payoff_deadline_before_first_payment');
     parseCalculatorInput({kind:owner,...native});
     if(depositIntentDraft){
-      if(!(selectedIntentOwner(owner)||stagedScalar&&registeredScalarOwner(owner))||meta.variant!=='registered'||bound.some(x=>(x.key==='deposit.annualRate'||x.key==='savings.annualRate')&&x.sourceUnit!=='percent_per_year'||
+      if(!(selectedIntentOwner(owner)||stagedScalar&&allowedDraftOwner(owner))||meta.variant!=='registered'||bound.some(x=>(x.key==='deposit.annualRate'||x.key==='savings.annualRate')&&x.sourceUnit!=='percent_per_year'||
          (x.key==='savings.target'||x.key==='savings.initialCapital')&&x.sourceUnit!=='RUB'||
          x.key==='savings.months'&&x.sourceUnit!=='month'||
          x.key==='savings.monthlyAddition'&&!['RUB','money_per_month'].includes(x.sourceUnit??'')||
@@ -1444,6 +1497,14 @@ const depositOutcomeQuestion=/^(?:и )?(?:(?:что (?:же )?(?:получит�
 
 /** Source-only offer. Never issues an executable node before a registered
  * model interpretation, never cuts/replaces the original model input. */
+// No catalogue name or ID is projected. Only a fixed public financial word
+// may survive the preliminary veto; below the complete typed label/known
+// premise must independently account for its exact span.
+function publicFinanceHomonym(source:RecognitionExtractionSource,e:Lex,budget:RecognitionWorkBudget){
+ const word=labelFold(source.evidence.text.slice(e.start,e.end));
+ return word==='зарплата'?isRecognitionCatalogFlowCategory(source,e,budget,'income'):
+   /^(?:комисси[яиюй]|проценты|аренда)$/u.test(word)&&isRecognitionCatalogExpenseLabel(source,e,budget);
+}
 function statedHypothesisPremises(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,purpose?:IntentPurpose,segment?:RecognitionIndependentSegment){
  if(segment&&!isIssuedRecognitionIndependentSegment(segment,source)||!isIssuedRecognitionExtractionSource(source)||depositSourcesAlreadyOffered.has(source)||source.frame.basisDigest!==recognitionDigest(basis)||
     ['checkpointHead','checkpointMac'].some(k=>basis[k]!==null)||
@@ -1456,7 +1517,7 @@ function statedHypothesisPremises(source:RecognitionExtractionSource,basis:JsonO
   // An unrelated proved native clause can mention an actual catalogue homonym.
   // Never send that clause. Every interpreted extent independently prohibits private names;
   // when both are interpreted, this accounts for the complete original on the wire.
-  if(lexical.some(x=>(!segment||overlap(extent,x))&&(x.quoted||x.kind==='entity')))return null;
+  if(lexical.some(x=>(!segment||overlap(extent,x))&&(x.quoted||x.kind==='entity'&&!((purpose==='declared_finance_pair'&&segment||purpose==='declared_finance_single'&&!segment)&&publicFinanceHomonym(source,x,budget)))))return null;
   const candidates=[...text.slice(extent.start,extent.end).matchAll(/[.;][ \u00a0\u202f]+/gu)].flatMap(m=>{
    const mark=extent.start+m.index!,question={start:mark+m[0].length,end:extent.end};
    if(!depositOutcomeQuestion.test(labelFold(text.slice(question.start,question.end))))return [];
@@ -1485,7 +1546,7 @@ function statedHypothesisPremises(source:RecognitionExtractionSource,basis:JsonO
   if(/[?¿՞؟⁇⁈⁉？]/u.test(text.slice(pick.extent.start,pick.extent.end)))return null;
   let draft:DepositIntentDraft|undefined;
   bindCalculatorSource(source,basis,budget,{...pick.extent,id:'calculator'},'none',undefined,undefined,undefined,undefined,
-    {...(purpose?{purpose}:{}),...(purpose==='registered_scalar_pair'?{parent:segment}:{}),capture:value=>{draft=value;}});
+    {...(purpose?{purpose}:{}),...(purpose==='registered_scalar_pair'||purpose==='declared_finance_pair'?{parent:segment}:{}),capture:value=>{draft=value;}});
   return draft?{draft,question:pick.question}:null;
  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
 }
@@ -1560,24 +1621,33 @@ function admitStatedCandidate(draft:DepositIntentDraft,question:Span,decoded:Rec
 
 /** A separate nominal authority from the old deposit-only rehearsal and from the public glossary.
  * Issuing an offer does not authorize dispatch; admission does not authorize cost or publication. */
-export type StatedCalculatorIntent=Readonly<{version:'cashneuro-stated-calculator-intent/1';frame:RecognitionSourceFrame;owner:IntentOwner;candidate:string}>;
+export type StatedCalculatorIntent=Readonly<{version:'cashneuro-stated-calculator-intent/1'|'cashneuro-stated-calculator-intent/2';frame:RecognitionSourceFrame;owner:IntentOwner;candidate:string}>;
 const statedOffers=new WeakMap<StatedCalculatorIntent,{source:RecognitionExtractionSource;draft:DepositIntentDraft;question:Span}>();
-export function offerStatedCalculatorIntent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+export function offerStatedCalculatorIntent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,declared=false){
  if(basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis))return null;
- const proof=statedHypothesisPremises(source,basis,budget,'stated_hypothesis');if(!proof)return null;
+ // Preserve original source offer exactly; the new singleton must not send
+ // a deterministic query or an unproved split to a paid interpreter.
+ if(declared&&bindRecognitionCalculatorQuery(source,basis,budget).status!=='unresolved')return null;
+ const proof=statedHypothesisPremises(source,basis,budget,declared?'declared_finance_single':'stated_hypothesis');if(!proof)return null;
  const {owner}=proof.draft;
- const offer:StatedCalculatorIntent=freezeRecognitionValue({version:'cashneuro-stated-calculator-intent/1',frame:source.frame,owner,candidate:'calc:'+owner});
+ const offer:StatedCalculatorIntent=freezeRecognitionValue({version:declared?'cashneuro-stated-calculator-intent/2':'cashneuro-stated-calculator-intent/1',frame:source.frame,owner,candidate:'calc:'+owner});
  statedOffers.set(offer,{source,...proof});depositSourcesAlreadyOffered.add(source);return offer;
 }
 /** An independent extent only; no singleton quotation/dispatch or C10 is
  * authorized by this source-only handle. A bare {start,end} is not a slice. */
 export type StatedIntentExtent=Readonly<{id:string;owner:IntentOwner;candidate:string;frame:RecognitionSourceFrame}>;
 const statedExtents=new WeakMap<StatedIntentExtent,{source:RecognitionExtractionSource;segment:RecognitionIndependentSegment;draft:DepositIntentDraft;question:Span}>();
-export function proveStatedIntentExtent(source:RecognitionExtractionSource,basis:JsonObject,segment:RecognitionIndependentSegment,budget:RecognitionWorkBudget,registered=false){
+export function proveStatedIntentExtent(source:RecognitionExtractionSource,basis:JsonObject,segment:RecognitionIndependentSegment,budget:RecognitionWorkBudget,registered:boolean|'declared_finance'=false){
  if(!isIssuedRecognitionIndependentSegment(segment,source)||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis))return null;
- const p=statedHypothesisPremises(source,basis,budget,registered?'registered_scalar_pair':'stated_hypothesis',segment);if(!p)return null;
+ const p=statedHypothesisPremises(source,basis,budget,registered==='declared_finance'?'declared_finance_pair':registered?'registered_scalar_pair':'stated_hypothesis',segment);if(!p)return null;
  const handle:StatedIntentExtent=freezeRecognitionValue({id:segment.id,owner:p.draft.owner,candidate:'calc:'+p.draft.owner,frame:source.frame});
  statedExtents.set(handle,{source,segment,...p});return handle;
+}
+// A synthetic upper bound may be budgeted for the normalized compact reply.
+ // No numeric source data from this private reconstruction is sent to C07.
+export function statedExtentCanonicalRow(handle:StatedIntentExtent,source:RecognitionExtractionSource,seg:RecognitionIndependentSegment){
+ const d=statedExtents.get(handle);if(!d||d.source!==source||d.segment!==seg||!isIssuedRecognitionIndependentSegment(seg,source))return null;
+ return {...d.draft.semantic.tasks[0],id:seg.id};
 }
 export function readStatedExtentScope(handle:StatedIntentExtent,source:RecognitionExtractionSource,seg:RecognitionIndependentSegment){
  const d=statedExtents.get(handle);
@@ -1603,6 +1673,9 @@ export function bindCheckedStatedExtentRow(token:CheckedStatedExtentRow,handle:S
 }
 export const statedIntentBelongsTo=(o:StatedCalculatorIntent,s:RecognitionExtractionSource)=>
  statedOffers.get(o)?.source===s&&isIssuedRecognitionExtractionSource(s);
+export function statedIntentCanonicalRow(o:StatedCalculatorIntent,s:RecognitionExtractionSource){
+ const d=statedOffers.get(o);return d&&o.version==='cashneuro-stated-calculator-intent/2'&&statedIntentBelongsTo(o,s)?{...d.draft.semantic.tasks[0],id:'calculator'}:null;
+}
 export const statedIntentSurface=(o:StatedCalculatorIntent,s:RecognitionExtractionSource)=>statedIntentBelongsTo(o,s)?owners.get(o.owner)!.surface:null;
 export function admitStatedCalculatorIntent(offer:StatedCalculatorIntent,decoded:RecognitionQuotedReply,projection:RecognitionProjection,
  source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
@@ -1687,6 +1760,7 @@ export function bindRecognitionCalculatorWithSavingsHorizon(source:RecognitionEx
 
 export function isIssuedRecognitionPendingCalculatorClarification(gap:RecognitionPendingCalculatorClarification,source:RecognitionExtractionSource){
   if(gap.version===loanRateCadenceClarificationVersion)return isRecognitionLoanRateCadenceSourceProof(gap,source);
+  if(gap.version===goalRateClarificationVersion)return goalRateGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source);
   if(gap.version===goalNetIncomeClarificationVersion)return netGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source);
   return gap.version===savingsHorizonClarificationVersion?savingsHorizonGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source):
     isIssuedRecognitionCalculatorClarification(gap,source);
@@ -1753,6 +1827,15 @@ export function recognitionHypotheticalClarificationScope(basis:JsonObject){
       basis.promptHash!==recognitionWire.promptHash||basis.policyVersion!==recognitionWire.bytePolicy.version)return null;
   const stable=Object.fromEntries(stableLoanCadenceFields.map(k=>[k,basis[k]]));
   return freezeRecognitionValue({stable:{...stable,globalRevision:basis.globalRevision,contextVersion},asOf});
+}
+type GoalRateOwner='savings_goal'|'goal_term';
+const goalRateKnown=(owner:GoalRateOwner)=>['savings.target','savings.initialCapital',owner==='goal_term'?'savings.monthlyAddition':'savings.months'];
+export type GoalRateGap=Omit<RecognitionLoanRateCadenceSourceProof,'owner'|'path'|'version'>&Readonly<{version:typeof goalRateClarificationVersion;owner:GoalRateOwner;path:readonly ['savings.annualRate']}>;
+const goalRateGaps=new WeakMap<GoalRateGap,RecognitionExtractionSource>();
+export function proveGoalRateGap(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(basis.checkpointHead!==null||basis.checkpointMac!==null||basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||basis.certificate!==recognitionDigest(null))return null;
+ let gap:GoalRateGap|null=null;bindCalculatorSource(source,basis,budget,undefined,'none',undefined,undefined,undefined,undefined,undefined,{kind:'goal-rate-period',capture:x=>{gap=x;}});
+ return gap as GoalRateGap|null;
 }
 const loanRateCadenceProofs=new WeakMap<RecognitionLoanRateCadenceSourceProof,Readonly<{
   source:RecognitionExtractionSource;scope:NonNullable<ReturnType<typeof recognitionHypotheticalClarificationScope>>;
@@ -2028,6 +2111,58 @@ export function matchesRecognitionLoanRateCadenceShape(raw:unknown,budget:Recogn
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return false;throw error;}
 }
 
+/** Structural check of an already authenticated question. Publication additionally
+ * re-derives the complete typed draft from its exact immutable text and basis. */
+export function matchesGoalRateGap(raw:unknown,budget:RecognitionWorkBudget,length:number):raw is GoalRateGap{
+ if(!Number.isSafeInteger(length)||length<1||length>16384||!jsonRecord(raw)||!exactKeys(raw,['version','frame','owner','executionKey','variant','path','destinationUnit','descriptorDigest','draft','obligations','rate'])||
+  raw.version!==goalRateClarificationVersion||(raw.owner!==savingsGoal&&raw.owner!==goalTerm))return false;
+ const owner=raw.owner,meta=owners.get(owner)!,fields=goalRateKnown(owner),{frame,draft,rate,obligations}=raw,path='savings.annualRate';
+ const span=(v:unknown):v is Span=>jsonRecord(v)&&exactKeys(v,['start','end'])&&typeof v.start==='number'&&typeof v.end==='number'&&
+  Number.isSafeInteger(v.start)&&Number.isSafeInteger(v.end)&&v.start>=0&&v.start<v.end&&v.end<=length;
+ if(raw.executionKey!==meta.key||raw.variant!==meta.variant||raw.destinationUnit!=='percent_per_year'||!isDeepStrictEqual(raw.path,[path])||
+  !jsonRecord(frame)||!exactKeys(frame,['requestId','basisDigest','sourceDigest'])||typeof frame.requestId!=='string'||!frame.requestId||!hash(frame.basisDigest)||!hash(frame.sourceDigest)||
+  !jsonRecord(draft)||!exactKeys(draft,['action','subject','operation','parameters'])||!isDeepStrictEqual({action:draft.action,subject:draft.subject,operation:draft.operation},meta.surface)||
+  !jsonRecord(draft.parameters)||!exactKeys(draft.parameters,fields)||!jsonRecord(rate)||!exactKeys(rate,['value','unit','cadence','occurrence','spans'])||rate.unit!=='percent'||rate.cadence!=='unknown'||rate.occurrence!=='calculator:'+path||
+  !jsonRecord(rate.spans)||!exactKeys(rate.spans,['role','value','unit'])||!span(rate.spans.role)||!span(rate.spans.value)||!span(rate.spans.unit)||
+  rate.spans.role.end>rate.spans.value.start||rate.spans.value.end>rate.spans.unit.start||!Array.isArray(obligations)||obligations.length!==9)return false;
+ try{
+  const slot=recognitionCalculatorSlot(meta.key,meta.variant,[path],budget)?.slot;
+  if(slot?.role!==path||slot.type!=='percentage'||slot.unit!=='percent_per_year'||slot.cadence!=='year'||recognitionDigest(slot)!==raw.descriptorDigest||
+    typeof rate.value!=='string'||!/^(?:0|[1-9][0-9]{0,3})(?:\.[0-9]?[1-9])?$(?![\s\S])/u.test(rate.value)||calculatorRateBasisPoints(rate.value)===0n)return false;
+  const atoms=new Map<string,(a:JsonObject)=>boolean>(),base={owner,branch:'calculator',polarity:'positive',scope:'hypothetical'};
+  for(const [id,key,kind,roles] of [['intent','action','intent',['arithmetic_calculation','complete_hypothetical_goal']],['subject','subject','subject',['typed_subject']],['operation','operation','operation',['registry_operation']]] as const)
+   atoms.set('calculator:'+id,a=>roles.some(r=>isDeepStrictEqual(a,{...base,path:[key],kind,role:r,normalized:draft[key],unit:null})));
+  for(const key of fields){
+   const codec=recognitionCalculatorSlot(meta.key,meta.variant,[key],budget);if(!codec)return false;
+   const normalized=draft.parameters[key]!;codec.decode(normalized);
+   for(const tag of ['role','value'])atoms.set('calculator:'+key+':'+tag,a=>{
+    const basic={...base,kind:'parameter',path:['parameters',key],role:key,normalized};
+    return isDeepStrictEqual(a,{...basic,unit:key==='savings.months'?'month':key==='savings.monthlyAddition'?'money_per_month':'RUB'})||
+     key==='savings.monthlyAddition'&&isDeepStrictEqual(a,{...basic,unit:'RUB',normalization:'explicit_goal_month_cadence_from_role_label'});
+   });
+  }
+  const seen=new Map<string,string>();
+  for(const o of obligations){budget.tick();if(!jsonRecord(o)||!exactKeys(o,['id','atom','start','end'])||typeof o.id!=='string'||!span({start:o.start,end:o.end})||!jsonRecord(o.atom)||!atoms.get(o.id)?.(o.atom))return false;
+   const id=String(o.atom.role),stamp=String(o.atom.unit)+':'+String(o.atom.normalization);if(seen.has(id)&&seen.get(id)!==stamp)return false;seen.set(id,stamp);atoms.delete(o.id);}
+  return !atoms.size;
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return false;throw error;}
+}
+export function goalRateAnswerLiteral(owner:GoalRateOwner,source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+ const meta=owners.get(owner)!;
+ return proposeRecognitionLiteral(source,{frame:source.frame,executionKey:meta.key,variant:'registered',path:['savings.annualRate'],mode:'hypothesis',confirmKnownSavingsAnnualRate:true},budget);
+}
+export function proposeGoalRateCompletion(gap:GoalRateGap,length:number,priorBasis:JsonObject,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ const prior=recognitionHypotheticalClarificationScope(priorBasis),current=recognitionHypotheticalClarificationScope(basis),bad={status:'invalid_reply' as const};
+ if(!prior||!current||current.asOf<prior.asOf||Date.parse(current.asOf)-Date.parse(prior.asOf)>=goalNetIncomeConfirmationWindowMs||!isDeepStrictEqual(prior.stable,current.stable)||
+  priorBasis.checkpointHead!==null||priorBasis.checkpointMac!==null||basis.certificate!==recognitionDigest(null)||!isIssuedRecognitionExtractionSource(source)||
+  gap.frame.requestId===source.frame.requestId||source.frame.basisDigest!==recognitionDigest(basis)||gap.frame.basisDigest!==recognitionDigest(priorBasis)||
+  basis.checkpointHead!==gap.frame.requestId||basis.clarificationTargetDigest!==recognitionDigest(gap)||basis.clarificationProtocol!==goalRateClarificationVersion||
+  !hash(basis.checkpointMac)||!matchesGoalRateGap(gap,budget,length))return bad;
+ const literal=goalRateAnswerLiteral(gap.owner,source,budget);
+ if(literal.status!=='literal_proposal'||literal.sourceUnit!=='percent_per_year'||literal.consumedScale||literal.normalizedValue!==gap.rate.value)return bad;
+ return proposeLiteralCompletion(gap,source,literal,budget);
+}
+
 /** C10 calls only after authenticating the exact active prior request. It
  * separately rechecks this immutable target and the live scope at commit. */
 export function proposeRecognitionLoanRateCadenceCompletion(gap:RecognitionLoanRateCadenceSourceProof,
@@ -2062,7 +2197,7 @@ function proposeLiteralCompletion(gap:RecognitionPendingCalculatorClarification,
     const obligations:Obligation[]=[{id:'calculator:'+key+':role',atom:localAtom,...literal.spans.label},
       {id:'calculator:'+key+':value',atom:localAtom,...literal.spans.value}];
     if(gap.version===goalNetIncomeClarificationVersion&&netQualifier)obligations.push({id:'calculator:'+key+':net',atom:localAtom,...netQualifier});
-    if(gap.version===savingsHorizonClarificationVersion||gap.version===loanRateCadenceClarificationVersion||gap.version===goalNetIncomeClarificationVersion)
+    if(gap.version===goalRateClarificationVersion||gap.version===savingsHorizonClarificationVersion||gap.version===loanRateCadenceClarificationVersion||gap.version===goalNetIncomeClarificationVersion)
       obligations.push({id:'calculator:'+key+':unit',atom:localAtom,...literal.spans.unit});
     const planNode:VerifiedRecognitionNode={id:'calculator',...meta.leaf,visible:true,variant:'registered',proof:'true',parameters};
     const coverage=compareRecognitionCoverage({original:text,obligations,

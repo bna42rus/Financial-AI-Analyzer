@@ -220,3 +220,16 @@ test('a refused or unconfirmed commit has no delivered coordinator trace', async
     assert.equal(seen, 0);
   }
 });
+
+test('source-qualified projection only tightens the operator reply budget, never enlarges or bypasses it',async()=>{
+ for(const size of [125,201,0,1.5,NaN]){
+  const h=harness('model'),turn=input();let offered:number|undefined;
+  const ports:RecognitionCoordinatorPorts<string>={...h.ports,
+   project:async(...a)=>({...await h.ports.project(...a),outputTokens:size}),
+   dispatch:async(q,t)=>{offered=q.bound.outputTokens;return h.ports.dispatch(q,t);}
+  };
+  const result=await coordinateRecognitionTurn(turn,ports);
+  if(size===125){assert.equal(result.status,'committed');assert.equal(h.seen.dispatch,1);assert.equal(offered,size);}
+  else{assert.equal(h.seen.dispatch,0);assert.equal(offered,undefined);assert.equal(h.seen.calculate,0);}
+ }
+});

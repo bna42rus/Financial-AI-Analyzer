@@ -35,8 +35,8 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 
 // Graph edits and savings edits are unrelated conversations. A fixture per family
 // preserves real loopback rate limits without turning a revoked-parent check into an HTTP 429.
-for(const editKind of ['graph-edits','registered-enum','price-change','skipped-payments'] as const){
-test(editKind==='registered-enum'?'stock API: an explicitly named payment scheme can be edited with another section and cold-read without losing ownership':
+for(const editKind of ['graph-edits','registered-enum','goal-rate','price-change','skipped-payments'] as const){
+test(editKind==='goal-rate'?'stock API: both savings families require a signed same-rate annual declaration and preserve numerical oracles on the completed turn':editKind==='registered-enum'?'stock API: an explicitly named payment scheme can be edited with another section and cold-read without losing ownership':
  editKind==='graph-edits'?'stock browser contracts: graph edits, restore and partial roots preserve the signed scope':
  `stock browser contracts: owned SQL window and savings ${editKind} survive a cold read without a model`,
  {timeout:140_000},async t=>{
@@ -93,6 +93,29 @@ test(editKind==='registered-enum'?'stock API: an explicitly named payment scheme
    (SELECT count(*)::int FROM commerce.ai_cost_reservation) AS holds,
    (SELECT count(*)::int FROM commerce.analyzer_usage) AS units`)).rows[0];
   const before=await finance();assert.deepEqual([before.attempts,before.holds,before.units],[0,0,0]);
+  if(editKind==='goal-rate'){
+   const f=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-planning-deep-variants.json',import.meta.url),'utf8'));
+   const histories=[];
+   for(const [id,rate,kind] of [['minimum-saving-contribution-conversational','7,5','savings_goal'],['minimum-goal-term-structural','12','goal_term']] as const){
+    const turn=f.scenarios.find(s=>s.id===id)!.turns[0]!,opening=await fresh(turn.text),pending=await send(paths.task,opening);
+    assert.equal(pending.status,200,JSON.stringify(pending.value));assert.deepEqual([asRecord(pending.value.result).status,asRecord(pending.value.result).planDigest,asRecord(asRecord(pending.value.answer).notice).code],['planless',null,'ANALYZER_SAVINGS_RATE_PERIOD_REQUIRED']);
+    const initial=await record(opening.id);assert.deepEqual([initial.receipt.calls,initial.files,initial.operations],[[],[],[]]);
+    const bad={...opening,id:randomUUID(),text:'Ставка накоплений: '+rate+'% в месяц'};assert.equal((await send(paths.task,bad)).status,409);assert.equal(await record(bad.id),undefined);
+    const reply={...opening,id:randomUUID(),text:'Ставка накоплений: '+rate+'% годовых'};
+    await stop();stop=await start();const completed=await send(paths.task,reply),actual=answer(completed,reply.id,'ok');
+    assert.equal(asRecord(actual.calculation).kind,kind);assert.deepEqual(evaluateChecks(completed.value,turn.checks),[],id+' after independent clarification, not the original one-turn verdict');
+    const signed=await record(reply.id);assert.deepEqual([signed.expected.checkpointHead,signed.expected.clarificationProtocol,signed.receipt.calls,signed.files,signed.operations],[opening.id,'cashneuro-recognition-savings-rate-period/1',[],[],[]]);
+    const duplicate={...reply,id:randomUUID()};assert.equal((await send(paths.task,duplicate)).status,409);assert.equal(await record(duplicate.id),undefined);
+    histories.push({opening,reply,actual});
+   }
+   await stop();stop=await start();
+   for(const {opening,reply,actual} of histories){assert.deepEqual(answer(await send(paths.task,reply),reply.id,'ok',true),actual);
+    const state=await send(paths.state,{chatId:opening.chatId,search:''}),chat=asArray(state.value.chats).map(asRecord).find(c=>c.id===opening.chatId)!;
+    const msg=asArray(chat.messages).map(asRecord).find(m=>m.id===reply.id)!;assert.equal(asRecord(msg.recognitionDisplay).kind,'current_verified');assert.deepEqual(msg.answer,actual);
+    assert.ok([403,404].includes((await send(paths.state,{chatId:opening.chatId,search:''},foreignCookie)).status));
+   }
+   assert.deepEqual(await finance(),before);return;
+  }
   if(editKind==='registered-enum'){
    const origin=await fresh('Рассчитай кредит: сумма кредита: 12000 рублей; ставка кредита: 12% годовых; срок кредита: 2 месяца; тип платежей: дифференцированные. '+
     'График накоплений: начальная сумма из раздела 1 (проценты по кредиту), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей. '+

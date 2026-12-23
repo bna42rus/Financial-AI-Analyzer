@@ -5,7 +5,7 @@ import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recogni
 import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from '../src/analyzer-recognition-extraction-source.ts';
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
 import {compileRecognitionProposalPreview} from '../src/analyzer-recognition-proposal-operand.ts';
-import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput} from '../src/analyzer-recognition-read-contract.ts';
+import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview} from '../src/analyzer-recognition-read-contract.ts';
 import {explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode} from '../src/analyzer-recognition-proposal-catalog.ts';
 const work=()=>recognitionWorkBudget(performance.now()+5000);
 const samples=[
@@ -57,5 +57,23 @@ test('separate catalogue-terms grant: typed (kopeck) budget slots are not decima
  for(const text of ['Создай бюджет «А»: 10 USD на год, без вычета возвратов, с текущего периода','Создай бюджет «А»: 5 ₽ на месяц с текущего периода',
   'Задай лимит бюджета «А»: 0,001 ₽ с текущего периода','Задай лимит бюджета «А»: 9999999999999999 ₽ с текущего периода',
   'Создай правило «Р»: если магазин равен «М», назначь категорию «Еда», счёт «А»','Создай правило «Р»: назначь категорию «Еда»'])
+  assert.equal(explicitRecognitionCatalogueChange(text),null);
+});
+
+test('budget redistribution uses proven RUB minor inputs and has its own capability',async()=>{
+ for(const [text,kind,minor] of [
+  ['Уменьши лимит бюджета «А» до 0,01 ₽ с текущего периода','reduce_budget_limit','1'],
+  ['Перенеси 0,20 RUB из бюджета «А» в бюджет «Б» с следующего периода','transfer_budget_limit','20']
+ ] as const){
+  const n=recognitionCataloguePreviewNode(text);assert.equal(n?.operation,kind);assert.equal(n?.parameters['change.amountMinor'],minor);
+  for(const [v,allowed] of [[recognitionBudgetDecisionPreview,true],[recognitionCatalogueDraftOutput,false],[recognitionTermsDraftOutput,false],[recognitionProposalDraftOutput,false]] as const){
+   const basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:v},frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)};
+   const r=issueRecognitionExtractionSource(frame,text,{complete:true,basisDigest:frame.basisDigest,entities:[]},work());assert.ok(r.status==='issued');
+   try{const p=await compileRecognitionProposalPreview(r.source,basis,work());assert.equal(!!p,allowed);if(p)assert.deepEqual(p.plan.steps[0]!.inputs,n!.parameters);}
+   finally{retireRecognitionExtractionSource(r.source);}
+  }
+ }
+ for(const text of ['Перенеси 0 ₽ из бюджета «А» в бюджет «Б» с текущего периода','Перенеси 5 USD из бюджета «А» в бюджет «Б» с текущего периода',
+   'Уменьши лимит бюджета «А» на 5 ₽ с текущего периода','Уменьши лимит бюджета «А» до 5 ₽'])
   assert.equal(explicitRecognitionCatalogueChange(text),null);
 });

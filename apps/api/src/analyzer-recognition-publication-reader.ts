@@ -52,11 +52,11 @@ import {hasCurrentRecognitionPeriodComparisonPolicy,hasUnfilteredRecognitionComp
 import {currentRecognitionDailyCalendar} from './analyzer-recognition-ledger-daily.ts';
 import {requiredRecognitionLedgerWindows,isRecognitionCertifiedCivilComparisonExecution,verifiesRecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
 import type {RecognitionLedgerWindows} from './analyzer-recognition-ledger-window.ts';
-import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,isStrictCalculatorProtocol,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionCheckpoint,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,isStrictCalculatorProtocol,isGoalConfirmationProtocol,goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice,loanRateCadenceClarificationVersion,nextStoreVersion,pgRevision,recognitionCheckpointVersion,recognitionHasUnfilteredLedgerScope,savingsHorizonClarificationNotice} from './analyzer-recognition-read-contract.ts';
 import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {NextRecognitionPublicationReply,NextRecognitionStaged,RecognitionLedgerHead} from './analyzer-next-store.ts';
 import type {VerifiedRecognitionNode} from './analyzer-recognition-plan.ts';
-import {matchesGoalNetIncomeGap,proveGoalNetIncomeGap,proposeGoalNetIncomeCompletion,matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
+import {matchesGoalRateGap,proveGoalRateGap,proposeGoalRateCompletion,matchesGoalNetIncomeGap,proveGoalNetIncomeGap,proposeGoalNetIncomeCompletion,matchesRecognitionLoanRateCadenceShape,matchesRecognitionSavingsHorizonClarificationShape,recognitionCalculatorClarificationPrompt} from './analyzer-recognition-calculator-binding.ts';
 import {isRecognitionSavingsEditVersion,savingsHorizonClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import {decodeSavedSavingsTargetEdit,projectSavedSavingsTargetEdit}
  from './analyzer-recognition-savings-target-edit-publication.ts';
@@ -93,7 +93,7 @@ function assertValidSignedStrictClarification(stored:PublishedResult, frame:Read
  const {reply,staged}=stored;
  const outcomes=Array.isArray(staged.outcomes)?staged.outcomes:[];
  const notice=reply.answer.notice;
- if(notice?.code!==goalNetIncomeClarificationNotice&&notice?.code!==savingsHorizonClarificationNotice&&notice?.code!==loanRateCadenceClarificationNotice&&
+ if(notice?.code!==goalRateClarificationNotice&&notice?.code!==goalNetIncomeClarificationNotice&&notice?.code!==savingsHorizonClarificationNotice&&notice?.code!==loanRateCadenceClarificationNotice&&
   !outcomes.some(branch=>isStrictCalculatorProtocol(branch?.pendingClarification?.version)))return;
  const branch=outcomes.length===1?outcomes[0]:undefined;
  const pending=branch?.pendingClarification;
@@ -105,7 +105,7 @@ function assertValidSignedStrictClarification(stored:PublishedResult, frame:Read
   basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||
   reply.answer.generation!==basis.generation||reply.answer.revision!==basis.dataRevision||reply.answer.computedAt!==basis.asOf||
   reply.result.status!=='planless'||reply.result.understandingCalls!==0||reply.answer.mode!=='clarification'||
-  !(pending.version===goalNetIncomeClarificationVersion?matchesGoalNetIncomeGap(pending,budget,originalLength):pending.version===loanRateCadenceClarificationVersion?matchesRecognitionLoanRateCadenceShape(pending,budget,originalLength):
+  !(pending.version===goalRateClarificationVersion?matchesGoalRateGap(pending,budget,originalLength):pending.version===goalNetIncomeClarificationVersion?matchesGoalNetIncomeGap(pending,budget,originalLength):pending.version===loanRateCadenceClarificationVersion?matchesRecognitionLoanRateCadenceShape(pending,budget,originalLength):
     matchesRecognitionSavingsHorizonClarificationShape(pending,budget,originalLength)))return fail('AI_STATE_CHANGED');
  const {code,text}=recognitionCalculatorClarificationPrompt(pending);
  if(!isDeepStrictEqual(notice,{kind:'clarification',code})||reply.answer.text!==text||Object.keys(reply.answer).some(key=>
@@ -685,7 +685,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(marked.status==='marked_view')(marked.receipt.view===recognitionLoanScheduleView?loanSources:
    isRecognitionResultExplanationView(marked.receipt.view)?resultExplanationSources:cashSources)
    .set(verified,{receipt:marked.receipt,text:row.request.body.text});
-  if(row.expected.clarificationProtocol===goalNetIncomeClarificationVersion||stored.staged.outcomes[0]?.pendingClarification?.version===goalNetIncomeClarificationVersion)
+  if(isGoalConfirmationProtocol(row.expected.clarificationProtocol)||isGoalConfirmationProtocol(stored.staged.outcomes[0]?.pendingClarification?.version))
    netTexts.set(verified,{frame:recordedFrame,text:row.request.body.text});
   if(row.expected.clarificationProtocol===loanRateCadenceClarificationVersion||
    (Array.isArray(stored.staged.outcomes)&&stored.staged.outcomes.length===1&&
@@ -1056,24 +1056,24 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   const target=netTexts.get(verified);
   if(target){
-   const b=verified.recordedBasis,isChild=verified.expected.clarificationProtocol===goalNetIncomeClarificationVersion;
+   const b=verified.recordedBasis,isChild=isGoalConfirmationProtocol(verified.expected.clarificationProtocol);
    const pin={version:recognitionCheckpointVersion,head:b.checkpointHead,mac:b.checkpointMac};
    if(isChild&&(!isRecognitionCheckpoint(pin)||pin.head===verified.checkpoint.head))return fail('AI_STATE_CHANGED');
    const original=isChild&&isRecognitionCheckpoint(pin)?await readAtCheckpoint(db,pin,false,true):verified;
    if(!original||original.expected.clarificationProtocol||original.recordedBasis.checkpointHead!==null||original.recordedBasis.checkpointMac!==null)return fail('AI_STATE_CHANGED');
    const saved=netTexts.get(original),pending=original.stored.staged.outcomes[0]?.pendingClarification;
-   if(!saved||!pending||pending.version!==goalNetIncomeClarificationVersion||original.stored.reply.result.status!=='planless'||original.hasDependencies||original.callState)return fail('AI_STATE_CHANGED');
+   if(!saved||!pending||pending.version!==goalRateClarificationVersion&&pending.version!==goalNetIncomeClarificationVersion||isChild&&pending.version!==verified.expected.clarificationProtocol||original.stored.reply.result.status!=='planless'||original.hasDependencies||original.callState)return fail('AI_STATE_CHANGED');
    const budget=recognitionWorkBudget(performance.now()+2000,()=>performance.now()),catalog=await yandexCatalogWithNameEvidence(db,userId);
    const from=issueRecognitionCatalogSource(saved.frame,saved.text,catalog,budget);
    if(from.status!=='issued')return fail('AI_STATE_CHANGED');
    try{
-    if(!isDeepStrictEqual(proveGoalNetIncomeGap(from.source,original.recordedBasis,budget),pending))return fail('AI_STATE_CHANGED');
+    if(!isDeepStrictEqual(pending.version===goalRateClarificationVersion?proveGoalRateGap(from.source,original.recordedBasis,budget):proveGoalNetIncomeGap(from.source,original.recordedBasis,budget),pending))return fail('AI_STATE_CHANGED');
     if(isChild){
      const now=issueRecognitionCatalogSource(target.frame,target.text,catalog,budget);if(now.status!=='issued')return fail('AI_STATE_CHANGED');
      try{
-      const answer=proposeGoalNetIncomeCompletion(pending,original.recordedSourceLength,original.recordedBasis,now.source,b,budget);
+      const answer=pending.version===goalRateClarificationVersion?proposeGoalRateCompletion(pending,original.recordedSourceLength,original.recordedBasis,now.source,b,budget):proposeGoalNetIncomeCompletion(pending,original.recordedSourceLength,original.recordedBasis,now.source,b,budget);
       if(answer.status!=='completion_proposed'||!isDeepStrictEqual(verified.stored.staged.outcomes,[{id:'request',status:'semantic_ready',nodes:[answer.completion.node]}])||
-       verified.stored.reply.answer.calculation?.kind!=='goal_budget_gap'||verified.stored.reply.result.status!=='ok'||verified.hasDependencies||verified.callState)return fail('AI_STATE_CHANGED');
+       verified.stored.reply.answer.calculation?.kind!==pending.owner||verified.stored.reply.result.status!=='ok'||verified.hasDependencies||verified.callState)return fail('AI_STATE_CHANGED');
      }finally{retireRecognitionExtractionSource(now.source);}
     }
    }finally{retireRecognitionExtractionSource(from.source);}

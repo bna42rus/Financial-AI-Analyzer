@@ -14,20 +14,23 @@ import {recognitionDigest,recognitionWire,freezeRecognitionValue} from './analyz
 import {recognitionDispatchBody,recognitionContract,type RecognitionDispatch,type RecognitionCertificate} from './analyzer-recognition-dispatch.ts';
 import {completionEndpoints} from './benchmark-transport.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import {statedIntentBelongsTo,statedIntentSurface,type StatedCalculatorIntent} from './analyzer-recognition-calculator-binding.ts';
-export const statedApplicationPurpose='cashneuro-application-stated-calculator-offline/1';
+import {statedIntentBelongsTo,statedIntentSurface,statedIntentCanonicalRow,type StatedCalculatorIntent} from './analyzer-recognition-calculator-binding.ts';
+import {statedProfiles,pairLanes,singleLanes,declaredOutputLimit,declaredStatedLane,declaredRowsOutputBound,isStatedPairLane,type StatedLane} from './analyzer-recognition-stated-profiles.ts';
+export type {StatedLane} from './analyzer-recognition-stated-profiles.ts';
+export const statedApplicationPurpose=statedProfiles.single.purpose;
 import {readStatedPairQuote,offerStatedPair,quoteStatedPair,admitStatedPairReply,readCheckedStatedPair,type StatedPair,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
-export const pairedApplicationPurpose='cashneuro-application-independent-calc-offline/1';
-export const registeredApplicationPurpose='cashneuro-application-independent-calc-offline/2';
-export type StatedLane='single'|'pair'|'registered_pair';
-const purposeOf=(lane:StatedLane)=>lane==='registered_pair'?registeredApplicationPurpose:lane==='pair'?pairedApplicationPurpose:statedApplicationPurpose;
+export const pairedApplicationPurpose=statedProfiles.pair.purpose;
+export const registeredApplicationPurpose=statedProfiles.registered_pair.purpose;
+const purposeOf=(lane:StatedLane)=>statedProfiles[lane].purpose;
 type Interpret=(wire:string)=>Promise<string|null>;
 type Resource=Readonly<{lane:StatedLane;runtime:RecognitionDeterministicRuntime;pool:Pool;provider:AssistantProvider;ownerId:string;monthly:SyntheticSharedMonthlyCostGrant;
  profileDigest:string;certificate:RecognitionCertificate}>;
 const authorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
 const pairedAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
 const registeredPairAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
-const table=(lane:StatedLane)=>lane==='registered_pair'?registeredPairAuthorities:lane==='pair'?pairedAuthorities:authorities;
+const declaredPairAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
+const declaredSingleAuthorities=new WeakMap<RecognitionDeterministicRuntime,{resource:Resource;interpret:Interpret;live:()=>boolean}>();
+const table=(lane:StatedLane)=>({single:authorities,declared_single:declaredSingleAuthorities,pair:pairedAuthorities,registered_pair:registeredPairAuthorities,declared_pair:declaredPairAuthorities})[lane];
 const deny=()=>new TypeError('APPLICATION_STATED_TERMS_UNAVAILABLE');
 /** Only an operator may install this callback on its own stock runtime; no HTTP/config field, fixture enrollment or public reader can do so. */
 export function installStatedCalculatorAuthority(config:Config,runtime:RecognitionDeterministicRuntime,provider:AssistantProvider,ownerId:string,interpret:Interpret){
@@ -39,6 +42,12 @@ export function installPairedCalculatorAuthority(config:Config,runtime:Recogniti
 export function installRegisteredStatedPairAuthority(config:Config,runtime:RecognitionDeterministicRuntime,provider:AssistantProvider,ownerId:string,interpret:Interpret){
  return installStated(config,runtime,provider,ownerId,interpret,'registered_pair');
 }
+export function installDeclaredFinancePairAuthority(config:Config,runtime:RecognitionDeterministicRuntime,provider:AssistantProvider,ownerId:string,interpret:Interpret){
+ return installStated(config,runtime,provider,ownerId,interpret,'declared_pair');
+}
+export function installDeclaredFinanceSingleAuthority(config:Config,runtime:RecognitionDeterministicRuntime,provider:AssistantProvider,ownerId:string,interpret:Interpret){
+ return installStated(config,runtime,provider,ownerId,interpret,'declared_single');
+}
 function installStated(config:Config,runtime:RecognitionDeterministicRuntime,provider:AssistantProvider,ownerId:string,interpret:Interpret,lane:StatedLane){
  const authority=table(lane),purpose=purposeOf(lane);
  const archive=readRecognitionApplicationArchive(runtime,config.pool),brand=syntheticSharedBudgetTestProviderScope(provider);
@@ -46,10 +55,10 @@ function installStated(config:Config,runtime:RecognitionDeterministicRuntime,pro
     brand?.profile!=='scoped_36'||brand.ownerId!==ownerId||brand.pool!==config.pool||brand.lane!=='assistant')throw deny();
  const pool=config.pool,monthly=createSyntheticSharedMonthlyCostGrant(provider,ownerId),profile=operatorStatementArchiveBinding(archive);
  if(!monthly||!profile||!isSyntheticBudgetedScopedCompoundCostGrant(monthly,provider,pool,ownerId))throw deny();
- const certificate:RecognitionCertificate=freezeRecognitionValue({contract:recognitionContract,primaryProfileId:lane==='registered_pair'?'application-registered-scalar-pair-offline':lane==='pair'?'application-independent-calc-offline':'application-stated-calculator-offline',
+ const certificate:RecognitionCertificate=freezeRecognitionValue({contract:recognitionContract,primaryProfileId:statedProfiles[lane].profile,
   revision:purpose,provider:'cloud',endpoint:completionEndpoints.cloud,model:provider.model.bound.modelVersion,counterId:'scoped-test-fixed-counter',
-  templateHash:lane==='registered_pair'?'stated-scoped-registered-roles/2':lane==='pair'?'stated-scoped-pair/1':'stated-source-terms/1',deploymentScope:'test',pathMaxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,
-  maxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,contextLimit:32768,outputLimit:900,p95Ms:30,timeoutMs:1000,features:[],price:provider.policy.price});
+  templateHash:statedProfiles[lane].template,deploymentScope:'test',pathMaxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,
+  maxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,contextLimit:32768,outputLimit:declaredStatedLane(lane)?declaredOutputLimit:900,p95Ms:30,timeoutMs:1000,features:[],price:provider.policy.price});
  const profileDigest=recognitionDigest({purpose,ownerId,profile,binding:provider.binding,certificate});
  const resource=Object.freeze({lane,runtime,pool,provider,ownerId,monthly,certificate,profileDigest});
  authority.set(runtime,{resource,interpret,live:()=>archive===readRecognitionApplicationArchive(runtime,pool)&&
@@ -59,7 +68,7 @@ export function statedApplicationResource(runtime:RecognitionDeterministicRuntim
  return a&&a.resource.pool===pool&&a.resource.ownerId===ownerId&&a.live()?a.resource:null;}
 export function statedResourceForMarker(runtime:RecognitionDeterministicRuntime,pool:Pool,ownerId:string,marker:unknown){
  if(typeof marker!=='string')return null;
- const matches=(['single','pair','registered_pair'] as const).map(lane=>statedApplicationResource(runtime,pool,ownerId,lane)).filter(r=>!!r&&r.profileDigest===marker);
+ const matches=([...singleLanes,...pairLanes] as const).map(lane=>statedApplicationResource(runtime,pool,ownerId,lane)).filter(r=>!!r&&r.profileDigest===marker);
  return matches.length===1?matches[0]!:null;
 }
 export type StatedTurn=Readonly<{version:ReturnType<typeof purposeOf>}>;
@@ -70,17 +79,19 @@ export function issueStatedTurn(resource:Resource,id:string){const a=table(resou
  const fetcher:typeof fetch=async(endpoint,options)=>{
   const body=options?.body;if(!a.live()||String(endpoint)!==resource.certificate.endpoint||typeof body!=='string'||secret.consumed||body!==secret.wire)throw deny();
   const quote=secret.quote;secret.consumed=true;delete secret.wire;delete secret.quote;
-  if(!quote||!await liveHeldSlot(resource,id,quote,secret.parent)||!a.live()||resource.lane!=='single'&&secret.currentPair?.()!==true)throw deny();
+  if(!quote||!await liveHeldSlot(resource,id,quote,secret.parent)||!a.live()||isStatedPairLane(resource.lane)&&secret.currentPair?.()!==true)throw deny();
   const result=await a.interpret(body);
   if(result===null||typeof result!=='string'||Buffer.byteLength(result)>recognitionWire.bytePolicy.maxResponseBytes)throw deny();
-  return Response.json({model:resource.certificate.model,choices:[{finish_reason:'stop',message:{role:'assistant',content:result}}],usage:{prompt_tokens:1200,completion_tokens:40,total_tokens:1240}});
+  const completion=declaredStatedLane(resource.lane)?Buffer.byteLength(result):40;
+  if(completion>quote.bound.outputTokens)throw deny();
+  return Response.json({model:resource.certificate.model,choices:[{finish_reason:'stop',message:{role:'assistant',content:result}}],usage:{prompt_tokens:1200,completion_tokens:completion,total_tokens:1200+completion}});
  };
  turns.set(ticket,{resource,id,secret,fetcher});return ticket;
 }
 export function readStatedTurn(t:StatedTurn,runtime:RecognitionDeterministicRuntime,pool:Pool,ownerId:string,id:string){const e=turns.get(t);
  return e?.id===id&&e.resource===statedApplicationResource(runtime,pool,ownerId,e.resource.lane)?{resource:e.resource,fetcher:e.fetcher}:null;}
 export function armStatedTurn(t:StatedTurn,o:StatedCalculatorIntent,s:RecognitionExtractionSource,quote:RecognitionDispatch){const e=turns.get(t);
- if(!e||e.resource.lane!=='single'||!statedIntentBelongsTo(o,s)||e.secret.consumed||e.secret.wire||e.id!==s.frame.requestId||
+ if(!e||isStatedPairLane(e.resource.lane)||o.version!==(e.resource.lane==='declared_single'?'cashneuro-stated-calculator-intent/2':'cashneuro-stated-calculator-intent/1')||!statedIntentBelongsTo(o,s)||e.secret.consumed||e.secret.wire||e.id!==s.frame.requestId||
   statedApplicationResource(e.resource.runtime,e.resource.pool,e.resource.ownerId,e.resource.lane)!==e.resource||
   !same(quote.basis,{...s.frame,contextDigest:recognitionDigest([])}))return false;
  const wire=recognitionDispatchBody(quote,e.resource.certificate),payload=JSON.parse(JSON.parse(wire).messages[1].content);
@@ -88,12 +99,13 @@ export function armStatedTurn(t:StatedTurn,o:StatedCalculatorIntent,s:Recognitio
  // Check the actual quoted projection belongs to this offered owner before releasing a single byte to the interpreter.
  const surface=statedIntentSurface(o,s);
  if(!surface||!Object.hasOwn(payload.registry,'signatures')||!same(Object.keys(payload.registry.signatures),['calc:'+surface.operation]))return false;
+ if(e.resource.lane==='declared_single'&&quote.bound.outputTokens!==statedSingletonOutputBound(o,s))return false;
  e.secret.wire=wire;e.secret.quote=quote;return true;
 }
 
 export function armPairedStatedTurn(t:StatedTurn,token:StatedPairQuote,pair:StatedPair,s:RecognitionExtractionSource,basis:JsonObject){
  const e=turns.get(t),q=readStatedPairQuote(token,pair,s,basis);
- if(!e||e.resource.lane==='single'||t.version!==purposeOf(e.resource.lane)||pair.version!==(e.resource.lane==='registered_pair'?'cashneuro-stated-independent-calculation/2':'cashneuro-stated-independent-calculation/1')||!q||!same(q.certificate,e.resource.certificate)||e.secret.consumed||e.secret.wire||
+ if(!e||!isStatedPairLane(e.resource.lane)||t.version!==purposeOf(e.resource.lane)||pair.version!==statedProfiles[e.resource.lane].version||!q||!same(q.certificate,e.resource.certificate)||e.secret.consumed||e.secret.wire||
   e.id!==s.frame.requestId||q.basis.basisDigest!==s.frame.basisDigest||q.basis.requestId!==e.id||
   statedApplicationResource(e.resource.runtime,e.resource.pool,e.resource.ownerId,e.resource.lane)!==e.resource)return false;
  const wire=recognitionDispatchBody(q,e.resource.certificate);
@@ -101,7 +113,7 @@ export function armPairedStatedTurn(t:StatedTurn,token:StatedPairQuote,pair:Stat
 }
 /** Distinct from the wire's narrowed C07 source: the journal still authenticates the immutable full turn. */
 export function statedPairQuoteForParent(t:StatedTurn,r:Resource,id:string,parentDigest:string,q:RecognitionDispatch){
- const e=turns.get(t);return r.lane!=='single'&&t.version===purposeOf(r.lane)&&e?.resource===r&&e.id===id&&q.basis.requestId===id&&
+ const e=turns.get(t);return isStatedPairLane(r.lane)&&t.version===purposeOf(r.lane)&&e?.resource===r&&e.id===id&&q.basis.requestId===id&&
   e.resource===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane)&&e.secret.currentPair?.()===true&&
   e.secret.parent===parentDigest&&e.secret.quote===q&&!e.secret.consumed;
 }
@@ -124,7 +136,7 @@ async function liveHeldSlot(r:Resource,id:string,q:RecognitionDispatch,parent?:s
   const x=row[0],slot=x?.receipt?.calls?.[0];
   const ok=row.length===1&&x.state==='pending'&&x.current_lease===true&&x.si==='sent'&&x.cs==='reserved'&&x.step==='assistant_0'&&
    x.request?.recognition?.applicationStated===r.profileDigest&&x.request.recognition.certificate===recognitionDigest(q.certificate)&&
-   same(x.request.binding,r.provider.binding)&&x.request.body?.id===id&&(r.lane!=='single'?parent:q.basis.sourceDigest)===recognitionDigest(x.request.body.text)&&
+   same(x.request.binding,r.provider.binding)&&x.request.body?.id===id&&(isStatedPairLane(r.lane)?parent:q.basis.sourceDigest)===recognitionDigest(x.request.body.text)&&
    x.fingerprint===createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(x.request)).digest('hex')&&
    x.held===q.reserveAtoms.toString()&&x.qm===q.bound.modelVersion&&x.qi===q.bound.inputTokens&&x.qo===q.bound.outputTokens&&x.project_id===r.provider.policy.projectId&&
    x.workflow===nextStoreVersion&&x.receipt.calls.length===1&&slot?.state==='sent'&&slot.phase==='understand'&&slot.fingerprint===callDigest(q);
@@ -148,7 +160,7 @@ export async function verifyStatedCost(db:PoolClient,r:Resource,id:string,finger
   x.fingerprint!==fingerprint||x.attempts!==1||x.holds!==1||!x.same_period||x.project_id!==r.provider.policy.projectId||x.state!==(completed?'completed':'received')||
   x.usage_state!=='reported'||x.cs!=='settled'||x.model_version!==u.modelVersion||x.qm!==u.modelVersion||x.rm!==u.modelVersion||
   x.input_tokens!==u.inputTokens||x.output_tokens!==u.outputTokens||x.ri!==u.inputTokens||x.ro!==u.outputTokens||
-  x.qi!==statedFixtureInputBound||x.qo!==200||x.qi<u.inputTokens||x.qo<u.outputTokens||!same(x.price,r.provider.policy.price)||
+  x.qi!==statedFixtureInputBound||(declaredStatedLane(r.lane)?!(Number.isSafeInteger(x.qo)&&x.qo>32&&x.qo<=declaredOutputLimit&&u.outputTokens===Buffer.byteLength(call.value)):x.qo!==200)||x.qi<u.inputTokens||x.qo<u.outputTokens||!same(x.price,r.provider.policy.price)||
   x.held!==tokenCost(r.certificate.price,x.qi,x.qo).toString()||x.actual!==tokenCost(r.certificate.price,u.inputTokens,u.outputTokens).toString())return false;
  const units=(await db.query(`SELECT u.*,u.anchor_at=i.anchor_at AND u.period_start=i.period_start AS same_period FROM commerce.analyzer_usage u
   JOIN commerce.analyzer_request i USING(user_id,request_id) WHERE u.user_id=$1 AND u.request_id=$2`,[r.ownerId,id])).rows;
@@ -169,6 +181,14 @@ import {invokeRecognitionCalculator} from './analyzer-recognition-calculators.ts
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 import {yandexCatalogWithNameEvidence} from './yandex-runtime.ts';
 export const statedFixtureInputBound=3500;
+export function statedSingletonOutputBound(o:StatedCalculatorIntent,s:RecognitionExtractionSource){
+ const row=statedIntentCanonicalRow(o,s);if(!row)return null;
+ const needed=declaredRowsOutputBound([row]);return needed<=declaredOutputLimit?needed:null;
+}
+async function exactDeclaredQuoteHold(db:PoolClient,r:Resource,id:string,q:RecognitionDispatch){
+ const held=await db.query("SELECT quoted_output_tokens AS output FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step='assistant_0'",[r.ownerId,id]);
+ return held.rowCount===1&&held.rows[0].output===q.bound.outputTokens;
+}
 /** Rebuild the original single-owner C07 quote and C04 binding from the current local catalogue.
  * No dispatch, callback or reservation occurs. Only a response for that exact wire and unchanged source yields the same real calculation. */
 export async function recheckStatedCalculation(db:PoolClient,r:Resource,frame:RecognitionSourceFrame,basis:JsonObject,original:string,
@@ -179,25 +199,27 @@ export async function recheckStatedCalculation(db:PoolClient,r:Resource,frame:Re
  const issue=issueRecognitionCatalogSource(frame,original,await yandexCatalogWithNameEvidence(db,r.ownerId),budget);if(issue.status!=='issued')return false;
  const source=issue.source;
  try{
-  if(r.lane!=='single'){
+  if(isStatedPairLane(r.lane)){
    const report=answer.report;if(answer.calculation||!report||report.version!=='cashneuro-report/1'||report.sections.length!==2)return false;
-   const o=offerStatedPair(source,basis,budget,r.lane==='registered_pair'?'registered_scalar':'original');if(!o)return false;
+   const o=offerStatedPair(source,basis,budget,statedProfiles[r.lane].policy);if(!o)return false;
    const tok=await quoteStatedPair(o,source,basis,r.certificate,deadline,{now:()=>performance.now(),current:async()=>r===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane),
     countTokens:async(_b,wireDigest,c)=>({wireDigest,model:c.model,counterId:c.counterId,templateHash:c.templateHash,method:'certified_upper',inputBound:statedFixtureInputBound})});
    const q=tok&&readStatedPairQuote(tok,o,source,basis);if(!tok||!q||call.fingerprint!==callDigest(q))return false;
+   if(r.lane==='declared_pair'&&!await exactDeclaredQuoteHold(db,r,frame.requestId,q))return false;
    const check=admitStatedPairReply(tok,o,source,basis,call.value,budget),rows=check&&readCheckedStatedPair(check,o,source,basis);
    return !!rows&&rows.length===2&&rows.every((p,i)=>{const entry=report.sections[i];
     return !!entry&&entry.index===i+1&&!!entry.calculation&&!entry.error&&!entry.answer&&p.node.id==='part-'+(i+1)&&!!p.node.parameters&&
       same(entry.calculation,invokeRecognitionCalculator(recognitionExecutionKey(p.node),p.node.variant??'registered',p.node.parameters,budget));});
   }
   if(!answer.calculation)return false;
-  const o=offerStatedCalculatorIntent(source,basis,budget);if(!o||o.owner!==answer.calculation.kind)return false;
+  const o=offerStatedCalculatorIntent(source,basis,budget,r.lane==='declared_single');if(!o||o.owner!==answer.calculation.kind)return false;
   const qb={...frame,contextDigest:recognitionDigest([])},p=projectRecognition({candidates:[o.candidate],complete:true},qb,[],recognitionWire.bytePolicy.semanticMaxRequestBytes);
   if(p.status!=='projection_ready')return false;
   const quote=await prepareRecognitionDispatch({original,context:[],projection:p.projection,basis:qb,deploymentScope:'test',primaryProfileId:r.certificate.primaryProfileId,
-   requiredFeatures:[],maxOutputTokens:200,deadline,tailMs:2000},r.certificate,{now:()=>performance.now(),current:async()=>r===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane),
+   requiredFeatures:[],maxOutputTokens:r.lane==='declared_single'?statedSingletonOutputBound(o,source)??0:200,deadline,tailMs:2000},r.certificate,{now:()=>performance.now(),current:async()=>r===statedApplicationResource(r.runtime,r.pool,r.ownerId,r.lane),
    countTokens:async(_b,wireDigest,c)=>({wireDigest,model:c.model,counterId:c.counterId,templateHash:c.templateHash,method:'certified_upper',inputBound:statedFixtureInputBound})});
   if(quote.status!=='ready'||call.fingerprint!==callDigest(quote.quote))return false;
+  if(r.lane==='declared_single'&&!await exactDeclaredQuoteHold(db,r,frame.requestId,quote.quote))return false;
   const d=partitionRecognitionQuotedReply(call.value,quote.quote,p.projection,budget,()=>o.owner),proof=admitStatedCalculatorIntent(o,d,p.projection,source,basis,budget);
   return !!proof?.node.parameters&&proof.node.proof==='model_only'&&same(answer.calculation,invokeRecognitionCalculator(recognitionExecutionKey(proof.node),'registered',proof.node.parameters,budget));
  }finally{retireRecognitionExtractionSource(source);}

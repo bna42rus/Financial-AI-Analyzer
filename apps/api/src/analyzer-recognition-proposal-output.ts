@@ -5,14 +5,14 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {recognitionPublicationReader} from './analyzer-recognition-publication-reader.ts';
 import type {SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
 import type {RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
-import {compileRecognitionProposalPreview,prepareRecognitionCatalogueAssignment,explicitRecognitionSelectionAssignment,prepareRecognitionSelectionAssignment} from './analyzer-recognition-proposal-operand.ts';
+import {compileRecognitionProposalPreview,prepareRecognitionFixedProposal,prepareRecognitionCatalogueAssignment,explicitRecognitionSelectionAssignment,prepareRecognitionSelectionAssignment} from './analyzer-recognition-proposal-operand.ts';
 import {recognitionDigest,freezeRecognitionValue} from './analyzer-recognition-wire.ts';
 
 // A projection boundary for the ordinary C10 writer, not a second signature
 // protocol or a financial action. The existing journal signs the complete
 // result if/when its write/replay integration is enabled. Until then this
 // module cannot persist a message, release a stale display or enable commit.
-import {isCataloguePreviewVersion,recognitionTermsDraftOutput,recognitionCatalogueDraftOutput,recognitionPreviewStep,type RecognitionPreviewVersion,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
+import {recognitionFixedProposalPreview,isSelectionPreviewVersion,recognitionBudgetDecisionPreview,isCataloguePreviewVersion,recognitionTermsDraftOutput,recognitionCatalogueDraftOutput,recognitionPreviewStep,type RecognitionPreviewVersion,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import {isAuthenticatedRecognitionPublication} from './analyzer-recognition-publication-reader.ts';
 import {issueRecognitionCatalogSource} from './analyzer-recognition-entity-source.ts';
 import {retireRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -26,6 +26,14 @@ const orderedFields=Object.keys(labels) as Array<keyof typeof labels>;
 /** Stored result contains neither intent/UUIDs nor the private field values;
  * volatile display is distinct from Answer.proposal (the legacy action UI). */
 export async function prepareRecognitionDraftOutput(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
+ if(plan.basis.proposalPreview===recognitionFixedProposalPreview){
+  const d=await prepareRecognitionFixedProposal(db,reader,plan,source,budget,authorize);if(!d)return null;
+  const display=freezeRecognitionValue({version:recognitionFixedProposalPreview,mode:'draft_only' as const,fields:[] as readonly never[],
+   text:'Ознакомительный черновик: '+[d.proposal.title,...d.proposal.description].join('. ')+'. Ничего не изменено; этот черновик нельзя применить.'});
+  const record=freezeRecognitionValue<RecognitionPreviewRecord>({version:recognitionFixedProposalPreview,disposition:'not_applicable',frame:{...source.frame},parent:d.parent,
+   planDigest:plan.planDigest,populationDigest:d.populationDigest,proposalDigest:recognitionDigest(d.proposal),displayDigest:recognitionDigest(display)});
+  return freezeRecognitionValue({lineage:d.lineage,record,placeholder:{registryVersion,mode:'deterministic' as const,text:recognitionProposalDraftPlaceholder},display});
+ }
  if(isCataloguePreviewVersion(plan.basis.proposalPreview)){
   const d=await prepareRecognitionCatalogueAssignment(db,reader,plan,source,budget);if(!d)return null;
   const display=freezeRecognitionValue({version:d.version,mode:'draft_only' as const,fields:[] as readonly never[],
@@ -72,7 +80,7 @@ type Verified=Awaited<ReturnType<Reader['readPublication']>>;
  * are independently rebound by the operand. No raw action is ever returned. */
 export async function reopenRecognitionDraft(db:PoolClient,reader:Reader,child:Verified,text:string,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
  if(!isAuthenticatedRecognitionPublication(child)||!validRecognitionProposalPreviewScope(child.expected)||child.callState||
-   !child.currentPeriodComparisonPolicy||!child.currentLedgerWindowPolicy||child.hasDependencies!==(child.expected.proposalPreview===recognitionProposalDraftOutput)||
+   !child.currentPeriodComparisonPolicy||!child.currentLedgerWindowPolicy||child.hasDependencies!==(isSelectionPreviewVersion(child.expected.proposalPreview))||
    child.recordedBasis.proposalPreview!==child.expected.proposalPreview||typeof child.recordedBasis.ownerId!=='string'||
    !await recognitionHasNoCommercialRows(db,child.recordedBasis.ownerId,child.checkpoint.head)||
    recognitionDigest(text)!==child.recordedSourceDigest)return null;
@@ -113,7 +121,7 @@ export async function activeRecognitionDraft(db:PoolClient,reader:Reader,parent:
    AND t.expected->>'checkpointHead'=$8 AND t.expected->>'checkpointMac'=$9 AND t.state='completed' AND t.execution_token IS NULL AND t.execution_until IS NULL
    AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel c WHERE (c.user_id,c.request_id)=(t.user_id,t.id))
    ORDER BY m.created_at DESC,t.id DESC LIMIT 1 FOR SHARE OF t,a,m`,
-  [b.ownerId,b.chatId,b.chatEpoch,b.generation,JSON.stringify(head),visible,[recognitionProposalDraftOutput,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput],head.head,head.mac])).rows[0];
+  [b.ownerId,b.chatId,b.chatEpoch,b.generation,JSON.stringify(head),visible,[recognitionProposalDraftOutput,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionFixedProposalPreview],head.head,head.mac])).rows[0];
  if(!row)return null;
  const child=await reader.readPublication(db,row);
  const answer=await reopenRecognitionDraft(db,reader,child,row.request.body.text,budget,authorize);

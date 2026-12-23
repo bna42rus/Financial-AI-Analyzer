@@ -76,6 +76,10 @@ const definitions = [
   { owner: 'deposit_or_prepay', subject: 'deposit', operation: 'deposit_or_prepay', label: 'Вклад или досрочное погашение', displayOnly: true, renderer: withAssumptions },
   { owner: 'deposit_bond', subject: 'deposit', operation: 'deposit_bond', label: 'Вклад и облигации', displayOnly: true, renderer: withAssumptions },
   { owner: 'savings_rate_change', subject: 'savings_account', operation: 'savings_rate_change', label: 'Изменение ставки накопительного счёта', displayOnly: true, renderer: withAssumptions },
+  { owner: 'bonus_goal', subject: 'savings', operation: 'goal_contribution', label: 'Взнос на цель с премиями', displayOnly: true, renderer: withAssumptions },
+  { owner: 'custom_formula_money', subject: 'financial_concept', operation: 'custom_formula_money', label: 'Именованная денежная формула', displayOnly: true, renderer: withAssumptions },
+  { owner: 'custom_formula_count', subject: 'financial_concept', operation: 'custom_formula_count', label: 'Именованная формула количества', displayOnly: true, renderer: withAssumptions },
+  { owner: 'custom_formula_duration', subject: 'financial_concept', operation: 'custom_formula_duration', label: 'Именованная формула срока', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

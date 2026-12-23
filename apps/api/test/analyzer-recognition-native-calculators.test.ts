@@ -105,6 +105,10 @@ const examples = [
   ['deposit_or_prepay','deposit_or_prepay','Вклад или досрочное погашение',true,prepayDeposit],
   ['deposit_bond','deposit_bond','Вклад и облигации',true,bondDeposit],
   ['savings_rate_change','savings_rate_change','Изменение ставки накопительного счёта',true,savingsRateChange],
+  ['bonus_goal','goal_contribution','Взнос на цель с премиями',true,'Посчитай цель с премиями: цель: 120000 рублей; начальная сумма: 0 рублей; ставка: 0%; срок: 12 месяцев; премии в конце месяца: 6 : 24000 рублей'],
+  ['custom_formula_money','custom_formula_money','Именованная денежная формула',true,'Рассчитай показатель «Запас»: формула A−B; B=12,25 рубля; A=10 рублей'],
+  ['custom_formula_count','custom_formula_count','Именованная формула количества',true,'Рассчитай коэффициент «Доля»: A=2 штуки; B=3 штуки; формула A/B×100%'],
+  ['custom_formula_duration','custom_formula_duration','Именованная формула срока',true,'Посчитай показатель «Горизонт покрытия»: формула капитал / ежемесячные расходы; ежемесячные расходы=300 рублей в месяц; капитал=1120 рублей'],
 ] as const;
 const basis = { registryVersion: recognitionWire.registry.version!, registryHash: recognitionWire.registryHash, globalRevision: 0 };
 const budget = () => recognitionWorkBudget(1000, () => 0, 65536);
@@ -222,7 +226,7 @@ test('the exact frozen native registrations agree through source proof, sealed P
     assert.throws(() => cap.render({ ...nativeResult, input: { ...nativeResult.input, kind: owner==='real_return'?'fee_tariff':'real_return' } } as CalculatorResult),
       /ANALYZER_RECOGNITION_PRESENTATION_INVALID/);
   }
-  for (const unrelated of ['deposit_contract_daily', 'debt_strategies', 'bonus_goal', 'financial_expression', '__proto__'])
+  for (const unrelated of ['deposit_contract_daily', 'debt_strategies', 'financial_expression', '__proto__'])
     assert.equal(recognitionNativeCalculator(unrelated), undefined, unrelated);
 });
 

@@ -2,6 +2,7 @@
  * semantic resource. Only a source-proved public extent can leave this actor;
  * the encrypted request, commercial fence and original C04 are rebuilt by
  * the ordinary store. A recognition miss is not permission to interpret. */
+import {pairLanes,singleLanes,statedProfiles} from './analyzer-recognition-stated-profiles.ts';
 import {offerStatedPair} from './analyzer-recognition-stated-pair.ts';
 import {statedResourceForMarker,statedApplicationResource} from './analyzer-recognition-stated-application.ts';
 import {bindRecognitionCalculatorQuery,offerStatedCalculatorIntent} from './analyzer-recognition-calculator-binding.ts';
@@ -44,9 +45,8 @@ function readBody(x:unknown):Body|null{
 }
 export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:unknown,runtime:RecognitionDeterministicRuntime,
  key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>):Promise<NextRecognitionPublicationReply|null>{
- const resource=applicationSemanticResource(runtime,pool,ownerId),stated=statedApplicationResource(runtime,pool,ownerId),paired=statedApplicationResource(runtime,pool,ownerId,'pair'),
-  registered=statedApplicationResource(runtime,pool,ownerId,'registered_pair'),q=readBody(value);
- if(!resource&&!stated&&!paired&&!registered||!q)return null;
+ const resource=applicationSemanticResource(runtime,pool,ownerId),singles=singleLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[r]:[];}),pairs=pairLanes.flatMap(lane=>{const r=statedApplicationResource(runtime,pool,ownerId,lane);return r?[{r,policy:statedProfiles[lane].policy}]:[];}),q=readBody(value);
+ if(!resource&&!singles.length&&!pairs.length||!q)return null;
  const terminal=nextPublicationSessionGuard(authorize,ownerId);
  if(!terminal)throw new HttpError(401,'AUTH_REQUIRED');
  const db=await pool.connect();let destroy=false;
@@ -119,20 +119,22 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
    try{
     const local=selectRecognitionPrivateComparisonRoute(issued.source,basis,budget);
     if(local.status!=='deny'||local.reason!=='out_of_closed_allowlist')return await native();
-    if((paired||registered)&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
+    if(pairs.length&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
      // Use the narrowest applicable grant. A retired v2 reply never reopens using v1.
-     const selected=paired&&offerStatedPair(issued.source,basis,budget)?paired:
-       registered&&offerStatedPair(issued.source,basis,budget,'registered_scalar')?registered:null;
+     const selected=pairs.find(x=>offerStatedPair(issued.source,basis,budget,x.policy))?.r;
      if(selected){
       if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
       await terminal(db);if(statedApplicationResource(runtime,pool,ownerId,selected.lane)!==selected)throw new HttpError(409,'AI_STATE_CHANGED');
       await db.query('COMMIT');return {kind:'stated',lane:selected.lane} as const;
      }
     }
-    if(stated&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'&&offerStatedCalculatorIntent(issued.source,basis,budget)){
-     if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
-     await terminal(db);if(statedApplicationResource(runtime,pool,ownerId)!==stated)throw new HttpError(409,'AI_STATE_CHANGED');
-     await db.query('COMMIT');return {kind:'stated',lane:stated.lane} as const;
+    if(singles.length&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
+     const selected=singles.find(r=>offerStatedCalculatorIntent(issued.source,basis,budget,r.lane==='declared_single'));
+     if(selected){
+      if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
+      await terminal(db);if(statedApplicationResource(runtime,pool,ownerId,selected.lane)!==selected)throw new HttpError(409,'AI_STATE_CHANGED');
+      await db.query('COMMIT');return {kind:'stated',lane:selected.lane} as const;
+     }
     }
     if(!resource)return await native();
     const compound=admitRecognitionScopedPublicConcept(issued.source,basis,budget);

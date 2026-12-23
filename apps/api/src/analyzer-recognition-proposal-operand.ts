@@ -1,5 +1,7 @@
 import {cataloguePreviewVersion,explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,resolveCataloguePreview} from './analyzer-recognition-proposal-catalog.ts';
-import {isCataloguePreviewVersion} from './analyzer-recognition-read-contract.ts';
+import {explicitRecognitionFixedProposal,recognitionFixedProposalNode,type SelectedProposal} from './analyzer-recognition-selected-proposal.ts';
+import {compileOwnedFixedSelectionChange} from './assistant-changes.ts';
+import {isCataloguePreviewVersion,recognitionFixedProposalPreview} from './analyzer-recognition-read-contract.ts';
 /** Internal, non-mutating proposal preparation. Does not stage an action,
  * mint a confirmable ID, publish a C10, or assert acceptance. A caller must
  * use it only in its authenticated workspace transaction. */
@@ -58,11 +60,11 @@ export function recognitionSelectionAssignmentNode(text:string){
 }
 /** Build the existing Plan/10 from the independently parsed full current source,
  * not user/model JSON. This grants no read, draft or confirmation by itself. */
-export const compileRecognitionSelectionAssignment=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>compilePreviewPlan(source,basis,budget,false);
+export const compileRecognitionSelectionAssignment=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>basis.proposalPreview===recognitionFixedProposalPreview?Promise.resolve(null):compilePreviewPlan(source,basis,budget,false);
 export const compileRecognitionProposalPreview=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget)=>compilePreviewPlan(source,basis,budget,isCataloguePreviewVersion(basis.proposalPreview));
 async function compilePreviewPlan(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,catalogue:boolean){
  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return null;
- const prove=catalogue?recognitionCataloguePreviewNode:recognitionSelectionAssignmentNode;
+ const prove=catalogue?recognitionCataloguePreviewNode:basis.proposalPreview===recognitionFixedProposalPreview?recognitionFixedProposalNode:recognitionSelectionAssignmentNode;
  const node=prove(source.evidence.text);if(!node||catalogue&&cataloguePreviewVersion(explicitRecognitionCatalogueChange(source.evidence.text)!)!==basis.proposalPreview)return null;
  const isCurrent=(frame:typeof source.frame)=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===frame.requestId&&
   source.frame.sourceDigest===frame.sourceDigest&&source.frame.basisDigest===frame.basisDigest;
@@ -80,23 +82,8 @@ export async function prepareRecognitionSelectionAssignment(db:PoolClient,reader
  if(descriptor.owner!=='proposal:answer_operations'||descriptor.adapter!=='proposal'||!recognitionProposalPolicy('answer_operations')?.fixedSelectionRequired||!node||!c||
   !same(plan.nodes[0],node)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}])||!same(step.inputs,node.parameters))return null;
  const gate=await currentDraftParent(db,reader,plan,text,live,true);if(!gate)return null;
- const {ownerId,pin,parent,operationCount,fact}=gate;
- // A dependency set can be wider than the selected transactions. Accept it
- // ONLY when its sorted owner-scoped physical IDs independently reproduce
- // the signed exact operation population. A linked superset remains blocked.
- const dependencyRows=(await db.query<{id:string}>(`SELECT transaction_id AS id FROM finance.analyzer_dependency
-   WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id LIMIT 1001 FOR SHARE`,[ownerId,pin.head])).rows;
- const dependencies=dependencyRows.map(r=>r.id);
- if(!dependencies.length||dependencies.length>1000||recognitionDigest(dependencies)!==parent.transactionDependencyDigest)return null;
- // Only the nominal application reader reopens the exact operation subset; expanded lineage is preserved separately.
- const selected=parent.expected.applicationOperationList?
-  (authorize?await reader.readApplicationOperationSelection(db,pin,authorize):null):dependencies;
- if(!selected||!selected.length||selected.length!==operationCount||selected.length>50||new Set(selected).size!==selected.length||
-  !selected.every(id=>dependencies.includes(id))||recognitionDigest(selected)!==fact.provenance.populationDigest)return null;
- const rowsSelected=(await db.query<{id:string;role:string}>(`SELECT t.id,t.semantics->'role'->>'value' AS role FROM finance.transaction t
-   WHERE t.user_id=$1 AND t.id=ANY($2::uuid[]) AND t.merged_into_id IS NULL ORDER BY t.id FOR SHARE`,[ownerId,selected])).rows;
- budget.tick(selected.length+dependencies.length+1);
- if(!same(rowsSelected.map(r=>r.id),selected)||!live())return null;
+ const selectedGate=await readFixedSelection(db,reader,gate,live,budget,authorize);if(!selectedGate)return null;
+ const {ownerId,pin,parent,selected,dependencies,rowsSelected}=selectedGate;
  // Only load tables needed by the proved field roles; do not send catalog
  // IDs or selected operations to a model. Native matching rejects ambiguity.
  const catalog:ChangeCatalog={accounts:[],categories:[],counterparties:[],rules:[],budgets:[]};
@@ -124,6 +111,28 @@ export async function prepareRecognitionSelectionAssignment(db:PoolClient,reader
  if(!live()||!statementFiles.length||recognitionDigest(statementFiles)!==parent.statementDependencyDigest)return null;
  return freezeRecognitionValue({lineage:{dependencies,statementFiles},proposal,mode:'draft_only' as const,requiresConfirmation:true as const,
   parent:pin,sourceDigest:plan.sourceDigest,planDigest:plan.planDigest,populationDigest:recognitionDigest(selected)});
+}
+
+async function readFixedSelection(db:PoolClient,reader:Reader,gate:NonNullable<Awaited<ReturnType<typeof currentDraftParent>>>,
+ live:()=>boolean,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
+ const {ownerId,pin,parent,operationCount,fact}=gate;
+ // A dependency set can be wider than the selected transactions. Accept it
+ // ONLY when its sorted owner-scoped physical IDs independently reproduce
+ // the signed exact operation population. A linked superset remains blocked.
+ const dependencyRows=(await db.query<{id:string}>(`SELECT transaction_id AS id FROM finance.analyzer_dependency
+   WHERE user_id=$1 AND message_id=$2 ORDER BY transaction_id LIMIT 1001 FOR SHARE`,[ownerId,pin.head])).rows;
+ const dependencies=dependencyRows.map(r=>r.id);
+ if(!dependencies.length||dependencies.length>1000||recognitionDigest(dependencies)!==parent.transactionDependencyDigest)return null;
+ // Only the nominal application reader reopens the exact operation subset; expanded lineage is preserved separately.
+ const selected=parent.expected.applicationOperationList?
+  (authorize?await reader.readApplicationOperationSelection(db,pin,authorize):null):dependencies;
+ if(!selected||!selected.length||selected.length!==operationCount||selected.length>50||new Set(selected).size!==selected.length||
+  !selected.every(id=>dependencies.includes(id))||recognitionDigest(selected)!==fact.provenance.populationDigest)return null;
+ const rowsSelected=(await db.query<{id:string;role:string}>(`SELECT t.id,t.semantics->'role'->>'value' AS role FROM finance.transaction t
+   WHERE t.user_id=$1 AND t.id=ANY($2::uuid[]) AND t.merged_into_id IS NULL ORDER BY t.id FOR SHARE`,[ownerId,selected])).rows;
+ budget.tick(selected.length+dependencies.length+1);
+ if(!same(rowsSelected.map(r=>r.id),selected)||!live())return null;
+ return {ownerId,pin,parent,selected,dependencies,rowsSelected};
 }
 
 async function currentDraftParent(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,text:string,live:()=>boolean,selectedDraft:boolean){
@@ -168,8 +177,61 @@ export async function prepareRecognitionCatalogueAssignment(db:PoolClient,reader
  if(!c||!node||plan.basis.proposalPreview!==cataloguePreviewVersion(c)||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
  const gate=await currentDraftParent(db,reader,plan,text,live,false);if(!gate)return null;
  budget.tick(1);
- if(typeof plan.basis.timezone!=='string')return null;
- const result=await resolveCataloguePreview(db,gate.ownerId,plan.requestId,c,plan.basis.timezone);
+ if(typeof plan.basis.timezone!=='string'||typeof plan.basis.asOf!=='string')return null;
+ const result=await resolveCataloguePreview(db,gate.ownerId,plan.requestId,c,plan.basis.timezone,plan.basis.asOf);
  // Current catalogue-only scope. No ledger row is attributed as a selected operand.
  return result&&live()?freezeRecognitionValue({...result,version:cataloguePreviewVersion(c) as ReturnType<typeof cataloguePreviewVersion>,parent:gate.pin,lineage:{dependencies:[] as string[],statementFiles:[] as string[]}}):null;
+}
+
+/** The native compiler reuses the existing graph-aware operation rules, with
+ * the exact signed list IDs supplied by our current authenticated reader.
+ * Bounded graph materialization is needed for link and identity validation,
+ * but it cannot enlarge the selected set or emit a financial receipt. */
+async function fixedProposalCatalog(db:PoolClient,owner:string,c:SelectedProposal){
+ const catalog:ChangeCatalog={accounts:[],categories:[],counterparties:[],rules:[],budgets:[]};
+ const categories=['split_purchase','categorize_purchases','similar_purchase_category','selected_shop_rule'].includes(c.kind)||c.kind==='remember_answer'&&c.assignments.categoryName!==undefined;
+ const parties=c.kind==='register_selected_counterparty'||c.kind==='remember_answer'&&c.assignments.counterpartyName!==undefined;
+ const rules=['apply_rule','register_selected_counterparty','selected_shop_rule','remember_answer'].includes(c.kind);
+ if(categories)catalog.categories=(await db.query('SELECT id,name,parent_id AS "parentId",role,hidden FROM finance.category WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
+ if(parties)catalog.counterparties=(await db.query('SELECT id,name FROM finance.counterparty WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
+ if(rules)catalog.rules=(await db.query('SELECT id,name,enabled,priority,conditions,assignments FROM finance.rule WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
+ if(Object.values(catalog).some(rows=>rows.length>1000))return null;
+ return catalog;
+}
+export async function prepareRecognitionFixedProposal(db:PoolClient,reader:Reader,plan:SealedRecognitionPlan,source:RecognitionExtractionSource,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>){
+ const live=()=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===plan.requestId&&source.frame.sourceDigest===plan.sourceDigest&&
+  source.frame.basisDigest===plan.basisDigest&&recognitionDigest(plan.basis)===plan.basisDigest;
+ if(!live()||plan.basis.proposalPreview!==recognitionFixedProposalPreview||plan.bindings.length||plan.nodes.length!==1||plan.plan.steps.length!==1||plan.registryHash!==recognitionWire.registryHash)return null;
+ const text=source.evidence.text,c=explicitRecognitionFixedProposal(text),node=recognitionFixedProposalNode(text),step=plan.plan.steps[0]!,d=recognitionStepDescriptor(plan,step);
+ if(!c||!node||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
+ const gate=await currentDraftParent(db,reader,plan,text,live,true);if(!gate)return null;
+ const bound=await readFixedSelection(db,reader,gate,live,budget,authorize);if(!bound)return null;
+ const {ownerId,pin,parent,selected,dependencies,rowsSelected}=bound;
+ // These existing helpers materialize an owner graph. Cap each dimension
+ // before doing that work; immutable observations have SELECT, not UPDATE,
+ // rights. Never use FOR SHARE on source_observation; the workspace lock,
+ // immutable FK/identity and exact sealed revision provide the fence.
+ const counts=(await db.query<{n:number}>(`SELECT count(*)::int AS n FROM (
+  SELECT id FROM finance.transaction WHERE user_id=$1 LIMIT 1001
+ ) a UNION ALL SELECT count(*)::int FROM (SELECT id FROM finance.source_observation WHERE user_id=$1 LIMIT 2001) b
+ UNION ALL SELECT count(*)::int FROM (SELECT id FROM finance.component WHERE user_id=$1 LIMIT 2001)c
+ UNION ALL SELECT count(*)::int FROM (SELECT id FROM finance.link WHERE user_id=$1 LIMIT 1001)d`,[ownerId])).rows;
+ if(counts.length!==4||counts.some((r,i)=>r.n>(i===1||i===2?2000:1000)))return null;
+ budget.tick(counts.reduce((sum,r)=>sum+r.n,0)+1);
+ const catalog=await fixedProposalCatalog(db,ownerId,c);if(!catalog)return null;
+ let p:ReturnType<typeof compileAssistantChange>;
+ try{p=await compileOwnedFixedSelectionChange(db,ownerId,plan.requestId,c,pin.head,selected,catalog);}
+ catch(e){if(e instanceof TypeError)return null;throw e;}
+ if(!live()||p.sourceAnswerId!==null&&p.sourceAnswerId!==pin.head)return null;
+ if(c.kind==='categorize_purchases'||c.kind==='remember_answer'&&c.assignments.categoryName){
+  const patch=c.kind==='categorize_purchases'?p.intent.patch:(p.intent.patch as {assignments?:unknown})?.assignments;
+  if(!patch||typeof patch!=='object')return null;
+  const target=patch as {categoryId:string;subcategoryId:string|null};
+  const root=catalog.categories.find(row=>row.id===target.categoryId),leaf=target.subcategoryId===null?undefined:catalog.categories.find(row=>row.id===target.subcategoryId);
+  if(!root||root.parentId!==null||root.hidden||target.subcategoryId!==null&&(!leaf||leaf.hidden||leaf.parentId!==root.id)||rowsSelected.some(op=>
+   !['expense','income'].includes(op.role)||[root,...(leaf?[leaf]:[])].some(cat=>cat.role!=='both'&&cat.role!==op.role)))return null;
+ }
+ const statementFiles=[...await readRecognitionStatementDependencies(db,ownerId,pin.head)].sort();
+ if(!live()||!statementFiles.length||recognitionDigest(statementFiles)!==parent.statementDependencyDigest)return null;
+ return freezeRecognitionValue({lineage:{dependencies,statementFiles},proposal:p,parent:pin,planDigest:plan.planDigest,populationDigest:recognitionDigest(selected)});
 }

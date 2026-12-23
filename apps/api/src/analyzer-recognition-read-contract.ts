@@ -61,13 +61,16 @@ export const savingsHorizonClarificationVersion='cashneuro-recognition-scalar-ga
 export const savingsHorizonClarificationNotice='ANALYZER_SAVINGS_HORIZON_REQUIRED';
 export const loanRateCadenceClarificationVersion='cashneuro-recognition-scalar-cadence-gap/1';
 export const loanRateCadenceClarificationNotice='ANALYZER_LOAN_RATE_CADENCE_REQUIRED';
+export const goalRateClarificationVersion='cashneuro-recognition-savings-rate-period/1';
+export const goalRateClarificationNotice='ANALYZER_SAVINGS_RATE_PERIOD_REQUIRED';
 export const goalNetIncomeClarificationVersion='cashneuro-recognition-goal-income-basis/1';
 // Applies to a new confirmation only, not subsequent replay of a completed result.
 export const goalNetIncomeConfirmationWindowMs=15*60*1000;
 export const goalNetIncomeClarificationNotice='ANALYZER_GOAL_NET_INCOME_REQUIRED';
-export type StrictCalculatorProtocol=typeof goalNetIncomeClarificationVersion|typeof savingsHorizonClarificationVersion|typeof loanRateCadenceClarificationVersion;
+export const isGoalConfirmationProtocol=(v:unknown):v is typeof goalNetIncomeClarificationVersion|typeof goalRateClarificationVersion=>v===goalNetIncomeClarificationVersion||v===goalRateClarificationVersion;
+export type StrictCalculatorProtocol=typeof goalRateClarificationVersion|typeof goalNetIncomeClarificationVersion|typeof savingsHorizonClarificationVersion|typeof loanRateCadenceClarificationVersion;
 export const isStrictCalculatorProtocol=(v:unknown):v is StrictCalculatorProtocol=>
- v===savingsHorizonClarificationVersion||v===loanRateCadenceClarificationVersion||v===goalNetIncomeClarificationVersion;
+ v===savingsHorizonClarificationVersion||v===loanRateCadenceClarificationVersion||isGoalConfirmationProtocol(v);
 export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
 export const isCashInspectionMode=(v:unknown):v is CashInspectionMode=>v==='cash_shortage_days'||v==='cash_minimum_opening';
 export const recognitionLoanScheduleView='loan_payment_interest_chart' as const;
@@ -149,9 +152,12 @@ export const isRecognitionOwnedChoiceVersion=(x:unknown):x is RecognitionOwnedCh
 export const recognitionProposalDraftOutput='cashneuro-recognition-preview-only/1';
 export const recognitionCatalogueDraftOutput='cashneuro-recognition-catalogue-preview/1';
 export const recognitionTermsDraftOutput='cashneuro-recognition-catalogue-terms-preview/1';
-export const isCataloguePreviewVersion=(v:unknown)=>v===recognitionCatalogueDraftOutput||v===recognitionTermsDraftOutput;
-export type RecognitionPreviewVersion=typeof recognitionTermsDraftOutput|typeof recognitionCatalogueDraftOutput|typeof recognitionProposalDraftOutput;
-export const recognitionPreviewStep=(v:RecognitionPreviewVersion)=>v===recognitionTermsDraftOutput?'change-catalogue-terms-preview':v===recognitionCatalogueDraftOutput?'change-catalogue-preview':'change-selected-operations';
+export const recognitionBudgetDecisionPreview='cashneuro-recognition-budget-decision-preview/1';
+export const recognitionFixedProposalPreview='cashneuro-recognition-fixed-proposal-preview/1';
+export const isSelectionPreviewVersion=(v:unknown)=>v===recognitionProposalDraftOutput||v===recognitionFixedProposalPreview;
+export const isCataloguePreviewVersion=(v:unknown)=>v===recognitionCatalogueDraftOutput||v===recognitionTermsDraftOutput||v===recognitionBudgetDecisionPreview;
+export type RecognitionPreviewVersion=typeof recognitionFixedProposalPreview|typeof recognitionBudgetDecisionPreview|typeof recognitionTermsDraftOutput|typeof recognitionCatalogueDraftOutput|typeof recognitionProposalDraftOutput;
+export const recognitionPreviewStep=(v:RecognitionPreviewVersion)=>v===recognitionFixedProposalPreview?'change-fixed-selection-preview':v===recognitionBudgetDecisionPreview?'change-budget-plan-preview':v===recognitionTermsDraftOutput?'change-catalogue-terms-preview':v===recognitionCatalogueDraftOutput?'change-catalogue-preview':'change-selected-operations';
 export const recognitionProposalDraftPlaceholder='Подготовлен черновик изменений. Для просмотра нужна актуальная выборка.';
 export const applicationOperationListProfile='cashneuro-application-operation-list/1' as const;
 export type Expected={proposalPreview?:RecognitionPreviewVersion;applicationOperationList?:typeof applicationOperationListProfile;protectedLedgerView?:RecognitionProtectedLedgerView;protectedComparisonProfile?:typeof recognitionUnifiedProtectedComparisonProfile;protectedComparisonFreshTopic?:typeof recognitionProtectedComparisonFreshTopic;ownedChoiceMerchantGroups?:true;ownedChoiceVersion?:RecognitionOwnedChoiceVersion;ownedChoiceTargetDigest?:string;ownedChoiceStandalone?:true;recurringHistoryAdapter?:typeof recurringHistoryAdapterVersion;expenseCategoryAdapter?:typeof expenseCategoryAdapterVersion;depositEdit?:RecognitionExactNativeEditVersion;loanTermsVersion?:RecognitionLoanTermsVersion;loanTermsTargetDigest?:string;sectionChainRestore?:typeof recognitionSectionChainRestoreVersion;sectionChainEdit?:typeof recognitionSectionChainEditVersion;purchaseAmountAdapter?:typeof purchaseAmountAdapterVersion;expenseLoanFixture?:RecognitionExpenseCalculationWindowVersion;savingsTargetEdit?:RecognitionSavingsEditVersion;legacyReadSettingsRevision?:string;plannedObligationView?:'planned_obligation_list';cashInspectionView?:CashInspectionMode;depositExplanationView?:RecognitionResultExplanationView;loanScheduleView?:RecognitionLoanScheduleView;clarificationProtocol?:StrictCalculatorProtocol;checkpointMac:string|null;checkpointHead?:string|null;clarificationTargetDigest?:string;recognitionScopeVersion?:1;erasureRevision?:string;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
@@ -174,5 +180,5 @@ export const isRecognitionCheckpoint=(value:unknown):value is RecognitionCheckpo
 export function validRecognitionProposalPreviewScope(e:Expected){
  const keys=['checkpointMac','checkpointHead','recognitionScopeVersion','globalRevision','dataRevision','accessRevision','erasureRevision','timezone','proposalPreview'];
  return !!e&&Object.keys(e).length===keys.length&&keys.every(k=>Object.hasOwn(e,k))&&e.recognitionScopeVersion===1&&
-  (e.proposalPreview===recognitionProposalDraftOutput||isCataloguePreviewVersion(e.proposalPreview))&&pgRevision(e.erasureRevision)&&isRecognitionCheckpoint({version:recognitionCheckpointVersion,head:e.checkpointHead,mac:e.checkpointMac});
+  (isSelectionPreviewVersion(e.proposalPreview)||isCataloguePreviewVersion(e.proposalPreview))&&pgRevision(e.erasureRevision)&&isRecognitionCheckpoint({version:recognitionCheckpointVersion,head:e.checkpointHead,mac:e.checkpointMac});
 }

@@ -78,15 +78,18 @@ export function isRecognitionCatalogFlowCategory(source: RecognitionExtractionSo
 /** Exact expense category occurrences can shadow a registered scalar
  * parameter label. This establishes only the type of the shadow: it does
  * not authorize its entity ID, reading a transaction, or deriving a value. */
-export function isRecognitionCatalogExpenseLabel(source:RecognitionExtractionSource,
-  occurrence:RecognitionExtractionSource['evidence']['lexical'][number],budget:RecognitionWorkBudget){
+export function isRecognitionCatalogTypedLabel(source:RecognitionExtractionSource,
+  occurrence:RecognitionExtractionSource['evidence']['lexical'][number],budget:RecognitionWorkBudget,role:'income'|'expense'){
   if(!isIssuedRecognitionExtractionSource(source)||occurrence.kind!=='entity'||occurrence.quoted||
      (occurrence.key!=='category'&&occurrence.key!=='subcategory')||!occurrence.entityRef)return false;
   const rows=authorizedNames.get(source),row=rows?.get(occurrence.key)?.get(occurrence.entityRef);
-  if(!row?.exactName||row.financeRole!=='expense'||row.parentId&&rows?.get('category')?.get(row.parentId)?.financeRole!=='expense')return false;
+  if(!row?.exactName||row.financeRole!==role||row.parentId&&rows?.get('category')?.get(row.parentId)?.financeRole!==role)return false;
   budget.tick(source.evidence.lexical.length);
   return source.evidence.lexical.includes(occurrence);
 }
+export const isRecognitionCatalogExpenseLabel=(source:RecognitionExtractionSource,
+ occurrence:RecognitionExtractionSource['evidence']['lexical'][number],budget:RecognitionWorkBudget)=>
+ isRecognitionCatalogTypedLabel(source,occurrence,budget,'expense');
 
 /** The private role-field parser needs the original surface, not a
  * normalization-only match. This remains a source-side type check. */

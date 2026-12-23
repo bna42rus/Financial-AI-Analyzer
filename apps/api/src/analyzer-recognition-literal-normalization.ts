@@ -7,7 +7,7 @@ export const abbreviatedMoneyScalePolicy='explicit_single_money_scale_v1' as con
 export const depositMonthlyCadenceFromRolePolicy='explicit_deposit_month_cadence_from_role_label_v1' as const;
 const annualPenaltyRatePolicy='explicit_missed_payment_annual_penalty_v1' as const;
 export type RecognitionLiteralNormalization='whole_year_term_to_months'|typeof exactDecimalYearTermPolicy|typeof abbreviatedMoneyScalePolicy|'explicit_zero_fixed_loan_rate_invariant'|
- 'explicit_zero_fixed_savings_goal_rate_invariant'|'explicit_zero_goal_term_rate_invariant'|'explicit_zero_savings_schedule_rate_invariant'|
+ 'explicit_zero_fixed_savings_goal_rate_invariant'|'explicit_zero_goal_term_rate_invariant'|'explicit_zero_savings_schedule_rate_invariant'|'explicit_zero_bonus_goal_rate_invariant'|
  'explicit_goal_month_cadence_from_role_label'|typeof depositMonthlyCadenceFromRolePolicy|typeof annualPenaltyRatePolicy;
 export type RecognitionLiteralNormalizationScope='registered_calendar_term'|'complete_nominal_fixed_product';
 type Value=Readonly<{canonical:string;normalization:RecognitionLiteralNormalization}>;
@@ -65,6 +65,8 @@ export function registeredRecognitionLiteralNormalization(input:Readonly<{
     return {canonical:'0',normalization:'explicit_zero_goal_term_rate_invariant'};
   // The explicitly dated-within-the-model contribution schedule uses
   // the same fixed monthly accrual; zero never contributes interest.
+  if(executionKey==='exec:compute:savings:bonus_goal'&&role==='savings.annualRate')
+    return {canonical:'0',normalization:'explicit_zero_bonus_goal_rate_invariant'};
   if(executionKey==='exec:compute:savings:savings_schedule'&&role==='savings.annualRate')
     return {canonical:'0',normalization:'explicit_zero_savings_schedule_rate_invariant'};
  }

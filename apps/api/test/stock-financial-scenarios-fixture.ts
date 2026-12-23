@@ -29,7 +29,7 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 };
 
 
-type Example=readonly [string,string,string,string];
+type Example=readonly [string,string,string,string,((result:Record<string,unknown>)=>void)?];
 export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[]){
 test('stock financial sources: '+label,{timeout:100_000},async t=>{
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
@@ -93,8 +93,9 @@ test('stock financial sources: '+label,{timeout:100_000},async t=>{
    assert.equal(message.id,body.id);assert.equal(message.question,body.text);assert.equal(chat.chatEpoch,body.chatEpoch);
    assert.equal(asRecord(message.recognitionDisplay).kind,'current_verified');assert.equal(asRecord(message.answer).text,display);
   }
-  for(const [text,kind,metric,value] of rows){
-   const body=await fresh(text),a=answer(await send(paths.task,body),body.id,'ok'),c=asRecord(a.calculation);
+  for(const [text,kind,metric,value,checkOriginal] of rows){
+   const body=await fresh(text),reply=await send(paths.task,body),a=answer(reply,body.id,'ok'),c=asRecord(a.calculation);
+   checkOriginal?.(reply.value);
    assert.equal(c.kind,kind);const actual=kind==='real_return'&&metric==='realReturnPercent'?c.realReturnPercent:
     asArray(c.metrics).map(asRecord).find(m=>metric.startsWith('label:')?m.label===metric.slice(6)&&m.metricId===undefined:m.metricId===metric)?.value;assert.equal(actual,value,kind);
    const signed=await record(body.id);assert.equal(signed.state,'completed');assert.equal(signed.conversation.head,body.id);

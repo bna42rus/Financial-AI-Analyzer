@@ -2,13 +2,18 @@
  * a prior utterance, an arbitrary identifier or any selection of transactions. */
 import type {PoolClient} from 'pg';
 import {ChangeError,compileAssistantChange,parseAssistantChange,type AssistantChange,type ChangeCatalog} from '../../../packages/analyzer/src/assistant-changes.ts';
+import {parseNextChange} from '../../../packages/analyzer/src/next/change.ts';
+import type {BudgetLimitChange} from '../../../packages/analyzer/src/next/budget-decisions.ts';
+import {budgetLimitProposal} from './analyzer-next-budget-decisions.ts';
+import {calendarDay,parseBudgetDefinition,budgetWindow,limitMinor} from '../../../packages/finance-core/src/budgets.ts';
+import type {Budget} from '../../../packages/finance-core/src/budgets.ts';
 import {parseBudgetIntent} from './budgets.ts';
-import {recognitionPreviewStep,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput} from './analyzer-recognition-read-contract.ts';
+import {recognitionBudgetDecisionPreview,recognitionPreviewStep,recognitionCatalogueDraftOutput,recognitionTermsDraftOutput} from './analyzer-recognition-read-contract.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {recognitionProposalPolicy} from './analyzer-recognition-proposal-policy.ts';
 import {recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
-type Supported=Extract<AssistantChange,{kind:'account'|'category'|'counterparty'|'create_category'|'create_counterparty'|'rule'|'analytics'|'create_rule'|'create_budget'|'budget_limit'}>;
+type Supported=Extract<AssistantChange,{kind:'account'|'category'|'counterparty'|'create_category'|'create_counterparty'|'rule'|'analytics'|'create_rule'|'create_budget'|'budget_limit'}>|BudgetLimitChange;
 const label='«([^«»\\r\\n]{1,160})»';
 const grammar=(s:string)=>new RegExp('^'+s+'[.!]?$(?![\\s\\S])','iu');
 const rename=grammar('(?:переименуй|переименовать) (сч[её]т|категорию|контрагента) '+label+' в '+label),
@@ -25,6 +30,8 @@ const numeral='((?:0|[1-9][0-9]{0,15}|[1-9][0-9]{0,2}(?:[ \\u00a0\\u202f][0-9]{3
  limit=grammar('(?:задай|задать|установи(?:ть)?) лимит бюджета '+label+'(?: на|:) '+numeral+rubles+',? '+moment),
  newRule=grammar('(?:создай|создать|добавь|добавить) правило '+label+'(?:[:,] | )если (магазин равен|магазин содержит|описание содержит) '+label+
   ',? (?:то )?(?:назначь|назначить|укажи|указать) (категорию|контрагента|название магазина) '+label);
+const reduction=grammar('(?:уменьши(?:ть)?|снизь|снизить) лимит бюджета '+label+' до '+numeral+rubles+'(?:,)? '+moment),
+ transfer=grammar('(?:перенеси|перенести|перераспредели|перераспределить) '+numeral+rubles+' (?:лимита )?из бюджета '+label+' в бюджет '+label+',? '+moment);
 const key=(s:string)=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е');
 export function explicitRecognitionCatalogueChange(text:string):Supported|null{
  if(text.length>1000||/[\u0000-\u001f\u007f]/u.test(text))return null;
@@ -36,6 +43,8 @@ export function explicitRecognitionCatalogueChange(text:string):Supported|null{
  else if((m=mode.exec(text)))raw={kind:'analytics',loanMode:key(m[1]!)==='денежный поток'?'cashflow':'economic'};
  else if((m=budget.exec(text)))raw={kind:'create_budget',name:m[1]!,amountRubles:m[2]!,period:rank[key(m[3]!) as keyof typeof rank],basis:key(m[4]!)==='за вычетом возвратов'?'net':'gross',applyFrom:key(m[5]!)==='текущего'?'current':'next'};
  else if((m=limit.exec(text)))raw={kind:'budget_limit',name:m[1]!,amountRubles:m[2]!,applyFrom:key(m[3]!)==='текущего'?'current':'next'};
+ else if((m=reduction.exec(text))){try{raw={kind:'reduce_budget_limit',name:m[1]!,amountMinor:calculatorRublesMinor(m[2]!),applyFrom:key(m[3]!)==='текущего'?'current':'next'};}catch{return null;}}
+ else if((m=transfer.exec(text))){try{raw={kind:'transfer_budget_limit',amountMinor:calculatorRublesMinor(m[1]!),fromName:m[2]!,toName:m[3]!,applyFrom:key(m[4]!)==='текущего'?'current':'next'};}catch{return null;}}
  else if((m=newRule.exec(text))){
   const ck=key(m[2]!)==='магазин равен'?'merchantEquals':key(m[2]!)==='магазин содержит'?'merchantContains':'descriptionContains',
    ak=key(m[4]!)==='категорию'?'categoryName':key(m[4]!)==='контрагента'?'counterpartyName':'merchant';
@@ -43,9 +52,9 @@ export function explicitRecognitionCatalogueChange(text:string):Supported|null{
  }else return null;
  if('amountRubles' in raw)try{calculatorRublesMinor(raw.amountRubles);}catch{return null;}
  if(!recognitionProposalPolicy(raw.kind)||recognitionProposalPolicy(raw.kind)!.fixedSelectionRequired)return null;
- try{return parseAssistantChange(raw) as Supported;}catch(e){if(e instanceof ChangeError)return null;throw e;}
+ try{return parseNextChange(raw) as Supported;}catch(e){if(e instanceof TypeError)return null;throw e;}
 }
-export const cataloguePreviewVersion=(c:Supported):typeof recognitionCatalogueDraftOutput|typeof recognitionTermsDraftOutput=>c.kind==='create_budget'||c.kind==='budget_limit'||c.kind==='create_rule'?recognitionTermsDraftOutput:recognitionCatalogueDraftOutput;
+export const cataloguePreviewVersion=(c:Supported):typeof recognitionCatalogueDraftOutput|typeof recognitionTermsDraftOutput|typeof recognitionBudgetDecisionPreview=>c.kind==='reduce_budget_limit'||c.kind==='transfer_budget_limit'?recognitionBudgetDecisionPreview:c.kind==='create_budget'||c.kind==='budget_limit'||c.kind==='create_rule'?recognitionTermsDraftOutput:recognitionCatalogueDraftOutput;
 export function recognitionCataloguePreviewNode(text:string){
  const c=explicitRecognitionCatalogueChange(text);if(!c)return null;
  const inputs:JsonObject={};
@@ -56,8 +65,32 @@ const fold=(s:string)=>key(s.normalize('NFKC')).replace(/\s+/gu,' ').trim();
 /** The caller already obtained the authenticated actor's current, locked workspace.
  * Privately compile a non-applicable proposal. Read ONLY the proved entity role;
  * no operation selection, new financial ID allocation, action or write. */
-export async function resolveCataloguePreview(db:PoolClient,owner:string,requestId:string,c:Supported,timezone:string){
+export async function resolveCataloguePreview(db:PoolClient,owner:string,requestId:string,c:Supported,timezone:string,asOf:string){
  if((await db.query("SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1",[owner])).rowCount!==1)return null;
+ if(c.kind==='reduce_budget_limit'||c.kind==='transfer_budget_limit'){
+  const budgets=(await db.query<Budget>('SELECT id,name,definition,limits,enabled,dependency_status AS "dependencyStatus",revision FROM finance.budget WHERE user_id=$1 ORDER BY id LIMIT 101 FOR SHARE',[owner])).rows;
+  if(budgets.length>100)return null;
+  const now=new Date((await db.query<{now:Date}>('SELECT clock_timestamp() AS now')).rows[0]!.now);
+  const recorded=new Date(asOf);if(!Number.isFinite(+recorded)||!Number.isFinite(+now))return null;
+  try{
+   const relevant=budgets.filter(b=>[...(c.kind==='reduce_budget_limit'?[c.name]:[c.fromName,c.toName])].some(n=>fold(n)===fold(b.name)));
+   if(relevant.length!==(c.kind==='reduce_budget_limit'?1:2))return null;
+   // Same financial period at the signed input and at actual recheck, including
+   // independent budget calendars. No monetary fact outside the stored plan.
+   for(const b of relevant){
+    const definition=parseBudgetDefinition(b.definition);
+    const earlier=budgetWindow(definition.period,calendarDay(recorded,definition.timezone)),current=budgetWindow(definition.period,calendarDay(now,definition.timezone));
+    if(earlier.from!==current.from||earlier.through!==current.through||earlier.next!==current.next)return null;
+    if(!b.limits.length||b.limits.some(l=>limitMinor(l.limitMinor)!==l.limitMinor))return null;
+   }
+   const p=budgetLimitProposal(c,relevant,undefined,recorded,requestId);
+   if(p.sourceAnswerId!==null)return null;
+   const items=p.intent.kind==='compound'?p.intent.items:[p.intent];
+   if(!Array.isArray(items)||items.length!==relevant.length)return null;
+   for(const item of items)if(parseBudgetIntent(item).kind!=='set_budget_limit')return null;
+   return {proposal:p,bindingDigest:recognitionDigest({kind:c.kind,plan:relevant,intent:p.intent})};
+  }catch(e){if(e instanceof TypeError)return null;throw e;}
+ }
  const catalog:ChangeCatalog={accounts:[],categories:[],counterparties:[],rules:[],budgets:[]};
  if(c.kind==='account')catalog.accounts=(await db.query('SELECT id,display_name AS name FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;
  if(c.kind==='category'||c.kind==='create_category'||c.kind==='create_rule'&&c.assignments.categoryName)catalog.categories=(await db.query('SELECT id,name,parent_id AS "parentId",role,hidden FROM finance.category WHERE user_id=$1 ORDER BY id LIMIT 1001 FOR SHARE',[owner])).rows;

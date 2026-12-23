@@ -97,7 +97,7 @@ export type RecognitionCoordinatorPorts<Ticket> = Readonly<{
     budget: RecognitionWorkBudget) => Promise<readonly Branch[]>;
   project: (needs: readonly Branch[], source: Source, frame: Frame, budget: RecognitionWorkBudget) => Promise<Readonly<{
     candidates: readonly string[]; complete: boolean; context: readonly JsonValue[];
-    canValidate: boolean; fullSource: boolean; requiredFeatures: readonly string[];
+    canValidate: boolean; fullSource: boolean; requiredFeatures: readonly string[]; outputTokens?:number;
   }>>;
   /** Only a nominal R17 pair can narrow the source sent to the interpreter. No arbitrary replacement strings. */
   scopedPair?:Readonly<{
@@ -322,8 +322,12 @@ export async function coordinateRecognitionTurn<Ticket>(
         const projected = projectRecognition(slice, projectionBasis, [...slice.context], recognitionWire.bytePolicy.semanticMaxRequestBytes);
         if (projected.status !== 'projection_ready') throw new TypeError('ANALYZER_PROJECTION_UNAVAILABLE');
         const { projection } = projected;
+        // A server-owned source-qualified projection may tighten, never exceed,
+        // the authority's maximum reply reservation.
+        const outputTokens=slice.outputTokens??maxOutputTokens;
+        if(!Number.isSafeInteger(outputTokens)||outputTokens<1||outputTokens>maxOutputTokens)throw new TypeError('ANALYZER_PROJECTION_REPLY_BOUND');
         const prepared = await prepareRecognitionDispatch({ original, context: slice.context, projection,
-          basis: projectionBasis, deadline, tailMs, maxOutputTokens, deploymentScope, primaryProfileId,
+          basis: projectionBasis, deadline, tailMs, maxOutputTokens:outputTokens, deploymentScope, primaryProfileId,
           requiredFeatures: slice.requiredFeatures,
         }, certificate, { now: ports.now, current, countTokens: ports.countTokens });
         if (!await current()) throw new TypeError('ANALYZER_BASIS_STALE');

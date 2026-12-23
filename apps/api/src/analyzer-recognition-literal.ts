@@ -30,6 +30,7 @@ type Destination = Readonly<{
   allowAbbreviatedMoneyScale?: true;
   // C06-only: strip redundant decimal zeroes on an exact annual reply.
   confirmKnownLoanAnnualRate?: true;
+  confirmKnownSavingsAnnualRate?: true;
 }>;
 const horizontal = /[ \t\u00a0\u202f]/u;
 const span = (start: number, end: number): Span => ({ start, end });
@@ -159,7 +160,10 @@ function ownsMonthlyCadence(source:RecognitionExtractionSource,label:Span,rhs:Sp
   return explicitlyMonthly||phrase===savingsGoalLexical.fields.monthlyAdditionRubles;
 }
 
-const scheduleKey='exec:compute:savings:savings_schedule';
+const timedSavingsKeys=Object.freeze({
+ savings_schedule:'exec:compute:savings:savings_schedule',bonus_goal:'exec:compute:savings:bonus_goal'
+} as const);
+export type RecognitionTimedSavingsOwner=keyof typeof timedSavingsKeys;
 const indexedSchedulePath=(position:number,member:'savings.additions.month'|'savings.additions.amount')=>
  ['savings.additions',position,member] as const;
 const schedulePosition=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<120;
@@ -245,7 +249,7 @@ export function recognitionIssuedRubleThreshold(source: RecognitionExtractionSou
  * The month number itself doesn't contain a unit. Refuse anything except an
  * original positive decimal index (no signs, scale, unit or ordinal guess). */
 export function proposeRecognitionScheduleMonthIndexAt(source:RecognitionExtractionSource,position:number,
-  budget:RecognitionWorkBudget,rhs:Span){
+  budget:RecognitionWorkBudget,rhs:Span,owner:RecognitionTimedSavingsOwner='savings_schedule'){
   if(!isIssuedRecognitionExtractionSource(source)||!schedulePosition(position)||!bounded(rhs,source.evidence.text))return null;
   try{
     budget.tick(rhs.end-rhs.start);
@@ -253,7 +257,7 @@ export function proposeRecognitionScheduleMonthIndexAt(source:RecognitionExtract
     const original=source.evidence.text.slice(rhs.start,rhs.end);
     if(scalar.status!=='one'||scalar.n.end!==rhs.end||scalar.n.value!==original||scalar.n.consumedScale||
       !/^[1-9][0-9]{0,2}$/u.test(original))return null;
-    const path=indexedSchedulePath(position,'savings.additions.month'),registered=recognitionCalculatorSlot(scheduleKey,'registered',path,budget);
+    const path=indexedSchedulePath(position,'savings.additions.month'),registered=recognitionCalculatorSlot(timedSavingsKeys[owner],'registered',path,budget);
     if(registered?.slot.unit!=='schedule_month_index'||registered.slot.role!==path[2])return null;
     return freezeRecognitionValue({path,v:original,month:registered.decode(original) as number,span:{...rhs}});
   }catch(error){
@@ -269,6 +273,10 @@ export const savingsAlternativesLiteral=Object.freeze({
 /** A numeric value plus an explicit source unit for an already proved role.
  * Reads only the request's original extraction, never tokenizes a substring.
  * Does not prove a destination label, branch, intent or authority to execute. */
+function namedFormulaOperand(d:Destination,kind:'money'|'count'){
+ return d.mode==='hypothesis'&&d.variant==='registered'&&d.path.length===1&&
+   (d.path[0]==='formula.operandA'||d.path[0]==='formula.operandB')&&d.executionKey==='exec:compute:financial_concept:custom_formula_'+kind;
+}
 function destIsInvestmentPercent(destination:Destination){
   return destination.mode==='hypothesis'&&destination.variant==='registered'&&destination.path.length===1&&
     (destination.executionKey==='exec:compute:investment:investment_change'&&destination.path[0]==='investment.changePercent'||
@@ -281,7 +289,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   if (!isIssuedRecognitionExtractionSource(source)) return unresolved('unissued_source');
   const { frame, evidence } = source;
   const { text } = evidence;
-  const indexedAmount=destination.executionKey===scheduleKey&&destination.variant==='registered'&&destination.path.length===3&&
+  const indexedAmount=(destination.executionKey===timedSavingsKeys.savings_schedule||destination.executionKey===timedSavingsKeys.bonus_goal)&&destination.variant==='registered'&&destination.path.length===3&&
     destination.path[0]==='savings.additions'&&schedulePosition(destination.path[1])&&destination.path[2]==='savings.additions.amount';
   const indexedTax=destination.executionKey==='exec:compute:tax:tax_by_rules'&&destination.variant==='registered'&&destination.path.length===3&&
     destination.path[0]==='tax.bands'&&schedulePosition(destination.path[1])&&destination.path[1]<20&&
@@ -292,6 +300,8 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   const indexedPriority=destination.executionKey==='exec:compute:budget:priority_allocation'&&destination.variant==='registered'&&
     destination.path.length===3&&destination.path[0]==='budget.allocationTargets'&&schedulePosition(destination.path[1])&&
     destination.path[1]<20&&destination.path[2]==='budget.allocationTargets.amount';
+  const savingsRateDestination=destination.variant==='registered'&&destination.path.length===1&&destination.path[0]==='savings.annualRate'&&
+    (destination.executionKey==='exec:compute:savings:savings_goal'||destination.executionKey==='exec:compute:savings:goal_term');
   const indexed=indexedAmount||indexedTax||indexedPriority||alternative;
   if (destination.mode !== 'hypothesis' || !indexed&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
@@ -299,7 +309,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
   try {
     budget.tick(rhs.end - rhs.start);
     const candidate=singleIssuedScalar(evidence,rhs,budget,
-      {signedScenarioPercent:destIsInvestmentPercent(destination),dottedAlternativePercent:alternative});
+      {signedScenarioPercent:destIsInvestmentPercent(destination)||namedFormulaOperand(destination,'money'),dottedAlternativePercent:alternative||savingsRateDestination&&(!!noteUnqualifiedLoanRate||!!destination.confirmKnownSavingsAnnualRate)});
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
@@ -344,6 +354,10 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
         units.add(scaled.sourceUnit);
       }
     }
+    // A named count has two explicit operands of the same subtype. The
+    // enclosing binder separately rejects operations mixed with item counts.
+    if(!units.size&&namedFormulaOperand(destination,'count')&&slot.type==='integer'&&slot.unit==='count'&&
+       /^(?:операция|операции|операций|штука|штуки|штук|шт\.?)$/iu.test(text.slice(unit.start,unit.end)))units.add('count');
     if(units.size!==1)return unresolved('slot_or_unit');
     const sourceUnit = [...units][0]!;
     const normalization = destination.normalizationScope && sourceUnit !== slot.unit ?
@@ -352,14 +366,15 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if(normalization?.normalization==='explicit_zero_fixed_loan_rate_invariant'||
        normalization?.normalization==='explicit_zero_fixed_savings_goal_rate_invariant'||
        normalization?.normalization==='explicit_zero_goal_term_rate_invariant'||
-       normalization?.normalization==='explicit_zero_savings_schedule_rate_invariant'){
+       normalization?.normalization==='explicit_zero_savings_schedule_rate_invariant'||normalization?.normalization==='explicit_zero_bonus_goal_rate_invariant'){
       // An explicit cadence belongs to the entire literal, even if a caller
       // offered the shorter bare-percent prefix while testing role boundaries.
       if(hasRateCadence(source,unit,budget))return unresolved('explicit_rate_unit_outside_span');
     }
     const loanRate=destination.executionKey==='exec:compute:loan:loan'&&destination.variant==='registered'&&
       key==='loan.annualRate'&&slot.type==='percentage'&&slot.unit==='percent_per_year'&&slot.cadence==='year';
-    if(noteUnqualifiedLoanRate&&loanRate&&sourceUnit==='percent'&&!normalization&&!n.consumedScale){
+    const goalRate=savingsRateDestination&&key==='savings.annualRate'&&slot.type==='percentage'&&slot.unit==='percent_per_year'&&slot.cadence==='year';
+    if(noteUnqualifiedLoanRate&&(loanRate||goalRate)&&sourceUnit==='percent'&&!normalization&&!n.consumedScale){
       if(hasRateCadence(source,unit,budget))return unresolved('explicit_rate_unit_outside_span');
       const value=canonicalDecimal(n.value);
       // Only ask when any exact same-number annual reply could be admitted.
@@ -377,9 +392,11 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
     } else if (sourceUnit !== slotUnit && !normalization) return unresolved('unit_mismatch');
     const normalized = slot.type === 'money'
-      ? (scaled ? scaleExactRubles(n.value,scaled.places) : calculatorRublesMinor(n.value))
+      ? (namedFormulaOperand(destination,'money')&&n.value.startsWith('-')&&slot.runtimeConstraints?.pattern==='^-?(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'
+          ? (scaled?null:String(-BigInt(calculatorRublesMinor(n.value.slice(1)))))
+          : scaled ? scaleExactRubles(n.value,scaled.places) : calculatorRublesMinor(n.value))
       : normalization?.canonical ??
-      ((destination.confirmKnownLoanAnnualRate&&loanRate&&sourceUnit==='percent_per_year'||indexedTax&&key==='tax.bands.rate'&&sourceUnit==='percent')&&
+      (((destination.confirmKnownLoanAnnualRate&&loanRate||destination.confirmKnownSavingsAnnualRate&&goalRate)&&sourceUnit==='percent_per_year'||indexedTax&&key==='tax.bands.rate'&&sourceUnit==='percent')&&
         !n.consumedScale?canonicalDecimal(n.value):n.value);
     if(normalized===null)return unresolved('invalid_value');
     const decoded = registered.decode(normalized);

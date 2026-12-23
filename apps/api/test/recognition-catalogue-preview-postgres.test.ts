@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {createServer} from '../src/server.ts';
 import {issueRecognitionApplicationRuntime,retireRecognitionDeterministicRuntime} from '../src/analyzer-recognition-deterministic-runtime.ts';
-import {recognitionCatalogueDraftOutput,recognitionTermsDraftOutput,recognitionPreviewStep} from '../src/analyzer-recognition-read-contract.ts';
+import {recognitionCatalogueDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionPreviewStep} from '../src/analyzer-recognition-read-contract.ts';
 import {setupAppComparisonBooks} from './recognition-application-comparison-archive-fixture.ts';
 
 test('ordinary catalogue children bind explicit roles on the current signed parent, never financial actions or operation selections',{timeout:140000},async t=>{
@@ -13,6 +13,10 @@ test('ordinary catalogue children bind explicit roles on the current signed pare
  await pg.owner.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES($1,$2,'Учебный магазин',true,1,$3,$4)",[ownerId,ruleId,{merchantEquals:'Рынок'},{merchant:'Магазин'}]);
  await pg.owner.query("INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,'Текущий бюджет',$3,$4)",[ownerId,randomUUID(),
   {filter:{},basis:'net',period:{kind:'month'},timezone:'Europe/Moscow'},JSON.stringify([{from:'2020-01-01',limitMinor:'12550'}])]);
+ await pg.owner.query("INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,'Другой бюджет',$3,$4)",[ownerId,randomUUID(),
+  {filter:{},basis:'net',period:{kind:'month'},timezone:'Europe/Moscow'},JSON.stringify([{from:'2020-01-01',limitMinor:'12500'}])]);
+ await pg.owner.query("INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,'Годовой бюджет',$3,$4)",[ownerId,randomUUID(),
+  {filter:{},basis:'net',period:{kind:'year'},timezone:'Europe/Moscow'},JSON.stringify([{from:'2020-01-01',limitMinor:'12500'}])]);
  async function launch(){
   const rt=await issueRecognitionApplicationRuntime(config,h.open());
   try{const server=await createServer(config,undefined,rt);try{await server.fastify.listen({host:'127.0.0.1',port});}catch(e){await server.close();throw e;}
@@ -46,6 +50,8 @@ test('ordinary catalogue children bind explicit roles on the current signed pare
    ['Добавь правило «Доставка»: если магазин равен «Тестовый магазин», то назначь категорию «Транспорт»','Категория'],
    ['Создай бюджет «Будущие поездки» с лимитом 1 234,05 ₽ на квартал, за вычетом возвратов, с текущего периода','1 234,05 ₽'],
    ['Установи лимит бюджета «Текущий бюджет»: 0,01 RUB с текущего периода','0,01 ₽'],
+   ['Уменьши лимит бюджета «Текущий бюджет» до 100 RUB с текущего периода','По сохранённому плану'],
+   ['Перенеси 25,50 RUB из бюджета «Текущий бюджет» в бюджет «Другой бюджет» с текущего периода','Сумма лимитов сохраняется'],
   ] as const){
    const b=turn(text),r=await post(task,b,self);assert.equal(r.status,200,text+': '+JSON.stringify(r.v));assert.equal(r.v.result.understandingCalls,0);assert.equal(r.v.result.status,'ok');assert.equal(r.v.answer.mode,'deterministic');assert.ok(r.v.answer.text.includes(needle));assert.match(r.v.answer.text,/Ничего не изменено/);
    assert.ok(!Object.hasOwn(r.v.answer,'proposal')&&!Object.hasOwn(r.v.answer,'actionId'));assert.doesNotMatch(r.v.answer.text,/[0-9a-f]{8}-[0-9a-f]{4}-/iu);
@@ -54,7 +60,8 @@ test('ordinary catalogue children bind explicit roles on the current signed pare
      (SELECT count(*)::int FROM finance.analyzer_statement_dependency d WHERE (d.user_id,d.message_id)=(t.user_id,t.id)) AS files
     FROM finance.analyzer_task_request t JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id)
     JOIN finance.analyzer_message m ON (t.user_id,t.id)=(m.user_id,m.id) WHERE t.user_id=$1 AND t.id=$2`,[ownerId,b.id])).rows[0];
-   const version:typeof recognitionCatalogueDraftOutput|typeof recognitionTermsDraftOutput=receipts.length<7?recognitionCatalogueDraftOutput:recognitionTermsDraftOutput;
+   const version:typeof recognitionCatalogueDraftOutput|typeof recognitionTermsDraftOutput|typeof recognitionBudgetDecisionPreview=receipts.length<7?recognitionCatalogueDraftOutput:receipts.length<10?recognitionTermsDraftOutput:recognitionBudgetDecisionPreview;
+   if(version===recognitionBudgetDecisionPreview){assert.match(r.v.answer.text,/По сохранённому плану/);assert.doesNotMatch(r.v.answer.text,/Сохранённый факт:/);}
    assert.equal(child.expected.proposalPreview,version);assert.equal(child.receipt.result.proposalPreview.disposition,'not_applicable');assert.deepEqual(child.receipt.result.staged.outcomes,[{id:recognitionPreviewStep(version),status:'view_ready'}]);
    assert.equal(child.ops+child.files,0);assert.equal(child.action_id,null);assert.ok(!child.reply.answer.text.includes(needle));assert.deepEqual(await storedPin(),pin);
    receipts.push({b,answer:r.v.answer});
@@ -62,7 +69,10 @@ test('ordinary catalogue children bind explicit roles on the current signed pare
   for(const bad of ['Переименуй контрагента «Не мой получатель» в «Второе имя»','Создай контрагента «Транспорт»','Переименуй счёт «Карта для поездок» в «Накопительный карман»','Создай категорию доходов «Поступления» в категории «Транспорт»',
    'Установи лимит бюджета «Чужой бюджет»: 100 RUB с текущего периода','Создай бюджет «Текущий бюджет»: 15 ₽ на год, без вычета возвратов, с текущего периода',
    'Добавь правило «Учебный магазин»: если описание содержит «доставка», то назначь категорию «Транспорт»',
-   'Добавь правило «Еда»: если магазин содержит «магазин», то назначь категорию «Нет такой категории»']){
+   'Добавь правило «Еда»: если магазин содержит «магазин», то назначь категорию «Нет такой категории»',
+   'Перенеси 25,50 RUB из бюджета «Текущий бюджет» в бюджет «Годовой бюджет» с текущего периода',
+   'Перенеси 200 RUB из бюджета «Текущий бюджет» в бюджет «Другой бюджет» с текущего периода',
+   'Уменьши лимит бюджета «Текущий бюджет» до 999 RUB с текущего периода']){
    const r=await post(task,turn(bad),self);assert.equal(r.status,409,bad+': '+JSON.stringify(r.v));}
   const last=receipts[receipts.length-1]!,wrong=await post(state,{chatId,search:''},foreign);assert.ok([403,404].includes(wrong.status));
   const otherTurn=await post(task,last.b,foreign);assert.notEqual(otherTurn.status,200);assert.ok(!JSON.stringify(otherTurn.v).includes(last.answer.text));

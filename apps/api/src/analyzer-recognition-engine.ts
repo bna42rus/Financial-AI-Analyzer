@@ -3,7 +3,8 @@ import {CostError} from '../../../packages/analyzer/src/cost.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import {offerStatedCalculatorIntent,admitStatedCalculatorIntent,statedIntentBelongsTo} from './analyzer-recognition-calculator-binding.ts';
 import {offerStatedPair,readStatedPairProjection,readStatedPairQuote,readCheckedStatedPair,statedPairNative,type StatedPairQuote} from './analyzer-recognition-stated-pair.ts';
-import {armPairedStatedTurn,registeredApplicationPurpose,pairedApplicationPurpose,armStatedTurn,type StatedTurn} from './analyzer-recognition-stated-application.ts';
+import {pairLanes,singleLanes,pairProfileForPurpose,statedProfiles,declaredOutputLimit,declaredStatedPurpose} from './analyzer-recognition-stated-profiles.ts';
+import {armPairedStatedTurn,armStatedTurn,statedSingletonOutputBound,type StatedTurn} from './analyzer-recognition-stated-application.ts';
 import {recognitionLoanPairComparisonView,recognitionCoordinatedLedgerChoice,recognitionProtectedCategoryComparisonView,recognitionProtectedCategoryHistoryView,recognitionProtectedExpenseEntityComparisonView,recognitionUnifiedProtectedComparisonProfile,isApplicationProtectedComparisonView,isUnifiedRecognitionProtectedComparisonView,recognitionProtectedComparisonFreshTopic} from './analyzer-recognition-read-contract.ts';
 import {recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {bindRecognitionDailyComparison,isIssuedRecognitionDailyComparisonLeaf,recognitionDailyComparisonAnswer,
@@ -51,7 +52,7 @@ import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deter
 import { deterministicRecognitionOperations, isIssuedRecognitionCalculatorContinuation, isIssuedRecognitionLedgerHead, runDeterministicRecognitionPublicationRequest,runNextRecognitionPublicationRequest } from './analyzer-next-store.ts';
 import type { NextRecognitionPublicationContext, RecognitionLedgerHead } from './analyzer-next-store.ts';
 import type { RecognitionPendingCalculatorClarification, RecognitionCalculatorClarificationCompletion, RecognitionSelectedLoanResult, RecognitionDepositFrequencyGuide } from './analyzer-recognition-calculator-binding.ts';
-import { proveGoalNetIncomeGap,bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
+import { proveGoalRateGap,proveGoalNetIncomeGap,bindRecognitionCalculatorOrClarification, bindRecognitionCalculatorQuery, bindRecognitionCalculatorWithSavingsHorizon,
   bindRecognitionExplicitLoanComparison, isIssuedRecognitionExplicitLoanComparison,
   bindRecognitionLoanResultQuery,isIssuedRecognitionLoanResult,recognitionLoanResultGuideText,
   isIssuedRecognitionDepositFrequencyGuide,recognitionDepositFrequencyGuideText,
@@ -735,7 +736,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let mockProof: PositiveLedgerProof | null = null;
   let presentation: ReturnType<typeof bindRecognitionLedgerPresentation> = null;
   let statedMoneyRefusal:string|undefined;
-  const registeredPair=stated?.version===registeredApplicationPurpose,paired=registeredPair||stated?.version===pairedApplicationPurpose;
+  const profile=pairProfileForPurpose(stated?.version),paired=!!profile;
   let pairOffer:ReturnType<typeof offerStatedPair>=null,pairQuote:StatedPairQuote|null=null,pairCheck:Parameters<typeof readCheckedStatedPair>[0]|null=null;
   const livePair=()=>!!source&&!!paired&&!!pairOffer&&!!readStatedPairProjection(pairOffer,source,context.basis);
   let statedOffer:ReturnType<typeof offerStatedCalculatorIntent>=null;
@@ -956,9 +957,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           frame.basis.clarificationProtocol!==undefined||!source||!isIssuedRecognitionExtractionSource(source))return refused();
         const local=bindRecognitionCalculatorQuery(source,frame.basis,budget);
         if(paired){
-          if(local.status!=='unresolved'||!stated||!(pairOffer=offerStatedPair(source,frame.basis,budget,registeredPair?'registered_scalar':'original')))return refused();
+          if(local.status!=='unresolved'||!stated||!(pairOffer=offerStatedPair(source,frame.basis,budget,profile!.policy)))return refused();
           const native=statedPairNative(pairOffer,source,frame.basis);if(!native)return refused();proofs=[...native];
-        }else if(stated){if(local.status==='unresolved')statedOffer=offerStatedCalculatorIntent(source,frame.basis,budget);}
+        }else if(stated){if(local.status==='unresolved')statedOffer=offerStatedCalculatorIntent(source,frame.basis,budget,stated.version===statedProfiles.declared_single.purpose);}
         else if(local.status==='proven'&&local.node.operation==='deposit')proofs=[local];
         else if(local.status==='unresolved')depositIntent=proveRecognitionDepositIntentOffer(source,frame.basis,budget);
       }else if (schedule || savingsScheduleFixtureSelected) {
@@ -1131,7 +1132,9 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               const net=context.permitsGoalNetIncomeWriter&&calc.status==='unresolved'&&
                 issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='budget.monthlyIncome')?
                 proveGoalNetIncomeGap(issuedSource,frame.basis,budget):null;
-              const loanGap=!net&&context.permitsLoanRateCadenceWriter&&calc.status==='unresolved'?
+              const goalRate=!net&&context.permitsGoalRateWriter&&calc.status==='unresolved'&&issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='savings.annualRate')?
+                proveGoalRateGap(issuedSource,frame.basis,budget):null;
+              const loanGap=!goalRate&&!net&&context.permitsLoanRateCadenceWriter&&calc.status==='unresolved'?
                 proveRecognitionLoanRateCadenceSource(issuedSource,frame.basis,budget):null;
               if (calc.status === 'proven') proofs = [calc];
               else if(calc.status==='deposit_frequency_guide'&&isIssuedRecognitionDepositFrequencyGuide(calc.guide,issuedSource))
@@ -1139,6 +1142,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
               else if((calc.status==='clarification_pending'||calc.status==='savings_horizon_pending')&&
                 isIssuedRecognitionPendingCalculatorClarification(calc.gap,issuedSource))
                 clarification=calc.gap;
+              else if(goalRate&&isIssuedRecognitionPendingCalculatorClarification(goalRate,issuedSource))clarification=goalRate;
               else if(net&&isIssuedRecognitionPendingCalculatorClarification(net,issuedSource))clarification=net;
               else if(loanGap?.status==='loan_rate_cadence_source_proof'&&isIssuedRecognitionPendingCalculatorClarification(loanGap.proof,issuedSource))
                 clarification=loanGap.proof;
@@ -1233,9 +1237,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       const one=[style,glossaryProjection,deposit,mockProof].filter(Boolean).length===1;
       if(one&&style)return style;
       if(one&&glossaryProjection)return glossaryProjection;
-      const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit);
+      const outputBound=stated?.version===statedProfiles.declared_single.purpose&&source&&statedOffer?statedSingletonOutputBound(statedOffer,source):null;
+      const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit)&&
+        (stated?.version!==statedProfiles.declared_single.purpose||outputBound!==null);
       return { candidates:[statedOffer&&liveStated()?statedOffer.candidate:deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
-        complete:eligible, canValidate:eligible,fullSource:!!source,context:[],requiredFeatures:[] };
+        complete:eligible, canValidate:eligible,fullSource:!!source,context:[],requiredFeatures:[],...(outputBound!==null?{outputTokens:outputBound}:{}) };
     },
     countTokens: runtime.countTokens,
     defaultUnsentOptionalPresentation: async (needs, _source, frame, budget) => {
@@ -1608,7 +1614,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   };
   const result = await coordinateRecognitionTurn({ requestId, original, basis: context.basis,
     certificate, deploymentScope, primaryProfileId: certificate?.primaryProfileId ?? 'no-model',
-    deadline, tailMs: 2000, maxOutputTokens: 200 }, ports);
+    deadline, tailMs: 2000, maxOutputTokens: declaredStatedPurpose(stated?.version)?declaredOutputLimit:200 }, ports);
   if(statedMoneyRefusal)throw new HttpError(409,statedMoneyRefusal);
   if (result.status !== 'committed') throw new HttpError(409,
     result.status === 'blocked' ? blockedStatus(result.detail) : 'AI_STATE_CHANGED');
@@ -1643,7 +1649,7 @@ export async function executeDeterministicRecognitionHttpRequest(
  if(isRecognitionApplicationRuntime(runtime,pool)){
   const {applicationSemanticResource}=await import('./analyzer-recognition-application-semantic-runtime.ts');
   const {statedApplicationResource}=await import('./analyzer-recognition-stated-application.ts');
-  if(applicationSemanticResource(runtime,pool,userId)||statedApplicationResource(runtime,pool,userId)||statedApplicationResource(runtime,pool,userId,'pair')||statedApplicationResource(runtime,pool,userId,'registered_pair')){
+  if(applicationSemanticResource(runtime,pool,userId)||[...singleLanes,...pairLanes].some(l=>statedApplicationResource(runtime,pool,userId,l))){
    const result=await (await import('./analyzer-recognition-application-semantic-http.ts')).tryApplicationSemanticTask(pool,userId,value,runtime,key,authorize);
    if(result)return result;
   }

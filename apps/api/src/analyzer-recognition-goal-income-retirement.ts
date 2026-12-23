@@ -4,16 +4,17 @@
  * reply proof and holds the chat, workspace and exact pending-row locks. */
 import {recognitionPendingLockedScope,recognitionFixedClaimTrigger} from './analyzer-recognition-pending-locks.ts';
 import type {PoolClient} from 'pg';
-import {goalNetIncomeClarificationVersion,goalNetIncomeConfirmationWindowMs,nextStoreVersion} from './analyzer-recognition-read-contract.ts';
+import {isGoalConfirmationProtocol,goalRateClarificationVersion,goalNetIncomeClarificationVersion,goalNetIncomeConfirmationWindowMs,nextStoreVersion} from './analyzer-recognition-read-contract.ts';
 import {recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
 export async function retireExpiredNetClaimLocked(db:PoolClient,scope:Scope,input:{
- id:string;request:unknown;expected:unknown;storedInput:unknown;source:RecognitionCheckpoint;sourceBasis:JsonObject;digest:string;fingerprint:string;
+ id:string;request:unknown;expected:unknown;storedInput:unknown;source:RecognitionCheckpoint;sourceBasis:JsonObject;digest:string;fingerprint:string;protocol?:typeof goalRateClarificationVersion|typeof goalNetIncomeClarificationVersion;
 }){
  const {id,request,expected,storedInput,source,sourceBasis,digest,fingerprint}=input;
- if(source.head===id||typeof sourceBasis.asOf!=='string')return false;
+ const protocol=input.protocol??goalNetIncomeClarificationVersion;
+ if(!isGoalConfirmationProtocol(protocol)||source.head===id||typeof sourceBasis.asOf!=='string')return false;
  const retired=await db.query<{id:string}>(`WITH retired AS(
   UPDATE finance.analyzer_task_request t SET state='cancelled',execution_token=NULL,execution_until=NULL WHERE
     (${recognitionPendingLockedScope}) AND
@@ -53,6 +54,6 @@ export async function retireExpiredNetClaimLocked(db:PoolClient,scope:Scope,inpu
      SELECT user_id,id,chat_id,chat_epoch FROM retired RETURNING request_id
    ) SELECT id FROM retired JOIN tombstone ON id=request_id`,
   [scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,id,JSON.stringify(request),JSON.stringify(expected),JSON.stringify(storedInput),
-   nextStoreVersion,recognitionCheckpointVersion,goalNetIncomeClarificationVersion,digest,source.head,source.mac,sourceBasis.asOf,goalNetIncomeConfirmationWindowMs,fingerprint]);
+   nextStoreVersion,recognitionCheckpointVersion,protocol,digest,source.head,source.mac,sourceBasis.asOf,goalNetIncomeConfirmationWindowMs,fingerprint]);
  return retired.rows.length===1&&retired.rows[0]?.id===id;
 }
