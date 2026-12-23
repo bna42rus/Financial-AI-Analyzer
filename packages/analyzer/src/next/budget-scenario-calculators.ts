@@ -31,7 +31,7 @@ export type BudgetScenarioInput=
  |{kind:'income_allocation';monthlyIncomeRubles:string;monthlyExpensesRubles:string;reserveTargetRubles:string;goalTargetRubles:string}
  |{kind:'fee_tariff';baseRubles:string;percent:string;fixedFeeRubles:string;actualFeeRubles:string};
 export const budgetScenarioKinds=budgetScenarioSchemas.map(s=>(s.properties.kind as {enum:string[]}).enum[0]!);
-const max=(a:bigint,b:bigint)=>a>b?a:b,min=(a:bigint,b:bigint)=>a<b?a:b;
+const max=(a:bigint,b:bigint)=>a>b?a:b;
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b;
 const fail=():never=>{throw new TypeError('CALCULATOR_INPUT_INVALID');};
 export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{money:(v:string)=>string;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
