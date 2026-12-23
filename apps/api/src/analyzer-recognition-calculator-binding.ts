@@ -1041,12 +1041,15 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         ...bound.filter(x=>expenseLabels.has(x.key)).map(x=>x.roleSpan)];
       const additionalInterest=owner==='missed_payment_budget'?
         bound.find(x=>x.key==='scenario.additionalInterest'&&x.sourceUnit==='RUB')?.roleSpan:undefined;
+      const holidayInterest=owner==='credit_holiday'?bound.find(x=>x.key==='loan.interestTreatment'):undefined;
+      const interestSpans=[additionalInterest,holidayInterest?.roleSpan,holidayInterest?.valueSpan,
+        owner==='payoff_deadline'?additionalPremises.get('monthly_calendar'):undefined];
       const owned=bound.find(x=>x.key===budgetIncome&&x.sourceUnit==='money_per_month')?.roleSpan;
       if(catalogShadows.some(e=>{
-        if(isRecognitionCatalogExpenseLabel(source,e,budget)&&
-          (extents.some(s=>e.end===s.end&&e.start>s.start&&ws.test(t[e.start-1]!))||additionalInterest&&
-           (e.start>additionalInterest.start&&e.end===additionalInterest.end&&ws.test(t[e.start-1]!)||
-            e.start===additionalInterest.start&&e.end<additionalInterest.end&&ws.test(t[e.end]!))))return false;
+        const strictInterest=interestSpans.some(s=>s&&e.start>=s.start&&e.end<=s.end&&
+          (e.start>s.start||e.end<s.end)&&(e.start===s.start||ws.test(t[e.start-1]!))&&(e.end===s.end||ws.test(t[e.end]!)));
+        if((strictInterest||extents.some(s=>e.end===s.end&&e.start>s.start&&ws.test(t[e.start-1]!)))&&
+          isRecognitionCatalogExpenseLabel(source,e,budget))return false;
         // A catalog salary token before the explicit net-income qualifier
         // does not turn the stated amount into income read from transactions.
         return !owned||!isRecognitionCatalogFlowCategory(source,e,budget,'income')||e.start!==owned.start||
@@ -1278,6 +1281,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Keep the existing registered full-input path and native domain bounds.
     // The branch above cannot produce an execution node or call this parser.
     if(owner===goalTerm&&parameters['savings.target']==='0')return unresolved('nonpositive_goal_term_target');
+    if(owner==='credit_holiday'&&Number(parameters['loan.holidayMonths'])+Number(parameters['scenario.holidayNewTerm'])>600)
+      return unresolved('credit_holiday_term_outside_domain');
+    if(owner==='payoff_deadline'&&typeof native.asOf==='string'&&typeof native.through==='string'&&native.through<native.asOf)
+      return unresolved('payoff_deadline_before_first_payment');
     parseCalculatorInput({kind:owner,...native});
     if(depositIntentDraft){
       if(!(selectedIntentOwner(owner)||stagedScalar&&registeredScalarOwner(owner))||meta.variant!=='registered'||bound.some(x=>(x.key==='deposit.annualRate'||x.key==='savings.annualRate')&&x.sourceUnit!=='percent_per_year'||

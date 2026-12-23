@@ -68,6 +68,9 @@ const definitions = [
   { owner: 'daily_allowance', subject: 'budget', operation: 'daily_allowance', label: 'Дневной лимит до зарплаты', displayOnly: true, renderer: withAssumptions },
   { owner: 'card_grace', subject: 'credit_card', operation: 'card_grace', label: 'Платёж по условиям льготного периода', displayOnly: true, renderer: withAssumptions },
   { owner: 'card_loan_compare', subject: 'credit_card', operation: 'card_loan_compare', label: 'Очередность погашения карты и кредита', displayOnly: true, renderer: withAssumptions },
+  { owner: 'credit_holiday', subject: 'loan', operation: 'credit_holiday', label: 'Стоимость кредитных каникул', displayOnly: true, renderer: withAssumptions },
+  { owner: 'payoff_deadline', subject: 'loan', operation: 'payoff_deadline', label: 'Досрочный взнос для закрытия к дате', displayOnly: true, renderer: withAssumptions },
+  { owner: 'credit_or_save', subject: 'savings', operation: 'credit_or_save', label: 'Покупка в кредит или накопление', displayOnly: true, renderer: withAssumptions },
 ] as const;
 
 type Definition = Readonly<{

@@ -7,6 +7,8 @@ type Term=readonly [string,string|readonly string[]|null,positive?:true];
 type Policy=Readonly<{premise:'annuity'|'two_annuities'|'no_income'|'one_unbounded_fee'|'one_bounded_fee'|'rent_included'|'none';terms:readonly Term[];proofs?:Readonly<Record<string,readonly string[]>>;optional?:readonly Term[]}>;
 const payment=['loan.monthlyPayment','money_per_month',true] as const;
 const apr=['loan.annualRate','percent_per_year'] as const;
+const loanBalance=['loan.remainingBalance','RUB',true] as const;
+const loanMonths=['loan.months','month'] as const;
 const expense=['budget.monthlyExpenses','money_per_month'] as const;
 const spendable=['budget.monthlyIncome','money_per_month'] as const;
 const horizon=['scenario.months','month'] as const;
@@ -33,6 +35,20 @@ const sources:ReadonlyMap<string,Policy>=new Map<string,Policy>([
       net_costs:['доходность после комиссий и налогов','комиссии и налоги уже учтены в доходности']}}],
  ['loan_capacity',{premise:'annuity',terms:[payment,apr,['loan.months','month']]}],
  ['loan_term',{premise:'annuity',terms:[payment,apr,['loan.principal','RUB',true]]}],
+ ['credit_holiday',{premise:'two_annuities',terms:[loanBalance,apr,loanMonths,['loan.holidayMonths','month'],
+    ['scenario.holidayNewTerm','month'],['loan.interestTreatment',null],['scenario.fees','RUB']],
+    proofs:{no_principal_during_holiday:['основной долг в каникулы не погашается','без погашения тела в период каникул'],
+      unchanged_rate:['ставка не меняется во время и после каникул','ставка неизменна на весь расчетный период']}}],
+ ['payoff_deadline',{premise:'none',terms:[loanBalance,apr,payment,['calendar.asOf',null],['calendar.through',null]],
+    proofs:{first_payment:['начало расчета это дата первого обычного платежа','первая указанная дата это дата обычного платежа'],
+      prepay_first:['досрочный платеж до первого начисления','сначала досрочное погашение до начисления процентов'],
+      shortening:['досрочное погашение сокращает срок','сокращение срока без изменения обычного платежа'],
+      monthly_calendar:['равные процентные месяцы по указанной ставке','проценты каждый месяц по указанной постоянной ставке']}}],
+ ['credit_or_save',{premise:'annuity',terms:[['scenario.price','RUB',true],['savings.initialCapital','RUB'],apr,
+    ['savings.annualRate','percent_per_year'],horizon,['insurance.monthly','money_per_month'],['scenario.upfrontFees','RUB']],
+    proofs:{same_price_and_horizon:['цена и срок одинаковы для обоих вариантов','общие цена и горизонт сравнения'],
+      purchase_timing:['в кредит покупка сейчас при накоплении в конце срока','покупка сразу в кредит или в конце срока из накоплений'],
+      savings_rules:['капитализация ежемесячно и взносы в конце месяца','ежемесячная капитализация с взносами в конце месяца']}}],
  ['loan_budget',{premise:'none',terms:[['loan.principal','RUB',true],apr,['loan.months','month'],['loan.payment',null],
     spendable,['budget.monthlyCashExpenses','money_per_month'],['insurance.monthly','money_per_month'],['scenario.upfrontFees','RUB']],
     proofs:{existing_payments:['кассовые расходы включают все платежи по действующим кредитам','все платежи по действующим кредитам входят в кассовые расходы'],
