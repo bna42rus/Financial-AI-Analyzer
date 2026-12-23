@@ -23,7 +23,7 @@ type NativePresentation = NonNullable<ReturnType<typeof recognitionNativeCalcula
 /** A public Answer projects an already verified native result. The native
  * renderer checks both kinds and stays unchanged; only the cash Answer
  * labels the entered source. Persist this projection verbatim for replay. */
-export function recognitionNativePublicText(native: NativePresentation, result: CalculatorResult): string {
+export function recognitionNativePublicText(native: Pick<NativePresentation,'owner'|'render'>, result: CalculatorResult): string {
   const rendered = native.render(result);
   return native.owner === 'cash_schedule'
     ? 'По введённому плану. '+rendered+' Реальные счета и сохранённые платежи не использованы.'

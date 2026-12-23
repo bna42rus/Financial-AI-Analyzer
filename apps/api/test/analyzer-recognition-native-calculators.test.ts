@@ -22,6 +22,7 @@ const bondFixture=JSON.parse(readFileSync(new URL(
 const bondQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='bond-cashflows').turns[0].text;
 const portfolioQuestion:string=bondFixture.scenarios.find((x:{id:string})=>x.id==='portfolio-cashflows').turns[0].text;
 import {netDeposit,earlyDeposit,prepayDeposit,bondDeposit,savingsRateChange} from './recognition-deposit-alternative-examples.ts';
+import {scheduledDeposit,annualTrajectory} from './recognition-related-financial-examples.ts';
 import {repriceLoans,savingsContract} from './recognition-direct-financial-examples.ts';
 import {monthlyContract,dailyContract} from './recognition-stated-deposit-contract-examples.ts';
 import {depositTax,securitiesTax} from './recognition-historical-tax-examples.ts';
@@ -163,7 +164,7 @@ test('the exact frozen native registrations agree through source proof, sealed P
     assert.equal(recognitionNativeCalculatorForExecution(d), cap);
     assert.equal(recognitionNativeCalculatorVariant(d, variant), cap);
     assert.equal(recognitionNativeCalculatorVariant(d,variant==='direct'?'registered':'direct'),undefined);
-    assert.equal(recognitionNativeCalculatorVariant(d, 'related_deposit_rate_changes'), undefined);
+    if(owner!=='deposit')assert.equal(recognitionNativeCalculatorVariant(d,'related_deposit_rate_changes'),undefined);
     assert.equal(recognitionNativeCalculatorVariant(d, undefined), undefined);
     const native = recognitionCalculatorExecutionPorts();
     const result = await executeRecognitionPlan(plan, { ...native, current, claimExecution: current,
@@ -528,4 +529,19 @@ test('whole named comparison must own all cash, timeline and period roles; a loa
   real.replace('после комиссий и налогов','до налога'),real.replace('-5%','-100%'),real.replace('-5%','-101%'),real.replace('-10%','10% годовых'),
   real.replace('-10%','10–20%'),real+'; покажи реальные данные',real.replace('инфляция:','инфляция по счёту:')])
   assert.notEqual(checkStock(invalid).b.status,'proven',invalid);
+});
+
+test('distinct related input and native dispatch, without granting the old registered variant the new shape',async()=>{
+ for(const [text,variant,extra] of [[scheduledDeposit,'related_deposit_rate_changes','rateChanges'],[annualTrajectory,'related_investment_trajectory','trajectory']] as const){
+  const bound=issued(text),{node}=bound;
+  assert.equal(node.variant,variant);
+  const compiled=await compileRecognitionPlan({...bound.frame,basis,nodes:[node],bindings:[]},{current,verifyBinding:reject,verifyNode:async(n,d)=>(!!recognitionNativeCalculatorVariant(d,n.variant)&&verifyRecognitionCalculatorCandidate(bound,bound.expectedTask,budget()))},budget());
+  assert.ok(compiled.envelope);const plan=compiled.envelope,d=recognitionStepDescriptor(plan,plan.plan.steps[0]!),candidate=recognitionNativeCalculatorVariant(d,variant);
+  assert.ok(candidate&&candidate!==recognitionNativeCalculator(d.owner)&&candidate.displayOnly);
+  const native=recognitionCalculatorExecutionPorts();
+  const result=await executeRecognitionPlan(plan,{...native,current,claimExecution:current,verifyResultBinding:reject,validateMaterialized:async(_s,_d,sources)=>!sources.length,
+   materialize:async()=>{throw Error('UNEXPECTED_NATIVE_REFERENCE');},classifyError:async()=>'global'},budget());
+  assert.equal(result.status,'ok');const f=result.outputs[0]?.outputs[0]?.fact;assert.equal(f?.quality,'exact');assert.equal(f.provenance.variant,variant);assert.equal(f.referenceEligible,false);
+  const value=f.value as unknown as CalculatorResult;assert.ok(Object.hasOwn(value.input,extra));assert.ok(candidate.render(value).length>20);assert.throws(()=>recognitionNativeCalculator(d.owner)!.render(value),/PRESENTATION_INVALID/u);
+ }
 });

@@ -321,18 +321,23 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     (destination.path[0]==='savings_account.rateSchedule'&&destination.path[1]<120&&
       ['savings_account.rateSchedule.annualRate','savings_account.rateSchedule.limit','savings_account.rateSchedule.excessRate'].includes(String(destination.path[2]))||
       (destination.path[0]==='savings_account.contributions'||destination.path[0]==='savings_account.withdrawals')&&destination.path[1]<600&&destination.path[2]===destination.path[0]+'.amount');
-  const indexed=accountSchedule||depositContractSchedule||nestedTaxBase||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt||alternative;
+  const relatedDepositRate=destination.variant==='related_deposit_rate_changes'&&destination.executionKey==='exec:compute:deposit:deposit'&&destination.path.length===3&&
+    destination.path[0]==='deposit.rateSchedule'&&typeof destination.path[1]==='number'&&Number.isSafeInteger(destination.path[1])&&destination.path[1]>=0&&destination.path[1]<60&&destination.path[2]==='deposit.rateSchedule.annualRate';
+  const relatedInvestment=destination.variant==='related_investment_trajectory'&&destination.executionKey==='exec:compute:investment:investment_change';
+  const annualChange=relatedInvestment&&destination.path.length===1&&destination.path[0]==='investment.changePercent';
+  const trajectory=relatedInvestment&&destination.path.length===2&&destination.path[0]==='investment.trajectory'&&['investment.months','investment.monthlyAddition','investment.annualFee'].includes(String(destination.path[1]));
+  const indexed=relatedDepositRate||trajectory||accountSchedule||depositContractSchedule||nestedTaxBase||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt||alternative;
   if (destination.mode !== 'hypothesis' || !indexed&&(destination.path.length!==1||typeof destination.path[0]!=='string') ||
       frame.requestId !== destination.frame.requestId || frame.basisDigest !== destination.frame.basisDigest ||
       frame.sourceDigest !== destination.frame.sourceDigest || !bounded(rhs, text)) return unresolved('unavailable_basis');
   try {
     budget.tick(rhs.end - rhs.start);
     const candidate=singleIssuedScalar(evidence,rhs,budget,
-      {signedScenarioPercent:destIsInvestmentPercent(destination)||namedFormulaOperand(destination,'money'),dottedAlternativePercent:alternative||savingsRateDestination&&(!!noteUnqualifiedLoanRate||!!destination.confirmKnownSavingsAnnualRate)});
+      {signedScenarioPercent:annualChange||destIsInvestmentPercent(destination)||namedFormulaOperand(destination,'money'),dottedAlternativePercent:alternative||savingsRateDestination&&(!!noteUnqualifiedLoanRate||!!destination.confirmKnownSavingsAnnualRate)});
     if(candidate.status!=='one')return candidate;
     const {n}=candidate;
     if(n.end>=rhs.end)return unresolved('incomplete_value');
-    const key=destination.path[nestedTaxBase?1:accountSchedule||depositContractSchedule||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt?2:0] as string;
+    const key=destination.path[trajectory||nestedTaxBase?1:relatedDepositRate||accountSchedule||depositContractSchedule||indexedCalendar||indexedAmount||indexedTax||indexedPriority||indexedDebt?2:0] as string;
     const registered = recognitionCalculatorSlot(destination.executionKey, destination.variant, destination.path, budget,
       accountSchedule&&(key==='savings_account.rateSchedule.limit'||key==='savings_account.rateSchedule.excessRate')?'explicit_savings_tier':
       indexedTax&&key==='tax.bands.upTo'?'explicit_tax_cap_rubles':
@@ -415,7 +420,7 @@ export function proposeRecognitionScalarAt(source: RecognitionExtractionSource, 
     if (slot.type === 'money') {
       if (slot.unit !== 'RUB' || (slot.cadence === 'month' ? sourceUnit !== 'money_per_month' && !cadenceFromLabel :
         slot.cadence !== 'specified_by_slot' || sourceUnit !== 'RUB')) return unresolved('money_unit_or_cadence');
-    } else if (sourceUnit !== slotUnit && !normalization) return unresolved('unit_mismatch');
+    } else if (sourceUnit !== slotUnit && !normalization&&!(annualChange&&slot.type==='percentage'&&slotUnit==='percent'&&sourceUnit==='percent_per_year')) return unresolved('unit_mismatch');
     const normalized = slot.type === 'money'
       ? (namedFormulaOperand(destination,'money')&&n.value.startsWith('-')&&slot.runtimeConstraints?.pattern==='^-?(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'
           ? (scaled?null:String(-BigInt(calculatorRublesMinor(n.value.slice(1)))))

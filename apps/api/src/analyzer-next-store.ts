@@ -1760,6 +1760,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     const selected=(applicationArchive?routes.selectRecognitionApplicationComparisonRoute:routes.selectRecognitionPrivateComparisonRoute)(
      probe.issued.source,probe.basis,probe.budget);
     if(selected.status==='deny'){
+     if(applicationArchive&&(await import('./analyzer-recognition-application-causal-source.ts')).potentialApplicationCausalUnion(body.text))return fail('AI_STATE_CHANGED');
      if(applicationArchive&&((await import('./analyzer-recognition-scoped-list-source.ts')).potentialApplicationScopedList(body.text)||
       (await import('./analyzer-recognition-relation-selection-source.ts')).potentialApplicationRelationSelection(body.text)))return fail('ANALYZER_OPERATION_LIST_SCOPE_REQUIRED');
      if(!applicationArchive||previous?.expected.protectedLedgerView||selected.reason!=='out_of_closed_allowlist')

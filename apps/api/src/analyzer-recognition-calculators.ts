@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
+import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText, parseCalculatorInput, parseRelatedCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { validateHypotheticalTaxRules } from '../../../packages/analyzer/src/planning-calculators.ts';
 import { calculateExpressionWithText, calculateExpressionForReferences, isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
@@ -246,6 +246,11 @@ export function validateRecognitionHypotheticalTaxInputs(parameters:JsonObject,b
  * reject invalid financial conditions; neither result nor a Plan is created. */
 export function readRecognitionStandaloneCalculatorInput(executionKey:string,variantId:string,parameters:JsonObject,budget:WorkBudget) {
   const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
+  if(decoded.variant.calculate===calculateRelatedFinancial){
+    if(!(decoded.owner==='deposit'&&variantId==='related_deposit_rate_changes'&&Object.hasOwn(decoded.raw,'rateChanges')||
+         decoded.owner==='investment_change'&&variantId==='related_investment_trajectory'&&Object.hasOwn(decoded.raw,'trajectory')))return invalid();
+    return parseRelatedCalculatorInput(decoded.raw);
+  }
   if(decoded.variant.calculate!==calculateFinancial)return invalid();
   return parseCalculatorInput(decoded.raw);
 }

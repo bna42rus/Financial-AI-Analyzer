@@ -1,0 +1,126 @@
+/** Explicit stock-HTTP local diagnostic. No production service, no 10B, no
+ * model, no action/preview/commit calls. Original text only; outcomes cannot
+ * grant legacy proposal-oracle equivalence. The isolated common seed is shared
+ * with the previous driver, without fabricated bank statement completeness. */
+import {isDeepStrictEqual as same} from 'node:util';
+import {strict as assert} from 'node:assert';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {isAbsolute} from 'node:path';
+import {registerPublicSpecialPreviewCases,publicSpecialPreviewInventory} from './recognition-public-10a-special-preview.ts';
+import {seedIsolatedProposalCommon} from './analyzer-isolated-proposal-seed.ts';
+import {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets} from '../src/analyzer-standard-ledger.ts';
+import {prepareFinance,financeView} from '../src/finance.ts';
+import {financeProfile} from '../src/finance-profile.ts';
+import {hashPassword} from '../src/crypto.ts';
+import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
+import {installPublic10aReadEffectsObserver} from './recognition-public-10a-effects.ts';
+import {publicDiagnosticPost,publicDiagnosticLoopback,type PublicDiagnosticHttpPath} from './recognition-public-10a-loopback.ts';
+import {isolatedSyntheticCreditPostgres,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
+import {postgresFixture} from './postgres.ts';
+import {openOperatorStatementArchive,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
+import {issueRecognitionApplicationRuntime,retireRecognitionDeterministicRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess} from '../src/analyzer-recognition-deterministic-runtime.ts';
+import {withNextPublicationSession} from '../src/analyzer-next-session-latch.ts';
+import {recognitionPublicationReader} from '../src/analyzer-recognition-publication-reader.ts';
+import {reopenRecognitionDraft} from '../src/analyzer-recognition-proposal-output.ts';
+import {recognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {createServer} from '../src/server.ts';
+import type {Config} from '../src/types.ts';
+import {evaluateChecks} from '../../../scripts/analyzer-acceptance-fixture.ts';
+const port=39770,origin='http://127.0.0.1:'+port;
+function target(){
+ const git=(...args:string[])=>execFileSync('git',args,{encoding:'utf8'}).trim();
+ if(git('status','--porcelain'))throw Error('PUBLIC_SPECIAL_10A_CLEAN_TREE_REQUIRED');
+ return {sha:git('rev-parse','HEAD'),tree:git('rev-parse','HEAD^{tree}')};
+}
+export async function observePublic10aSpecialPreview(root:string){
+ const plan=registerPublicSpecialPreviewCases(root),identity=target();
+ // Common seed alone is deliberately not claimed as a certified bank archive.
+ if(!plan.admitted.length)return {version:'cashneuro-public-10a-special-preview-stock/1',target:identity,formalAdmission:'NOT_RUN',observations:[]};
+ await isolatedSyntheticCreditPostgres();
+ const pg=await postgresFixture(),actor='public-10a-'+randomUUID(),email=actor+'@example.test',password=randomBytes(24).toString('hex')+'!Aa',
+  archiveKey=randomBytes(32),archive=openOperatorStatementArchive({sourceBank:'tbank',profileId:'synthetic-unattested-special',verifierId:'independent-local-special',
+   keyId:'synthetic-local-special-receipt',hash:'8'.repeat(64),authority:'trusted_declaration_reader',sourceZone:'Europe/Moscow',tzdb:process.versions.tz!},archiveKey);
+ let runtime:Awaited<ReturnType<typeof issueRecognitionApplicationRuntime>>|undefined,app:Awaited<ReturnType<typeof createServer>>|undefined;
+ try{
+  await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Public isolated preview diagnostic',$2,true,now(),now())",[actor,email]);
+  await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[actor]);
+  await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[actor+'-login',actor,await hashPassword(password)]);
+  await pg.owner.query(`INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy)
+    VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{"source":"override","limit":10000}')`,[actor]);
+  await pg.owner.query(`INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor)
+    SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1`,[actor]);
+  await pg.owner.query(`INSERT INTO commerce.manual_grant(id,email,term,access_type,quota_policy,reason,creator,state,user_id,activated_at)
+    VALUES($1,$2,'{}','Paid','{"source":"override","limit":10000}','Synthetic isolated proposal','synthetic-test','active',$3,clock_timestamp())`,[actor+'-grant',email,actor]);
+  const {generation,revision}=await withinSyntheticCreditActor(pg,actor,async db=>{
+   await prepareFinance(db,actor);await financeProfile(db,actor,{timezone:'Europe/Moscow',followsDevice:false});
+   const labels=await seedAnalyzerStandardLedger(db,actor);assert.equal(labels.size,20);
+   await seedAnalyzerStandardBudgets(db,actor);
+   await seedIsolatedProposalCommon(db,actor,labels);
+   await db.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',[actor]); // identical old isolated final fence
+   return financeView(db,actor);
+  });
+  assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.statement_source_attestation WHERE user_id=$1',[actor])).rows[0].n,0);
+  const config:Config={profile:'finance',environment:'test',pool:pg.finance,baseURL:origin,origin,authSecret:randomBytes(48).toString('hex'),wrappingKey:randomBytes(32)};
+  runtime=await issueRecognitionApplicationRuntime(config,archive);
+  app=await createServer(config,undefined,runtime);
+  assert.equal(await app.fastify.listen({host:publicDiagnosticLoopback,port}),origin);
+  const post=(path:PublicDiagnosticHttpPath,payload:Record<string,unknown>,cookie?:string)=>publicDiagnosticPost(port,path,payload,origin,cookie);
+  const auth=await post('/auth/sign-in/email',{email,password});assert.equal(auth.statusCode,200);assert.ok(auth.cookies.length);
+  const cookie=auth.cookies.join('; ');
+  const ctx=await post('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:0,filter:{},touched:[]}},cookie);
+  assert.equal(ctx.statusCode,200);const globalRevision=(ctx.json() as {revision:number}).revision;assert.ok(Number.isSafeInteger(globalRevision));
+  const observer=await installPublic10aReadEffectsObserver(pg.owner),observations=[];
+  for(const {original,admission} of plan.admitted){
+   assert.equal(original.turn,1);assert.equal(original.scenario.turns.length,1);
+   const chat=await post('/finance/analyzer-chat',{id:randomUUID(),create:true},cookie);assert.equal(chat.statusCode,200);
+   const {id:chatId,chatEpoch}=chat.json() as {id:string;chatEpoch:string};
+   const payload={id:randomUUID(),chatId,chatEpoch:String(chatEpoch),generation,globalRevision,text:original.expected.text};
+   assert.equal(recognitionDigest(payload.text),admission.sourceDigest);
+   const effects=await observer.begin(actor,payload),r=await post('/finance/analyzer-task',payload,cookie),raw=r.json();
+   if(!await effects.refusalLeftProtectedStateUnchanged())throw Error('PUBLIC_SPECIAL_10A_PROTECTED_STATE_CHANGED');
+   const row=(await pg.owner.query(`SELECT t.*,t.anchor_at::text AS "anchorExact",t.period_start::text AS "periodExact"
+    FROM finance.analyzer_task_request t WHERE t.user_id=$1 AND t.id=$2`,[actor,payload.id])).rows[0];
+   if(row)assert.equal(row.request.body.text,payload.text);
+   const journals=(await pg.owner.query(`SELECT
+    (SELECT count(*)::int FROM finance.analyzer_message WHERE user_id=$1 AND id=$2) AS messages,
+    (SELECT count(*)::int FROM finance.analyzer_message WHERE user_id=$1 AND id=$2 AND action_id IS NOT NULL) AS actions,
+    (SELECT count(*)::int FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2) AS runs,
+    (SELECT count(*)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2) AS calls,
+    (SELECT count(*)::int FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2) AS holds,
+    (SELECT count(*)::int FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2) AS usage`,[actor,payload.id])).rows[0];
+   assert.equal(journals.actions+journals.calls+journals.holds+journals.usage,0);
+   let signedVisible=false;
+   if(r.statusCode===200&&row?.state==='completed'){
+    const rt=runtime;
+    signedVisible=await withinSyntheticCreditActor(pg,actor,async db=>{
+     const reader=recognitionPublicationReader({ownerId:actor,chatId,chatEpoch:String(chatEpoch),generation},config.wrappingKey,archive,
+      undefined,undefined,true,false,false,undefined,undefined,false,recognitionDeterministicRequestBinding(rt),true,false,false,true,false,false,false,false,true);
+     const verified=await reader.readPublication(db,row);
+     if(verified.recordedSourceDigest!==admission.sourceDigest||verified.callState||verified.expected.dataRevision!==revision)return false;
+     const session=(await db.query('SELECT id FROM identity.auth_session WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',[actor])).rows[0]?.id;
+     if(!session)return false;
+     const authorize=withNextPublicationSession((c)=>requireDeterministicRecognitionAccess(c,rt,config.pool,actor),actor,session);
+     const answer=verified.expected.proposalPreview?await reopenRecognitionDraft(db,reader,verified,payload.text,recognitionWorkBudget(performance.now()+5000),authorize):verified.stored.reply.answer;
+     const {answer:seen,...other}=raw as Record<string,unknown>,{answer:_private,...rest}=verified.stored.reply;
+     return answer!==null&&same(answer,seen)&&same(other,rest);
+    });
+   }
+   const code=typeof raw==='object'&&raw!==null&&'code'in raw&&typeof raw.code==='string'&&/^[A-Z0-9_]{1,80}$/u.test(raw.code)?raw.code:undefined;
+   observations.push({...admission,status:r.statusCode!==200?'AUTHENTIC_HTTP_REFUSAL_NOT_GRADED':signedVisible?'SIGNED_OBSERVATION_NOT_EQUIVALENT':'VISIBLE_NOT_AUTHENTICATED',
+    httpStatus:r.statusCode,...(code?{code}:{}),signedVisible,journals,financeUnchanged:true,
+    legacyChecks:signedVisible?{failed:evaluateChecks(raw,original.expected.checks),statusMatches:(raw as {result?:{status?:unknown}}).result?.status===original.expected.status}:null,
+    originalAssertionsCredited:0,caseGrade:'NOT_RUN'});
+  }
+  assert.deepEqual(target(),identity);
+  return {version:'cashneuro-public-10a-special-preview-stock/1',target:identity,formalAdmission:'NOT_RUN',originalAssertionsCredited:0,providerCalls:0,
+   corpus:{cases:plan.manifest.originalCases,turns:plan.manifest.originalTurns,admittedCases:plan.admitted.length},observations};
+ }finally{if(app)await app.close();if(runtime)retireRecognitionDeterministicRuntime(runtime);retireOperatorStatementArchive(archive);archiveKey.fill(0);await pg.close();}
+}
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ const [mode,root,...extra]=process.argv.slice(2);
+ if((mode!=='--inventory'&&mode!=='--observe')||typeof root!=='string'||!isAbsolute(root)||extra.length)throw Error('PUBLIC_SPECIAL_10A_USAGE');
+ const output=mode==='--inventory'?publicSpecialPreviewInventory(root).manifest:await observePublic10aSpecialPreview(root);
+ console.log(JSON.stringify(output));
+}

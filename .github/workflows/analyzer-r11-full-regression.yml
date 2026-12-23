@@ -175,6 +175,7 @@ jobs:
             test/analyzer-recognition-private-comparison-route.test.ts \
             test/analyzer-recognition-scoped-list-source.test.ts \
             test/analyzer-recognition-relation-selection-source.test.ts \
+            test/analyzer-recognition-causal-source-union.test.ts \
             test/analyzer-recognition-fresh-ordinary-after-protected.test.ts \
             test/analyzer-recognition-local-joint-admission.test.ts \
             test/analyzer-recognition-exact-scoped-replay-enrollment.test.ts \
@@ -189,6 +190,7 @@ jobs:
             test/analyzer-recognition-declared-single.test.ts \
             test/analyzer-recognition-alternative-c07.test.ts \
             test/analyzer-recognition-private-native-pair.test.ts \
+            test/analyzer-recognition-explicit-native-outcome.test.ts \
             test/analyzer-recognition-proposal-operand.test.ts \
             test/analyzer-recognition-savings-target-edit.test.ts \
             test/recognition-exact-unified-archive-browser.test.mjs \
@@ -224,6 +226,7 @@ jobs:
             test/recognition-application-scoped-list-postgres.test.ts \
             test/recognition-application-relation-selection-postgres.test.ts \
             test/recognition-relation-proposal-postgres.test.ts \
+            test/recognition-application-causal-union-postgres.test.ts \
             test/recognition-application-comparison-views-postgres.test.ts \
             test/recognition-application-multibank-main-postgres.test.ts \
             test/recognition-application-semantic-postgres.test.ts \
@@ -235,11 +238,14 @@ jobs:
             test/recognition-application-alternative-c07-postgres.test.ts \
             test/recognition-application-private-native-pair-postgres.test.ts \
             test/recognition-application-private-native-group-postgres.test.ts \
+            test/recognition-application-explicit-native-outcome-postgres.test.ts \
             test/recognition-financial-scenarios-postgres.test.ts \
             test/recognition-bonus-goal-postgres.test.ts \
             test/recognition-named-formulas-postgres.test.ts \
             test/recognition-stated-deposit-contract-postgres.test.ts \
             test/recognition-direct-financial-postgres.test.ts \
+            test/recognition-related-financial-postgres.test.ts \
+            test/recognition-calendar-chain-postgres.test.ts \
             test/recognition-historical-tax-postgres.test.ts \
             test/recognition-manual-calendar-postgres.test.ts \
             test/recognition-bond-risk-postgres.test.ts \
@@ -248,6 +254,7 @@ jobs:
             test/recognition-goal-continuations-postgres.test.ts \
             test/recognition-shared-monthly-cost-authority.test.ts \
             test/recognition-native-monthly-assistant-postgres.test.ts \
+            test/recognition-native-shared-cost-policy-postgres.test.ts \
             test/recognition-native-shared-ai-budget-postgres.test.ts
       - name: Aggregate synthetic case evidence
         if: ${{ !cancelled() && matrix.suite == 'analyzer-next-http' }}

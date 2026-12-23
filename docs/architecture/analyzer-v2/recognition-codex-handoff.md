@@ -26,6 +26,8 @@ node --import tsx --test test/analyzer-recognition-http-postgres.test.ts
 node --import tsx --test --test-concurrency=1 test/recognition-application-private-native-group-postgres.test.ts test/recognition-application-private-native-pair-postgres.test.ts test/recognition-application-relation-selection-postgres.test.ts test/recognition-relation-proposal-postgres.test.ts test/recognition-fixed-proposal-postgres.test.ts test/recognition-catalogue-preview-postgres.test.ts test/recognition-stated-deposit-contract-postgres.test.ts test/recognition-direct-financial-postgres.test.ts test/recognition-goal-continuations-postgres.test.ts
 ```
 
+Пятый пакет: отдельно прогони `recognition-application-explicit-native-outcome-postgres`, `recognition-native-shared-cost-policy-postgres`, `recognition-application-causal-union-postgres`, `recognition-related-financial-postgres` и `recognition-calendar-chain-postgres` (файлы `test/<имя>.test.ts`). Перепроверь совместимость полностью локальных групп и обоих уточнений ставки цели. Для первичных специальных предложений документация [публичного наблюдателя](public-10a-special-preview-observer.md) отделяет наблюдаемый безопасный отказ от выполнения исходного оракула; возвращаемый код программы 0 сам по себе ничего не засчитывает в 10A.
+
 Сохрани точные SHA, tree, итоговые pass/fail/skip и разницу исходного корпуса. Отдельно запускай канонический открытый драйвер 10A на том же опубликованном SHA; 42 технически допустимых партии не тождественны формальному PASS. Синтетика вместо внешнего восстановления, разрешённого банка, проверки реального тарифа или независимой 10B не засчитывается.
 
 ## Задание для Dot

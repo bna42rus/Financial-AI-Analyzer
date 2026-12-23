@@ -1,3 +1,4 @@
+import {proveRecognitionRelatedFinancialTerms} from './analyzer-recognition-related-financial-terms.ts';
 import {proveRecognitionDirectFinancialTerms} from './analyzer-recognition-direct-financial-terms.ts';
 import {proveRecognitionStatedDepositContract} from './analyzer-recognition-stated-deposit-contract.ts';
 import {proveRecognitionHistoricalTax} from './analyzer-recognition-historical-tax-source.ts';
@@ -70,6 +71,8 @@ const alternativeOwner=(k:string):k is AlternativeOwner=>(alternativeOwners as r
 type IntentOwner=OriginalIntentOwner|RegisteredScalarOwner|DeclaredOwner|AlternativeOwner;
 type IntentPurpose='stated_hypothesis'|'registered_scalar_pair'|'declared_finance_pair'|'declared_finance_single'|'alternative_finance_pair'|'alternative_finance_single'|'private_native_pair';
 const selectedIntentOwner=(k:string):k is OriginalIntentOwner=>k==='deposit'||k==='savings_goal'||k==='goal_term';
+type ExplicitNativeOutcome=Readonly<{extent:Segment;question:Span}>;
+const explicitNativeOutcomes=new WeakMap<ExplicitNativeOutcome,RecognitionExtractionSource>();
 type DepositIntentDraftCapture=Readonly<{purpose?:IntentPurpose;parent?:RecognitionIndependentSegment;capture:(value:DepositIntentDraft)=>void}>;
 type DepositIntentDraft=Readonly<{owner:IntentOwner;semantic:RecognitionSemantic;parameters:JsonObject;obligations:readonly Obligation[]}>;
 
@@ -625,13 +628,17 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
   observePrincipalRef?: (proof:RecognitionLoanPrincipalRefSource) => void,
   observeLoanTermsDraft?: (proof:RecognitionLoanTermsDraftSource) => void,depositIntentDraft?:DepositIntentDraftCapture,
   extraScope?:Readonly<{kind:'goal-budget-income-basis';capture:(proof:RecognitionGoalBudgetIncomeDraftSource)=>void}|
-   {kind:'goal-rate-period';capture:(gap:GoalRateGap)=>void}|{kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}|{kind:'deposit-frequency-guide'}>) {
+   {kind:'goal-rate-period';capture:(gap:GoalRateGap)=>void}|{kind:'owned-loan-comparison'}|{kind:'loan-result';scope:RecognitionLoanResultScope}|{kind:'deposit-frequency-guide'}|{kind:'explicit-native-outcome';scope:ExplicitNativeOutcome}>) {
   const guideDepositFrequency=extraScope?.kind==='deposit-frequency-guide'&&!segment&&!newTopic&&!observeLoanRateGap&&!observePrincipalRef&&
     !observeLoanTermsDraft&&!depositIntentDraft&&(missingMode==='deposit-v1'||missingMode==='savings-horizon-writer');
   const goalRateGap=extraScope?.kind==='goal-rate-period'?extraScope.capture:undefined;
   const observeGoalBudgetIncomeDraft=extraScope?.kind==='goal-budget-income-basis'?extraScope.capture:undefined;
   const ownsLoanComparison=extraScope?.kind==='owned-loan-comparison';
   const loanResult=extraScope?.kind==='loan-result'?extraScope.scope:undefined;
+  const explicitOutcome=extraScope?.kind==='explicit-native-outcome'?extraScope.scope:undefined;
+  if(explicitOutcome&&(explicitNativeOutcomes.get(explicitOutcome)!==source||segment!==explicitOutcome.extent||
+     missingMode!=='none'||newTopic||observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft||depositIntentDraft))
+    return unresolved('unproved_explicit_outcome_scope');
   if(loanResult&&(!isIssuedRecognitionLoanResultScope(loanResult,source)||segment!==loanResult.terms||
      missingMode!=='none'||newTopic||observeLoanRateGap||observePrincipalRef||observeLoanTermsDraft||depositIntentDraft))
     return unresolved('unproved_loan_result_scope');
@@ -666,9 +673,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       }
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
       if(!newTopic&&basis.checkpointHead==null&&basis.checkpointMac==null&&basis.clarificationTargetDigest===undefined&&basis.clarificationProtocol===undefined){
-       const named=proveRecognitionNamedFormula(source,budget)??proveRecognitionDebtStrategies(source,budget)??proveRecognitionManualCalendar(source,budget)??proveRecognitionHistoricalTax(source,budget)??proveRecognitionStatedDepositContract(source,budget)??proveRecognitionDirectFinancialTerms(source,budget);
+       const named=proveRecognitionNamedFormula(source,budget)??proveRecognitionDebtStrategies(source,budget)??proveRecognitionManualCalendar(source,budget)??proveRecognitionHistoricalTax(source,budget)??proveRecognitionStatedDepositContract(source,budget)??proveRecognitionDirectFinancialTerms(source,budget)??proveRecognitionRelatedFinancialTerms(source,budget);
        if(named){
-        const {leaf,surface,variant}=owners.get(named.owner)!;
+        const {leaf,surface,variant:usual}=owners.get(named.owner)!,variant='variant' in named&&(named.variant==='related_deposit_rate_changes'||named.variant==='related_investment_trajectory')?named.variant:usual;
         const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:'semanticParameters' in named?named.semanticParameters:named.parameters}]}));
         return admitCalculatorSource(source,semantic,{id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:named.parameters,
           requestedOutputs:[recognitionResultKey]},named.obligations,budget)??unresolved('typed_scenario_coverage_unknown');
@@ -744,7 +751,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       budget.tick();
       if(entity.kind!=='entity'||!overlap(body,entity))continue;
       const allowedStatedShadow=declaredDraft&&stagedScalar&&publicFinanceHomonym(source,entity,budget);
-      if(segment&&!allowedStatedShadow&&(!independentScalar||!isRecognitionCatalogExpenseLabel(source,entity,budget))||!isRecognitionCatalogFlowCategory(source,entity,budget)&&!isRecognitionCatalogExpenseLabel(source,entity,budget))
+      if(segment&&!explicitOutcome&&!allowedStatedShadow&&(!independentScalar||!isRecognitionCatalogExpenseLabel(source,entity,budget))||!isRecognitionCatalogFlowCategory(source,entity,budget)&&!isRecognitionCatalogExpenseLabel(source,entity,budget))
         return unresolved('ambiguous_source');
       // Two identities at one spelling are not a single category homonym.
       const extentKey=entity.start+':'+entity.end;
@@ -760,6 +767,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const first=lex.find(x=>x.start===body.start&&x.kind==='action'&&x.key==='compute'&&arithmetic.has(fold(t.slice(x.start,x.end))));
     const after=first?trim(t,first.end,body.end):body;
     if(depositIntentDraft&&first)return unresolved('exact_arithmetic_should_be_local');
+    if(explicitOutcome&&!first)return unresolved('outcome_requires_explicit_compute');
     if(first&&after.start===first.end)return unresolved('unseparated_calculator_intent');
     const goalMetric=owners.get(savingsGoal)?.surface.operation;
     const goalOwner=(x:Lex)=>x.kind==='operation'&&goals.has(x.key)?x.key:
@@ -780,7 +788,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     };
     for(const x of heads)addTitle(headOwner(x),{start:x.start,end:x.end});
     if(declaredGoalTitle)addTitle(declaredGoalTitle.owner,declaredGoalTitle.head);
-    if(!segment&&!newTopic){
+    if((!segment||!!explicitOutcome)&&!newTopic){
       const at=t.indexOf(':',after.start);
       if(at>=0&&at<after.end){
         const head=trim(t,after.start,at);
@@ -840,7 +848,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       return unresolved('unproved_loan_result_owner');
     // Abbreviated roles have authority only within a complete standalone
     // registered product title and colon, not as defaults or context edits.
-    const shortProductFields=meta.variant==='registered'&&(!segment||!!depositIntentDraft||!!loanOption||!!loanResult)&&named.size===1&&
+    const shortProductFields=meta.variant==='registered'&&(!segment||!!explicitOutcome||!!depositIntentDraft||!!loanOption||!!loanResult)&&named.size===1&&
       /^\s*:/u.test(t.slice(head.end,after.end))?(owner==='loan'?namedLoanAliases:
         owner==='deposit'?namedDepositAliases:null):null;
     const shortLoanFields=owner==='loan'&&shortProductFields!==null;
@@ -853,8 +861,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       proveRecognitionLoanPrepaymentsField(source,prepaymentField,budget):null;
     if(prepaymentField&&!prepayments)return unresolved('unproved_loan_prepayment_input');
     const scalarFinance=recognitionScalarFinancePolicy(owner);
-    if(segment&&categoryShadow&&!(declaredDraft&&stagedScalar&&(declaredSingleDraft||alternativeDraft?allowedDraftOwner(owner):declaredOwner(owner)))&&(!independentScalar||!feeOwner(owner)))return unresolved('ambiguous_source');
-    if(scalarFinance&&(!first&&!feeOwner(owner)&&!stagedScalar||segment&&!independentScalar&&!stagedScalar||newTopic||named.size!==1||meta.variant!=='registered'||terminal==='?'||
+    if(segment&&!explicitOutcome&&categoryShadow&&!(declaredDraft&&stagedScalar&&(declaredSingleDraft||alternativeDraft?allowedDraftOwner(owner):declaredOwner(owner)))&&(!independentScalar||!feeOwner(owner)))return unresolved('ambiguous_source');
+    if(scalarFinance&&(!first&&!feeOwner(owner)&&!stagedScalar||segment&&!explicitOutcome&&!independentScalar&&!stagedScalar||newTopic||named.size!==1||meta.variant!=='registered'||terminal==='?'||
       !/^\s*:/u.test(t.slice(head.end,after.end))))return unresolved('registered_finance_requires_explicit_hypothetical_terms');
     let explicitPremise:Span|undefined;
     const additionalPremises=new Map<string,Span>();
@@ -1203,6 +1211,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // The closed reset marker plus the complete hypothetical suffix prove
     // a separate discourse occurrence; it never becomes a Semantic field.
     if(newTopic)add('new-topic','intent',['action'],meta.surface.action,'explicit_new_task',null,newTopic.prefix);
+    if(explicitOutcome)add('explicit-outcome-question','intent',['action'],meta.surface.action,'redundant_confirmed_compute_outcome',null,explicitOutcome.question);
     add('subject','subject',['subject'],meta.surface.subject,'typed_subject',null,head);
     add('operation','operation',['operation'],meta.surface.operation!,'registry_operation',null,head);
     // Premises prove the scope of the hypothetical compute intent; they
@@ -1514,7 +1523,7 @@ function publicFinanceHomonym(source:RecognitionExtractionSource,e:Lex,budget:Re
  return word==='зарплата'?isRecognitionCatalogFlowCategory(source,e,budget,'income'):
    /^(?:комисси[яиюй]|проценты|аренда)$/u.test(word)&&isRecognitionCatalogExpenseLabel(source,e,budget);
 }
-function statedHypothesisPremises(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,purpose?:IntentPurpose,segment?:RecognitionIndependentSegment){
+function readStatedOutcomeExtent(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,purpose?:IntentPurpose|'explicit_native_outcome',segment?:RecognitionIndependentSegment){
  if(segment&&!isIssuedRecognitionIndependentSegment(segment,source)||!isIssuedRecognitionExtractionSource(source)||depositSourcesAlreadyOffered.has(source)||source.frame.basisDigest!==recognitionDigest(basis)||
     ['checkpointHead','checkpointMac'].some(k=>basis[k]!==null)||
     Object.keys(basis).some(k=>k.startsWith('clarification')||['cashInspectionView','loanScheduleView','depositEdit','plannedObligationView'].includes(k)))return null;
@@ -1527,7 +1536,7 @@ function statedHypothesisPremises(source:RecognitionExtractionSource,basis:JsonO
   // An unrelated proved native clause can mention an actual catalogue homonym.
   // Never send that clause. Every interpreted extent independently prohibits private names;
   // when both are interpreted, this accounts for the complete original on the wire.
-  if(lexical.some(x=>(!segment||overlap(extent,x))&&(x.quoted||x.kind==='entity'&&!(((purpose==='declared_finance_pair'||purpose==='alternative_finance_pair'||purpose==='private_native_pair')&&segment||(purpose==='declared_finance_single'||purpose==='alternative_finance_single')&&!segment)&&publicFinanceHomonym(source,x,budget)))))return null;
+  if(lexical.some(x=>(!segment||overlap(extent,x))&&(x.quoted||x.kind==='entity'&&!(((purpose==='declared_finance_pair'||purpose==='alternative_finance_pair'||purpose==='private_native_pair')&&segment||(purpose==='declared_finance_single'||purpose==='alternative_finance_single'||purpose==='explicit_native_outcome')&&!segment)&&publicFinanceHomonym(source,x,budget)))))return null;
   const candidates=[...text.slice(extent.start,extent.end).matchAll(/[.;][ \u00a0\u202f]+/gu)].flatMap(m=>{
    const mark=extent.start+m.index!,question={start:mark+m[0].length,end:extent.end};
    if(!depositOutcomeQuestion.test(labelFold(text.slice(question.start,question.end))))return [];
@@ -1554,11 +1563,36 @@ function statedHypothesisPremises(source:RecognitionExtractionSource,basis:JsonO
   // standalone calculator can strip terminal punctuation, but in this
   // separated extent that would silently resolve a pending term for the user.
   if(/[?¿՞؟⁇⁈⁉？]/u.test(text.slice(pick.extent.start,pick.extent.end)))return null;
+  return pick;
+ }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+function statedHypothesisPremises(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,purpose?:IntentPurpose,segment?:RecognitionIndependentSegment){
+ const pick=readStatedOutcomeExtent(source,basis,budget,purpose,segment);if(!pick)return null;
+ try{
   let draft:DepositIntentDraft|undefined;
   bindCalculatorSource(source,basis,budget,{...pick.extent,id:'calculator'},'none',undefined,undefined,undefined,undefined,
     {...(purpose?{purpose}:{}),...(purpose==='registered_scalar_pair'||purpose==='declared_finance_pair'||purpose==='alternative_finance_pair'||purpose==='private_native_pair'?{parent:segment}:{}),capture:value=>{draft=value;}});
   return draft?{draft,question:pick.question}:null;
  }catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+}
+/** Deterministic-first, but strictly the redundant outcome request of one
+ * already explicit, closed, native calculation. This does not decide which
+ * metric an otherwise ambiguous intent referred to, transfer values between
+ * tasks or assume that a missing rate, date or source should be calculated. */
+function bindExplicitNativeOutcome(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+ if(!isIssuedRecognitionExtractionSource(source)||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
+   Object.keys(basis).some(k=>['sectionChainEdit','sectionChainRestore','savingsTargetEdit','protectedLedgerView','protectedComparisonFreshTopic'].includes(k)))return null;
+ const pick=readStatedOutcomeExtent(source,basis,budget,'explicit_native_outcome');if(!pick)return null;
+ // A neutral "what's the result?" adds no new time or metric condition.
+ // A question explicitly imposing a deadline or end-of-term output remains
+ // subject to its own type-specific interpreter/clarification.
+ if(/(?:к концу срока|в конце срока|по окончании срока)\?$/u.test(labelFold(source.evidence.text.slice(pick.question.start,pick.question.end))))return null;
+ const scope=Object.freeze({extent:Object.freeze({...pick.extent,id:'calculator'}),question:Object.freeze({...pick.question})});
+ explicitNativeOutcomes.set(scope,source);
+ try{
+  const result=bindCalculatorSource(source,basis,budget,scope.extent,'none',undefined,undefined,undefined,undefined,undefined,{kind:'explicit-native-outcome',scope});
+  return result.status==='proven'?result:null;
+ }finally{explicitNativeOutcomes.delete(scope);}
 }
 export function proveRecognitionDepositIntentOffer(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
   const pick=statedHypothesisPremises(source,basis,budget);if(!pick)return null;
@@ -1764,8 +1798,17 @@ export function bindRecognitionPrivateNativeSegment(source:RecognitionExtraction
   requestedOutputs:[recognitionResultKey]},p.obligations,budget);
 }
 
+// All whole-source C04 entry points use the identical deterministic fallback
+// when their own closed grammar misses. An issued C06 gap retains precedence;
+// neither a partial input nor a segmented/historical request can use this.
+function retryExplicitNativeOutcome(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,status:ReturnType<typeof bindCalculatorSource>['status'],segment?:Segment){
+ if(segment||status!=='unresolved'||!isIssuedRecognitionExtractionSource(source)||!source.evidence.text.includes('?')||
+   !source.evidence.lexical.some(x=>x.kind==='action'&&x.key==='compute'&&!x.quoted&&arithmetic.has(fold(source.evidence.text.slice(x.start,x.end)))))return null;
+ return bindExplicitNativeOutcome(source,basis,budget);
+}
 export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment) {
   const bound=bindCalculatorSource(source,basis,budget,segment);
+  const native=retryExplicitNativeOutcome(source,basis,budget,bound.status,segment);if(native)return native;
   return bound.status==='deposit_frequency_guide'||bound.status==='clarification_pending'||bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?
     unresolved('missing_calculator_role'):bound;
 }
@@ -1792,14 +1835,17 @@ const depositFrequencyScope=Object.freeze({kind:'deposit-frequency-guide' as con
 export function bindRecognitionCalculatorOrClarification(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,allowPlanlessDepositFrequencyGuide=false) {
   const bound=bindCalculatorSource(source,basis,budget,undefined,'deposit-v1',undefined,undefined,undefined,undefined,undefined,
     allowPlanlessDepositFrequencyGuide?depositFrequencyScope:undefined);
+  const native=retryExplicitNativeOutcome(source,basis,budget,bound.status);if(native)return native;
   return bound.status==='savings_horizon_source_proof'||bound.status==='savings_horizon_pending'?unresolved('missing_calculator_role'):bound;
 }
 
-/** Separate opt-in writer entry point. End-to-end source binding is the same
- * pass as for complete calculators and /1; it never rescans or calls a model. */
+/** Separate opt-in writer entry point. Complete terms and genuine C06 gaps
+ * retain the existing pass; only the shared, bounded native outcome fallback
+ * may recheck an otherwise unresolved complete command. Never calls a model. */
 export function bindRecognitionCalculatorWithSavingsHorizon(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,allowPlanlessDepositFrequencyGuide=false){
   const bound=bindCalculatorSource(source,basis,budget,undefined,'savings-horizon-writer',undefined,undefined,undefined,undefined,undefined,
     allowPlanlessDepositFrequencyGuide?depositFrequencyScope:undefined);
+  const native=retryExplicitNativeOutcome(source,basis,budget,bound.status);if(native)return native;
   return bound.status==='savings_horizon_source_proof'?unresolved('missing_calculator_role'):bound;
 }
 

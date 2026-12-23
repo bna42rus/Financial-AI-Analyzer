@@ -1,14 +1,15 @@
 import {dispatchLimits,dispatchProjectState,lockDispatchProject} from './analyzer-dispatch-admission.ts';
 import {assertCustomerAiBudget,unitsPerMonth} from './customer-ai-budget.ts';
+import {beginNativeSharedMonthlyReservation,confirmNativeSharedMonthlyReservation,nativeSharedMonthlyAiCostVersion} from './analyzer-native-shared-monthly-cost.ts';
 import type { PoolClient } from 'pg';
 import { object } from '../../../packages/finance-core/src/model.ts';
 import { baseMonthlyCost, rubAmount, tokenPrice, tokenCost, CostError } from '../../../packages/analyzer/src/cost.ts';
 import type { TokenPrice, DispatchBound, Usage } from '../../../packages/analyzer/src/cost.ts';
 
-export type CostPolicy = { projectId: string; projectPeriodStart: string; projectPeriodEnd: string; projectLimitRub: string; projectLimitEnforced?: false; price: TokenPrice };
+export type CostPolicy = { projectId: string; projectPeriodStart: string; projectPeriodEnd: string; projectLimitRub: string; projectLimitEnforced?: false; sharedCustomerMonthlyCost?:typeof nativeSharedMonthlyAiCostVersion; price: TokenPrice };
 export type CostIdentity = { userId: string; requestId: string; step: 'gate' | 'plan' | 'assistant_0' | 'assistant_1' | 'assistant_2' | 'classification'; anchorAt: string; periodStart: string };
 export function costPolicy(value: unknown): CostPolicy {
-  const r = object(value, ['projectId', 'projectPeriodStart', 'projectPeriodEnd', 'projectLimitRub', 'projectLimitEnforced', 'price']);
+  const r = object(value, ['projectId', 'projectPeriodStart', 'projectPeriodEnd', 'projectLimitRub', 'projectLimitEnforced', 'sharedCustomerMonthlyCost', 'price']);
   if (typeof r.projectId !== 'string' || !/^[a-z0-9._/-]{1,80}$/.test(r.projectId) || typeof r.projectPeriodStart !== 'string' || typeof r.projectPeriodEnd !== 'string') throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
   for (const stamp of [r.projectPeriodStart, r.projectPeriodEnd]) if (!iso.test(stamp) || !Number.isFinite(Date.parse(stamp)) || new Date(stamp).toISOString().slice(0,19) !== stamp.slice(0,19)) throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
@@ -16,6 +17,7 @@ export function costPolicy(value: unknown): CostPolicy {
   if(Object.hasOwn(r,'projectLimitEnforced')&&(r.projectLimitEnforced!==false||
    !r.projectId.startsWith('staging/')||r.projectId.startsWith('staging/acceptance/')))
    throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
+  if(Object.hasOwn(r,'sharedCustomerMonthlyCost')&&r.sharedCustomerMonthlyCost!==nativeSharedMonthlyAiCostVersion)throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   const limit = rubAmount(r.projectLimitRub);
   if (limit <= 0n || limit > 1_000n * 1_000_000_000n) throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
   return { ...r, price: tokenPrice(r.price) } as CostPolicy;
@@ -38,6 +40,10 @@ export async function systemFundedClassificationAvailable(db:PoolClient,userId:s
 export async function reserveCost(db: PoolClient, identity: CostIdentity, policy: CostPolicy, bound: DispatchBound,parallel=false): Promise<void> {
   const p = costPolicy(policy), amount = tokenCost(p.price, bound.inputTokens, bound.outputTokens);
   if (amount <= 0n || !/^[A-Za-z0-9._/-]{1,160}$/.test(bound.modelVersion)) throw new CostError('AI_USAGE_INVALID');
+  if(p.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion){
+   if(!parallel)throw new CostError('AI_BUDGET_CONFIGURATION_DENIED');
+   await beginNativeSharedMonthlyReservation(db,identity,amount,bound.modelVersion);
+  }
   if(parallel){
    await lockDispatchProject(db,p.projectId);
    const capacity=await dispatchProjectState(db,p);
@@ -85,6 +91,7 @@ export async function reserveCost(db: PoolClient, identity: CostIdentity, policy
   await db.query(`UPDATE commerce.ai_project_budget SET reserved_atoms=reserved_atoms+$3 WHERE project_id=$1 AND period_start=$2`, [p.projectId, p.projectPeriodStart, amount.toString()]);
   if (!systemFunded) await db.query(`UPDATE commerce.ai_user_budget SET reserved_atoms=reserved_atoms+$4 WHERE user_id=$1 AND anchor_at=$2 AND period_start=$3`, [identity.userId, identity.anchorAt, budgetPeriod, amount.toString()]);
   await db.query(`UPDATE commerce.analyzer_request SET dispatched_at=clock_timestamp(),usage_state='unknown' WHERE user_id=$1 AND request_id=$2 AND step=$3`, [identity.userId, identity.requestId, identity.step]);
+  if(p.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion)await confirmNativeSharedMonthlyReservation(db,identity);
 }
 
 export async function settleCost(db: PoolClient, userId: string, requestId: string, step: string, usage?: Usage, notSent = false): Promise<boolean> {

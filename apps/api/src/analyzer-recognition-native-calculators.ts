@@ -115,7 +115,7 @@ function recognitionNativeCapability<T extends Definition>({ owner, subject, ope
   return Object.freeze({ owner, key: recognitionExecutionKey(leaf), leaf, surface, variant,
     input: registered.input, outputs: descriptor.outputs, label, displayOnly,
     render(result: CalculatorResult) {
-      if (result.kind !== owner || result.input.kind !== owner)
+      if (result.kind !== owner || result.input.kind !== owner || owner==='deposit'&&Object.hasOwn(result.input,'rateChanges')||owner==='investment_change'&&Object.hasOwn(result.input,'trajectory'))
         throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
       return renderer(result);
     },
@@ -140,9 +140,25 @@ export function recognitionNativeCalculatorForExecution(d: RecognitionExecution)
   return c && matchesExecution(c, d) ? c : undefined;
 }
 
+// A related dispatch is opt-in per owner and per shape. It is not a new
+// default, C07 capability, cached parent, or source for downstream scalar refs.
+const relatedDefs=[['deposit','related_deposit_rate_changes','rateChanges'],['investment_change','related_investment_trajectory','trajectory']] as const;
+const related=relatedDefs.map(([owner,variant,discriminator])=>{
+ const base=recognitionNativeCalculator(owner)!,d=registry.get(owner)!;
+ const registered=d.variants.filter(v=>v.variant===variant);
+ if(registered.length!==1||registered[0]!.dispatch!=='parseRelatedCalculatorInput'||registered[0]!.input.type!=='object'||
+   !registered[0]!.input.fields?.[discriminator]||
+   recognitionFamilyForOwner(owner)?.cases.filter(c=>c.owner===owner&&c.variants.some(v=>v.id===variant)).length!==1)
+  throw new Error('ANALYZER_RELATED_CALCULATOR_CAPABILITY_MISMATCH');
+ return Object.freeze({...base,variant,input:registered[0]!.input,displayOnly:true,render(result:CalculatorResult){
+  if(result.kind!==owner||result.input.kind!==owner||!Object.hasOwn(result.input,discriminator))throw new TypeError('ANALYZER_RECOGNITION_PRESENTATION_INVALID');
+  return withAssumptions(result);
+ }});
+});
+export function recognitionRelatedCalculator(owner:string,variant:unknown){return related.find(c=>c.owner===owner&&c.variant===variant);}
 export function recognitionNativeCalculatorVariant(d: RecognitionExecution, variant: unknown) {
   const c = recognitionNativeCalculatorForExecution(d);
-  return c && c.variant === variant ? c : undefined;
+  return c && (c.variant === variant ? c : recognitionRelatedCalculator(d.owner,variant));
 }
 
 // The savings schedule requires a whole-source proof or an authorized

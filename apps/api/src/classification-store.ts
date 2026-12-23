@@ -16,6 +16,7 @@ import {isAssistantProvider,syntheticSharedBudgetTestProviderScope} from './anal
 import type {SyntheticSharedMonthlyCostGrant} from './analyzer-synthetic-shared-monthly-cost.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {reserveCost,settleCost,systemFundedClassificationAvailable} from './analyzer-cost.ts';
+import {nativeSharedMonthlyAiCostVersion,confirmNativeSharedMonthlyReservation,nativeSharedMonthlyAvailable} from './analyzer-native-shared-monthly-cost.ts';
 import {HttpError} from './types.ts';
 import {classificationPlan,classificationVersion,classificationBatchSize,classificationPrompt,classificationRequestSchema,parseClassification,applyClassification,digest} from './classification-plan.ts';
 import type {Decision,ClassificationPlan} from './classification-plan.ts';
@@ -42,7 +43,8 @@ export async function classificationStatus(db:PoolClient,userId:string,input:unk
  const budget=enabled?(await db.query('SELECT dispatch_count,spent_atoms,reserved_atoms,limit_atoms,blocked FROM commerce.ai_project_budget WHERE project_id=$1 AND period_start=$2',[provider!.policy.projectId,provider!.policy.projectPeriodStart])).rows[0]:null;
  const now=Date.now(),bound=enabled?provider!.forRequest('classification').bound:null,required=bound?tokenCost(provider!.policy.price,bound.inputTokens,bound.outputTokens):0n;
  const metered=provider?.policy.projectLimitEnforced===false;
- const classificationAvailable=!metered||!work.requiresModel||await systemFundedClassificationAvailable(db,userId,required);
+ const shared=provider?.policy.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion;
+ const classificationAvailable=!work.requiresModel||(shared?await nativeSharedMonthlyAvailable(db,userId,required):!metered||await systemFundedClassificationAvailable(db,userId,required));
  const dispatchAllowed=enabled&&classificationAvailable&&(!binding?.expiresAt||new Date(binding.expiresAt).getTime()>now)&&(!binding?.tariffCheckedAt||now-new Date(binding.tariffCheckedAt).getTime()<86400000)&&new Date(provider!.policy.projectPeriodEnd).getTime()>now&&new Date(provider!.policy.projectPeriodStart).getTime()<=now&&(!budget?(metered||required<=rubAmount(provider!.policy.projectLimitRub)):!budget.blocked&&(binding?.maximumCalls===undefined||Number(budget.dispatch_count)<binding.maximumCalls)&&(metered||BigInt(budget.spent_atoms)+BigInt(budget.reserved_atoms)+required<=BigInt(budget.limit_atoms)));
  const unresolvedReceipt=!!(await db.query("SELECT 1 FROM commerce.analyzer_request r WHERE r.user_id=$1 AND (r.state='sent' OR r.usage_state='unknown') AND NOT (r.state='failed' AND EXISTS (SELECT 1 FROM commerce.ai_cost_reservation c WHERE c.user_id=r.user_id AND c.request_id=r.request_id AND c.step=r.step AND c.state='released' AND c.settled_atoms=0 AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)) LIMIT 1",[userId])).rowCount;
  const operatingBudget=await provider?.budgetState?.(db);
@@ -211,6 +213,7 @@ export async function runClassificationStage(pool:Pool,provider:AssistantProvide
       await reserveCost(db,costIdentity,policy,model.bound,true);
      }
      await provider.authorizeDispatch(db,policy,true);
+     if(policy.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion)await confirmNativeSharedMonthlyReservation(db,costIdentity,true);
      assertDispatchTime(stopAt);
     },stopAt),undefined,{owner:userId});sent=true;
    });

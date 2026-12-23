@@ -30,7 +30,7 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 
 
 type Example=readonly [string,string,string,string,((result:Record<string,unknown>)=>void)?];
-export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39765|39766|39767|39769=39762){
+export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39765|39766|39767|39768|39769=39762){
 test('stock financial sources: '+label,{timeout:100_000},async t=>{
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,ownerCookie,foreignCookie}=h;
@@ -96,9 +96,11 @@ test('stock financial sources: '+label,{timeout:100_000},async t=>{
   for(const [text,kind,metric,value,checkOriginal] of rows){
    const body=await fresh(text),reply=await send(paths.task,body);
    assert.equal(asRecord(reply.value.result).status,'ok',kind+' synthetic positive #'+(saved.length+1));
-   const a=answer(reply,body.id,'ok'),c=asRecord(a.calculation);
+   const a=answer(reply,body.id,'ok'),graph=kind.startsWith('graph:');
+   if(graph)assert.equal(asArray(asRecord(a.report).sections).length,2);
+   const c=graph?asRecord(asRecord(asArray(asRecord(a.report).sections)[1]).calculation):asRecord(a.calculation);
    checkOriginal?.(reply.value);
-   assert.equal(c.kind,kind);const actual=kind==='real_return'&&metric==='realReturnPercent'?c.realReturnPercent:
+   assert.equal(c.kind,graph?kind.slice(6):kind);const actual=kind==='deposit'&&['interestMinor','contributedMinor','endingMinor'].includes(metric)?c[metric]:kind==='real_return'&&metric==='realReturnPercent'?c.realReturnPercent:
     asArray(c.metrics).map(asRecord).find(m=>metric.startsWith('label:')?m.label===metric.slice(6)&&m.metricId===undefined:m.metricId===metric)?.value;assert.equal(actual,value,kind);
    const signed=await record(body.id);assert.equal(signed.state,'completed');assert.equal(signed.conversation.head,body.id);
    assert.match(signed.conversation.mac,mac);assert.deepEqual([signed.receipt.calls,signed.files,signed.operations],[[],[],[]]);

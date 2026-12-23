@@ -1,8 +1,10 @@
 import {Client,type Pool,type PoolClient} from 'pg';
 import {isDeepStrictEqual as same} from 'node:util';
-import {baseMonthlyCost,CostError,tokenCost,tokenPrice,type DispatchBound} from '../../../packages/analyzer/src/cost.ts';
+import {baseMonthlyCost,CostError,tokenCost,type DispatchBound} from '../../../packages/analyzer/src/cost.ts';
 import {isAssistantProvider,syntheticSharedBudgetTestProviderScope,type AssistantProvider} from './analyzer-assistant-provider.ts';
 import {costPolicy,reserveCost,type CostIdentity,type CostPolicy} from './analyzer-cost.ts';
+import {nativeSharedMonthlySnapshot,type NativeCostMonth} from './analyzer-native-shared-monthly-cost.ts';
+export {inspectNativeSharedMonthlyOccupancy as inspectSyntheticSharedMonthlyOccupancy} from './analyzer-native-shared-monthly-cost.ts';
 
 export const syntheticSharedMonthlyAiCostVersion='cashneuro-real-shared-monthly-ai-cost-test/1';
 export type SyntheticSharedMonthlyCostGrant=Readonly<{version:typeof syntheticSharedMonthlyAiCostVersion}>;
@@ -16,9 +18,7 @@ const protectedOwners=new Set<string>();
 const maxProtectedTestOwners=64;
 const namespaceKey=(database:string,port:number,ownerId:string)=>JSON.stringify([database,port,ownerId]);
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
-const steps=['gate','plan','assistant_0','assistant_1','assistant_2','classification'] as const;
 const scopeDenied=()=>new CostError('SYNTHETIC_SHARED_COST_SCOPE_DENIED');
-const reconcile=()=>new CostError('AI_COST_RECONCILIATION_REQUIRED');
 const exhausted=()=>new CostError('AI_USER_COST_EXHAUSTED');
 const monthChanged=()=>new CostError('SYNTHETIC_SHARED_COST_MONTH_CHANGED');
 
@@ -71,44 +71,7 @@ export function isSyntheticBudgetedScopedCompoundCostGrant(grant:SyntheticShared
   matchesSyntheticSharedMonthlyCostGrant(grant,provider,pool,ownerId);
 }
 
-type NativeRow=Readonly<{
- step:CostIdentity['step'];state:string;price:unknown;reserved_atoms:string;settled_atoms:string|null;
- quoted_input_tokens:number;quoted_output_tokens:number;quoted_model_version:string;
- reported_input_tokens:number|null;reported_output_tokens:number|null;reported_model_version:string|null;
- request_state:string;request_usage:string;request_input:number|null;request_output:number|null;request_model:string|null;
- dispatched_ok:boolean;held_expired:boolean;
-}>;
-const atom=(x:unknown)=>{
- if(typeof x!=='string'||!/^(?:0|[1-9][0-9]{0,29})$/u.test(x))throw reconcile();
- return BigInt(x);
-};
-const noUsage=(r:NativeRow)=>r.reported_input_tokens===null&&r.reported_output_tokens===null&&r.reported_model_version===null&&
- r.request_input===null&&r.request_output===null&&r.request_model===null;
-/** Exact current native row or fail closed. Never accept a raw JS amount,
- * unknown currency, substituted usage, alternate model tariff or duplicate
- * invoice. An over-quote under the same known tariff remains fully charged. */
-function currentNativeCost(r:NativeRow){
- if(!steps.includes(r.step)||r.dispatched_ok!==true)throw reconcile();
- const price=tokenPrice(r.price),quoted=tokenCost(price,r.quoted_input_tokens,r.quoted_output_tokens);
- if(quoted===0n||quoted!==atom(r.reserved_atoms))throw reconcile();
- if(r.state==='settled'){
-  if(!['received','completed','failed'].includes(r.request_state)||r.request_usage!=='reported'||!r.reported_model_version||
-     r.reported_model_version!==r.quoted_model_version||r.reported_model_version!==r.request_model||
-     r.reported_input_tokens===null||r.reported_output_tokens===null||r.reported_input_tokens!==r.request_input||r.reported_output_tokens!==r.request_output)
-   throw reconcile();
-  const actual=tokenCost(price,r.reported_input_tokens,r.reported_output_tokens);
-  if(actual!==atom(r.settled_atoms))throw reconcile();
-  return {atoms:actual,unknown:false};
- }
- if(r.state==='reserved'||r.state==='unknown'){
-  if(r.request_usage!=='unknown'||r.settled_atoms!==null||!noUsage(r)||!['sent','unknown','failed'].includes(r.request_state))throw reconcile();
-  return {atoms:quoted,unknown:r.state==='unknown'||r.held_expired!==false||r.request_state!=='sent'};
- }
- if(r.state!=='released'||r.request_state!=='failed'||r.request_usage!=='not_sent'||r.settled_atoms!=='0'||!noUsage(r))throw reconcile();
- return {atoms:0n,unknown:false};
-}
-
-type Month=Readonly<{observed:string;start:string;end:string}>;
+type Month=NativeCostMonth;
 type AuthorizedReserve=Readonly<{scope:Scope;txid:string;identity:CostIdentity;month:Month;quoted:bigint;parallel:boolean}>;
 const authorizedReserves=new WeakMap<PoolClient,AuthorizedReserve>();
 async function currentNativeReservation(db:PoolClient,pin:AuthorizedReserve){
@@ -132,47 +95,6 @@ export async function authorizeSyntheticSharedBudgetDispatch(db:PoolClient,provi
     syntheticSharedBudgetTestProviderScope(provider)?.ownerId!==pin.identity.userId)throw scopeDenied();
  authorizedReserves.delete(db);
  if(!await currentNativeReservation(db,pin))throw monthChanged();
-}
-
-async function monthlySnapshot(db:PoolClient,ownerId:string,requestId:string,step:string){
- // One DB instant, sampled only after the actual owner lock. Do not lose
- // timestamp microseconds by passing through a JavaScript Date.
- const {rows:[month]}=await db.query<Month>(`WITH clock AS MATERIALIZED(SELECT clock_timestamp() AS instant),
-  boundary AS (SELECT instant,date_trunc('month',instant AT TIME ZONE 'Europe/Moscow') AS local_start FROM clock)
-  SELECT instant::text AS observed,(local_start AT TIME ZONE 'Europe/Moscow')::text AS start,
-   ((local_start+interval '1 month') AT TIME ZONE 'Europe/Moscow')::text AS "end" FROM boundary`);
- if(!month)throw reconcile();
- const args=[ownerId,month.start,month.end,month.observed];
- const {rows:[missing]}=await db.query<{unsafe:boolean;old_hold:boolean}>(`SELECT EXISTS(
-  SELECT 1 FROM commerce.analyzer_request r WHERE r.user_id=$1
-   AND NOT (r.request_id=$3 AND r.step=$4 AND r.usage_state='not_sent' AND r.dispatched_at IS NULL)
-   AND ((coalesce(r.dispatched_at,r.created_at)>=$2::timestamptz AND NOT (r.state='failed' AND r.usage_state='not_sent'))
-     OR (coalesce(r.dispatched_at,r.created_at)<$2::timestamptz AND (r.usage_state='unknown' OR r.state='sent')))
-   AND NOT EXISTS(SELECT 1 FROM commerce.ai_cost_reservation c WHERE (c.user_id,c.request_id,c.step)=(r.user_id,r.request_id,r.step))) AS unsafe,
-  EXISTS(SELECT 1 FROM commerce.ai_cost_reservation WHERE user_id=$1 AND created_at<$2::timestamptz
-   AND state IN ('unknown','reserved')) AS old_hold`,[ownerId,month.start,requestId,step]);
- if(!missing||missing.unsafe||missing.old_hold)throw reconcile();
- const {rows}=await db.query<NativeRow>(`SELECT c.step,c.state,c.price,c.reserved_atoms::text,c.settled_atoms::text,
-  c.quoted_input_tokens,c.quoted_output_tokens,c.quoted_model_version,c.reported_input_tokens,c.reported_output_tokens,c.reported_model_version,
-  r.state AS request_state,r.usage_state AS request_usage,r.input_tokens AS request_input,r.output_tokens AS request_output,
-  r.model_version AS request_model,
-  (r.dispatched_at IS NOT NULL AND r.dispatched_at<$3::timestamptz AND r.dispatched_at>=c.created_at AND r.dispatched_at<=$4::timestamptz
-   AND r.model=c.quoted_model_version) AS dispatched_ok,
-  (c.dispatch_until IS NULL OR c.dispatch_until<=$4::timestamptz) AS held_expired
- FROM commerce.ai_cost_reservation c LEFT JOIN commerce.analyzer_request r USING(user_id,request_id,step)
- WHERE c.user_id=$1 AND c.created_at>=$2::timestamptz LIMIT 4001`,args);
- return {month,occupied:inspectSyntheticSharedMonthlyOccupancy(rows)};
-}
-
-/** Pure verifier for already collected current-month native ledger rows. A
- * data-only projection is not a reservation, owner grant or SQL witness. */
-export function inspectSyntheticSharedMonthlyOccupancy(rows:readonly NativeRow[]){
- if(rows.length>4000)throw reconcile();
- let occupied=0n;
- try{
-  for(const row of rows){const current=currentNativeCost(row);if(current.unknown)throw reconcile();occupied+=current.atoms;}
- }catch(error){if(error instanceof CostError||error instanceof TypeError)throw reconcile();throw error;}
- return occupied;
 }
 
 /** Real pre-dispatch test adapter. Both native callers hold this owner
@@ -207,7 +129,7 @@ export async function reserveWithSyntheticSharedMonthlyCost(db:PoolClient,grant:
    SELECT 1 FROM commerce.ai_cost_reservation c WHERE (c.user_id,c.request_id,c.step)=(r.user_id,r.request_id,r.step)) AS ok
   FROM commerce.analyzer_request r WHERE (r.user_id,r.request_id,r.step)=($1,$2,$3)`,[userId,requestId,step,bound.modelVersion]);
  if(intent?.ok!==true||typeof intent.txid!=='string')throw scopeDenied();
- const {month,occupied}=await monthlySnapshot(db,userId,requestId,step);
+ const {month,occupied}=await nativeSharedMonthlySnapshot(db,userId,requestId,step);
  if(occupied+quoted>baseMonthlyCost)throw exhausted();
  await reserveCost(db,identity,p,bound,parallel);
  // Native timestamps use clock_timestamp(). Roll back the intent and reserve

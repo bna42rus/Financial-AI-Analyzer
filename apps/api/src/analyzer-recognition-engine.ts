@@ -31,10 +31,12 @@ import {bindRecognitionPhysicalFlow,isIssuedRecognitionPhysicalFlow,recognitionP
 import type { RecognitionMetricSelection } from './analyzer-recognition-metric-selection.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { CalculatorResult } from '../../../packages/analyzer/src/calculators.ts';
-import { recognitionNativeCalculator, recognitionNativeCalculatorForExecution, recognitionNativeCalculatorVariant,
+import { recognitionNativeCalculator, recognitionRelatedCalculator, recognitionNativeCalculatorForExecution, recognitionNativeCalculatorVariant,
   recognitionSavingsScheduleFixtureCapability, recognitionSectionFormulaCapability, resolveRecognitionSectionFormula,
   resolveRecognitionSavingsScheduleFixture }
   from './analyzer-recognition-native-calculators.ts';
+import {possibleCalendarChain,proveCalendarChain,issuedCalendarChain,type CalendarChain,calendarRuntime} from './analyzer-recognition-calendar-chain.ts';
+import {calendarChainPorts,recognitionCalendarPresentation} from './analyzer-recognition-calendar-chain-ports.ts';
 import { recognitionNativePublicText } from './analyzer-recognition-display-policy.ts';
 import { proveRecognitionSavingsScheduleSource, verifyRecognitionSavingsScheduleSource }
   from './analyzer-recognition-savings-schedule-source.ts';
@@ -129,8 +131,8 @@ type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').R
 type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
 type Meaning = CertifiedCivilComparisonProof | DailyComparisonLeaf | RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
-  (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'same_turn_reference' | 'ledger_comparison' });
-type RegisteredGraphPorts = ReturnType<typeof recognitionCertifiedCivilComparisonPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
+  (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'calendar_chain' | 'same_turn_reference' | 'ledger_comparison' });
+type RegisteredGraphPorts = ReturnType<typeof calendarChainPorts> | ReturnType<typeof recognitionCertifiedCivilComparisonPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
 type ObservedSourceProof = Pick<Meaning, 'expectedTask' | 'obligations' | 'node'> &
@@ -507,7 +509,8 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
     proof.mode==='section_chain'&&!singleton) && fact.provenance.owner === 'savings_schedule'
     ? recognitionSavingsScheduleFixtureCapability()
     : proof.mode==='section_chain'&&fact.provenance.owner===formulaOwner?recognitionSectionFormulaCapability()
-    : typeof fact.provenance.owner === 'string' ? recognitionNativeCalculator(fact.provenance.owner) : undefined;
+    : proof.mode==='calendar_chain'&&fact.provenance.owner==='cashflow_calendar'&&proof.node.variant===calendarRuntime?recognitionCalendarPresentation
+    : typeof fact.provenance.owner === 'string' ? recognitionRelatedCalculator(fact.provenance.owner,proof.node.variant)??recognitionNativeCalculator(fact.provenance.owner) : undefined;
   const formula = fact.provenance.owner === formulaOwner;
   const certifiedVariant = native ? native.key === descriptor && native.variant === proof.node.variant &&
     native.variant === fact.provenance.variant : formula && proof.node.variant === 'registered' && descriptor !== ledgerKey;
@@ -719,6 +722,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let loanResult:ReturnType<typeof bindRecognitionLoanResultQuery>=null;
   let depositFrequency:RecognitionDepositFrequencyGuide|null=null;
   let zeroBase:ReturnType<typeof bindRecognitionZeroBaseChange>=null;
+  let calendarChain:CalendarChain|null=null;
   let sectionChain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null=null;
   let sectionChainCurrent:(()=>boolean)|null=null;
   let reference: PositiveReference | null = null;
@@ -752,7 +756,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let savedView: RecognitionSavedViewReceipt | null = null;
   let protectedLedgerView: PreparedProtectedLedgerView | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
-    (!sectionChain || !!sectionChainCurrent?.()) &&
+    (!sectionChain || !!sectionChainCurrent?.()) && (!calendarChain || issuedCalendarChain(calendarChain,source)) &&
     (!loanComparison || isIssuedRecognitionExplicitLoanComparison(loanComparison,source)) &&
     (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
     (!privateNativeGroup||livePrivateNativeCalculatorGroup(privateNativeGroup,source,context.basis))&&
@@ -1059,6 +1063,12 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           if(loanResult.status==='proven')proofs=[loanResult];
         } else if(loanPair&&loanPair.status!=='absent'){
           if(loanPair.status==='comparison'){loanComparison=loanPair.pair;proofs=[...loanComparison.proofs];}
+        } else if(possibleCalendarChain(issuedSource.evidence.text)){
+          if(!segments&&!continuation&&!context.requiresStrictCalculatorReply&&frame.basis.checkpointHead===null&&frame.basis.checkpointMac===null){
+            const graph=proveCalendarChain(issuedSource,frame.basis,budget);
+            if(graph){calendarChain=graph;registeredGraphPorts=calendarChainPorts(graph);proofs=graph.nodes.map((node,i)=>({status:'proven',mode:'calendar_chain',
+             frame:issuedSource.frame,node,expectedTask:graph.semantic.tasks[i]!,semantic:graph.semantic,obligations:graph.obligations.filter(x=>x.atom.branch===node.id)}));}
+          }
         } else if(segments&&application&&!runtime.certificate&&!context.requiresSectionChainContinuation&&
            (privateNativeGroup=bindPrivateNativeCalculatorGroup(issuedSource,frame.basis,segments,budget))){
           proofs=[...privateNativeGroup.proofs];
@@ -1356,7 +1366,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         return branch?.status === (p.node.proof==='model_only'?'interpreted_needs_compilation':'semantic_ready') &&
           isDeepStrictEqual(branch.nodes, [p.node]);
       })) return refused();
-      return { nodes: proofs.map(p => p.node), bindings: sectionChain?.links.map(l=>l.binding) ?? comparison?.bindings ?? (reference ? [reference.binding] : []) };
+      return { nodes: proofs.map(p => p.node), bindings: calendarChain?.bindings??sectionChain?.links.map(l=>l.binding) ?? comparison?.bindings ?? (reference ? [reference.binding] : []) };
     },
     planProof: {
       current,
@@ -1371,6 +1381,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             descriptor.adapter==='purchase_analysis' ||
           !!creditPorts && descriptor.key === creditModeExecutionKey && descriptor.owner === 'loan_modes' &&
             descriptor.adapter === 'purchase_analysis' ||
+          !!calendarChain&&node.variant===calendarRuntime&&descriptor.owner==='cashflow_calendar' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
           !!sectionChain && !!(resolveRecognitionSavingsScheduleFixture(descriptor,node.variant)||resolveRecognitionSectionFormula(descriptor,node.variant)) ||
           proofs.some(p=>p.node.id===node.id&&(p.mode==='hypothetical_savings_schedule'||p.mode==='savings_target_edit')) &&

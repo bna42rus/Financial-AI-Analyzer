@@ -5,6 +5,7 @@ import type {PoolClient} from 'pg';
 import type {DispatchBound,Usage} from '../../../packages/analyzer/src/cost.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {reserveCost,settleCost} from './analyzer-cost.ts';
+import {confirmNativeSharedMonthlyReservation,nativeSharedMonthlyAiCostVersion} from './analyzer-native-shared-monthly-cost.ts';
 import type {CostPolicy} from './analyzer-cost.ts';
 import type {reserveWithSyntheticSharedMonthlyCost} from './analyzer-synthetic-shared-monthly-cost.ts';
 import {HttpError} from './types.ts';
@@ -49,6 +50,7 @@ export async function reserveAssistantCall(db:PoolClient,userId:string,id:string
  if(sharedMonthlyCost!==undefined)await cap!.reserveWithSyntheticSharedMonthlyCost(db,sharedMonthlyCost,provider,identity,policy,bound,parallel);
  else await reserveCost(db,identity,policy,bound,parallel);
  await provider.authorizeDispatch(db,policy,parallel);
+ if(policy.sharedCustomerMonthlyCost===nativeSharedMonthlyAiCostVersion)await confirmNativeSharedMonthlyReservation(db,identity,true);
 }
 export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage,disposition?:'not_sent'){
  const step=assistantCallStep(index),changed=await settleCost(db,userId,id,step,usage,disposition==='not_sent');

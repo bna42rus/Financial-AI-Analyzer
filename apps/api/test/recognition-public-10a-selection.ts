@@ -56,7 +56,7 @@ export function selectPublic10ALedgerCases(loaded:readonly Turn[],ids:readonly s
     return {caseId,turns,blocked};
   });
 }
-export function loadPublic10ALedgerCases(directory:string,ids:readonly string[],dataSet:Public10aDataset='standard_ledger'){
+export function loadPinnedPublic10ARegression(directory:string){
   const root=realpathSync(directory),migrationPath=join(root,'migration-index.json'),candidatesPath=join(root,'public-candidate-corpus.json');
   const migration=readAcceptanceBytes(migrationPath,4_000_000,'PUBLIC_10A_INDEX_REQUIRED');
   const candidates=readAcceptanceBytes(candidatesPath,500_000,'PUBLIC_10A_CANDIDATES_REQUIRED');
@@ -65,6 +65,10 @@ export function loadPublic10ALedgerCases(directory:string,ids:readonly string[],
   const loaded=loadRecognitionRegression(root,migration.text);
   // Even unused rows must stay public; this tool must never grade 10B.
   if(loaded.some(row=>row.fixture.corpus!=='public_dev'))throw Error('PUBLIC_10A_PUBLIC_ONLY');
+  return loaded;
+}
+export function loadPublic10ALedgerCases(directory:string,ids:readonly string[],dataSet:Public10aDataset='standard_ledger'){
+  const loaded=loadPinnedPublic10ARegression(directory);
   const inventoryFor=(dataset:Public10aDataset)=>{
     const rows=loaded.filter(row=>row.fixture.dataSet===dataset);
     return {cases:new Set(rows.map(row=>row.caseId)).size,turns:rows.length,

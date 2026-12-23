@@ -118,7 +118,10 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         sectionScope.permit(step,sources,plan,selected);
       const capability = recognitionNativeCalculatorVariant(execution, node?.variant) ?? savingsScheduleFixture?.(execution, node?.variant) ??
         (allowedFormula?formula:undefined);
-      if (!capability) return unavailable('calculator_variant_not_supported');
+      if (!capability||
+          capability.variant==='related_deposit_rate_changes'&&(!Array.isArray(step.inputs['deposit.rateSchedule'])||!step.inputs['deposit.rateSchedule'].length)||
+          capability.variant==='related_investment_trajectory'&&!object(step.inputs['investment.trajectory']))
+        return unavailable('calculator_variant_not_supported');
       // A modeled regular contribution is a proposed future cash flow of
       // this scenario, not actual money nor a reusable period total. Admit
       // only the native display of this bounded standalone recipe.

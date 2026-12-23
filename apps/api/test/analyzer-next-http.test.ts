@@ -4436,14 +4436,8 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  assert.notEqual(fixture.execution,'isolated_revision');
  const isolated=fixture.execution!==undefined;
  if(fixture.execution==='isolated_proposal')await within(async db=>{
-  for(const label of [8,15])await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[transactions.get(label)]);
-  const parties=new Map<string,string>();
-  for(const name of ['Учебный получатель','Учебный арендодатель','Учебная карточка']){
-   const id=randomUUID();parties.set(name,id);await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,$2,'registered')",[id,name]);
-  }
-  const category=(await financeView(db,'first')).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
-  for(const [name,merchant,priority] of [['Учебное правило','Магазин A',2],['Второе правило','Магазин A',1],['Правило связи','Связь E',0]] as const)
-   await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,true,$3,$4,$5)",[randomUUID(),name,priority,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
+  const {seedIsolatedProposalCommon}=await import('./analyzer-isolated-proposal-seed.ts');
+  const {parties,category}=await seedIsolatedProposalCommon(db,'first',transactions);
   if(seedProfile==='standard-ledger-isolated-classification'){
    const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
    for(const [index,day] of ['2026-03-01','2026-03-31','2026-04-01'].entries()){

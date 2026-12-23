@@ -84,16 +84,17 @@ export const isUnifiedRecognitionProtectedComparisonView=(value:unknown):value i
  typeof recognitionProtectedCategoryHistoryView|typeof recognitionProtectedExpenseEntityComparisonView=>
  value===recognitionProtectedCategoryComparisonView||value===recognitionProtectedCategoryHistoryView||
  value===recognitionProtectedExpenseEntityComparisonView;
+export const recognitionApplicationCausalUnionView='application_causal_ledger_union' as const;
 export const recognitionApplicationRelationSelectionView='application_relation_selection' as const;
 export const recognitionApplicationScopedListView='application_scoped_operation_list' as const;
 export const recognitionApplicationSubcategoryView='application_expense_subcategory_breakdown' as const;
 export const recognitionApplicationNamedShareView='application_named_expense_category_share' as const;
-export const isApplicationProtectedComparisonView=(value:unknown)=>isUnifiedRecognitionProtectedComparisonView(value)||value===recognitionApplicationNamedShareView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationScopedListView||value===recognitionApplicationRelationSelectionView;
-export type RecognitionProtectedLedgerView=typeof recognitionApplicationRelationSelectionView|typeof recognitionApplicationScopedListView|typeof recognitionApplicationSubcategoryView|typeof recognitionApplicationNamedShareView|'named_expense_category_share'|'selected_merchant_operations'|'merchant_report_total_operations'|
+export const isApplicationProtectedComparisonView=(value:unknown)=>isUnifiedRecognitionProtectedComparisonView(value)||value===recognitionApplicationNamedShareView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationScopedListView||value===recognitionApplicationRelationSelectionView||value===recognitionApplicationCausalUnionView;
+export type RecognitionProtectedLedgerView=typeof recognitionApplicationCausalUnionView|typeof recognitionApplicationRelationSelectionView|typeof recognitionApplicationScopedListView|typeof recognitionApplicationSubcategoryView|typeof recognitionApplicationNamedShareView|'named_expense_category_share'|'selected_merchant_operations'|'merchant_report_total_operations'|
  'ledger_total_operations'|typeof recognitionProtectedSubcategoryView|typeof recognitionProtectedCategoryComparisonView|
  typeof recognitionProtectedCategoryHistoryView|typeof recognitionProtectedExpenseEntityComparisonView;
 export const isRecognitionProtectedLedgerView=(value:unknown):value is RecognitionProtectedLedgerView=>
- value===recognitionApplicationRelationSelectionView||value===recognitionApplicationScopedListView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationNamedShareView||value==='named_expense_category_share'||value==='selected_merchant_operations'||value==='merchant_report_total_operations'||value==='ledger_total_operations'||
+ value===recognitionApplicationCausalUnionView||value===recognitionApplicationRelationSelectionView||value===recognitionApplicationScopedListView||value===recognitionApplicationSubcategoryView||value===recognitionApplicationNamedShareView||value==='named_expense_category_share'||value==='selected_merchant_operations'||value==='merchant_report_total_operations'||value==='ledger_total_operations'||
  value===recognitionProtectedSubcategoryView||value===recognitionProtectedCategoryComparisonView||value===recognitionProtectedCategoryHistoryView||
  value===recognitionProtectedExpenseEntityComparisonView;
 export type RecognitionLoanScheduleView=typeof recognitionLoanScheduleView;
