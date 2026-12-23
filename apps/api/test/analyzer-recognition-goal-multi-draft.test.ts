@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { recognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
-import {proveRecognitionGoalAdviceDraft,proposeRecognitionGoalAdviceReply,recognitionGoalAdviceScenarioSource,recognitionGoalMultiDraftVersion} from '../src/analyzer-recognition-goal-multi-draft.ts';
+import {proveRecognitionGoalAdviceDraft,proposeRecognitionGoalAdviceReply,recognitionGoalAdviceScenarioSource,recognitionGoalMultiDraftVersion,recognitionGoalMultiEditVersion,proposeRecognitionGoalAdviceEdit} from '../src/analyzer-recognition-goal-multi-draft.ts';
 import type {GoalAdviceDraft} from '../src/analyzer-recognition-goal-multi-draft.ts';
 import { issueRecognitionExtractionSource,retireRecognitionExtractionSource } from '../src/analyzer-recognition-extraction-source.ts';
 import { recognitionDigest, recognitionWire } from '../src/analyzer-recognition-wire.ts';
@@ -77,6 +77,38 @@ test('budget deficit does not manufacture a positive contribution, and revocatio
  const q=replySource(p,'Доход на руки 10000 рублей в месяц; ежемесячные расходы 12000 рублей');assert.ok(q);
  assert.deepEqual(recognitionGoalAdviceScenarioSource(q,b()),{status:'budget_deficit_source',availableMonthlyMinor:'-200000'});
  retireRecognitionExtractionSource(s);assert.equal(recognitionGoalAdviceScenarioSource(q,b()),null);
+});
+test('finalized goal edits use one current exact role patch: new horizon, changed budget, rate question, and retained source stamps',()=>{
+ const first=root('Хочу накопить на обучение, цель 300000 рублей, зарплата 100к, на жизнь 70000 рублей, уже накоплено 30000 рублей');assert.ok(first);
+ const settled=replySource(first,'Доход на руки: 90000 рублей в месяц; расходы на жизнь в месяц: 70000 рублей');assert.ok(settled);
+ const edit=(draft:GoalAdviceDraft,text:string,id:string,overrides:JsonObject={})=>{
+  const current={...basis,checkpointHead:draft.frame.requestId,checkpointMac:'c'.repeat(64),clarificationTargetDigest:recognitionDigest(draft),clarificationProtocol:recognitionGoalMultiEditVersion,...overrides};
+  return proposeRecognitionGoalAdviceEdit(draft,source(text,idFor(id),current),current,b());
+ };
+ const spend=edit(settled,'Теперь на жизнь 80000 рублей','spend');assert.ok(spend);
+ assert.equal(spend.fields['budget.monthlyExpenses']?.kind,'money');assert.deepEqual(spend.fields['budget.monthlyExpenses']?.cadenceInheritedFrom,settled.fields['budget.monthlyExpenses']?.stamp);
+ assert.equal(spend.fields['budget.monthlyIncomeNet'],settled.fields['budget.monthlyIncomeNet']);
+ const s=recognitionGoalAdviceScenarioSource(spend,b());assert.equal(s?.status,'conditional_goal_source');assert.ok('savings.monthlyAddition' in s.parameters);assert.equal(s.parameters['savings.monthlyAddition'],'1000000');
+ const term=edit(spend,'Срок накопления 12 месяцев','duration');assert.ok(term);assert.equal(recognitionGoalAdviceScenarioSource(term,b())?.status,'conditional_goal_source');
+ const batch=edit(term,'Исправь срок накопления на 36 месяцев; цель 360000 рублей; доход на руки: 100000 рублей в месяц','batch');assert.ok(batch);
+ const plan=recognitionGoalAdviceScenarioSource(batch,b());assert.equal(plan?.status,'conditional_goal_source');assert.deepEqual(plan.parameters,{'savings.target':'36000000','savings.initialCapital':'3000000','savings.annualRate':'0','savings.months':'36'});
+ const rate=edit(batch,'Ставка накоплений: 12%','unknown-rate');assert.ok(rate);assert.deepEqual(rate.missing,['savings.annualRate:period']);assert.equal(recognitionGoalAdviceScenarioSource(rate,b()),null);
+ const confirmed=replySource(rate,'Ставка накоплений: 12% годовых',{},'annual');assert.ok(confirmed);
+ const p=recognitionGoalAdviceScenarioSource(confirmed,b());assert.equal(p?.status,'conditional_goal_source');assert.equal(p.parameters['savings.annualRate'],'12');
+ assert.ok(edit(settled,'Теперь на жизнь 80000 рублей','long-after',{asOf:'2026-12-18T19:16:00.000Z'}),'completed source is not an outstanding question');
+ const badScopes:JsonObject[]=[{ownerId:'another'},{dataRevision:'8'},{checkpointHead:'other'},{asOf:'2026-12-18T18:59:59.999Z'},{clarificationProtocol:recognitionGoalMultiDraftVersion}];
+ for(const overrides of badScopes)
+  assert.equal(edit(settled,'Теперь на жизнь 80000 рублей','wrong',overrides),null);
+ for(const text of ['На жизнь 80000 рублей','Теперь зарплата 100000 рублей в месяц','Теперь на жизнь 80000 рублей в год','Теперь на жизнь 80000 рублей или 10000 рублей','Теперь на жизнь 80000 рублей; переведи деньги','Теперь на жизнь 80000 рублей; на жизнь 90000 рублей','Теперь на жизнь 80000 рублей?','Ставка по кредиту: 12% годовых'])
+  assert.equal(edit(settled,text,'bad'),null,text);
+ assert.equal(edit(first,'Теперь на жизнь 80000 рублей','pending'),null);
+ assert.equal(edit(structuredClone(settled),'Теперь на жизнь 80000 рублей','detached'),null);
+ const unknown=edit(settled,'Теперь на жизнь 80000','currency');assert.ok(unknown);assert.deepEqual(unknown.missing,['budget.monthlyExpenses:currency']);
+ assert.equal(recognitionGoalAdviceScenarioSource(unknown,b()),null);
+ // Confirmed role/cadence is retained across multiple edits, not a scalar from an answer.
+ const unauthorized=replySource(unknown,'Расходы на жизнь в месяц: 90000 рублей');assert.equal(unauthorized,null);
+ const zero=edit(settled,'Ставка накоплений: 0%','zero');assert.ok(zero);assert.deepEqual(zero.missing,[]);
+ assert.equal(recognitionGoalAdviceScenarioSource(zero,b())?.status,'conditional_goal_source');
 });
 test('source-only inventory of unchanged public goal-advice/history openings: never claims a completed scenario or rewrites their oracle',()=>{
  const inventory=['empty-goal-advice','goal-history-advice'].flatMap(name=>{

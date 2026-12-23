@@ -1,4 +1,6 @@
 import {isDeepStrictEqual as same} from 'node:util';
+import {observeRecognitionGoalBudget,recognitionGoalBudgetCandidateProfile} from './analyzer-recognition-goal-budget-observation.ts';
+import type {GoalBudgetCandidateSource} from './analyzer-recognition-goal-budget-candidate-source.ts';
 import type {PoolClient} from 'pg';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -18,7 +20,7 @@ import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} fr
 import {applicationOwnedAccountWindowReader,readExactRecognitionCalendarWindow,recognitionLedgerWindowKey,type RecognitionLedgerWindow} from './analyzer-recognition-ledger-window.ts';
 import {recognitionLocalConnectionSql} from './analyzer-recognition-local-policy.ts';
 import {recognitionStepDescriptor,type SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
-import {recognitionApplicationCausalUnionView,recognitionUnifiedProtectedComparisonProfile,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,recognitionHasUnfilteredLedgerScope,pgRevision,type RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationGoalBudgetView,recognitionApplicationCausalUnionView,recognitionUnifiedProtectedComparisonProfile,isRecognitionLedgerSumMetric,readRecognitionLedgerRows,recognitionHasUnfilteredLedgerScope,pgRevision,type RecognitionLedgerSumMetric} from './analyzer-recognition-read-contract.ts';
 import {isOperatorStatementArchive,type OperatorStatementArchive} from './analyzer-statement-source-archive.ts';
 import {freezeRecognitionValue,recognitionDigest,recognitionWire,type JsonObject} from './analyzer-recognition-wire.ts';
 import {withOperationsDatasetGraph} from './operations.ts';
@@ -192,10 +194,12 @@ export type CausalSourceUnionEvidence=Readonly<{version:typeof version;requestId
  roots:readonly RootPin[];windows:readonly Readonly<{scopeDigest:string;manifestDigest:string;fileDigest:string}>[];
  transactionDependencyDigest:string;statementDependencyDigest:string}>;
 export type VerifiedCausalSourceUnion=Readonly<{evidence:CausalSourceUnionEvidence;transactions:readonly string[];statementFiles:readonly string[]}>;
+const goalObservations=new WeakMap<VerifiedCausalSourceUnion,{candidate:GoalBudgetCandidateSource;observation:NonNullable<ReturnType<typeof observeRecognitionGoalBudget>>}>();
 const issued=new WeakMap<VerifiedCausalSourceUnion,{source:RecognitionExtractionSource;plan:SealedRecognitionPlan;db:PoolClient;transaction:string;archive:OperatorStatementArchive;binding:unknown;database:string}>();
 function matchingBasis(source:RecognitionExtractionSource,plan:SealedRecognitionPlan,basis:JsonObject){
  return isIssuedRecognitionExtractionSource(source)&&(basis.causalSourceUnionProfile===recognitionCausalSourceUnionProfile&&!Object.hasOwn(basis,'protectedLedgerView')||
-  basis.protectedLedgerView===recognitionApplicationCausalUnionView&&basis.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile)&&
+  (basis.protectedLedgerView===recognitionApplicationCausalUnionView||basis.protectedLedgerView===recognitionApplicationGoalBudgetView&&
+   basis.goalBudgetCandidateProfile===recognitionGoalBudgetCandidateProfile&&basis.causalSourceUnionProfile===recognitionCausalSourceUnionProfile)&&basis.protectedComparisonProfile===recognitionUnifiedProtectedComparisonProfile)&&
   source.frame.basisDigest===recognitionDigest(basis)&&plan.basisDigest===source.frame.basisDigest&&plan.sourceDigest===source.frame.sourceDigest&&plan.requestId===source.frame.requestId&&
   plan.registryHash===recognitionWire.registryHash&&basis.registryHash===recognitionWire.registryHash&&basis.registryVersion===recognitionWire.registry.version&&
   basis.certificate===recognitionDigest(null)&&basis.globalScope==='unfiltered'&&recognitionHasUnfilteredLedgerScope(basis)&&
@@ -214,7 +218,16 @@ function pinCalendar(exact:Calendar|null,range:RecognitionLedgerWindow,accountId
  * access by calling this function. Independent source checks occur inside
  * the *same* authenticated DB transaction as all native calculations. */
 export async function verifyCausalSourceUnion(db:PoolClient,basis:JsonObject,source:RecognitionExtractionSource,plan:SealedRecognitionPlan,
- archive:OperatorStatementArchive,binding:unknown,budget:RecognitionWorkBudget):Promise<VerifiedCausalSourceUnion|null>{
+ archive:OperatorStatementArchive,binding:unknown,budget:RecognitionWorkBudget,goalCandidate?:GoalBudgetCandidateSource):Promise<VerifiedCausalSourceUnion|null>{
+ const goal=Object.hasOwn(basis,'goalBudgetCandidateProfile');
+ // A new profile with an issued parent, not an upgrade to /11 or a caller-
+ // supplied twelve-root ledger plan. Never attach these observations to old receipts.
+ if(goal!==!!goalCandidate)return null;
+ const goalApi=goalCandidate?await import('./analyzer-recognition-goal-budget-candidate-source.ts'):undefined;
+ const goalCurrent=()=>!goalCandidate||!!goalApi&&basis.goalBudgetCandidateProfile===recognitionGoalBudgetCandidateProfile&&
+  goalCandidate.source===source&&goalApi.recognitionGoalBudgetCandidateSourceCurrent(goalCandidate,basis)&&
+  same(plan.nodes,goalCandidate.nodes)&&!plan.bindings.length&&!plan.blocked.length&&!plan.pruned.length;
+ if(!goalCurrent())return null;
  const database=recognitionApplicationArchiveDatabase(binding,archive),live=()=>matchingBasis(source,plan,basis)&&isOperatorStatementArchive(archive)&&
   !!database&&recognitionApplicationArchiveDatabase(binding,archive)===database;
  if(!live())return null;
@@ -274,7 +287,7 @@ export async function verifyCausalSourceUnion(db:PoolClient,basis:JsonObject,sou
     const imports=op.imports??[];budget.tick(imports.length+1);
     locations.push({id:op.id,accountId:op.accountId,day:operationDay(op.date),fileIds:unique(imports.map(r=>r.fileId))});
    }
-   if(needed.size)return null;
+   if(needed.size||!goalCurrent())return null;
    const rootSources=selections.map(s=>({stepId:s.recipe.stepId,primaryKey:directKey(s.recipe.range),scopedIds:s.scopedIds,causalIds:s.causalIds,retirementIds:s.retirementIds}));
    const primaryPins=[...primary.values()].sort((a,b)=>order(a.key,b.key));
    const work=planCausalManifestAssignments(rootSources,locations,primaryPins,extra,budget);if(!work||!live())return null;
@@ -301,7 +314,13 @@ export async function verifyCausalSourceUnion(db:PoolClient,basis:JsonObject,sou
    const windows=[...primaryPins,...extra].sort((a,b)=>order(a.key,b.key)).map(p=>({scopeDigest:recognitionDigest({key:p.key,range:p.range,...(p.accountId?{accountId:p.accountId}:{})}),manifestDigest:p.digest,fileDigest:recognitionDigest(p.fileIds)}));
    const evidence:CausalSourceUnionEvidence={version,requestId:plan.requestId,sourceDigest:plan.sourceDigest,basisDigest:plan.basisDigest,planDigest:plan.planDigest,
     registryHash:plan.registryHash,roots,windows,transactionDependencyDigest:recognitionDigest(transactions),statementDependencyDigest:recognitionDigest(statementFiles)};
-   const result=freezeRecognitionValue({evidence,transactions,statementFiles});issued.set(result,{source,plan,db,transaction,archive,binding,database:database!});return result;
+   const result=freezeRecognitionValue({evidence,transactions,statementFiles});
+   if(goalCandidate){
+    if(!goalCurrent()||primary.size!==3)return null;
+    const observation=observeRecognitionGoalBudget(selections,dataset.operations,goalCandidate.periods,budget);
+    if(!observation)return null;goalObservations.set(result,{candidate:goalCandidate,observation});
+   }
+   issued.set(result,{source,plan,db,transaction,archive,binding,database:database!});return result;
   });
  }catch(e){if(e instanceof RecognitionWorkLimit||e instanceof TypeError||e instanceof RangeError)return null;throw e;}
 }
@@ -318,6 +337,14 @@ export async function isCurrentCausalSourceUnion(db:PoolClient,result:VerifiedCa
   WHERE current_database()=$1 AND current_user='finance_api' AND session_user='finance_api'
    AND current_setting('app.user_id',true)=$2 AND ${recognitionLocalConnectionSql}`,[owned.database,basis.ownerId])).rows[0];
  return row?.tx===owned.transaction&&matchingBasis(source,plan,basis)&&recognitionApplicationArchiveDatabase(owned.binding,owned.archive)===owned.database;
+}
+/** Only the freshly issued matching goal profile on its authenticated
+ * transaction may retrieve the aggregate. Serialized copies are inert. */
+export async function currentCausalGoalBudgetObservation(db:PoolClient,result:VerifiedCausalSourceUnion,candidate:GoalBudgetCandidateSource,plan:SealedRecognitionPlan,basis:JsonObject){
+ const record=goalObservations.get(result);if(!record||record.candidate!==candidate||
+  !(await import('./analyzer-recognition-goal-budget-candidate-source.ts')).recognitionGoalBudgetCandidateSourceCurrent(candidate,basis)||
+  !await isCurrentCausalSourceUnion(db,result,candidate.source,plan,basis))return null;
+ return record.observation;
 }
 export async function recheckedCausalSourceUnionMatches(db:PoolClient,result:VerifiedCausalSourceUnion,expected:unknown,source:RecognitionExtractionSource,plan:SealedRecognitionPlan,basis:JsonObject){
  return await isCurrentCausalSourceUnion(db,result,source,plan,basis)&&same(result.evidence,expected);

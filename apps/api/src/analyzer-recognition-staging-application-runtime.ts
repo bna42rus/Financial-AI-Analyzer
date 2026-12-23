@@ -10,7 +10,7 @@ import {assistantRuntimeManifest} from './analyzer-assistant-manifest.ts';
 import {hasCustomerAnalyzerEntitlement} from './analyzer-access.ts';
 import {nextPublicationSessionGuard} from './analyzer-next-session-latch.ts';
 import {type StagingRecognitionReleasePin,recognitionStagingReleasePinCurrent,readRecognitionStagingReleaseOwner,
- verifyRecognitionStagingDatabase} from './analyzer-recognition-staging-release.ts';
+ verifyRecognitionStagingDatabase,readStagingLedgerApproval} from './analyzer-recognition-staging-release.ts';
 import {type OperatorStatementArchive,operatorStatementArchiveBinding,isOperatorStatementArchiveReleaseCandidate} from './analyzer-statement-source-archive.ts';
 import {type AssistantProvider} from './analyzer-assistant-provider.ts';
 import {matchesStagingStatementSourceConfig} from './analyzer-recognition-staging-source-manifest.ts';
@@ -131,8 +131,25 @@ export async function requireRecognitionStagingApplicationAccess(db:PoolClient,r
  const fresh=(await db.query<{tx:string|null}>(`SELECT pg_current_xact_id_if_assigned()::text AS tx WHERE current_setting('app.user_id',true)=$1`,[ownerId])).rows[0]?.tx;
  if(fresh!==tx||owned(runtime,pool)!==s||s.held.get(db)!==checkout)throw new HttpError(503,'AI_UNAVAILABLE');
 }
+export const stagingLedgerRecognitionVersion='cashneuro-recognition-staging-attested-ledger/1' as const;
+export type StagingLedgerRecognitionBinding=Readonly<{deterministicRecognition:typeof stagingLedgerRecognitionVersion;releaseBinding:string;archiveProfile:string;ownerId:string;approvalDigest:string}>;
+const ledgerApprovals=new WeakMap<RecognitionStagingApplicationRuntime,Readonly<{payload:string;signature:string;binding:StagingLedgerRecognitionBinding}>>();
+/** Trusted composition only. No configuration flag, request or DB row conveys
+ * this separate policy. No runtime is mounted or activated by this function. */
+export function installRecognitionStagingLedgerApproval(runtime:RecognitionStagingApplicationRuntime,pool:Pool,ownerId:string,payload:string,signature:string){
+ const s=owned(runtime,pool),digest=s&&s.ownerId===ownerId&&readStagingLedgerApproval(s.pin,payload,signature,ownerId);
+ if(!s||!digest||ledgerApprovals.has(runtime))throw deny();
+ const binding=Object.freeze({deterministicRecognition:stagingLedgerRecognitionVersion,releaseBinding:runtime.binding.releaseBinding,
+  archiveProfile:runtime.binding.archiveProfile,ownerId,approvalDigest:digest});
+ ledgerApprovals.set(runtime,Object.freeze({payload,signature,binding}));
+}
+export function readRecognitionStagingLedger(runtime:RecognitionStagingApplicationRuntime,pool:Pool,ownerId:string){
+ const s=owned(runtime,pool),grant=ledgerApprovals.get(runtime);
+ if(!s||s.ownerId!==ownerId||!grant||readStagingLedgerApproval(s.pin,grant.payload,grant.signature,ownerId)!==grant.binding.approvalDigest)return null;
+ return Object.freeze({archive:s.archive,binding:grant.binding});
+}
 export function retireRecognitionStagingApplicationRuntime(runtime:RecognitionStagingApplicationRuntime){
- const s=active.get(runtime);if(!s)return;active.delete(runtime);if(poolRuntime.get(runtime.pool)===runtime)poolRuntime.delete(runtime.pool);s.stop();
+ const s=active.get(runtime);if(!s)return;ledgerApprovals.delete(runtime);active.delete(runtime);if(poolRuntime.get(runtime.pool)===runtime)poolRuntime.delete(runtime.pool);s.stop();
  // The composition root separately retires the shared release/archive and
  // destroys KMS credentials on shutdown; no reusing the same nominal pin.
 }

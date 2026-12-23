@@ -1,10 +1,13 @@
-import {recognitionApplicationRelationSelectionView} from './analyzer-recognition-read-contract.ts';
+import {isRecognitionMarketStage} from './analyzer-recognition-market-marker.ts';
+import {recognitionGoalBudgetCandidateProfile} from './analyzer-recognition-goal-budget-observation.ts';
+import {recognitionCausalSourceUnionProfile} from './analyzer-recognition-causal-source-union.ts';
+import {recognitionApplicationGoalBudgetAdoptionView,recognitionApplicationGoalBudgetView,recognitionApplicationRelationSelectionView} from './analyzer-recognition-read-contract.ts';
 import type {RelationSelectionKind} from './analyzer-recognition-relation-selection-source.ts';
-import {recognitionStructuredCataloguePreview,recognitionStructuredCataloguePlaceholder,isCataloguePreviewVersion,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
-import {recognitionGoalAdvicePublicationVersion,validGoalAdviceExpected} from './analyzer-recognition-read-contract.ts';
+import {recognitionRuleMatchPopulation,recognitionStructuredCataloguePreview,recognitionStructuredCataloguePlaceholder,isCataloguePreviewVersion,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
+import {recognitionGoalAdvicePublicationVersion,isGoalAdvicePublicationVersion,validGoalAdviceExpected,validGoalAdviceTransition} from './analyzer-recognition-read-contract.ts';
 import type {GoalAdviceRecord} from './analyzer-recognition-goal-advice-c10.ts';
 import type {GoalAdviceDraft} from './analyzer-recognition-goal-multi-draft.ts';
-import {recognitionGoalMultiDraftVersion} from './analyzer-recognition-goal-multi-draft.ts';
+import {recognitionGoalMultiDraftVersion,recognitionGoalMultiEditVersion} from './analyzer-recognition-goal-multi-draft.ts';
 import {currentFormulaMoneyPublication} from './analyzer-recognition-formula-publication-policy.ts';
 import {cadenceInvariantDepositRate,stagedSectionDeposit,unspecifiedArchivedSectionDeposit} from './analyzer-recognition-section-deposit-cadence.ts';
 import {isRecognitionGroupedPeriodEdit,recognitionGroupedPeriodEditAnswer,verifiesRecognitionGroupedPeriodEdit} from './analyzer-recognition-grouped-period-edit.ts';
@@ -12,11 +15,13 @@ import {isApplicationProtectedComparisonView,isRecognitionLoanTermsVersion,loanT
 import {inspectProtectedLedgerViewStage,prepareProtectedLedgerView,protectedLedgerViewPlaceholder,
  recognitionProtectedLedgerDatabaseCurrent,protectedViewAllowsNoTransactions,validProtectedLedgerViewExpected,permitsRecognitionProtectedLedgerProfile,
  validUnifiedRecognitionOrdinaryExpected,validUnifiedRecognitionProtectedFreshTopicExpected} from './analyzer-recognition-protected-ledger-view.ts';
-import type {ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
+import type {PreparedProtectedLedgerView,ProtectedLedgerTotalOrigin,ProtectedLedgerViewReceipt} from './analyzer-recognition-protected-ledger-view.ts';
 import {recognitionLedgerTotalMetadata,matchesRecognitionLedgerTotalMetadata} from './analyzer-recognition-ledger-display.ts';
 import {hasLedgerRefresh,ledgerRefreshDepthLimit,ledgerRefreshKeepsRecipe,ledgerRefreshParentPin,ledgerRefreshSameReadBasis,ledgerRefreshSourceSpans,recognitionLedgerRefreshAnswer} from './analyzer-recognition-ledger-refresh.ts';
 import {hasLedgerMerchantRegroup,ledgerCategoryRegroupParent,ledgerMerchantPopulation,ledgerMerchantRegroupKeepsBasis,ledgerMerchantRegroupKeepsPopulation,ledgerMerchantRegroupSource,ledgerMerchantRegroupWholeReport,verifiedStandaloneLedgerGroupParent} from './analyzer-recognition-ledger-regroup.ts';
 import {isRecognitionApplicationArchiveBinding,deterministicRecognitionBinding} from './analyzer-recognition-deterministic-runtime.ts';
+import type {StagingLedgerRecognitionBinding} from './analyzer-recognition-staging-application-runtime.ts';
+import type {StagingNativeRecognitionBinding} from './analyzer-recognition-staging-native.ts';
 import type {RecognitionDeterministicBinding} from './analyzer-recognition-deterministic-runtime.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
 import {purchaseAmountAdapterVersion,recognitionDepositEditVersion,recognitionPercentageEditVersion,recognitionPercentageHistoryVersion,isRecognitionExactNativeEditVersion,expenseCategoryAdapterVersion,recurringHistoryAdapterVersion} from './analyzer-recognition-read-contract.ts';
@@ -164,7 +169,7 @@ export function readAuthorizedRecognitionCategoryHistoryPair(proof:RecognitionAu
  const current=categoryHistoryAuthorities.get(proof);
  return current?.db===db&&current.source===source&&current.basis===basis&&isIssuedRecognitionExtractionSource(source)?proof:null;
 }
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false,categoryComparisonViewEnabled=false,categoryHistoryViewEnabled=false,expenseEntityComparisonViewEnabled=false,unifiedComparisonViewsEnabled=false,stated?:import('./analyzer-recognition-stated-application.ts').StatedResource){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding|StagingNativeRecognitionBinding|StagingLedgerRecognitionBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false,categoryComparisonViewEnabled=false,categoryHistoryViewEnabled=false,expenseEntityComparisonViewEnabled=false,unifiedComparisonViewsEnabled=false,stated?:import('./analyzer-recognition-stated-application.ts').StatedResource){
  const userId=scope.ownerId;
  // The application may reopen only its own signed /3, /4 or /5 comparison records. A copied
  // binding, test-provider mode or another source profile cannot grant access.
@@ -194,7 +199,9 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
-  if((Object.hasOwn(expected,'goalAdviceVersion')||Object.hasOwn(expected,'goalAdviceTargetDigest'))&&(!publication||!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)||!validGoalAdviceExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  if(Object.hasOwn(expected,'goalBudgetParentDigest')&&(!publication||expected.protectedLedgerView!==recognitionApplicationGoalBudgetView&&expected.protectedLedgerView!==recognitionApplicationGoalBudgetAdoptionView||!validProtectedLedgerViewExpected(expected)))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  if((Object.hasOwn(expected,'goalAdviceVersion')||Object.hasOwn(expected,'goalAdviceTargetDigest')||Object.hasOwn(expected,'goalAdviceTransition'))&&(!publication||!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)||!validGoalAdviceExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  if(Object.hasOwn(expected,'ruleMatchPopulation')&&(!validRecognitionProposalPreviewScope(expected)||!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'proposalPreview')&&(!publication||!validRecognitionProposalPreviewScope(expected)||
      row.request.recognition.certificate!==recognitionDigest(null)||!(ownedChoiceEnabled||deterministic&&isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust))))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if((Object.hasOwn(expected,'protectedLedgerView')||Object.hasOwn(expected,'protectedComparisonProfile'))&&(!publication||!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isApplicationProtectedComparisonView(expected.protectedLedgerView))||
@@ -272,8 +279,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    semanticHash:recognitionWire.semanticHash,planHash:recognitionWire.planHash,promptHash:recognitionWire.promptHash,
    policyVersion:recognitionWire.bytePolicy.version,checkpointMac:expected.checkpointMac,
    ...(publication?{checkpointHead:expected.checkpointHead??null}:{}),
-   ...(expected.goalAdviceVersion?{goalAdviceVersion:expected.goalAdviceVersion,...(expected.goalAdviceTargetDigest?{clarificationProtocol:recognitionGoalMultiDraftVersion,clarificationTargetDigest:expected.goalAdviceTargetDigest}:{})}:{}),
-   ...(expected.proposalPreview?{proposalPreview:expected.proposalPreview}:{}),
+   ...(expected.goalAdviceVersion?{goalAdviceVersion:expected.goalAdviceVersion,...(expected.goalAdviceTransition?{goalAdviceTransition:expected.goalAdviceTransition}:{}),...(expected.goalAdviceTargetDigest?{clarificationProtocol:expected.goalAdviceTransition==='edit'?recognitionGoalMultiEditVersion:recognitionGoalMultiDraftVersion,clarificationTargetDigest:expected.goalAdviceTargetDigest}:{})}:{}),
+   ...(expected.proposalPreview?{proposalPreview:expected.proposalPreview}:{}),...(expected.ruleMatchPopulation?{ruleMatchPopulation:expected.ruleMatchPopulation}:{}),
    ...(expected.plannedObligationView?{plannedObligationView:expected.plannedObligationView}:{}),
    ...(expected.cashInspectionView?{cashInspectionView:expected.cashInspectionView}:{}),
    ...(expected.sectionChainRestore?{sectionChainRestore:expected.sectionChainRestore}:{}),
@@ -293,6 +300,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
      ...(expected.ownedChoiceMerchantGroups?{ownedChoiceMerchantGroups:true}:{})}:{}),
    ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
    ...(expected.protectedLedgerView?{protectedLedgerView:expected.protectedLedgerView}:{}),
+   ...(expected.protectedLedgerView===recognitionApplicationGoalBudgetAdoptionView?{goalBudgetParentDigest:expected.goalBudgetParentDigest!}:{}),
+   ...(expected.protectedLedgerView===recognitionApplicationGoalBudgetView?{goalBudgetCandidateProfile:recognitionGoalBudgetCandidateProfile,causalSourceUnionProfile:recognitionCausalSourceUnionProfile,goalBudgetParentDigest:expected.goalBudgetParentDigest!}:{}),
    ...(expected.protectedComparisonProfile?{protectedComparisonProfile:expected.protectedComparisonProfile}:{}),
    ...(expected.clarificationFreshCalculator?{clarificationFreshCalculator:expected.clarificationFreshCalculator,...(expected.clarificationFreshCalculatorFromOwner?{clarificationFreshCalculatorFromOwner:expected.clarificationFreshCalculatorFromOwner}:{})}:{}),
    ...(expected.protectedComparisonFreshTopic?{protectedComparisonFreshTopic:expected.protectedComparisonFreshTopic}:{}),
@@ -375,6 +384,12 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    basisDigest:recordedBasisDigest,planDigest:stored.staged.planDigest,
    resultDigest:recognitionDigest(stored),
    dependencyDigest:recognitionDigest({transactions:deps,statementFiles:[...statementFiles].sort()})},key))return fail('AI_STATE_CHANGED');
+  const market=isRecognitionMarketStage(stored.staged,stored.reply.answer.text)&&await import('./analyzer-recognition-market-publication.ts');
+  if(market&&
+   (!deterministic||checked.calls.length||checked.route||deps.length||statementFiles.length||
+    !market.verifiedMarketDisplay(activeDeterministicBinding,userId,recordedBasis,stored.staged,row.request.body.text,row.input.now,
+     (await db.query<{now:Date}>('SELECT clock_timestamp() AS now')).rows[0]?.now,stored.reply.answer,
+      {generation:scope.generation,revision:row.expected.dataRevision,computedAt:row.input.now})))return fail('AI_STATE_CHANGED');
   const proposal=stored.proposalPreview;
   const previewSubtype=Object.hasOwn(row.expected,'proposalPreview')||Object.hasOwn(stored,'proposalPreview')||(stored.reply.answer.text===recognitionProposalDraftPlaceholder||stored.reply.answer.text===recognitionStructuredCataloguePlaceholder);
   if(previewSubtype){
@@ -383,7 +398,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    const structured=row.expected.proposalPreview===recognitionStructuredCataloguePreview;
    const pd=stored.staged.planDigest,hash=(v:unknown)=>typeof v==='string'&&v.length===64&&/^[0-9a-f]{64}$/u.test(v);
    if(!validRecognitionProposalPreviewScope(row.expected)||!proposal||checked.calls.length||Object.keys(stored).length!==3||
-    Object.keys(checked).length!==4||!exactSavedViewQuota(stored.reply.quota)||(isCataloguePreviewVersion(proposal.version)?deps.length!==0||statementFiles.length!==0:!deps.length||!statementFiles.length)||
+    Object.keys(checked).length!==4||!exactSavedViewQuota(stored.reply.quota)||(row.expected.ruleMatchPopulation===recognitionRuleMatchPopulation?deps.length>1000||statementFiles.length!==0:isCataloguePreviewVersion(proposal.version)?deps.length!==0||statementFiles.length!==0:!deps.length||!statementFiles.length)||
     !await recognitionHasNoCommercialRows(db,userId,row.id)||!hash(pd)||proposal.version!==row.expected.proposalPreview||
     proposal.disposition!==(structured?'requires_confirmation':'not_applicable')||!hash(proposal.populationDigest)||!hash(proposal.proposalDigest)||!hash(proposal.displayDigest)||
     !isDeepStrictEqual(Object.keys(proposal).sort(),['displayDigest','disposition','frame','parent','planDigest','populationDigest','proposalDigest','version'])||
@@ -476,7 +491,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   if(markedGoal!==Object.hasOwn(stored,'goalAdvice')||!markedGoal&&stored.reply.answer.notice?.code==='ANALYZER_GOAL_MULTI_FIELDS_REQUIRED')return fail('AI_STATE_CHANGED');
   if(markedGoal){
    const record=stored.goalAdvice;
-   if(!record||record.version!==recognitionGoalAdvicePublicationVersion||Object.keys(record).length!==2||record.draft?.version!==recognitionGoalMultiDraftVersion||
+   if(!record||record.version!==row.expected.goalAdviceVersion||Object.keys(record).length!==2||record.draft?.version!==recognitionGoalMultiDraftVersion||
     !isDeepStrictEqual(record.draft.frame,recordedFrame)||!Array.isArray(record.draft.missing)||!Number.isSafeInteger(record.draft.turns)||record.draft.turns<1||record.draft.turns>8||
     hasDependencies||checked.calls.length||checked.route||stored.ledgerWindows||Object.keys(stored).length!==3||!exactSavedViewQuota(stored.reply.quota)||
     recordedBasis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(recordedBasis)||!await recognitionHasNoCommercialRows(db,userId,row.id))return fail('AI_STATE_CHANGED');
@@ -1083,13 +1098,13 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const chain:Row[]=[],seen=new Set<string>();let row=head;
   for(;;){
    budget.tick();const record=row.stored.goalAdvice;
-   if(!record||!goalAdviceTexts.has(row)||seen.has(row.checkpoint.head)||chain.length>=8||row.expected.goalAdviceVersion!==recognitionGoalAdvicePublicationVersion)return null;
+   if(!record||!goalAdviceTexts.has(row)||seen.has(row.checkpoint.head)||chain.length>=8||!isGoalAdvicePublicationVersion(row.expected.goalAdviceVersion))return null;
    seen.add(row.checkpoint.head);chain.push(row);
-   if(!row.expected.goalAdviceTargetDigest)break;
+   if(!row.expected.goalAdviceTargetDigest){if(row.expected.goalAdviceVersion!==recognitionGoalAdvicePublicationVersion)return null;break;}
    const pin={version:recognitionCheckpointVersion,head:row.expected.checkpointHead,mac:row.expected.checkpointMac};
    if(!isRecognitionCheckpoint(pin))return null;
    const parent=await readAtCheckpoint(db,pin,false,true),draft=parent?.stored.goalAdvice?.draft;
-   if(!parent||!draft||!draft.missing.length||row.expected.goalAdviceTargetDigest!==recognitionDigest(draft))return null;
+   if(!parent||!draft||!validGoalAdviceTransition(row.expected,parent.expected,!!draft.missing.length)||row.expected.goalAdviceTargetDigest!==recognitionDigest(draft))return null;
    row=parent;
   }
   chain.reverse();const sources:RecognitionExtractionSource[]=[],retire=()=>{for(const s of sources)retireRecognitionExtractionSource(s);};
@@ -1099,8 +1114,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
    for(const [i,r] of chain.entries()){
     const raw=goalAdviceTexts.get(r)!,s=issueRecognitionCatalogSource(raw.frame,raw.text,names,budget);
     if(s.status!=='issued')return null;sources.push(s.source);
-    draft=i===0?sourceApi.proveRecognitionGoalAdviceDraft(s.source,r.recordedBasis,budget):draft&&sourceApi.proposeRecognitionGoalAdviceReply(draft,s.source,r.recordedBasis,budget);
-    if(!draft||!isDeepStrictEqual(r.stored.goalAdvice,c10.goalAdviceRecord(draft)))return null;
+    draft=i===0?sourceApi.proveRecognitionGoalAdviceDraft(s.source,r.recordedBasis,budget):draft&&(r.expected.goalAdviceTransition==='edit'?sourceApi.proposeRecognitionGoalAdviceEdit(draft,s.source,r.recordedBasis,budget):sourceApi.proposeRecognitionGoalAdviceReply(draft,s.source,r.recordedBasis,budget));
+    if(!draft||!isGoalAdvicePublicationVersion(r.expected.goalAdviceVersion)||!isDeepStrictEqual(r.stored.goalAdvice,c10.goalAdviceRecord(draft,r.expected.goalAdviceVersion)))return null;
     const answer=c10.goalAdviceAnswerFromStage(draft,r.stored.staged,budget,true);
     if(!answer||!isDeepStrictEqual(r.stored.reply.answer,{...answer,generation:scope.generation,revision:r.expected.dataRevision,computedAt:r.recordedAt})||
      !isDeepStrictEqual(r.stored.reply.result,{version:recognitionCheckpointVersion,status:r.stored.staged.execution?.status??'planless',planDigest:r.stored.staged.planDigest,replayed:false,asOfRevision:r.expected.dataRevision,historical:false,understandingCalls:0}))return null;
@@ -1390,23 +1405,57 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   categoryHistoryAuthorities.set(proof,{db,source,basis});
   return proof;
  };
+ const goalBudgetClockPins=new WeakMap<PreparedProtectedLedgerView,readonly string[]>();
+ const currentGoalBudgetClockPins=(v:PreparedProtectedLedgerView)=>goalBudgetClockPins.get(v)??null;
  const prepareLedgerViewAtCurrentLineage=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
-  basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint)=>{
+  basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint):Promise<PreparedProtectedLedgerView|null>=>{
   if(!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isApplicationProtectedComparisonView(view))||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled,applicationComparison()))
    return null;
   if(parent)await guardGlobal(db,parent.expected,parent.inputGlobal);
   const exactTotal=view==='ledger_total_operations'&&parent?protectedLedgerTotalOrigin(parent):null;
-  try{return await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget,exactTotal,
+  let goalParent:Awaited<ReturnType<typeof reopenGoalAdvice>>=null,diagnosis:PreparedProtectedLedgerView|undefined;
+  const clockPins:string[]=[];
+  if(view===recognitionApplicationGoalBudgetAdoptionView){
+   if(!parent||!isAuthenticatedRecognitionPublication(parent)||!applicationComparison())return null;
+   const saved=protectedLedgerSources.get(parent);
+   if(!saved||saved.receipt.view!==recognitionApplicationGoalBudgetView||!saved.receipt.parent||
+    recognitionDigest(saved.receipt)!==basis.goalBudgetParentDigest)return null;
+   const goal=await readPublicationHead(db,saved.receipt.parent);
+   if(!goal||!goal.stored.goalAdvice||recognitionDigest(goal.stored.goalAdvice.draft)!==parent.expected.goalBudgetParentDigest)return null;
+   clockPins.push(String(parent.recordedBasis.asOf));if(goal.stored.goalAdvice.draft.missing.length)clockPins.push(String(goal.recordedBasis.asOf));
+   const time=await import('./analyzer-recognition-goal-income-time.ts');
+   if(!readback&&(!await time.goalNetIncomeConfirmationOpen(db,parent.recordedBasis.asOf)||
+    goal.stored.goalAdvice.draft.missing.length&&!await time.goalNetIncomeConfirmationOpen(db,goal.recordedBasis.asOf)))return null;
+   // Reopen actual certified sources, not the public rendered answer. This
+   // branch admits only a read->confirm pair: no generic recursion or search.
+   diagnosis=await revalidateProtectedLedgerView(db,parent,{workspace:{revision:String(basis.dataRevision)},accessRevision:String(basis.accessRevision),
+    erasureRevision:String(basis.erasureRevision),timezone:String(basis.timezone)},budget,readback);
+   goalParent=await reopenGoalAdvice(db,goal,budget);if(!goalParent)return null;
+  }
+  if(view===recognitionApplicationGoalBudgetView){
+   if(!parent||!isAuthenticatedRecognitionPublication(parent)||!applicationComparison()||!parent.stored.goalAdvice||
+    basis.goalBudgetParentDigest!==recognitionDigest(parent.stored.goalAdvice.draft))return null;
+   // At issue/retry, an unfinished goal is only usable within the same
+   // database-clock C06 window. Readback of an already signed report cannot
+   // create a fresh offer or modify the original publication.
+   if(parent.stored.goalAdvice.draft.missing.length)clockPins.push(String(parent.recordedBasis.asOf));
+   if(!readback&&parent.stored.goalAdvice.draft.missing.length&&!await (await import('./analyzer-recognition-goal-income-time.ts')).goalNetIncomeConfirmationOpen(db,parent.recordedBasis.asOf))return null;
+   goalParent=await reopenGoalAdvice(db,parent,budget);if(!goalParent)return null;
+  }
+  try{const prepared=await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget,exactTotal,
    view===recognitionProtectedCategoryHistoryView&&parent?()=>authorizeCategoryHistoryPair(db,source,basis,parent,budget,readback,successor):undefined,
-   applicationComparison()?{archive:calendarTrust,binding:activeDeterministicBinding}:undefined);}
+   applicationComparison()?{archive:calendarTrust,binding:activeDeterministicBinding}:undefined,goalParent?.draft,diagnosis);
+   if(prepared&&goalParent&&!readback)goalBudgetClockPins.set(prepared,Object.freeze([...new Set(clockPins)]));
+   return prepared;}
   catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
+  finally{goalParent?.retire();}
  };
  const prepareLedgerView=(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
   basis:JsonObject,parent:Verified|null,budget:Budget)=>prepareLedgerViewAtCurrentLineage(db,view,source,basis,parent,budget);
  type DisclosureState={workspace:{revision:string};accessRevision:string;erasureRevision?:string;timezone:string};
  const revalidateProtectedLedgerView=async(db:PoolClient,verified:Verified,now:DisclosureState,budget:Budget,
-  successor?:RecognitionCheckpoint)=>{
+  successor?:RecognitionCheckpoint):Promise<PreparedProtectedLedgerView>=>{
   const saved=protectedLedgerSources.get(verified);
   if(!saved||verified.expected.dataRevision!==now.workspace.revision||verified.expected.timezone!==now.timezone||
    verified.expected.accessRevision!==now.accessRevision||verified.expected.erasureRevision!==now.erasureRevision)
@@ -1926,5 +1975,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(e){close();throw e;}
   close();return null;
  };
- return {reopenGoalAdvice,readApplicationRelationSelection,readApplicationOperationSelection,contributionOrigin,recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
+ const currentGoalBudgetDigest=(v:Verified)=>{
+  const saved=protectedLedgerSources.get(v);return saved?.receipt.view===recognitionApplicationGoalBudgetView&&isAuthenticatedRecognitionPublication(v)?recognitionDigest(saved.receipt):null;
+ };
+ return {currentGoalBudgetClockPins,currentGoalBudgetDigest,reopenGoalAdvice,readApplicationRelationSelection,readApplicationOperationSelection,contributionOrigin,recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

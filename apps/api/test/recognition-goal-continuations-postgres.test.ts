@@ -215,6 +215,73 @@ test('ordinary multi-parameter GoalContext clarifies independent currency, spend
  assert.equal((await task(receipts[1]!.body)).status,409);assert.equal((await task(receipts[0]!.body)).status,200);assert.equal(await noCost(),0);
 });
 
+test('ordinary finalized GoalContext edits typed current budget, horizon and rate through independent signed /2 transitions',{timeout:140_000},async t=>{
+ const {h,user,send,task,count,noCost,fresh,restart,interrupt}=await fixture(t,39768);
+ const get=async(id:string)=>(await h.pg.owner.query('SELECT t.expected,t.state,t.input,r.receipt FROM finance.analyzer_task_request t JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id) WHERE t.user_id=$1 AND t.id=$2',[user,id])).rows[0];
+ const pin=async(chatId:string)=>(await h.pg.owner.query('SELECT conversation FROM finance.assistant_conversation WHERE user_id=$1 AND chat_id=$2',[user,chatId])).rows[0].conversation;
+ const a=await fresh('Хочу накопить на обучение, цель 300000 рублей, зарплата 100к, на жизнь 70000 рублей, уже накоплено 30000 рублей');
+ assert.equal((await task(a)).status,200);const original={...a,id:randomUUID(),text:'Доход на руки: 90000 рублей в месяц; расходы на жизнь в месяц: 70000 рублей'};
+ const settled=await task(original);assert.equal(settled.status,200);assert.equal(settled.value.answer.calculation.rows.length,14);
+ const oldReceipt=await get(original.id),before=oldReceipt.receipt.result.goalAdvice.draft;assert.equal(oldReceipt.expected.goalAdviceVersion,'cashneuro-recognition-goal-multi-parameter-publication/1');
+ assert.equal(oldReceipt.expected.goalAdviceTransition,undefined);
+ const originalReplay=await task(original);assert.equal(originalReplay.status,200);assert.equal(originalReplay.value.result.replayed,true);assert.deepEqual(originalReplay.value.answer,settled.value.answer);
+ let head=original.id;
+ const wrong=['На жизнь 80000 рублей','Теперь зарплата 100000 рублей в месяц','Теперь на жизнь 80000 рублей или 2000 рублей','Теперь на жизнь 80000 рублей; переведи деньги'];
+ for(const text of wrong){const bad={...a,id:randomUUID(),text};assert.equal((await task(bad)).status,409,text);assert.equal(await count(bad.id),0);assert.equal((await pin(a.chatId)).head,head);}
+ const steps=[
+  {text:'Теперь на жизнь 80000 рублей',transition:'edit',kind:'goal_term'},
+  {text:'Срок накопления 12 месяцев',transition:'edit',kind:'savings_goal'},
+  {text:'Исправь срок накопления на 36 месяцев; цель 360000 рублей; доход на руки: 100000 рублей в месяц',transition:'edit',kind:'savings_goal'},
+  {text:'Ставка накоплений: 12%',transition:'edit',kind:undefined},
+  {text:'Ставка накоплений: 12% годовых',transition:'clarify',kind:'savings_goal'},
+  {text:'Теперь цель 400000 рублей',transition:'edit',kind:'savings_goal'},
+ ] as const;
+ let last:{body:typeof a;answer:unknown}|undefined,overlap:{body:typeof a;answer:unknown}|undefined;
+ for(const [i,s] of steps.entries()){
+  const body={...a,id:randomUUID(),text:s.text};assert.equal((await task(body,h.foreignCookie)).status,403);
+  if(i===3){await interrupt(body.id,()=>task(body));assert.equal((await pin(a.chatId)).head,head);
+   // Exact /2 newly opened question may not be cancelled while its own
+   // clock is fresh, even though its completed predecessor had no question.
+   const claim=(await h.pg.owner.query('SELECT t.expected,t.request,t.input,a.conversation FROM finance.analyzer_task_request t JOIN finance.assistant_conversation a ON (t.user_id,t.chat_id)=(a.user_id,a.chat_id) WHERE t.user_id=$1 AND t.id=$2',[user,body.id])).rows[0];
+   const {createHash}=await import('node:crypto'),{stableJSON}=await import('../src/finance-history.ts'),{retireExpiredGoalAdviceClaimLocked}=await import('../src/analyzer-recognition-goal-income-retirement.ts');
+   const client=await h.pg.finance.connect();
+   try{
+    await client.query('BEGIN');await client.query("SELECT set_config('app.user_id',$1,true)",[user]);
+    for(const key of ['access-cycle:'+user,'finance-workspace:'+user,'analyzer-chat:'+user+':'+body.chatId])await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[key]);
+    await client.query('SELECT id FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 FOR UPDATE',[user,body.id]);
+    assert.equal(await retireExpiredGoalAdviceClaimLocked(client,{ownerId:user,chatId:body.chatId,chatEpoch:body.chatEpoch,generation:body.generation},
+     {id:body.id,request:claim.request,expected:claim.expected,storedInput:claim.input,source:claim.conversation,sourceBasis:{asOf:claim.input.now},digest:claim.expected.goalAdviceTargetDigest,
+      fingerprint:createHash('sha256').update(claim.request.version+'\0'+stableJSON(claim.request)).digest('hex')}),false);
+   }finally{await client.query('ROLLBACK');client.release();}
+   await restart();
+  }
+  if(i===4){const bad={...a,id:randomUUID(),text:'Ставка накоплений: 13% годовых'};assert.equal((await task(bad)).status,409);assert.equal(await count(bad.id),0);assert.equal((await pin(a.chatId)).head,head);}
+  const actual=await task(body);assert.equal(actual.status,200,JSON.stringify({turn:i,text:body.text,reply:actual.value,head:await pin(a.chatId),claim:(await h.pg.owner.query('SELECT state,expected FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[user,body.id])).rows[0]??null}));const row=await get(body.id);
+  assert.equal(row.expected.goalAdviceVersion,'cashneuro-recognition-goal-multi-parameter-publication/2');assert.equal(row.expected.goalAdviceTransition,s.transition);
+  assert.equal(row.expected.checkpointHead,head);assert.equal((await pin(a.chatId)).head,body.id);assert.deepEqual(row.receipt.calls,[]);
+  assert.equal(actual.value.result.understandingCalls,0);assert.equal(actual.value.answer.calculation?.kind,s.kind);
+  const c=actual.value.answer.calculation,draft=row.receipt.result.goalAdvice.draft;
+  if(i===0){assert.equal(c.input.monthlyAdditionRubles,'10000');assert.equal(c.rows.length,27);assert.deepEqual(draft.fields['budget.monthlyIncomeNet'],before.fields['budget.monthlyIncomeNet']);assert.deepEqual(draft.fields['budget.monthlyExpenses'].cadenceInheritedFrom,before.fields['budget.monthlyExpenses'].stamp);}
+  if(i===1){assert.equal(c.rows.length,12);assert.match(actual.value.answer.text,/не хватает/iu);}
+  if(i===2){assert.equal(c.rows.length,36);assert.equal(c.input.targetRubles,'360000');assert.match(actual.value.answer.text,/укладывается/iu);overlap={body,answer:actual.value.answer};
+   const exactReplay=await task(body);assert.equal(exactReplay.status,200,JSON.stringify(exactReplay.value));assert.equal(exactReplay.value.result.replayed,true);assert.deepEqual(exactReplay.value.answer,actual.value.answer);}
+  if(i===3){assert.equal(actual.value.answer.notice.code,'ANALYZER_GOAL_MULTI_FIELDS_REQUIRED');assert.equal(actual.value.result.planDigest,null);assert.deepEqual(draft.missing,['savings.annualRate:period']);}
+  if(i===4){assert.equal(c.input.annualRatePercent,'12');assert.equal(c.rows.length,36);}
+  if(i===5){assert.equal(c.input.annualRatePercent,'12');assert.equal(c.input.targetRubles,'400000');assert.equal(c.rows.length,36);last={body,answer:actual.value.answer};}
+  head=body.id;
+ }
+ assert.ok(last&&overlap);const tooLong={...a,id:randomUUID(),text:'Теперь цель 450000 рублей'};assert.equal((await task(tooLong)).status,409);assert.equal(await count(tooLong.id),0);assert.equal((await pin(a.chatId)).head,head);
+ // The ordinary application replay fence is strictly the active head.
+ // Historical signed inputs remain available only to the bounded lineage
+ // verifier; a direct historical-ID retry may not disclose or refocus them.
+ await restart();const mid=await task(overlap.body);assert.equal(mid.status,409,JSON.stringify(mid.value));assert.equal(mid.value.answer,undefined);assert.equal((await pin(a.chatId)).head,head);
+ const rep=await task(last.body);assert.equal(rep.status,200,JSON.stringify(rep.value));assert.equal(rep.value.result.replayed,true);assert.deepEqual(rep.value.answer,last.answer);
+ const old=await task(original);assert.equal(old.status,409,JSON.stringify(old.value));assert.equal(old.value.answer,undefined);assert.deepEqual(await get(original.id),oldReceipt);assert.equal((await pin(a.chatId)).head,head);
+ const state=await send('/finance/analyzer-state',{chatId:a.chatId,search:''});assert.equal(state.status,200);assert.equal(state.value.chats.find((row:{id:string})=>row.id===a.chatId).messages.find((m:{id:string})=>m.id===last!.body.id).recognitionDisplay.kind,'current_verified');
+ assert.equal((await h.pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[user,a.id])).rowCount,1);
+ assert.equal((await task(last.body)).status,409);assert.equal(await noCost(),0);
+});
+
 test('ordinary multi-parameter goal claims cannot be retired before the exact database-clock expiry',{timeout:140_000},async t=>{
  const {h,user,task,fresh,restart,interrupt,noCost}=await fixture(t,39768);
  const root=await fresh('Хочу накопить 120000 рублей, зарплата 100000 рублей, накоплено 20000 рублей, на жизнь 50000 рублей');

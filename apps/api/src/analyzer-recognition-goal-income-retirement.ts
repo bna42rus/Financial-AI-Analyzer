@@ -4,7 +4,7 @@
  * reply proof and holds the chat, workspace and exact pending-row locks. */
 import {recognitionPendingLockedScope,recognitionFixedClaimTrigger} from './analyzer-recognition-pending-locks.ts';
 import type {PoolClient} from 'pg';
-import {recognitionGoalAdvicePublicationVersion,validGoalAdviceExpected,isGoalConfirmationProtocol,goalRateClarificationVersion,goalNetIncomeClarificationVersion,goalNetIncomeConfirmationWindowMs,nextStoreVersion} from './analyzer-recognition-read-contract.ts';
+import {recognitionGoalAdvicePublicationVersion,recognitionGoalAdviceEditPublicationVersion,isGoalAdvicePublicationVersion,validGoalAdviceExpected,isGoalConfirmationProtocol,goalRateClarificationVersion,goalNetIncomeClarificationVersion,goalNetIncomeConfirmationWindowMs,nextStoreVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected} from './analyzer-recognition-read-contract.ts';
 import {recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
@@ -18,17 +18,19 @@ export async function retireExpiredNetClaimLocked(db:PoolClient,scope:Scope,inpu
 }
 /** Separate protocol with exactly its own closed expected-field layout. */
 export async function retireExpiredGoalAdviceClaimLocked(db:PoolClient,scope:Scope,input:Input){
- if(!input.expected||typeof input.expected!=='object'||!validGoalAdviceExpected(input.expected as Expected)||!(input.expected as Expected).goalAdviceTargetDigest)return false;
- return retireExpiredLocalQuestionClaimLocked(db,scope,input,recognitionGoalAdvicePublicationVersion,'goalAdviceVersion','goalAdviceTargetDigest');
+ const e=input.expected as Expected;
+ if(!e||typeof e!=='object'||!validGoalAdviceExpected(e)||!e.goalAdviceTargetDigest||!isGoalAdvicePublicationVersion(e.goalAdviceVersion))return false;
+ return retireExpiredLocalQuestionClaimLocked(db,scope,input,e.goalAdviceVersion,'goalAdviceVersion','goalAdviceTargetDigest',e.goalAdviceTransition);
 }
 export async function retireExpiredGoalAdviceOpeningLocked(db:PoolClient,scope:Scope,input:Omit<Input,'source'|'digest'>){
  if(!input.expected||typeof input.expected!=='object'||!validGoalAdviceExpected(input.expected as Expected)||(input.expected as Expected).goalAdviceTargetDigest)return false;
  return retireExpiredLocalQuestionClaimLocked(db,scope,{...input,source:null,digest:null},recognitionGoalAdvicePublicationVersion,'goalAdviceVersion','goalAdviceTargetDigest');
 }
-async function retireExpiredLocalQuestionClaimLocked(db:PoolClient,scope:Scope,input:Omit<Input,'source'|'digest'>&{source:RecognitionCheckpoint|null;digest:string|null},protocol:string,protocolField:'clarificationProtocol'|'goalAdviceVersion',targetField:'clarificationTargetDigest'|'goalAdviceTargetDigest'){
+async function retireExpiredLocalQuestionClaimLocked(db:PoolClient,scope:Scope,input:Omit<Input,'source'|'digest'>&{source:RecognitionCheckpoint|null;digest:string|null},protocol:string,protocolField:'clarificationProtocol'|'goalAdviceVersion',targetField:'clarificationTargetDigest'|'goalAdviceTargetDigest',transition?:'edit'|'clarify'){
  const {id,request,expected,storedInput,source,sourceBasis,digest,fingerprint}=input;
  if(source?.head===id||typeof sourceBasis.asOf!=='string'||(!source||!digest)&&(source!==null||digest!==null||protocol!==recognitionGoalAdvicePublicationVersion||protocolField!=='goalAdviceVersion'))return false;
  const hasParent=source!==null;
+ if((protocol===recognitionGoalAdviceEditPublicationVersion)!==!!transition||transition&&!hasParent)return false;
  const retired=await db.query<{id:string}>(`WITH retired AS(
   UPDATE finance.analyzer_task_request t SET state='cancelled',execution_token=NULL,execution_until=NULL WHERE
     (${recognitionPendingLockedScope}) AND
@@ -38,10 +40,11 @@ async function retireExpiredLocalQuestionClaimLocked(db:PoolClient,scope:Scope,i
     AND t.request=$6::jsonb AND t.expected=$7::jsonb AND t.input=$8::jsonb
     AND t.request->>'version'=$9 AND t.request#>>'{recognition,publication}'=$10
     AND t.expected->>$18::text=$11
+    AND (($21::text IS NULL AND NOT(t.expected ? 'goalAdviceTransition')) OR ($21::text IS NOT NULL AND t.expected->>'goalAdviceTransition'=$21))
     AND (($20::boolean AND t.expected->>$19::text=$12 AND t.expected->>'checkpointHead'=$13 AND t.expected->>'checkpointMac'=$14)
       OR (NOT $20::boolean AND NOT(t.expected ? $19::text) AND t.expected->'checkpointHead'='null'::jsonb AND t.expected->'checkpointMac'='null'::jsonb AND t.input->>'now'=$15))
     AND (t.expected - ARRAY['checkpointMac','checkpointHead','recognitionScopeVersion','globalRevision','dataRevision',
-     'accessRevision','erasureRevision','timezone',$18::text,$19::text]::text[])='{}'::jsonb
+     'accessRevision','erasureRevision','timezone',$18::text,$19::text,'goalAdviceTransition']::text[])='{}'::jsonb
     AND clock_timestamp()>=($15::text)::timestamptz+($16::integer*interval '1 millisecond')
     AND ${recognitionFixedClaimTrigger}
     AND (($20::boolean AND EXISTS(SELECT 1 FROM finance.assistant_conversation a WHERE
@@ -49,7 +52,7 @@ async function retireExpiredLocalQuestionClaimLocked(db:PoolClient,scope:Scope,i
      a.conversation=jsonb_build_object('version',$10::text,'head',$13::text,'mac',$14::text))
     AND EXISTS(SELECT 1 FROM finance.analyzer_task_request q WHERE
      (q.user_id,q.chat_id,q.chat_epoch,q.generation,q.id)=(t.user_id,t.chat_id,t.chat_epoch,t.generation,$13::uuid)
-     AND q.state='completed' AND q.input->>'now'=$15::text))
+     AND q.state='completed' AND ((($21::text IS NULL OR $21='clarify') AND q.input->>'now'=$15::text) OR ($21='edit' AND t.input->>'now'=$15::text))))
      OR (NOT $20::boolean AND NOT EXISTS(SELECT 1 FROM finance.assistant_conversation a WHERE (a.user_id,a.chat_id,a.chat_epoch,a.generation)=(t.user_id,t.chat_id,t.chat_epoch,t.generation))
      AND NOT EXISTS(SELECT 1 FROM finance.analyzer_message m WHERE m.user_id=t.user_id AND m.chat_id=t.chat_id)))
     AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_request q WHERE
@@ -71,6 +74,6 @@ async function retireExpiredLocalQuestionClaimLocked(db:PoolClient,scope:Scope,i
      SELECT user_id,id,chat_id,chat_epoch FROM retired RETURNING request_id
    ) SELECT id FROM retired JOIN tombstone ON id=request_id`,
   [scope.ownerId,scope.chatId,scope.chatEpoch,scope.generation,id,JSON.stringify(request),JSON.stringify(expected),JSON.stringify(storedInput),
-   nextStoreVersion,recognitionCheckpointVersion,protocol,digest,source?.head??null,source?.mac??null,sourceBasis.asOf,goalNetIncomeConfirmationWindowMs,fingerprint,protocolField,targetField,hasParent]);
+   nextStoreVersion,recognitionCheckpointVersion,protocol,digest,source?.head??null,source?.mac??null,sourceBasis.asOf,goalNetIncomeConfirmationWindowMs,fingerprint,protocolField,targetField,hasParent,transition??null]);
  return retired.rows.length===1&&retired.rows[0]?.id===id;
 }

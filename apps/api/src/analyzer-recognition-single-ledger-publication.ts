@@ -23,6 +23,26 @@ export async function publishRecognitionSingleLedger(context:NextRecognitionPubl
   node.subject==='report'&&node.action==='read'&&node.operation==='operation_dates'?'ledger_source:operation_dates':
   node.subject==='report'&&node.action==='read'&&node.operation==='refund_origin'?'ledger_source:refund_origin':null;
  if(!owner)throw new HttpError(409,'AI_STATE_CHANGED');
+ return publishRoot(context,deadline,source,node,live,owner,ledger,project,async(plan,answer)=>
+  answer.mode==='unavailable'?{transactions:[],statements:[]}:(await ledger.readVerifiedRootLineages(plan,[node.id]))?.get(node.id),before);
+}
+/** Same coordinator/ticket/C10 invariants as a single ledger read; a frozen
+ * display-only statistic supplies no financial dependencies or scalar Ref. */
+export async function publishRecognitionMarketRoot(context:NextRecognitionPublicationContext,deadline:number,
+ b:NonNullable<ReturnType<typeof import('./analyzer-recognition-market-display.ts')['bindRecognitionMarketDisplay']>>,
+ live:()=>boolean,execution:ReturnType<typeof import('./analyzer-recognition-market-display.ts')['recognitionMarketDisplayPorts']>,
+ project:(s:Parameters<NextRecognitionPublicationContext['commit']>[0])=>Answer|null){
+ const {verifyRecognitionMarketNode}=await import('./analyzer-recognition-market-display.ts');
+ return publishRoot(context,deadline,b.source,b.node,live,b.request.kind,execution,project,async()=>({transactions:[],statements:[]}),
+  undefined,(n,d,f)=>verifyRecognitionMarketNode(b,n,d,f));
+}
+async function publishRoot(context:NextRecognitionPublicationContext,deadline:number,
+ source:RecognitionExtractionSource,node:VerifiedRecognitionNode,live:()=>boolean,owner:string,
+ ledger:Pick<ReturnType<typeof recognitionLedgerExecutionPorts>,'invoke'|'verifyResult'|'verifyOutput'>,
+ project:(s:Parameters<NextRecognitionPublicationContext['commit']>[0])=>Answer|null,
+ readDeps:(p:SealedRecognitionPlan,a:Answer)=>Promise<Readonly<{transactions:readonly string[];statements:readonly string[]}>|undefined|null>,
+ before?:()=>Promise<void>,extra?:(n:VerifiedRecognitionNode,d:import('./analyzer-recognition-plan.ts').RecognitionExecution,
+  f:{requestId:string;sourceDigest:string;basisDigest:string})=>boolean){
  const ticket=Object.freeze({});
  const refused=async():Promise<never>=>{throw new TypeError('RECOGNITION_SINGLE_LEDGER_UNAVAILABLE');};
  const current=async()=>{try{return live()&&performance.now()<deadline&&await context.within(async()=>true);}catch{return false;}};
@@ -44,7 +64,7 @@ export async function publishRecognitionSingleLedger(context:NextRecognitionPubl
   verifyCandidate:refused,resolveData:refused,resolveViewsAndCommands:refused,
   async graph(o){if(o.length!==1||o[0]?.status!=='semantic_ready'||o[0].id!==node.id||!same(o[0].nodes,[node])||!live())return refused();
    return {nodes:[node],bindings:[]};},
-  planProof:{current,verifyBinding:async()=>false,verifyNode:async(n,d,f)=>live()&&same(n,node)&&d.owner===owner&&d.key===recognitionExecutionKey(node)&&
+  planProof:{current,verifyBinding:async()=>false,verifyNode:async(n,d,f)=>live()&&same(n,node)&&(!extra||extra(n,d,f))&&d.owner===owner&&d.key===recognitionExecutionKey(node)&&
    f.requestId===source.frame.requestId&&f.sourceDigest===source.frame.sourceDigest&&f.basisDigest===source.frame.basisDigest},
   execution:t=>({
    current,async claimExecution(p){if(t!==ticket||plan||!await current()||!same(p.nodes,[node])||p.bindings.length||!same(p.visibleRoots,[node.id]))return false;
@@ -56,9 +76,9 @@ export async function publishRecognitionSingleLedger(context:NextRecognitionPubl
   async commit(t,s,again){
    if(t!==ticket||!plan||s.planDigest!==plan.planDigest||!isIssuedRecognitionStaged(s,source.frame)||!await again())return false;
    const answer=project(s);if(!answer)return false;
-   const deps=answer.mode==='unavailable'?{transactions:[],statements:[]}:(await ledger.readVerifiedRootLineages(plan,[node.id]))?.get(node.id);if(!deps)return false;
+   const deps=await readDeps(plan,answer);if(!deps)return false;
    await before?.();if(!await again())return false;
-   return context.commit(s,answer,deps.transactions,deadline,deps.statements);
+   return context.commit(s,answer,[...deps.transactions],deadline,[...deps.statements]);
   },async release(){},
  };
  const r=await coordinateRecognitionTurn({requestId:source.frame.requestId,original:context.environment.question,basis:context.basis,deadline,

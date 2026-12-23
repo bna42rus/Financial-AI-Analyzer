@@ -199,6 +199,7 @@ jobs:
             test/recognition-unified-comparison-profile.test.ts \
             test/analyzer-recognition-synthetic-shared-monthly-cost.test.ts \
             test/analyzer-recognition-staging-release.test.ts \
+            test/recognition-staging-bootstrap.test.ts \
             test/recognition-synthetic-native-budget-tariff.test.ts
           pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 \
             test/recognition-compound-boundary-postgres.test.ts \
@@ -230,6 +231,7 @@ jobs:
             test/recognition-application-relation-selection-postgres.test.ts \
             test/recognition-relation-proposal-postgres.test.ts \
             test/recognition-application-causal-union-postgres.test.ts \
+            test/analyzer-statement-source-operator-postgres.test.ts \
             test/recognition-application-comparison-views-postgres.test.ts \
             test/recognition-application-multibank-main-postgres.test.ts \
             test/recognition-application-semantic-postgres.test.ts \

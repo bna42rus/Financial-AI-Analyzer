@@ -29,8 +29,28 @@ const artificialWindows=new Set([
  * Existing receipt formatter, no reading or authenticating bank documents. */
 export async function recordIndependentSyntheticArchive(db:Pool,basis:{owner:string;generation:string},seeds:readonly Seed[],
  snaps:Awaited<ReturnType<typeof readRecognitionCalendarSnapshots>>,approval:Parameters<typeof openOperatorStatementArchive>[0],key:Uint8Array,evidence:string){
+ return writeSyntheticCalendarEvidence(db,basis,seeds,snaps,approval,key,evidence,artificialWindows);
+}
+/** Test-only issuer for the isolated rolling goal fixture. Recompute the three
+ * closed Moscow months independently; do not broaden the static allowlist. */
+export async function recordThreeGoalBudgetMonths(db:Pool,basis:{owner:string;generation:string},seeds:readonly Seed[],
+ snaps:Awaited<ReturnType<typeof readRecognitionCalendarSnapshots>>,approval:Parameters<typeof openOperatorStatementArchive>[0],key:Uint8Array,evidence:string){
+ assert.equal(approval.profileId,'synthetic-causal-a');assert.equal(approval.sourceBank,'tbank');assert.equal(seeds.length,3);
+ const civil=(await db.query("SELECT to_char(clock_timestamp() AT TIME ZONE 'Europe/Moscow','YYYY-MM-01') AS first")).rows[0].first;
+ assert.match(civil,/^[0-9]{4}-[0-9]{2}-01$/u);const current=new Date(civil+'T00:00:00.000Z'),ranges=new Set<string>();
+ for(let i=3;i>0;i--){const a=new Date(current);a.setUTCMonth(a.getUTCMonth()-i);const b=new Date(a);b.setUTCMonth(b.getUTCMonth()+1,0);ranges.add(a.toISOString().slice(0,10)+'/'+b.toISOString().slice(0,10));}
+ assert.deepEqual(new Set(seeds.map(s=>s.from+'/'+s.through)),ranges);
+ assert.equal(new Set(seeds.map(s=>s.accountId)).size,1);assert.equal(new Set(seeds.map(s=>s.fileId)).size,3);
+ for(const [i,s] of seeds.entries()){
+  const m=s.from.slice(0,7);assert.deepEqual(s.rows,[{ordinal:1,accountId:s.accountId,operationDate:{precision:'day',date:m+'-05'},postedDate:{precision:'day',date:m+'-05'},currency:'RUB',amountMinor:'10000000'},
+   {ordinal:2,accountId:s.accountId,operationDate:{precision:'day',date:m+'-11'},postedDate:{precision:'day',date:m+'-11'},currency:'RUB',amountMinor:['-3000000','-3400000','-2900000'][i]}]);
+ }
+ return writeSyntheticCalendarEvidence(db,basis,seeds,snaps,approval,key,evidence,ranges);
+}
+async function writeSyntheticCalendarEvidence(db:Pool,basis:{owner:string;generation:string},seeds:readonly Seed[],
+ snaps:Awaited<ReturnType<typeof readRecognitionCalendarSnapshots>>,approval:Parameters<typeof openOperatorStatementArchive>[0],key:Uint8Array,evidence:string,allowed:ReadonlySet<string>){
  for(const seed of seeds){
-  assert.ok(artificialWindows.has(seed.from+'/'+seed.through),'only the independently authored synthetic fixture windows');
+  assert.ok(allowed.has(seed.from+'/'+seed.through),'only the independently authored synthetic fixture windows');
   assert.equal(approval.sourceZone,'Europe/Moscow');
   const snapshot=snaps.get(seed.fileId)!;assert.ok(snapshot);assert.equal(snapshot.statement.accountId,seed.accountId);
   assert.equal(snapshot.statement.from,seed.from);assert.equal(snapshot.statement.through,seed.through);

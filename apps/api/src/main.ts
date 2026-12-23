@@ -18,7 +18,7 @@ const environment = process.env.APP_ENV;
 // requires independently provisioned verifier material and exact live SQL.
 const args=process.argv.slice(2),sourceFlag='--recognition-application-source';
 if(args.some(arg=>arg.startsWith('--recognition-staging-release')))
- (await import('./analyzer-recognition-staging-release.ts')).denyRecognitionStagingActivation();
+ (await import('./analyzer-recognition-staging-bootstrap.ts')).denyRecognitionStagingBootstrapActivation();
 const applicationSource=args.some(arg=>arg.startsWith(sourceFlag));
 if(applicationSource&&(args.length!==1||args[0]!==sourceFlag||environment!=='development'||profile!=='finance'||
  ['ASSISTANT_ENABLED','AI_ENABLED','CLASSIFICATION_ENABLED','CASHNEURO_ANALYZER_NEXT_ALL','CASHNEURO_ANALYZER_DEEPSEEK',

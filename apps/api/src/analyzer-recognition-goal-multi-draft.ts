@@ -1,4 +1,4 @@
-/** Source-only, bounded GoalContext/C06 draft. This is not a new publication
+/** Source-founded, bounded GoalContext/C06 draft. This is not a publication
  * writer, financial calculator, model prompt or authority to access a ledger.
  * Every field has its exact occurrence and independently established roles.
  * Unknown currency, cadence or spendable-income basis are never executed. */
@@ -19,12 +19,13 @@ import type {JsonObject} from './analyzer-recognition-wire.ts';
 import {isRecognitionCheckpoint,recognitionCheckpointVersion,goalNetIncomeConfirmationWindowMs} from './analyzer-recognition-read-contract.ts';
 
 export const recognitionGoalMultiDraftVersion='cashneuro-recognition-goal-multi-parameter-source/1' as const;
+export const recognitionGoalMultiEditVersion='cashneuro-recognition-goal-multi-parameter-edit-source/1' as const;
 type Span=Readonly<{start:number;end:number}>;
 const roles=['savings.target','savings.initialCapital','goal.purchasePrice','budget.monthlyIncome','budget.monthlyIncomeNet','budget.monthlyExpenses','savings.months','savings.annualRate'] as const;
 type Role=typeof roles[number];
 type MoneyRole=Exclude<Role,'savings.months'|'savings.annualRate'>;
 type Stamp=Readonly<{frame:Frame;role:Span;value:Span;unit?:Span;scale?:Span;qualifiers?:readonly Span[]}>;
-type Money=Readonly<{kind:'money';magnitude:string;currency:'RUB'|'unknown';minor?:string;cadence:'once'|'month'|'unknown';incomeBasis?:'net'|'gross'|'unknown';stamp:Stamp}>;
+type Money=Readonly<{kind:'money';magnitude:string;currency:'RUB'|'unknown';minor?:string;cadence:'once'|'month'|'unknown';incomeBasis?:'net'|'gross'|'unknown';stamp:Stamp;cadenceInheritedFrom?:Stamp}>;
 type Months=Readonly<{kind:'duration';months:string;stamp:Stamp}>;
 type Rate=Readonly<{kind:'rate';value:string;period:'year'|'unknown'|'zero_invariant';stamp:Stamp}>;
 type Field=Money|Months|Rate;
@@ -255,7 +256,68 @@ export function proposeRecognitionGoalAdviceReply(draft:GoalAdviceDraft,source:S
   return finalize(source.frame,fields,draft.turns+1,draft.purpose,draft.purchasePurpose,{source,scope:next,lineage:[...prior.lineage,source]});
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
+// Distinct source protocol: a completed declared budget may be edited only
+// by explicitly owned roles, never by reopening a historical gap or using an
+// amount from a display result. A new optional horizon/rate can be supplied;
+// replacing a confirmed value requires a discourse correction marker.
+const correctionMarker=/^(?:(?<now>теперь)|(?<replace>измени|исправь|замени|установи|обнови))\s+/u;
+const editRoles:readonly Role[]=['savings.target','savings.initialCapital','budget.monthlyIncomeNet','budget.monthlyExpenses','savings.months','savings.annualRate'];
+export const potentialRecognitionGoalAdviceEdit=(text:string)=>{
+ if(text.length>4096)return false;
+ const folded=foldRecognitionText(text).value,marker=correctionMarker.exec(folded),rest=marker?folded.slice(marker[0].length):folded;
+ return inputRoles.some(x=>x.labels.test(rest));
+};
+export function proposeRecognitionGoalAdviceEdit(draft:GoalAdviceDraft,source:Source,basis:JsonObject,budget:Budget){
+ const prior=issued.get(draft),next=recognitionHypotheticalClarificationScope(basis);
+ if(!prior||!next||!prior.lineage.every(isIssuedRecognitionExtractionSource)||!isIssuedRecognitionExtractionSource(source)||
+  prior.lineage.some(old=>old.frame.requestId===source.frame.requestId)||draft.missing.length||draft.turns>=8||source.frame.basisDigest!==recognitionDigest(basis)||
+  !same(prior.scope.stable,next.stable)||next.asOf<prior.scope.asOf||basis.clarificationProtocol!==recognitionGoalMultiEditVersion||
+  basis.clarificationTargetDigest!==recognitionDigest(draft)||basis.checkpointHead!==draft.frame.requestId||
+  !isRecognitionCheckpoint({version:recognitionCheckpointVersion,head:basis.checkpointHead,mac:basis.checkpointMac}))return null;
+ try{
+  if(!safe(source,budget))return null;
+  const ranges=clauses(source,budget);if(!ranges)return null;
+  const patch:Partial<Record<Role,Field>>={};let packetEdit=false;
+  for(const [i,r] of ranges.entries()){
+   const read=view(source,r),marker=correctionMarker.exec(read.value),offset=marker?.[0].length??0;
+   if(i===0&&marker)packetEdit=true;
+   // An interrogative is not a command to change the current hypothetical premises.
+   if(/^[ \t\r\n\u00a0\u202f]*[?!]/u.test(source.evidence.text.slice(r.end)))return null;
+   const options=inputRoles.flatMap(desc=>{const m=desc.labels.exec(read.value.slice(offset));return m?[{desc,length:m[0].length}]:[];}).sort((a,b)=>b.length-a.length);
+   if(!options.length||options[0]!.length===options[1]?.length)return null;
+   const {desc,length}=options[0]!,end=offset+length;
+   const delim=(marker?.groups?.replace?/^(?:\s+на\s+|\s*[:=]\s*|\s+)/u:/^(?:\s*[:=]\s*|\s+)/u).exec(read.value.slice(end));
+   if(!delim)return null;
+   const label=read.at(offset,end),rhs=read.at(end+delim[0].length,read.value.length);if(!label||!rhs)return null;
+   const assigned=assignment(source,desc.role,rhs,label,desc.monthly===true,desc.net===true,budget);
+   if(!assigned)return null;
+   const [key,authored]=assigned,old=draft.fields[key];
+   if(!editRoles.includes(key)||patch[key]||old&&!marker&&!packetEdit||!old&&key!=='savings.months'&&key!=='savings.annualRate')return null;
+   let changed=authored;
+   if(authored.kind==='money'){
+    if(key==='budget.monthlyIncomeNet'&&authored.incomeBasis!=='net')return null;
+    // The correction identifies an existing monthly field, not a new income
+    // stream. An omitted cadence may retain that exact field's explicit
+    // cadence and original source stamp, never another fact's currency/rate.
+    if(authored.cadence==='unknown'&&old?.kind==='money'&&old.cadence==='month')
+     changed={...authored,cadence:'month',cadenceInheritedFrom:old.cadenceInheritedFrom??old.stamp};
+   }
+   patch[key]=changed;
+  }
+  if(!Object.keys(patch).length||!ownsCatalogShadows(source,patch,budget))return null;
+  return finalize(source.frame,{...draft.fields,...patch},draft.turns+1,draft.purpose,draft.purchasePurpose,{source,scope:next,lineage:[...prior.lineage,source]});
+ }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
 export const isIssuedRecognitionGoalAdviceDraft=(draft:GoalAdviceDraft,source:Source)=>{const a=issued.get(draft);return a?.source===source&&a.lineage.every(isIssuedRecognitionExtractionSource);};
+/** Only an independently reopened current signed goal may become the subject
+ * of a specifically requested new diagnostic. This is source authority, not
+ * permission to read operations or consume a historical budget candidate. */
+export function recognitionGoalAdviceCurrentSubject(draft:GoalAdviceDraft,basis:JsonObject){
+ const prior=issued.get(draft),next=recognitionHypotheticalClarificationScope(basis);
+ return !!prior&&!!next&&prior.lineage.every(isIssuedRecognitionExtractionSource)&&same(prior.scope.stable,next.stable)&&
+  next.asOf>=prior.scope.asOf&&(!draft.missing.length||Date.parse(next.asOf)-Date.parse(prior.scope.asOf)<goalNetIncomeConfirmationWindowMs)&&
+  basis.checkpointHead===draft.frame.requestId&&isRecognitionCheckpoint({version:recognitionCheckpointVersion,head:basis.checkpointHead,mac:basis.checkpointMac});
+}
 export const potentialRecognitionGoalAdviceOpening=(text:string)=>text.length<=4096&&(openIntent.test(foldRecognitionText(text).value)||purchaseAspiration.test(foldRecognitionText(text).value));
 /** Deterministic C06 question shape for a prospective writer, not a published
  * question nor an independently authenticated continuation. */
@@ -279,12 +341,24 @@ export function recognitionGoalAdviceQuestion(draft:GoalAdviceDraft){
 /** No Plan or authority to execute. The only possible ready candidates are
  * exact authored budget differences and the documented 0%-return baseline. */
 export function recognitionGoalAdviceScenarioSource(draft:GoalAdviceDraft,budget:Budget){
+ return scenarioForLiving(draft,budget);
+}
+/** Pure conditional projection: NOT a read grant, confirmation, synthetic
+ * numeric utterance, or permission to replace a source-authored expense.
+ * Callers issuing C10 must independently open a signed diagnostic and prove
+ * the user's complete explicit confirmation. No display text is parsed. */
+export function recognitionGoalAdviceLivingAssumption(draft:GoalAdviceDraft,minor:string,budget:Budget){
+ if(typeof minor!=='string'||! /^(?:[1-9]\d{0,30})$/u.test(minor)||draft.fields['budget.monthlyExpenses'])return null;
+ return scenarioForLiving(draft,budget,minor);
+}
+function scenarioForLiving(draft:GoalAdviceDraft,budget:Budget,assumedLiving?:string){
  const state=issued.get(draft);
- if(!state||!state.lineage.every(isIssuedRecognitionExtractionSource)||draft.missing.length)return null;
+ if(!state||!state.lineage.every(isIssuedRecognitionExtractionSource)||
+  (assumedLiving===undefined?!!draft.missing.length:draft.missing.some(f=>f!=='budget.monthlyExpenses')))return null;
  const exact=(role:Role)=>{const fact=draft.fields[role];return fact?.kind==='money'&&fact.currency==='RUB'&&typeof fact.minor==='string'?BigInt(fact.minor):null;};
- const target=exact('savings.target'),initial=exact('savings.initialCapital'),net=exact('budget.monthlyIncomeNet'),living=exact('budget.monthlyExpenses');
+ const target=exact('savings.target'),initial=exact('savings.initialCapital'),net=exact('budget.monthlyIncomeNet'),living=assumedLiving===undefined?exact('budget.monthlyExpenses'):BigInt(assumedLiving);
  const netFact=draft.fields['budget.monthlyIncomeNet'],livingFact=draft.fields['budget.monthlyExpenses'];
- if(netFact?.kind!=='money'||netFact.cadence!=='month'||netFact.incomeBasis!=='net'||livingFact?.kind!=='money'||livingFact.cadence!=='month')return null;
+ if(netFact?.kind!=='money'||netFact.cadence!=='month'||netFact.incomeBasis!=='net'||assumedLiving===undefined&&(livingFact?.kind!=='money'||livingFact.cadence!=='month'))return null;
  if(target===null||target<=0n||initial===null||net===null||living===null)return null;
  const available=net-living,rate=draft.fields['savings.annualRate'],horizon=draft.fields['savings.months'];
  if(rate&&!(rate.kind==='rate'&&rate.period!=='unknown'))return null;

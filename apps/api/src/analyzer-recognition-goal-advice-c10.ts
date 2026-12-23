@@ -16,12 +16,12 @@ import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import {recognitionGoalAdviceScenarioSource,recognitionGoalAdviceQuestion,isIssuedRecognitionGoalAdviceDraft} from './analyzer-recognition-goal-multi-draft.ts';
 import type {GoalAdviceDraft} from './analyzer-recognition-goal-multi-draft.ts';
 import {recognitionGoalAdvicePublicationVersion,validGoalAdviceExpected,recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
-import type {Expected,RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
+import type {Expected,RecognitionCheckpoint,RecognitionGoalAdvicePublicationVersion} from './analyzer-recognition-read-contract.ts';
 import {invokeRecognitionCalculator} from './analyzer-recognition-calculators.ts';
 
-export type GoalAdviceRecord=Readonly<{version:typeof recognitionGoalAdvicePublicationVersion;draft:GoalAdviceDraft}>;
+export type GoalAdviceRecord=Readonly<{version:RecognitionGoalAdvicePublicationVersion;draft:GoalAdviceDraft}>;
 export type GoalAdviceAdmission=Readonly<{source:Source;record:GoalAdviceRecord;parent?:Readonly<{checkpoint:RecognitionCheckpoint;digest:string}>}>;
-export const goalAdviceRecord=(draft:GoalAdviceDraft):GoalAdviceRecord=>({version:recognitionGoalAdvicePublicationVersion,draft});
+export const goalAdviceRecord=(draft:GoalAdviceDraft,version:RecognitionGoalAdvicePublicationVersion=recognitionGoalAdvicePublicationVersion):GoalAdviceRecord=>({version,draft});
 export const goalAdviceCurrent=(a:GoalAdviceAdmission)=>isIssuedRecognitionGoalAdviceDraft(a.record.draft,a.source);
 const minorText=(value:string)=>{const amount=BigInt(value),abs=amount<0n?-amount:amount;return (amount<0n?'−':'')+String(abs/100n)+','+String(abs%100n).padStart(2,'0')+' ₽';};
 type Target=Readonly<{kind:'question'|'text_only';answer:Answer;node:null}>|
@@ -39,7 +39,7 @@ export function goalAdviceTarget(draft:GoalAdviceDraft,budget:Budget):Target|nul
  return {kind:'calculate',source:scenario,node:{id:'calculator',...cap.leaf,visible:true,variant:cap.variant,proof:'true',parameters:scenario.parameters,requestedOutputs:[recognitionResultKey]}};
 }
 export function goalAdviceMatchesAdmission(a:GoalAdviceAdmission,basis:JsonObject,expected:Expected) {
- return goalAdviceCurrent(a)&&a.source.frame.basisDigest===recognitionDigest(basis)&&validGoalAdviceExpected(expected)&&
+ return goalAdviceCurrent(a)&&a.record.version===expected.goalAdviceVersion&&a.source.frame.basisDigest===recognitionDigest(basis)&&validGoalAdviceExpected(expected)&&
   (expected.goalAdviceTargetDigest===undefined?!a.parent:!!a.parent&&a.parent.digest===expected.goalAdviceTargetDigest&&
   same(a.parent.checkpoint,{version:recognitionCheckpointVersion,head:expected.checkpointHead,mac:expected.checkpointMac}));
 }

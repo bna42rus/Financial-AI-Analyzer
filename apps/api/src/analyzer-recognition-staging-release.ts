@@ -83,7 +83,7 @@ export function readSignedRecognitionStagingPermit(payload:string,signature:stri
  }catch{return denied();}
 }
 export type StagingRecognitionReleasePin=Readonly<{version:typeof recognitionStagingReleaseVersion;binding:string}>;
-const currentPins=new WeakMap<StagingRecognitionReleasePin,Readonly<{permit:Permit;pool:Pool;provider:AssistantProvider;archive:OperatorStatementArchive;now:()=>number;current:()=>boolean}>>();
+const currentPins=new WeakMap<StagingRecognitionReleasePin,Readonly<{permit:Permit;pool:Pool;provider:AssistantProvider;archive:OperatorStatementArchive;now:()=>number;current:()=>boolean;operatorKey:KeyObject}>>();
 /** Bind only the original live-shaped provider (not test or accepted override),
  * approved statement registry and current release identity. The runtime hash
  * MUST come from assistantRuntimeManifest at a trusted composition root, not
@@ -105,7 +105,7 @@ export function pinRecognitionStagingRelease(input:Readonly<{payload:string;sign
  };
  if(!live())return denied();
  const binding=recognitionDigest({version:p.version,permitDigest:createHash('sha256').update(input.payload).digest('hex'),provider:p.providerBinding,archive:p.archiveBinding});
- const pin=Object.freeze({version:p.version,binding});currentPins.set(pin,Object.freeze({permit:p,pool,provider,archive,now,current:live}));return pin;
+ const pin=Object.freeze({version:p.version,binding});currentPins.set(pin,Object.freeze({permit:p,pool,provider,archive,now,current:live,operatorKey:input.operatorPublicKey}));return pin;
 }
 export function recognitionStagingReleasePinCurrent(pin:StagingRecognitionReleasePin,pool:Pool,provider:AssistantProvider,archive:OperatorStatementArchive){
  const r=currentPins.get(pin);return !!r&&r.pool===pool&&r.provider===provider&&r.archive===archive&&r.current();
@@ -113,6 +113,23 @@ export function recognitionStagingReleasePinCurrent(pin:StagingRecognitionReleas
 export function readRecognitionStagingReleaseOwner(pin:StagingRecognitionReleasePin,pool:Pool,provider:AssistantProvider,owner:string){
  const r=currentPins.get(pin),o=r?.permit.owners.find(x=>x.id===owner);
  if(!o)return null;const p=readRecognitionStagingReleasePin(pin,pool,provider,o.id,o.email);return p?Object.freeze({...p,email:o.email}):null;
+}
+export const stagingLedgerApprovalVersion='cashneuro-recognition-staging-ledger-approval/1' as const;
+/** Separate explicit release authorization for verified owned ledger totals.
+ * The original model-only permit cannot itself activate this scope. The signer
+ * is the original independently provisioned operator, not a key in a DTO. */
+export function readStagingLedgerApproval(pin:StagingRecognitionReleasePin,payload:string,signature:string,owner:string){
+ try{
+  const r=currentPins.get(pin);if(!r||!r.current()||!r.permit.owners.some(o=>o.id===owner)||
+   typeof payload!=='string'||Buffer.byteLength(payload)>2048||!sha(signature,128)||
+   !verify(null,Buffer.from(payload,'utf8'),r.operatorKey,Buffer.from(signature,'hex')))return null;
+  const raw:unknown=JSON.parse(payload);if(JSON.stringify(raw)!==payload)return null;
+  const x=fields(raw,['version','releaseBinding','archiveBinding','ownerId','scope','notBefore','expiresAt']);
+  if(x.version!==stagingLedgerApprovalVersion||x.releaseBinding!==pin.binding||x.archiveBinding!==r.permit.archiveBinding||x.ownerId!==owner||
+   x.scope!=='exact_closed_ledger_total'||!stamp(x.notBefore)||!stamp(x.expiresAt)||Date.parse(x.notBefore)<Date.parse(r.permit.notBefore)||
+   Date.parse(x.expiresAt)>Date.parse(r.permit.expiresAt)||Date.parse(x.notBefore)>r.now()||Date.parse(x.expiresAt)<=r.now())return null;
+  return createHash('sha256').update(payload).digest('hex');
+ }catch{return null;}
 }
 export function retireRecognitionStagingRelease(pin:StagingRecognitionReleasePin){currentPins.delete(pin);}
 /** Returns only current signed policy and a local conservative bound counter,

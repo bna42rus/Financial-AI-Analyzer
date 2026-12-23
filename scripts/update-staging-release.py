@@ -384,6 +384,8 @@ def inspect_next_release(sha):
         if m.frontend_root(caddy) != str(release / 'apps/web/dist'):
             return False
         validate_manifest(json.loads((release / 'apps/web/dist/release.json').read_text()), sha, validate_origin(config['API_BASE_URL']))
+        _, _, source_sql = m.docker_database()
+        runpy.run_path(str(Path(__file__).with_name('statement-source-release.py')))['require_verified'](release, source_sql, m.InstallationError)
         return True
     except (OSError, ValueError, m.InstallationError):
         return False
@@ -487,6 +489,9 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
     print('Подготовка: проверяем релиз и резервную копию Staging.', flush=True)
     if not re.fullmatch('[a-f0-9]{40}', sha):
         raise m.InstallationError('RELEASE_INVALID')
+    # Detect missing or changed migration/contract bytes before any backup,
+    # prior migration or service operation. Repeat verification before DDL.
+    runpy.run_path(str(Path(__file__).with_name('statement-source-release.py')))['read_contract'](source, m.InstallationError)
     config = settings()
     origin = validate_origin(config['API_BASE_URL'])
     validate_manifest(json.loads((source / 'apps/web/dist/release.json').read_text()), sha, origin)
@@ -647,6 +652,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
     ensure_native_execution_fence(source, sql)
     ensure_structured_preview_retirement(source, sql)
+    # No issuer, credential, signature or data enrollment is installed here.
+    runpy.run_path(str(Path(__file__).with_name('statement-source-release.py')))['ensure'](source, sql, m.InstallationError)
     # 0041 is a data correction with an exact legacy-source predicate. Replaying
     # it is safe and also catches old snapshots written after a runtime rollback.
     allowance = (source / 'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()

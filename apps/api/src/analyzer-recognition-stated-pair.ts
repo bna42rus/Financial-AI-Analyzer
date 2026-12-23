@@ -54,12 +54,14 @@ function validNativeReady(p:Ready,segment:RecognitionIndependentSegment,budget:R
  * partial group. A normal local calculator sibling may coexist with a
  * source-proved private formula, ordered allocation or indexed bonus plan. */
 export type PrivateNativeCalculatorGroup=Readonly<{version:'cashneuro-private-native-calculator-group/1';proofs:readonly Ready[]}>;
-const nativeGroups=new WeakMap<PrivateNativeCalculatorGroup,{source:RecognitionExtractionSource;basis:string;bound:NonNullable<ReturnType<typeof checkedCalculatorPartition>>}>();
-export function bindPrivateNativeCalculatorGroup(source:RecognitionExtractionSource,basis:JsonObject,segments:readonly RecognitionIndependentSegment[],budget:RecognitionWorkBudget){
+export type StagingNativeCalculatorGroup=Readonly<{version:'cashneuro-staging-hypothetical-native-group/1';proofs:readonly Ready[]}>;
+type CompleteNativeGroup=PrivateNativeCalculatorGroup|StagingNativeCalculatorGroup;
+const nativeGroups=new WeakMap<CompleteNativeGroup,{source:RecognitionExtractionSource;basis:string;bound:NonNullable<ReturnType<typeof checkedCalculatorPartition>>}>();
+function bindCompleteNativeCalculatorGroup(source:RecognitionExtractionSource,basis:JsonObject,segments:readonly RecognitionIndependentSegment[],budget:RecognitionWorkBudget,stage:boolean){
  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||basis.globalScope!=='unfiltered'||
   basis.checkpointHead!==null||basis.checkpointMac!==null||segments.length<2||segments.length>recognitionLocalDisplayGroupLimit||
   segments.some((seg,i)=>seg.id!=='part-'+(i+1)||!isIssuedRecognitionIndependentSegment(seg,source))||
-   !source.evidence.syntax.length&&!source.evidence.lexical.some(l=>l.kind==='operation'&&!l.quoted&&
+  !stage&&!source.evidence.syntax.length&&!source.evidence.lexical.some(l=>l.kind==='operation'&&!l.quoted&&
       ['bonus_goal','income_allocation','salary_allocation','priority_allocation'].includes(l.key)))return null;
  try{
   const items:Array<Extract<Item,{kind:'native'}>>=[];
@@ -69,16 +71,23 @@ export function bindPrivateNativeCalculatorGroup(source:RecognitionExtractionSou
    if(p.status!=='proven'||!validNativeReady(p,segment,budget))return null;
    items.push(Object.freeze({kind:'native',proof:p,segment,...(scoped?{privateNative:true as const}:{})}));
   }
-  // Existing generic local group owns all its original inputs. Only the
-  // separately proved complex-local group needs the new quote-label policy.
-  if(!items.some(x=>x.privateNative))return null;
-  const bound=checkedCalculatorPartition(source,items,budget,true);
+  const privateScope=items.some(x=>x.privateNative);
+  // Preserve old group ownership. Only the separate stage-hypothetical
+  // scope may positively prove an entirely scalar group here, no ledger data.
+  if(!stage&&!privateScope)return null;
+  const bound=checkedCalculatorPartition(source,items,budget,privateScope);
   if(!bound)return null;
-  const group=Object.freeze({version:'cashneuro-private-native-calculator-group/1' as const,proofs:Object.freeze(items.map(x=>x.proof))});
+  const group=Object.freeze({version:stage?'cashneuro-staging-hypothetical-native-group/1' as const:'cashneuro-private-native-calculator-group/1' as const,proofs:Object.freeze(items.map(x=>x.proof))});
   nativeGroups.set(group,{source,basis:source.frame.basisDigest,bound});return group;
  }catch(e){if(e instanceof RecognitionWorkLimit)return null;throw e;}
 }
-export function livePrivateNativeCalculatorGroup(group:PrivateNativeCalculatorGroup,source:RecognitionExtractionSource,basis:JsonObject){
+export function bindPrivateNativeCalculatorGroup(source:RecognitionExtractionSource,basis:JsonObject,segments:readonly RecognitionIndependentSegment[],budget:RecognitionWorkBudget){
+ const group=bindCompleteNativeCalculatorGroup(source,basis,segments,budget,false);return group?.version==='cashneuro-private-native-calculator-group/1'?group as PrivateNativeCalculatorGroup:null;
+}
+export function bindStagingNativeCalculatorGroup(source:RecognitionExtractionSource,basis:JsonObject,segments:readonly RecognitionIndependentSegment[],budget:RecognitionWorkBudget){
+ const group=bindCompleteNativeCalculatorGroup(source,basis,segments,budget,true);return group?.version==='cashneuro-staging-hypothetical-native-group/1'?group as StagingNativeCalculatorGroup:null;
+}
+export function livePrivateNativeCalculatorGroup(group:CompleteNativeGroup,source:RecognitionExtractionSource,basis:JsonObject){
  const record=nativeGroups.get(group);return !!record&&record.source===source&&record.basis===recognitionDigest(basis)&&
   isRecognitionBranchIsolationReceipt(record.bound,source)&&same(record.bound.order,group.proofs.map(x=>x.node.id));
 }

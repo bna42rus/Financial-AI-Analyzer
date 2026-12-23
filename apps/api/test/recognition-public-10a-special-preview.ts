@@ -2,17 +2,19 @@
  * Admission is by actual registered source proof + seed profile/sequence,
  * not by a list of example phrases. No fixture or oracle is rewritten. */
 import {recognitionDigest} from '../src/analyzer-recognition-wire.ts';
-import {explicitRecognitionCatalogueChange,cataloguePreviewVersion,standaloneStructuredCatalogueChange} from '../src/analyzer-recognition-proposal-catalog.ts';
+import {explicitRecognitionCatalogueChange,cataloguePreviewVersion,recognitionStandaloneCatalogueCandidate} from '../src/analyzer-recognition-proposal-catalog.ts';
 import {explicitRecognitionFixedProposal,selectedProposalRelation} from '../src/analyzer-recognition-selected-proposal.ts';
 import {explicitRecognitionSelectionAssignment} from '../src/analyzer-recognition-proposal-operand.ts';
 import {recognitionStructuredCataloguePreview,recognitionFixedProposalPreview,recognitionProposalDraftOutput,recognitionRelationProposalPreview} from '../src/analyzer-recognition-read-contract.ts';
 import {loadPinnedPublic10ARegression} from './recognition-public-10a-selection.ts';
 export type PublicSpecialTurn=ReturnType<typeof loadPinnedPublic10ARegression>[number];
+export const publicNativePreviewBatchSize=12; // 4 native preview requests + task/chat each; real per-IP limits remain.
 export const entitySeedProfile='standard-ledger-isolated-entity-proposals';
 const owner=(text:string)=>{
- const c=explicitRecognitionCatalogueChange(text);if(c)return {kind:c.kind,profile:standaloneStructuredCatalogueChange(c)?recognitionStructuredCataloguePreview:cataloguePreviewVersion(c),selection:false,standalone:standaloneStructuredCatalogueChange(c)};
- const f=explicitRecognitionFixedProposal(text);if(f)return {kind:f.kind,profile:selectedProposalRelation(f)?recognitionRelationProposalPreview:recognitionFixedProposalPreview,selection:true,standalone:false};
- const a=explicitRecognitionSelectionAssignment(text);return a?{kind:a.kind,profile:recognitionProposalDraftOutput,selection:true,standalone:false}:null;
+ const standalone=recognitionStandaloneCatalogueCandidate(text);if(standalone)return {kind:standalone.kind==='category_parent_role'?'create_category':standalone.kind,profile:recognitionStructuredCataloguePreview,selection:false,standalone:true,parentRoleRequired:standalone.kind==='category_parent_role'};
+ const c=explicitRecognitionCatalogueChange(text);if(c)return {kind:c.kind,profile:cataloguePreviewVersion(c),selection:false,standalone:false,parentRoleRequired:false};
+ const f=explicitRecognitionFixedProposal(text);if(f)return {kind:f.kind,profile:selectedProposalRelation(f)?recognitionRelationProposalPreview:recognitionFixedProposalPreview,selection:true,standalone:false,parentRoleRequired:false};
+ const a=explicitRecognitionSelectionAssignment(text);return a?{kind:a.kind,profile:recognitionProposalDraftOutput,selection:true,standalone:false,parentRoleRequired:false}:null;
 };
 export function summarizePublicSpecialPreviewTurn(row:PublicSpecialTurn){
  if(row.fixture.corpus!=='public_dev'||!['isolated_proposal','isolated_revision'].includes(row.fixture.execution??'')||row.expected!==row.scenario.turns[row.turn-1])throw Error('PUBLIC_SPECIAL_10A_PUBLIC_ONLY');
@@ -29,6 +31,7 @@ export function summarizePublicSpecialPreviewTurn(row:PublicSpecialTurn){
   ...(protectedOracle?['ORIGINAL_STRUCTURED_PROPOSAL_ORACLE_REQUIRED']:[]),
   ...(row.fixture.execution==='isolated_revision'?['ORIGINAL_REVISION_MUTATION_REQUIRED']:[]),
   ...(!proof?['NO_PROVED_PREVIEW_SOURCE']:[]),
+  ...(proof?.parentRoleRequired?['CURRENT_EXACT_CATALOGUE_PARENT_ROLE_REQUIRED']:[]),
   ...(proof&&proof.selection?['ORIGINAL_SELECTION_MUST_BE_AUTHENTICATED']:[]),
   ...(row.fixture.id!==entitySeedProfile?['SPECIAL_SEED_PROFILE_NOT_REGISTERED']:[]),
   ...(row.scenario.turns.length!==1?['ORIGINAL_SEQUENCE_DRIVER_NOT_REGISTERED']:[]),
@@ -51,13 +54,13 @@ export function publicSpecialPreviewInventory(root:string){
  const admitted=turns.filter(t=>t.admission==='SUBMIT_ORIGINAL_FRESH_CHAT_DIAGNOSTIC');
  return {rows:selected,manifest:{version:'cashneuro-public-10a-special-preview-inventory/1',originalCases:caseIds(turns),originalTurns:turns.length,
   proposalCases:caseIds(proposals),proposalTurns:proposals.length,revisionCases:caseIds(revisions),revisionTurns:revisions.length,
-  structuredProposalOracleTurns:turns.filter(r=>r.originalProposalOracle).length,sourceProvedTurns:turns.filter(r=>r.proof!==null).length,
-  stockDiagnosticCases:caseIds(admitted),stockDiagnosticTurns:admitted.length,originalAssertionsCredited:0,turns}};
+  structuredProposalOracleTurns:turns.filter(r=>r.originalProposalOracle).length,sourceProvedTurns:turns.filter(r=>r.proof!==null&&!r.proof.parentRoleRequired).length,sourceCandidateTurns:turns.filter(r=>r.proof!==null).length,
+  stockDiagnosticCases:caseIds(admitted),stockDiagnosticTurns:admitted.length,nativePreviewBatchSize:publicNativePreviewBatchSize,nativePreviewBatches:Math.ceil(admitted.length/publicNativePreviewBatchSize),originalAssertionsCredited:0,turns}};
 }
 export function registerPublicSpecialPreviewCases(root:string){
  const {rows,manifest}=publicSpecialPreviewInventory(root);
  const admitted=manifest.turns.filter(t=>t.admission==='SUBMIT_ORIGINAL_FRESH_CHAT_DIAGNOSTIC');
- if(admitted.length>32||new Set(admitted.map(t=>t.caseId)).size!==admitted.length)throw Error('PUBLIC_SPECIAL_10A_SCOPE_DENIED');
+ if(admitted.length>64||new Set(admitted.map(t=>t.caseId)).size!==admitted.length)throw Error('PUBLIC_SPECIAL_10A_SCOPE_DENIED');
  return {manifest,admitted:admitted.map(a=>{
   const r=rows.find(r=>r.caseId===a.caseId&&r.turn===a.turn);
   if(!r||a.fixtureSha256!==r.fixture.sha256||a.sourceDigest!==recognitionDigest(r.expected.text)||a.oracleDigest!==recognitionDigest(r.expected))throw Error('PUBLIC_SPECIAL_10A_PIN_CHANGED');

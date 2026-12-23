@@ -1,3 +1,4 @@
+import {marketProfileRuntimes} from './analyzer-recognition-market-marker.ts';
 import {applicationOperationListProfile} from './analyzer-recognition-read-contract.ts';
 import {CostError} from '../../../packages/analyzer/src/cost.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
@@ -647,10 +648,15 @@ function blockedStatus(detail: string): string {
 const observedSourceProof = ({ expectedTask, obligations, node }: Meaning): ObservedSourceProof =>
   ({ expectedTask, obligations, node });
 
-type ExecutionRuntime=Omit<Runtime,'credentials'|'fetcher'>;
+const pendingBranch=<T extends object>(sourceReceipt:T,pending:RecognitionPendingCalculatorClarification)=>({
+ ...sourceReceipt,partition:'exact_partition' as const,branches:[{id:'request',nodes:[],pendingClarification:pending,facts:{
+ origin:'local' as const,access:'allowed' as const,schemaOK:true,proof:'unknown' as const,sourceIntact:true,affectedIntent:true,materialGap:true,
+ noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true' as const,effect:false}}]});
+type ExecutionRuntime=Omit<Runtime,'credentials'|'fetcher'>&Readonly<{stageNativeOnly?:true;stageDialogueOnly?:true;stageLedgerOnly?:true}>;
 async function executeTurn(context: NextRecognitionPublicationContext, runtime: ExecutionRuntime, deadline: number,
   captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test',stated?:StatedTurn) {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
+  const stageNativeApi=runtime.stageNativeOnly||runtime.stageDialogueOnly||runtime.stageLedgerOnly?await import('./analyzer-recognition-staging-native.ts'):undefined;
   const application=runtime===applicationExecution&&deploymentScope===recognitionApplicationVersion;
   const { question: original, requestId } = context.environment;
   const depositIntentFixture=depositIntentTestScopes.get(runtime);
@@ -758,6 +764,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let ledgerHead: RecognitionLedgerHead | null = null;
   let isolatedBranches: RecognitionIsolatedLocalBranches | null = null;
   let privateNativeGroup:ReturnType<typeof bindPrivateNativeCalculatorGroup>=null;
+  let stageNativeProof:import('./analyzer-recognition-staging-native.ts').StagingNativeHypothesis|null=null;
   let savedView: RecognitionSavedViewReceipt | null = null;
   let protectedLedgerView: PreparedProtectedLedgerView | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
@@ -765,6 +772,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     (!loanComparison || isIssuedRecognitionExplicitLoanComparison(loanComparison,source)) &&
     (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
     (!privateNativeGroup||livePrivateNativeCalculatorGroup(privateNativeGroup,source,context.basis))&&
+    (!stageNativeProof||!!stageNativeApi?.liveRecognitionStagingNativeHypothesis(stageNativeProof,source,context.basis))&&
     proofs.every(p => p.frame.requestId === source!.frame.requestId && p.frame.sourceDigest === source!.frame.sourceDigest &&
       p.frame.basisDigest === source!.frame.basisDigest &&
       (p.mode !== 'hypothetical_savings_schedule' ||
@@ -851,6 +859,30 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     extract: requireSource,
     bind: async (sourceReceipt, frame, budget) => {
+      if(runtime.stageLedgerOnly){
+        if(!source||!stageNativeApi||runtime.certificate!==null||context.requiresStrictCalculatorReply)return refused();
+        const p=stageNativeApi.bindRecognitionStagingLedgerTotal(source,frame.basis,budget);
+        if(!p)return refused();proofs=[p];return {...sourceReceipt,partition:'exact_partition',branches:[detectorBranch('request',p,'local',false)]};
+      }
+      if(runtime.stageDialogueOnly){
+        if(!source||!stageNativeApi||runtime.certificate!==null)return refused();
+        if(context.requiresStrictCalculatorReply){
+          if(!stageNativeApi.stageDialogueProtocol(frame.basis.clarificationProtocol))return refused();
+          const c=await context.readRecognitionCalculatorContinuation();
+          if(!c||!isIssuedRecognitionCalculatorContinuation(c,source.frame))return refused();
+          proofs=[c];return {...sourceReceipt,partition:'exact_partition',branches:[detectorBranch('request',c,'local',false)]};
+        }
+        clarification=stageNativeApi.bindRecognitionStagingDialogueGap(source,frame.basis,budget);
+        if(!clarification||(!context.permitsLoanRateCadenceWriter||!context.permitsSavingsHorizonWriter)||
+           !isIssuedRecognitionPendingCalculatorClarification(clarification,source))return refused();
+        return pendingBranch(sourceReceipt,clarification);
+      }
+      if(runtime.stageNativeOnly){
+        if(!source||!stageNativeApi||runtime.certificate!==null||context.requiresStrictCalculatorReply)return refused();
+        stageNativeProof=stageNativeApi.bindRecognitionStagingNativeHypothesis(source,frame.basis,budget);
+        if(!stageNativeProof)return refused();proofs=[...stageNativeProof.proofs];
+        return {...sourceReceipt,partition:'exact_partition',branches:proofs.map(p=>detectorBranch(branchId(p),p,'local',false))};
+      }
       const freshSchedule = !context.requiresStrictCalculatorReply && frame.basis.checkpointHead===null &&
         frame.basis.checkpointMac===null && frame.basis.clarificationTargetDigest===undefined &&
         frame.basis.clarificationProtocol===undefined;
@@ -1233,12 +1265,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
         }}],
       };
-      if (clarification&&source&&isIssuedRecognitionPendingCalculatorClarification(clarification,source)) return {
-        ...sourceReceipt,partition:'exact_partition',branches:[{id:'request',nodes:[],pendingClarification:clarification,facts:{
-          origin:'local',access:'allowed',schemaOK:true,proof:'unknown',sourceIntact:true,affectedIntent:true,materialGap:true,
-          noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true',effect:false,
-        }}],
-      };
+      if (clarification&&source&&isIssuedRecognitionPendingCalculatorClarification(clarification,source)) return pendingBranch(sourceReceipt,clarification);
       if(isolatedBranches){
         if(!sourceProofCurrent())return refused();
         return {...sourceReceipt,partition:'exact_partition',branches:isolatedBranches.groups.map((group):Branch=>
@@ -1624,6 +1651,24 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
            (!sourceProofCurrent() || plan?.bindings.length !== 0 || staged.execution?.status !== 'ok' ||
             staged.execution.metrics.invocations !== 1 || staged.execution.metrics.materializations !== 0 ||
             answer.mode !== 'deterministic' || answer.calculation?.kind !== 'savings_schedule')))) return false;
+      if(runtime.stageLedgerOnly&&(!source||!sourceProofCurrent()||dispatched||!plan||proofs.length!==1||
+        staged.planDigest!==plan.planDigest||staged.execution?.status!=='ok'||staged.execution.outputs.length!==1||
+        staged.execution.outputs[0]?.outputs.length!==1||staged.execution.outputs[0]?.outputs[0]?.fact.quality!=='exact'||
+        !files.size||answer.mode!=='deterministic'))return false;
+      if(runtime.stageDialogueOnly){
+        if(!source||dispatched||transactions.size||files.size||staged.outcomes.length!==1)return false;
+        if(clarification){
+          if(!stageNativeApi?.stageDialogueProtocol(clarification.version)||!isIssuedRecognitionPendingCalculatorClarification(clarification,source)||
+           plan||staged.planDigest!==null||staged.execution!==null||staged.outcomes[0]?.status!=='clarify'||answer.mode!=='clarification')return false;
+        }else if(!context.requiresStrictCalculatorReply||proofs.length!==1||!isIssuedRecognitionCalculatorContinuation(proofs[0],source.frame)||
+          !sourceProofCurrent()||!plan||staged.planDigest!==plan.planDigest||staged.execution?.status!=='ok'||
+          staged.execution.metrics.invocations!==1||staged.execution.metrics.materializations!==0||answer.mode!=='deterministic'||!answer.calculation||answer.report)return false;
+      }
+      if(runtime.stageNativeOnly&&(!stageNativeProof||!source||!sourceProofCurrent()||dispatched||!plan||staged.planDigest!==plan.planDigest||
+        staged.execution?.status!=='ok'||staged.execution.metrics.invocations!==stageNativeProof.proofs.length||staged.execution.metrics.materializations!==0||
+        transactions.size||files.size||staged.outcomes.length!==stageNativeProof.proofs.length||answer.mode!=='deterministic'||
+        (stageNativeProof.proofs.length===1?!answer.calculation||!!answer.report:!!answer.calculation||answer.report?.sections.length!==stageNativeProof.proofs.length||
+          !answer.report.sections.every((s,i)=>s.index===i+1&&!!s.calculation&&!s.error&&!s.answer))))return false;
       if(privateNativeGroup&&(!source||!livePrivateNativeCalculatorGroup(privateNativeGroup,source,context.basis)||dispatched||!plan||
         staged.planDigest!==plan.planDigest||plan.bindings.length||staged.execution?.status!=='ok'||
         staged.execution.metrics.invocations!==privateNativeGroup.proofs.length||staged.execution.metrics.materializations!==0||
@@ -1679,6 +1724,15 @@ export async function runStatedRecognitionApplication(pool:StoreArgs[0],userId:S
   credentials:r.stage?undefined:{apiKey:'synthetic-local-stated-no-credential'},statedApplication:{runtime,ticket:t}},
   context=>executeTurn(context,{certificate:r.certificate,countTokens},performance.now()+45000,undefined,r.stage?'staging':'test',t));
 }
+/** Complete typed local hypothetical path, no provider/ledger authority. The
+ * locked source is positively requalified as native before C09, and terminal
+ * publication checks the no-commercial native stage namespace again. */
+export async function runStagingNativeRecognitionApplication(pool:StoreArgs[0],userId:StoreArgs[1],value:StoreArgs[2],
+ runtime:import('./analyzer-recognition-staging-application-runtime.ts').RecognitionStagingApplicationRuntime,key:StoreArgs[4],authorize:StoreArgs[5],dialogue=false,ledger=false){
+ const store=await import('./analyzer-next-store.ts'),deadline=performance.now()+45000;
+ return store.runStagingNativeRecognitionPublicationRequest(pool,userId,value,runtime,key,authorize,
+  context=>executeTurn(context,Object.freeze({certificate:null,countTokens:refused,...(ledger?{stageLedgerOnly:true as const}:dialogue?{stageDialogueOnly:true as const}:{stageNativeOnly:true as const})}),deadline,undefined,'staging'),dialogue,ledger);
+}
 /** Model-only staged serving adapter. Exact local native work is deliberately
  * not sent to the model. Until its separate staged native runtime is mounted,
  * an unqualified turn is refused, never routed to an older model/parser. */
@@ -1704,7 +1758,11 @@ export async function executeDeterministicRecognitionHttpRequest(
  }
  const deadline=performance.now()+45000;
  return runDeterministicRecognitionPublicationRequest(pool,userId,value,runtime,key,authorize,
-  context=>executeTurn(context,isRecognitionApplicationRuntime(runtime,pool)?applicationExecution:deterministicExecution,deadline,undefined,runtime.version));
+  async context=>{
+   const app=isRecognitionApplicationRuntime(runtime,pool);
+   if(app&&marketProfileRuntimes.has(runtime)&&await (await import('./analyzer-recognition-market-publication.ts')).tryPublishMarketDisplay(context,deadline,runtime,userId))return;
+   return executeTurn(context,app?applicationExecution:deterministicExecution,deadline,undefined,runtime.version);
+  });
 }
 
 export function executeRecognitionHttpRequest(

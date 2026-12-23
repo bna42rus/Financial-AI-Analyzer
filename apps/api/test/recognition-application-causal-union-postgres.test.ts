@@ -116,3 +116,49 @@ test('new stock /11: cross-bank historical causal source union, exact hidden loa
   const billing=await h.pg.owner.query('SELECT (SELECT count(*)::int FROM commerce.analyzer_request) calls,(SELECT count(*)::int FROM commerce.ai_cost_reservation) holds');assert.deepEqual(billing.rows,[{calls:0,holds:0}]);
  }finally{await close();}
 });
+test('stock goal-history review: authenticated /goal-budget/1 follows the current purpose, three actual PG months, no inferred net, cold readback and certified-source withdrawal',async t=>{
+ const h=await setupCausalArchive(t,port,'goal_budget'),a=await start(h);
+ try{
+  const open=await a.fresh('Хочу накопить 300000 рублей, доход на руки: 90000 рублей в месяц, накоплено 20000 рублей');
+  const opening=await a.post(task,open,a.self);assert.equal(opening.status,200,JSON.stringify(opening.v));assert.equal(opening.v.answer.mode,'clarification');
+  const b={...open,id:randomUUID(),text:'Проанализируй мои расходы'},q=await a.post(task,b,a.self);
+  assert.equal(q.status,200,JSON.stringify(q.v));assert.equal(q.v.result.status,'planless');assert.equal(q.v.result.understandingCalls,0);
+  assert.match(norm(q.v.answer.text),/Максимальные месячные расходы: 34 000 ₽/u);assert.match(q.v.answer.text,/Вариант для плана/u);
+  const rec=await a.row(b);assert.equal(rec.expected.protectedLedgerView,'application_goal_budget_diagnostic');assert.equal(rec.expected.checkpointHead,open.id);
+  assert.deepEqual(rec.transactions,sort(h.records.flatMap(r=>r.txs)));assert.deepEqual(rec.files,sort(h.records.map(r=>r.seed.fileId)));
+  await a.restart();await a.live(b,q.v.answer);const again=await a.post(task,b,a.self);assert.equal(again.status,200,JSON.stringify(again.v));assert.equal(again.v.result.replayed,true);assert.deepEqual(again.v.answer,q.v.answer);
+  const foreign=await a.post(state,{chatId:b.chatId,search:''},a.other);assert.ok([403,404].includes(foreign.status));
+  const unknown=await a.fresh('Хочу накопить 300000 рублей, зарплата 100000 рублей в месяц, накоплено 20000 рублей');
+  assert.equal((await a.post(task,unknown,a.self)).status,200);const summary=await a.post(task,{...unknown,id:randomUUID(),text:b.text},a.self);
+  assert.equal(summary.status,200,JSON.stringify(summary.v));assert.doesNotMatch(summary.v.answer.text,/Вариант для плана/u);assert.match(summary.v.answer.text,/не доказывают доход на руки/u);
+  await h.withdraw('tbank',h.records[1]!.month);await a.withheld(b);const missing=await a.post(task,b,a.self);
+  assert.ok([404,409].includes(missing.status));assert.doesNotMatch(JSON.stringify(missing.v),/34\s*000/u);
+  const costs=await h.pg.owner.query('SELECT (SELECT count(*)::int FROM commerce.analyzer_request) calls,(SELECT count(*)::int FROM commerce.ai_cost_reservation) holds');assert.deepEqual(costs.rows,[{calls:0,holds:0}]);
+ }finally{await a.close();}
+});
+test('stock goal-history confirmation: only the current authenticated candidate becomes a planning assumption, no writes, fresh dependencies on replay',async t=>{
+ const h=await setupCausalArchive(t,port,'goal_budget'),a=await start(h);
+ try{
+  const open=await a.fresh('Хочу накопить 300000 рублей, доход на руки: 90000 рублей в месяц, накоплено 20000 рублей'),
+   review={...open,id:randomUUID(),text:'Проанализируй мои расходы'},accept={...open,id:randomUUID(),text:'Используй рассчитанный бюджет'};
+  const ledgerActions=()=>h.pg.owner.query('SELECT count(*)::int AS n FROM finance.action WHERE user_id=$1',[h.owner.id]);
+  const count=await ledgerActions();
+  assert.equal((await a.post(task,open,a.self)).status,200);
+  assert.equal((await a.post(task,accept,a.self)).status,409,'cannot accept before any diagnostic offer');
+  const diag=await a.post(task,review,a.self);assert.equal(diag.status,200,JSON.stringify(diag.v));assert.doesNotMatch(diag.v.answer.text,/принят бюджет/u);
+  await a.restart();
+  const bare=await a.post(task,{...open,id:randomUUID(),text:'Да'},a.self);assert.ok([404,409].includes(bare.status),JSON.stringify(bare.v));
+  const approval=await a.post(task,accept,a.self);assert.equal(approval.status,200,JSON.stringify(approval.v));assert.equal(approval.v.result.understandingCalls,0);
+  assert.match(norm(approval.v.answer.text),/принят бюджет на жизнь 34 000(?:,00)? ₽/u);assert.match(norm(approval.v.answer.text),/доступно 56 000(?:,00)? ₽/u);
+  const rec=await a.row(accept);assert.equal(rec.expected.protectedLedgerView,'application_goal_budget_confirmed_scenario');assert.equal(rec.expected.checkpointHead,review.id);
+  assert.deepEqual(rec.transactions,sort(h.records.flatMap(r=>r.txs)));assert.deepEqual(rec.files,sort(h.records.map(r=>r.seed.fileId)));
+  await a.restart();await a.live(accept,approval.v.answer);const replay=await a.post(task,accept,a.self);assert.equal(replay.status,200);assert.equal(replay.v.result.replayed,true);assert.deepEqual(replay.v.answer,approval.v.answer);
+  const repeated=await a.post(task,{...accept,id:randomUUID()},a.self);assert.equal(repeated.status,409,'consumed candidate is not the active head');
+  const unclear=await a.fresh('Хочу накопить 300000 рублей, зарплата 100000 рублей в месяц, накоплено 20000 рублей');
+  assert.equal((await a.post(task,unclear,a.self)).status,200);
+  const incomplete=await a.post(task,{...unclear,id:randomUUID(),text:review.text},a.self);assert.equal(incomplete.status,200);assert.doesNotMatch(incomplete.v.answer.text,/Вариант для плана/u);
+  assert.equal((await a.post(task,{...unclear,id:randomUUID(),text:accept.text},a.self)).status,409,'approval cannot invent missing net pay');
+  await h.withdraw('tbank',h.records[0]!.month);await a.withheld(accept);const gone=await a.post(task,accept,a.self);assert.ok([404,409].includes(gone.status));assert.doesNotMatch(JSON.stringify(gone.v),/56\s*000/u);
+  assert.deepEqual((await ledgerActions()).rows,count.rows);
+ }finally{await a.close();}
+});

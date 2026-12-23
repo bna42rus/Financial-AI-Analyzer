@@ -10,7 +10,7 @@ import {readRecognitionCalendarSnapshots} from '../src/analyzer-recognition-ledg
 import {openOperatorStatementArchiveRegistry,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
 import type {Config} from '../src/types.ts';
 import {postgresFixture} from './postgres.ts';
-import {recordIndependentSyntheticArchive} from './recognition-operator-statement-evidence.ts';
+import {recordIndependentSyntheticArchive,recordThreeGoalBudgetMonths} from './recognition-operator-statement-evidence.ts';
 import {isolatedSyntheticCreditPostgres,withinSyntheticCreditActor} from './run-recognition-synthetic-credit-cohort.ts';
 
 import type {Kind} from '../../../packages/finance-core/src/model.ts';
@@ -22,7 +22,7 @@ const books=[{bank:'tbank' as const,name:'Учебный А',entries:{'01':[{kin
  {kind:'transfer_out',day:'2024-03-20',amount:'-6000',tag:'out'}]}},
  {bank:'sber' as const,name:'Учебный Б',entries:{'01':[{kind:'purchase',day:'2024-01-10',amount:'-10000',tag:'purchase'},
  {kind:'transfer_in',day:'2024-01-10',amount:'6000',tag:'in'}],'03':[{kind:'fee',day:'2024-03-02',amount:'-500',tag:'otherMarch'}]}}] satisfies readonly {bank:'sber'|'tbank';name:string;entries:Record<'01'|'03',readonly {kind:Kind;day:string;amount:string;tag:string}[]>}[];
-export async function setupCausalArchive(t:TestContext,port:number){
+export async function setupCausalArchive(t:TestContext,port:number,scope:'causal'|'goal_budget'='causal'){
  assert.ok(port>=39760&&port<=39769);await isolatedSyntheticCreditPostgres();const pg=await postgresFixture(),key=randomBytes(32),otherKey=randomBytes(32);
  const handles:ReturnType<typeof openOperatorStatementArchiveRegistry>[]=[];
  t.after(async()=>{for(const h of handles)retireOperatorStatementArchive(h);key.fill(0);otherKey.fill(0);await pg.close();});
@@ -45,10 +45,19 @@ export async function setupCausalArchive(t:TestContext,port:number){
   await prepareFinance(db,owner.id);await financeProfile(db,owner.id,{timezone:zone,followsDevice:false});
   const initial=await financeView(db,owner.id),epoch=importEpoch(initial),category=initial.categories.find(c=>c.role==='expense'&&!c.parentId)!;
   const records=[],tags:Record<string,string>={};
-  for(const book of books){
+  // Generate only timestamps from the real session's civil month, never
+  // financial expectations. Six rows across the three periods are manually known.
+  type Entry={kind:Kind;day:string;amount:string;tag:string};
+  type Book={bank:'tbank'|'sber';name:string;windows:{month:string;from:string;through:string;inputs:readonly Entry[]}[]};
+  const sourceBooks:Book[]=scope==='causal'?books.map(book=>({bank:book.bank,name:book.name,windows:(['01','03'] as const).map(month=>({month,from:'2024-'+month+'-01',through:'2024-'+month+'-31',inputs:book.entries[month]}))})):
+   [{bank:'tbank',name:'Учебный бюджет',windows:(await db.query<{month:string;from:string;through:string}>(`SELECT to_char(d,'YYYY-MM') AS month,to_char(d,'YYYY-MM-DD') AS from,
+    to_char(d+interval '1 month'-interval '1 day','YYYY-MM-DD') AS through FROM generate_series(
+    date_trunc('month',clock_timestamp() AT TIME ZONE $1)-interval '3 months', date_trunc('month',clock_timestamp() AT TIME ZONE $1)-interval '1 month',interval '1 month') d ORDER BY d`,[zone])).rows.map((dates,i)=>({...dates,
+    inputs:[{kind:'other',day:dates.month+'-05',tag:'inc'+i,amount:'10000000'},{kind:'purchase',day:dates.month+'-11',tag:'exp'+i,amount:['-3000000','-3400000','-2900000'][i]!}]}))}];
+  for(const book of sourceBooks){
    const accountId=randomUUID();await acceptAccount(db,owner.id,epoch,{id:accountId,type:'bank_account',bankId:book.bank,systemName:book.name});
-   for(const month of ['01','03'] as const){
-    const from=`2024-${month}-01`,through=`2024-${month}-31`,inputs=book.entries[month],rows=[],txs:string[]=[];
+   for(const {month,from,through,inputs} of book.windows){
+    const rows=[],txs:string[]=[];
     const debit=inputs.reduce((s,v)=>BigInt(v.amount)<0n?s-BigInt(v.amount):s,0n),credit=inputs.reduce((s,v)=>BigInt(v.amount)>0n?s+BigInt(v.amount):s,0n);
     const batch=randomUUID(),file=randomUUID();
     await db.query(`INSERT INTO finance.ingestion_batch(user_id,id,generation,key_version,request_digest,versions,status) VALUES($1,$2,$3,$4,repeat('e',64),'{}','completed')`,[owner.id,batch,epoch.generation,randomUUID()]);
@@ -59,6 +68,10 @@ export async function setupCausalArchive(t:TestContext,port:number){
     for(const [j,v] of inputs.entries()){
      const day={precision:'day' as const,date:v.day},o=await acceptObservation(db,owner.id,epoch,randomUUID(),null,{accountId,operationDate:day,postedDate:day,amountMinor:v.amount,currency:'RUB',
       merchantText:'Учебный продавец',description:'Независимая синтетическая операция',bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-causal-window',normalizer:'1',sanitizer:'1'}},v.kind);
+     if(scope==='goal_budget'&&v.kind==='other'){
+      const now=await financeView(db,owner.id);await editFinance(db,owner.id,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
+       intent:{kind:'operation',id:o.transactionId,patch:{role:'income',categoryId:now.categories.find(c=>c.role==='income'&&!c.parentId)!.id,subcategoryId:null}}});
+     }
      if(v.kind==='purchase'||v.kind==='fee'){
       const now=await financeView(db,owner.id);await editFinance(db,owner.id,{actionId:randomUUID(),generation:now.generation,revision:now.revision,
        intent:{kind:'operation',id:o.transactionId,patch:{role:'expense',categoryId:category.id,subcategoryId:null}}});
@@ -70,19 +83,19 @@ export async function setupCausalArchive(t:TestContext,port:number){
     records.push({bank:book.bank,month,seed:{fileId:file,accountId,from,through,rows},txs});
    }
   }
-  for(const [source,target,amountMinor,kind] of [['refund','purchase','3000','refund'],['out','in','6000','own_transfer']] as const){
+  if(scope==='causal')for(const [source,target,amountMinor,kind] of [['refund','purchase','3000','refund'],['out','in','6000','own_transfer']] as const){
    const w=await financeView(db,owner.id),actionId=randomUUID();await previewFinance(db,owner.id,{actionId,generation:w.generation,revision:w.revision,
     intent:{kind:'link',link:{sourceId:tags[source],targetId:tags[target],kind,amountMinor,status:'confirmed'}}});await commitFinance(db,owner.id,{actionId});
   }
-  const actual=await financeView(db,owner.id);assert.equal(actual.links.filter(l=>l.active).length,2);
+  const actual=await financeView(db,owner.id);assert.equal(actual.links.filter(l=>l.active).length,scope==='causal'?2:0);
   return {generation:epoch.generation,records,tags};
  });
  const snaps=await withinSyntheticCreditActor(pg,owner.id,db=>readRecognitionCalendarSnapshots(db,{ownerId:owner.id,generation},records.map(r=>r.seed.fileId)));
- assert.equal(snaps.size,4);
+ assert.equal(snaps.size,scope==='causal'?4:3);
  const approval={sourceBank:'tbank',profileId:'synthetic-causal-a',verifierId:'independent-causal-a',keyId:'synthetic-causal-a',hash:'8'.repeat(64),
   authority:'trusted_declaration_reader',sourceZone:zone,tzdb:process.versions.tz!} as const;
  const second={...approval,sourceBank:'sber',profileId:'synthetic-causal-b',verifierId:'independent-causal-b',keyId:'synthetic-causal-b',hash:'6'.repeat(64)} as const;
- for(const [profile,k,evidence] of [[approval,key,'7'.repeat(64)],[second,otherKey,'5'.repeat(64)]] as const)await recordIndependentSyntheticArchive(pg.owner,{owner:owner.id,generation},records.filter(r=>r.bank===profile.sourceBank).map(r=>r.seed),snaps,profile,k,evidence);
+ for(const [profile,k,evidence] of [[approval,key,'7'.repeat(64)],[second,otherKey,'5'.repeat(64)]] as const)if(records.some(r=>r.bank===profile.sourceBank))await (scope==='causal'?recordIndependentSyntheticArchive:recordThreeGoalBudgetMonths)(pg.owner,{owner:owner.id,generation},records.filter(r=>r.bank===profile.sourceBank).map(r=>r.seed),snaps,profile,k,evidence);
  return {pg,config,generation,owner,other,records,tags,open(){const h=openOperatorStatementArchiveRegistry([{profile:second,key:otherKey},{profile:approval,key}]);handles.push(h);return h;},
-  async withdraw(bank:'tbank'|'sber',month:'01'|'03'){const r=records.find(r=>r.bank===bank&&r.month===month)!;assert.equal((await pg.owner.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[owner.id,r.seed.fileId])).rowCount,1);}};
+  async withdraw(bank:'tbank'|'sber',month:string){const r=records.find(r=>r.bank===bank&&r.month===month)!;assert.equal((await pg.owner.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[owner.id,r.seed.fileId])).rowCount,1);}};
 }

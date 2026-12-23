@@ -91,8 +91,8 @@ type Verified=Awaited<ReturnType<Reader['readPublication']>>;
  * are independently rebound by the operand. No raw action is ever returned. */
 export async function reopenRecognitionDraft(db:PoolClient,reader:Reader,child:Verified,text:string,budget:RecognitionWorkBudget,authorize?:(db:PoolClient)=>Promise<void>):Promise<Answer|null>{
  if(!isAuthenticatedRecognitionPublication(child)||!validRecognitionProposalPreviewScope(child.expected)||child.callState||
-   !child.currentPeriodComparisonPolicy||!child.currentLedgerWindowPolicy||child.hasDependencies!==(isSelectionPreviewVersion(child.expected.proposalPreview))||
-   child.recordedBasis.proposalPreview!==child.expected.proposalPreview||typeof child.recordedBasis.ownerId!=='string'||
+   !child.currentPeriodComparisonPolicy||!child.currentLedgerWindowPolicy||(child.expected.ruleMatchPopulation===undefined&&child.hasDependencies!==isSelectionPreviewVersion(child.expected.proposalPreview))||
+   child.recordedBasis.ruleMatchPopulation!==child.expected.ruleMatchPopulation||child.recordedBasis.proposalPreview!==child.expected.proposalPreview||typeof child.recordedBasis.ownerId!=='string'||
    !await recognitionHasNoCommercialRows(db,child.recordedBasis.ownerId,child.checkpoint.head)||
    recognitionDigest(text)!==child.recordedSourceDigest)return null;
  const {staged,reply,proposalPreview}=child.stored;

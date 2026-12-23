@@ -6,7 +6,8 @@ import {issueRecognitionExtractionSource,retireRecognitionExtractionSource} from
 import {recognitionDigest,recognitionWire} from '../src/analyzer-recognition-wire.ts';
 import {compileRecognitionProposalPreview} from '../src/analyzer-recognition-proposal-operand.ts';
 import {recognitionCatalogueDraftOutput,recognitionProposalDraftOutput,recognitionTermsDraftOutput,recognitionBudgetDecisionPreview,recognitionManagementPreview,recognitionStructuredCataloguePreview,validRecognitionProposalPreviewScope} from '../src/analyzer-recognition-read-contract.ts';
-import {explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,recognitionStructuredCatalogueNode} from '../src/analyzer-recognition-proposal-catalog.ts';
+import {explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,recognitionStructuredCatalogueNode,recognitionStandaloneCatalogueCandidate,resolveRecognitionStandaloneCatalogueChange} from '../src/analyzer-recognition-proposal-catalog.ts';
+import {issueRecognitionCatalogSource} from '../src/analyzer-recognition-entity-source.ts';
 const work=()=>recognitionWorkBudget(performance.now()+5000);
 const samples=[
  ['Переименуй счет «Старая, банковская» в «На поездку».','account'],
@@ -119,4 +120,53 @@ test('structured catalogue /1 scope and compilation remain separate from parent-
   finally{retireRecognitionExtractionSource(s.source);}
  }
  for(const text of ['Отмени последнее изменение','Отмени последнее объединение контрагентов','Переименуй «А» в «Б»','Переименуй счёт «А» в «Б» и примени изменения'])assert.equal(recognitionStructuredCatalogueNode(text),null);
+});
+
+test('standalone catalogue variant grammar preserves whole source and declared roles/conditions, without upgrading inert versions',async()=>{
+ const samples=[
+  ['Создай доходную категорию «Премия»','create_category',{'change.name':'Премия','change.role':'income'}],
+  ['Скрой подкатегорию «Покупки / Провизия»','category',{'change.name':'Покупки / Провизия','change.patch':{'change.patch.hidden':true}}],
+  ['Перенеси подкатегорию «Старое» в категорию «Новое» и покажи последствия','manage',{'change.entity':'category','change.action':'move','change.name':'Старое','change.parentName':'Новое'}],
+  ['Подготовь объединение контрагента «Первый» с контрагентом «Второй» и покажи затронутые операции','manage',{'change.entity':'counterparty','change.action':'merge','change.name':'Второй','change.sourceNames':['Первый']}],
+  ['Создай контрагента Алексей','create_counterparty',{'change.name':'Алексей'}],
+  ['Создай правило «Р»: все будущие покупки в магазине «М» относить к категории «К»','create_rule',{'change.name':'Р','change.conditions':{'change.conditions.merchantEquals':'М','change.conditions.kind':'purchase'},'change.assignments':{'change.assignments.categoryName':'К'}}],
+  ['Добавь правило «Р»: входящие переводы контрагенту «К» с описанием, содержащим «Т», относить к категории «Доход»','create_rule',{'change.name':'Р','change.conditions':{'change.conditions.counterpartyName':'К','change.conditions.descriptionContains':'Т','change.conditions.direction':'in','change.conditions.kind':'transfer_in'},'change.assignments':{'change.assignments.categoryName':'Доход'}}],
+  ['Измени правило «Правило»: магазин равен «Лавка» и покажи новые совпадения','revise_rule_merchant',{'change.name':'Правило','change.merchant':'Лавка'}],
+  ['Подготовь квартальный бюджет «Лимит» на категорию «Еда» с лимитом 3,45 рублей со следующего квартала с учётом возвратов','create_budget',{'change.name':'Лимит','change.categoryName':'Еда','change.amountRubles':'345','change.period':'quarter','change.applyFrom':'next','change.basis':'net'}],
+ ] as const;
+ for(const [text,kind,fields] of samples){const n=recognitionStructuredCatalogueNode(text);assert.equal(n?.operation,kind,text);assert.deepEqual(n?.parameters,fields,text);assert.equal(recognitionCataloguePreviewNode(text),null,text);
+  const basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:recognitionStructuredCataloguePreview};const frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)},s=issueRecognitionExtractionSource(frame,text,{complete:true,basisDigest:frame.basisDigest,entities:[]},work());assert.ok(s.status==='issued');
+  try{const p=await compileRecognitionProposalPreview(s.source,basis,work());assert.ok(p,text);assert.deepEqual(p.plan.steps[0]!.inputs,n?.parameters,text);}finally{retireRecognitionExtractionSource(s.source);}
+ }
+ for(const text of ['Скрой категорию «А»','Создай подкатегорию «А» в категории «Б» и примени изменения','Переименуй категорию «А» в «Б» и покажи последствия, затем примени','Создай доходную категорию «А» и доходную категорию «Б»','Создай месячный бюджет «П» на категорию «Еда» с лимитом 10 RUB со следующего квартала с учётом возвратов','Создай правило «Р»: все прошлые покупки в магазине «М» относить к категории «К»'])assert.equal(recognitionStandaloneCatalogueCandidate(text),null,text);
+});
+
+test('implicit child creation derives one exact own quoted root role from live issued catalogue, never from text or copied evidence',async()=>{
+ const text='Создай подкатегорию «Новая» в категорию «Корневая»',basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:recognitionStructuredCataloguePreview};
+ const frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)},id=randomUUID();
+ assert.equal(recognitionStandaloneCatalogueCandidate(text)?.kind,'category_parent_role');assert.equal(recognitionStructuredCatalogueNode(text),null);
+ for(const [role,exact,ambiguous,empty,allowed] of [['income',true,false,false,true],['expense',true,false,false,true],['both',true,false,false,false],['expense',false,false,false,false],['expense',true,true,false,false],['expense',true,false,true,false]] as const){
+  const other=randomUUID(),categories=empty?[]:[{id,name:'Корневая',role,parentId:null},...(ambiguous?[{id:other,name:'Корневая',role:'income',parentId:null}]:[])];
+  const s=issueRecognitionCatalogSource(frame,text,{catalog:{accounts:[],categories,counterparties:[]},exactNames:{accounts:new Set(),categories:new Set(exact?categories.map(c=>c.id):[]),counterparties:new Set()}},work());assert.ok(s.status==='issued');
+  try{const change=resolveRecognitionStandaloneCatalogueChange(text,s.source,work());assert.equal(!!change,allowed,role+' '+exact+' '+ambiguous+' '+empty);
+   assert.equal(await compileRecognitionProposalPreview(structuredClone(s.source),basis,work()),null);
+   const plan=await compileRecognitionProposalPreview(s.source,basis,work());assert.equal(!!plan,allowed);if(plan){assert.deepEqual(plan.plan.steps[0]!.inputs,{'change.name':'Новая','change.parentName':'Корневая','change.role':role});assert.ok(!JSON.stringify(plan.plan).includes(id));}
+  }finally{retireRecognitionExtractionSource(s.source);}assert.equal(resolveRecognitionStandaloneCatalogueChange(text,s.source,work()),null);
+ }
+});
+
+test('a saved-population exact scope is disjoint from ordinary proposals and binds the whole current request',async()=>{
+ const {recognitionRuleMatchPopulation:v}=await import('../src/analyzer-recognition-read-contract.ts');
+ const {explicitlyRequestsRuleMatchPopulation:wants}=await import('../src/analyzer-recognition-proposal-catalog.ts');
+ const base='Измени правило «Каталог»: магазин равен «Новый»';
+ const e={checkpointHead:null,checkpointMac:null,recognitionScopeVersion:1 as const,globalRevision:0,dataRevision:'1',erasureRevision:'0',accessRevision:'0',timezone:'Europe/Moscow',proposalPreview:recognitionStructuredCataloguePreview};
+ assert.ok(validRecognitionProposalPreviewScope({...e,ruleMatchPopulation:v}));assert.ok(validRecognitionProposalPreviewScope(e));
+ assert.equal(validRecognitionProposalPreviewScope({...e,ruleMatchPopulation:v,proposalPreview:recognitionManagementPreview}),false);
+ for(const [text,allowed] of [[base,false],[base+' и покажи результат',false],[base+' и посчитай количество новых совпадений среди сохранённых операций',true],
+  [base+' и покажи новые совпадения',true],[base+' и покажи новые совпадения по полной банковской выписке',false],['Отключи правило «Каталог» и покажи новые совпадения',false]] as const){
+  assert.equal(wants(text),allowed,text);
+  const basis={registryVersion:String(recognitionWire.registry.version),proposalPreview:recognitionStructuredCataloguePreview,ruleMatchPopulation:v},
+   frame={requestId:randomUUID(),sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(basis)},s=issueRecognitionExtractionSource(frame,text,{complete:true,basisDigest:frame.basisDigest,entities:[]},work());
+  assert.ok(s.status==='issued');try{assert.equal(!!await compileRecognitionProposalPreview(s.source,basis,work()),allowed,text);}finally{retireRecognitionExtractionSource(s.source);}
+ }
 });

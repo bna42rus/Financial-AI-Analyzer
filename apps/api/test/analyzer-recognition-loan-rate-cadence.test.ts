@@ -26,6 +26,23 @@ const loan='Рассчитай кредит: сумма кредита: 12000 р
 const nominal='Кредит 12000 рублей под 20% на 1 год, дифференцированный платёж.';
 const origin=source(loan,'parent');
 
+test('staged local dialogue issues only pre-existing scoped hypothetical gaps on fresh input; old native grant still has no C06',async()=>{
+ const api=await import('../src/analyzer-recognition-staging-native.ts'),fresh={...basis,checkpointHead:null,checkpointMac:null};
+ for(const [text,version] of [[loan,'cashneuro-recognition-scalar-cadence-gap/1'],
+  ['Рассчитай необходимый взнос: цель накопления: 120000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых','cashneuro-recognition-scalar-gap/2']] as const){
+  const issued=source(text,'stage',fresh),pending=api.bindRecognitionStagingDialogueGap(issued,fresh,b());
+  assert.ok(pending);assert.ok(api.stageDialogueProtocol(pending.version));assert.equal(pending.version,version);
+  assert.equal(api.bindRecognitionStagingNativeHypothesis(issued,fresh,b()),null);
+  for(const changed of [{...fresh,globalScope:'filtered'},{...fresh,checkpointHead:'unrelated'}, {...fresh,clarificationTargetDigest:'a'.repeat(64)}]){
+   assert.equal(api.bindRecognitionStagingDialogueGap(source(text,'scope',changed),changed,b()),null);
+  }
+  retireRecognitionExtractionSource(issued);assert.equal(api.bindRecognitionStagingDialogueGap(issued,fresh,b()),null);
+ }
+ for(const text of ['Сколько я потратил?',loan.replace('20%','20% годовых'),loan+'; отдельно: посчитай 15% от 100 рублей']){
+  assert.equal(api.bindRecognitionStagingDialogueGap(source(text,'negative',fresh),fresh,b()),null);
+ }
+});
+
 test('closed named and nominal loan grammar keeps original rate as a separate positive scalar, not an annual input or executable node',()=>{
  for(const row of [
   {text:'\t'+loan,value:'20',raw:'20',unit:'%',role:'ставка кредита',payment:'annuity'},

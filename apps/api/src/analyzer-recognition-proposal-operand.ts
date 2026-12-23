@@ -1,8 +1,8 @@
 import {recognitionStructuredPreviewSchemaReady} from './analyzer-recognition-structured-preview-schema.ts';
-import {recognitionStructuredCatalogueNode,standaloneStructuredCatalogueChange,cataloguePreviewVersion,explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,resolveCataloguePreview} from './analyzer-recognition-proposal-catalog.ts';
+import {explicitlyRequestsRuleMatchPopulation,recognitionStructuredCatalogueNode,resolveRecognitionStandaloneCatalogueChange,cataloguePreviewVersion,explicitRecognitionCatalogueChange,recognitionCataloguePreviewNode,resolveCataloguePreview} from './analyzer-recognition-proposal-catalog.ts';
 import {explicitRecognitionFixedProposal,recognitionFixedProposalNode,selectedProposalRelation,isRelationSelectionParent,type RelationSelectionKind,type SelectedProposal} from './analyzer-recognition-selected-proposal.ts';
 import {compileOwnedFixedSelectionChange} from './assistant-changes.ts';
-import {isCataloguePreviewVersion,recognitionStructuredCataloguePreview,recognitionFixedProposalPreview,recognitionRelationProposalPreview} from './analyzer-recognition-read-contract.ts';
+import {recognitionRuleMatchPopulation,isCataloguePreviewVersion,recognitionStructuredCataloguePreview,recognitionFixedProposalPreview,recognitionRelationProposalPreview} from './analyzer-recognition-read-contract.ts';
 /** Internal, non-mutating proposal preparation. Does not stage an action,
  * mint a confirmable ID, publish a C10, or assert acceptance. A caller must
  * use it only in its authenticated workspace transaction. */
@@ -67,7 +67,8 @@ async function compilePreviewPlan(source:RecognitionExtractionSource,basis:JsonO
  if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis))return null;
  const fixed=basis.proposalPreview===recognitionFixedProposalPreview,relation=basis.proposalPreview===recognitionRelationProposalPreview;
  const structured=basis.proposalPreview===recognitionStructuredCataloguePreview;
- const prove=structured?recognitionStructuredCatalogueNode:catalogue?recognitionCataloguePreviewNode:fixed||relation?recognitionFixedProposalNode:recognitionSelectionAssignmentNode;
+ if(Object.hasOwn(basis,'ruleMatchPopulation')&&(!structured||basis.ruleMatchPopulation!==recognitionRuleMatchPopulation||!explicitlyRequestsRuleMatchPopulation(source.evidence.text)))return null;
+ const prove=structured?(text:string)=>recognitionStructuredCatalogueNode(text,source,budget):catalogue?recognitionCataloguePreviewNode:fixed||relation?recognitionFixedProposalNode:recognitionSelectionAssignmentNode;
  const node=prove(source.evidence.text);if(!node||catalogue&&!structured&&cataloguePreviewVersion(explicitRecognitionCatalogueChange(source.evidence.text)!)!==basis.proposalPreview)return null;
  if(fixed||relation){const c=explicitRecognitionFixedProposal(source.evidence.text);if(!c||relation!==!!selectedProposalRelation(c))return null;}
  const isCurrent=(frame:typeof source.frame)=>isIssuedRecognitionExtractionSource(source)&&source.frame.requestId===frame.requestId&&
@@ -279,8 +280,8 @@ export async function prepareRecognitionStructuredCatalogue(db:PoolClient,plan:S
   !recognitionHasUnfilteredLedgerScope(b)||b.globalScope!=='unfiltered'||typeof b.ownerId!=='string'||typeof b.chatId!=='string'||typeof b.chatEpoch!=='string'||
   typeof b.generation!=='string'||typeof b.dataRevision!=='string'||typeof b.timezone!=='string'||typeof b.asOf!=='string'||typeof b.globalRevision!=='number'||
   !Number.isFinite(Date.parse(b.asOf))||head&&(!isRecognitionCheckpoint(head)||head.head!==plan.requestId))return null;
- const text=source.evidence.text,c=explicitRecognitionCatalogueChange(text),node=recognitionStructuredCatalogueNode(text),step=plan.plan.steps[0]!,d=recognitionStepDescriptor(plan,step);
- if(!c||!standaloneStructuredCatalogueChange(c)||!node||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
+ const text=source.evidence.text,c=resolveRecognitionStandaloneCatalogueChange(text,source,budget),node=recognitionStructuredCatalogueNode(text,source,budget),step=plan.plan.steps[0]!,d=recognitionStepDescriptor(plan,step);
+ if(!c||!node||d.owner!=='proposal:'+c.kind||d.adapter!=='proposal'||!same(plan.nodes[0],node)||!same(step.inputs,node.parameters)||!same(plan.plan.outputs,[{ref:node.id,output:recognitionResultKey}]))return null;
  const {ownerId,chatId,chatEpoch,generation}=b;
  if((await db.query("SELECT 1 WHERE current_user='finance_api' AND current_setting('app.user_id',true)=$1",[ownerId])).rowCount!==1||!await recognitionStructuredPreviewSchemaReady(db))return null;
  const w=await lockExistingFinanceWorkspace(db,ownerId);if(w?.generation!==generation||w.revision!==b.dataRevision)return null;
@@ -297,10 +298,13 @@ export async function prepareRecognitionStructuredCatalogue(db:PoolClient,plan:S
   active.length!==0||messages.length!==0)return null;
  const cycle=await analyzerCycle(db,ownerId);if(!cycle||cycle.startExact!==b.periodStart||cycle.anchorExact!==b.anchorAt)return null;
  budget.tick(1);
- const result=await resolveCataloguePreview(db,ownerId,plan.requestId,c,b.timezone,b.asOf,{chatId,generation,dataRevision:b.dataRevision,structured:true});
+ const population=Object.hasOwn(b,'ruleMatchPopulation');
+ if(population&&(b.ruleMatchPopulation!==recognitionRuleMatchPopulation||c.kind!=='revise_rule_merchant'||!explicitlyRequestsRuleMatchPopulation(text)))return null;
+ const result=await resolveCataloguePreview(db,ownerId,plan.requestId,c,b.timezone,b.asOf,{chatId,generation,dataRevision:b.dataRevision,structured:true,...(population?{ruleMatchBudget:budget}:{})});
  if(!result||!live()||result.proposal.sourceAnswerId!==null)return null;
  // Only valid native intent, not the model or original detection proof,
  // becomes visible. No action journal or financial state write yet.
  try{parseIntent(result.proposal.intent);}catch(e){if(e instanceof TypeError)return null;throw e;}
- return freezeRecognitionValue({...result,lineage:{dependencies:[] as string[],statementFiles:[] as string[]}});
+ if(population!==Array.isArray(result.dependencies))return null;
+ return freezeRecognitionValue({...result,lineage:{dependencies:result.dependencies??[] as string[],statementFiles:[] as string[]}});
 }

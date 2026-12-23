@@ -24,6 +24,47 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_existing_release_shortcut_requires_two_exact_source_catalogs(self):
+        realdb=Path(__file__).resolve().parent.parent/'packages/database'
+        origin='https://test.cashneuro.ru'
+        sha='a'*40
+        with tempfile.TemporaryDirectory() as directory:
+            base=Path(directory);release=base/'backend-releases'/sha
+            dist=release/'apps/web/dist';dist.mkdir(parents=True)
+            (dist/'release.json').write_text(json.dumps({'schema':'cashneuro-web-build/1','revision':sha,'profile':'finance','mode':'connected','apiOrigin':origin}))
+            src=release/'packages/database/src';src.mkdir(parents=True)
+            mig=release/'packages/database/migrations';mig.mkdir()
+            path=src/'statement-source-schema.json'
+            shutil.copyfile(realdb/'src'/path.name,path)
+            rows=json.loads(path.read_text())['schemas']
+            for row in rows:shutil.copyfile(realdb/'migrations'/row['migration'],mig/row['migration'])
+            healthy={'status':'ok','profile':'finance','assistant':'cashneuro-assistant-workflow/7','analyzerNext':'all-staging'}
+            complete='\n'.join(r['expectedFingerprint'] for r in rows)
+            # Old health/build checks deliberately remain positive in each
+            # branch. Only exact catalog readiness may admit the shortcut.
+            for response,expected,count in [
+                (['t',complete],True,2),
+                (['t',rows[0]['expectedFingerprint']],False,2),
+                (['t',rows[0]['expectedFingerprint']+'\n'+'f'*64],False,2),
+                (['f'],False,1)
+            ]:
+                sql=Mock(side_effect=response)
+                with patch.object(m.m,'BASE',base), patch.object(m,'settings',return_value={'API_BASE_URL':origin}), patch.object(m.m,'run',side_effect=[str(release/'apps/api').encode(),b'{}']), patch.object(m.urllib.request,'urlopen',return_value=io.StringIO(json.dumps(healthy))), patch.object(m.m,'frontend_root',return_value=str(dist)), patch.object(m.m,'docker_database',return_value=('synthetic','postgres',sql)):
+                    self.assertEqual(m.inspect_next_release(sha),expected)
+                self.assertEqual(sql.call_count,count)
+                if count==2:
+                    probe=sql.call_args_list[1].args[0]
+                    self.assertTrue(probe.startswith('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;'))
+                    self.assertTrue(probe.endswith('COMMIT;'))
+                    for row in rows:self.assertIn('\n'.join(row['fingerprintSql']),probe)
+
+    def test_missing_source_contract_stops_before_installer_actions(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(m,'settings') as settings, patch.object(m.m,'run') as command:
+            with self.assertRaisesRegex(m.m.InstallationError,'STATEMENT_SOURCE_CONTRACT_UNREADABLE'):
+                m.install(Path(directory),'a'*40)
+            settings.assert_not_called()
+            command.assert_not_called()
+
     def test_native_fence_installs_only_absent_then_verifies_without_activating_any_route(self):
         root=Path(__file__).resolve().parent.parent
         check=json.loads((root/'packages/database/src/analyzer-semantic-outer-schema.json').read_text())
@@ -215,7 +256,10 @@ class UpdateTests(unittest.TestCase):
                 return str(release/'apps/api').encode() if args[0]=='systemctl' else b'{}'
             health={'status':'ok','profile':'finance','assistant':'cashneuro-assistant-workflow/7','analyzerNext':'all-staging'}
             with patch.object(m.m,'BASE',base),patch.object(m,'settings',return_value={'API_BASE_URL':'https://test.cashneuro.ru'}),patch.object(m.m,'run',side_effect=run),patch.object(m.m,'frontend_root',return_value=str(release/'apps/web/dist')),patch.object(m.urllib.request,'urlopen',side_effect=lambda *a,**kw:io.BytesIO(json.dumps(health).encode())):
-                self.assertTrue(m.inspect_next_release(sha))
+                # Previous successful fixture explicitly models the now
+                # mandatory source catalogs too; no actual Docker call.
+                with patch.object(m.m,'docker_database',return_value=('synthetic','postgres',Mock())), patch.object(m.runpy,'run_path',return_value={'require_verified':Mock()}):
+                    self.assertTrue(m.inspect_next_release(sha))
                 health['analyzerNext']='off';self.assertFalse(m.inspect_next_release(sha))
                 health['analyzerNext']='all-staging'
                 (release/'apps/web/dist/release.json').write_text('{}');self.assertFalse(m.inspect_next_release(sha))
@@ -399,6 +443,9 @@ class UpdateTests(unittest.TestCase):
                 dbsrc=source/'packages/database/src';dbsrc.mkdir()
                 for schema in (realdb/'src').glob('*-schema.json'):
                     shutil.copyfile(schema,dbsrc/schema.name)
+                source_checks=json.loads((dbsrc/'statement-source-schema.json').read_text())['schemas']
+                for entry in source_checks:
+                    shutil.copyfile(realdb/'migrations'/entry['migration'],migrations/entry['migration'])
                 allowance=(Path(__file__).resolve().parent.parent/'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()
                 (migrations/'0041_legacy_analyzer_allowance.sql').write_text(allowance)
                 origin='https://test.cashneuro.ru';(source/'apps/web/dist/release.json').write_text(json.dumps({'schema':'cashneuro-web-build/1','revision':'b'*40,'profile':'finance','mode':'connected','apiOrigin':origin}))
@@ -471,6 +518,9 @@ class UpdateTests(unittest.TestCase):
                         self.assertTrue(any('pg_dump' in args for args in calls))
                         self.assertEqual(caddy.read_text(),old_caddy)
                         return ''
+                    for entry in source_checks:
+                        if query.startswith('BEGIN READ ONLY;') and '\n'.join(entry['fingerprintSql']).rstrip(';') in query:
+                            return entry['expectedFingerprint']
                     self.assertTrue(query.startswith('SELECT'))
                     return 't'
                 def admit(args):

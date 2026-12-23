@@ -11,6 +11,9 @@ import {execFileSync} from 'node:child_process';
 import {Pool} from 'pg';
 import {alternativeExamples,alternativeReplies} from './recognition-alternative-c07-examples.ts';
 import {privateNativeExamples} from './recognition-private-native-segment-examples.ts';
+import {seedTwoSyntheticSameBankAccounts,recordIndependentSyntheticArchive} from './recognition-operator-statement-evidence.ts';
+import {seedSyntheticPurchaseMonth} from './recognition-synthetic-purchase.ts';
+import {readRecognitionCalendarSnapshots} from '../src/analyzer-recognition-ledger-window.ts';
 import {postgresFixture} from './postgres.ts';
 import {createServer} from '../src/server.ts';
 import {createStagingAssistantProvider} from '../src/analyzer-assistant-provider.ts';
@@ -22,8 +25,8 @@ import {prepareFinance,financeView} from '../src/finance.ts';
 import {financeProfile} from '../src/finance-profile.ts';
 import type {Config} from '../src/types.ts';
 import {openOperatorStatementArchive,operatorStatementArchiveBinding,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
-import {recognitionStagingReleaseVersion,releaseContractPins,pinRecognitionStagingRelease,retireRecognitionStagingRelease} from '../src/analyzer-recognition-staging-release.ts';
-import {issueRecognitionStagingApplicationRuntime,retireRecognitionStagingApplicationRuntime} from '../src/analyzer-recognition-staging-application-runtime.ts';
+import {stagingLedgerApprovalVersion,recognitionStagingReleaseVersion,releaseContractPins,pinRecognitionStagingRelease,retireRecognitionStagingRelease} from '../src/analyzer-recognition-staging-release.ts';
+import {installRecognitionStagingLedgerApproval,issueRecognitionStagingApplicationRuntime,retireRecognitionStagingApplicationRuntime} from '../src/analyzer-recognition-staging-application-runtime.ts';
 import {installStagingStatedCalculatorAuthorities} from '../src/analyzer-recognition-stated-application.ts';
 import {nativeSharedMonthlyAiCostVersion} from '../src/analyzer-native-shared-monthly-cost.ts';
 import {recognitionContract} from '../src/analyzer-recognition-dispatch.ts';
@@ -35,7 +38,7 @@ const reply={action:'compute',subject:'deposit',operation:'deposit_projection',p
 const hidden=privateNativeExamples[0]![1],publicClause=alternativeExamples[0]![1].replace(/^Рассчитай /u,'')+'. Что получится?';
 const cut='; отдельно: ';
 
-test('staged single and private-local pair via actual stock C10, actual local SQL, mocked provider, no legacy fallback', {timeout:180000}, async t=>{
+test('staged attested ledger, typed native dialogue and private-local pair via stock C10 and SQL, mocked provider, no legacy fallback', {timeout:180000}, async t=>{
  const pg=await postgresFixture({name:'finance_staging'});let poolToClose:Pool|undefined;t.after(async()=>{await poolToClose?.end();await pg.close();});
  // This is ONLY a disposable owner-provisioned grant in the freshly created
  // test cluster. The production/runtime role never grants its own privilege.
@@ -78,22 +81,45 @@ test('staged single and private-local pair via actual stock C10, actual local SQ
   assert.equal(String(url),completionEndpoints.cloud);assert.equal(o?.method,'POST');assert.equal(o?.redirect,'error');assert.equal((o?.headers as Record<string,string>).authorization,'Bearer '+settings.apiKey);
   const body=String(o?.body),request=JSON.parse(body),payload=JSON.parse(request.messages[1].content);seen.push(body);calls++;
   assert.equal(request.n,1);assert.deepEqual(payload.context,[]);assert.ok(payload.original===terms||payload.original===publicClause);
-  for(const secret of [owner.id,generation!,foreign.id,'Личный исходный остаток','4,25 рубля','-6,75 рубля'])assert.ok(!body.includes(secret));
+  for(const secret of [owner.id,generation!,foreign.id,'Личный исходный остаток','4,25 рубля','-6,75 рубля','2847'])assert.ok(!body.includes(secret));
   const hold=(await pg.owner.query(`SELECT c.quoted_input_tokens,c.quoted_output_tokens,r.state,r.usage_state,c.state AS cs FROM commerce.ai_cost_reservation c JOIN commerce.analyzer_request r USING(user_id,request_id,step) WHERE c.user_id=$1 AND c.state='reserved'`,[owner.id])).rows;
   assert.equal(hold.length,1);assert.deepEqual(hold[0],{quoted_input_tokens:Buffer.byteLength(body)+64,quoted_output_tokens:1200,state:'sent',usage_state:'unknown',cs:'reserved'});
   if(unknown)throw Error('SYNTHETIC_DELIVERY_UNKNOWN');
   return Response.json({model,usage:{prompt_tokens:500,completion_tokens:58,total_tokens:558},choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({tasks:[payload.original===terms?reply:alternativeReplies.deposit_net]})}}]});
  },sourceSha256);
- const archive=openOperatorStatementArchive({sourceBank:'tbank',profileId:'staged-only-fixture',verifierId:'independent-stage-fixture',keyId:'fixture-key-1',hash:'8'.repeat(64),authority:'trusted_declaration_reader',sourceZone:'Europe/Moscow',tzdb:process.versions.tz!},randomBytes(32));
+ const archiveKey=randomBytes(32),archiveProfile={sourceBank:'tbank',profileId:'staged-only-fixture',verifierId:'independent-stage-fixture',keyId:'fixture-key-1',hash:'8'.repeat(64),authority:'trusted_declaration_reader' as const,sourceZone:'Europe/Moscow',tzdb:process.versions.tz!};
+ const archive=openOperatorStatementArchive(archiveProfile,archiveKey);
  t.after(()=>retireOperatorStatementArchive(archive));
+ const seedClient=await pg.finance.connect();let january:Awaited<ReturnType<typeof seedSyntheticPurchaseMonth>>,snapshots:Awaited<ReturnType<typeof readRecognitionCalendarSnapshots>>;
+ try{await seedClient.query('BEGIN');await seedClient.query("SELECT set_config('app.user_id',$1,true)",[owner.id]);
+  await seedTwoSyntheticSameBankAccounts(seedClient,owner.id);
+  january=await seedSyntheticPurchaseMonth(seedClient,owner.id,{record:async()=>{},forget(){}},'01','all');
+  snapshots=await readRecognitionCalendarSnapshots(seedClient,{ownerId:owner.id,generation},january.files);
+  await seedClient.query('COMMIT');
+ }finally{seedClient.release();}
+ await recordIndependentSyntheticArchive(pg.owner,{owner:owner.id,generation},january.seeds,snapshots,archiveProfile,archiveKey,'9'.repeat(64));
  const cert={contract:recognitionContract,primaryProfileId:'staged-fixture-financial',revision:'staged-fixture/1',provider:'cloud' as const,endpoint:completionEndpoints.cloud,model,counterId:'certified-local-fixture',templateHash:'b'.repeat(64),deploymentScope:'staging',pathMaxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,maxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,contextLimit:131072,outputLimit:1200,p95Ms:1000,timeoutMs:10000,features:[],price:cost.price};
  const permit={version:recognitionStagingReleaseVersion,realm,database:'finance_staging',apiOrigin,webOrigin:origin,release:artifact,databaseIdentity:{...db,connectionPort},providerBinding:recognitionDigest(provider.binding as any),modelMetadataSha256,archiveBinding:operatorStatementArchiveBinding(archive),pins:releaseContractPins,certificate:cert,counter:{method:'certified_utf8_upper_local/1',maxTokensPerByte:1,fixedTokens:64,evidenceSha256:'e'.repeat(64)},cost,owners:[owner],permitId:'stage-fixture-only-1',notBefore:freshAt,expiresAt:until,modelPolicy:'one_certified_interpretation',sourcePolicy:'independent_signed_archive_only',ownerCostPolicy:nativeSharedMonthlyAiCostVersion,fallback:'deny_unproved'};
  const keys=generateKeyPairSync('ed25519'),payload=JSON.stringify(permit),signature=sign(null,Buffer.from(payload),keys.privateKey).toString('hex');
  const issuePin=()=>pinRecognitionStagingRelease({payload,signature,operatorPublicKey:keys.publicKey,artifact,database:'finance_staging',apiOrigin,webOrigin:origin,pool:stagePool,provider,archive});
  const config:Config={profile:'finance',environment:'staging',pool:stagePool,origin,baseURL:apiOrigin,assistantProvider:provider,authSecret:randomBytes(40).toString('hex'),wrappingKey:kms.bytes,kmsKey:kms};
  await assert.rejects(createServer(config),/ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED/);
+ let ledgerEnabled=false;
  async function start(){const pin=issuePin(),runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,owner.id);installStagingStatedCalculatorAuthorities(runtime,stagePool,owner.id);
-  const server=await createServer(config,undefined,undefined,runtime);return {server,close:async()=>{try{await server.close();}finally{retireRecognitionStagingApplicationRuntime(runtime);retireRecognitionStagingRelease(pin);}}};}
+  const grant={version:stagingLedgerApprovalVersion,releaseBinding:pin.binding,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,scope:'exact_closed_ledger_total',notBefore:freshAt,expiresAt:until};
+  const approve=()=>{
+   const p=JSON.stringify(grant),valid=sign(null,Buffer.from(p),keys.privateKey).toString('hex');
+   assert.throws(()=>installRecognitionStagingLedgerApproval(runtime,stagePool,owner.id,p,'0'.repeat(128)));
+   const unrelatedSigner=generateKeyPairSync('ed25519');
+   assert.throws(()=>installRecognitionStagingLedgerApproval(runtime,stagePool,owner.id,p,sign(null,Buffer.from(p),unrelatedSigner.privateKey).toString('hex')));
+   for(const altered of [{...grant,ownerId:foreign.id},{...grant,archiveBinding:'0'.repeat(64)},{...grant,scope:'all_ledger'},
+    {...grant,expiresAt:freshAt}]){
+    const changed=JSON.stringify(altered);
+    assert.throws(()=>installRecognitionStagingLedgerApproval(runtime,stagePool,owner.id,changed,sign(null,Buffer.from(changed),keys.privateKey).toString('hex')));
+   }
+   installRecognitionStagingLedgerApproval(runtime,stagePool,owner.id,p,valid);ledgerEnabled=true;};
+  if(ledgerEnabled)approve();
+  const server=await createServer(config,undefined,undefined,runtime);return {server,approve,close:async()=>{try{await server.close();}finally{retireRecognitionStagingApplicationRuntime(runtime);retireRecognitionStagingRelease(pin);}}};}
  let h=await start();try{
   async function post(url:string,payload:object,cookie='',headers:Record<string,string>={}){const r=await h.server.fastify.inject({method:'POST',url,payload,headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{}),...headers}});return {s:r.statusCode,v:r.json(),cookie:r.cookies.map(c=>c.name+'='+c.value).join('; ')};}
   const login=await post('/auth/sign-in/email',{email:owner.email,password}),other=await post('/auth/sign-in/email',{email:foreign.email,password});assert.equal(login.s,200,JSON.stringify(login.v));assert.equal(other.s,200,JSON.stringify(other.v));
@@ -101,14 +127,76 @@ test('staged single and private-local pair via actual stock C10, actual local SQ
   async function fresh(text:string){const chatId=randomUUID(),r=await post('/finance/analyzer-chat',{id:chatId,create:true},cookie);assert.equal(r.s,200,JSON.stringify(r.v));return {id:randomUUID(),chatId,chatEpoch:r.v.chatEpoch,generation,globalRevision:c.v.revision,text};}
   type Turn=Awaited<ReturnType<typeof fresh>>;const go=(q:Turn)=>post('/finance/analyzer-task',q,cookie);
   const ledger=async(q:Turn)=>(await pg.owner.query(`SELECT r.step,r.state,r.usage_state,c.state AS cs,c.quoted_input_tokens,c.quoted_output_tokens,c.settled_atoms::text AS spent,(SELECT count(*)::int FROM commerce.analyzer_usage u WHERE u.user_id=r.user_id AND u.request_id=r.request_id) AS units FROM commerce.analyzer_request r JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step) WHERE r.user_id=$1 AND r.request_id=$2`,[owner.id,q.id])).rows;
-  const local=await fresh('Посчитай 15% от 2847 рублей');assert.equal((await go(local)).v.code,'ANALYZER_STAGING_NATIVE_ROUTE_UNAVAILABLE');assert.deepEqual(await ledger(local),[]);assert.equal(calls,0);
+  const local=await fresh('Посчитай 15% от 2847 рублей'),localHit=await go(local);
+  assert.equal(localHit.s,200,JSON.stringify(localHit.v));assert.equal(localHit.v.result.understandingCalls,0);assert.equal(localHit.v.answer.calculation.metrics.find((m:any)=>m.metricId==='share').value,'42705');
+  const scalar=await fresh(local.text+cut+'Посчитай 12% от 1275 рублей'),scalarHit=await go(scalar);assert.equal(scalarHit.s,200,JSON.stringify(scalarHit.v));assert.equal(scalarHit.v.result.understandingCalls,0);
+  assert.deepEqual(scalarHit.v.answer.report.sections.map((s:any)=>s.calculation.metrics.find((m:any)=>m.metricId==='share').value),['42705','15300']);
+  const complex=await fresh(hidden+cut+local.text),complexHit=await go(complex);assert.equal(complexHit.s,200,JSON.stringify(complexHit.v));assert.equal(complexHit.v.result.understandingCalls,0);
+  assert.equal(complexHit.v.answer.report.sections[0].calculation.metrics.find((m:any)=>m.metricId==='formula_money').value,'-1100');
+  for(const q of [local,scalar,complex]){assert.deepEqual(await ledger(q),[]);const rows=(await pg.owner.query(`SELECT t.request->'binding' AS binding,r.receipt,
+    (SELECT count(*)::int FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2) AS deps,
+    (SELECT count(*)::int FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=$2) AS files
+    FROM finance.analyzer_task_request t JOIN finance.assistant_run r USING(user_id) WHERE t.user_id=$1 AND t.id=$2 AND r.request_id=t.id`,[owner.id,q.id])).rows;
+   assert.equal(rows.length,1);const row=rows[0];assert.equal(row.binding.deterministicRecognition,'cashneuro-recognition-staging-native-hypothesis/1');assert.deepEqual(row.receipt.calls,[]);assert.equal(row.deps,0);assert.equal(row.files,0);assert.equal(row.receipt.result.staged.execution.metrics.materializations,0);}
+  const notHypothetical=await fresh('Сколько я потратил в прошлом месяце?');assert.equal((await go(notHypothetical)).v.code,'ANALYZER_STAGING_NATIVE_ROUTE_UNAVAILABLE');assert.deepEqual(await ledger(notHypothetical),[]);assert.equal(calls,0);
+  const ledgerQuestion='Сколько я потратил за январь 2024 года?',unapproved=await fresh(ledgerQuestion);
+  assert.equal((await go(unapproved)).v.code,'ANALYZER_STAGING_NATIVE_ROUTE_UNAVAILABLE');assert.deepEqual(await ledger(unapproved),[]);
+  h.approve();
+  const exactLedger=await fresh(ledgerQuestion),exactTotal=await go(exactLedger);
+  assert.equal(exactTotal.s,200,JSON.stringify(exactTotal.v));assert.equal(exactTotal.v.answer.analysis.value,'120001');assert.equal(exactTotal.v.result.understandingCalls,0);assert.deepEqual(await ledger(exactLedger),[]);
+  const published=(await pg.owner.query(`SELECT t.request->'binding' AS binding,r.receipt FROM finance.analyzer_task_request t JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id) WHERE t.user_id=$1 AND t.id=$2`,[owner.id,exactLedger.id])).rows[0];
+  assert.equal(published.binding.deterministicRecognition,'cashneuro-recognition-staging-attested-ledger/1');assert.deepEqual(published.receipt.calls,[]);
+  assert.equal(published.receipt.result.staged.execution.outputs[0].outputs[0].fact.quality,'exact');
+  assert.deepEqual(published.receipt.result.ledgerWindows[0].fileIds,january.files);
+  const uncertified=await fresh('Сколько я потратил за июль 2024 года?');assert.notEqual((await go(uncertified)).s,200);assert.deepEqual(await ledger(uncertified),[]);assert.equal(calls,0);
+  assert.equal((await post('/finance/analyzer-task',exactLedger,other.cookie)).s,403);
+  const typed=[
+   {question:'Кредит 12000 рублей под 20% на 1 год, дифференцированный платёж.',wrong:'Ставка кредита: 25% годовых',right:'Ставка кредита: 20% годовых',kind:'loan'},
+   {question:'Рассчитай необходимый взнос: цель накопления: 120000 рублей; начальный капитал: 0 рублей; ставка накоплений: 0% годовых',wrong:'Срок кредита: 12 месяцев',right:'Срок накопления: 12 месяцев',kind:'savings_goal'},
+  ];
+  const pending=[] as {ask:Turn;next:Turn;kind:string}[];
+  for(const x of typed){
+   const ask=await fresh(x.question),a=await go(ask);assert.equal(a.s,200,JSON.stringify(a.v));assert.equal(a.v.answer.mode,'clarification');assert.equal(a.v.result.planDigest,null);assert.equal(a.v.result.understandingCalls,0);
+   const wrong={...ask,id:randomUUID(),text:x.wrong};assert.equal((await go(wrong)).v.code,'ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE');
+   assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[owner.id,wrong.id])).rowCount,0);
+   assert.deepEqual(await ledger(ask),[]);assert.deepEqual(await ledger(wrong),[]);assert.equal(calls,0);
+   const next={...ask,id:randomUUID(),text:x.right};assert.equal((await post('/finance/analyzer-task',next,other.cookie)).s,403);
+   pending.push({ask,next,kind:x.kind});
+  }
+  const attemptedUpgrade=await go({...local,id:randomUUID(),text:typed[0]!.right});assert.equal(attemptedUpgrade.v.code,'ANALYZER_STAGING_NATIVE_ROUTE_UNAVAILABLE');assert.equal(calls,0);
   const one=await fresh(terms),a=await go(one);assert.equal(a.s,200,JSON.stringify({v:a.v,ledger:await ledger(one)}));assert.equal(a.v.result.understandingCalls,1);assert.equal(a.v.answer.calculation.endingMinor,'243800');assert.equal((await ledger(one))[0].units,1);assert.equal(calls,1);
   const mixed=await fresh(hidden+cut+publicClause),b=await go(mixed);assert.equal(b.s,200,JSON.stringify({v:b.v,ledger:await ledger(mixed)}));assert.equal(b.v.result.understandingCalls,1);assert.equal(b.v.answer.report.sections.length,2);assert.equal(b.v.answer.report.sections[1].calculation.metrics.find((m:any)=>m.metricId==='net_result').value,'1750');assert.equal(b.v.answer.report.sections[0].calculation.metrics.find((m:any)=>m.metricId==='formula_money').value,'-1100');assert.equal(calls,2);
   const denied=await fresh(terms);assert.equal((await post('/finance/analyzer-task',denied,cookie,{'x-cashneuro-acceptance-run':'forbidden'})).s,403);assert.deepEqual(await ledger(denied),[]);
   assert.equal((await post('/finance/analyzer-state',{chatId:one.chatId,search:''},other.cookie)).s,403);
-  const prior=await ledger(one);await h.close();h=await start();const replay=await go(one);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);assert.equal(replay.v.result.understandingCalls,0);assert.deepEqual(await ledger(one),prior);assert.equal(calls,2);
+  const prior=await ledger(one);await h.close();h=await start();
+  const coldLedger=await go(exactLedger);assert.equal(coldLedger.s,200,JSON.stringify(coldLedger.v));assert.equal(coldLedger.v.result.replayed,true);assert.equal(coldLedger.v.answer.analysis.value,'120001');
+  const currentLedger=()=>post('/finance/analyzer-state',{chatId:exactLedger.chatId,search:''},cookie);
+  assert.equal((await currentLedger()).v.chats.find((c:any)=>c.id===exactLedger.chatId).messages.find((m:any)=>m.id===exactLedger.id).recognitionDisplay.kind,'current_verified');
+  assert.equal((await pg.owner.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[owner.id,january.emptyFile])).rowCount,1);
+  assert.equal((await go(exactLedger)).s,409);assert.doesNotMatch(JSON.stringify((await currentLedger()).v),/current_verified|120001/u);
+  for(const {ask,next,kind} of pending){
+   const state=()=>post('/finance/analyzer-state',{chatId:ask.chatId,search:''},cookie);
+   const s=await state();assert.equal(s.s,200,JSON.stringify(s.v));assert.equal(s.v.chats.find((c:any)=>c.id===ask.chatId).messages.find((m:any)=>m.id===ask.id).recognitionDisplay.kind,'current_verified');
+   const a=await go(next);assert.equal(a.s,200,JSON.stringify(a.v));assert.equal(a.v.answer.calculation.kind,kind);assert.equal(a.v.result.understandingCalls,0);
+   const done=await state();assert.equal(done.s,200,JSON.stringify(done.v));assert.equal(done.v.chats.find((c:any)=>c.id===ask.chatId).messages.find((m:any)=>m.id===next.id).recognitionDisplay.kind,'current_verified');
+   if(kind==='savings_goal')assert.equal(a.v.answer.calculation.metrics.find((m:any)=>m.metricId==='monthly_addition').value,'1000000');
+   const replay=await go(next);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);
+   const old=await go({...next,id:randomUUID()});assert.equal(old.s,409);assert.deepEqual(await ledger(next),[]);assert.equal(calls,2);
+   assert.equal((await go({...next,text:next.text+'!'})).v.code,'AI_REQUEST_CHANGED');
+   const rows=(await pg.owner.query(`SELECT t.request->'binding' AS binding,r.receipt,
+    (SELECT count(*)::int FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=t.id) AS deps,
+    (SELECT count(*)::int FROM finance.analyzer_statement_dependency WHERE user_id=$1 AND message_id=t.id) AS files FROM finance.analyzer_task_request t JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id) WHERE t.user_id=$1 AND t.id=ANY($2::uuid[])`,[owner.id,[ask.id,next.id]])).rows;
+   assert.equal(rows.length,2);for(const row of rows){assert.equal(row.binding.deterministicRecognition,'cashneuro-recognition-staging-hypothesis-dialogue/1');assert.deepEqual(row.receipt.calls,[]);assert.equal(row.deps,0);assert.equal(row.files,0);
+    const execution=row.receipt.result.staged.execution;if(execution)assert.deepEqual(execution.metrics,{invocations:1,materializations:0});}
+  }
+  for(const q of [local,scalar,complex]){const n=await go(q);assert.equal(n.s,200,JSON.stringify(n.v));assert.equal(n.v.result.replayed,true);assert.equal(n.v.result.understandingCalls,0);assert.deepEqual(await ledger(q),[]);
+   const state=await post('/finance/analyzer-state',{chatId:q.chatId,search:''},cookie);assert.equal(state.s,200,JSON.stringify(state.v));assert.equal(state.v.chats.find((x:any)=>x.id===q.chatId).messages.find((m:any)=>m.id===q.id).recognitionDisplay.kind,'current_verified');}
+  const replay=await go(one);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);assert.equal(replay.v.result.understandingCalls,0);assert.deepEqual(await ledger(one),prior);assert.equal(calls,2);
   const state=await post('/finance/analyzer-state',{chatId:one.chatId,search:''},cookie);assert.equal(state.s,200,JSON.stringify(state.v));assert.equal(state.v.chats.find((x:any)=>x.id===one.chatId).messages.find((m:any)=>m.id===one.id).recognitionDisplay.kind,'current_verified');
   unknown=true;const u=await fresh(terms),miss=await go(u);assert.equal(miss.s,409,JSON.stringify(miss.v));assert.equal(miss.v.code,'ASSISTANT_DELIVERY_UNKNOWN');assert.equal(calls,3);const hold=await ledger(u);assert.equal(hold[0].cs,'unknown');assert.equal(hold[0].units,0);assert.equal((await go(u)).v.code,'ASSISTANT_DELIVERY_UNKNOWN');assert.deepEqual(await ledger(u),hold);assert.equal(calls,3);
+  const revoked=await fresh(typed[0]!.question);assert.equal((await go(revoked)).v.answer.mode,'clarification');
+  await pg.owner.query('DELETE FROM commerce.manual_grant WHERE id=$1',[owner.id+'-grant']);
+  const deniedReply={...revoked,id:randomUUID(),text:typed[0]!.right};assert.equal((await go(deniedReply)).s,403);assert.deepEqual(await ledger(deniedReply),[]);assert.equal(calls,3);
   assert.equal(gets,1);assert.equal(kmsCalls,2);assert.equal(seen.length,3);
  }finally{await h.close();}
 });
