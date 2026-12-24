@@ -2,6 +2,7 @@
  * model grant, quote revision or signed publication. Narrowest grant wins for
  * new requests; replay uses the original profile digest, never this ordering. */
 export const statedProfiles={
+ proposal_single:{purpose:'cashneuro-application-synthetic-proposal-only/1',profile:'application-synthetic-proposal-only',template:'synthetic-typed-proposal/1',intentVersion:'cashneuro-fresh-proposal/1',policy:'synthetic_proposal'},
  single:{purpose:'cashneuro-application-stated-calculator-offline/1',profile:'application-stated-calculator-offline',template:'stated-source-terms/1',intentVersion:'cashneuro-stated-calculator-intent/1',policy:'original'},
  declared_single:{purpose:'cashneuro-application-stated-calculator-offline/2',profile:'application-declared-finance-single-offline',template:'stated-single-finance-roles/2',intentVersion:'cashneuro-stated-calculator-intent/2',policy:'declared_finance'},
  alternative_single:{purpose:'cashneuro-application-stated-calculator-offline/3',profile:'application-alternative-finance-single-offline',template:'stated-single-finance-roles/3',intentVersion:'cashneuro-stated-calculator-intent/3',policy:'alternative_finance'},
@@ -13,16 +14,16 @@ export const statedProfiles={
 } as const;
 for(const profile of Object.values(statedProfiles))Object.freeze(profile);Object.freeze(statedProfiles);
 export type StatedLane=keyof typeof statedProfiles;
-export type SingleLane='single'|'declared_single'|'alternative_single';
+export type SingleLane='proposal_single'|'single'|'declared_single'|'alternative_single';
 export type PairLane=Exclude<StatedLane,SingleLane>;
 export type StatedSinglePolicy=typeof statedProfiles[SingleLane]['policy'];
 export type StatedSingleVersion=typeof statedProfiles[SingleLane]['intentVersion'];
 export type StatedPairPolicy=typeof statedProfiles[PairLane]['policy'];
-export const singleLanes=Object.freeze(['single','declared_single','alternative_single'] as const);
+export const singleLanes=Object.freeze(['single','declared_single','alternative_single','proposal_single'] as const);
 export const pairLanes=Object.freeze(['pair','registered_pair','declared_pair','alternative_pair','private_pair'] as const);
 export const declaredOutputLimit=2048;
 export function isStatedPairLane(lane:StatedLane):lane is PairLane{return (pairLanes as readonly StatedLane[]).includes(lane);}
-export function declaredStatedLane(lane:StatedLane){return statedProfiles[lane].policy==='declared_finance'||statedProfiles[lane].policy==='alternative_finance'||statedProfiles[lane].policy==='private_native';}
+export function declaredStatedLane(lane:StatedLane){return lane==='proposal_single'||statedProfiles[lane].policy==='declared_finance'||statedProfiles[lane].policy==='alternative_finance'||statedProfiles[lane].policy==='private_native';}
 export function declaredStatedPurpose(purpose:unknown){return ([...singleLanes,...pairLanes] as StatedLane[]).some(l=>declaredStatedLane(l)&&statedProfiles[l].purpose===purpose);}
 // Explicitly a local synthetic byte-count envelope, not a live tokenizer claim.
 export function declaredRowsOutputBound(rows:readonly object[]){return Buffer.byteLength(JSON.stringify({tasks:rows}))+32;}

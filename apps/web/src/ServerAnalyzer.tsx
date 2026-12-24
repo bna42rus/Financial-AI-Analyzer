@@ -124,7 +124,7 @@ export function ServerAnalyzer({visible=true,demo=false,device,state,filter,filt
      setDrafts(d=>({...d,[body.chatId]:d[body.chatId]||body.text}));
     }catch(cancelError){if(mounted.current&&n===execution.current){setRetry(true);report(cancelError);}return;}
    }else{
-    const editable=code==='ANALYZER_SHARE_NAME_ROLE_REQUIRED'||code==='ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE';
+    const editable=code==='ANALYZER_PROPOSAL_NOT_VERIFIED'||code==='ANALYZER_SHARE_NAME_ROLE_REQUIRED'||code==='ANALYZER_CLARIFICATION_ANSWER_INCOMPATIBLE';
     const ownsComposer=pending.current?.id===body.id&&turn.current===readTurn&&(!activeRef.current||activeRef.current===body.chatId);
     pending.current=null;setRetry(false);
     if(editable&&!ownsComposer)return;

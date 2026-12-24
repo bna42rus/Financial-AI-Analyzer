@@ -1,3 +1,4 @@
+import {proposalCandidates} from './analyzer-recognition-proposal-scope.ts';
 import {potentialContractPremise} from './analyzer-recognition-calculator-binding.ts';
 import {marketProfileRuntimes} from './analyzer-recognition-market-marker.ts';
 import {isSpendableScenarioTitle} from './analyzer-recognition-spendable-basis.ts';
@@ -752,7 +753,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   // independently proved whole-source ledger query as before.
   let mockProof: PositiveLedgerProof | null = null;
   let presentation: ReturnType<typeof bindRecognitionLedgerPresentation> = null;
-  let statedMoneyRefusal:string|undefined;
+  let statedMoneyRefusal:string|undefined,proposalNotVerified=false;
   const profile=pairProfileForPurpose(stated?.version),paired=!!profile,singleProfile=singleProfileForPurpose(stated?.version);
   let pairOffer:ReturnType<typeof offerStatedPair>=null,pairQuote:StatedPairQuote|null=null,pairCheck:Parameters<typeof readCheckedStatedPair>[0]|null=null;
   const livePair=()=>!!source&&!!paired&&!!pairOffer&&!!readStatedPairProjection(pairOffer,source,context.basis);
@@ -1299,7 +1300,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       const outputBound=!!singleProfile&&singleProfile.policy!=='original'&&source&&statedOffer?deploymentScope==='staging'&&certificate?Math.min(declaredOutputLimit,certificate.outputLimit):statedSingletonOutputBound(statedOffer,source):null;
       const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit)&&
         (!singleProfile||singleProfile.policy==='original'||outputBound!==null);
-      return { candidates:[statedOffer&&liveStated()?statedOffer.candidate:deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
+      return { candidates:statedOffer&&liveStated()?statedOffer.owner===null?proposalCandidates:[statedOffer.candidate]:[deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
         complete:eligible, canValidate:eligible,fullSource:!!source,context:[],requiredFeatures:[],...(outputBound!==null?{outputTokens:outputBound}:{}) };
     },
     countTokens: runtime.countTokens,
@@ -1339,7 +1340,10 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         if(proofs.length)return refused();
         const interpreted=stated?statedOffer&&admitStatedCalculatorIntent(statedOffer,decoded,projection,source,frame.basis,budget):
          depositIntent&&admitRecognitionDepositIntentCandidate(depositIntent,decoded,projection,source,frame.basis,budget);
-        if(!interpreted||interpreted.node.proof!=='model_only')return refused();
+        if(!interpreted||interpreted.node.proof!=='model_only'){
+         if(statedOffer?.owner===null&&singleProfile?.policy==='synthetic_proposal')proposalNotVerified=true;
+         return refused();
+        }
         proofs=[interpreted];
         captureStage?.({stage:stated?'verified_model_stated_intent':'verified_model_deposit_intent',requestId:frame.requestId,sourceDigest:frame.sourceDigest,
           basisDigest:frame.basisDigest,semantic:interpreted.semantic,sourceProof:observedSourceProof(interpreted),
@@ -1700,6 +1704,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     certificate, deploymentScope, primaryProfileId: certificate?.primaryProfileId ?? 'no-model',
     deadline, tailMs: 2000, maxOutputTokens: deploymentScope==='staging'&&certificate?Math.min(declaredOutputLimit,certificate.outputLimit):declaredStatedPurpose(stated?.version)?declaredOutputLimit:200 }, ports);
   if(statedMoneyRefusal)throw new HttpError(409,statedMoneyRefusal);
+  if(result.status!=='committed'&&proposalNotVerified)throw new HttpError(422,'ANALYZER_PROPOSAL_NOT_VERIFIED');
   if (result.status !== 'committed') throw new HttpError(409,
     result.status === 'blocked' ? blockedStatus(result.detail) : 'AI_STATE_CHANGED');
 }

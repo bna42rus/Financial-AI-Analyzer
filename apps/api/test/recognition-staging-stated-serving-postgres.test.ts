@@ -27,7 +27,7 @@ import type {Config} from '../src/types.ts';
 import {openOperatorStatementArchive,operatorStatementArchiveBinding,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
 import {stagingReceiptCompatibilityVersion,stagingLedgerApprovalVersion,recognitionStagingReleaseVersion,releaseContractPins,pinRecognitionStagingRelease,retireRecognitionStagingRelease} from '../src/analyzer-recognition-staging-release.ts';
 import {installRecognitionStagingReceiptCompatibility,installRecognitionStagingLedgerApproval,issueRecognitionStagingApplicationRuntime,retireRecognitionStagingApplicationRuntime} from '../src/analyzer-recognition-staging-application-runtime.ts';
-import {installStagingStatedCalculatorAuthorities} from '../src/analyzer-recognition-stated-application.ts';
+import {installStagingStatedCalculatorAuthorities,statedApplicationResource} from '../src/analyzer-recognition-stated-application.ts';
 import {nativeSharedMonthlyAiCostVersion} from '../src/analyzer-native-shared-monthly-cost.ts';
 import {recognitionContract} from '../src/analyzer-recognition-dispatch.ts';
 import {recognitionWire,recognitionDigest} from '../src/analyzer-recognition-wire.ts';
@@ -109,6 +109,7 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
  await assert.rejects(createServer(config),/ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED/);
  let ledgerEnabled=false;
  async function start(renewed=false){const pin=issuePin(renewed),runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,owner.id);installStagingStatedCalculatorAuthorities(runtime,stagePool,owner.id);
+  assert.equal(statedApplicationResource(runtime,stagePool,owner.id,'proposal_single'),null,'a signed existing stage release never enables unclassified proposal text');
   const grant={version:stagingLedgerApprovalVersion,releaseBinding:pin.binding,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,scope:'exact_closed_ledger_total',notBefore:freshAt,expiresAt:until};
   const approve=()=>{
    const p=JSON.stringify(grant),valid=sign(null,Buffer.from(p),keys.privateKey).toString('hex');

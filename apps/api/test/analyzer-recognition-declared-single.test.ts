@@ -9,7 +9,7 @@ import {issueRecognitionExtractionSource} from '../src/analyzer-recognition-extr
 import {partitionRecognitionQuotedReply} from '../src/analyzer-recognition-cases.ts';
 import {recognitionDigest,recognitionWire,type JsonObject} from '../src/analyzer-recognition-wire.ts';
 import {recognitionContract,prepareRecognitionDispatch,type RecognitionCertificate} from '../src/analyzer-recognition-dispatch.ts';
-import {declaredExamples,declaredReplies,olderScalarExamples} from './recognition-declared-finance-examples.ts';
+import {declaredExamples,declaredReplies,olderScalarExamples,olderScalarReplies} from './recognition-declared-finance-examples.ts';
 const budget=()=>recognitionWorkBudget(1000,()=>0,65_536),base={registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash,globalRevision:0,globalScope:'unfiltered',globalSnapshotDigest:'a'.repeat(64),checkpointHead:null,checkpointMac:null};
 function extract(text:string){const frame={requestId:'declared-single',sourceDigest:recognitionDigest(text),basisDigest:recognitionDigest(base)};
  const r=issueRecognitionExtractionSource(frame,text,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());assert.equal(r.status,'issued');return r.source;}
@@ -83,4 +83,25 @@ test('a fresh registered scalar title and complete independent assignments prese
   refinance.replace('12000 рублей','12000 рублей или 9000 рублей'),refinance.replace(':',' или инвестиции:'),refinance+'?']){
   assert.notEqual(bindRecognitionCalculatorQuery(extract(s),base,budget()).status,'proven',s);
  }
+});
+test('synthetic proposal-only C07 selects no owner before interpretation; post-selection does not trust a changed operand or premise',async()=>{
+ const {proposalCandidates}=await import('../src/analyzer-recognition-proposal-scope.ts');
+ const raw=olderScalarExamples.find(e=>e[0]==='refinance')![1],table=raw.slice(raw.indexOf(':')),text='Мне бы понять, что даст рефинансирование'+table;
+ const task=olderScalarReplies.refinance as unknown as JsonObject,wrongAmount={...task,parameters:{...task.parameters as JsonObject,'loan.remainingBalance':'100'}};
+ const ownerNotPreselected=async(qtext:string,proposal:JsonObject)=>{
+  const s=extract(qtext);assert.equal(bindRecognitionCalculatorQuery(s,base,budget()).status,'unresolved');assert.equal(offerStatedCalculatorIntent(s,base,budget(),'declared_finance'),null);
+  const o=offerStatedCalculatorIntent(s,base,budget(),'synthetic_proposal');assert.ok(o,qtext);assert.equal(o.owner,null);assert.equal(o.candidate,null);
+  const qb={...s.frame,contextDigest:recognitionDigest([])},p=projectRecognition({candidates:proposalCandidates,complete:true},qb,[],16384);assert.equal(p.status,'projection_ready');
+  assert.deepEqual(p.projection.leafCandidates,proposalCandidates);
+  const maxOutputTokens=statedSingletonOutputBound(o,s);assert.ok(maxOutputTokens);
+  const q=await prepareRecognitionDispatch({original:qtext,context:[],projection:p.projection,basis:qb,deploymentScope:'test',primaryProfileId:'local',requiredFeatures:[],maxOutputTokens,deadline:6000,tailMs:2000},cert,ports);assert.equal(q.status,'ready');
+  const decoded=partitionRecognitionQuotedReply(JSON.stringify({tasks:[proposal]}),q.quote,p.projection,budget(),()=>null);
+  return admitStatedCalculatorIntent(o,decoded,p.projection,s,base,budget());
+ };
+ const accepted=await ownerNotPreselected(text,task);assert.ok(accepted,text);assert.equal(accepted.node.operation,'refinance');assert.equal(accepted.node.proof,'model_only');
+ for(const [t,p] of [[text,wrongAmount],[text.replace('оба кредита аннуитетные; ',''),task],
+  [text.replace('0% годовых','2% в месяц'),task], [text,olderScalarReplies.loan_capacity]] as [string,JsonObject][])assert.equal(await ownerNotPreselected(t,p),null);
+ // A local calculation, a private selector and an authored C06 must not cause another call.
+ for(const q of [raw,'Покажи по моей выписке 1000 рублей за 2 месяца',text+' номер карты 1234 1234 1234 1234'])
+  assert.equal(offerStatedCalculatorIntent(extract(q),base,budget(),'synthetic_proposal'),null,q);
 });
