@@ -42,7 +42,7 @@ import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assi
 import {nextReceiptPhases,strongDispatchIndex,understandingIndex,weakRecoveryRoute,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {recognitionHasNoCommercialRows} from './analyzer-recognition-commercial-guard.ts';
-import {recognitionApplicationVersion,readRecognitionApplicationArchive,isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess}
+import {readSyntheticExactGrant,recognitionApplicationVersion,readRecognitionApplicationArchive,isRecognitionDeterministicRuntime,isSyntheticRecognitionCandidateRuntime,recognitionDeterministicRequestBinding,requireDeterministicRecognitionAccess}
  from './analyzer-recognition-deterministic-runtime.ts';
 import type {RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
 import {isRecognitionStagingApplicationRuntime,readRecognitionStagingApplicationOwner,readRecognitionStagingLedger,requireRecognitionStagingApplicationAccess,type RecognitionStagingApplicationRuntime} from './analyzer-recognition-staging-application-runtime.ts';
@@ -279,6 +279,7 @@ export type NextRecognitionPublicationContext=Omit<NextRecognitionStoreContext,'
  readonly permitsGoalRateWriter?:boolean;
  readonly permitsGoalNetIncomeWriter?:boolean;
  readonly permitsFinancePremiseWriter?:boolean;
+ readonly syntheticExactRefGrant?:import('./analyzer-recognition-deterministic-runtime.ts').SyntheticExactRefGrant;
  readonly permitsSavingsHorizonWriter:boolean;
  readonly permitsLoanRateCadenceWriter:boolean;
  readRecognitionLedgerHead():Promise<RecognitionLedgerHead|null>;
@@ -2864,7 +2865,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     ...(ownedChoice?{ownedChoice}:{}),
     ...(independentFreshCalculator?{independentFreshCalculator}:{}),
     ...(depositEdit?{depositEdit}:{}),
-    requiresStrictCalculatorReply,permitsGoalRateWriter:initial.permitsGoalRateWriter,permitsGoalNetIncomeWriter:initial.permitsGoalNetIncomeWriter,permitsFinancePremiseWriter:initial.permitsFinancePremiseWriter,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
+    syntheticExactRefGrant:readSyntheticExactGrant(deterministic,userId),requiresStrictCalculatorReply,permitsGoalRateWriter:initial.permitsGoalRateWriter,permitsGoalNetIncomeWriter:initial.permitsGoalNetIncomeWriter,permitsFinancePremiseWriter:initial.permitsFinancePremiseWriter,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
     permitsLoanRateCadenceWriter:initial.permitsLoanRateCadenceWriter,
     readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[],rawExpenseReceipt){

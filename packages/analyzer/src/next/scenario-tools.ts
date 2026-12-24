@@ -1,3 +1,4 @@
+import type {ExactMoneyObserver} from '../native-exact-money.ts';
 import {monthlyInterest} from '../monthly-account-core.ts';
 import {dateFact} from '../../../finance-core/src/model.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from '../calculators.ts';
@@ -80,7 +81,7 @@ function debtSchedule(input:Extract<ExtraScenarioInput,{kind:'debt_strategies'}>
 
 function isBudgetScenario(input:ExtraScenarioInput):input is BudgetScenarioInput{return budgetScenarioKinds.includes(input.kind);}
 
-export function calculateExtraScenario(input:ExtraScenarioInput,tools:{money:(v:string)=>string;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
+export function calculateExtraScenario(input:ExtraScenarioInput,tools:{exact?:ExactMoneyObserver;money:(v:string)=>string;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
  if(isBudgetScenario(input))return calculateBudgetScenario(input,tools);
  const money=(value:string)=>BigInt(tools.money(value));
  const result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Расчёт по заданным условиям',metrics:[],rows:[],assumptions:[]};
@@ -229,7 +230,8 @@ export function calculateExtraScenario(input:ExtraScenarioInput,tools:{money:(v:
    result.days.push({date:day,amountMinor:String(net),closingMinor:String(balance)});
   }
   result.title='Календарь поступлений и платежей';
-  metric("ending",'Остаток на конец срока',balance);metric(null,'Минимальный остаток на конец дня',lowest);metric("shortfall",'Резерв для покрытия дефицита',lowest<0n?-lowest:0n);
+  const shortfall=lowest<0n?-lowest:0n;tools.exact?.(input.kind,'ending',balance);tools.exact?.(input.kind,'shortfall',shortfall);
+  metric("ending",'Остаток на конец срока',balance);metric(null,'Минимальный остаток на конец дня',lowest);metric("shortfall",'Резерв для покрытия дефицита',shortfall);
   metric(null,'Минимальный остаток на начало плана',initial-lowest);
   result.assumptions.push(firstShortage?'Первый дефицит на конец дня — '+firstShortage+'.':'На конец каждого указанного дня средств достаточно.',
    'Внутридневной порядок поступлений и списаний не задан. Учтены только указанные события.');

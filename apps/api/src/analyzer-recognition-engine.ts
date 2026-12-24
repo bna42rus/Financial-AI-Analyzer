@@ -1132,7 +1132,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           else{
             // A sequence is never independence. Only an authenticated same-turn
             // relation to one typed producer output can construct this graph.
-            const g = bindRecognitionMoneyResultPercentage(issuedSource, frame.basis, budget);
+            const g = bindRecognitionMoneyResultPercentage(issuedSource, frame.basis, budget,context.syntheticExactRefGrant);
             if (!segments && g.status === 'proven') {
               const consumer = g.nodes[1]!, expectedTask = g.semantic.tasks[1]!;
               reference = g;

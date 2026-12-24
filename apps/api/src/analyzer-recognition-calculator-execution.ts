@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { formulaMoneyReferencePolicy } from './analyzer-recognition-formula-publication-policy.ts';
 import { financialMetric } from '../../../packages/analyzer/src/financial-metrics.ts';
 import { isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
-import { invokeRecognitionCalculatorForReferences, type invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
+import { invokeRecognitionExactObservation,invokeRecognitionCalculatorForReferences, type invokeRecognitionCalculator } from './analyzer-recognition-calculators.ts';
 import { recognitionResultKey } from './analyzer-recognition-catalogue.ts';
 import { recognitionNativeCalculatorVariant, resolveRecognitionSectionFormula } from './analyzer-recognition-native-calculators.ts';
 import type { resolveRecognitionSavingsScheduleFixture } from './analyzer-recognition-native-calculators.ts';
@@ -85,7 +85,8 @@ type SectionCalculatorPermit=(step:Parameters<RecognitionPlanPorts['invoke']>[0]
   plan:SealedRecognitionPlan,selected:ReadonlySet<string>)=>boolean;
 export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typeof resolveRecognitionSavingsScheduleFixture,
   sectionScope?: Readonly<{witness:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain;permit:SectionCalculatorPermit}>,
-  displayLoanScalar?: (stepId:string,output:string,plan:SealedRecognitionPlan)=>boolean): Ports {
+  displayLoanScalar?: (stepId:string,output:string,plan:SealedRecognitionPlan)=>boolean,
+  syntheticRef?:import('./analyzer-recognition-percentage-reference.ts').SyntheticExactReferenceWitness): Ports {
   const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
   return {
@@ -99,6 +100,7 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       const node = plan.nodes.find(candidate => candidate.id === stepId);
       const selected = new Set([...plan.plan.outputs.filter(row => row.ref === stepId).map(row => row.output),
         ...plan.bindings.filter(row => row.producer === stepId).map(row => row.output)]);
+      const release=syntheticRef?(await import('./analyzer-recognition-percentage-reference.ts')).syntheticExactSelection(syntheticRef,plan,step,selected,sources.length):null;
       const inputDigest = recognitionDigest(step);
       const outputs: Record<string, Fact> = {};
       function emit(status: Receipt['status']) {
@@ -126,7 +128,7 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       // this scenario, not actual money nor a reusable period total. Admit
       // only the native display of this bounded standalone recipe.
       if (capability.displayOnly &&
-          (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey)) && !allowedFormula &&
+          (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey)) && !allowedFormula && !release &&
           !(execution.owner==='savings_schedule' && sources.length===1 && selected.has(recognitionResultKey) &&
             selected.size<=2 && [...selected].every(k=>k===recognitionResultKey || k==='savings_schedule.ending') &&
             sectionScope && (await import('./analyzer-recognition-section-chain.ts')).isIssuedRecognitionSectionChain(sectionScope.witness) &&
@@ -136,12 +138,14 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       const prepaymentLoan=execution.owner==='loan'&&(Object.hasOwn(step.inputs,'loan.prepayments')||
         object(sealedStep.inputs)&&Object.hasOwn(sealedStep.inputs,'loan.prepayments'));
       const exactBudgetScenario=execution.owner==='delivery_savings'||execution.owner==='transit_savings'||execution.owner==='savings_alternatives';
-      if((prepaymentLoan||execution.owner==='portfolio_cashflow'||exactBudgetScenario)&&(sources.length||selected.size!==1||!selected.has(recognitionResultKey)||
+      if((prepaymentLoan||execution.owner==='portfolio_cashflow'||exactBudgetScenario)&&!release&&(sources.length||selected.size!==1||!selected.has(recognitionResultKey)||
          !isDeepStrictEqual(step.inputs,sealedStep.inputs)))return unavailable('calculator_output_not_certified');
       if (execution.owner === 'goal_term' && step.inputs['savings.target'] === '0')
         return unavailable('calculator_nonpositive_goal_term_target');
       let native:Native,exact:ReturnType<typeof invokeRecognitionCalculatorForReferences>['exact'];
-      try { ({result:native,exact}=invokeRecognitionCalculatorForReferences(capability.key,capability.variant,step.inputs,budget)); }
+      let candidates:Readonly<Record<string,string>>|undefined;
+      try {if(release){const o=invokeRecognitionExactObservation(capability.key,capability.variant,step.inputs,budget);native=o.result;candidates=o.candidates;exact=null;}
+       else ({result:native,exact}=invokeRecognitionCalculatorForReferences(capability.key,capability.variant,step.inputs,budget)); }
       catch(error) {
         if((execution.owner==='loan_capacity'||execution.owner==='loan_term')&&error instanceof TypeError&&
            ['CALCULATOR_POSITIVE_PAYMENT_REQUIRED','CALCULATOR_PAYMENT_TOO_SMALL','CALCULATOR_PAYMENT_BELOW_INTEREST',
@@ -185,7 +189,10 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         }
         const pair = Object.entries(capability.outputs).find(([, output]) => output.wireKey === key);
         const descriptor = execution.outputs.find(output => output.key === key);
-        const mapped = pair && scalar(execution.owner, native, pair[0], pair[1],exact);
+        const valueHere=release?.product.output===key?candidates?.[key]:undefined;
+        const mapped=release?.product.output===key?(typeof valueHere==='string'&&/^(?:0|[1-9]\d{0,15})$/u.test(valueHere)&&
+          BigInt(valueHere)<=1_000_000_000_000_000n&&!!pair&&financialMetric(native,pair[0],'money')===valueHere?{value:valueHere,locator:release.product.locator,unit:'RUB',encoding:'minor_integer_string',
+          syntheticExactManifest:release.manifest,syntheticExactAuthority:release.authority}:undefined):pair&&scalar(execution.owner,native,pair[0],pair[1],exact);
         if(allowedFormula&&key===recognitionSectionFormulaMoney&&(!mapped||mapped.value.startsWith('-'))){
           outputs[key]={quality:'unavailable',reason:'formula_not_nonnegative_ruble_amount'};
           continue;

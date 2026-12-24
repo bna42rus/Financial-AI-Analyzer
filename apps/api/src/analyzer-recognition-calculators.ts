@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText, parseCalculatorInput, parseRelatedCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
+import { calculateFinancialWithNativeExactCandidates, calculateFinancial, calculateRelatedFinancial, calculatorRublesMinor, calculatorText, parseCalculatorInput, parseRelatedCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import { validateHypotheticalTaxRules } from '../../../packages/analyzer/src/planning-calculators.ts';
 import { calculateExpressionWithText, calculateExpressionForReferences, isExpressionMonthInput } from '../../../packages/analyzer/src/next/financial-expression.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
@@ -270,6 +270,11 @@ export function invokeRecognitionCalculatorForReferences(executionKey:string,var
   const decoded=decodeRecognitionCalculator(executionKey,variantId,parameters,budget);
   if(decoded.owner==='financial_expression')return calculateExpressionForReferences(decoded.raw);
   return {result:decoded.variant.calculate(decoded.raw),exact:null};
+}
+// Returns arithmetic observations, never a C09 release grant.
+export function invokeRecognitionExactObservation(execution:string,variant:string,input:JsonObject,b:WorkBudget){
+ const d=decodeRecognitionCalculator(execution,variant,input,b);if(variant!=='registered'||d.variant.calculate!==calculateFinancial)return invalid();
+ return calculateFinancialWithNativeExactCandidates(d.raw);
 }
 /** Native presentation of verified display-only results. When the legacy
  * formatter needs the exact rational value, retain that value through the

@@ -30,15 +30,16 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 
 
 type Example=readonly [string,string,string,string,((result:Record<string,unknown>)=>void)?];
-export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39765|39766|39767|39768|39769=39762){
+export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39765|39766|39767|39768|39769=39762,syntheticExactRef?:true){
 test('stock financial sources: '+label,{timeout:100_000},async t=>{
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,ownerCookie,foreignCookie}=h;
  assert.equal(config.baseURL,`http://${host}:${port}`);assert.equal(config.baseURL,config.origin);
  assert.equal(config.assistantProvider,undefined);assert.equal(config.taskProvider,undefined);assert.equal(config.yandexAnalyzer,undefined);
- const start=async(archiveSource= h.provider)=>{
+ const start=async(archiveSource= h.provider,activate:boolean=syntheticExactRef===true)=>{
   const archive=recognitionCalendarTrust(archiveSource);assert.ok(isOperatorStatementArchive(archive));
-  const runtime=await issueRecognitionApplicationRuntime(config,archive);
+  const registry=activate?await import('../src/analyzer-recognition-exact-output-registry.ts'):null;
+  const runtime=await issueRecognitionApplicationRuntime(config,archive,registry?{ownerId:h.enrollment.scope.ownerId,purpose:registry.syntheticExactRefPurpose,manifest:registry.pinnedExactRefDigest}:undefined);
   try{
    const stock=await createServer(config,undefined,runtime);
    try{assert.equal(await stock.fastify.listen({host,port}),config.baseURL);}
@@ -115,7 +116,15 @@ test('stock financial sources: '+label,{timeout:100_000},async t=>{
    const signed=await record(body.id);if(signed)assert.deepEqual([signed.receipt.calls,signed.files,signed.operations],[[],[],[]]);
   }
   assert.deepEqual(await finance(),before);
-  await stop();stop=undefined;stop=await start();
+  await stop();stop=undefined;
+  if(syntheticExactRef){
+   stop=await start(h.provider,false);const q=saved[0]!.body,state=await send(paths.state,{chatId:q.chatId,search:''});
+   if(state.status===200){const c=asArray(state.value.chats).map(asRecord).find(x=>x.id===q.chatId);
+    if(c){const m=asArray(c.messages).map(asRecord).find(x=>x.id===q.id);if(m)assert.notEqual(asRecord(m.recognitionDisplay).kind,'current_verified');}}
+   const replay=await send(paths.task,q);assert.ok(replay.status!==200||asRecord(replay.value.result).status!=='ok','old ungranted reader');
+   await stop();stop=undefined;
+  }
+  stop=await start();
   for(const {body,answer:a} of saved){await shown(body,asString(a.text));assert.deepEqual(answer(await send(paths.task,body),body.id,'ok',true),a);
    assert.ok([403,404].includes((await send(paths.state,{chatId:body.chatId,search:''},foreignCookie)).status));}
   assert.deepEqual(await finance(),before,'native results and replay must not touch ledger or provider budget');

@@ -249,6 +249,7 @@ jobs:
             test/recognition-flat-terms-frame-postgres.test.ts \
             test/recognition-structured-terms-postgres.test.ts \
             test/recognition-structured-conditions-postgres.test.ts \
+            test/recognition-synthetic-exact-output-postgres.test.ts \
             test/recognition-bonus-goal-postgres.test.ts \
             test/recognition-named-formulas-postgres.test.ts \
             test/recognition-stated-deposit-contract-postgres.test.ts \

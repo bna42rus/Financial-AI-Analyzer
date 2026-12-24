@@ -1,3 +1,4 @@
+import type {ExactMoneyObserver} from '../native-exact-money.ts';
 import {minimumMonthlyTopUp} from '../monthly-account-core.ts';
 /** Integer-only scenario adapters. All monetary values are explicit inputs
  * or typed facts bound by the existing composition engine. No inference of
@@ -34,11 +35,13 @@ export const budgetScenarioKinds=budgetScenarioSchemas.map(s=>(s.properties.kind
 const max=(a:bigint,b:bigint)=>a>b?a:b;
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b;
 const fail=():never=>{throw new TypeError('CALCULATOR_INPUT_INVALID');};
-export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{money:(v:string)=>string;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
+export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{exact?:ExactMoneyObserver;money:(v:string)=>string;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
  const money=(s:string)=>{const n=BigInt(tools.money(s));if(n<0n||n>1000000000000000n)return fail();return n;};
  const rate=(s:string)=>{const n=money(s);if(n>100000n)return fail();return n;};
  const result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Условный финансовый сценарий',metrics:[],rows:[],assumptions:[]};
- const metric=(metricId:string,label:string,value:bigint,unit:'money'|'percent'|'count'='money')=>result.metrics.push({metricId,label,value:String(value),unit});
+ const metric=(metricId:string,label:string,value:bigint,unit:'money'|'percent'|'count'='money',exact=false)=>{
+  if(exact&&unit==='money')tools.exact?.(input.kind,metricId,value);
+  result.metrics.push({metricId,label,value:String(value),unit});};
  const savingsPlan=(target:bigint,initial:bigint,bps:bigint,months:number,additions:Map<number,bigint>)=>{
   const x=minimumMonthlyTopUp({initial,rateBps:bps,months,capitalization:true,additions},target);
   return {...x,rows:x.rows.map(y=>({month:y.month,amountMinor:String(y.addition),closingMinor:String(y.closing)}))};
@@ -88,12 +91,12 @@ export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{money:(
   const old=money(input.deliveryRubles),replacement=money(input.replacementRubles),weekly=BigInt(input.weeklyCount),weeks=BigInt(input.weeks),count=weekly*weeks;
   result.title='Экономия при замене доставок';
   metric('avoided_count','Предполагаемое число замен',count,'count');metric('weekly_saving','Изменение затрат за неделю',(old-replacement)*weekly);
-  metric('before','Стоимость доставок за заданный срок',old*count);metric('after','Стоимость замены за заданный срок',replacement*count);metric('saving','Экономия за заданный срок',(old-replacement)*count);
+  metric('before','Стоимость доставок за заданный срок',old*count,'money',true);metric('after','Стоимость замены за заданный срок',replacement*count,'money',true);metric('saving','Экономия за заданный срок',(old-replacement)*count,'money',true);
   result.assumptions.push('Цена заказа и цена замены указаны за одну доставку. Число замен за неделю и недель — явные условия. Если столько доставок фактически не было или замена дороже, обещания экономии нет.');
  }else if(input.kind==='transit_savings'){
   const taxi=money(input.taxiRubles),pass=money(input.transitRubles),residual=money(input.residualTaxiRubles),replacement=pass+residual;
   result.title='Такси или проездной';
-  metric('before','Такси за месяц',taxi);metric('after','Проездной и оставшееся такси за месяц',replacement);metric('monthly_saving','Экономия за месяц',taxi-replacement);metric('saving','Экономия за заданный срок',(taxi-replacement)*BigInt(input.months));
+  metric('before','Такси за месяц',taxi,'money',true);metric('after','Проездной и оставшееся такси за месяц',replacement,'money',true);metric('monthly_saving','Экономия за месяц',taxi-replacement);metric('saving','Экономия за заданный срок',(taxi-replacement)*BigInt(input.months),'money',true);
   result.assumptions.push('Проездной, остаточные поездки на такси и срок заданы пользователем. Периоды одинаковые, заменяемые расходы не суммируются с исходными. Неизвестные поездки и тарифы не восстановлены.');
  }else if(input.kind==='savings_alternatives'){
   const base=money(input.baseRubles),percents=[money(input.percentA),money(input.percentB),money(input.percentC)];
@@ -101,8 +104,8 @@ export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{money:(
   result.title='Три независимых варианта экономии';
   metric('base','Одна и та же исходная сумма',base);
   for(const [i,p] of percents.entries()){
-   const saving=round(base*p,10000n);metric('percent_'+(i+1),'Сокращение, вариант '+(i+1),p,'percent');
-   metric('saving_'+(i+1),'Экономия, вариант '+(i+1),saving);metric('remaining_'+(i+1),'Оставшиеся расходы, вариант '+(i+1),base-saving);
+   const numerator=base*p,saving=round(numerator,10000n),exact=numerator%10000n===0n;metric('percent_'+(i+1),'Сокращение, вариант '+(i+1),p,'percent');
+   metric('saving_'+(i+1),'Экономия, вариант '+(i+1),saving,'money',exact);metric('remaining_'+(i+1),'Оставшиеся расходы, вариант '+(i+1),base-saving,'money',exact);
   }
   result.assumptions.push('Все три сценария применяются независимо к одной исходной сумме, не складываются. Округление экономии до копейки; оставшиеся расходы — точная разность. Исходная сумма должна исключать защищённые расходы, которые нельзя сократить.');
  }else if(input.kind==='income_allocation'){
@@ -110,13 +113,13 @@ export function calculateBudgetScenario(input:BudgetScenarioInput,tools:{money:(
   const {flow,assignments,remaining:unallocated,deficit}=allocateStatedCash(income,essential,[reserveTarget,goalTarget]);
   const reserve=assignments[0]!,goal=assignments[1]!;
   result.title='Распределение ежемесячного дохода по приоритетам';
-  metric('cashflow','Денежный поток после обязательств',flow);metric('reserve','В резерв',reserve);metric('goal','На цель',goal);metric('remaining','Нераспределённая сумма',unallocated);
-  metric('deficit','Дефицит обязательных расходов',deficit);metric('reserve_shortfall','Не хватает до взноса в резерв',reserveTarget-reserve);metric('goal_shortfall','Не хватает до взноса на цель',goalTarget-goal);
+  metric('cashflow','Денежный поток после обязательств',flow,'money',true);metric('reserve','В резерв',reserve,'money',true);metric('goal','На цель',goal,'money',true);metric('remaining','Нераспределённая сумма',unallocated,'money',true);
+  metric('deficit','Дефицит обязательных расходов',deficit,'money',true);metric('reserve_shortfall','Не хватает до взноса в резерв',reserveTarget-reserve,'money',true);metric('goal_shortfall','Не хватает до взноса на цель',goalTarget-goal,'money',true);
   result.assumptions.push('Сначала обязательные расходы, затем заданный взнос в резерв, потом цель. Суммы резерв/цель — целевые ежемесячные взносы, не накопленные остатки. При дефиците взносы нулевые. Никаких переводов или сохранения бюджета.');
  }else if(input.kind==='fee_tariff'){
-  const base=money(input.baseRubles),bps=rate(input.percent),fixed=money(input.fixedFeeRubles),actual=money(input.actualFeeRubles),expected=round(base*bps,10000n)+fixed;
+  const base=money(input.baseRubles),bps=rate(input.percent),fixed=money(input.fixedFeeRubles),actual=money(input.actualFeeRubles),numerator=base*bps,expected=round(numerator,10000n)+fixed,exact=numerator%10000n===0n;
   result.title='Сверка комиссии по указанной тарифной формуле';
-  metric('expected','Расчётная комиссия',expected);metric('actual','Указанная фактическая комиссия',actual);metric('difference','Фактическая минус расчётная',actual-expected);
+  metric('expected','Расчётная комиссия',expected,'money',exact);metric('actual','Указанная фактическая комиссия',actual);metric('difference','Фактическая минус расчётная',actual-expected,'money',exact);
   result.assumptions.push('Формула только для одной явно заданной тарифной базы: процент от суммы с округлением до копейки плюс фиксированная комиссия. Льготы, пороги, минимумы, максимумы и дата действия тарифа должны быть проверены отдельно. Разница не доказывает ошибку банка.');
  }else return fail();
  return result;

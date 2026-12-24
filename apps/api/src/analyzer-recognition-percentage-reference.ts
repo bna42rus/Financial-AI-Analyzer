@@ -1,3 +1,7 @@
+import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
+import {currentSyntheticExactGrant,type SyntheticExactRefGrant} from './analyzer-recognition-deterministic-runtime.ts';
+import {exactProduct,syntheticExactRefDigest} from './analyzer-recognition-exact-output-registry.ts';
+import {issueRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { calculatorRateBasisPoints } from '../../../packages/analyzer/src/calculators.ts';
 import { RecognitionWorkLimit } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -34,6 +38,23 @@ const arithmetic=new Set(['рассчитай','посчитай','вычисл�
 type Proof=Readonly<{status:'proven'; frame:RecognitionSourceFrame; producer:Root; nodes:readonly VerifiedRecognitionNode[];
   semantic:RecognitionSemantic; obligations:readonly Item[]; binding:RecognitionBinding}>;
 const known=new WeakMap<Proof,RecognitionExtractionSource>();
+type SyntheticProduct=NonNullable<ReturnType<typeof exactProduct>>;
+const syntheticEdges=new WeakMap<Proof,{grant:SyntheticExactRefGrant;product:SyntheticProduct;original:Root}>();
+// The whole parent supplies a single closed ordered edge. Its prefix contains
+// no entities, quotations or crossing occurrences, so it can also be separately
+// parsed as a literal financial scenario. Never authorize a bare caller slice.
+function isolatedRoot(s:RecognitionExtractionSource,basis:JsonObject,left:Span,budget:RecognitionWorkBudget){
+ const t=s.evidence.text;if(left.start!==0||left.end>=t.length||left.end>1024||s.evidence.incomplete.length||
+  s.evidence.lexical.some(x=>x.kind==='entity'||x.quoted||x.start<left.end&&x.end>left.end)||
+  s.evidence.syntax.some(x=>x.start<left.end)||s.evidence.numbers.some(x=>x.start<left.end&&x.end>left.end))return null;
+ const prefix=t.slice(0,left.end),r=issueRecognitionExtractionSource({...s.frame,sourceDigest:recognitionDigest(prefix)},prefix,
+  {basisDigest:s.frame.basisDigest,complete:true,entities:[]},budget);if(r.status!=='issued')return null;
+ const old=bindRecognitionCalculatorQuery(r.source,basis,budget);if(old.status!=='proven'||old.node.variant!=='registered'||!old.node.parameters)return null;
+ const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...old.expectedTask,id:pId}]}));
+ const view:Root=freezeRecognitionValue({...old,frame:s.frame,expectedTask:semantic.tasks[0]!,semantic,node:{...old.node,id:pId},
+  obligations:old.obligations.map(x=>({...x,atom:{...x.atom,branch:pId}}))});
+ return {original:old,view};
+}
 type PlanProof=Parameters<typeof compileRecognitionPlan>[1];
 type Frame=Parameters<PlanProof['current']>[0];
 const matchesFrame=(a:RecognitionSourceFrame,b:RecognitionSourceFrame)=>a.requestId===b.requestId&&
@@ -137,7 +158,7 @@ function sectionSurface(source:RecognitionExtractionSource,budget:RecognitionWor
  * A sequence marker establishes order, never a data edge by itself. A bare
  * “от полученной суммы” is ambiguous for e.g. a deposit with multiple outputs.
  * No lookup in chat history, coercion of monthly payments, or implicit Ref. */
-export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget){
+export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,grant?:SyntheticExactRefGrant){
   if(!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
     typeof basis.accessRevision!=='string'||!basis.accessRevision||typeof basis.dataRevision!=='string'||!basis.dataRevision)
     return unresolved('unavailable_reference_frame');
@@ -146,18 +167,19 @@ export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractio
     const spans=e.syntax.length?sectionSurface(source,budget):sequenceSurface(source,budget);
     if(spans.status!=='spans')return spans;
     const {left,action,from,order:m,outSpan,valueSpan}=spans;
-    const producer=bindRecognitionCalculatorQuery(source,basis,budget,{...left,id:pId});
-    if(producer.status!=='proven'||!['deposit','loan'].includes(producer.node.operation??''))return unresolved('unproved_producer');
-    const outputs=e.lexical.filter(x=>!x.quoted&&x.kind==='output'&&x.start===outSpan.start&&x.end===outSpan.end&&
-      supported.get(x.key)?.owner===producer.node.operation);
-    if(outputs.length!==1)return unresolved('unknown_or_ambiguous_named_output');
-    // The full output cell is forced by the literal relation and a unique
-    // registered output of the proved producer. Only proper submatches in
-    // that exact typed cell are annotation, never authorization. Outside,
-    // crossing and exact-equal references can express genuine user scope.
-    if(e.lexical.some(x=>x.kind==='entity'&&!(spans.annotation&&isStrictRecognitionMoneyOutputAnnotation(x,outSpan))))
+    const legacy=bindRecognitionCalculatorQuery(source,basis,budget,{...left,id:pId});
+    const old=legacy.status==='proven'&&['deposit','loan'].includes(legacy.node.operation??'')?legacy:null;
+    const scoped=!old&&grant&&currentSyntheticExactGrant(grant,basis.ownerId)&&spans.style==='section'&&basis.globalScope==='unfiltered'&&
+      basis.checkpointHead===null&&basis.checkpointMac===null&&!Object.keys(basis).some(k=>k.startsWith('clarification'))?isolatedRoot(source,basis,left,budget):null;
+    const producer=old??scoped?.view;if(!producer)return unresolved('unproved_producer');
+    const outputs=old?e.lexical.filter(x=>!x.quoted&&x.kind==='output'&&x.start===outSpan.start&&x.end===outSpan.end&&
+      supported.get(x.key)?.owner===producer.node.operation):[];
+    const fresh=scoped?exactProduct(producer.node.operation??'',t.slice(outSpan.start,outSpan.end)):undefined;
+    const caseOf=fresh??(outputs.length===1?supported.get(outputs[0]!.key):undefined);
+    if(!caseOf)return unresolved('unknown_or_ambiguous_named_output');
+    if(e.lexical.some(x=>x.kind==='entity'&&!(old&&spans.annotation&&isStrictRecognitionMoneyOutputAnnotation(x,outSpan))))
       return unresolved('ambiguous_reference_source');
-    const output=outputs[0]!.key,caseOf=supported.get(output)!;
+    const output=caseOf.output;
     const percent=proposeRecognitionScalarAt(source,{frame:source.frame,executionKey:rateKey,variant:'registered',path:[rateRole],mode:'hypothesis'},budget,valueSpan);
     if(percent.status!=='scalar_proposal')return unresolved('unproved_percentage');
     // The slot codec checks the wire type; call the existing native scalar
@@ -172,7 +194,7 @@ export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractio
     const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[producer.expectedTask,consumer]}));
     const node:VerifiedRecognitionNode={...consumer,variant:'registered',visible:true,proof:'true'};
     const binding:RecognitionBinding={consumer:cId,producer:pId,output,path:['inputs',destination],proof:{
-      version:'same-turn-finite-percentage/1',sourceDigest:source.frame.sourceDigest,basisDigest:source.frame.basisDigest,
+      version:fresh?'synthetic-exact-output-percentage/1':'same-turn-finite-percentage/1',...(fresh?{manifest:syntheticExactRefDigest,authority:grant!.scope}:{}),sourceDigest:source.frame.sourceDigest,basisDigest:source.frame.basisDigest,
       producerOutput:outSpan,relationship:{start:from.start,end:from.end},sequence:{start:m.start,end:m.end},unit:'RUB',flow:caseOf.flow,
       ...(spans.style==='section'?{section:1}:{}),
     }};
@@ -194,7 +216,7 @@ export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractio
     if(compareRecognitionCoverage({original:t,obligations:obs,claims,origins:[],issues:[],hard,grammarComplete:true,
       model:false,readOnlyInterpretation:true,materialAlternative:false},budget).proof!=='true')return unresolved('unproved_dependency');
     const witness:Proof=freezeRecognitionValue({status:'proven',frame:source.frame,producer,nodes:[producer.node,node],semantic,
-      binding,obligations:[...producer.obligations,...obs]});known.set(witness,source);return witness;
+      binding,obligations:[...producer.obligations,...obs]});known.set(witness,source);if(scoped&&fresh&&grant)syntheticEdges.set(witness,{grant,product:fresh,original:scoped.original});return witness;
   }catch(error){if(error instanceof RecognitionWorkLimit)return unresolved('work_limit');
     if(error instanceof TypeError&&error.message==='ANALYZER_SEMANTIC_SCHEMA_INVALID')return unresolved('invalid_semantic');
     throw error;}
@@ -210,10 +232,10 @@ type Fact=Parameters<RecognitionPlanPorts['verifyOutput']>[0];
 export function recognitionMoneyResultPercentagePorts(witness:Proof):Combined{
   const source=known.get(witness);
   if(!source||!isIssuedRecognitionExtractionSource(source))throw new TypeError('ANALYZER_UNISSUED_PERCENTAGE_EDGE');
-  const native=recognitionCalculatorExecutionPorts();
+  const extra=syntheticEdges.get(witness),native=recognitionCalculatorExecutionPorts(undefined,undefined,undefined,extra?witness:undefined);
   const receipts=new WeakMap<SealedRecognitionPlan,Fact>(), verified=new WeakMap<Bound,SealedRecognitionPlan>();
-  const e=witness.binding, product=supported.get(e.output)!;
-  const live=(frame:Frame)=>isIssuedRecognitionExtractionSource(source)&&matchesFrame(frame,witness.frame);
+  const e=witness.binding, product=extra?.product??supported.get(e.output)!;
+  const live=(frame:Frame)=>isIssuedRecognitionExtractionSource(source)&&matchesFrame(frame,witness.frame)&&(!extra||currentSyntheticExactGrant(extra.grant,extra.grant.ownerId));
   const scope=(plan:SealedRecognitionPlan)=>live(plan)&&plan.bindings.length===1&&isDeepStrictEqual(plan.bindings[0],e)&&
     isDeepStrictEqual(plan.nodes,witness.nodes);
   const destinationOK=(descriptor:RecognitionExecution)=>descriptor.key===rateKey&&descriptor.owner==='percentage'&&descriptor.adapter==='calculator';
@@ -238,7 +260,7 @@ export function recognitionMoneyResultPercentagePorts(witness:Proof):Combined{
     ...native,
     async verifyNode(node,descriptor,frame,budget){
       if(!live(frame)||descriptor.adapter!=='calculator'||descriptor.key!==recognitionExecutionKey(node)||
-        !verifyRecognitionCalculatorCandidate(witness.producer,witness.producer.expectedTask,budget))return false;
+        !verifyRecognitionCalculatorCandidate(extra?.original??witness.producer,(extra?.original??witness.producer).expectedTask,budget))return false;
       return witness.nodes.some(n=>isDeepStrictEqual(n,node));
     },
     async verifyBinding(binding,output,consumer,frame){
@@ -251,7 +273,7 @@ export function recognitionMoneyResultPercentagePorts(witness:Proof):Combined{
         const p=fact.provenance,step=plan.plan.steps.find(s=>s.id===e.producer);
         if(!step||result.status!=='ok'||execution.owner!==product.owner||fact.quality!=='exact'||!fact.referenceEligible||
           fact.type!=='money'||fact.role!=='money'||p.unit!=='RUB'||p.encoding!=='minor_integer_string'||
-          p.owner!==product.owner||p.variant!=='registered'||p.locator!==product.locator||p.stepId!==e.producer||
+          (extra&&(p.syntheticExactManifest!==syntheticExactRefDigest||p.syntheticExactAuthority!==extra.grant.scope))||p.owner!==product.owner||p.variant!=='registered'||p.locator!==product.locator||p.stepId!==e.producer||
           p.planDigest!==plan.planDigest||p.basisDigest!==plan.basisDigest||p.registryHash!==plan.registryHash||
           p.inputDigest!==recognitionDigest(step)||!isDeepStrictEqual(p.sourceReceipts,[]))return false;
         receipts.set(plan,fact);
@@ -279,3 +301,13 @@ export function recognitionMoneyResultPercentagePorts(witness:Proof):Combined{
     },
   };
 }
+
+export function syntheticExactSelection(w:Proof,plan:SealedRecognitionPlan,step:JsonObject,selected:ReadonlySet<string>,nSources:number){
+ const e=syntheticEdges.get(w),s=known.get(w);if(!e||!s||!isIssuedRecognitionExtractionSource(s)||!currentSyntheticExactGrant(e.grant,e.grant.ownerId)||
+  !matchesFrame(w.frame,plan)||!isDeepStrictEqual(w.nodes,plan.nodes)||plan.bindings.length!==1||!isDeepStrictEqual(w.binding,plan.bindings[0])||
+  w.binding.proof.version!=='synthetic-exact-output-percentage/1'||w.binding.producer!==pId||w.binding.consumer!==cId||
+  step.id!==pId||nSources!==0||selected.size!==2||!selected.has(recognitionResultKey)||!selected.has(e.product.output)||
+  !isDeepStrictEqual(step,plan.plan.steps.find(x=>x.id===pId))||!isDeepStrictEqual(step.inputs,w.nodes[0]?.parameters))return null;
+ return {product:e.product,authority:e.grant.scope,manifest:syntheticExactRefDigest};
+}
+export type SyntheticExactReferenceWitness=Proof;

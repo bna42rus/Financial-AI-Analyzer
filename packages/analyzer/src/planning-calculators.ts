@@ -1,3 +1,4 @@
+import type {ExactMoneyObserver} from './native-exact-money.ts';
 import {monthlyAccount} from './monthly-account-core.ts';
 import {roundNonnegativeRatio as round} from './calculator-math-core.ts';
 import {monthlyInvestment} from './investment-core.ts';
@@ -67,7 +68,7 @@ export function validateHypotheticalTaxRules(raw:unknown,moneyMinor:(value:strin
  assertClosedSchema(raw,hypotheticalTaxSchema);
  normalizeHypotheticalTaxRates(raw as HypotheticalTaxInput,moneyMinor);
 }
-export function calculatePlanning(raw:PlanningInput,parseMoney:(v:string)=>string):PlanningResult{
+export function calculatePlanning(raw:PlanningInput,parseMoney:(v:string)=>string,observe?:ExactMoneyObserver):PlanningResult{
  assertClosedSchema(raw,{anyOf:planningSchemas});const input=structuredClone(raw),amount=(s:string)=>BigInt(parseMoney(s)),rate=(s:string,max=100000n)=>{const n=amount(s);if(n>max)fail();return n;};
  const r:PlanningResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Финансовый сценарий',metrics:[],rows:[],assumptions:['Использованы введённые условия. Применимость договора, льготы или налоговой нормы к пользователю этим арифметическим расчётом не подтверждается.']},add=(metricId:string|null,label:string,value:bigint,unit:'money'|'percent'='money')=>r.metrics.push({...(metricId?{metricId}:{}),label,value:value.toString(),unit});
  if(input.kind==='investment_change'){
@@ -75,12 +76,12 @@ export function calculatePlanning(raw:PlanningInput,parseMoney:(v:string)=>strin
   r.title='Сценарий изменения стоимости';add(null,'Начальная сумма',initial);add(null,'Изменение стоимости',change,'percent');add(null,'Стоимость до комиссий',gross);add("cost",'Комиссии',fees);add("ending",'Чистая стоимость после издержек',net);add("net_result",'Финансовый результат',net-initial);r.assumptions.push('Процент задан за весь рассматриваемый сценарий, не объявляется годовой доходностью. Рост и падение — условия модели, не прогноз. Налоги не включены. Если комиссии превышают стоимость, разницу потребуется покрыть другими деньгами.');
  }else if(input.kind==='tax_by_rules'){
   const {income,exemption,base,bands}=normalizeHypotheticalTaxRates(input,parseMoney);
-  let remaining=base,tax=0n;
+  let remaining=base,tax=0n,exact=true;
   for(const {width,rateBasisPoints} of bands){
    const used=width===null||width>remaining?remaining:width;
-   tax+=round(used*rateBasisPoints,10000n);remaining-=used;
+   const numerator=used*rateBasisPoints;if(numerator%10000n!==0n)exact=false;tax+=round(numerator,10000n);remaining-=used;
   }
-if(input.rounding==='ruble')tax=round(tax,100n)*100n;r.title='Налог по заданным правилам';add(null,'Доход',income);add(null,'Заданная необлагаемая сумма',exemption);add(null,'Расчётная база',base);add("tax",'Налог',tax);r.assumptions.push('Пороги ступеней относятся к базе после вычитания заданной необлагаемой суммы. Каждая ступень округляется до копейки; итог '+(input.rounding==='ruble'?'до целого рубля.':'до копейки.')+' Правила, период, статус и право на освобождение должны быть проверены отдельно.');
+if(input.rounding==='ruble'){if(tax%100n!==0n)exact=false;tax=round(tax,100n)*100n;}if(exact)observe?.(input.kind,'tax',tax);r.title='Налог по заданным правилам';add(null,'Доход',income);add(null,'Заданная необлагаемая сумма',exemption);add(null,'Расчётная база',base);add("tax",'Налог',tax);r.assumptions.push('Пороги ступеней относятся к базе после вычитания заданной необлагаемой суммы. Каждая ступень округляется до копейки; итог '+(input.rounding==='ruble'?'до целого рубля.':'до копейки.')+' Правила, период, статус и право на освобождение должны быть проверены отдельно.');
  }else if(input.kind==='insurance_case'){
   const premium=amount(input.premiumRubles),limit=amount(input.insuredLimitRubles),deductible=amount(input.deductibleRubles),loss=amount(input.lossRubles),eligible=input.deductibleKind==='conditional'?(loss>deductible?loss:0n):(loss>deductible?loss-deductible:0n),payout=eligible<limit?eligible:limit;r.title='Страховой сценарий по условиям';add(null,'Убыток в сценарии',loss);add("payout",'Расчётная выплата',payout);add("shortfall",'Непокрытая часть убытка',loss-payout);add(null,'Страховая премия',premium);add("cost",'Общие расходы пользователя',premium+loss-payout);r.assumptions.push('Сценарий предполагает, что событие признано страховым и иных исключений нет. Условная франшиза: при превышении порога франшиза не вычитается. Безусловная — вычитается из каждого убытка. Это не обещание выплаты страховщиком.');
  }else{

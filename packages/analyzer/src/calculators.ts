@@ -1,3 +1,4 @@
+import {nativeExactMoneyCapture,nativeExactMoneyDescriptors,type ExactMoneyObserver} from './native-exact-money.ts';
 import {nativeLoanText,nativeRublesText as rubles,nativeScenarioDisplayMetrics,nativeScenarioMetricsText} from './native-calculation-text.ts';
 import {monthlyAccount} from './monthly-account-core.ts';
 import {amortizingDebt,annuityPayment} from './debt-fixed-core.ts';
@@ -114,7 +115,14 @@ function parseCalculatorInputInternal(raw:unknown,options?:{relatedDepositSchedu
 }
 export function calculateFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw);}
 export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
-function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
+/** No display-only owner changes its graph contract by being observed here. */
+export function calculateFinancialWithNativeExactCandidates(raw:unknown){
+ const k=raw&&typeof raw==='object'?(raw as {kind?:unknown}).kind:null;
+ if(typeof k!=='string'||!nativeExactMoneyDescriptors.some(d=>d.owner===k))throw new TypeError('CALCULATOR_EXACT_OWNER_NOT_REGISTERED');
+ const capture=nativeExactMoneyCapture(k),result=calculateFinancialInternal(raw,undefined,capture.observe);
+ return {result,candidates:capture.finish(result.kind)};
+}
+function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true},exact?:ExactMoneyObserver):CalculatorResult{
  // This engine validates schema and arithmetic in one pass.
  if(raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='savings_account_contract')return calculateSavingsAccountContract(raw);
  const kind=raw!==null&&typeof raw==='object'?(raw as {kind?:string}).kind:undefined;
@@ -128,7 +136,7 @@ function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule
  if(isExtendedDecisionKind(parsed.kind))return calculateExtendedDecision(parsed);
  if(isExplicitDecisionKind(parsed.kind))return calculateExplicitDecision(parsed);
  if(parsed.kind==='bond_cashflow'||parsed.kind==='portfolio_cashflow'||parsed.kind==='ru_deposit_tax'||parsed.kind==='bond_risk'||parsed.kind==='ru_securities_tax')return calculateStandaloneInvestment(parsed,calculatorRublesMinor);
- if(!['loan','deposit','real_return'].includes(parsed.kind))return calculateScenario(parsed as ScenarioInput,{money:calculatorRublesMinor,payment:annuityPayment,calculate:input=>calculateFinancial(input) as BasicCalculatorResult});
+ if(!['loan','deposit','real_return'].includes(parsed.kind))return calculateScenario(parsed as ScenarioInput,{money:calculatorRublesMinor,payment:annuityPayment,exact,calculate:input=>calculateFinancial(input) as BasicCalculatorResult});
  const input=parsed as BasicCalculatorInput;
  if(input.kind==='real_return'){
   const real=realReturnRate(signedPercent(input.netReturnPercent),signedPercent(input.inflationPercent));

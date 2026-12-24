@@ -1,3 +1,4 @@
+import type {ExactMoneyObserver} from './native-exact-money.ts';
 import {monthlyAccount,minimumMonthlyTopUp} from './monthly-account-core.ts';
 import {fixedPaymentDebt} from './debt-fixed-core.ts';
 import type {ExpressionInput} from './next/financial-expression.ts';
@@ -66,10 +67,10 @@ function capacityPrincipal(cap:bigint,bps:bigint,months:number,payment:(p:bigint
  }
  return 0n;
 }
-export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)=>string;payment:(principal:bigint,rate:bigint,months:number)=>bigint;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
+export function calculateScenario(rawInput:ScenarioInput,tools:{exact?:ExactMoneyObserver;money:(v:string)=>string;payment:(principal:bigint,rate:bigint,months:number)=>bigint;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
  if(decisionCalculatorKinds.includes(rawInput.kind))return calculateDecisionScenario(rawInput as DecisionScenarioInput,tools,(cap,bps,n,limit)=>capacityPrincipal(cap,bps,n,tools.payment,limit>maxPrincipal?maxPrincipal:limit));
  if(extraCalculatorKinds.includes(rawInput.kind))return calculateExtraScenario(rawInput as ExtraScenarioInput,tools);
- if(['investment_change','tax_by_rules','insurance_case','savings_schedule'].includes(rawInput.kind))return calculatePlanning(rawInput as PlanningInput,tools.money);
+ if(['investment_change','tax_by_rules','insurance_case','savings_schedule'].includes(rawInput.kind))return calculatePlanning(rawInput as PlanningInput,tools.money,tools.exact);
  const input=rawInput as BaseScenarioInput;
  const amount=(s:string)=>BigInt(tools.money(s)),rate=(s:string)=>{const n=amount(s);if(n>100000n)fail('CALCULATOR_INPUT_INVALID');return n;};
  for(const [key,v]of Object.entries(input))if(typeof v==='string'&&key!=='kind'){amount(v);if(/RatePercent$|^percent$/u.test(key))rate(v);}
