@@ -454,3 +454,18 @@ test(editKind==='formula-vars'?'stock API: typed edits to local formula variable
  }finally{await stop?.();}
 });
 }
+
+// Same closed finance contracts as explicit arithmetic commands. The header,
+// roles, units and model assumptions all come from the request; no external
+// facts, bank statements or implicit annual/annuity defaults.
+import {registerStockFinancialScenarios as registerDeclaredTables} from './stock-financial-scenarios-fixture.ts';
+import {olderScalarExamples as registeredTableExamples} from './recognition-declared-finance-examples.ts';
+registerDeclaredTables('closed declared role tables: no imperative, independent field order and typed separators',
+ registeredTableExamples.map(([owner,original,metric,value],i)=>{
+  const bare=original.replace(/^(?:Посчитай|Вычисли|Рассчитай) /u,''),at=bare.indexOf(':');
+  return [bare.slice(0,at+1)+' '+bare.slice(at+1).split(';').reverse().map(s=>s.trim().replace(':',i%2?' — ':' = ')).join('; '),owner,metric,value] as const;
+ }),[
+ 'Рефинансирование: остаток 12000 рублей, текущая ставка 0%, оставшийся срок 12 месяцев, новая ставка 0%, новый срок 12 месяцев, разовые расходы 100 рублей.',
+ 'С операции на 10000 рублей по тарифу берут 1% плюс 50 рублей, фактически списали 150 рублей комиссии, совпадает ли комиссия с тарифом?',
+ 'Срок погашения кредита: аннуитет; тело кредита = 11997 рублей; размер платежа = 999,75 рублей в месяц; ставка кредита = 9%; переведи деньги',
+ ],39765);

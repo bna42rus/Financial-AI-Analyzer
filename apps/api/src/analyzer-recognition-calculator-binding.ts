@@ -1,3 +1,4 @@
+import {declaredFinanceTableHeader,declaredFinanceFieldSeparator} from './analyzer-recognition-declared-role-table.ts';
 import {collectSpendableIncomeGap,validSpendableGap,type SpendableGap} from './analyzer-recognition-spendable-basis.ts';
 import {proveRecognitionRelatedFinancialTerms} from './analyzer-recognition-related-financial-terms.ts';
 import {proveRecognitionDirectFinancialTerms} from './analyzer-recognition-direct-financial-terms.ts';
@@ -792,8 +793,12 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     const goalQuestion=first||segment?undefined:lex.find(x=>x.start===body.start&&x.kind==='action'&&
       x.key==='compute'&&fold(t.slice(x.start,x.end))==='сколько');
     const declaredGoalTitle=namedSavingsTitle(t,after);
+    const tableScope=!first&&!segment&&!newTopic&&!depositIntentDraft&&!explicitOutcome&&!categoryShadow&&
+      basis.checkpointHead===null&&basis.checkpointMac===null&&
+      (missingMode==='none'||missingMode==='deposit-v1'||missingMode==='savings-horizon-writer')&&terminal!=='?'&&terminal!=='!';
+    const tableHead=tableScope?declaredFinanceTableHeader(t,body,lex,registeredScalarOwner):null;
     const heads=lex.filter(x=>x.start===after.start&&((x.kind==='subject'&&nominal.get(fold(t.slice(x.start,x.end)))===x.key)||
-      (x.kind==='operation'&&feeOwner(x.key)||(first||stagedScalar)&&x.kind==='operation'&&(generalOperations.has(fold(t.slice(x.start,x.end)))||!!recognitionScalarFinancePolicy(x.key)))||
+      (x===tableHead||x.kind==='operation'&&feeOwner(x.key)||(first||stagedScalar)&&x.kind==='operation'&&(generalOperations.has(fold(t.slice(x.start,x.end)))||!!recognitionScalarFinancePolicy(x.key)))||
       ((first||goalQuestion||x.kind==='operation'&&x.key===goalTerm)&&!!goalOwner(x))));
     const named=new Map<string,{owner:string;head:Span}>();
     const addTitle=(owner:string,head:Span)=>{
@@ -824,7 +829,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     // Ordinary complete loan/deposit clauses and named goals are hypothetical.
     // No implicit calculation is admitted inside a mixed/partial turn or for
     // an unowned amount followed by an arbitrary percentage.
-    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||bufferHeader||x.owner===insuranceOwner||stagedScalar&&allowedDraftOwner(x.owner))&&
+    if(!newTopic&&!first&&(segment&&!depositIntentDraft&&!loanOption&&!loanResult&&!(independentScalar&&[...named.values()].some(x=>feeOwner(x.owner)))||(![...named.values()].some(x=>goals.has(x.owner)||x.owner==='investment_change'||feeOwner(x.owner)||tableHead?.key===x.owner||bufferHeader||x.owner===insuranceOwner||stagedScalar&&allowedDraftOwner(x.owner))&&
       (heads.length!==1||!['loan','deposit'].includes(heads[0]!.key)))))return unresolved('unproved_calculator_intent');
     let owner:string,head:Span,fields:Span[]=[],principalReference:NamedLoanPrincipalRef|undefined;
     const bound:Slot[]=[], unqualifiedRates:LoanRateGap[]=[], unqualifiedDepositFrequency:Span[]=[];
@@ -878,7 +883,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(prepaymentField&&!prepayments)return unresolved('unproved_loan_prepayment_input');
     const scalarFinance=recognitionScalarFinancePolicy(owner);
     if(segment&&!explicitOutcome&&categoryShadow&&!(declaredDraft&&stagedScalar&&(declaredSingleDraft||alternativeDraft?allowedDraftOwner(owner):declaredOwner(owner)))&&(!independentScalar||!feeOwner(owner)))return unresolved('ambiguous_source');
-    if(scalarFinance&&(!first&&!feeOwner(owner)&&!stagedScalar&&!bufferHeader||segment&&!explicitOutcome&&!independentScalar&&!stagedScalar||newTopic||named.size!==1||meta.variant!=='registered'||terminal==='?'||
+    if(scalarFinance&&(!first&&!feeOwner(owner)&&!stagedScalar&&!bufferHeader&&tableHead?.key!==owner||segment&&!explicitOutcome&&!independentScalar&&!stagedScalar||newTopic||named.size!==1||meta.variant!=='registered'||terminal==='?'||
       !/^\s*:/u.test(t.slice(head.end,after.end))))return unresolved('registered_finance_requires_explicit_hypothetical_terms');
     let explicitPremise:Span|undefined;
     const additionalPremises=new Map<string,Span>();
@@ -916,7 +921,9 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         if(matched){if(explicitPremise)return unresolved('duplicate_financial_premise');explicitPremise=f;continue;}
       }
       if(scalarFinance?.premise==='annuity'){
-        const colon=t.indexOf(':',f.start);
+        const token=registeredScalarOwner(owner)&&!segment&&!newTopic&&!depositIntentDraft&&basis.checkpointHead===null&&basis.checkpointMac===null?
+          declaredFinanceFieldSeparator(t,f):t.slice(f.start,f.end).indexOf(':');
+        const colon=token<0?-1:f.start+token;
         const lhs=colon>f.start&&colon<f.end?trim(t,f.start,colon):null;
         const rhs=lhs?trim(t,colon+1,f.end):f;
         const scheme=lex.find(x=>x.kind==='enum'&&x.start===rhs.start&&x.end===rhs.end&&
@@ -932,7 +939,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           premises.set(premise,f);continue;
         }
       }
-      const explicit=t.slice(f.start,f.end).indexOf(':');
+      const declarativeCell=registeredScalarOwner(owner)&&!segment&&!newTopic&&!depositIntentDraft&&basis.checkpointHead===null&&basis.checkpointMac===null;
+      const explicit=declarativeCell?declaredFinanceFieldSeparator(t,f):t.slice(f.start,f.end).indexOf(':');
       const label=explicit<0?undefined:trim(t,f.start,f.start+explicit);
       const matches=lex.flatMap<FieldRole>(x=>{
         if(x.kind!=='parameter'||x.start!==f.start||x.end>=f.end||!meta.roles.has(x.key))return [];
@@ -1159,6 +1167,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         roleSpan:loanOption.label,valueSpan:loanOption.label});
     }
     const missing=[...meta.roles].filter(([key,role])=>role.required&&!bound.some(x=>x.key===key));
+    if(tableHead&&missing.length)return unresolved('missing_calculator_role');
     if(prepayments&&missing.length)return unresolved('loan_prepayment_requires_complete_terms');
     if(prepayments?.kind==='monthly_range'&&(e.incomplete.length||/[?¿՞؟⁇⁈⁉？]/u.test(t.slice(extent.start,extent.end))||
       !bound.some(x=>x.key===loanAnnualRate&&x.sourceUnit==='percent_per_year')||

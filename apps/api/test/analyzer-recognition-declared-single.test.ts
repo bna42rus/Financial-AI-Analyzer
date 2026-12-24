@@ -65,3 +65,22 @@ test('new singleton permits only exact manual finance wording, not a homonymous 
  for(const text of [source.replace('присоединить проценты к долгу','проценты'),source.replace('присоединить проценты к долгу','присоединить «Проценты» к долгу'),source.replace('0 рублей.','0 рублей; из категории Проценты.')])
   assert.equal(offerStatedCalculatorIntent(src(text,null),base,budget(),true),null);
 });
+test('a fresh registered scalar title and complete independent assignments preserve native values and the original source spans',()=>{
+ for(const [owner,original] of olderScalarExamples){
+  const literal=bindRecognitionCalculatorQuery(extract(original),base,budget());assert.equal(literal.status,'proven');
+  const bare=clause(original),colon=bare.indexOf(':'),head=bare.slice(0,colon+1),fields=bare.slice(colon+1).split(';');
+  for(const joiner of [':',' = ',' — ']){
+   const text=head+' '+[...fields].reverse().map(f=>f.trim().replace(':',joiner)).join('; ');
+   const p=bindRecognitionCalculatorQuery(extract(text),base,budget());
+   assert.equal(p.status,'proven',owner+' '+joiner);assert.equal(p.node.operation,owner);
+   assert.deepEqual(p.node.parameters,literal.node.parameters);assert.deepEqual(p.expectedTask.parameters,literal.expectedTask.parameters);
+   assert.ok(p.obligations.every(o=>o.start>=0&&o.start<o.end&&o.end<=text.length));
+  }
+ }
+ const refinance=clause(olderScalarExamples.find(e=>e[0]==='refinance')![1]);
+ for(const s of [refinance.replace('оба кредита аннуитетные;',''),refinance.replace('0% годовых','2%'),refinance+'; переведи деньги',
+  refinance+'; новая ставка: 0% годовых',refinance.replace('12000 рублей','деньги со счёта'),refinance.replace('12000 рублей','12000 USD'),
+  refinance.replace('12000 рублей','12000 рублей или 9000 рублей'),refinance.replace(':',' или инвестиции:'),refinance+'?']){
+  assert.notEqual(bindRecognitionCalculatorQuery(extract(s),base,budget()).status,'proven',s);
+ }
+});
