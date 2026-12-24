@@ -1,4 +1,5 @@
-import {explicitArithmetic,issueFlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
+import {structuredSourceTerms,type StructuredSourceTerms} from './analyzer-recognition-structured-terms.ts';
+import {explicitArithmetic,issueFlatTermsFrame,structuredTermsOwner,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {registryProposalSelection,proposalRegistryOwner,type RegistrySelection} from './analyzer-recognition-proposal-registry.ts';
 import {isScopedSyntheticProposalSource,isSyntheticProposalSource,proposedHeading,proposalOwners,proposalCandidates,proposalOwner,proposalResponseBound,type ProposalOwner} from './analyzer-recognition-proposal-scope.ts';
 import {feeFormulaCandidate,readFeeFormulaPremiseGap,contractOwner,contractPremiseGap,validContractPremiseGap,contractPremisePrompt,contractPremiseReply,type ContractPremiseGap} from './analyzer-recognition-contract-premise.ts';
@@ -87,6 +88,7 @@ type DepositIntentDraft=Readonly<{owner:IntentOwner;semantic:RecognitionSemantic
 type Proven = Readonly<{status:'proven'; mode:'standalone'; frame:RecognitionSourceFrame; expectedTask:JsonObject;
   semantic:RecognitionSemantic; node:VerifiedRecognitionNode; obligations:readonly Obligation[]}>;
 const issued = new WeakMap<Proven,RecognitionExtractionSource>();
+const structures=new WeakMap<Proven,StructuredSourceTerms>();
 export type RecognitionCalculatorClarification = Readonly<{
   version:'cashneuro-recognition-scalar-gap/1';
   frame:RecognitionSourceFrame;
@@ -534,10 +536,10 @@ function bindExplicitCashSchedule(source:RecognitionExtractionSource,budget:Reco
 /** Full independent scenario only. This branch cannot emit scalar
  * clarification, history context, graph links, or registry reference outputs. */
 function bindExplicitInvestmentCashflow(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,
-  owner:'bond_cashflow'|'portfolio_cashflow'):Proven|null {
+  owner:'bond_cashflow'|'portfolio_cashflow',frame?:FlatTermsFrame):Proven|null {
   const capability=recognitionNativeCalculator(owner)!,id='calculator';
   const prove=owner==='bond_cashflow'?proveExplicitBondCashflowSource:proveExplicitPortfolioCashflowSource;
-  const shape=prove(source,capability.input,budget);
+  const legacy=prove(source,capability.input,budget),shape=legacy??(frame?.owner===owner?prove(source,capability.input,budget,frame):null);
   if(!shape)return null;
   const {parameters}=shape;
   validateRecognitionStandaloneCalculatorInput(capability.key,capability.variant,parameters,budget);
@@ -554,12 +556,17 @@ function bindExplicitInvestmentCashflow(source:RecognitionExtractionSource,budge
   for(const claim of shape.claims)add('parameter',claim.path,claim.value,claim.role,claim.unit,claim.span);
   const node:VerifiedRecognitionNode={id,...capability.leaf,visible:true,variant:capability.variant,proof:'true',parameters,
     requestedOutputs:[recognitionResultKey]};
-  return admitCalculatorSource(source,semantic,node,obligations,budget);
+  return admitCalculatorSource(source,semantic,node,obligations,budget,legacy?undefined:frame);
 }
 
 function admitCalculatorSource(source:RecognitionExtractionSource,semantic:RecognitionSemantic,node:VerifiedRecognitionNode,
-  obligations:readonly Obligation[],budget:RecognitionWorkBudget):Proven|null {
+  obligations:readonly Obligation[],budget:RecognitionWorkBudget,header?:FlatTermsFrame):Proven|null {
   const p:Proven=freezeRecognitionValue({status:'proven',mode:'standalone',frame:source.frame,expectedTask:semantic.tasks[0]!,semantic,node,obligations});
+  if(header){
+    const params=p.expectedTask.parameters;if(!p.node.parameters||!jsonRecord(params)||header.owner!==p.node.operation)return null;
+    const evidence=structuredSourceTerms(source,header,p.node.parameters,params,p.obligations,budget);if(!evidence)return null;
+    structures.set(p,evidence);
+  }
   issued.set(p,source);
   if(!verifyRecognitionCalculatorCandidate(p,p.expectedTask,budget)){issued.delete(p);return null;}
   return p;
@@ -691,18 +698,21 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
         if(proof)return admitCalculatorSource(source,proof.semantic,proof.node,proof.obligations,budget)??unresolved('bonus_goal_coverage_unknown');
       }
       const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
+      const roles=(!extraScope||extraScope.kind==='deposit-frequency-guide')&&!newTopic?issueFlatTermsFrame(source,basis,budget,'current_local'):null;
+      const shape=roles&&structuredTermsOwner(roles.owner)?roles:undefined;
       if(!newTopic&&basis.checkpointHead==null&&basis.checkpointMac==null&&basis.clarificationTargetDigest===undefined&&basis.clarificationProtocol===undefined){
-       const named=proveRecognitionNamedFormula(source,budget)??proveRecognitionDebtStrategies(source,budget)??proveRecognitionManualCalendar(source,budget)??proveRecognitionHistoricalTax(source,budget)??proveRecognitionStatedDepositContract(source,budget)??proveRecognitionDirectFinancialTerms(source,budget)??proveRecognitionRelatedFinancialTerms(source,budget);
+       const oldNamed=proveRecognitionNamedFormula(source,budget)??proveRecognitionDebtStrategies(source,budget)??proveRecognitionManualCalendar(source,budget)??proveRecognitionHistoricalTax(source,budget)??proveRecognitionStatedDepositContract(source,budget)??proveRecognitionDirectFinancialTerms(source,budget)??proveRecognitionRelatedFinancialTerms(source,budget);
+       const named=oldNamed??(shape?.owner==='debt_strategies'?proveRecognitionDebtStrategies(source,budget,shape):
+        shape&&(shape.owner==='deposit_contract_daily'||shape.owner==='deposit_contract_monthly')?proveRecognitionStatedDepositContract(source,budget,shape):null);
        if(named){
         const {leaf,surface,variant:usual}=owners.get(named.owner)!,variant='variant' in named&&(named.variant==='related_deposit_rate_changes'||named.variant==='related_investment_trajectory')?named.variant:usual;
         const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:'semanticParameters' in named?named.semanticParameters:named.parameters}]}));
         return admitCalculatorSource(source,semantic,{id:'calculator',...leaf,visible:true,variant,proof:'true',parameters:named.parameters,
-          requestedOutputs:[recognitionResultKey]},named.obligations,budget)??unresolved('typed_scenario_coverage_unknown');
+          requestedOutputs:[recognitionResultKey]},named.obligations,budget,oldNamed?undefined:shape)??unresolved('typed_scenario_coverage_unknown');
        }
       }
       // The stock local application also asks for the unrelated deposit-frequency guide.
       // Neither this guide nor plain calculation supplies a proposed owner or inherited terms.
-      const roles=(!extraScope||extraScope.kind==='deposit-frequency-guide')&&!newTopic?issueFlatTermsFrame(source,basis,budget):null;
       const allocation=!newTopic?proveRecognitionAllocationSource(source,budget,undefined,roles):null;
       if(allocation){
         const {leaf,surface,variant}=owners.get(allocation.owner)!;
@@ -723,7 +733,8 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           !Object.keys(basis).some(k=>k.startsWith('clarification')||['cashInspectionView','loanScheduleView','depositEdit',
             'sectionChainEdit','sectionChainRestore','savingsTargetEdit','plannedObligationView'].includes(k));
         const goalBudgetSource=freshGoalBudget?proveRecognitionNaturalGoalBudgetSource(source,budget):null;
-        const explicitScenario=goalBudgetSource??proveRecognitionSubstitutionSource(source,budget,roles)??proveRecognitionSavingsAlternativesSource(source,budget);
+        const oldScenario=goalBudgetSource??proveRecognitionSubstitutionSource(source,budget,roles)??proveRecognitionSavingsAlternativesSource(source,budget);
+        const explicitScenario=oldScenario??(shape?.owner==='savings_alternatives'?proveRecognitionSavingsAlternativesSource(source,budget,shape):null);
         if(explicitScenario){
           const {owner,parameters}=explicitScenario;
           const alternatives=owner==='savings_alternatives';
@@ -745,10 +756,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           }
           const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant,proof:'true',parameters,
             requestedOutputs:[recognitionResultKey]};
-          return admitCalculatorSource(source,semantic,node,obligations,budget)??unresolved('calculator_coverage_unknown');
+          return admitCalculatorSource(source,semantic,node,obligations,budget,oldScenario?undefined:shape)??unresolved('calculator_coverage_unknown');
         }
-        const bond=bindExplicitInvestmentCashflow(source,budget,'bond_cashflow');if(bond)return bond;
-        const portfolio=bindExplicitInvestmentCashflow(source,budget,'portfolio_cashflow');if(portfolio)return portfolio;
+        const bond=bindExplicitInvestmentCashflow(source,budget,'bond_cashflow',shape);if(bond)return bond;
+        const portfolio=bindExplicitInvestmentCashflow(source,budget,'portfolio_cashflow',shape);if(portfolio)return portfolio;
       }
     }
     const loanOption=issuedRecognitionLoanComparisonExtent(segment,source);
@@ -2424,6 +2435,7 @@ function verifyCalculatorSourceClaims(actual:JsonObject,obligations:readonly Obl
 }
 export function verifyRecognitionCalculatorCandidate(p:Proven, candidate:JsonObject,budget:RecognitionWorkBudget):boolean {
   const source=issued.get(p);if(!source||!isIssuedRecognitionExtractionSource(source))return false;
+  const complex=structures.get(p);if(complex&&(complex.owner!==p.node.operation||complex.sourceDigest!==source.frame.sourceDigest))return false;
   try{
     const wire=JSON.stringify({tasks:[candidate]});budget.tick(wire.length);
     const actual=decodeRecognitionSemantic(wire).tasks[0]!;

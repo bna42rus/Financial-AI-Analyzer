@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { foldRecognitionText } from './analyzer-recognition-extraction.ts';
 import type { RecognitionExtractionSource } from './analyzer-recognition-extraction-source.ts';
@@ -46,15 +47,16 @@ function slot(input:RegistrySlot,name:string):Slot|null{
  * named roles. A numeric substring inside a time, ratio, malformed amount or
  * arithmetic expression is never evidence for a schedule index or a rate. */
 export function proveExplicitPortfolioCashflowSource(
-  source:RecognitionExtractionSource,input:RegistrySlot,budget:RecognitionWorkBudget,
+  source:RecognitionExtractionSource,input:RegistrySlot,budget:RecognitionWorkBudget,frame?:FlatTermsFrame,
 ){
+  if(frame&&(!hasFlatTermsFrame(source,frame)||frame.owner!=='portfolio_cashflow'))return null;
   const {text,lexical,numbers,incomplete}=source.evidence;
   const colon=text.indexOf(':');
   if(colon<1||colon>70||text.length>1000||input.type!=='object'||incomplete.length)return null;
   // Avoid a second whole-input fold on every non-portfolio calculator.
   const title=foldRecognitionText(text.slice(0,colon)).value.replace(/^(?:посчитай|рассчитай) /u,'');
-  if(!titles.some(t=>t===title))return null;
-  const named=readRecognitionNamedSource(source,titles,labels,budget);
+  if(!frame&&!titles.some(t=>t===title))return null;
+  const named=readRecognitionNamedSource(source,titles,labels,budget,undefined,frame);
   if(!named)return null;
   for(const row of recognitionSlotLayout(input)){
     const name=row.members[0]?.name as keyof typeof labels|undefined;

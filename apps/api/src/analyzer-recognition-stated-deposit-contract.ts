@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -23,10 +24,10 @@ const timing={
 /** Same schedule grammar and registered monetary roles for daily/monthly
  * contracts; anchor semantics differ explicitly. Nothing is joined to a bank
  * tariff, historical term, source account or earlier conversation. */
-export function proveRecognitionStatedDepositContract(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+export function proveRecognitionStatedDepositContract(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,frame?:FlatTermsFrame){
  if(!isIssuedRecognitionExtractionSource(source))return null;
  const e=source.evidence,t=e.text,colon=t.indexOf(':');if(colon<1||t.length>12000||e.incomplete.length||e.syntax.length||/[\p{Cc}\p{Cf}\p{Cs}]/u.test(t))return null;
- const head=trim(t,0,colon),op=e.lexical.find(x=>x.kind==='operation'&&(x.key===monthly||x.key===daily)&&!x.quoted&&x.end===head.end&&
+ const head=trim(t,0,colon),op=frame&&hasFlatTermsFrame(source,frame)&&frame.colon===colon?{key:frame.owner,...frame.operation}:e.lexical.find(x=>x.kind==='operation'&&(x.key===monthly||x.key===daily)&&!x.quoted&&x.end===head.end&&
   /^(?:рассчитай(?:те)?|посчитай(?:те)?|вычисли(?:те)?)?$/u.test(fold(t.slice(head.start,x.start))));
  if(!op||op.key!==monthly&&op.key!==daily)return null;
  const owner=op.key,cap=recognitionNativeCalculator(owner);if(!cap?.displayOnly||cap.surface.operation!=='deposit_projection')return null;

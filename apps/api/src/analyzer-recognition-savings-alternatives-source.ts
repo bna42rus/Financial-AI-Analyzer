@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import { calculatorRublesMinor } from '../../../packages/analyzer/src/calculators.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
@@ -25,22 +26,23 @@ const natural=new RegExp(String.raw`^(сравни(?:те)?) ((?:три|3) (?:н
 /** One common hypothetical base, exactly three independently applied indexed
  * alternatives. Neither feasibility, eligibility of real protected spending,
  * financial advice, category selection nor an instruction to commit follows. */
-export function proveRecognitionSavingsAlternativesSource(source:Source,budget:RecognitionWorkBudget){
+export function proveRecognitionSavingsAlternativesSource(source:Source,budget:RecognitionWorkBudget,frame?:FlatTermsFrame){
   if(!isIssuedRecognitionExtractionSource(source))return null;
   const {text,lexical,syntax,incomplete}=source.evidence;
   if(text.length>500||syntax.length||incomplete.length)return null;
   const prefix=text.slice(0,84);
-  if(!/(?:сценария|варианта)/iu.test(prefix))return null;
+  if(frame&&(!hasFlatTermsFrame(source,frame)||frame.owner!==owner))return null;
+  if(!frame&&!/(?:сценария|варианта)/iu.test(prefix))return null;
   budget.tick(prefix.length);
   const lead=foldRecognitionText(prefix).value;
-  if(!namedLead.test(lead)&&!compareLead.test(lead))return null;
+  if(!frame&&!namedLead.test(lead)&&!compareLead.test(lead))return null;
   const cap=recognitionNativeCalculator(owner);
   if(!cap?.displayOnly||cap.key!==savingsAlternativesLiteral.executionKey||cap.variant!=='registered')return null;
   budget.tick(text.length+lexical.length);
   if(lexical.some(x=>x.kind==='entity'))return null;
   let operation:Span,intent:Span,base:Field,rates:readonly [Field,Field,Field];
-  if(namedLead.test(lead)){
-    const named=readRecognitionNamedSource(source,titles,labels,budget);
+  if(frame||namedLead.test(lead)){
+    const named=readRecognitionNamedSource(source,titles,labels,budget,undefined,frame);
     if(!named||named.fields.size!==4)return null;
     ({operation,intent}=named);
     base=named.fields.get('base')!;

@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {trim,fold,split,type S} from './analyzer-recognition-stated-fields.ts';
 import {isRecognitionCatalogExpenseLabel} from './analyzer-recognition-entity-source.ts';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -19,12 +20,12 @@ const rules={
 /** Two to twelve explicitly enumerated hypothetical debts. Names/ledger selectors
  * never identify debts here. All three cash/rate/payment roles stay in their row;
  * the only shared value is the monthly budget stated for the whole comparison. */
-export function proveRecognitionDebtStrategies(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+export function proveRecognitionDebtStrategies(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,frame?:FlatTermsFrame){
  if(!isIssuedRecognitionExtractionSource(source))return null;
  const {text:t,lexical,syntax,incomplete}=source.evidence,owner='debt_strategies' as const;
  if(t.length>8000||syntax.length||incomplete.length||!lexical.some(x=>x.kind==='operation'&&x.key===owner))return null;
  const colon=t.indexOf(':'),head=trim(t,0,colon);if(colon<1||head.end<=head.start||/[\p{Cf}\p{Cs}\x00-\x1f]/u.test(t))return null;
- const title=lexical.find(x=>x.kind==='operation'&&x.key===owner&&!x.quoted&&x.end===head.end&&x.start>=head.start&&
+ const title=frame&&hasFlatTermsFrame(source,frame)&&frame.colon===colon&&frame.owner===owner?frame.operation:lexical.find(x=>x.kind==='operation'&&x.key===owner&&!x.quoted&&x.end===head.end&&x.start>=head.start&&
   /^(?:посчитай(?:те)?|рассчитай(?:те)?|вычисли(?:те)?|сравни(?:те)?)?$/u.test(fold(t.slice(head.start,x.start))));
  if(!title||lexical.some(x=>x.quoted))return null;
  const shadows=lexical.filter(x=>x.kind==='entity');

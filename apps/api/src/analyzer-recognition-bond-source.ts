@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { recognitionSlotLayout } from './analyzer-recognition-slots.ts';
 import type { RegistrySlot } from './analyzer-recognition-slots.ts';
@@ -29,9 +30,10 @@ const exactRow=/^(\d{4}-\d{2}-\d{2})[ \t\u00a0\u202f]+(.+)$/du;
  * owns exact source offsets and the active registered key. No quotes, IDs,
  * context, rate feeds, periodic/floating coupon or inferred zero. */
 export function proveExplicitBondCashflowSource(
-  source:RecognitionExtractionSource,input:RegistrySlot,budget:RecognitionWorkBudget,
+  source:RecognitionExtractionSource,input:RegistrySlot,budget:RecognitionWorkBudget,frame?:FlatTermsFrame,
 ) {
-  const sourceFields=readRecognitionNamedSource(source,names,labels,budget);
+  if(frame&&(!hasFlatTermsFrame(source,frame)||frame.owner!=='bond_cashflow'))return null;
+  const sourceFields=readRecognitionNamedSource(source,names,labels,budget,undefined,frame);
   if(!sourceFields||input.type!=='object')return null;
   for(const field of recognitionSlotLayout(input)){
     const name=field.members[0]?.name as Field|undefined;
