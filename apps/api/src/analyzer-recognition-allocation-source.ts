@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {readRecognitionIndependentExtent,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
@@ -20,7 +21,7 @@ const same=(a:Span,b:Span)=>a.start===b.start&&a.end===b.end;
 /** A single hypothetical period and explicitly ordered desired amounts. Names
  * in quoted target roles remain literal labels; they do not bind catalog IDs,
  * data, transfers, or an unlimited list. A balance is not a monthly target. */
-export function proveRecognitionAllocationSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,segment?:RecognitionIndependentSegment){
+export function proveRecognitionAllocationSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,segment?:RecognitionIndependentSegment,frame?:FlatTermsFrame|null){
  if(!isIssuedRecognitionExtractionSource(source))return null;
  const view=segment?readRecognitionIndependentExtent(source,segment,budget):source.evidence;
  if(!view)return null;
@@ -28,14 +29,16 @@ export function proveRecognitionAllocationSource(source:RecognitionExtractionSou
  if(t.length>4096||incomplete.length||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(t.slice(extent.start,extent.end)))return null;
  const firstColon=t.indexOf(':',extent.start);if(firstColon<=extent.start||firstColon>=extent.end||firstColon-extent.start>115)return null;
  const originalHead=trim(t,extent.start,firstColon),heading=fold(t.slice(originalHead.start,originalHead.end));
- if(!/распредел/u.test(heading))return null;
+ const scoped=!segment&&frame&&hasFlatTermsFrame(source,frame)&&frame.colon===firstColon&&
+  (frame.owner==='income_allocation'||frame.owner==='salary_allocation')?frame:null;
+ if(!scoped&&!/распредел/u.test(heading))return null;
  try{
   budget.tick(t.length+lexical.length);
   const title=heading.replace(/^(?:рассчитай|посчитай|вычисли) /u,'').replace(/ за (?:один )?месяц$/u,'');
   const opTokens=lexical.filter(l=>!l.quoted&&l.kind==='operation'&&
     (l.key==='priority_allocation'||l.key==='income_allocation'||l.key==='salary_allocation')&&
     fold(t.slice(l.start,l.end))===title&&l.start>=originalHead.start&&l.end<=originalHead.end);
-  const owner:Owner|undefined=title==='распределение по приоритетам'?'priority_allocation':
+  const owner:Owner|undefined=scoped?scoped.owner as Exclude<Owner,'priority_allocation'>:title==='распределение по приоритетам'?'priority_allocation':
     opTokens.length===1?opTokens[0]!.key as Owner:undefined;
   if(!owner)return null;
   const cap=recognitionNativeCalculator(owner);
@@ -46,9 +49,9 @@ export function proveRecognitionAllocationSource(source:RecognitionExtractionSou
    budget.tick();obligations.push({id:extent.id+':allocation:'+obligations.length,...span,atom:{branch:extent.id,owner:cap!.owner,
     kind,path,normalized:v,role,unit,polarity:'positive',scope:'hypothetical'}});
   }
-  note(['action'],'compute',originalHead,'complete_monthly_allocation',null,'intent');
-  note(['subject'],'budget',originalHead,'typed_subject',null,'subject');
-  note(['operation'],family,originalHead,'registry_operation',null,'operation');
+  note(['action'],'compute',scoped?.intent??originalHead,'complete_monthly_allocation',null,'intent');
+  note(['subject'],'budget',scoped?.operation??originalHead,'typed_subject',null,'subject');
+  note(['operation'],family,scoped?.operation??originalHead,'registry_operation',null,'operation');
   const pieces=(s:Span,delimiter:string,max:number):Span[]=>{
     const a:Span[]=[];let last=s.start;
     for(let i=s.start;i<s.end;i++)if(t[i]===delimiter){if(a.length+1>=max)return [];a.push(trim(t,last,i));last=i+1;}

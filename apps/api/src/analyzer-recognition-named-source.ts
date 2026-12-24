@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import { parseMoneyLiteral } from '../../../packages/analyzer/src/money-literals.ts';
 import { dateFact } from '../../../packages/finance-core/src/model.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -40,7 +41,7 @@ const header=/^(?:(посчитай|рассчитай) )?([^:]+): */du;
  * Nested slots get their own local delimiters only inside the chosen field. */
 export function readRecognitionNamedSource<K extends string>(
   source:Source,titles:readonly string[],labels:Readonly<Record<K,string>>,budget:RecognitionWorkBudget,
-  permitsEntityShadows?:(structure:NamedStructure<K>)=>boolean,
+  permitsEntityShadows?:(structure:NamedStructure<K>)=>boolean,frame?:FlatTermsFrame|null,
 ) {
   if(!isIssuedRecognitionExtractionSource(source))return null;
   const {text,lexical,syntax}=source.evidence;
@@ -50,19 +51,24 @@ export function readRecognitionNamedSource<K extends string>(
   const hasEntities=lexical.some(x=>x.kind==='entity');
   if(syntax.length||hasEntities&&!permitsEntityShadows)return null;
   const {value,spans}=foldRecognitionText(text);
-  const title=header.exec(value);
-  if(!title||!titles.includes(title[2]!.trim()))return null;
   const sourceSpan=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
-  const [a,b]=title.indices![2]!;
-  const operation=sourceSpan(a,trimNamedSource(value,a,b).end);
-  const verb=title.indices![1];
-  const intent=verb?sourceSpan(...verb):operation;
+  let operation:Span,intent:Span,bodyStart:number;
+  if(frame){
+    if(!hasFlatTermsFrame(source,frame)||colon!==frame.colon)return null;
+    operation=frame.operation;intent=frame.intent;
+    // Keep absolute UTF-16 offsets: never create or reissue a cropped source.
+    bodyStart=spans.findIndex(s=>s.start>colon);if(bodyStart<0)return null;
+  }else{
+    const title=header.exec(value);if(!title||!titles.includes(title[2]!.trim()))return null;
+    const [a,b]=title.indices![2]!;operation=sourceSpan(a,trimNamedSource(value,a,b).end);
+    const verb=title.indices![1];intent=verb?sourceSpan(...verb):operation;bodyStart=title[0].length;
+  }
   let end=value.length;
   if(/[!?]/u.test(value[end-1]!)||(value[end-1]==='.'&&!lexical.some(x=>x.kind==='unit'&&x.end===spans[end-1]!.end)))
     end=trimNamedSource(value,0,end-1).end;
-  if(end<=title[0].length)return null;
+  if(end<=bodyStart)return null;
   const keys=Object.keys(labels) as K[];
-  const clauses=splitNamedSource(value,{start:title[0].length,end},';',keys.length,budget);
+  const clauses=splitNamedSource(value,{start:bodyStart,end},';',keys.length,budget);
   if(!clauses)return null;
   const fields=new Map<K,{label:Span;rhs:Span}>();
   for(const clause of clauses){

@@ -1,0 +1,33 @@
+import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
+import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
+import {recognitionHasUnfilteredLedgerScope} from './analyzer-recognition-read-contract.ts';
+import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
+import {recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
+
+/** Existing unambiguous compute actions; a bare "покажи" is not arithmetic. */
+const arithmetic=new Set(['рассчитай','посчитай','вычисли','подсчитай','рассчитайте','посчитайте','рассчитать','посчитать','вычислить','подсчитать']);
+export const explicitArithmetic=(s:string)=>arithmetic.has(s);
+const allowed=new Set(['delivery_savings','transit_savings','income_allocation','salary_allocation']);
+type Span=Readonly<{start:number;end:number}>;
+export type FlatTermsFrame=Readonly<{owner:string;operation:Span;intent:Span;colon:number}>;
+const originals=new WeakMap<FlatTermsFrame,RecognitionExtractionSource>();
+export const hasFlatTermsFrame=(s:RecognitionExtractionSource,f:FlatTermsFrame)=>isIssuedRecognitionExtractionSource(s)&&originals.get(f)===s;
+/** A heading grants only an original operand extent, not values, cadence,
+ * priority, data access, a model call, or a runnable calculator. The downstream
+ * whole-body verifier still owns every role and every required relation. */
+export function issueFlatTermsFrame(s:RecognitionExtractionSource,basis:JsonObject,b:RecognitionWorkBudget):FlatTermsFrame|null{
+ if(!isIssuedRecognitionExtractionSource(s)||basis.globalScope!=='unfiltered'||basis.checkpointHead!==null||basis.checkpointMac!==null||
+  basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined)return null;
+ const e=s.evidence,t=e.text,colon=t.indexOf(':');if(colon<3||colon>115||t.length>1024||e.incomplete.length||e.syntax.length||/[\p{Cf}\p{Cs}\x00-\x1f]/u.test(t))return null;
+ b.tick(e.lexical.length+colon);
+ const h=e.lexical.filter(x=>x.end<=colon&&!x.quoted),ops=h.filter(x=>x.kind==='operation'&&recognitionNativeCalculator(x.key));
+ if(ops.length!==1||!allowed.has(ops[0]!.key)||!recognitionHasUnfilteredLedgerScope(basis)||s.frame.basisDigest!==recognitionDigest(basis))return null;
+ const op=ops[0]!,cap=recognitionNativeCalculator(op.key);if(!cap?.displayOnly||cap.variant!=='registered')return null;
+ const actions=h.filter(x=>x.kind==='action'&&(x.end<=op.start||x.start>=op.end));
+ if(actions.length!==1)return null;const a=actions[0]!;
+ if(a.key!=='compute'||!explicitArithmetic(t.slice(a.start,a.end).toLocaleLowerCase('ru')))return null;
+ const [left,right]=a.start<op.start?[a,op]:[op,a];
+ if(t.slice(0,left.start).trim()||!/^\s+$/u.test(t.slice(left.end,right.start))||t.slice(right.end,colon).trim())return null;
+ const frame=Object.freeze({owner:op.key,operation:Object.freeze({start:op.start,end:op.end}),intent:Object.freeze({start:a.start,end:a.end}),colon});
+ originals.set(frame,s);return frame;
+}

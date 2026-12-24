@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import type { RecognitionWorkBudget } from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import { recognitionCalculatorSlot, validateRecognitionStandaloneCalculatorInput } from './analyzer-recognition-calculators.ts';
 import { isRecognitionCatalogExpenseLabel } from './analyzer-recognition-entity-source.ts';
@@ -57,15 +58,16 @@ function proveCount(source:Source,rhs:Span,budget:RecognitionWorkBudget){
 /** Complete original-source hypothetical replacement prices, cadence, and
  * duration. No transaction, personal category inference, frequency history,
  * forecast, available fare or booking comes from this proof. */
-export function proveRecognitionSubstitutionSource(source:Source,budget:RecognitionWorkBudget){
+export function proveRecognitionSubstitutionSource(source:Source,budget:RecognitionWorkBudget,frame?:FlatTermsFrame|null){
   if(!isIssuedRecognitionExtractionSource(source))return null;
   const {text,lexical,syntax,incomplete}=source.evidence;
   if(text.length>maxSource||syntax.length||incomplete.length)return null;
   const originalLead=text.slice(0,78);
-  if(!/(?:достав|такси)/iu.test(originalLead))return null;
+  const scoped=frame&&hasFlatTermsFrame(source,frame)&&(frame.owner==='delivery_savings'||frame.owner==='transit_savings')?frame:null;
+  if(!scoped&&!/(?:достав|такси)/iu.test(originalLead))return null;
   budget.tick(originalLead.length);
   const lead=foldRecognitionText(originalLead).value;
-  const named=namedLead.test(lead);
+  const named=!!scoped||namedLead.test(lead);
   if(!named&&!naturalLead.test(lead))return null;
   budget.tick(text.length+lexical.length);
   // Inspect shadows only after the closed role grammar succeeds; a bare or
@@ -140,10 +142,10 @@ export function proveRecognitionSubstitutionSource(source:Source,budget:Recognit
     return {owner,operation,intent,parameters,claims};
   };
   if(named){
-    const owner:Kind=/^(?:(?:посчитай|рассчитай) )?(?:такси или проездной|замена такси проездным)\s*:/u.test(lead)?'transit_savings':'delivery_savings';
+    const owner:Kind=scoped?scoped.owner as Kind:/^(?:(?:посчитай|рассчитай) )?(?:такси или проездной|замена такси проездным)\s*:/u.test(lead)?'transit_savings':'delivery_savings';
     const spec=families[owner];
     const structure=readRecognitionNamedSource<string>(source,spec.titles,spec.labels,budget,owner==='transit_savings'?
-      ({operation,fields})=>fields.size===4&&onlyTaxiLabel([operation,fields.get('taxi')!.label,fields.get('remaining')!.label]):undefined);
+      ({operation,fields})=>fields.size===4&&onlyTaxiLabel([operation,fields.get('taxi')!.label,fields.get('remaining')!.label]):undefined,scoped);
     return structure&&resultFor(owner,structure.operation,structure.intent,
       new Map([...structure.fields].map(([key,{label,rhs}])=>[key,{role:label,rhs}])),true);
   }

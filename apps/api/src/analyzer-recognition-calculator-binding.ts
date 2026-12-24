@@ -1,3 +1,4 @@
+import {explicitArithmetic,issueFlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {registryProposalSelection,proposalRegistryOwner,type RegistrySelection} from './analyzer-recognition-proposal-registry.ts';
 import {isScopedSyntheticProposalSource,isSyntheticProposalSource,proposedHeading,proposalOwners,proposalCandidates,proposalOwner,proposalResponseBound,type ProposalOwner} from './analyzer-recognition-proposal-scope.ts';
 import {feeFormulaCandidate,readFeeFormulaPremiseGap,contractOwner,contractPremiseGap,validContractPremiseGap,contractPremisePrompt,contractPremiseReply,type ContractPremiseGap} from './analyzer-recognition-contract-premise.ts';
@@ -213,7 +214,6 @@ const hard = {schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:
 // v4 'compute' also includes "compare", "analyze" and "show"; those verbs
 // do not establish the elementary calculation intent. Same for interpreting
 // "place on deposit" as a hypothetical product name or "payment schedule" as a summary.
-const arithmetic = new Set(['рассчитай','посчитай','вычисли','подсчитай','рассчитайте','посчитайте','рассчитать','посчитать','вычислить','подсчитать']);
 const nominal = new Map([['вклад','deposit'],['депозит','deposit'],['срочный вклад','deposit'],
   ['кредит','loan'],['заем','loan'],['займ','loan'],['потребительский кредит','loan']]);
 const generalOperations = new Map([['расчет вклада','deposit'],['расчет кредита','loan'],['процент от суммы','percentage'],['доля от суммы','percentage']]);
@@ -224,7 +224,7 @@ const loanOperations=[...generalOperations].filter(([,owner])=>owner==='loan').m
  * registry atom/owner, safe slots, units, context and which fields are missing. */
 export function possibleRecognitionLoanTermsOpening(text:string){
  const t=fold(text.trimStart()),edge=/^([^\s]+)\s+/u.exec(t);
- const action=edge&&arithmetic.has(edge[1]!)?edge[0].length:0,subject=t.slice(action);
+ const action=edge&&explicitArithmetic(edge[1]!)?edge[0].length:0,subject=t.slice(action);
  return loanNominals.some(title=>subject.startsWith(title))||action>0&&loanOperations.some(title=>subject.startsWith(title));
 }
 // Named hypothetical scenarios must consume the complete independent title
@@ -700,7 +700,10 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           requestedOutputs:[recognitionResultKey]},named.obligations,budget)??unresolved('typed_scenario_coverage_unknown');
        }
       }
-      const allocation=!newTopic?proveRecognitionAllocationSource(source,budget):null;
+      // The stock local application also asks for the unrelated deposit-frequency guide.
+      // Neither this guide nor plain calculation supplies a proposed owner or inherited terms.
+      const roles=(!extraScope||extraScope.kind==='deposit-frequency-guide')&&!newTopic?issueFlatTermsFrame(source,basis,budget):null;
+      const allocation=!newTopic?proveRecognitionAllocationSource(source,budget,undefined,roles):null;
       if(allocation){
         const {leaf,surface,variant}=owners.get(allocation.owner)!;
         const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:allocation.parameters}]}));
@@ -720,7 +723,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
           !Object.keys(basis).some(k=>k.startsWith('clarification')||['cashInspectionView','loanScheduleView','depositEdit',
             'sectionChainEdit','sectionChainRestore','savingsTargetEdit','plannedObligationView'].includes(k));
         const goalBudgetSource=freshGoalBudget?proveRecognitionNaturalGoalBudgetSource(source,budget):null;
-        const explicitScenario=goalBudgetSource??proveRecognitionSubstitutionSource(source,budget)??proveRecognitionSavingsAlternativesSource(source,budget);
+        const explicitScenario=goalBudgetSource??proveRecognitionSubstitutionSource(source,budget,roles)??proveRecognitionSavingsAlternativesSource(source,budget);
         if(explicitScenario){
           const {owner,parameters}=explicitScenario;
           const alternatives=owner==='savings_alternatives';
@@ -783,7 +786,7 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
     if(/[?!]/u.test(terminal??'') || (terminal==='.' && !e.lexical.some(x=>x.kind==='unit'&&x.end===body.end)))
       body=trim(t,body.start,body.end-1);
     const lex=e.lexical.filter(x=>!x.quoted&&x.start>=body.start&&x.end<=body.end);
-    const first=lex.find(x=>x.start===body.start&&x.kind==='action'&&x.key==='compute'&&arithmetic.has(fold(t.slice(x.start,x.end))));
+    const first=lex.find(x=>x.start===body.start&&x.kind==='action'&&x.key==='compute'&&explicitArithmetic(fold(t.slice(x.start,x.end))));
     const after=first?trim(t,first.end,body.end):body;
     if(depositIntentDraft&&first)return unresolved('exact_arithmetic_should_be_local');
     if(explicitOutcome&&!first)return unresolved('outcome_requires_explicit_compute');
@@ -1894,7 +1897,7 @@ export function bindRecognitionPrivateNativeSegment(source:RecognitionExtraction
 // neither a partial input nor a segmented/historical request can use this.
 function retryExplicitNativeOutcome(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,status:ReturnType<typeof bindCalculatorSource>['status'],segment?:Segment){
  if(segment||status!=='unresolved'||!isIssuedRecognitionExtractionSource(source)||!source.evidence.text.includes('?')||
-   !source.evidence.lexical.some(x=>x.kind==='action'&&x.key==='compute'&&!x.quoted&&arithmetic.has(fold(source.evidence.text.slice(x.start,x.end)))))return null;
+   !source.evidence.lexical.some(x=>x.kind==='action'&&x.key==='compute'&&!x.quoted&&explicitArithmetic(fold(source.evidence.text.slice(x.start,x.end)))))return null;
  return bindExplicitNativeOutcome(source,basis,budget);
 }
 export function bindRecognitionCalculatorQuery(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:Segment) {
