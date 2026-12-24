@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionNativeCalculator} from './analyzer-recognition-native-calculators.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
@@ -20,7 +21,7 @@ const rowKeys=['kind','amount','firstDate','certainty','repeat','interval','endD
 const valueFamilies:Readonly<Record<string,string>>={certainty:'obligation.certainty',repeat:'calendar.repeat',dayRule:'calendar.dayRule'};
 /** Read-only hypothetical schedule. Never a lookup/command on the payment
  * plan or account. Names are inert display strings, not identity or provenance. */
-export function proveRecognitionManualCalendar(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+export function proveRecognitionManualCalendar(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,frame?:FlatTermsFrame){
  if(!isIssuedRecognitionExtractionSource(source))return null;
  const e=source.evidence,t=e.text,owner='cashflow_calendar' as const;
  if(!e.lexical.some(x=>x.kind==='operation'&&x.key===owner)||t.length>12000||e.incomplete.length||
@@ -28,7 +29,7 @@ export function proveRecognitionManualCalendar(source:RecognitionExtractionSourc
  const cap=recognitionNativeCalculator(owner);if(!cap?.displayOnly)return null;
  try{
   budget.tick(t.length+e.lexical.length);const colon=t.indexOf(':');if(colon<1)return null;
-  const title=trim(t,0,colon),op=e.lexical.find(x=>x.kind==='operation'&&x.key===owner&&!x.quoted&&x.end===title.end&&
+  const title=trim(t,0,colon),op=frame&&frame.owner===owner&&hasFlatTermsFrame(source,frame)&&frame.colon===colon?{key:frame.owner,...frame.operation}:e.lexical.find(x=>x.kind==='operation'&&x.key===owner&&!x.quoted&&x.end===title.end&&
     /^(?:посчитай(?:те)?|рассчитай(?:те)?|построй(?:те)?)?$/u.test(fold(t.slice(title.start,x.start))));
   if(!op)return null;
   const fields=split(t,trim(t,colon+1,t.length),';',125);if(!fields)return null;

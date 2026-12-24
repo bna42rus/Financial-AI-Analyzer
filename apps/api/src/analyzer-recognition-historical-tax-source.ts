@@ -1,3 +1,4 @@
+import {hasFlatTermsFrame,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {RecognitionWorkLimit,type RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {depositTaxRules} from '../../../packages/analyzer/src/deposit-tax-rules.ts';
 import {securitiesTaxPolicySnapshot} from '../../../packages/analyzer/src/investment-diagnostics.ts';
@@ -17,11 +18,11 @@ const root=new Set(['tax.taxYear','tax.residency','tax.otherAggregateBase']),
  component=new Set(['tax.income','tax.eligibleExpenses','tax.eligibleCarryoverLoss','tax.eligibleDeduction']);
 /** A closed historical period and an explicitly selected immutable policy
  * date, never "now". No query of a person's tax records, bank, or current law. */
-export function proveRecognitionHistoricalTax(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+export function proveRecognitionHistoricalTax(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,frame?:FlatTermsFrame){
  if(!isIssuedRecognitionExtractionSource(source))return null;
  const e=source.evidence,t=e.text,colon=t.indexOf(':');
  if(colon<1||t.length>4000||e.incomplete.length||e.syntax.length||/[\p{Cc}\p{Cf}\p{Cs}]/u.test(t))return null;
- const title=trim(t,0,colon),op=e.lexical.find(x=>x.kind==='operation'&&(x.key===deposit||x.key===securities)&&!x.quoted&&x.end===title.end&&
+ const title=trim(t,0,colon),op=frame&&frame.owner===securities&&hasFlatTermsFrame(source,frame)&&frame.colon===colon?{key:frame.owner,...frame.operation}:e.lexical.find(x=>x.kind==='operation'&&(x.key===deposit||x.key===securities)&&!x.quoted&&x.end===title.end&&
    /^(?:посчитай(?:те)?|рассчитай(?:те)?|оцени(?:те)?)?$/u.test(fold(t.slice(title.start,x.start))));
  if(!op||op.key!==deposit&&op.key!==securities)return null;const owner=op.key,cap=recognitionNativeCalculator(owner);
  if(!cap?.displayOnly)return null;

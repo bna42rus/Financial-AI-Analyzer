@@ -497,8 +497,8 @@ function nominalTerms(source:RecognitionExtractionSource, owner:string, meta:Own
 /** Exact manual scenario only. The original source, not a calendar/ledger
  * read, owns each dated event. Nested claims preserve their source order
  * until the existing native evaluator does the explicit daily aggregation. */
-function bindExplicitCashSchedule(source:RecognitionExtractionSource,budget:RecognitionWorkBudget):Proven|null {
-  const shape=proveExplicitCashScheduleSource(source,budget);
+function bindExplicitCashSchedule(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,header?:FlatTermsFrame):Proven|null {
+  const prior=proveExplicitCashScheduleSource(source,budget),shape=prior??(header?.owner==='cash_schedule'?proveExplicitCashScheduleSource(source,budget,header):null);
   if(!shape)return null;
   const owner='cash_schedule', meta=owners.get(owner)!;
   const id='calculator', opening='calendar.initial', from='calendar.asOf', through='calendar.through', events='calendar.events';
@@ -530,7 +530,7 @@ function bindExplicitCashSchedule(source:RecognitionExtractionSource,budget:Reco
   }
   const node:VerifiedRecognitionNode={id,...meta.leaf,visible:true,variant:meta.variant,proof:'true',parameters,
     requestedOutputs:[recognitionResultKey]};
-  return admitCalculatorSource(source,semantic,node,obligations,budget);
+  return admitCalculatorSource(source,semantic,node,obligations,budget,prior?undefined:header);
 }
 
 /** Full independent scenario only. This branch cannot emit scalar
@@ -690,19 +690,20 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       if(!newTopic&&t.trimEnd().endsWith('?')){
         const percentage=bindPercentageRubResultQuestion(source,basis,budget);if(percentage)return percentage;
       }
+      const roles=(!extraScope||extraScope.kind==='deposit-frequency-guide')&&!newTopic?issueFlatTermsFrame(source,basis,budget,'current_local'):null;
+      const shape=roles&&structuredTermsOwner(roles.owner)?roles:undefined;
       // Independent, fresh whole-source inverse. The scanner owns target, indexed
       // bonus flows, annual cadence and end-of-model-month timing. No cached
       // plan or observed account balance may fill any opening term.
       if(!newTopic&&e.lexical.some(x=>x.kind==='operation'&&x.key==='bonus_goal')){
-        const proof=proveRecognitionBonusGoalSource(source,basis,budget);
-        if(proof)return admitCalculatorSource(source,proof.semantic,proof.node,proof.obligations,budget)??unresolved('bonus_goal_coverage_unknown');
+        const prior=proveRecognitionBonusGoalSource(source,basis,budget),proof=prior??(shape?.owner==='bonus_goal'?proveRecognitionBonusGoalSource(source,basis,budget,undefined,shape):null);
+        if(proof)return admitCalculatorSource(source,proof.semantic,proof.node,proof.obligations,budget,prior?undefined:shape)??unresolved('bonus_goal_coverage_unknown');
       }
-      const schedule=bindExplicitCashSchedule(source,budget);if(schedule)return schedule;
-      const roles=(!extraScope||extraScope.kind==='deposit-frequency-guide')&&!newTopic?issueFlatTermsFrame(source,basis,budget,'current_local'):null;
-      const shape=roles&&structuredTermsOwner(roles.owner)?roles:undefined;
+      const schedule=bindExplicitCashSchedule(source,budget,shape);if(schedule)return schedule;
       if(!newTopic&&basis.checkpointHead==null&&basis.checkpointMac==null&&basis.clarificationTargetDigest===undefined&&basis.clarificationProtocol===undefined){
        const oldNamed=proveRecognitionNamedFormula(source,budget)??proveRecognitionDebtStrategies(source,budget)??proveRecognitionManualCalendar(source,budget)??proveRecognitionHistoricalTax(source,budget)??proveRecognitionStatedDepositContract(source,budget)??proveRecognitionDirectFinancialTerms(source,budget)??proveRecognitionRelatedFinancialTerms(source,budget);
-       const named=oldNamed??(shape?.owner==='debt_strategies'?proveRecognitionDebtStrategies(source,budget,shape):
+       const named=oldNamed??(shape?.owner==='cashflow_calendar'?proveRecognitionManualCalendar(source,budget,shape):
+        shape?.owner==='ru_securities_tax'?proveRecognitionHistoricalTax(source,budget,shape):shape?.owner==='debt_strategies'?proveRecognitionDebtStrategies(source,budget,shape):
         shape&&(shape.owner==='deposit_contract_daily'||shape.owner==='deposit_contract_monthly')?proveRecognitionStatedDepositContract(source,budget,shape):null);
        if(named){
         const {leaf,surface,variant:usual}=owners.get(named.owner)!,variant='variant' in named&&(named.variant==='related_deposit_rate_changes'||named.variant==='related_investment_trajectory')?named.variant:usual;
@@ -713,20 +714,21 @@ function bindCalculatorSource(source:RecognitionExtractionSource,basis:JsonObjec
       }
       // The stock local application also asks for the unrelated deposit-frequency guide.
       // Neither this guide nor plain calculation supplies a proposed owner or inherited terms.
-      const allocation=!newTopic?proveRecognitionAllocationSource(source,budget,undefined,roles):null;
+      const priorAllocation=!newTopic?proveRecognitionAllocationSource(source,budget,undefined,shape?null:roles):null;
+      const allocation=priorAllocation??(shape?.owner==='priority_allocation'?proveRecognitionAllocationSource(source,budget,undefined,shape):null);
       if(allocation){
         const {leaf,surface,variant}=owners.get(allocation.owner)!;
         const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:allocation.parameters}]}));
         return admitCalculatorSource(source,semantic,{id:'calculator',...leaf,visible:true,variant,proof:'true',
-          parameters:allocation.parameters,requestedOutputs:[recognitionResultKey]},allocation.obligations,budget)??unresolved('calculator_coverage_unknown');
+          parameters:allocation.parameters,requestedOutputs:[recognitionResultKey]},allocation.obligations,budget,priorAllocation?undefined:shape)??unresolved('calculator_coverage_unknown');
       }
-      const tax=proveRecognitionHypotheticalTaxSource(source,budget);
+      const priorTax=proveRecognitionHypotheticalTaxSource(source,budget),tax=priorTax??(shape?.owner==='tax_by_rules'?proveRecognitionHypotheticalTaxSource(source,budget,shape):null);
       if(tax){
         const {leaf,surface,variant}=owners.get('tax_by_rules')!;
         const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{...surface,parameters:tax.semanticParameters}]}));
         const node:VerifiedRecognitionNode={id:'calculator',...leaf,visible:true,variant,proof:'true',
           parameters:tax.parameters,requestedOutputs:[recognitionResultKey]};
-        return admitCalculatorSource(source,semantic,node,tax.obligations,budget)??unresolved('calculator_coverage_unknown');
+        return admitCalculatorSource(source,semantic,node,tax.obligations,budget,priorTax?undefined:shape)??unresolved('calculator_coverage_unknown');
       }
       if(!newTopic){
         const freshGoalBudget=basis.checkpointHead===null&&basis.checkpointMac===null&&

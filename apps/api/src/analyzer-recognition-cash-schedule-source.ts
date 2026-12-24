@@ -1,3 +1,4 @@
+import {structuredBodyStart,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import { parseMoneyLiteral } from '../../../packages/analyzer/src/money-literals.ts';
 import { cashScheduleLexical } from '../../../packages/analyzer/src/next/cash-schedule-lexical.ts';
 import { recognitionExplicitDayAt } from './analyzer-recognition-civil-range.ts';
@@ -31,7 +32,7 @@ const rubles = /^(?:руб(?:ль|ля|лей)?\.?|р\.?|₽)$/u;
 /** Each explicit scalar retains its original UTF-16 span. Manual events
  * must be separately stated; the saved-only heading proves selection without
  * claiming the request contains or proves any saved events. No clock defaults. */
-function proveCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,mode:'manual'|'saved') {
+function proveCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,mode:'manual'|'saved',frame?:FlatTermsFrame) {
   const titles=mode==='manual'?explicitTitles:savedTitles;
   if(!isIssuedRecognitionExtractionSource(source))return null;
   const {text,syntax,lexical,incomplete}=source.evidence;
@@ -39,11 +40,12 @@ function proveCashScheduleSource(source:RecognitionExtractionSource,budget:Recog
   if(text.length>maxText||syntax.length||incomplete.length||colon<1||colon>70)return null;
   budget.tick(colon+1);
   const heading=initialTask.exec(foldRecognitionText(text.slice(0,colon+1)).value);
-  if(!heading||!titles.has(heading[2]!.trimEnd()))return null;
+  if(!frame&&(!heading||!titles.has(heading[2]!.trimEnd())))return null;
   budget.tick(text.length+lexical.length);
   const {value,spans}=foldRecognitionText(text);
   const head=initialTask.exec(value);
-  if(!head||!titles.has(head[2]!.trimEnd())||
+  const bodyAt=frame?structuredBodyStart(source,frame,'cash_schedule',spans):head?.[0].length??-1;
+  if(bodyAt<0||frame&&mode!=='manual'||!frame&&(!head||!titles.has(head[2]!.trimEnd()))||
      lexical.some(x=>x.kind==='entity'))return null;
   const sourceSpan=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
   const trim=(a:number,b:number):Span=>{
@@ -74,18 +76,17 @@ function proveCashScheduleSource(source:RecognitionExtractionSource,budget:Recog
       return minor>=0n&&minor<=1_000_000_000_000_000n?{...span,value:normalized,unit:{start:unit.start,end:unit.end}}:null;
     }catch{return null;}
   };
-  const headStart=head.indices![2]![0], headEnd=trim(headStart,head.indices![2]![1]).end;
-  const operation=sourceSpan(headStart,headEnd);
-  const verb=head.indices![1];
-  const intent=verb?sourceSpan(...verb):operation;
+  const operation=frame?.operation??sourceSpan(head!.indices![2]![0],trim(...head!.indices![2]!).end);
+  const verb=frame?.intent??(head?.indices?.[1]?sourceSpan(...head.indices[1]):undefined);
+  const intent=verb??operation;
   let end=value.length;
   // Do not crop a final stop if it belongs to a ruble abbreviation.
   if(/[!?]/u.test(value[end-1]!)||(value[end-1]==='.'&&!lexical.some(x=>x.kind==='unit'&&x.end===spans[end-1]!.end)))
     end=trim(0,end-1).end;
-  const tail=value.slice(head[0].length,end);
+  const tail=value.slice(bodyAt,end);
   if(!tail)return null;
   const fields=new Map<Field, {label:Span; rhs:Span}>();
-  let cursor=head[0].length;
+  let cursor=bodyAt;
   function assignment(left:number,right:number) {
     const field=trim(left,right), raw=value.slice(field.start,field.end);
     const found=(Object.keys(fieldLabels) as Field[]).flatMap(key=>{
@@ -101,7 +102,7 @@ function proveCashScheduleSource(source:RecognitionExtractionSource,budget:Recog
     return true;
   }
   for(const separator of tail.matchAll(/;|, +/gu)){
-    const index=head[0].length+separator.index;
+    const index=bodyAt+separator.index;
     if(!assignment(cursor,index))return null;
     cursor=index+separator[0].length;
   }
@@ -136,8 +137,8 @@ function proveCashScheduleSource(source:RecognitionExtractionSource,budget:Recog
   return {...closed,events:{label:schedule.label,rows}};
 }
 
-export function proveExplicitCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
-  const proof=proveCashScheduleSource(source,budget,'manual');
+export function proveExplicitCashScheduleSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,frame?:FlatTermsFrame){
+  const proof=proveCashScheduleSource(source,budget,'manual',frame);
   return proof&&'events' in proof?proof:null;
 }
 // Only a candidate source selection and scalar literals. Unlike the native

@@ -30,7 +30,7 @@ export function proveRecognitionAllocationSource(source:RecognitionExtractionSou
  const firstColon=t.indexOf(':',extent.start);if(firstColon<=extent.start||firstColon>=extent.end||firstColon-extent.start>115)return null;
  const originalHead=trim(t,extent.start,firstColon),heading=fold(t.slice(originalHead.start,originalHead.end));
  const scoped=!segment&&frame&&hasFlatTermsFrame(source,frame)&&frame.colon===firstColon&&
-  (frame.owner==='income_allocation'||frame.owner==='salary_allocation')?frame:null;
+  (frame.owner==='income_allocation'||frame.owner==='salary_allocation'||frame.owner==='priority_allocation')?frame:null;
  if(!scoped&&!/распредел/u.test(heading))return null;
  try{
   budget.tick(t.length+lexical.length);
@@ -38,7 +38,7 @@ export function proveRecognitionAllocationSource(source:RecognitionExtractionSou
   const opTokens=lexical.filter(l=>!l.quoted&&l.kind==='operation'&&
     (l.key==='priority_allocation'||l.key==='income_allocation'||l.key==='salary_allocation')&&
     fold(t.slice(l.start,l.end))===title&&l.start>=originalHead.start&&l.end<=originalHead.end);
-  const owner:Owner|undefined=scoped?scoped.owner as Exclude<Owner,'priority_allocation'>:title==='распределение по приоритетам'?'priority_allocation':
+  const owner:Owner|undefined=scoped?scoped.owner as Owner:title==='распределение по приоритетам'?'priority_allocation':
     opTokens.length===1?opTokens[0]!.key as Owner:undefined;
   if(!owner)return null;
   const cap=recognitionNativeCalculator(owner);

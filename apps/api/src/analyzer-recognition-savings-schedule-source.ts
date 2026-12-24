@@ -1,3 +1,4 @@
+import {structuredBodyStart,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {isDeepStrictEqual as same} from 'node:util';
 import {calculatorRateBasisPoints,calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
 import {readRecognitionIndependentExtent,isIssuedRecognitionIndependentSegment,type RecognitionIndependentSegment} from './analyzer-recognition-branch-isolation.ts';
@@ -128,7 +129,7 @@ export function parseRecognitionSavingsScheduleAdditions(source:RecognitionExtra
  * settlement, Ref, omitted opening balance or assumed recurring additions.
  * Only explicit unique month positions inherit the end-of-month header. */
 function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,
- extent?:Span&{id:string}){
+ extent?:Span&{id:string},frame?:FlatTermsFrame){
  const leaf=recognitionLeafSignature(kind),executionKey=recognitionExecutionKey(leaf),surface=kind==='bonus_goal'?recognitionFamilyForOwner(kind)!.signature:leaf;
  if(kind==='bonus_goal'&&(extent&&(!isIssuedRecognitionIndependentSegment(extent,source)||!readRecognitionIndependentExtent(source,extent,budget))||basis.checkpointHead!=null||basis.checkpointMac!=null||Object.keys(basis).some(k=>k.startsWith('clarification'))))return null;
  if(!isIssuedRecognitionExtractionSource(source)||basis.registryVersion!==recognitionWire.registry.version||
@@ -145,10 +146,11 @@ function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSo
     lexical.some(x=>overlaps(x)&&(x.quoted||(x.kind==='entity'||x.entityRef!==undefined)&&
       !(kind==='bonus_goal'&&x.kind==='entity'&&isRecognitionCatalogTypedLabel(source,x,budget,'income')))))return null;
   const folded=foldRecognitionText(clause),{value}=folded,head=(kind==='bonus_goal'?bonusTitle:titles).exec(value);
-  if(!head?.indices?.groups||kind==='bonus_goal'&&(/[?¿՞؟⁇⁈⁉？!]/u.test(value)||!head.indices.groups.verb&&head.groups!.owner!=='ежемесячный взнос с премиями'))return null;
+  if(frame&&(extent||kind!=='bonus_goal')||!frame&&!head?.indices?.groups||kind==='bonus_goal'&&(/[?¿՞؟⁇⁈⁉？!]/u.test(value)||!frame&&!head!.indices!.groups!.verb&&head!.groups!.owner!=='ежемесячный взнос с премиями'))return null;
   const spans=start===0?folded.spans:folded.spans.map(span=>({start:start+span.start,end:start+span.end}));
   const physical=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
-  const owner=physical(...head.indices.groups.owner!);
+  const bodyAt=frame?structuredBodyStart(source,frame,kind,spans):head?.[0].length??-1;if(bodyAt<0)return null;
+  const owner=frame?.operation??physical(...head!.indices!.groups!.owner!);
   if(!lexical.some(x=>x.kind==='operation'&&x.key===leaf.operation&&x.start===owner.start&&x.end===owner.end))return null;
   const trim=(start:number,end:number):Span=>{
    while(start<end&&value[start]===' ')start++;
@@ -157,7 +159,7 @@ function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSo
   };
   let end=value.length;
   if(/[!?]$/u.test(value)||value.endsWith('.')&&!lexical.some(x=>x.kind==='unit'&&x.end===spans[end-1]!.end))end=trim(0,end-1).end;
-  if(end<=head[0].length)return null;
+  if(end<=bodyAt)return null;
   const by=new Map<Role,{label:Span;rhs:Span}>();
   function field(a:number,b:number){
    const {start,end}=trim(a,b),raw=value.slice(start,end);
@@ -168,9 +170,9 @@ function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSo
    by.set(name.role,{label:physical(start,start+name.label.length),rhs:{start:startRhs,end}});
    return true;
   }
-  let at=head[0].length;
+  let at=bodyAt;
   for(const s of value.slice(at,end).matchAll(/;|, +/gu)){
-   const cut=head[0].length+s.index!;
+   const cut=bodyAt+s.index!;
    if(!field(at,cut))return null;
    at=cut+s[0].length;
   }
@@ -214,7 +216,7 @@ function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSo
     'savings.months':term.literal.normalizedValue,...(target?{'savings.target':target.literal.normalizedValue}:{}),'savings.additions':additions};
   const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:[{id,...surface,parameters}]}));
   const node:VerifiedRecognitionNode={id,...leaf,visible:true,variant,proof:'true',parameters,requestedOutputs:[recognitionResultKey]};
-  const intent=head.indices.groups.verb?physical(...head.indices.groups.verb):owner;
+  const intent=frame?.intent??(head?.indices?.groups?.verb?physical(...head.indices.groups.verb):owner);
   const obligations:Obligation[]=[];
   const add=(path:readonly (string|number)[],normalized:JsonValue,span:Span,role:string,unit:string|null=null,
     kind:Obligation['atom']['kind']='parameter',normalization?:Literal['normalization'])=>{
@@ -249,8 +251,8 @@ function proveTimedSource<K extends Owner>(kind:K,source:RecognitionExtractionSo
 
 export const proveRecognitionSavingsScheduleSource=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,extent?:Span&{id:string})=>
  proveTimedSource('savings_schedule',source,basis,budget,extent);
-export const proveRecognitionBonusGoalSource=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:RecognitionIndependentSegment)=>
- proveTimedSource('bonus_goal',source,basis,budget,segment);
+export const proveRecognitionBonusGoalSource=(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,segment?:RecognitionIndependentSegment,frame?:FlatTermsFrame)=>
+ proveTimedSource('bonus_goal',source,basis,budget,segment,frame);
 export function verifyRecognitionSavingsScheduleSource(proof:RecognitionSavingsScheduleSource,source:RecognitionExtractionSource,
  basis:JsonObject,task:JsonObject){
  return proof.mode==='hypothetical_savings_schedule'&&issued.get(proof)===source&&isIssuedRecognitionExtractionSource(source)&&proof.frame.basisDigest===recognitionDigest(basis)&&

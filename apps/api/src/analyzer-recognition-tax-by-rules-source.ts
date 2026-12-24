@@ -1,3 +1,4 @@
+import {structuredBodyStart,type FlatTermsFrame} from './analyzer-recognition-flat-terms-frame.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {validateRecognitionHypotheticalTaxInputs} from './analyzer-recognition-calculators.ts';
@@ -25,6 +26,12 @@ const fields=Object.entries(roleNames).flatMap(([role,labels])=>labels.map(label
 const fieldBoundary=/^(?: *[:=] *| +)/u;
 const bracket=/^до +/u;
 const openBracket=/^(?:остальное|остаток базы|сверх последнего порога)(?=$|[ :—–-])/u;
+// The post-parser representation must recognize exactly the original grammar,
+ // not treat any string at a nullable slot as an unbounded interval.
+export function isTerminalOpenTaxBand(raw:string,index:number,total:number){
+ const value=foldRecognitionText(raw).value,match=openBracket.exec(value);
+ return match?.[0]===value&&index===total-1&&(value!=='сверх последнего порога'||index>0);
+}
 // A tightly attached "-" is part of a number, not a row delimiter.
 const rateSeparator=/^(?: *: *| +[—–-] +| +)(?:(?:ставка налоговой ступени|ставка)(?: *[:=] *| +))?/u;
 const roundOptions=new Map<string,'kopeck'|'ruble'>([['до копеек','kopeck'],['до копейки','kopeck'],
@@ -38,7 +45,7 @@ type TaxRow=Readonly<{cap:Literal|null;capSpan:Span;rate:Literal}>;
  * and each ordered band are completely consumed; no data, laws, tax year,
  * rates, exemption, null or rounding can be guessed. This makes no receipt,
  * database authority, calculation or financial effect. */
-export function proveRecognitionHypotheticalTaxSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget){
+export function proveRecognitionHypotheticalTaxSource(source:RecognitionExtractionSource,budget:RecognitionWorkBudget,frame?:FlatTermsFrame){
  if(!isIssuedRecognitionExtractionSource(source))return null;
  const {text,lexical,syntax,incomplete}=source.evidence;
  if(text.length>4096||syntax.length||incomplete.length||/[\p{Cf}\p{Cs}\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(text))return null;
@@ -48,12 +55,13 @@ export function proveRecognitionHypotheticalTaxSource(source:RecognitionExtracti
   budget.tick(text.length);
   if(lexical.some(x=>x.quoted||x.kind==='entity'||x.entityRef!==undefined))return null;
   const {value,spans}=foldRecognitionText(text),head=headings.exec(value);
-  if(!head?.indices?.groups)return null;
+  const bodyAt=frame?structuredBodyStart(source,frame,owner,spans):head?.[0].length??-1;
+  if(bodyAt<0||!frame&&!head?.indices?.groups)return null;
   const physical=(a:number,b:number):Span=>({start:spans[a]!.start,end:spans[b-1]!.end});
-  const title=physical(...head.indices.groups.title!);
+  const title=frame?.operation??physical(...head!.indices!.groups!.title!);
   const marked=(span:Span,kind:string,key:string)=>lexical.some(x=>x.start===span.start&&x.end===span.end&&x.kind===kind&&x.key===key);
   if(!marked(title,'operation',owner))return null;
-  const verb=head.indices.groups.verb?physical(...head.indices.groups.verb):undefined;
+  const verb=frame?.intent??(head?.indices?.groups?.verb?physical(...head.indices.groups.verb):undefined);
   if(verb&&!marked(verb,'action','compute'))return null;
   const trim=(start:number,end:number):Span=>{
    while(start<end&&value[start]===' ')start++;
@@ -62,7 +70,7 @@ export function proveRecognitionHypotheticalTaxSource(source:RecognitionExtracti
   };
   let end=value.length;
   if(/[!?]$/u.test(value)||value.endsWith('.')&&!lexical.some(x=>x.kind==='unit'&&x.end===spans[end-1]!.end))end=trim(0,end-1).end;
-  if(end<=head[0].length)return null;
+  if(end<=bodyAt)return null;
   const parts=new Map<Field,{label:Span;rhs:Span}>();
   function assign(a:number,b:number){
    const {start,end}=trim(a,b),raw=value.slice(start,end);
@@ -72,9 +80,9 @@ export function proveRecognitionHypotheticalTaxSource(source:RecognitionExtracti
    if(start+at>=end)return false;
    parts.set(name.role,{label:physical(start,start+name.label.length),rhs:{start:start+at,end}});return true;
   }
-  let at=head[0].length;
+  let at=bodyAt;
   for(const d of value.slice(at,end).matchAll(/;|, +/gu)){
-   const cut=head[0].length+d.index!;
+   const cut=bodyAt+d.index!;
    if(!assign(at,cut))return null;
    at=cut+d[0].length;
   }
