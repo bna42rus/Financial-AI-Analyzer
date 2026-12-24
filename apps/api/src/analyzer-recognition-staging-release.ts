@@ -2,6 +2,7 @@
  * database mutation or model permission is issued here. The future staged
  * C10 composition must consume this exact nominal pin and independently
  * verify current owner/session/SQL/sources before activating a route. */
+import {stagedProfileSpecs} from './analyzer-recognition-staging-profile-policy.ts';
 import {createHash,verify,type KeyObject} from 'node:crypto';
 import {isIP} from 'node:net';
 import {isDeepStrictEqual as same} from 'node:util';
@@ -119,16 +120,37 @@ export const stagingLedgerApprovalVersion='cashneuro-recognition-staging-ledger-
 /** Separate explicit release authorization for verified owned ledger totals.
  * The original model-only permit cannot itself activate this scope. The signer
  * is the original independently provisioned operator, not a key in a DTO. */
+function verifiedSupplement(pin:StagingRecognitionReleasePin,payload:string,signature:string,owner:string,limit:number){
+ const r=currentPins.get(pin);if(!r||!r.current()||!r.permit.owners.some(o=>o.id===owner)||
+  typeof payload!=='string'||Buffer.byteLength(payload)>limit||!sha(signature,128)||
+  !verify(null,Buffer.from(payload,'utf8'),r.operatorKey,Buffer.from(signature,'hex')))return null;
+ const raw:unknown=JSON.parse(payload);if(JSON.stringify(raw)!==payload)return null;return {r,raw};
+}
 export function readStagingLedgerApproval(pin:StagingRecognitionReleasePin,payload:string,signature:string,owner:string){
  try{
-  const r=currentPins.get(pin);if(!r||!r.current()||!r.permit.owners.some(o=>o.id===owner)||
-   typeof payload!=='string'||Buffer.byteLength(payload)>2048||!sha(signature,128)||
-   !verify(null,Buffer.from(payload,'utf8'),r.operatorKey,Buffer.from(signature,'hex')))return null;
-  const raw:unknown=JSON.parse(payload);if(JSON.stringify(raw)!==payload)return null;
+  const verified=verifiedSupplement(pin,payload,signature,owner,2048);if(!verified)return null;
+  const {r,raw}=verified;
   const x=fields(raw,['version','releaseBinding','archiveBinding','ownerId','scope','notBefore','expiresAt']);
   if(x.version!==stagingLedgerApprovalVersion||x.releaseBinding!==pin.binding||x.archiveBinding!==r.permit.archiveBinding||x.ownerId!==owner||
    x.scope!=='exact_closed_ledger_total'||!stamp(x.notBefore)||!stamp(x.expiresAt)||Date.parse(x.notBefore)<Date.parse(r.permit.notBefore)||
    Date.parse(x.expiresAt)>Date.parse(r.permit.expiresAt)||Date.parse(x.notBefore)>r.now()||Date.parse(x.expiresAt)<=r.now())return null;
+  return createHash('sha256').update(payload).digest('hex');
+ }catch{return null;}
+}
+/** Operator pre-admission only. The caller must pass the locally compiled
+ * profile name; only the locally compiled specification is authoritative.
+ * This yields no provider, release pin, C09 fact or C10 publication identity. */
+export function verifyStagingPreparationEnvelope(pin:StagingRecognitionReleasePin,payload:string,signature:string,owner:string,
+ feature:keyof typeof stagedProfileSpecs){
+ try{
+  if(!Object.hasOwn(stagedProfileSpecs,feature))return null;const policy=stagedProfileSpecs[feature];
+  const verified=verifiedSupplement(pin,payload,signature,owner,4096);if(!verified)return null;
+  const {r,raw}=verified,x=fields(raw,['version','phase','realm','releaseBinding','artifact','archiveBinding','basePins','ownerId','profile','profilePolicy','notBefore','expiresAt']);
+  if(x.version!=='cashneuro-staging-profile-preparation/1'||x.phase!=='preparation_only_no_activation'||x.realm!==r.permit.realm||
+   x.releaseBinding!==pin.binding||!same(x.artifact,r.permit.release)||x.archiveBinding!==r.permit.archiveBinding||!same(x.basePins,r.permit.pins)||
+   x.ownerId!==owner||x.profile!==policy.profile||!same(x.profilePolicy,policy)||
+   !stamp(x.notBefore)||!stamp(x.expiresAt)||Date.parse(x.notBefore)<Date.parse(r.permit.notBefore)||Date.parse(x.expiresAt)>Date.parse(r.permit.expiresAt)||
+   Date.parse(x.notBefore)>r.now()||Date.parse(x.expiresAt)<=r.now()||Date.parse(x.expiresAt)<=Date.parse(x.notBefore))return null;
   return createHash('sha256').update(payload).digest('hex');
  }catch{return null;}
 }

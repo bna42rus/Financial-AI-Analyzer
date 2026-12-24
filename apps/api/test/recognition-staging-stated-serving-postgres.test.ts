@@ -38,7 +38,8 @@ const reply={action:'compute',subject:'deposit',operation:'deposit_projection',p
 const hidden=privateNativeExamples[0]![1],publicClause=alternativeExamples[0]![1].replace(/^Рассчитай /u,'')+'. Что получится?';
 const cut='; отдельно: ';
 
-test('staged attested ledger, typed native dialogue and private-local pair via stock C10 and SQL, mocked provider, no legacy fallback', {timeout:180000}, async t=>{
+for(const preparationOnly of [false,true])test(preparationOnly?'signed staged profile preparation, stock HTTP/PG and cold authorization, no activation':
+ 'staged attested ledger, typed native dialogue and private-local pair via stock C10 and SQL, mocked provider, no legacy fallback', {timeout:180000}, async t=>{
  const pg=await postgresFixture({name:'finance_staging'});let poolToClose:Pool|undefined;t.after(async()=>{await poolToClose?.end();await pg.close();});
  // This is ONLY a disposable owner-provisioned grant in the freshly created
  // test cluster. The production/runtime role never grants its own privilege.
@@ -137,7 +138,7 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
    assert.throws(()=>install(approval,payload,'0'.repeat(128)));
    install(approval);
   };
-  const server=await createServer(config,undefined,undefined,runtime);return {server,approve,migrate,close:async()=>{try{await server.close();}finally{retireRecognitionStagingApplicationRuntime(runtime);retireRecognitionStagingRelease(pin);}}};}
+  const server=await createServer(config,undefined,undefined,runtime);return {server,runtime,pin,approve,migrate,close:async()=>{try{await server.close();}finally{retireRecognitionStagingApplicationRuntime(runtime);retireRecognitionStagingRelease(pin);}}};}
  let h=await start();try{
   async function post(url:string,payload:object,cookie='',headers:Record<string,string>={}){const r=await h.server.fastify.inject({method:'POST',url,payload,headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{}),...headers}});return {s:r.statusCode,v:r.json(),cookie:r.cookies.map(c=>c.name+'='+c.value).join('; ')};}
   const login=await post('/auth/sign-in/email',{email:owner.email,password}),other=await post('/auth/sign-in/email',{email:foreign.email,password});assert.equal(login.s,200,JSON.stringify(login.v));assert.equal(other.s,200,JSON.stringify(other.v));
@@ -145,6 +146,57 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
   async function fresh(text:string){const chatId=randomUUID(),r=await post('/finance/analyzer-chat',{id:chatId,create:true},cookie);assert.equal(r.s,200,JSON.stringify(r.v));return {id:randomUUID(),chatId,chatEpoch:r.v.chatEpoch,generation,globalRevision:c.v.revision,text};}
   type Turn=Awaited<ReturnType<typeof fresh>>;const go=(q:Turn)=>post('/finance/analyzer-task',q,cookie);
   const ledger=async(q:Turn)=>(await pg.owner.query(`SELECT r.step,r.state,r.usage_state,c.state AS cs,c.quoted_input_tokens,c.quoted_output_tokens,c.settled_atoms::text AS spent,(SELECT count(*)::int FROM commerce.analyzer_usage u WHERE u.user_id=r.user_id AND u.request_id=r.request_id) AS units FROM commerce.analyzer_request r JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step) WHERE r.user_id=$1 AND r.request_id=$2`,[owner.id,q.id])).rows;
+  if(preparationOnly){
+   const {stagedProfileSpecs,stagedPreparationVersion,prepareStagingProfile,readPreparedStagingProfile,previewMinimizedStagingProposal,previewPreparedRefCompatibility,retireStagingProfilePreparation}=
+    await import('../src/analyzer-recognition-staging-profile-preparation.ts');
+   const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
+   const {issueRecognitionExtractionSource}=await import('../src/analyzer-recognition-extraction-source.ts');
+   const envelope=(x:object,key=keys.privateKey)=>{const payload=JSON.stringify(x);return {payload,signature:sign(null,Buffer.from(payload),key).toString('hex')};};
+   const draft=(feature:keyof typeof stagedProfileSpecs)=>({version:stagedPreparationVersion,phase:'preparation_only_no_activation',
+    realm,releaseBinding:h.pin.binding,artifact,basePins:releaseContractPins,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,
+    profile:stagedProfileSpecs[feature].profile,profilePolicy:stagedProfileSpecs[feature],notBefore:freshAt,expiresAt:until});
+   const original=draft('reference'),ref=envelope(original),prop=envelope(draft('proposal'));
+   const alt=generateKeyPairSync('ed25519');let active:typeof ref|null=ref,proposalActive:typeof prop|null=prop;
+   const prepare=(f:'reference'|'proposal',current:()=>typeof ref|null)=>prepareStagingProfile(h.runtime,stagePool,owner.id,f,current);
+   for(const changed of [{...original,ownerId:foreign.id},{...original,releaseBinding:'1'.repeat(64)},
+    {...original,artifact:{...artifact,tree:'0'.repeat(40)}},{...original,archiveBinding:'0'.repeat(64)},
+    {...original,profilePolicy:{...original.profilePolicy,registry:'0'.repeat(64)}},{...original,profilePolicy:{...original.profilePolicy,source:'all_ledger'}},
+    {...original,phase:'serve'},{...original,expiresAt:freshAt},{...original,notBefore:until}]){
+    assert.throws(()=>prepare('reference',()=>envelope(changed)),/PREPARATION_DENIED/);
+   }
+   assert.throws(()=>prepare('reference',()=>envelope(original,alt.privateKey)),/PREPARATION_DENIED/);
+   assert.throws(()=>prepare('reference',()=>prop));assert.throws(()=>prepare('reference',()=>({payload,signature})));
+   for(const changed of [{disclosure:'original'},{maxWeakCalls:2},{budget:'unmetered'}])assert.throws(()=>prepare('proposal',()=>envelope({...draft('proposal'),
+    profilePolicy:{...stagedProfileSpecs.proposal,...changed}})));
+   const a=prepare('reference',()=>active),b=prepare('proposal',()=>proposalActive);
+   const get=(x:typeof a,id=owner.id)=>readPreparedStagingProfile(x,h.runtime,stagePool,id);
+   assert.deepEqual(get(a),{...a,canDispatch:false,canExecute:false,canPublish:false,canReplay:false});assert.equal(get(a,foreign.id),null);
+   assert.equal(get({...a}),null);assert.notEqual(a.namespace,b.namespace);
+   assert.equal(previewPreparedRefCompatibility(a,h.runtime,stagePool,owner.id,'income_allocation.cashflow','financial_expression','formula.variables.value','monthly_money')?.canMaterialize,false);
+   assert.equal(previewPreparedRefCompatibility(a,h.runtime,stagePool,owner.id,'income_allocation.cashflow','financial_expression','formula.variables.value','money'),null);
+   const basis={ownerId:owner.id,registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash,globalRevision:0,globalScope:'unfiltered',globalSnapshotDigest:'a'.repeat(64),checkpointHead:null,checkpointMac:null};
+   const inspect=(q:string)=>{const frame={requestId:randomUUID(),sourceDigest:recognitionDigest(q),basisDigest:recognitionDigest(basis)},budget=()=>recognitionWorkBudget(1000,()=>0,65536);
+    const x=issueRecognitionExtractionSource(frame,q,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());if(x.status!=='issued')return null;
+    return previewMinimizedStagingProposal(b,h.runtime,stagePool,x.source,basis,budget());};
+   const refi='Мне бы понять, что даст рефинансирование: остаток долга: 48123 рублей; текущая ставка: 12% годовых; оставшийся срок: 12 месяцев; новая ставка: 5% годовых; новый срок: 12 месяцев; разовые расходы: 100 рублей';
+   const small=inspect(refi);assert.ok(small);assert.deepEqual(Object.keys(small).sort(),['version','candidates','roles','units'].sort());
+   assert.deepEqual(small,inspect(refi.replace('48123','27900')));assert.ok(!JSON.stringify(small).includes('48123'));assert.ok(!JSON.stringify(small).includes(owner.id));
+   assert.equal(inspect(refi+'; по моей выписке'),null);
+   // Ordinary staged HTTP remains under its existing identity. The sidecar
+   // cannot serve a proposal, add a Ref, inherit a cached C10 result or bill C07.
+   const proof=await fresh('Посчитай 15% от 2847 рублей'),ok=await go(proof);assert.equal(ok.s,200,JSON.stringify(ok.v));
+   assert.equal(ok.v.answer.calculation.metrics.find((m:any)=>m.metricId==='share').value,'42705');assert.deepEqual(await ledger(proof),[]);
+   const blocked=await fresh(refi),out=await go(blocked);assert.ok(out.s!==200||out.v.result.status!=='ok');assert.equal(calls,0);assert.deepEqual(await ledger(blocked),[]);
+   const oldScope=a.namespace;await h.close();h=await start();
+   assert.equal(get(a),null);const cold=prepare('reference',()=>active);assert.equal(cold.namespace,oldScope);assert.equal(get(cold)?.canReplay,false);
+   const repeated=await go(proof);assert.equal(repeated.s,200,JSON.stringify(repeated.v));assert.equal(repeated.v.result.replayed,true);assert.deepEqual(repeated.v.answer,ok.v.answer);
+   active=envelope({...original,expiresAt:new Date(Date.parse(until)-1000).toISOString()});assert.equal(get(cold),null);
+   const replaced=prepare('reference',()=>active);assert.notEqual(replaced.namespace,oldScope);
+   active=null;proposalActive=null;assert.equal(get(replaced),null);await h.close();h=await start();
+   assert.throws(()=>prepare('reference',()=>active));assert.throws(()=>prepare('proposal',()=>proposalActive));
+   retireStagingProfilePreparation(b);assert.equal(get(b),null);assert.equal(calls,0);assert.deepEqual(await ledger(proof),[]);
+   return;
+  }
   const local=await fresh('Посчитай 15% от 2847 рублей'),localHit=await go(local);
   assert.equal(localHit.s,200,JSON.stringify(localHit.v));assert.equal(localHit.v.result.understandingCalls,0);assert.equal(localHit.v.answer.calculation.metrics.find((m:any)=>m.metricId==='share').value,'42705');
   const scalar=await fresh(local.text+cut+'Посчитай 12% от 1275 рублей'),scalarHit=await go(scalar);assert.equal(scalarHit.s,200,JSON.stringify(scalarHit.v));assert.equal(scalarHit.v.result.understandingCalls,0);
