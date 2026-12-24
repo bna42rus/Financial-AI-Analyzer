@@ -1,0 +1,4 @@
+# The only delegation is one root-owned bounded gateway, as a non-root account,
+# with no argv, no environment override, and a second independent input check.
+Defaults:cashneuro-dot-staging env_reset,!setenv
+cashneuro-dot-staging ALL=(codex-staging) NOPASSWD:NOSETENV: /usr/local/sbin/cashneuro-dot-agent ""

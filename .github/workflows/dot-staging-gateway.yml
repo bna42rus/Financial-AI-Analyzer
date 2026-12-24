@@ -1,0 +1,69 @@
+name: CashNeuro staging gateway
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Fixed staging operation
+        required: true
+        default: status
+        type: choice
+        options:
+          - status
+          - preflight
+          - readiness standard_ledger
+          - readiness goal_history
+          - readiness credit_ledger
+          - readiness empty_workspace
+          - release status
+          - release sources
+          - deploy
+          - rollback
+          - release job deploy
+          - release job rollback
+          - offline start
+          - offline status
+          - paid start
+          - paid status
+          - paid pause
+      identifier:
+        description: Exact public SHA; blank for fixed and approved paid checks
+        required: false
+        type: string
+permissions: {}
+concurrency:
+  group: cashneuro-staging-gateway
+  cancel-in-progress: false
+jobs:
+  staging:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bna42rus/Financial-AI-Analyzer'
+    environment: dot-staging-gateway
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the fixed gateway source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Connect ephemeral restricted Tailscale node
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ vars.TS_FEDERATED_CLIENT_ID }}
+          audience: ${{ vars.TS_FEDERATED_AUDIENCE }}
+          tags: tag:cashneuro-dot-ci
+          version: '1.104.4'
+          args: --accept-routes=false --accept-dns=false
+      - name: Dispatch one finite staging operation
+        shell: bash
+        env:
+          DOT_OPERATION: ${{ inputs.operation }}
+          DOT_IDENTIFIER: ${{ inputs.identifier }}
+          DOT_SSH_KEY: ${{ secrets.DOT_STAGING_SSH_KEY }}
+          DOT_KNOWN_HOSTS: ${{ secrets.DOT_STAGING_KNOWN_HOSTS }}
+          DOT_APPROVED_PAID_RUN_ID: ${{ secrets.DOT_APPROVED_PAID_RUN_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I tools/dot-staging-gateway/gateway.py client
