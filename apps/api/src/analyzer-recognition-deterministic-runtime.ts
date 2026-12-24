@@ -1,5 +1,5 @@
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
-import {syntheticExactRefPurpose,syntheticExactRefDigest,pinnedExactRefDigest} from './analyzer-recognition-exact-output-registry.ts';
+import {syntheticExactRefPurpose,syntheticExactRefDigest,pinnedExactRefDigest,syntheticConsumersPurpose,syntheticConsumersDigest,pinnedConsumersDigest} from './analyzer-recognition-exact-output-registry.ts';
 import type {Pool,PoolClient} from 'pg';
 import {isDeepStrictEqual as same} from 'node:util';
 import type {Config} from './types.ts';
@@ -41,23 +41,24 @@ const applicationBindings=new WeakMap<ApplicationBinding,RecognitionDeterministi
 const archivePools=new WeakMap<OperatorStatementArchive,Pool>();
 /** Explicit application composition. No HTTP, environment switch, provider,
  * in-memory calendar, seeded text or task ID can confer statement authority. */
-export async function issueRecognitionApplicationRuntime(config:Config,archive:OperatorStatementArchive,explicit?:Readonly<{purpose:typeof syntheticExactRefPurpose;ownerId:string;manifest:string}>):Promise<RecognitionDeterministicRuntime>{
+export async function issueRecognitionApplicationRuntime(config:Config,archive:OperatorStatementArchive,explicit?:Readonly<{purpose:typeof syntheticExactRefPurpose|typeof syntheticConsumersPurpose;ownerId:string;manifest:string}>):Promise<RecognitionDeterministicRuntime>{
  assertRecognitionLocalComposition(config);
  const {isOperatorStatementArchive,operatorStatementArchiveAllowsOwner,operatorStatementArchiveBinding}=await import('./analyzer-statement-source-archive.ts');
  if(!isOperatorStatementArchive(archive))throw new TypeError('ANALYZER_APPLICATION_ARCHIVE_DENIED');
  const pool=config.pool,database=await verifyRecognitionDeterministicPool(pool);
  const profile=operatorStatementArchiveBinding(archive);
  if(!profile||archivePools.has(archive)&&archivePools.get(archive)!==pool)throw new TypeError('ANALYZER_APPLICATION_ARCHIVE_DENIED');
- if(explicit&&(config.environment!=='test'||explicit.purpose!==syntheticExactRefPurpose||explicit.manifest!==syntheticExactRefDigest||syntheticExactRefDigest!==pinnedExactRefDigest||
+ if(explicit&&(config.environment!=='test'||!(explicit.purpose===syntheticExactRefPurpose&&explicit.manifest===syntheticExactRefDigest&&syntheticExactRefDigest===pinnedExactRefDigest||
+   explicit.purpose===syntheticConsumersPurpose&&explicit.manifest===syntheticConsumersDigest&&syntheticConsumersDigest===pinnedConsumersDigest)||
    !/^synthetic-source-archive-[a-f0-9]{16}$/u.test(explicit.ownerId)||!operatorStatementArchiveAllowsOwner(archive,explicit.ownerId)))throw new TypeError('ANALYZER_EXACT_REFERENCE_OPT_IN_DENIED');
  const artifact=explicit?await (await import('./analyzer-recognition-synthetic-candidate-policy.ts')).inspectSyntheticCandidateArtifact():undefined;
  const binding=Object.freeze({deterministicRecognition:recognitionApplicationVersion,archiveProfile:profile,...(explicit?{syntheticExactRef:recognitionDigest({owner:explicit.ownerId,purpose:explicit.purpose,manifest:explicit.manifest,artifact})}:{})});
  const runtime=Object.freeze({pool,database,version:recognitionApplicationVersion});
  archivePools.set(archive,pool);applications.set(runtime,{archive,binding,live:isOperatorStatementArchive,owner:operatorStatementArchiveAllowsOwner});applicationBindings.set(binding,runtime);active.add(runtime);
- if(explicit){const g=Object.freeze({ownerId:explicit.ownerId,scope:binding.syntheticExactRef!});exactReferenceGrants.set(runtime,g);grantRuntimes.set(g,runtime);}
+ if(explicit){const g=Object.freeze({ownerId:explicit.ownerId,scope:binding.syntheticExactRef!,purpose:explicit.purpose});exactReferenceGrants.set(runtime,g);grantRuntimes.set(g,runtime);}
  return runtime;
 }
-type ExactGrant=Readonly<{ownerId:string;scope:string}>;
+type ExactGrant=Readonly<{ownerId:string;scope:string;purpose:typeof syntheticExactRefPurpose|typeof syntheticConsumersPurpose}>;
 const exactReferenceGrants=new WeakMap<RecognitionDeterministicRuntime,ExactGrant>(),grantRuntimes=new WeakMap<ExactGrant,RecognitionDeterministicRuntime>();
 export function currentSyntheticExactGrant(g:ExactGrant|undefined,owner:unknown){
  const r=g&&grantRuntimes.get(g),a=r&&applications.get(r);return !!r&&!!a&&g!.ownerId===owner&&!!readRecognitionApplicationArchive(r,r.pool)&&a.owner(a.archive,g!.ownerId);

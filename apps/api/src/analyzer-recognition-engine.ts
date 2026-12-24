@@ -1,3 +1,4 @@
+import {syntheticConsumersPurpose} from './analyzer-recognition-exact-output-registry.ts';
 import {unselectedProposalSelection} from './analyzer-recognition-calculator-binding.ts';
 import {potentialContractPremise} from './analyzer-recognition-calculator-binding.ts';
 import {marketProfileRuntimes} from './analyzer-recognition-market-marker.ts';
@@ -135,7 +136,7 @@ type PercentageEditMeaning=import('./analyzer-recognition-percentage-edit.ts').R
 type HistoryDifferenceMeaning=import('./analyzer-recognition-percentage-history.ts').RecognitionHistoryDifference;
 type Meaning = CertifiedCivilComparisonProof | DailyComparisonLeaf | RecognitionSelectedLoanResult | QuarterCoverageProof | HistoryDifferenceMeaning | RecognitionWeekpartLeaf | ZeroBaseProof | SharedPeriodLeaf | PhysicalFlowProof | PurchaseStatProof | DepositEditMeaning | PercentageEditMeaning | SavingsTargetEditMeaning | RecognitionGlossaryProof | RecognitionCalculatorClarificationCompletion | PositiveLedgerProof | LedgerPresentation |
   PositiveCalculatorProof | PositiveFormulaProof | PositiveCreditModes | RecognitionSavingsScheduleSource |
-  (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'calendar_chain' | 'same_turn_reference' | 'ledger_comparison' });
+  (Omit<PositiveCalculatorProof, 'mode'> & { mode: 'section_chain' | 'calendar_chain' | 'synthetic_terminal_reference' | 'same_turn_reference' | 'ledger_comparison' });
 type RegisteredGraphPorts = ReturnType<typeof calendarChainPorts> | ReturnType<typeof recognitionCertifiedCivilComparisonPorts> | ReturnType<typeof recognitionQuarterCoveragePorts> | ReturnType<typeof import('./analyzer-recognition-percentage-history.ts').recognitionPercentageHistoryPorts> | ReturnType<typeof import('./analyzer-recognition-section-chain-ports.ts').recognitionSectionChainPorts> | ReturnType<typeof recognitionMoneyResultPercentagePorts> | ReturnType<typeof recognitionFormulaPorts> |
   ReturnType<typeof recognitionLedgerComparisonPorts> | ReturnType<typeof recognitionCreditModePorts> | ReturnType<typeof recognitionGlossaryPorts>;
 type ObservationScope = Pick<SealedRecognitionPlan, 'requestId' | 'basisDigest' | 'sourceDigest'>;
@@ -510,9 +511,9 @@ function rootAnswer(root: RootOutput, mode: Answer['mode'], proof: Meaning, sing
         (fact.quality==='partial'?'. Полнота выписок не подтверждена.':'. Сверено по известным счетам.') } };
   }
   const native = (proof.mode === 'hypothetical_savings_schedule' || proof.mode === 'savings_target_edit' && singleton ||
-    proof.mode==='section_chain'&&!singleton) && fact.provenance.owner === 'savings_schedule'
+    (proof.mode==='section_chain'||proof.mode==='synthetic_terminal_reference'&&proof.node.id==='t2')&&!singleton) && fact.provenance.owner === 'savings_schedule'
     ? recognitionSavingsScheduleFixtureCapability()
-    : proof.mode==='section_chain'&&fact.provenance.owner===formulaOwner?recognitionSectionFormulaCapability()
+    : (proof.mode==='section_chain'||proof.mode==='synthetic_terminal_reference'&&proof.node.id==='t2'&&!singleton)&&fact.provenance.owner===formulaOwner?recognitionSectionFormulaCapability()
     : proof.mode==='calendar_chain'&&fact.provenance.owner==='cashflow_calendar'&&proof.node.variant===calendarRuntime?recognitionCalendarPresentation
     : typeof fact.provenance.owner === 'string' ? recognitionRelatedCalculator(fact.provenance.owner,proof.node.variant)??recognitionNativeCalculator(fact.provenance.owner) : undefined;
   const formula = fact.provenance.owner === formulaOwner;
@@ -738,6 +739,8 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let zeroBase:ReturnType<typeof bindRecognitionZeroBaseChange>=null;
   let calendarChain:CalendarChain|null=null;
   let sectionChain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null=null;
+  let exactConsumerChain:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain|null=null;
+  let exactConsumerChainCurrent:(()=>boolean)|null=null;
   let sectionChainCurrent:(()=>boolean)|null=null;
   let reference: PositiveReference | null = null;
   let comparison: PositiveComparison | null = null;
@@ -771,7 +774,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
   let savedView: RecognitionSavedViewReceipt | null = null;
   let protectedLedgerView: PreparedProtectedLedgerView | null = null;
   const sourceProofCurrent = () => !!proofs.length && !!source && isIssuedRecognitionExtractionSource(source) &&
-    (!sectionChain || !!sectionChainCurrent?.()) && (!calendarChain || issuedCalendarChain(calendarChain,source)) &&
+    (!sectionChain || !!sectionChainCurrent?.()) && (!exactConsumerChain||!!exactConsumerChainCurrent?.()) && (!calendarChain || issuedCalendarChain(calendarChain,source)) &&
     (!loanComparison || isIssuedRecognitionExplicitLoanComparison(loanComparison,source)) &&
     (!isolatedBranches || isRecognitionIsolatedLocalBranches(isolatedBranches,source)) &&
     (!privateNativeGroup||livePrivateNativeCalculatorGroup(privateNativeGroup,source,context.basis))&&
@@ -1072,7 +1075,18 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           proofs=chain.nodes.map((node,i)=>({status:'proven',mode:'section_chain',frame:chain.source.frame,node,expectedTask:chain.semantic.tasks[i]!,
             semantic:chain.semantic,obligations:chain.obligations.filter(x=>x.atom.branch===node.id)}));
         };
-        if (context.requiresSectionChainContinuation) {
+        const typedModule=!context.requiresSectionChainContinuation&&!continuation&&!segments&&!creditHead&&!freshTopic&&!glossary&&
+          context.syntheticExactRefGrant?.purpose===syntheticConsumersPurpose&&/из\s+раздела\s+[0-9]/iu.test(issuedSource.evidence.text)?
+          await import('./analyzer-recognition-section-chain.ts'):null;
+        const typed=typedModule?.proveRecognitionSectionChain(issuedSource,frame.basis,budget,context.syntheticExactRefGrant);
+        if(typed&&typedModule&&typedModule.liveExactConsumerChain(typed)){
+          // Deliberately not sectionChain: the old edit/restore writer has no
+          // rights over this separately granted, terminal-only two-step graph.
+          exactConsumerChain=typed;exactConsumerChainCurrent=()=>typed.source===source&&typedModule.liveExactConsumerChain(typed);
+          registeredGraphPorts=(await import('./analyzer-recognition-section-chain-ports.ts')).recognitionSectionChainPorts(typed);
+          proofs=typed.nodes.map((node,i)=>({status:'proven',mode:'synthetic_terminal_reference',frame:typed.source.frame,node,expectedTask:typed.semantic.tasks[i]!,
+            semantic:typed.semantic,obligations:typed.obligations.filter(x=>x.atom.branch===node.id)}));
+        }else if (context.requiresSectionChainContinuation) {
           if((runtime.writeSectionChainEdit!==true&&runtime.writeSectionChainRestore!==true)||continuation||creditHead||freshTopic||glossary||segments)return refused();
           const chain=await context.readRecognitionSectionChainEdit(issuedSource,frame.basis,budget);
           if(!chain)return refused();
@@ -1405,7 +1419,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         return branch?.status === (p.node.proof==='model_only'?'interpreted_needs_compilation':'semantic_ready') &&
           isDeepStrictEqual(branch.nodes, [p.node]);
       })) return refused();
-      return { nodes: proofs.map(p => p.node), bindings: calendarChain?.bindings??sectionChain?.links.map(l=>l.binding) ?? comparison?.bindings ?? (reference ? [reference.binding] : []) };
+      return { nodes: proofs.map(p => p.node), bindings: exactConsumerChain?.links.map(l=>l.binding)??calendarChain?.bindings??sectionChain?.links.map(l=>l.binding) ?? comparison?.bindings ?? (reference ? [reference.binding] : []) };
     },
     planProof: {
       current,
@@ -1422,7 +1436,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
             descriptor.adapter === 'purchase_analysis' ||
           !!calendarChain&&node.variant===calendarRuntime&&descriptor.owner==='cashflow_calendar' ||
           !!recognitionNativeCalculatorVariant(descriptor, node.variant) ||
-          !!sectionChain && !!(resolveRecognitionSavingsScheduleFixture(descriptor,node.variant)||resolveRecognitionSectionFormula(descriptor,node.variant)) ||
+          (!!sectionChain||!!exactConsumerChain&&node.id==='t2'&&exactConsumerChainCurrent?.()===true) && !!(resolveRecognitionSavingsScheduleFixture(descriptor,node.variant)||resolveRecognitionSectionFormula(descriptor,node.variant)) ||
           proofs.some(p=>p.node.id===node.id&&(p.mode==='hypothetical_savings_schedule'||p.mode==='savings_target_edit')) &&
             !!savingsSchedulePort?.(descriptor, node.variant) ||
           descriptor.adapter === 'calculator' && node.variant === 'registered' &&

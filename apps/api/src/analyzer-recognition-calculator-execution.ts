@@ -86,7 +86,8 @@ type SectionCalculatorPermit=(step:Parameters<RecognitionPlanPorts['invoke']>[0]
 export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typeof resolveRecognitionSavingsScheduleFixture,
   sectionScope?: Readonly<{witness:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain;permit:SectionCalculatorPermit}>,
   displayLoanScalar?: (stepId:string,output:string,plan:SealedRecognitionPlan)=>boolean,
-  syntheticRef?:import('./analyzer-recognition-percentage-reference.ts').SyntheticExactReferenceWitness): Ports {
+  syntheticRef?:import('./analyzer-recognition-percentage-reference.ts').SyntheticExactReferenceWitness,
+  typedConsumerChain?:import('./analyzer-recognition-section-chain.ts').RecognitionSectionChain): Ports {
   const issued = new WeakMap<SealedRecognitionPlan, Map<string, { inputDigest: string; receipt: Receipt }>>();
   const checked = new WeakMap<Receipt, SealedRecognitionPlan>();
   return {
@@ -100,7 +101,8 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
       const node = plan.nodes.find(candidate => candidate.id === stepId);
       const selected = new Set([...plan.plan.outputs.filter(row => row.ref === stepId).map(row => row.output),
         ...plan.bindings.filter(row => row.producer === stepId).map(row => row.output)]);
-      const release=syntheticRef?(await import('./analyzer-recognition-percentage-reference.ts')).syntheticExactSelection(syntheticRef,plan,step,selected,sources.length):null;
+      const release=syntheticRef?(await import('./analyzer-recognition-percentage-reference.ts')).syntheticExactSelection(syntheticRef,plan,step,selected,sources.length):
+       typedConsumerChain?(await import('./analyzer-recognition-section-chain.ts')).exactChainSelection(typedConsumerChain,plan,step,selected,sources.length):null;
       const inputDigest = recognitionDigest(step);
       const outputs: Record<string, Fact> = {};
       function emit(status: Receipt['status']) {
@@ -131,7 +133,8 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
           (sources.length || selected.size !== 1 || !selected.has(recognitionResultKey)) && !allowedFormula && !release &&
           !(execution.owner==='savings_schedule' && sources.length===1 && selected.has(recognitionResultKey) &&
             selected.size<=2 && [...selected].every(k=>k===recognitionResultKey || k==='savings_schedule.ending') &&
-            sectionScope && (await import('./analyzer-recognition-section-chain.ts')).isIssuedRecognitionSectionChain(sectionScope.witness) &&
+            sectionScope && ((await import('./analyzer-recognition-section-chain.ts')).isIssuedRecognitionSectionChain(sectionScope.witness)||
+            typedConsumerChain===sectionScope.witness&&selected.size===1&&(await import('./analyzer-recognition-section-chain.ts')).liveExactConsumerChain(sectionScope.witness)) &&
             sectionScope.witness.source.frame.requestId===plan.requestId && sectionScope.witness.source.frame.basisDigest===plan.basisDigest &&
             sectionScope.witness.source.frame.sourceDigest===plan.sourceDigest && isDeepStrictEqual(sectionScope.witness.nodes,plan.nodes) &&
             isDeepStrictEqual(sectionScope.witness.links.map(l=>l.binding),plan.bindings) && sectionScope.permit(step,sources,plan,selected)===true)) return unavailable('calculator_output_not_certified');

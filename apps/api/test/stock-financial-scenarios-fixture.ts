@@ -30,16 +30,18 @@ const answer=(r:{status:number;value:Record<string,unknown>},id:string,status:'o
 
 
 type Example=readonly [string,string,string,string,((result:Record<string,unknown>)=>void)?];
-export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39765|39766|39767|39768|39769=39762,syntheticExactRef?:true){
+export function registerStockFinancialScenarios(label:string,rows:readonly Example[],negatives:readonly string[]=[],port:39762|39765|39766|39767|39768|39769=39762,syntheticExactRef?:true|'typed_consumers'){
 test('stock financial sources: '+label,{timeout:100_000},async t=>{
  const h=await setupExactUnifiedArchiveTwoMonthFixture(t,port);
  const {pg,config,ownerCookie,foreignCookie}=h;
  assert.equal(config.baseURL,`http://${host}:${port}`);assert.equal(config.baseURL,config.origin);
  assert.equal(config.assistantProvider,undefined);assert.equal(config.taskProvider,undefined);assert.equal(config.yandexAnalyzer,undefined);
- const start=async(archiveSource= h.provider,activate:boolean=syntheticExactRef===true)=>{
+ const start=async(archiveSource= h.provider,activate:boolean|'percentage_only'=!!syntheticExactRef)=>{
   const archive=recognitionCalendarTrust(archiveSource);assert.ok(isOperatorStatementArchive(archive));
   const registry=activate?await import('../src/analyzer-recognition-exact-output-registry.ts'):null;
-  const runtime=await issueRecognitionApplicationRuntime(config,archive,registry?{ownerId:h.enrollment.scope.ownerId,purpose:registry.syntheticExactRefPurpose,manifest:registry.pinnedExactRefDigest}:undefined);
+  const v2=syntheticExactRef==='typed_consumers'&&activate!=='percentage_only';
+  const runtime=await issueRecognitionApplicationRuntime(config,archive,registry?{ownerId:h.enrollment.scope.ownerId,
+   purpose:v2?registry.syntheticConsumersPurpose:registry.syntheticExactRefPurpose,manifest:v2?registry.pinnedConsumersDigest:registry.pinnedExactRefDigest}:undefined);
   try{
    const stock=await createServer(config,undefined,runtime);
    try{assert.equal(await stock.fastify.listen({host,port}),config.baseURL);}
@@ -96,6 +98,7 @@ test('stock financial sources: '+label,{timeout:100_000},async t=>{
   }
   for(const [text,kind,metric,value,checkOriginal] of rows){
    const body=await fresh(text),reply=await send(paths.task,body);
+   assert.equal(reply.status,200,kind+' #'+(saved.length+1)+': '+String(reply.value.code));
    assert.equal(asRecord(reply.value.result).status,'ok',kind+' synthetic positive #'+(saved.length+1));
    const a=answer(reply,body.id,'ok'),graph=kind.startsWith('graph:');
    if(graph)assert.equal(asArray(asRecord(a.report).sections).length,2);
@@ -118,7 +121,7 @@ test('stock financial sources: '+label,{timeout:100_000},async t=>{
   assert.deepEqual(await finance(),before);
   await stop();stop=undefined;
   if(syntheticExactRef){
-   stop=await start(h.provider,false);const q=saved[0]!.body,state=await send(paths.state,{chatId:q.chatId,search:''});
+   stop=await start(h.provider,syntheticExactRef==='typed_consumers'?'percentage_only':false);const q=saved[0]!.body,state=await send(paths.state,{chatId:q.chatId,search:''});
    if(state.status===200){const c=asArray(state.value.chats).map(asRecord).find(x=>x.id===q.chatId);
     if(c){const m=asArray(c.messages).map(asRecord).find(x=>x.id===q.id);if(m)assert.notEqual(asRecord(m.recognitionDisplay).kind,'current_verified');}}
    const replay=await send(paths.task,q);assert.ok(replay.status!==200||asRecord(replay.value.result).status!=='ok','old ungranted reader');

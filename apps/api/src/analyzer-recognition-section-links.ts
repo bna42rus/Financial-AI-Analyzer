@@ -1,3 +1,5 @@
+import {exactConsumerCase,syntheticConsumersPurpose,syntheticConsumersDigest,type NativeExactOwner} from './analyzer-recognition-exact-output-registry.ts';
+import {currentSyntheticExactGrant,type SyntheticExactRefGrant} from './analyzer-recognition-deterministic-runtime.ts';
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {recognitionExecutionKey,recognitionLeafSignature} from './analyzer-recognition-catalogue.ts';
@@ -11,7 +13,7 @@ import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.t
 import type {RecognitionBinding} from './analyzer-recognition-plan.ts';
 
 type Span=Readonly<{start:number;end:number}>;
-type Section=Span&Readonly<{owner:'deposit'|'loan'|'savings_schedule'|'percentage'|'financial_expression'}>;
+type Section=Span&Readonly<{owner:'deposit'|'loan'|'savings_schedule'|'percentage'|'financial_expression'|NativeExactOwner}>;
 export const recognitionSectionFormulaMoney='financial_expression.formula_money';
 export const recognitionSectionFormulaMonths='financial_expression.formula_months';
 const money={unit:'RUB',type:'money',role:'money',encoding:'minor_integer_string'} as const;
@@ -48,7 +50,7 @@ const trim=(text:string,start:number,end:number)=>{while(start<end&&/\s/u.test(t
  * reference field, its named producer output and typed destination. This proves
  * one dependency, not the existence, completeness or authority of any node. */
 export function proveRecognitionSectionLink(source:RecognitionExtractionSource,sections:readonly Section[],
- consumerIndex:number,cell:Span,budget:RecognitionWorkBudget,variable?:Readonly<{index:number;unit:string}>):Link|null{
+ consumerIndex:number,cell:Span,budget:RecognitionWorkBudget,variable?:Readonly<{index:number;unit:string}>,grant?:SyntheticExactRefGrant):Link|null{
  try{
   if(!isIssuedRecognitionExtractionSource(source)||sections.length<2||sections.length>8||!Number.isInteger(consumerIndex)||
    consumerIndex<1||consumerIndex>=sections.length)return null;
@@ -74,7 +76,12 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
   if(destination&&!(destination.labels as readonly string[]).includes(fold(m.groups!.label!)))return null;
   const out=part('output'),keys=new Set(lexical.filter(x=>x.kind==='output'&&x.start===out.start&&x.end===out.end&&!x.quoted).map(x=>x.key));
   const roleType=formulaUnit==='months'?duration:formulaUnit==='percent'?percent:formulaUnit==='monthly_money'?monthly:money;
-  const candidates=outputs.filter(x=>x.owner===sourceOwner&&keys.has(x.semantic)&&x.unit===roleType.unit&&x.role===roleType.role);if(candidates.length!==1)return null;
+  const proposed=grant?.purpose===syntheticConsumersPurpose&&sections.length===2&&producerIndex===0&&consumerIndex===1&&currentSyntheticExactGrant(grant,grant.ownerId)?
+   exactConsumerCase(sourceOwner,text.slice(out.start,out.end),consumer.owner,destination?.role??'formula.variables.value',formulaUnit??'money'):undefined;
+  const candidates:readonly Output[]=grant?(proposed?[{owner:sourceOwner,wire:proposed.p.output,semantic:proposed.p.output,
+   locator:proposed.p.locator,flow:proposed.p.flow,...(proposed.p.role==='money'?money:monthly)}]:[]):
+   outputs.filter(x=>x.owner===sourceOwner&&keys.has(x.semantic)&&x.unit===roleType.unit&&x.role===roleType.role);
+  if(candidates.length!==1)return null;
   const covered=syntax.filter(x=>x.start<cell.end&&x.end>cell.start);
   if(covered.length!==2||covered[0]!.kind!=='group_open'||covered[1]!.kind!=='group_close'||
     text.slice(covered[0]!.start,covered[0]!.end)!=='('||text.slice(covered[1]!.start,covered[1]!.end)!==')')return null;
@@ -87,7 +94,7 @@ export function proveRecognitionSectionLink(source:RecognitionExtractionSource,s
   if(slot?.role!==role||(!formula&&(slot.type!=='money'||slot.unit!=='RUB')))return null;
   const output=candidates[0]!,occurrence=trim(text,cell.start,cell.end);
   const link:Link=freezeRecognitionValue({binding:{producer:'t'+(producerIndex+1),consumer:'t'+(consumerIndex+1),
-   output:output.wire,path:['inputs',...path],proof:{version:formulaUnit==='monthly_money'||formulaUnit==='percent'?'same-turn-section-rate/1':'same-turn-section-money/1',sourceDigest:source.frame.sourceDigest,
+   output:output.wire,path:['inputs',...path],proof:{...(proposed&&grant?{authority:grant.scope,manifest:syntheticConsumersDigest}:{}),version:proposed?'synthetic-exact-output-consumer/2':formulaUnit==='monthly_money'||formulaUnit==='percent'?'same-turn-section-rate/1':'same-turn-section-money/1',sourceDigest:source.frame.sourceDigest,
     basisDigest:source.frame.basisDigest,sourceSection:producerIndex+1,sourceOutput:out,selector:part('selector'),
     ...(formula?{formulaVariable:variable!.index}:{destinationLabel:part('label')}),unit:output.unit,flow:output.flow}},
    output,destination:role,flow:destination?.flow??(formulaUnit==='months'?'duration':formulaUnit==='percent'?'percentage':formulaUnit==='monthly_money'?'monthly_rate':'once_amount'),producerIndex,consumerIndex,occurrence,outputOccurrence:out,
@@ -102,6 +109,7 @@ export type {Link as RecognitionSectionLink,Section as RecognitionCalculatorSect
  * must first reopen the signed exact parent and prove its complete original DAG. */
 export function inheritRecognitionSectionLink(link:Link,original:RecognitionExtractionSource,current:RecognitionExtractionSource,
  parent:RecognitionCheckpoint,parentPlanDigest:string,label?:RecognitionSectionReportLabel):Link|null{
+ if(link.binding.proof.version==='synthetic-exact-output-consumer/2')return null;
  if(!isIssuedRecognitionSectionLink(link,original)||!isIssuedRecognitionExtractionSource(current)||
     original.frame.requestId!==parent.head||current.frame.requestId===parent.head)return null;
  const issuedChild:Link=freezeRecognitionValue({...link,binding:{...link.binding,proof:{version:link.formulaUnit==='monthly_money'||link.formulaUnit==='percent'?'current-section-rate/1':'current-section-money/1',

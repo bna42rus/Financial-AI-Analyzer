@@ -1,3 +1,7 @@
+import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
+import {nativeExactOwner,syntheticConsumersDigest,syntheticConsumersPurpose} from './analyzer-recognition-exact-output-registry.ts';
+import {currentSyntheticExactGrant,type SyntheticExactRefGrant} from './analyzer-recognition-deterministic-runtime.ts';
+import {readExactRoot} from './analyzer-recognition-percentage-reference.ts';
 import {explicitExpressionVariableValue} from '../../../packages/analyzer/src/next/financial-expression.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {foldRecognitionText} from './analyzer-recognition-extraction.ts';
@@ -8,7 +12,7 @@ import {calculatorMoneyInputMaximumMinor,calculatorRateBasisPoints} from '../../
 import {RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {compareRecognitionCoverage} from './analyzer-recognition-coverage.ts';
-import {bindRecognitionCalculatorQuery} from './analyzer-recognition-calculator-binding.ts';
+import {bindRecognitionCalculatorQuery,verifyRecognitionCalculatorCandidate} from './analyzer-recognition-calculator-binding.ts';
 import {recognitionCalculatorSlot} from './analyzer-recognition-calculators.ts';
 import {bindRecognitionFormula} from './analyzer-recognition-formula.ts';
 import {recognitionExecutionKey,recognitionLeafSignature,recognitionFamilyForOwner} from './analyzer-recognition-catalogue.ts';
@@ -31,6 +35,26 @@ type Owner=RecognitionCalculatorSection['owner'];
 export type RecognitionSectionChain=Readonly<{source:RecognitionExtractionSource;nodes:readonly VerifiedRecognitionNode[];
  links:readonly RecognitionSectionLink[];obligations:readonly Item[];semantic:ReturnType<typeof decodeRecognitionSemantic>}>;
 const issued=new WeakSet<RecognitionSectionChain>();
+// Not an issued historical/edit/restore section chain. A new exact graph has
+// a terminal-only consumer and must be reconstructed in its own artifact scope.
+const typed=new WeakMap<RecognitionSectionChain,{grant:SyntheticExactRefGrant;original:NonNullable<ReturnType<typeof readExactRoot>>['original']}>();
+export function liveExactConsumerChain(p:RecognitionSectionChain){
+ const g=typed.get(p);return !!g&&currentSyntheticExactGrant(g.grant,g.grant.ownerId)&&isIssuedRecognitionExtractionSource(p.source)&&p.nodes.length===2&&p.links.length===1&&
+   p.links.every(l=>isIssuedRecognitionSectionLink(l,p.source)&&l.binding.proof.version==='synthetic-exact-output-consumer/2'&&l.binding.proof.authority===g.grant.scope);
+}
+export function exactChainSelection(c:RecognitionSectionChain,plan:import('./analyzer-recognition-plan.ts').SealedRecognitionPlan,
+ step:JsonObject,selected:ReadonlySet<string>,nSources:number){
+ if(!liveExactConsumerChain(c)||c.source.frame.requestId!==plan.requestId||c.source.frame.basisDigest!==plan.basisDigest||
+  c.source.frame.sourceDigest!==plan.sourceDigest||!isDeepStrictEqual(c.nodes,plan.nodes)||!isDeepStrictEqual(c.links.map(l=>l.binding),plan.bindings)||
+  step.id!=='t1'||nSources||selected.size!==2||!selected.has(recognitionResultKey)||!selected.has(c.links[0]!.output.wire)||
+  !isDeepStrictEqual(step,plan.plan.steps[0])||!isDeepStrictEqual(step.inputs,c.nodes[0]?.parameters))return null;
+ const x=c.links[0]!.output;return {product:{output:x.wire,locator:x.locator},authority:typed.get(c)!.grant.scope,manifest:syntheticConsumersDigest};
+}
+export function recheckExactChainRoot(c:RecognitionSectionChain,b:RecognitionWorkBudget){
+ const x=typed.get(c);return !!x&&liveExactConsumerChain(c)&&verifyRecognitionCalculatorCandidate(x.original,x.original.expectedTask,b);
+}
+export function exactChainAuthority(c:RecognitionSectionChain){return liveExactConsumerChain(c)?typed.get(c)!.grant.scope:null;}
+
 const zeroRateOnly=new WeakSet<RecognitionSectionChain>();
 const editOrigins=new WeakMap<RecognitionSectionChain,RecognitionSectionChain>();
 const editCounts=new WeakMap<RecognitionSectionChain,number>();
@@ -48,12 +72,14 @@ const addHead=/^(?:пополнения|взносы)\s+в\s+конце\s+мес
 /** No rewritten questions, fabricated placeholders, parent/history lookup or
  * model output. Each source character belongs to a verified field, section
  * delimiter or heading. Closed supported nodes can form chains and fan-out. */
-export function proveRecognitionSectionChain(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget):RecognitionSectionChain|null{
+export function proveRecognitionSectionChain(source:RecognitionExtractionSource,basis:JsonObject,budget:RecognitionWorkBudget,grant?:SyntheticExactRefGrant):RecognitionSectionChain|null{
  if(!isIssuedRecognitionExtractionSource(source)||basis.registryVersion!==recognitionWire.registry.version||
   basis.registryHash!==recognitionWire.registryHash||basis.globalScope!=='unfiltered'||!recognitionHasUnfilteredLedgerScope(basis)||
   typeof basis.accessRevision!=='string'||!basis.accessRevision||typeof basis.dataRevision!=='string'||!basis.dataRevision||
   recognitionDigest(basis)!==source.frame.basisDigest)return null;
  try{
+  if(grant&&(grant.purpose!==syntheticConsumersPurpose||!currentSyntheticExactGrant(grant,basis.ownerId)||basis.checkpointHead!==null||basis.checkpointMac!==null||
+   Object.keys(basis).some(k=>k.startsWith('clarification'))))return null;
   const {text,lexical,syntax,incomplete}=source.evidence;
   budget.tick(text.length+2*lexical.length+syntax.length);
   if(text.length>4096||incomplete.length||/[\p{Cf}\p{Cs}\x00-\x1f\x7f\u2028\u2029]/u.test(text))return null;
@@ -104,16 +130,18 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
    if(v.spans.scale)note(id,owner,path,v.normalizedValue,v.spans.scale,v.role,'RUB','parameter',v.normalization);
   };
   const p1=sections[0]!;
+  if(grant&&sections.length!==2)return null;const fresh=grant?readExactRoot(source,basis,p1,budget,grant):null;
+  if(grant&&(!fresh||!nativeExactOwner(fresh.view.node.operation)))return null;
   const formula=syntaxAt(p1).length?bindRecognitionFormula(source,basis,budget,{...p1,id:'t1'}):null;
   // The existing two-section native calculator path keeps its own proof.
-  if(sections.length===2&&formula?.status!=='proven'&&sections[1]?.owner!=='financial_expression')return null;
+  if(!grant&&sections.length===2&&formula?.status!=='proven'&&sections[1]?.owner!=='financial_expression')return null;
   if(formula&&formula.status!=='proven')return null;
-  const bound=formula?null:bindRecognitionCalculatorQuery(source,basis,budget,{...p1,id:'t1'});
+  const bound=fresh?.view??(formula?null:bindRecognitionCalculatorQuery(source,basis,budget,{...p1,id:'t1'}));
   let p:JsonObject,rootOwner:Owner='deposit',unprovedCompounding=false;
   if(formula?.status==='proven'){
    rootOwner='financial_expression';p=formula.node.parameters!;sections[0]={...p1,owner:rootOwner};
    obligations.push(...formula.obligations);
-  }else if(bound?.status==='proven'&&bound.node.variant==='registered'&&(bound.node.operation==='deposit'||bound.node.operation==='loan')){
+  }else if(bound?.status==='proven'&&bound.node.variant==='registered'&&(bound.node.operation==='deposit'||bound.node.operation==='loan'||!!grant&&nativeExactOwner(bound.node.operation))){
    rootOwner=bound.node.operation;p=bound.node.parameters!;sections[0]={...p1,owner:rootOwner};
    obligations.push(...bound.obligations);}
   else{
@@ -144,12 +172,12 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
    if(owner==='financial_expression'){
     const pending:RecognitionSectionLink[]=[];
     const proof=bindRecognitionFormula(source,basis,budget,{...s,id:'t'+(i+1)},(span,unit,index)=>{
-     const link=proveRecognitionSectionLink(source,sections,i,span,budget,{unit,index});
+     const link=proveRecognitionSectionLink(source,sections,i,span,budget,{unit,index},grant);
      if(!link)return null;
      pending.push(link);
      return {ref:link.binding.producer,output:link.binding.output};
     });
-    if(proof.status!=='proven'||!pending.length)return null;
+    if(proof.status!=='proven'||!pending.length||grant&&pending.length!==1)return null;
     obligations.push(...proof.obligations);links.push(...pending);
     addNode(owner,proof.node.parameters!);
     continue;
@@ -164,7 +192,7 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
     budget.tick(f.end-f.start);
     const raw=sourcePart(f);
     if(syntaxAt(f).length){
-     const link=proveRecognitionSectionLink(source,sections,i,f,budget);
+     const link=proveRecognitionSectionLink(source,sections,i,f,budget,undefined,grant);
      if(!link||Object.hasOwn(params,link.destination))return null;
      params[link.destination]={ref:link.binding.producer,output:link.binding.output};
      note(id,owner,['parameters',link.destination],params[link.destination]!,link.occurrence,link.destination,'RUB','reference');links.push(link);linkCount++;continue;
@@ -173,6 +201,9 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
     if(add){
      if(Object.hasOwn(params,adds))return null;
      const rows:JsonValue[]=[],seen=new Set<number>();let cursor=f.start+add[0].length;
+     if(grant){if(sourcePart(trim(cursor,f.end)).toLocaleLowerCase('ru')!=='нет')return null;
+      params[adds]=rows;note(id,owner,['parameters',adds],rows,f,'explicit_no_further_additions');continue;}
+
      for(const row of text.slice(cursor,f.end).split('/')){
       const cell=trim(cursor,cursor+row.length);cursor+=row.length+1;
       const mo=/^(?<index>[1-9][0-9]{0,2})\s*:\s*(?<amount>.+)$/du.exec(sourcePart(cell));
@@ -220,7 +251,7 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   if(lexical.some(x=>x.quoted&&!insideFormula(x))||syntax.some(x=>x.kind==='quote'&&!insideFormula(x))||
    lexical.some(x=>(x.kind==='entity'||x.entityRef!==undefined)&&
    !links.some(l=>isStrictRecognitionMoneyOutputAnnotation(x,l.outputOccurrence))))return null;
-  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:nodes.map((n,i)=>({id:n.id,...semanticSignature(sections[i]!.owner),parameters:n.parameters}))}));
+  const semantic=decodeRecognitionSemantic(JSON.stringify({tasks:nodes.map((n,i)=>i===0&&fresh?fresh.view.expectedTask:{id:n.id,...semanticSignature(sections[i]!.owner),parameters:n.parameters})}));
   const hard={schema:'pass',registry:'pass',access:'pass',roles:'pass',calendar:'pass',logic:'pass',dependencies:'pass',presentation:'pass',effects:'pass'} as const;
   const claims=obligations.map(o=>{
    let v:JsonValue|undefined=semantic.tasks.find(n=>n.id===o.atom.branch);
@@ -229,7 +260,9 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   });
   if(compareRecognitionCoverage({original:text,obligations,claims,origins:[],issues:[],hard,grammarComplete:true,model:false,
    readOnlyInterpretation:true,materialAlternative:false},budget).proof!=='true')return null;
-  const proof=freezeRecognitionValue({source,nodes,links,obligations,semantic});issued.add(proof);
+  if(grant&&(links.length!==1||links[0]!.binding.producer!=='t1'||links[0]!.binding.consumer!=='t2'||!fresh))return null;
+  const proof=freezeRecognitionValue({source,nodes,links,obligations,semantic});
+  if(grant&&fresh)typed.set(proof,{grant,original:fresh.original});else issued.add(proof);
   if(unprovedCompounding)zeroRateOnly.add(proof);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }

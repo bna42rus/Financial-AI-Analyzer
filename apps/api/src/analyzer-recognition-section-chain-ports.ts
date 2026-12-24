@@ -8,7 +8,8 @@ import type {RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
 import {resolveRecognitionSavingsScheduleFixture} from './analyzer-recognition-native-calculators.ts';
 import type {compileRecognitionPlan,SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
 import {bindRecognitionScalar} from './analyzer-recognition-reference.ts';
-import {isIssuedRecognitionSectionChain} from './analyzer-recognition-section-chain.ts';
+import {syntheticConsumersDigest} from './analyzer-recognition-exact-output-registry.ts';
+import {isIssuedRecognitionSectionChain,liveExactConsumerChain,exactChainAuthority,recheckExactChainRoot} from './analyzer-recognition-section-chain.ts';
 import type {RecognitionSectionChain} from './analyzer-recognition-section-chain.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
@@ -34,8 +35,9 @@ type Ports=Pick<Compile,'verifyNode'|'verifyBinding'>&Pick<Run,'verifyResultBind
  * guard and publication. Native outputs must match the materialized input and
  * the complete ordered upstream receipt set, not just planDigest or step ID. */
 export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Ports{
- if(!isIssuedRecognitionSectionChain(witness))throw new TypeError('ANALYZER_UNISSUED_SECTION_CHAIN');
- const live=(f:Parameters<Compile['current']>[0])=>isIssuedRecognitionSectionChain(witness)&&
+ const typed=liveExactConsumerChain(witness),current=()=>typed?liveExactConsumerChain(witness):isIssuedRecognitionSectionChain(witness);
+ if(!current())throw new TypeError('ANALYZER_UNISSUED_SECTION_CHAIN');
+ const live=(f:Parameters<Compile['current']>[0])=>current()&&
   witness.source.frame.requestId===f.requestId&&witness.source.frame.basisDigest===f.basisDigest&&witness.source.frame.sourceDigest===f.sourceDigest;
  const links=witness.links,bindings=links.map(l=>l.binding);
  const eligible=new WeakSet<Plan>();
@@ -61,7 +63,7 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
   let inner=map.get(stepId);if(!inner)map.set(stepId,inner=new Map());inner.set(factKey,fact);
  }
  const native=recognitionCalculatorExecutionPorts(resolveRecognitionSavingsScheduleFixture,{witness,permit:(step,sources,plan,_outputs)=>{
-  if(!valid(plan))return false;
+  if(!valid(plan)||typed&&(step.id!=='t2'||sources.length!==1||_outputs.size!==1||!_outputs.has(recognitionResultKey)))return false;
   const input=inputs.get(plan)?.get(String(step.id));
   if(!input||input.inputDigest!==recognitionDigest(step)||!same(input.sourceReceipts,sources.map(s=>recognitionDigest(s.receipt))))return false;
   const formula=witness.nodes.some(node=>node.id===step.id&&node.operation==='financial_expression');
@@ -69,7 +71,7 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
    find(source.binding)?.destination==='formula.variables.value'&&admittedValue(source.receipt,source.binding,plan)?.value!==undefined);
   return sources.length===1&&admittedValue(sources[0]!.receipt,sources[0]!.binding,plan)?.value!==undefined&&
    !!find(sources[0]!.binding)&&sources[0]!.binding.consumer===step.id;
- }});
+ }},undefined,undefined,typed?witness:undefined);
  function bindingValue(...[edge,r,execution,plan,budget]:Parameters<Run['verifyResultBinding']>):MaterializedValue|null{
   const l=find(edge),original=facts.get(plan)?.get(edge.producer)?.get(edge.output);
   if(!valid(plan)||!l||!original||r.quality!=='exact'||!r.referenceEligible||r.producer!==edge.producer||r.output!==edge.output||
@@ -102,7 +104,7 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
   return result.status==='admit_materialization'?{value:formula?result.legacyValue:result.normalizedValue}:null;
  }
  return {...native,
-  async verifyNode(n,d,f){return live(f)&&d.adapter==='calculator'&&d.key===recognitionExecutionKey(n)&&witness.nodes.some(node=>same(n,node));},
+  async verifyNode(n,d,f,b){return live(f)&&(!typed||n.id!=='t1'||recheckExactChainRoot(witness,b))&&d.adapter==='calculator'&&d.key===recognitionExecutionKey(n)&&witness.nodes.some(node=>same(n,node));},
   async verifyBinding(e,o,c,f){const l=find(e);
    return live(f)&&!!l&&o.reference===true&&o.type===l.output.type&&o.role===l.output.role&&o.key===l.output.wire&&
     c.key===recognitionExecutionKey(witness.nodes[l.consumerIndex]!);},
@@ -136,7 +138,7 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
    if(d.key===recognitionResultKey)return !f.referenceEligible;
    const l=links.find(l=>l.binding.producer===r.stepId&&l.output.wire===d.key),input=inputs.get(p)?.get(r.stepId),v=f.provenance;
    if(!l||!input||r.status!=='ok'||f.quality!=='exact'||!f.referenceEligible||f.type!==l.output.type||f.role!==l.output.role||
-    !scalarEncoding(f.value,l.output.role)||v.owner!==l.output.owner||v.variant!=='registered'||
+    typed&&(v.syntheticExactManifest!==syntheticConsumersDigest||v.syntheticExactAuthority!==exactChainAuthority(witness))||!scalarEncoding(f.value,l.output.role)||v.owner!==l.output.owner||v.variant!=='registered'||
     v.unit!==l.output.unit||v.encoding!==l.output.encoding||v.locator!==l.output.locator||v.stepId!==r.stepId||
     v.planDigest!==p.planDigest||v.registryHash!==p.registryHash||v.basisDigest!==p.basisDigest||v.inputDigest!==input.inputDigest||
     !same(v.sourceReceipts,input.sourceReceipts))return false;

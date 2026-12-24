@@ -1,6 +1,6 @@
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {currentSyntheticExactGrant,type SyntheticExactRefGrant} from './analyzer-recognition-deterministic-runtime.ts';
-import {exactProduct,syntheticExactRefDigest} from './analyzer-recognition-exact-output-registry.ts';
+import {exactProduct,syntheticExactRefDigest,syntheticExactRefPurpose} from './analyzer-recognition-exact-output-registry.ts';
 import {issueRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { calculatorRateBasisPoints } from '../../../packages/analyzer/src/calculators.ts';
@@ -43,9 +43,10 @@ const syntheticEdges=new WeakMap<Proof,{grant:SyntheticExactRefGrant;product:Syn
 // The whole parent supplies a single closed ordered edge. Its prefix contains
 // no entities, quotations or crossing occurrences, so it can also be separately
 // parsed as a literal financial scenario. Never authorize a bare caller slice.
-function isolatedRoot(s:RecognitionExtractionSource,basis:JsonObject,left:Span,budget:RecognitionWorkBudget){
+export function readExactRoot(s:RecognitionExtractionSource,basis:JsonObject,left:Span,budget:RecognitionWorkBudget,grant:SyntheticExactRefGrant){
+ if(!currentSyntheticExactGrant(grant,basis.ownerId))return null;
  const t=s.evidence.text;if(left.start!==0||left.end>=t.length||left.end>1024||s.evidence.incomplete.length||
-  s.evidence.lexical.some(x=>x.kind==='entity'||x.quoted||x.start<left.end&&x.end>left.end)||
+  s.evidence.lexical.some(x=>x.kind==='entity'||x.quoted&&(grant.purpose===syntheticExactRefPurpose||x.start<left.end)||x.start<left.end&&x.end>left.end)||
   s.evidence.syntax.some(x=>x.start<left.end)||s.evidence.numbers.some(x=>x.start<left.end&&x.end>left.end))return null;
  const prefix=t.slice(0,left.end),r=issueRecognitionExtractionSource({...s.frame,sourceDigest:recognitionDigest(prefix)},prefix,
   {basisDigest:s.frame.basisDigest,complete:true,entities:[]},budget);if(r.status!=='issued')return null;
@@ -169,8 +170,8 @@ export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractio
     const {left,action,from,order:m,outSpan,valueSpan}=spans;
     const legacy=bindRecognitionCalculatorQuery(source,basis,budget,{...left,id:pId});
     const old=legacy.status==='proven'&&['deposit','loan'].includes(legacy.node.operation??'')?legacy:null;
-    const scoped=!old&&grant&&currentSyntheticExactGrant(grant,basis.ownerId)&&spans.style==='section'&&basis.globalScope==='unfiltered'&&
-      basis.checkpointHead===null&&basis.checkpointMac===null&&!Object.keys(basis).some(k=>k.startsWith('clarification'))?isolatedRoot(source,basis,left,budget):null;
+    const scoped=!old&&grant?.purpose===syntheticExactRefPurpose&&currentSyntheticExactGrant(grant,basis.ownerId)&&spans.style==='section'&&basis.globalScope==='unfiltered'&&
+      basis.checkpointHead===null&&basis.checkpointMac===null&&!Object.keys(basis).some(k=>k.startsWith('clarification'))?readExactRoot(source,basis,left,budget,grant):null;
     const producer=old??scoped?.view;if(!producer)return unresolved('unproved_producer');
     const outputs=old?e.lexical.filter(x=>!x.quoted&&x.kind==='output'&&x.start===outSpan.start&&x.end===outSpan.end&&
       supported.get(x.key)?.owner===producer.node.operation):[];
