@@ -3379,7 +3379,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
       if(requiresOwnedChoice!==!!ownedChoiceRecord)return fail('AI_STATE_CHANGED');
       if(stated&&(!finalSession||!statedApi||!branch||receipt.calls.length!==1||slot?.state!=='received'||!slot.usage||status!=='ok'||dependencies.length||statementFiles.length||
        !await statedApi.verifyStatedCost(db,stated.resource,body.id,fingerprint,receipt.calls,false)||
-       (stated.resource.stage||stated.resource.lane==='proposal_single')&&(!basis||!basisDigest||!sourceDigest||!await statedApi.recheckStatedCalculation(db,stated.resource,{requestId:body.id,basisDigest,sourceDigest},basis,body.text,answer,slot))))return fail('AI_STATE_CHANGED');
+       (stated.resource.stage||stated.resource.lane==='proposal_single'||stated.resource.lane==='registry_proposal_single')&&(!basis||!basisDigest||!sourceDigest||!await statedApi.recheckStatedCalculation(db,stated.resource,{requestId:body.id,basisDigest,sourceDigest},basis,body.text,answer,slot))))return fail('AI_STATE_CHANGED');
       if(stated)await finalSession!(db,deadline);
       const {next}=await persistRecognitionC10(db,{answer,dependencies,statementFiles,deadline,status:savedEdit?'planless':status,
        planDigest:savedEdit?null:staged.planDigest,signedPlanDigest:(savedEdit?.stage??staged).planDigest,consumed,preservePending,

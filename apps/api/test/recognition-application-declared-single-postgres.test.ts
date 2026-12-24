@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {setupAppComparisonBooks} from './recognition-application-comparison-archive-fixture.ts';
 import {createSyntheticSharedBudgetTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {createRecognitionApplicationSemanticRuntime} from '../src/analyzer-recognition-application-semantic-runtime.ts';
-import {installSyntheticTypedProposalAuthority,installDeclaredFinanceSingleAuthority,installStatedCalculatorAuthority,installDeclaredFinancePairAuthority} from '../src/analyzer-recognition-stated-application.ts';
+import {installSyntheticRegistryProposalAuthority,installSyntheticTypedProposalAuthority,installDeclaredFinanceSingleAuthority,installStatedCalculatorAuthority,installDeclaredFinancePairAuthority} from '../src/analyzer-recognition-stated-application.ts';
 import {retireRecognitionDeterministicRuntime} from '../src/analyzer-recognition-deterministic-runtime.ts';
 import {createServer} from '../src/server.ts';
 import {declaredExamples,declaredReplies,olderScalarExamples,olderScalarReplies} from './recognition-declared-finance-examples.ts';
@@ -129,4 +129,60 @@ test('synthetic general C04: union proposal is not an executable plan or a relea
   await close();close=await start(true);const replay=await go(positive.q);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);assert.deepEqual(replay.v.answer,positive.v.v.answer);
   assert.equal(seen.length,calls);assert.deepEqual(await spend(positive.q),positive.costs);assert.equal(forbidden,0);
  }finally{await close();}
+});
+
+test('source-registry proposal on stock HTTP: distinct roles, units, enums and windows, frozen v1 and no live grant',{timeout:140000},async t=>{
+ const h=await setupAppComparisonBooks(t,port,'semantic_budget'),{pg,config,generation,owner}=h;
+ const seen:string[]=[],allowed=new Map<string,object[]>();let forbidden=0;
+ const no=async()=>{forbidden++;throw Error('NOT_THE_AUTHORIZED_SYNTHETIC_LANE');};
+ async function start(install:boolean){
+  const provider=createSyntheticSharedBudgetTestAssistantProvider(pg.finance,owner.id,'scoped_36','test/scoped-concept/shared-ai-budget/stated-only',no);
+  const rt=await createRecognitionApplicationSemanticRuntime(config,h.open(),provider,owner.id,no);
+
+
+  if(install)installSyntheticRegistryProposalAuthority(config,rt,provider,owner.id,async wire=>{
+   const payload=JSON.parse(JSON.parse(wire).messages[1].content);seen.push(payload.original);assert.deepEqual(payload.context,[]);
+   for(const secret of ['2847',owner.id,generation,...h.records.flatMap(r=>[r.seed.fileId,r.seed.accountId,...r.txs])])assert.ok(!wire.includes(secret));
+   const tasks=allowed.get(payload.original);assert.ok(tasks,'unrecognized wire');return JSON.stringify({tasks});});
+  const s=await createServer(config,undefined,rt);try{await s.fastify.listen({host:'127.0.0.1',port});}catch(e){await s.close();retireRecognitionDeterministicRuntime(rt);throw e;}
+  return async()=>{try{await s.close();}finally{retireRecognitionDeterministicRuntime(rt);}};
+ }
+ let close=await start(true);
+ const post=async(path:string,body:object,cookie='')=>{const r=await fetch(config.baseURL+path,{method:'POST',headers:{origin:config.origin,'content-type':'application/json',...(cookie?{cookie}:{})},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)});
+  return {s:r.status,v:await r.json(),cookie:r.headers.getSetCookie().map(s=>s.split(';')[0]).join('; ')};};
+ try{
+  const ownerSession=await post('/auth/sign-in/email',{email:owner.email,password:owner.password}),other=await post('/auth/sign-in/email',{email:h.other.email,password:h.other.password});
+  assert.equal(ownerSession.s,200);assert.equal(other.s,200);const cookie=ownerSession.cookie;
+  const c=await post('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:0,filter:{},touched:[]}},cookie);assert.equal(c.s,200);
+  async function fresh(text:string){const chatId=randomUUID(),r=await post('/finance/analyzer-chat',{id:chatId,create:true},cookie);assert.equal(r.s,200);return {id:randomUUID(),chatId,chatEpoch:r.v.chatEpoch,generation,globalRevision:c.v.revision,text};}
+  type Q=Awaited<ReturnType<typeof fresh>>;const go=(q:Q)=>post('/finance/analyzer-task',q,cookie);
+  const spend=async(q:Q)=>(await pg.owner.query(`SELECT i.step,i.state,c.state AS cs,c.reserved_atoms::text AS held,c.settled_atoms::text AS actual,
+   (SELECT COALESCE(sum(units),0)::int FROM commerce.analyzer_usage u WHERE u.user_id=i.user_id AND u.request_id=i.request_id) AS units
+   FROM commerce.analyzer_request i JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step) WHERE i.user_id=$1 AND i.request_id=$2`,[owner.id,q.id])).rows;
+  const state=async(q:Q)=>{const r=await post('/finance/analyzer-state',{chatId:q.chatId,search:''},cookie);assert.equal(r.s,200,JSON.stringify(r.v));return r.v.chats.find((x:{id:string})=>x.id===q.chatId)?.messages.find((m:{id:string})=>m.id===q.id);};
+
+
+
+
+  const {alternativeExamples,alternativeReplies}=await import('./recognition-alternative-c07-examples.ts');
+  const list=[...declaredExamples,...olderScalarExamples,...alternativeExamples],frames={...declaredReplies,...olderScalarReplies,...alternativeReplies} as unknown as Record<string,{parameters:Record<string,string>}>;
+  const qs:Q[]=[];const answers:object[]=[];
+  // Three unrelated existing families. Synthetic callback returns pre-existing
+  // typed test frames; no oracle or financial operation rows enter the wire.
+  const baseline=(await pg.owner.query('SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) AS ledger FROM finance.transaction x WHERE user_id=$1',[owner.id])).rows;
+  for(const kind of ['deposit_early_close','daily_allowance','real_return']){
+   const ref=list.find(x=>x[0]===kind)!,text='Помоги понять, что даст '+clause(ref[1]);allowed.set(text,[frames[kind]!]);const q=await fresh(text),n=seen.length;
+   const hit=await go(q);assert.equal(hit.s,200,JSON.stringify({kind,data:hit.v,seen:seen.slice(n),cost:await spend(q)}));
+   assert.equal(seen.length-n,1);assert.equal(hit.v.result.understandingCalls,1);const calc=hit.v.answer.calculation;assert.equal(calc.kind,kind);
+   assert.equal(Array.isArray(calc.metrics)?calc.metrics.find((m:{metricId:string})=>m.metricId===ref[2])?.value:calc[ref[2]],ref[3],kind);
+   const rows=await spend(q);assert.equal(rows.length,1);assert.equal(rows[0].units,1);qs.push(q);answers.push(hit.v.answer);
+  }
+  const evil=await fresh(qs[1]!.text),tmpl=frames.daily_allowance!;allowed.set(evil.text,[{...tmpl,parameters:{...tmpl.parameters,'calendar.asOf':tmpl.parameters['calendar.through'],'calendar.through':tmpl.parameters['calendar.asOf']}}]);
+  const n=seen.length,denied=await go(evil);assert.equal(denied.s,422,JSON.stringify(denied.v));assert.equal(denied.v.code,'ANALYZER_PROPOSAL_NOT_VERIFIED');assert.equal(seen.length,n+1);
+  assert.equal((await spend(evil))[0]?.units,0);const dup=await go(evil);assert.notEqual(dup.s,200);assert.equal(seen.length,n+1);
+  const held=await fresh('Помоги мне, есть 1000 рублей и 20 рублей, как посчитать?'),before=seen.length;await go(held);assert.equal(seen.length,before);assert.deepEqual(await spend(held),[]);
+  assert.deepEqual((await pg.owner.query('SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) AS ledger FROM finance.transaction x WHERE user_id=$1',[owner.id])).rows,baseline);
+  await close();close=await start(false);assert.notEqual((await state(qs[0]!))?.recognitionDisplay.kind,'current_verified');
+  await close();close=await start(true);const rep=await go(qs[0]!);assert.equal(rep.s,200,JSON.stringify(rep.v));assert.deepEqual(rep.v.answer,answers[0]);assert.equal(rep.v.result.replayed,true);assert.equal(seen.length,before);
+ }finally{await close();assert.equal(forbidden,0);}
 });

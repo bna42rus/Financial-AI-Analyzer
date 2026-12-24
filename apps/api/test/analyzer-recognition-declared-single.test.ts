@@ -105,3 +105,40 @@ test('synthetic proposal-only C07 selects no owner before interpretation; post-s
  for(const q of [raw,'Покажи по моей выписке 1000 рублей за 2 месяца',text+' номер карты 1234 1234 1234 1234'])
   assert.equal(offerStatedCalculatorIntent(extract(q),base,budget(),'synthetic_proposal'),null,q);
 });
+test('a pinned registry intersection admits only flat independently witnessed terms; one C07 proposal per supported canonical family',async()=>{
+ const {proposalRegistryInventory,registryProposalSelection}=await import('../src/analyzer-recognition-proposal-registry.ts');
+ const {alternativeExamples,alternativeReplies}=await import('./recognition-alternative-c07-examples.ts');
+ const inv=proposalRegistryInventory();assert.ok(inv.pinned);assert.equal(inv.total,59);assert.equal(inv.eligible.length,27);
+ assert.equal(inv.blocked.bond_risk,'SOURCE_SLOT_OR_RECURSIVE_WITNESS_NOT_COVERED');assert.equal(inv.blocked.card_grace,'REQUIRED_SOURCE_PREMISE_OUTSIDE_DISCLOSURE_SCOPE');assert.equal(inv.blocked.cashflow_calendar,'NO_GENERAL_DECLARATIVE_SOURCE_POLICY');
+ const got=new Set<string>(),replies:Record<string,JsonObject>={...declaredReplies,...olderScalarReplies,...alternativeReplies} as unknown as Record<string,JsonObject>;
+ for(const [owner,t] of [...declaredExamples,...olderScalarExamples,...alternativeExamples]){
+  if(!inv.eligible.includes(owner))continue;
+  const text='Помоги понять, что даст '+clause(t),s=extract(text),selection=registryProposalSelection(s,base,budget());
+  assert.ok(selection&&selection.owners.includes(owner),owner);
+  const local=bindRecognitionCalculatorQuery(extract(t),base,budget());assert.equal(local.status,'proven');
+  assert.equal(bindRecognitionCalculatorQuery(s,base,budget()).status,'unresolved');
+  const o=offerStatedCalculatorIntent(s,base,budget(),'synthetic_registry_proposal');assert.ok(o);assert.equal(o.owner,null);
+  assert.equal(o.version,'cashneuro-fresh-proposal/2');assert.equal(o.candidate,null);
+  const qb={...s.frame,contextDigest:recognitionDigest([])},p=projectRecognition({candidates:selection.candidates,complete:true},qb,[],cert.maxRequestBytes);
+  assert.equal(p.status,'projection_ready');assert.deepEqual(p.projection.leafCandidates,selection.candidates);
+  const bound=statedSingletonOutputBound(o,s);assert.equal(bound,selection.bound);assert.ok(bound&&bound<=2048);
+  const q=await prepareRecognitionDispatch({original:text,context:[],projection:p.projection,basis:qb,deploymentScope:'test',primaryProfileId:'local',requiredFeatures:[],maxOutputTokens:bound,deadline:13000,tailMs:2000},cert,ports);assert.equal(q.status,'ready');
+  const d=partitionRecognitionQuotedReply(JSON.stringify({tasks:[replies[owner]]}),q.quote,p.projection,budget(),()=>null);
+  const proof=admitStatedCalculatorIntent(o,d,p.projection,s,base,budget());assert.equal(proof?.node.operation,owner,owner);assert.deepEqual(proof.node.parameters,local.node.parameters);
+  assert.deepEqual(invokeRecognitionCalculator(recognitionExecutionKey(proof.node),'registered',proof.node.parameters!,budget()),invokeRecognitionCalculator(recognitionExecutionKey(local.node),'registered',local.node.parameters!,budget()));
+  if(owner==='fee_tariff_bounded'||owner==='deposit_early_close'){
+   const raw=replies[owner]!,params=raw.parameters as JsonObject,next=owner==='fee_tariff_bounded'?
+    {...params,'scenario.minimumFee':params['scenario.maximumFee'],'scenario.maximumFee':params['scenario.minimumFee']}:
+    {...params,'deposit.closeCapitalization':!params['deposit.closeCapitalization']};
+   const another=offerStatedCalculatorIntent(s,base,budget(),'synthetic_registry_proposal');assert.ok(another);
+   const freshQuote=await prepareRecognitionDispatch({original:text,context:[],projection:p.projection,basis:qb,deploymentScope:'test',primaryProfileId:'local',requiredFeatures:[],maxOutputTokens:bound,deadline:13000,tailMs:2000},cert,ports);assert.equal(freshQuote.status,'ready');
+   const tampered=partitionRecognitionQuotedReply(JSON.stringify({tasks:[{...raw,parameters:next}]}),freshQuote.quote,p.projection,budget(),()=>null);
+   assert.equal(admitStatedCalculatorIntent(another,tampered,p.projection,s,base,budget()),null);
+  }
+  got.add(owner);
+ }
+ assert.deepEqual([...got].sort(),inv.eligible);
+ // No owner and not enough witnessed roles to narrow the union: don't pick
+ // an arbitrary top-N just to fit the model or the user's budget.
+ assert.equal(registryProposalSelection(extract('Помоги мне, есть 1000 рублей и 20 рублей, как посчитать?'),base,budget()),null);
+});

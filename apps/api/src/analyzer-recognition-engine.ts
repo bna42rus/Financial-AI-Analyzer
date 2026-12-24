@@ -1,4 +1,4 @@
-import {proposalCandidates} from './analyzer-recognition-proposal-scope.ts';
+import {unselectedProposalSelection} from './analyzer-recognition-calculator-binding.ts';
 import {potentialContractPremise} from './analyzer-recognition-calculator-binding.ts';
 import {marketProfileRuntimes} from './analyzer-recognition-market-marker.ts';
 import {isSpendableScenarioTitle} from './analyzer-recognition-spendable-basis.ts';
@@ -1300,7 +1300,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
       const outputBound=!!singleProfile&&singleProfile.policy!=='original'&&source&&statedOffer?deploymentScope==='staging'&&certificate?Math.min(declaredOutputLimit,certificate.outputLimit):statedSingletonOutputBound(statedOffer,source):null;
       const eligible = one&&needs.length===1 && needs[0]?.id==='request' && (!!mockProof || deposit)&&
         (!singleProfile||singleProfile.policy==='original'||outputBound!==null);
-      return { candidates:statedOffer&&liveStated()?statedOffer.owner===null?proposalCandidates:[statedOffer.candidate]:[deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
+      return { candidates:statedOffer&&liveStated()?statedOffer.owner===null?unselectedProposalSelection(statedOffer,source!)?.candidates??[]:[statedOffer.candidate]:[deposit?recognitionDepositIntentProjectionCandidate:'family:ledger'],
         complete:eligible, canValidate:eligible,fullSource:!!source,context:[],requiredFeatures:[],...(outputBound!==null?{outputTokens:outputBound}:{}) };
     },
     countTokens: runtime.countTokens,
@@ -1341,7 +1341,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
         const interpreted=stated?statedOffer&&admitStatedCalculatorIntent(statedOffer,decoded,projection,source,frame.basis,budget):
          depositIntent&&admitRecognitionDepositIntentCandidate(depositIntent,decoded,projection,source,frame.basis,budget);
         if(!interpreted||interpreted.node.proof!=='model_only'){
-         if(statedOffer?.owner===null&&singleProfile?.policy==='synthetic_proposal')proposalNotVerified=true;
+         if(statedOffer?.owner===null&&(singleProfile?.policy==='synthetic_proposal'||singleProfile?.policy==='synthetic_registry_proposal'))proposalNotVerified=true;
          return refused();
         }
         proofs=[interpreted];

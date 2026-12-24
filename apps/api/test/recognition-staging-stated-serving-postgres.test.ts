@@ -109,6 +109,7 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
  await assert.rejects(createServer(config),/ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED/);
  let ledgerEnabled=false;
  async function start(renewed=false){const pin=issuePin(renewed),runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,owner.id);installStagingStatedCalculatorAuthorities(runtime,stagePool,owner.id);
+  assert.equal(statedApplicationResource(runtime,stagePool,owner.id,'registry_proposal_single'),null);
   assert.equal(statedApplicationResource(runtime,stagePool,owner.id,'proposal_single'),null,'a signed existing stage release never enables unclassified proposal text');
   const grant={version:stagingLedgerApprovalVersion,releaseBinding:pin.binding,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,scope:'exact_closed_ledger_total',notBefore:freshAt,expiresAt:until};
   const approve=()=>{
