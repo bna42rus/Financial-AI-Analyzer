@@ -1,5 +1,5 @@
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
-import {currentSyntheticExactGrant,type SyntheticExactRefGrant} from './analyzer-recognition-deterministic-runtime.ts';
+import {currentTypedExactGrant,type SyntheticExactRefGrant} from './analyzer-recognition-exact-grant.ts';
 import {exactProduct,syntheticExactRefDigest,syntheticExactRefPurpose} from './analyzer-recognition-exact-output-registry.ts';
 import {issueRecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import { isDeepStrictEqual } from 'node:util';
@@ -44,7 +44,7 @@ const syntheticEdges=new WeakMap<Proof,{grant:SyntheticExactRefGrant;product:Syn
 // no entities, quotations or crossing occurrences, so it can also be separately
 // parsed as a literal financial scenario. Never authorize a bare caller slice.
 export function readExactRoot(s:RecognitionExtractionSource,basis:JsonObject,left:Span,budget:RecognitionWorkBudget,grant:SyntheticExactRefGrant){
- if(!currentSyntheticExactGrant(grant,basis.ownerId))return null;
+ if(!currentTypedExactGrant(grant,basis.ownerId))return null;
  const t=s.evidence.text;if(left.start!==0||left.end>=t.length||left.end>1024||s.evidence.incomplete.length||
   s.evidence.lexical.some(x=>x.kind==='entity'||x.quoted&&(grant.purpose===syntheticExactRefPurpose||x.start<left.end)||x.start<left.end&&x.end>left.end)||
   s.evidence.syntax.some(x=>x.start<left.end)||s.evidence.numbers.some(x=>x.start<left.end&&x.end>left.end))return null;
@@ -170,7 +170,7 @@ export function bindRecognitionMoneyResultPercentage(source:RecognitionExtractio
     const {left,action,from,order:m,outSpan,valueSpan}=spans;
     const legacy=bindRecognitionCalculatorQuery(source,basis,budget,{...left,id:pId});
     const old=legacy.status==='proven'&&['deposit','loan'].includes(legacy.node.operation??'')?legacy:null;
-    const scoped=!old&&grant?.purpose===syntheticExactRefPurpose&&currentSyntheticExactGrant(grant,basis.ownerId)&&spans.style==='section'&&basis.globalScope==='unfiltered'&&
+    const scoped=!old&&grant?.purpose===syntheticExactRefPurpose&&currentTypedExactGrant(grant,basis.ownerId)&&spans.style==='section'&&basis.globalScope==='unfiltered'&&
       basis.checkpointHead===null&&basis.checkpointMac===null&&!Object.keys(basis).some(k=>k.startsWith('clarification'))?readExactRoot(source,basis,left,budget,grant):null;
     const producer=old??scoped?.view;if(!producer)return unresolved('unproved_producer');
     const outputs=old?e.lexical.filter(x=>!x.quoted&&x.kind==='output'&&x.start===outSpan.start&&x.end===outSpan.end&&
@@ -236,7 +236,7 @@ export function recognitionMoneyResultPercentagePorts(witness:Proof):Combined{
   const extra=syntheticEdges.get(witness),native=recognitionCalculatorExecutionPorts(undefined,undefined,undefined,extra?witness:undefined);
   const receipts=new WeakMap<SealedRecognitionPlan,Fact>(), verified=new WeakMap<Bound,SealedRecognitionPlan>();
   const e=witness.binding, product=extra?.product??supported.get(e.output)!;
-  const live=(frame:Frame)=>isIssuedRecognitionExtractionSource(source)&&matchesFrame(frame,witness.frame)&&(!extra||currentSyntheticExactGrant(extra.grant,extra.grant.ownerId));
+  const live=(frame:Frame)=>isIssuedRecognitionExtractionSource(source)&&matchesFrame(frame,witness.frame)&&(!extra||currentTypedExactGrant(extra.grant,extra.grant.ownerId));
   const scope=(plan:SealedRecognitionPlan)=>live(plan)&&plan.bindings.length===1&&isDeepStrictEqual(plan.bindings[0],e)&&
     isDeepStrictEqual(plan.nodes,witness.nodes);
   const destinationOK=(descriptor:RecognitionExecution)=>descriptor.key===rateKey&&descriptor.owner==='percentage'&&descriptor.adapter==='calculator';
@@ -304,7 +304,7 @@ export function recognitionMoneyResultPercentagePorts(witness:Proof):Combined{
 }
 
 export function syntheticExactSelection(w:Proof,plan:SealedRecognitionPlan,step:JsonObject,selected:ReadonlySet<string>,nSources:number){
- const e=syntheticEdges.get(w),s=known.get(w);if(!e||!s||!isIssuedRecognitionExtractionSource(s)||!currentSyntheticExactGrant(e.grant,e.grant.ownerId)||
+ const e=syntheticEdges.get(w),s=known.get(w);if(!e||!s||!isIssuedRecognitionExtractionSource(s)||!currentTypedExactGrant(e.grant,e.grant.ownerId)||
   !matchesFrame(w.frame,plan)||!isDeepStrictEqual(w.nodes,plan.nodes)||plan.bindings.length!==1||!isDeepStrictEqual(w.binding,plan.bindings[0])||
   w.binding.proof.version!=='synthetic-exact-output-percentage/1'||w.binding.producer!==pId||w.binding.consumer!==cId||
   step.id!==pId||nSources!==0||selected.size!==2||!selected.has(recognitionResultKey)||!selected.has(e.product.output)||

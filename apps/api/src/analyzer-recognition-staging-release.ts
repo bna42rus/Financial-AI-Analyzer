@@ -154,6 +154,21 @@ export function verifyStagingPreparationEnvelope(pin:StagingRecognitionReleasePi
   return createHash('sha256').update(payload).digest('hex');
  }catch{return null;}
 }
+/** Separate, explicit operator authority. A preparation signature, an old
+ * ledger grant, and a provider/model permit cannot authorize this writer. */
+export const stagingExactServingApprovalVersion='cashneuro-staging-exact-serving-approval/1' as const;
+export function readStagingExactServingApproval(pin:StagingRecognitionReleasePin,payload:string,signature:string,owner:string,preparedNamespace:string){
+ try{
+  const verified=verifiedSupplement(pin,payload,signature,owner,4096);if(!verified||!sha(preparedNamespace))return null;
+  const {r,raw}=verified,x=fields(raw,['version','phase','realm','releaseBinding','artifact','archiveBinding','basePins','ownerId','preparedNamespace','profilePolicy','notBefore','expiresAt']);
+  if(x.version!==stagingExactServingApprovalVersion||x.phase!=='execute_and_reopen_current_terminal_ref_v2'||x.realm!==r.permit.realm||
+   x.releaseBinding!==pin.binding||!same(x.artifact,r.permit.release)||x.archiveBinding!==r.permit.archiveBinding||!same(x.basePins,r.permit.pins)||
+   x.ownerId!==owner||x.preparedNamespace!==preparedNamespace||!same(x.profilePolicy,stagedProfileSpecs.reference)||
+   !stamp(x.notBefore)||!stamp(x.expiresAt)||Date.parse(x.notBefore)<Date.parse(r.permit.notBefore)||Date.parse(x.expiresAt)>Date.parse(r.permit.expiresAt)||
+   Date.parse(x.notBefore)>r.now()||Date.parse(x.expiresAt)<=r.now()||Date.parse(x.expiresAt)<=Date.parse(x.notBefore))return null;
+  return createHash('sha256').update(payload).digest('hex');
+ }catch{return null;}
+}
 export const stagingReceiptCompatibilityVersion='cashneuro-recognition-staging-receipt-compatibility/1' as const;
 export type StagingReceiptCompatibilityEvidence=Readonly<{payload:string;signature:string;previousPermit:string;previousSignature:string}>;
 /** Explicit signed compatibility is read-only and binds both complete release

@@ -656,7 +656,7 @@ const pendingBranch=<T extends object>(sourceReceipt:T,pending:RecognitionPendin
  ...sourceReceipt,partition:'exact_partition' as const,branches:[{id:'request',nodes:[],pendingClarification:pending,facts:{
  origin:'local' as const,access:'allowed' as const,schemaOK:true,proof:'unknown' as const,sourceIntact:true,affectedIntent:true,materialGap:true,
  noSourceOrPolicy:true,requestedUnknown:false,userCanResolve:true,catalogComplete:true,representable:'true' as const,effect:false}}]});
-type ExecutionRuntime=Omit<Runtime,'credentials'|'fetcher'>&Readonly<{stageNativeOnly?:true;stageDialogueOnly?:true;stageLedgerOnly?:true}>;
+type ExecutionRuntime=Omit<Runtime,'credentials'|'fetcher'>&Readonly<{stageNativeOnly?:true;stageDialogueOnly?:true;stageLedgerOnly?:true;stageExactOnly?:true}>;
 async function executeTurn(context: NextRecognitionPublicationContext, runtime: ExecutionRuntime, deadline: number,
   captureStage?: (value: RecognitionHttpStageObservation) => void,deploymentScope='test',stated?:StatedTurn) {
   if (!matchesRecognitionHttpBasis(context.basis, runtime.certificate)) throw new HttpError(409, 'AI_CHAT_PROTOCOL_CHANGED');
@@ -865,6 +865,17 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
     },
     extract: requireSource,
     bind: async (sourceReceipt, frame, budget) => {
+      if(runtime.stageExactOnly){
+        if(!source||runtime.certificate!==null||context.requiresStrictCalculatorReply||!context.syntheticExactRefGrant)return refused();
+        const api=await import('./analyzer-recognition-section-chain.ts');
+        const graph=api.proveRecognitionSectionChain(source,frame.basis,budget,context.syntheticExactRefGrant);
+        if(!graph||!api.isOperatorExactChain(graph))return refused();
+        exactConsumerChain=graph;exactConsumerChainCurrent=()=>graph.source===source&&api.isOperatorExactChain(graph);
+        registeredGraphPorts=(await import('./analyzer-recognition-section-chain-ports.ts')).recognitionSectionChainPorts(graph);
+        proofs=graph.nodes.map((node,i)=>({status:'proven',mode:'synthetic_terminal_reference',frame:graph.source.frame,node,expectedTask:graph.semantic.tasks[i]!,
+          semantic:graph.semantic,obligations:graph.obligations.filter(x=>x.atom.branch===node.id)}));
+        return {...sourceReceipt,partition:'exact_partition',branches:proofs.map(p=>detectorBranch(branchId(p),p,'local',false))};
+      }
       if(runtime.stageLedgerOnly){
         if(!source||!stageNativeApi||runtime.certificate!==null||context.requiresStrictCalculatorReply)return refused();
         const p=stageNativeApi.bindRecognitionStagingLedgerTotal(source,frame.basis,budget);
@@ -1684,6 +1695,11 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
           !sourceProofCurrent()||!plan||staged.planDigest!==plan.planDigest||staged.execution?.status!=='ok'||
           staged.execution.metrics.invocations!==1||staged.execution.metrics.materializations!==0||answer.mode!=='deterministic'||!answer.calculation||answer.report)return false;
       }
+      if(runtime.stageExactOnly&&(!exactConsumerChain||!exactConsumerChainCurrent?.()||!sourceProofCurrent()||dispatched||!plan||
+        staged.planDigest!==plan.planDigest||plan.bindings.length!==1||staged.execution?.status!=='ok'||
+        staged.execution.metrics.invocations!==2||staged.execution.metrics.materializations!==1||transactions.size||files.size||
+        staged.outcomes.length!==2||answer.mode!=='deterministic'||answer.calculation||answer.report?.sections.length!==2||
+        !answer.report.sections.every((s,i)=>s.index===i+1&&!!s.calculation&&!s.error&&!s.answer)))return false;
       if(runtime.stageNativeOnly&&(!stageNativeProof||!source||!sourceProofCurrent()||dispatched||!plan||staged.planDigest!==plan.planDigest||
         staged.execution?.status!=='ok'||staged.execution.metrics.invocations!==stageNativeProof.proofs.length||staged.execution.metrics.materializations!==0||
         transactions.size||files.size||staged.outcomes.length!==stageNativeProof.proofs.length||answer.mode!=='deterministic'||
@@ -1749,10 +1765,10 @@ export async function runStatedRecognitionApplication(pool:StoreArgs[0],userId:S
  * locked source is positively requalified as native before C09, and terminal
  * publication checks the no-commercial native stage namespace again. */
 export async function runStagingNativeRecognitionApplication(pool:StoreArgs[0],userId:StoreArgs[1],value:StoreArgs[2],
- runtime:import('./analyzer-recognition-staging-application-runtime.ts').RecognitionStagingApplicationRuntime,key:StoreArgs[4],authorize:StoreArgs[5],dialogue=false,ledger=false){
+ runtime:import('./analyzer-recognition-staging-application-runtime.ts').RecognitionStagingApplicationRuntime,key:StoreArgs[4],authorize:StoreArgs[5],dialogue=false,ledger=false,exact=false){
  const store=await import('./analyzer-next-store.ts'),deadline=performance.now()+45000;
  return store.runStagingNativeRecognitionPublicationRequest(pool,userId,value,runtime,key,authorize,
-  context=>executeTurn(context,Object.freeze({certificate:null,countTokens:refused,...(ledger?{stageLedgerOnly:true as const}:dialogue?{stageDialogueOnly:true as const}:{stageNativeOnly:true as const})}),deadline,undefined,'staging'),dialogue,ledger);
+  context=>executeTurn(context,Object.freeze({certificate:null,countTokens:refused,...(exact?{stageExactOnly:true as const}:ledger?{stageLedgerOnly:true as const}:dialogue?{stageDialogueOnly:true as const}:{stageNativeOnly:true as const})}),deadline,undefined,'staging'),dialogue,ledger,exact);
 }
 /** Model-only staged serving adapter. Exact local native work is deliberately
  * not sent to the model. Until its separate staged native runtime is mounted,

@@ -1,3 +1,4 @@
+import {readStagedExactWriter} from './analyzer-recognition-staging-exact-serving.ts';
 import {financialPremiseClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import {contractOwner,contractPremiseReply} from './analyzer-recognition-contract-premise.ts';
 import {isRecognitionMarketStage} from './analyzer-recognition-market-marker.ts';
@@ -187,6 +188,7 @@ const deterministicRecognitionTransport = Object.freeze({
 } satisfies RecognitionDispatchRuntime);
 const stagingDialogueTransport=Object.freeze({certificate:null,credentials:undefined,writeSavingsHorizonClarification:true,writeLoanRateCadenceClarification:true} satisfies RecognitionDispatchRuntime);
 const stagingLedgerTransport=Object.freeze({certificate:null,credentials:undefined} satisfies RecognitionDispatchRuntime);
+const stagingExactTransport=Object.freeze({certificate:null,credentials:undefined} satisfies RecognitionDispatchRuntime);
 const stagingNativeTransport=Object.freeze({certificate:null,credentials:undefined} satisfies RecognitionDispatchRuntime);
 type LedgerCalendarModule=typeof import('./analyzer-recognition-ledger-window.ts');
 type ExactLedgerWindowRead=LedgerCalendarModule['readExactRecognitionCalendarWindow'];
@@ -379,8 +381,8 @@ export async function runApplicationSemanticPublication(pool:Pool,userId:string,
 }
 
 export function runStagingNativeRecognitionPublicationRequest(pool:Pool,userId:string,value:unknown,runtime:RecognitionStagingApplicationRuntime,key:Uint8Array,
- authorize:NextAuthorize,execute:PublicationExecute,dialogue=false,ledger=false):Promise<NextRecognitionPublicationReply>{
- return runNextStore(pool,userId,value,runtime,key,authorize,undefined,ledger?stagingLedgerTransport:dialogue?stagingDialogueTransport:stagingNativeTransport,execute);
+ authorize:NextAuthorize,execute:PublicationExecute,dialogue=false,ledger=false,exact=false):Promise<NextRecognitionPublicationReply>{
+ return runNextStore(pool,userId,value,runtime,key,authorize,undefined,exact?stagingExactTransport:ledger?stagingLedgerTransport:dialogue?stagingDialogueTransport:stagingNativeTransport,execute);
 }
 export function runDeterministicRecognitionPublicationRequest(pool:Pool,userId:string,value:unknown,runtime:RecognitionDeterministicRuntime,key:Uint8Array,
  authorize:NextAuthorize,execute:PublicationExecute):Promise<NextRecognitionPublicationReply>{
@@ -430,9 +432,12 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
  const stageDialogue=!!stageNative&&transport===stagingDialogueTransport;
  const stageLedger=!!stageNative&&transport===stagingLedgerTransport;
  const stageLedgerResource=stageLedger&&stageNative&&readRecognitionStagingLedger(stageNative,pool,userId);
- const stageNativeBinding=stageLedger?stageLedgerResource&&stageLedgerResource.binding:stageNative&&recognitionStagingNativeBinding(stageNative,pool,userId,stageDialogue);
+ const stageExact=!!stageNative&&transport===stagingExactTransport;
+ const exactResource=stageExact&&stageNative&&readStagedExactWriter(stageNative,pool,userId);
+ const stageNativeBinding=stageExact?exactResource&&exactResource.binding:stageLedger?stageLedgerResource&&stageLedgerResource.binding:stageNative&&recognitionStagingNativeBinding(stageNative,pool,userId,stageDialogue);
+ const checkExact=()=>!stageExact||!!exactResource&&!!stageNative&&readStagedExactWriter(stageNative,pool,userId)?.binding===exactResource.binding;
  const noModel=!!deterministic||!!stageNative;
- if(!provider&&(!publicationExecute||!(deterministic&&transport===deterministicRecognitionTransport||stageNative&&stageNativeBinding&&finalSession&&(transport===stagingNativeTransport||stageDialogue||stageLedger))))throw new HttpError(503,'AI_UNAVAILABLE');
+ if(!provider&&(!publicationExecute||!(deterministic&&transport===deterministicRecognitionTransport||stageNative&&stageNativeBinding&&finalSession&&(transport===stagingNativeTransport||stageDialogue||stageLedger||stageExact))))throw new HttpError(503,'AI_UNAVAILABLE');
  const modelProvider=()=>provider??fail('ASSISTANT_CALL_LIMIT');
  const deterministicBinding=deterministic?recognitionDeterministicRequestBinding(deterministic):stageNativeBinding||undefined;
  const binding=deterministicBinding||provider!.binding;
@@ -940,10 +945,11 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    await db.query('BEGIN');
    await db.query("SELECT set_config('app.user_id',$1,true),set_config('jit','off',true),set_config('lock_timeout','5s',true),set_config('statement_timeout','12s',true)",[userId]);
    const result=await action(db);
-   if(applicationArchive&&readRecognitionApplicationArchive(deterministic,pool)!==applicationArchive||stageNative&&!readRecognitionStagingApplicationOwner(stageNative,pool,userId)||
+   if(!checkExact()||applicationArchive&&readRecognitionApplicationArchive(deterministic,pool)!==applicationArchive||stageNative&&!readRecognitionStagingApplicationOwner(stageNative,pool,userId)||
     stageLedger&&(!stageNative||!isDeepStrictEqual(readRecognitionStagingLedger(stageNative,pool,userId)?.binding,deterministicBinding))||
     stated?.resource.stage&&branch&&statedApi?.statedApplicationResource(branch.runtime,pool,userId,stated.resource.lane)!==stated.resource)return fail('AI_STATE_CHANGED');
    await db.query('COMMIT');
+   if(!checkExact())return fail('AI_STATE_CHANGED'); // no disclosure if the operator revoked during COMMIT
    return result;
   }catch(error){try{await db.query('ROLLBACK');}catch{destroy=true;}throw error;}
   finally{db.release(destroy);}
@@ -981,7 +987,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
   if(deterministic)await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
   if(stageNative){
    await requireRecognitionStagingApplicationAccess(db,stageNative,pool,userId,authorize);
-   if(stageLedger&&!isDeepStrictEqual(readRecognitionStagingLedger(stageNative,pool,userId)?.binding,deterministicBinding))return fail('AI_STATE_CHANGED');
+   if(!checkExact()||stageLedger&&!isDeepStrictEqual(readRecognitionStagingLedger(stageNative,pool,userId)?.binding,deterministicBinding))return fail('AI_STATE_CHANGED');
   }
   const chat=(await db.query<{epoch:string;erasureRevision:string}>(
    'SELECT epoch,erasure_revision::text AS "erasureRevision" FROM finance.analyzer_chat WHERE user_id=$1 AND id=$2 FOR SHARE',
@@ -1197,7 +1203,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      await requireDeterministicRecognitionAccess(db,deterministic,pool,userId);
     if(old.state==='completed'&&stageNative){
      await requireRecognitionStagingApplicationAccess(db,stageNative,pool,userId,authorize);
-     if(stageLedger&&!isDeepStrictEqual(readRecognitionStagingLedger(stageNative,pool,userId)?.binding,deterministicBinding))return fail('AI_STATE_CHANGED');
+     if(!checkExact()||stageLedger&&!isDeepStrictEqual(readRecognitionStagingLedger(stageNative,pool,userId)?.binding,deterministicBinding))return fail('AI_STATE_CHANGED');
     }
     if(markedPlanned){
      if(cancellation)return fail('AI_REQUEST_CANCELLED');
@@ -2865,7 +2871,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     ...(ownedChoice?{ownedChoice}:{}),
     ...(independentFreshCalculator?{independentFreshCalculator}:{}),
     ...(depositEdit?{depositEdit}:{}),
-    syntheticExactRefGrant:readSyntheticExactGrant(deterministic,userId),requiresStrictCalculatorReply,permitsGoalRateWriter:initial.permitsGoalRateWriter,permitsGoalNetIncomeWriter:initial.permitsGoalNetIncomeWriter,permitsFinancePremiseWriter:initial.permitsFinancePremiseWriter,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
+    syntheticExactRefGrant:exactResource?exactResource.grant:readSyntheticExactGrant(deterministic,userId),requiresStrictCalculatorReply,permitsGoalRateWriter:initial.permitsGoalRateWriter,permitsGoalNetIncomeWriter:initial.permitsGoalNetIncomeWriter,permitsFinancePremiseWriter:initial.permitsFinancePremiseWriter,permitsSavingsHorizonWriter:initial.permitsSavingsHorizonWriter,
     permitsLoanRateCadenceWriter:initial.permitsLoanRateCadenceWriter,
     readRecognitionCalculatorContinuation: async()=>!sourceRetired ? issuedCalculatorContinuation??null:null,
     async commit(rawStaged,rawAnswer,rawDependencies,deadline,rawStatementFiles=[],rawExpenseReceipt){
@@ -3403,7 +3409,15 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
        const exactAnswer=answer.mode==='deterministic'&&status==='ok';
        const exactQuestion=stageDialogue&&stageDialogueProtocol(pending?.version)&&!expected.checkpointHead&&!expected.clarificationTargetDigest&&answer.mode==='clarification'&&status==='planless';
        if(!finalSession||receipt.calls.length) return fail('AI_STATE_CHANGED');
-       if(stageLedger){
+       if(stageExact){
+        const src=issuedSource?.status==='issued'&&!sourceRetired?issuedSource.source:null;
+        const sch=await import('./analyzer-recognition-section-chain.ts');
+        const verified=src&&exactResource&&checkExact()&&sch.proveRecognitionSectionChain(src,basis,recognitionWorkBudget(deadline,()=>performance.now()),exactResource.grant);
+        if(!verified||!sch.isOperatorExactChain(verified)||!exactAnswer||dependencies.length||statementFiles.length||receipt.route||
+          staged.execution?.status!=='ok'||staged.execution.metrics.invocations!==2||staged.execution.metrics.materializations!==1||
+          !isDeepStrictEqual(staged.outcomes.flatMap(o=>o.nodes??[]),verified.nodes)||answer.calculation||answer.report?.sections.length!==2||
+          !answer.report.sections.every(s=>s.calculation&&!s.error&&!s.answer)||!await recognitionHasNoCommercialRows(db,userId,body.id))return fail('AI_STATE_CHANGED');
+       }else if(stageLedger){
         const derived=issuedSource?.status==='issued'&&!sourceRetired&&bindRecognitionStagingLedgerTotal(issuedSource.source,basis,recognitionWorkBudget(deadline,()=>performance.now()));
         const fact=staged.execution?.outputs.length===1&&staged.execution.outputs[0]?.outputs.length===1&&staged.execution.outputs[0]?.outputs[0]?.fact;
         if(!exactAnswer||!derived||!isDeepStrictEqual(staged.outcomes.flatMap(o=>o.nodes??[]),[derived.node])||

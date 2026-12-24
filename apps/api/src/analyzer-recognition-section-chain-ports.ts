@@ -9,7 +9,7 @@ import {resolveRecognitionSavingsScheduleFixture} from './analyzer-recognition-n
 import type {compileRecognitionPlan,SealedRecognitionPlan} from './analyzer-recognition-plan.ts';
 import {bindRecognitionScalar} from './analyzer-recognition-reference.ts';
 import {syntheticConsumersDigest} from './analyzer-recognition-exact-output-registry.ts';
-import {isIssuedRecognitionSectionChain,liveExactConsumerChain,exactChainAuthority,recheckExactChainRoot} from './analyzer-recognition-section-chain.ts';
+import {isIssuedRecognitionSectionChain,liveExactConsumerChain,exactChainAuthority,recheckExactChainRoot,isOperatorExactChain} from './analyzer-recognition-section-chain.ts';
 import type {RecognitionSectionChain} from './analyzer-recognition-section-chain.ts';
 import {recognitionDigest} from './analyzer-recognition-wire.ts';
 import type {JsonObject,JsonValue} from './analyzer-recognition-wire.ts';
@@ -138,7 +138,7 @@ export function recognitionSectionChainPorts(witness:RecognitionSectionChain):Po
    if(d.key===recognitionResultKey)return !f.referenceEligible;
    const l=links.find(l=>l.binding.producer===r.stepId&&l.output.wire===d.key),input=inputs.get(p)?.get(r.stepId),v=f.provenance;
    if(!l||!input||r.status!=='ok'||f.quality!=='exact'||!f.referenceEligible||f.type!==l.output.type||f.role!==l.output.role||
-    typed&&(v.syntheticExactManifest!==syntheticConsumersDigest||v.syntheticExactAuthority!==exactChainAuthority(witness))||!scalarEncoding(f.value,l.output.role)||v.owner!==l.output.owner||v.variant!=='registered'||
+    typed&&(isOperatorExactChain(witness)?v.stagedExactManifest!==syntheticConsumersDigest||v.stagedExactAuthority!==exactChainAuthority(witness):v.syntheticExactManifest!==syntheticConsumersDigest||v.syntheticExactAuthority!==exactChainAuthority(witness))||!scalarEncoding(f.value,l.output.role)||v.owner!==l.output.owner||v.variant!=='registered'||
     v.unit!==l.output.unit||v.encoding!==l.output.encoding||v.locator!==l.output.locator||v.stepId!==r.stepId||
     v.planDigest!==p.planDigest||v.registryHash!==p.registryHash||v.basisDigest!==p.basisDigest||v.inputDigest!==input.inputDigest||
     !same(v.sourceReceipts,input.sourceReceipts))return false;

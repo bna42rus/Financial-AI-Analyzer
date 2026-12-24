@@ -38,7 +38,7 @@ const reply={action:'compute',subject:'deposit',operation:'deposit_projection',p
 const hidden=privateNativeExamples[0]![1],publicClause=alternativeExamples[0]![1].replace(/^Рассчитай /u,'')+'. Что получится?';
 const cut='; отдельно: ';
 
-for(const preparationOnly of [false,true])test(preparationOnly?'signed staged profile preparation, stock HTTP/PG and cold authorization, no activation':
+for(const selectedStageTest of ['baseline','preparation','exact'] as const)test(selectedStageTest==='exact'?'operator staged exact Ref writer and reader, distinct approvals, fresh and cold, zero provider calls':selectedStageTest==='preparation'?'signed staged profile preparation, stock HTTP/PG and cold authorization, no activation':
  'staged attested ledger, typed native dialogue and private-local pair via stock C10 and SQL, mocked provider, no legacy fallback', {timeout:180000}, async t=>{
  const pg=await postgresFixture({name:'finance_staging'});let poolToClose:Pool|undefined;t.after(async()=>{await poolToClose?.end();await pg.close();});
  // This is ONLY a disposable owner-provisioned grant in the freshly created
@@ -146,7 +146,7 @@ for(const preparationOnly of [false,true])test(preparationOnly?'signed staged pr
   async function fresh(text:string){const chatId=randomUUID(),r=await post('/finance/analyzer-chat',{id:chatId,create:true},cookie);assert.equal(r.s,200,JSON.stringify(r.v));return {id:randomUUID(),chatId,chatEpoch:r.v.chatEpoch,generation,globalRevision:c.v.revision,text};}
   type Turn=Awaited<ReturnType<typeof fresh>>;const go=(q:Turn)=>post('/finance/analyzer-task',q,cookie);
   const ledger=async(q:Turn)=>(await pg.owner.query(`SELECT r.step,r.state,r.usage_state,c.state AS cs,c.quoted_input_tokens,c.quoted_output_tokens,c.settled_atoms::text AS spent,(SELECT count(*)::int FROM commerce.analyzer_usage u WHERE u.user_id=r.user_id AND u.request_id=r.request_id) AS units FROM commerce.analyzer_request r JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step) WHERE r.user_id=$1 AND r.request_id=$2`,[owner.id,q.id])).rows;
-  if(preparationOnly){
+  if(selectedStageTest!=='baseline'){
    const {stagedProfileSpecs,stagedPreparationVersion,prepareStagingProfile,readPreparedStagingProfile,previewMinimizedStagingProposal,previewPreparedRefCompatibility,retireStagingProfilePreparation}=
     await import('../src/analyzer-recognition-staging-profile-preparation.ts');
    const {recognitionWorkBudget}=await import('../../../packages/analyzer/src/next/recognition-budget.ts');
@@ -156,6 +156,63 @@ for(const preparationOnly of [false,true])test(preparationOnly?'signed staged pr
     realm,releaseBinding:h.pin.binding,artifact,basePins:releaseContractPins,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,
     profile:stagedProfileSpecs[feature].profile,profilePolicy:stagedProfileSpecs[feature],notBefore:freshAt,expiresAt:until});
    const original=draft('reference'),ref=envelope(original),prop=envelope(draft('proposal'));
+   if(selectedStageTest==='exact'){
+    const {installStagedExactWriter,readStagedExactWriter,stagedExactServingVersion}=await import('../src/analyzer-recognition-staging-exact-serving.ts');
+    const {stagingExactServingApprovalVersion}=await import('../src/analyzer-recognition-staging-release.ts');
+    let publishedPrep:typeof ref|null=ref,publishedServing:typeof ref|null=null;
+    const prep=()=>prepareStagingProfile(h.runtime,stagePool,owner.id,'reference',()=>publishedPrep);
+    let hp=prep();
+    const serving={...original,version:stagingExactServingApprovalVersion,phase:'execute_and_reopen_current_terminal_ref_v2',
+     preparedNamespace:hp.namespace};const {profile:unused,...authorization}=serving;void unused;
+    const install=()=>installStagedExactWriter(h.runtime,stagePool,owner.id,hp,()=>publishedServing);
+    const wrongKey=generateKeyPairSync('ed25519');
+    for(const invalid of [ref,envelope(authorization,wrongKey.privateKey),envelope({...authorization,ownerId:foreign.id}),
+     envelope({...authorization,preparedNamespace:'0'.repeat(64)}),envelope({...authorization,profilePolicy:stagedProfileSpecs.proposal}),
+     envelope({...authorization,artifact:{...artifact,tree:'0'.repeat(40)}}),envelope({...authorization,expiresAt:freshAt})]){
+     publishedServing=invalid;assert.throws(install,/EXACT_SERVING_DENIED/);
+    }
+    const grantShape=prepareStagingProfile(h.runtime,stagePool,owner.id,'proposal',()=>prop);
+    const policyBasis={ownerId:owner.id,registryVersion:recognitionWire.registry.version!,registryHash:recognitionWire.registryHash,
+     globalRevision:0,globalScope:'unfiltered',globalSnapshotDigest:'a'.repeat(64),checkpointHead:null,checkpointMac:null};
+    const recognize=(q:string)=>{const budget=()=>recognitionWorkBudget(1000,()=>0,65536),frame={requestId:randomUUID(),sourceDigest:recognitionDigest(q),basisDigest:recognitionDigest(policyBasis)};
+     const s=issueRecognitionExtractionSource(frame,q,{basisDigest:frame.basisDigest,complete:true,entities:[]},budget());if(s.status!=='issued')return null;
+     return previewMinimizedStagingProposal(grantShape,h.runtime,stagePool,s.source,policyBasis,budget());};
+    const body='Мне бы понять, что даст рефинансирование: остаток долга: 48123 рублей; текущая ставка: 12% годовых; оставшийся срок: 12 месяцев; новая ставка: 5% годовых; новый срок: 12 месяцев; разовые расходы: 100 рублей';
+    const include=recognize('Учитывай разовые расходы. '+body),exclude=recognize('Не учитывай разовые расходы. '+body);
+    assert.ok(include);assert.deepEqual(include,exclude,'same wire and operand order, opposite financial instruction; no informative transport');
+    const readonlyData=async()=>(await pg.owner.query('SELECT (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM finance.transaction t) AS tx, (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM finance.account a) AS accounts')).rows;
+    const before=await readonlyData();
+    const tx='Подсчитай налог по заданным ставкам: доход 1000 рублей, необлагаемая сумма 100 рублей, ступени до 500 рублей 10% / остальное 20%, округление до копеек';
+    const dest='Рассчитай формулу «Разница»: a-b; где a (сумма, рублей)=из раздела 1 (Налог) | b (порог, рублей)=30';
+    const q=await fresh(tx+'; '+dest);publishedServing=null;
+    assert.notEqual((await go(q)).v.result?.status,'ok');assert.equal(calls,0);
+    publishedServing=envelope(authorization);install();const signed=readStagedExactWriter(h.runtime,stagePool,owner.id)!;
+    assert.ok(signed);assert.equal(signed.binding.deterministicRecognition,stagedExactServingVersion);assert.equal(readStagedExactWriter(h.runtime,stagePool,foreign.id),null);
+    const result=await go(q);assert.equal(result.s,200,JSON.stringify(result.v));assert.equal(result.v.result.status,'ok');assert.equal(result.v.result.understandingCalls,0);
+    const sections=result.v.answer.report.sections;assert.equal(sections.length,2);assert.equal(sections[0].calculation.kind,'tax_by_rules');
+    assert.equal(sections[1].calculation.metrics.find((m:any)=>m.metricId==='formula_money').value,'10000');
+    const saved=(await pg.owner.query('SELECT request FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[owner.id,q.id])).rows[0];
+    assert.deepEqual(saved.request.binding,signed.binding);assert.deepEqual(await ledger(q),[]);
+    const display=async()=>{const r=await post('/finance/analyzer-state',{chatId:q.chatId,search:''},cookie);return r.v.chats?.find((x:any)=>x.id===q.chatId)?.messages.find((m:any)=>m.id===q.id);};
+    assert.equal((await display())?.recognitionDisplay.kind,'current_verified');
+    assert.ok([403,404,409].includes((await post('/finance/analyzer-task',q,other.cookie)).s));assert.equal(calls,0);
+    await h.close();h=await start();assert.notEqual((await display())?.recognitionDisplay.kind,'current_verified');assert.notEqual((await go(q)).s,200);
+    hp=prep();install();const replay=await go(q);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);assert.deepEqual(replay.v.answer,result.v.answer);
+    assert.equal((await display())?.recognitionDisplay.kind,'current_verified');
+    for(const text of [tx.replace('1000 рублей','1000,01 рубля')+'; '+dest,tx+'; '+dest.replace('из раздела 1','из раздела 2')]){
+     const bad=await fresh(text);assert.notEqual((await go(bad)).v.result?.status,'ok');assert.deepEqual(await ledger(bad),[]);
+    }
+    // Signatures may remain mathematically valid. Current operator custody, not
+    // stored JSON, governs both the next write and reopening the completed head.
+    publishedServing=null;assert.notEqual((await display())?.recognitionDisplay.kind,'current_verified');assert.notEqual((await go(q)).s,200);
+    await h.close();h=await start();hp=prep();assert.throws(install);
+    publishedServing=envelope(authorization);install();publishedPrep=null;
+    assert.notEqual((await go(q)).s,200);assert.notEqual((await display())?.recognitionDisplay.kind,'current_verified');
+    assert.deepEqual(await ledger(q),[]);assert.deepEqual(await readonlyData(),before);assert.equal(calls,0);
+    // A cold runtime bound to another base release cannot import either old
+    // supplement, even with correct signature bytes from the same custodian.
+    publishedPrep=ref;await h.close();h=await start(true);assert.throws(prep);return;
+   }
    const alt=generateKeyPairSync('ed25519');let active:typeof ref|null=ref,proposalActive:typeof prop|null=prop;
    const prepare=(f:'reference'|'proposal',current:()=>typeof ref|null)=>prepareStagingProfile(h.runtime,stagePool,owner.id,f,current);
    for(const changed of [{...original,ownerId:foreign.id},{...original,releaseBinding:'1'.repeat(64)},

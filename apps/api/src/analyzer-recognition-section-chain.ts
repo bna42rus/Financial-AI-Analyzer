@@ -1,6 +1,6 @@
 import {recognitionResultKey} from './analyzer-recognition-catalogue.ts';
 import {nativeExactOwner,syntheticConsumersDigest,syntheticConsumersPurpose} from './analyzer-recognition-exact-output-registry.ts';
-import {currentSyntheticExactGrant,type SyntheticExactRefGrant} from './analyzer-recognition-deterministic-runtime.ts';
+import {currentTypedExactGrant,typedEdgeVersion,type SyntheticExactRefGrant} from './analyzer-recognition-exact-grant.ts';
 import {readExactRoot} from './analyzer-recognition-percentage-reference.ts';
 import {explicitExpressionVariableValue} from '../../../packages/analyzer/src/next/financial-expression.ts';
 import {isDeepStrictEqual} from 'node:util';
@@ -39,8 +39,8 @@ const issued=new WeakSet<RecognitionSectionChain>();
 // a terminal-only consumer and must be reconstructed in its own artifact scope.
 const typed=new WeakMap<RecognitionSectionChain,{grant:SyntheticExactRefGrant;original:NonNullable<ReturnType<typeof readExactRoot>>['original']}>();
 export function liveExactConsumerChain(p:RecognitionSectionChain){
- const g=typed.get(p);return !!g&&currentSyntheticExactGrant(g.grant,g.grant.ownerId)&&isIssuedRecognitionExtractionSource(p.source)&&p.nodes.length===2&&p.links.length===1&&
-   p.links.every(l=>isIssuedRecognitionSectionLink(l,p.source)&&l.binding.proof.version==='synthetic-exact-output-consumer/2'&&l.binding.proof.authority===g.grant.scope);
+ const g=typed.get(p);return !!g&&currentTypedExactGrant(g.grant,g.grant.ownerId)&&isIssuedRecognitionExtractionSource(p.source)&&p.nodes.length===2&&p.links.length===1&&
+   p.links.every(l=>isIssuedRecognitionSectionLink(l,p.source)&&l.binding.proof.version===typedEdgeVersion(g.grant)&&l.binding.proof.authority===g.grant.scope);
 }
 export function exactChainSelection(c:RecognitionSectionChain,plan:import('./analyzer-recognition-plan.ts').SealedRecognitionPlan,
  step:JsonObject,selected:ReadonlySet<string>,nSources:number){
@@ -48,7 +48,7 @@ export function exactChainSelection(c:RecognitionSectionChain,plan:import('./ana
   c.source.frame.sourceDigest!==plan.sourceDigest||!isDeepStrictEqual(c.nodes,plan.nodes)||!isDeepStrictEqual(c.links.map(l=>l.binding),plan.bindings)||
   step.id!=='t1'||nSources||selected.size!==2||!selected.has(recognitionResultKey)||!selected.has(c.links[0]!.output.wire)||
   !isDeepStrictEqual(step,plan.plan.steps[0])||!isDeepStrictEqual(step.inputs,c.nodes[0]?.parameters))return null;
- const x=c.links[0]!.output;return {product:{output:x.wire,locator:x.locator},authority:typed.get(c)!.grant.scope,manifest:syntheticConsumersDigest};
+ const x=c.links[0]!.output;return {product:{output:x.wire,locator:x.locator},authority:typed.get(c)!.grant.scope,manifest:syntheticConsumersDigest,staged:typedEdgeVersion(typed.get(c)!.grant)==='staged-exact-output-consumer/1'};
 }
 export function recheckExactChainRoot(c:RecognitionSectionChain,b:RecognitionWorkBudget){
  const x=typed.get(c);return !!x&&liveExactConsumerChain(c)&&verifyRecognitionCalculatorCandidate(x.original,x.original.expectedTask,b);
@@ -78,7 +78,7 @@ export function proveRecognitionSectionChain(source:RecognitionExtractionSource,
   typeof basis.accessRevision!=='string'||!basis.accessRevision||typeof basis.dataRevision!=='string'||!basis.dataRevision||
   recognitionDigest(basis)!==source.frame.basisDigest)return null;
  try{
-  if(grant&&(grant.purpose!==syntheticConsumersPurpose||!currentSyntheticExactGrant(grant,basis.ownerId)||basis.checkpointHead!==null||basis.checkpointMac!==null||
+  if(grant&&(grant.purpose!==syntheticConsumersPurpose||!currentTypedExactGrant(grant,basis.ownerId)||basis.checkpointHead!==null||basis.checkpointMac!==null||
    Object.keys(basis).some(k=>k.startsWith('clarification'))))return null;
   const {text,lexical,syntax,incomplete}=source.evidence;
   budget.tick(text.length+2*lexical.length+syntax.length);
@@ -454,3 +454,5 @@ export function restoreRecognitionSectionChain(source:RecognitionExtractionSourc
   editCounts.set(proof,activeChain?(editCounts.get(activeChain)??0)+1:recognitionSectionChainEditLimit);return proof;
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
 }
+
+export function isOperatorExactChain(c:RecognitionSectionChain){const x=typed.get(c);return !!x&&typedEdgeVersion(x.grant)==='staged-exact-output-consumer/1'&&liveExactConsumerChain(c);}

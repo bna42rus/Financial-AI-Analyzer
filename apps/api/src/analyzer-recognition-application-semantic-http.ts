@@ -1,3 +1,4 @@
+import {readStagedExactWriter,stagedExactServingVersion} from './analyzer-recognition-staging-exact-serving.ts';
 /** Stock /finance/analyzer-task admission for an explicitly installed offline
  * semantic resource. Only a source-proved public extent can leave this actor;
  * the encrypted request, commercial fence and original C04 are rebuilt by
@@ -100,6 +101,13 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
     WHERE t.user_id=$1 AND t.id=$2 FOR SHARE OF t`,[ownerId,q.id])).rows[0];
    const native=async()=>{await db.query('COMMIT');return {kind:'native'} as const;};
    if(old){
+    if(stageRuntime&&old.request?.binding?.deterministicRecognition===stagedExactServingVersion){
+     const x=readStagedExactWriter(stageRuntime,pool,ownerId);
+     if(!x||!same(q,old.request?.body)||!same(x.binding,old.request.binding)||!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_STATE_CHANGED');
+     if(old.state!=='completed'&&old.leaseActive)throw new HttpError(409,'AI_REQUEST_IN_PROGRESS');
+     await terminal(db);if(readStagedExactWriter(stageRuntime,pool,ownerId)?.binding!==x.binding)throw new HttpError(409,'AI_STATE_CHANGED');
+     await db.query('COMMIT');return {kind:'stage_native',dialogue:false,ledger:false,exact:true} as const;
+    }
     const dialogue=old.request?.binding?.deterministicRecognition===stagingDialogueRecognitionVersion;
     const ledger=old.request?.binding?.deterministicRecognition===stagingLedgerRecognitionVersion;
     if(stageRuntime&&(ledger||dialogue||old.request?.binding?.deterministicRecognition===stagingNativeRecognitionVersion)){
@@ -184,6 +192,16 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
     // Exact server-first native hypotheses; reprove on locked C04 source and
     // publish only the separate noncommercial staged namespace. No private
     // ledger path is authorized by this branch.
+    if(stageRuntime&&/из\s+раздела\s+[0-9]/iu.test(q.text)){
+     const x=readStagedExactWriter(stageRuntime,pool,ownerId);
+     if(x){
+      const graph=await import('./analyzer-recognition-section-chain.ts'),g=graph.proveRecognitionSectionChain(issued.source,basis,budget,x.grant);
+      if(!g||!graph.isOperatorExactChain(g))throw new HttpError(409,'ANALYZER_STAGING_EXACT_ROUTE_UNAVAILABLE');
+      if(!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
+      await terminal(db);if(readStagedExactWriter(stageRuntime,pool,ownerId)?.binding!==x.binding)throw new HttpError(409,'AI_STATE_CHANGED');
+      await db.query('COMMIT');return {kind:'stage_native',dialogue:false,ledger:false,exact:true} as const;
+     }
+    }
     const nativeProof=stageRuntime&&bindRecognitionStagingNativeHypothesis(issued.source,basis,budget);
     const dialogue=!!(stageRuntime&&!nativeProof&&bindRecognitionStagingDialogueGap(issued.source,basis,budget));
     if(stageRuntime&&(nativeProof||dialogue)){
@@ -196,6 +214,7 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
      await terminal(db);if(!readRecognitionStagingLedger(stageRuntime,pool,ownerId))throw new HttpError(409,'AI_STATE_CHANGED');
      await db.query('COMMIT');return {kind:'stage_native',dialogue:false,ledger:true} as const;
     }
+    if(stageRuntime&&/из\s+раздела\s+[0-9]/iu.test(q.text))throw new HttpError(409,'ANALYZER_STAGING_EXACT_ROUTE_UNAVAILABLE');
     const local=selectRecognitionPrivateComparisonRoute(issued.source,basis,budget);
     if(local.status!=='deny'||local.reason!=='out_of_closed_allowlist')return await native();
     if(pairs.length&&bindRecognitionCalculatorQuery(issued.source,basis,budget).status==='unresolved'){
@@ -230,7 +249,10 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
  if(decision.kind==='native')return null;
  if(decision.kind==='replay')return decision.reply;
  try{if(decision.kind==='stage_native'){if(!stageRuntime)throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
-  return await (await import('./analyzer-recognition-engine.ts')).runStagingNativeRecognitionApplication(pool,ownerId,q,stageRuntime,key,authorize,decision.dialogue,'ledger' in decision&&decision.ledger);}
+  const exact='exact' in decision&&decision.exact===true,active=exact?readStagedExactWriter(stageRuntime,pool,ownerId):null;
+  if(exact&&!active)throw new HttpError(409,'AI_STATE_CHANGED');
+  const reply=await (await import('./analyzer-recognition-engine.ts')).runStagingNativeRecognitionApplication(pool,ownerId,q,stageRuntime,key,authorize,decision.dialogue,'ledger' in decision&&decision.ledger,exact);
+  if(exact&&readStagedExactWriter(stageRuntime,pool,ownerId)?.binding!==active?.binding)throw new HttpError(409,'AI_STATE_CHANGED');return reply;}
   if(decision.kind==='stated')return await (await import('./analyzer-recognition-engine.ts')).runStatedRecognitionApplication(pool,ownerId,q,runtime,key,authorize,decision.lane);
   if(!localRuntime)throw new HttpError(409,'AI_CHAT_PROTOCOL_CHANGED');
   return await runApplicationSemanticPublication(pool,ownerId,q,localRuntime,key,authorize);}

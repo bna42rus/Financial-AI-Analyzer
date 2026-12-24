@@ -1,3 +1,4 @@
+import {currentStagedExactBinding,stagedExactServingVersion,validStagedExactDisplay,type StagedExactBinding} from './analyzer-recognition-staging-exact-serving.ts';
 import {financialPremiseClarificationVersion} from './analyzer-recognition-read-contract.ts';
 import {isRecognitionMarketStage} from './analyzer-recognition-market-marker.ts';
 import {recognitionGoalBudgetCandidateProfile} from './analyzer-recognition-goal-budget-observation.ts';
@@ -170,7 +171,7 @@ export function readAuthorizedRecognitionCategoryHistoryPair(proof:RecognitionAu
  const current=categoryHistoryAuthorities.get(proof);
  return current?.db===db&&current.source===source&&current.basis===basis&&isIssuedRecognitionExtractionSource(source)?proof:null;
 }
-export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding|StagingNativeRecognitionBinding|StagingLedgerRecognitionBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false,categoryComparisonViewEnabled=false,categoryHistoryViewEnabled=false,expenseEntityComparisonViewEnabled=false,unifiedComparisonViewsEnabled=false,stated?:import('./analyzer-recognition-stated-application.ts').StatedResource){
+export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendarTrust?:Parameters<typeof verifiesRecognitionLedgerWindows>[4],expenseFixture?:RecognitionExpenseLoanFixture,amountFixture?:RecognitionExpenseLoanFixture,deterministic=false,loanTermsEnabled=false,depositEditEnabled=false,categoryFixture?:RecognitionExpenseLoanFixture,recurringFixture?:RecognitionExpenseLoanFixture,percentageEditEnabled=deterministic,activeDeterministicBinding:RecognitionDeterministicBinding|StagingNativeRecognitionBinding|StagingLedgerRecognitionBinding|StagedExactBinding=deterministicRecognitionBinding,ownedChoiceEnabled=false,groupedPeriodEditEnabled=false,explicitRelativeCivilEnabled=false,protectedLedgerViewsEnabled=false,coordinatedLedgerChoiceEnabled=false,categoryComparisonViewEnabled=false,categoryHistoryViewEnabled=false,expenseEntityComparisonViewEnabled=false,unifiedComparisonViewsEnabled=false,stated?:import('./analyzer-recognition-stated-application.ts').StatedResource){
  const userId=scope.ownerId;
  // The application may reopen only its own signed /3, /4 or /5 comparison records. A copied
  // binding, test-provider mode or another source profile cannot grant access.
@@ -347,6 +348,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
     !isDeepStrictEqual(row.request.binding,stated.provider.binding)||row.request.recognition?.certificate!==recognitionDigest(stated.certificate)||
     !isDeepStrictEqual(row.expected.checkpointHead,null)||!isDeepStrictEqual(row.expected.checkpointMac,null))return fail('AI_CHAT_PROTOCOL_CHANGED');
   }
+  if(activeDeterministicBinding?.deterministicRecognition===stagedExactServingVersion&&
+    (!currentStagedExactBinding(activeDeterministicBinding,userId)||!validStagedExactDisplay(row.reply)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   const markedDeterministic=!!row.request.binding&&typeof row.request.binding==='object'&&Object.hasOwn(row.request.binding,'deterministicRecognition');
   if(markedDeterministic!==deterministic||deterministic&&(!isDeepStrictEqual(row.request.binding,activeDeterministicBinding)||
     row.request.recognition?.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');

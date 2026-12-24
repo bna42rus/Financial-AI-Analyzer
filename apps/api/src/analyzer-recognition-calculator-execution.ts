@@ -195,7 +195,7 @@ export function recognitionCalculatorExecutionPorts(savingsScheduleFixture?: typ
         const valueHere=release?.product.output===key?candidates?.[key]:undefined;
         const mapped=release?.product.output===key?(typeof valueHere==='string'&&/^(?:0|[1-9]\d{0,15})$/u.test(valueHere)&&
           BigInt(valueHere)<=1_000_000_000_000_000n&&!!pair&&financialMetric(native,pair[0],'money')===valueHere?{value:valueHere,locator:release.product.locator,unit:'RUB',encoding:'minor_integer_string',
-          syntheticExactManifest:release.manifest,syntheticExactAuthority:release.authority}:undefined):pair&&scalar(execution.owner,native,pair[0],pair[1],exact);
+          ...('staged' in release&&release.staged?{stagedExactManifest:release.manifest,stagedExactAuthority:release.authority}:{syntheticExactManifest:release.manifest,syntheticExactAuthority:release.authority})}:undefined):pair&&scalar(execution.owner,native,pair[0],pair[1],exact);
         if(allowedFormula&&key===recognitionSectionFormulaMoney&&(!mapped||mapped.value.startsWith('-'))){
           outputs[key]={quality:'unavailable',reason:'formula_not_nonnegative_ruble_amount'};
           continue;
