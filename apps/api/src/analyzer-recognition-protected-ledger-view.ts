@@ -1,5 +1,5 @@
 import type {RecognitionGoalBudgetExecution} from './analyzer-recognition-goal-budget-execution.ts';
-import {recognitionApplicationGoalBudgetAdoptionView,recognitionApplicationGoalBudgetView} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationGoalBudgetEditView,recognitionApplicationGoalBudgetAdoptionView,recognitionApplicationGoalBudgetView} from './analyzer-recognition-read-contract.ts';
 import type {GoalAdviceDraft} from './analyzer-recognition-goal-multi-draft.ts';
 import type {ApplicationRelationSelection} from './analyzer-recognition-application-relation-selection.ts';
 import {expenseEntityWindowKind} from './analyzer-recognition-exact-civil-window.ts';
@@ -42,13 +42,14 @@ export const protectedApplicationCausalUnionVersion='cashneuro-recognition-prote
 export const protectedApplicationRelationSelectionVersion='cashneuro-recognition-protected-ledger-view/10' as const;
 export const protectedApplicationScopedListVersion='cashneuro-recognition-protected-ledger-view/9' as const;
 export const protectedApplicationNamedShareVersion='cashneuro-recognition-protected-ledger-view/8' as const;
+export const protectedApplicationEditedBudgetVersion='cashneuro-recognition-protected-ledger-view/goal-budget-edit/1' as const;
 export const protectedApplicationConfirmedBudgetVersion='cashneuro-recognition-protected-ledger-view/goal-budget-confirmation/1' as const;
 export const protectedApplicationGoalBudgetVersion='cashneuro-recognition-protected-ledger-view/goal-budget/1' as const;
-const viewVersion=(view:RecognitionProtectedLedgerView,range=false)=>view===recognitionApplicationGoalBudgetAdoptionView?protectedApplicationConfirmedBudgetVersion:view===recognitionApplicationGoalBudgetView?protectedApplicationGoalBudgetVersion:view===recognitionApplicationCausalUnionView?protectedApplicationCausalUnionVersion:view===recognitionApplicationRelationSelectionView?protectedApplicationRelationSelectionVersion:view===recognitionApplicationScopedListView?protectedApplicationScopedListVersion:view===recognitionApplicationSubcategoryView?protectedApplicationSubcategoryVersion:view===recognitionApplicationNamedShareView?protectedApplicationNamedShareVersion:view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
+const viewVersion=(view:RecognitionProtectedLedgerView,range=false)=>view===recognitionApplicationGoalBudgetEditView?protectedApplicationEditedBudgetVersion:view===recognitionApplicationGoalBudgetAdoptionView?protectedApplicationConfirmedBudgetVersion:view===recognitionApplicationGoalBudgetView?protectedApplicationGoalBudgetVersion:view===recognitionApplicationCausalUnionView?protectedApplicationCausalUnionVersion:view===recognitionApplicationRelationSelectionView?protectedApplicationRelationSelectionVersion:view===recognitionApplicationScopedListView?protectedApplicationScopedListVersion:view===recognitionApplicationSubcategoryView?protectedApplicationSubcategoryVersion:view===recognitionApplicationNamedShareView?protectedApplicationNamedShareVersion:view===recognitionProtectedCategoryComparisonView?protectedCategoryComparisonVersion:
  view===recognitionProtectedCategoryHistoryView?protectedCategoryHistoryVersion:
  view===recognitionProtectedExpenseEntityComparisonView?(range?protectedExpenseEntityIntervalVersion:protectedExpenseEntityComparisonVersion):view===recognitionProtectedSubcategoryView?subcategoryVersion:version;
 export const permitsRecognitionProtectedLedgerMode=(view:unknown,comparison:boolean,history:boolean,entityComparison=false)=>
- view!==recognitionApplicationGoalBudgetAdoptionView&&view!==recognitionApplicationGoalBudgetView&&view!==recognitionApplicationCausalUnionView&&view!==recognitionApplicationRelationSelectionView&&view!==recognitionApplicationScopedListView&&view!==recognitionApplicationSubcategoryView&&view!==recognitionApplicationNamedShareView&&(view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history&&
+ view!==recognitionApplicationGoalBudgetEditView&&view!==recognitionApplicationGoalBudgetAdoptionView&&view!==recognitionApplicationGoalBudgetView&&view!==recognitionApplicationCausalUnionView&&view!==recognitionApplicationRelationSelectionView&&view!==recognitionApplicationScopedListView&&view!==recognitionApplicationSubcategoryView&&view!==recognitionApplicationNamedShareView&&(view===recognitionProtectedCategoryComparisonView)===comparison&&(view===recognitionProtectedCategoryHistoryView)===history&&
  (view===recognitionProtectedExpenseEntityComparisonView)===entityComparison;
 /** A unified reader needs its own signed profile, never one of the
  * independently issued same-shaped receipts. An old reader remains exact. */
@@ -74,7 +75,7 @@ type CategoryHistoryMember=Readonly<{checkpoint:RecognitionCheckpoint;planDigest
 type CategoryHistoryPins=Readonly<CategoryComparisonPins&{accountsDigest:string;members:[CategoryHistoryMember,CategoryHistoryMember]}>;
 export type ProtectedLedgerViewReceipt=Readonly<{
  version:typeof version|typeof subcategoryVersion|typeof protectedCategoryComparisonVersion|typeof protectedCategoryHistoryVersion|
- typeof protectedApplicationConfirmedBudgetVersion|typeof protectedApplicationGoalBudgetVersion|typeof protectedApplicationCausalUnionVersion|typeof protectedApplicationRelationSelectionVersion|typeof protectedApplicationScopedListVersion|typeof protectedExpenseEntityComparisonVersion|typeof protectedExpenseEntityIntervalVersion|typeof protectedApplicationNamedShareVersion|typeof protectedApplicationSubcategoryVersion;view:RecognitionProtectedLedgerView;
+ typeof protectedApplicationEditedBudgetVersion|typeof protectedApplicationConfirmedBudgetVersion|typeof protectedApplicationGoalBudgetVersion|typeof protectedApplicationCausalUnionVersion|typeof protectedApplicationRelationSelectionVersion|typeof protectedApplicationScopedListVersion|typeof protectedExpenseEntityComparisonVersion|typeof protectedExpenseEntityIntervalVersion|typeof protectedApplicationNamedShareVersion|typeof protectedApplicationSubcategoryVersion;view:RecognitionProtectedLedgerView;
  frame:RecognitionSourceFrame;parent:RecognitionCheckpoint|null;proofDigest:string;projectionDigest:string;
  transactionsDigest:string;statementFilesDigest:string;categoryComparison?:CategoryComparisonPins;categoryHistory?:CategoryHistoryPins;
  entityComparison?:ExpenseEntityComparisonPins;
@@ -90,6 +91,15 @@ const verifiedAcceptedGoalBudgets=new WeakMap<PreparedProtectedLedgerView,Readon
  * on the identical owner-bound transaction AND its actual active chat head.
  * A copied result, previous transaction, or historical sibling has no grant. */
 export async function currentVerifiedAcceptedGoalBudget(db:PoolClient,v:PreparedProtectedLedgerView,basis:JsonObject,pin:RecognitionCheckpoint){
+ return currentVerifiedAcceptedGoalBudgetForEdit(db,v,basis,pin);
+}
+/** Only the exact authenticated already-completed direct edit can be its own
+ * readback head. This cannot mint another edit from a historical assumption. */
+export async function currentVerifiedAcceptedGoalBudgetForEdit(db:PoolClient,v:PreparedProtectedLedgerView,basis:JsonObject,pin:RecognitionCheckpoint,child?:Parent){
+ if(child&&(!(await import('./analyzer-recognition-publication-reader.ts')).isAuthenticatedRecognitionPublication(child)||
+  child.expected.protectedLedgerView!==recognitionApplicationGoalBudgetEditView||child.expected.checkpointHead!==pin.head||child.expected.checkpointMac!==pin.mac||
+  child.expected.goalBudgetParentDigest!==recognitionDigest(v.receipt)||child.recordedBasisDigest!==recognitionDigest(basis)||
+  !isRecognitionCheckpoint(child.checkpoint)||child.checkpoint.head===pin.head))return null;
  const live=verifiedAcceptedGoalBudgets.get(v);
  if(!live||live.db!==db||pin.head!==v.receipt.frame.requestId||!isRecognitionCheckpoint(pin)||typeof basis.ownerId!=='string'||
   !await recognitionProtectedLedgerDatabaseCurrent(db,basis.ownerId,live.application))return null;
@@ -100,7 +110,7 @@ export async function currentVerifiedAcceptedGoalBudget(db:PoolClient,v:Prepared
   WHERE a.user_id=$1 AND a.user_id=current_setting('app.user_id',true) AND a.chat_id=$2 AND a.chat_epoch=$3 AND a.generation=$4 AND a.conversation=$5::jsonb
    AND w.revision::text=$6 AND s.epoch::text=$7 AND c.erasure_revision::text=$8 AND p.timezone=$9 AND t.id=$10 AND t.state='completed'
    AND t.execution_token IS NULL AND t.execution_until IS NULL AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel z WHERE (z.user_id,z.request_id)=(t.user_id,t.id))
-   FOR SHARE OF a,w,c,s,p,t`,[basis.ownerId,basis.chatId,basis.chatEpoch,basis.generation,JSON.stringify(pin),basis.dataRevision,basis.accessRevision,basis.erasureRevision,basis.timezone,pin.head])).rows[0];
+   FOR SHARE OF a,w,c,s,p,t`,[basis.ownerId,basis.chatId,basis.chatEpoch,basis.generation,JSON.stringify(child?.checkpoint??pin),basis.dataRevision,basis.accessRevision,basis.erasureRevision,basis.timezone,pin.head])).rows[0];
  return row?.tx&&(await import('./analyzer-recognition-goal-budget-execution.ts')).goalBudgetObservationMatchesTransaction(db,row.tx,live.observation)?live.value:null;
 }
 export type ProtectedLedgerTotalOrigin=Readonly<{selector:RecognitionLedgerOutputChoiceSelector;windowDigest:string;sum:string;count:number}>;
@@ -154,7 +164,7 @@ const wholeTotal=/^(?:покажи(?:те)?|выведи(?:те)?) +(?:(?:все
 
 export function validProtectedLedgerViewExpected(e:Expected){
  const marked=Object.hasOwn(e,'protectedComparisonProfile');
- const goal=e.protectedLedgerView===recognitionApplicationGoalBudgetView||e.protectedLedgerView===recognitionApplicationGoalBudgetAdoptionView;
+ const goal=e.protectedLedgerView===recognitionApplicationGoalBudgetView||e.protectedLedgerView===recognitionApplicationGoalBudgetAdoptionView||e.protectedLedgerView===recognitionApplicationGoalBudgetEditView;
  return fields(e,marked?[...expectedFields,'protectedComparisonProfile',...(goal?['goalBudgetParentDigest']:[])]:expectedFields)&&
   (!goal||marked&&digest(e.goalBudgetParentDigest))&&
   (e.protectedLedgerView!==recognitionApplicationRelationSelectionView&&e.protectedLedgerView!==recognitionApplicationCausalUnionView||marked)&&
@@ -239,7 +249,7 @@ export async function recognitionProtectedLedgerDatabaseCurrent(db:PoolClient,ow
 
 export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionProtectedLedgerView,source:RecognitionExtractionSource,
  basis:JsonObject,trust:WindowTrust,parent:Parent|null,budget:RecognitionWorkBudget,
- exactTotal:ProtectedLedgerTotalOrigin|null,historyGrant?:()=>Promise<RecognitionAuthorizedCategoryHistoryPair|null>,application?:ApplicationSource,goalDraft?:GoalAdviceDraft,review?:PreparedProtectedLedgerView):Promise<PreparedProtectedLedgerView|null>{
+ exactTotal:ProtectedLedgerTotalOrigin|null,historyGrant?:()=>Promise<RecognitionAuthorizedCategoryHistoryPair|null>,application?:ApplicationSource,goalDraft?:GoalAdviceDraft,review?:PreparedProtectedLedgerView,readbackChild?:Parent):Promise<PreparedProtectedLedgerView|null>{
  const {ownerId,generation,timezone,asOf}=basis;
  if(!trust||!isIssuedRecognitionExtractionSource(source)||source.frame.basisDigest!==recognitionDigest(basis)||
    basis.protectedLedgerView!==view||basis.certificate!==recognitionDigest(null)||basis.globalScope!=='unfiltered'||
@@ -300,6 +310,15 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
   const prepared=finish(run.renderRecognitionGoalBudgetCandidate(result),{observation:result.observation,proposal:result.proposal},
    {profile:result.profile,subjectDigest:g.subjectDigest,sourceUnion:result.sourceUnion,rootFactDigest:result.rootFactDigest},result.transactions,result.statementFiles);
   if(prepared)verifiedGoalBudgets.set(prepared,result);return prepared;
+ }
+ if(view===recognitionApplicationGoalBudgetEditView){
+  if(!application||!parent||!goalDraft||!review||!('archiveVersion' in trust)||basis.goalBudgetParentDigest!==recognitionDigest(review.receipt))return null;
+  const editor=await import('./analyzer-recognition-goal-budget-editor.ts');
+  const bound=await editor.bindConfirmedGoalEditSource(db,parent,review,goalDraft,source,basis,budget,readbackChild);
+  if(!bound)return null;
+  const module=await import('./analyzer-recognition-goal-budget-adoption.ts');
+  const revised=await module.renderBoundGoalBudgetEdit(source,basis,bound,budget);
+  return revised?finish(revised.text,revised.projection,revised.proof,review.transactions,review.statementFiles):null;
  }
  if(view===recognitionApplicationGoalBudgetAdoptionView){
   const diagnosis=review&&verifiedGoalBudgets.get(review);

@@ -1,7 +1,7 @@
 import {isRecognitionMarketStage} from './analyzer-recognition-market-marker.ts';
 import {recognitionGoalBudgetCandidateProfile} from './analyzer-recognition-goal-budget-observation.ts';
 import {recognitionCausalSourceUnionProfile} from './analyzer-recognition-causal-source-union.ts';
-import {recognitionApplicationGoalBudgetAdoptionView,recognitionApplicationGoalBudgetView,recognitionApplicationRelationSelectionView} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationGoalBudgetEditView,recognitionApplicationGoalBudgetAdoptionView,recognitionApplicationGoalBudgetView,recognitionApplicationRelationSelectionView} from './analyzer-recognition-read-contract.ts';
 import type {RelationSelectionKind} from './analyzer-recognition-relation-selection-source.ts';
 import {recognitionRuleMatchPopulation,recognitionStructuredCataloguePreview,recognitionStructuredCataloguePlaceholder,isCataloguePreviewVersion,recognitionPreviewStep,recognitionProposalDraftOutput,recognitionProposalDraftPlaceholder,validRecognitionProposalPreviewScope} from './analyzer-recognition-read-contract.ts';
 import {recognitionGoalAdvicePublicationVersion,isGoalAdvicePublicationVersion,validGoalAdviceExpected,validGoalAdviceTransition} from './analyzer-recognition-read-contract.ts';
@@ -199,7 +199,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const recognitionBasis=(row:{request:{recognition?:{certificate?:string}};expected:Expected;input:{now:string;global?:unknown};anchorExact:string;periodExact:string},publication:boolean)=>{
   if(!row.request.recognition?.certificate)return fail('AI_STATE_CHANGED');
   const expected=row.expected;
-  if(Object.hasOwn(expected,'goalBudgetParentDigest')&&(!publication||expected.protectedLedgerView!==recognitionApplicationGoalBudgetView&&expected.protectedLedgerView!==recognitionApplicationGoalBudgetAdoptionView||!validProtectedLedgerViewExpected(expected)))return fail('AI_CHAT_PROTOCOL_CHANGED');
+  if(Object.hasOwn(expected,'goalBudgetParentDigest')&&(!publication||expected.protectedLedgerView!==recognitionApplicationGoalBudgetView&&expected.protectedLedgerView!==recognitionApplicationGoalBudgetAdoptionView&&expected.protectedLedgerView!==recognitionApplicationGoalBudgetEditView||!validProtectedLedgerViewExpected(expected)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if((Object.hasOwn(expected,'goalAdviceVersion')||Object.hasOwn(expected,'goalAdviceTargetDigest')||Object.hasOwn(expected,'goalAdviceTransition'))&&(!publication||!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)||!validGoalAdviceExpected(expected)||row.request.recognition.certificate!==recognitionDigest(null)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'ruleMatchPopulation')&&(!validRecognitionProposalPreviewScope(expected)||!deterministic||!isRecognitionApplicationArchiveBinding(activeDeterministicBinding,calendarTrust)))return fail('AI_CHAT_PROTOCOL_CHANGED');
   if(Object.hasOwn(expected,'proposalPreview')&&(!publication||!validRecognitionProposalPreviewScope(expected)||
@@ -300,7 +300,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
      ...(expected.ownedChoiceMerchantGroups?{ownedChoiceMerchantGroups:true}:{})}:{}),
    ...(hasTerms?{loanTermsVersion:expected.loanTermsVersion!}:{}),
    ...(expected.protectedLedgerView?{protectedLedgerView:expected.protectedLedgerView}:{}),
-   ...(expected.protectedLedgerView===recognitionApplicationGoalBudgetAdoptionView?{goalBudgetParentDigest:expected.goalBudgetParentDigest!}:{}),
+   ...(expected.protectedLedgerView===recognitionApplicationGoalBudgetAdoptionView||expected.protectedLedgerView===recognitionApplicationGoalBudgetEditView?{goalBudgetParentDigest:expected.goalBudgetParentDigest!}:{}),
    ...(expected.protectedLedgerView===recognitionApplicationGoalBudgetView?{goalBudgetCandidateProfile:recognitionGoalBudgetCandidateProfile,causalSourceUnionProfile:recognitionCausalSourceUnionProfile,goalBudgetParentDigest:expected.goalBudgetParentDigest!}:{}),
    ...(expected.protectedComparisonProfile?{protectedComparisonProfile:expected.protectedComparisonProfile}:{}),
    ...(expected.clarificationFreshCalculator?{clarificationFreshCalculator:expected.clarificationFreshCalculator,...(expected.clarificationFreshCalculatorFromOwner?{clarificationFreshCalculatorFromOwner:expected.clarificationFreshCalculatorFromOwner}:{})}:{}),
@@ -1408,7 +1408,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
  const goalBudgetClockPins=new WeakMap<PreparedProtectedLedgerView,readonly string[]>();
  const currentGoalBudgetClockPins=(v:PreparedProtectedLedgerView)=>goalBudgetClockPins.get(v)??null;
  const prepareLedgerViewAtCurrentLineage=async(db:PoolClient,view:NonNullable<Expected['protectedLedgerView']>,source:RecognitionExtractionSource,
-  basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint):Promise<PreparedProtectedLedgerView|null>=>{
+  basis:JsonObject,parent:Verified|null,budget:Budget,readback?:RecognitionCheckpoint,successor?:RecognitionCheckpoint,readbackChild?:Verified):Promise<PreparedProtectedLedgerView|null>=>{
   if(!protectedLedgerViewsEnabled||deterministic&&(!applicationComparison()||!isApplicationProtectedComparisonView(view))||!permitsRecognitionProtectedLedgerProfile(view,basis,unifiedComparisonViewsEnabled,
     categoryComparisonViewEnabled,categoryHistoryViewEnabled,expenseEntityComparisonViewEnabled,applicationComparison()))
    return null;
@@ -1416,6 +1416,20 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const exactTotal=view==='ledger_total_operations'&&parent?protectedLedgerTotalOrigin(parent):null;
   let goalParent:Awaited<ReturnType<typeof reopenGoalAdvice>>=null,diagnosis:PreparedProtectedLedgerView|undefined;
   const clockPins:string[]=[];
+  if(view===recognitionApplicationGoalBudgetEditView){
+   if(!parent||!isAuthenticatedRecognitionPublication(parent)||!applicationComparison())return null;
+   const accepted=protectedLedgerSources.get(parent);
+   if(!accepted||accepted.receipt.view!==recognitionApplicationGoalBudgetAdoptionView||!accepted.receipt.parent||
+    recognitionDigest(accepted.receipt)!==basis.goalBudgetParentDigest)return null;
+   const reviewed=await readPublicationHead(db,accepted.receipt.parent),review=reviewed&&protectedLedgerSources.get(reviewed);
+   if(!reviewed||!isAuthenticatedRecognitionPublication(reviewed)||review?.receipt.view!==recognitionApplicationGoalBudgetView||
+    !review.receipt.parent||recognitionDigest(review.receipt)!==parent.expected.goalBudgetParentDigest)return null;
+   const goal=await readPublicationHead(db,review.receipt.parent);
+   if(!goal?.stored.goalAdvice||recognitionDigest(goal.stored.goalAdvice.draft)!==reviewed.expected.goalBudgetParentDigest)return null;
+   diagnosis=await revalidateProtectedLedgerView(db,parent,{workspace:{revision:String(basis.dataRevision)},accessRevision:String(basis.accessRevision),
+    erasureRevision:String(basis.erasureRevision),timezone:String(basis.timezone)},budget,readback);
+   goalParent=await reopenGoalAdvice(db,goal,budget);if(!goalParent)return null;
+  }
   if(view===recognitionApplicationGoalBudgetAdoptionView){
    if(!parent||!isAuthenticatedRecognitionPublication(parent)||!applicationComparison())return null;
    const saved=protectedLedgerSources.get(parent);
@@ -1445,7 +1459,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }
   try{const prepared=await prepareProtectedLedgerView(db,view,source,basis,calendarTrust,parent,budget,exactTotal,
    view===recognitionProtectedCategoryHistoryView&&parent?()=>authorizeCategoryHistoryPair(db,source,basis,parent,budget,readback,successor):undefined,
-   applicationComparison()?{archive:calendarTrust,binding:activeDeterministicBinding}:undefined,goalParent?.draft,diagnosis);
+   applicationComparison()?{archive:calendarTrust,binding:activeDeterministicBinding}:undefined,goalParent?.draft,diagnosis,readbackChild);
    if(prepared&&goalParent&&!readback)goalBudgetClockPins.set(prepared,Object.freeze([...new Set(clockPins)]));
    return prepared;}
   catch(error){if(error instanceof RecognitionWorkLimit)return null;throw error;}
@@ -1468,7 +1482,7 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   const opened=issueRecognitionCatalogSource(saved.receipt.frame,saved.text,await yandexCatalogWithNameEvidence(db,userId),budget);
   if(opened.status!=='issued')return fail('AI_STATE_CHANGED');
   try{
-   const fresh=await prepareLedgerViewAtCurrentLineage(db,saved.receipt.view,opened.source,verified.recordedBasis,parent,budget,verified.checkpoint,successor);
+   const fresh=await prepareLedgerViewAtCurrentLineage(db,saved.receipt.view,opened.source,verified.recordedBasis,parent,budget,verified.checkpoint,successor,verified);
    if(!fresh||!isDeepStrictEqual(fresh.receipt,saved.receipt))return fail('DEPENDENCY_UNAVAILABLE');
    return fresh;
   }finally{retireRecognitionExtractionSource(opened.source);}
@@ -2004,8 +2018,8 @@ export function recognitionPublicationReader(scope:Scope,key:Uint8Array,calendar
   }catch(e){close();throw e;}
   close();return null;
  };
- const currentGoalBudgetDigest=(v:Verified)=>{
-  const saved=protectedLedgerSources.get(v);return saved?.receipt.view===recognitionApplicationGoalBudgetView&&isAuthenticatedRecognitionPublication(v)?recognitionDigest(saved.receipt):null;
+ const currentGoalBudgetDigest=(v:Verified,accepted=false)=>{
+  const saved=protectedLedgerSources.get(v);return saved?.receipt.view===(accepted?recognitionApplicationGoalBudgetAdoptionView:recognitionApplicationGoalBudgetView)&&isAuthenticatedRecognitionPublication(v)?recognitionDigest(saved.receipt):null;
  };
  return {readConfirmedGoalEditSource,currentGoalBudgetClockPins,currentGoalBudgetDigest,reopenGoalAdvice,readApplicationRelationSelection,readApplicationOperationSelection,contributionOrigin,recognitionBasis,prepareLedgerView,protectedLedgerTotalOrigin,protectedLedgerViewAnswer,checkUnifiedFreshTopicParent,recheckUnifiedFreshTopicReplay,guardGlobal,checkDependencies,readPublication,readPublicationHead,ownedChoiceParent,ownedChoiceDisclosureCurrent,prepareExactNativeEdit,exactNativeEditParent,exactNativeEditPredecessorLive,percentageHistoryParent,depositEditParent,loanTermsParent,loanTermsPredecessorLive,loanTermsActiveInformation,readSectionChainEdit,sectionChainPredecessorLive,prepareCashInspection,cashInspectionAnswer,prepareLoanScheduleView,loanScheduleAnswer,prepareResultExplanationView,resultExplanationAnswer,savingsTargetEditAnswer,calculatorGapFromPublication,ledgerRecipeFromPublication,ledgerRefreshRecipeFromPublication,ledgerMerchantRegroupRecipeFromPublication,groupedPeriodRecipeFromPublication,ledgerPeriodPair,historicalDisplay};
 }

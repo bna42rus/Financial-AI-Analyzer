@@ -162,3 +162,37 @@ test('stock goal-history confirmation: only the current authenticated candidate 
   assert.deepEqual((await ledgerActions()).rows,count.rows);
  }finally{await a.close();}
 });
+test('stock goal edit after accepting an observed budget is a new hypothetical, with exact inputs, current source and cold replay', {timeout:140000},async t=>{
+ const h=await setupCausalArchive(t,port,'goal_budget'),a=await start(h);
+ const edits:Awaited<ReturnType<typeof a.fresh>>[]=[];
+ try{
+  const sideEffects=()=>h.pg.owner.query(`SELECT (SELECT count(*)::int FROM finance.action) actions,
+   (SELECT count(*)::int FROM commerce.analyzer_request) calls,(SELECT count(*)::int FROM commerce.ai_cost_reservation) reservations,
+   (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM finance.transaction x WHERE x.user_id=$1) ledger`,[h.owner.id]);
+  const before=await sideEffects();
+  assert.ok(before.rows[0].ledger.length>0);assert.equal(before.rows[0].calls,0);assert.equal(before.rows[0].reservations,0);
+  for(const [text,free] of [['Теперь на жизнь 50000 рублей','40 000'],['Исправь доход на руки: 100000 рублей в месяц','66 000'],['Теперь на жизнь 100000 рублей',null]] as const){
+   const open=await a.fresh('Хочу накопить 300000 рублей, доход на руки: 90000 рублей в месяц, накоплено 20000 рублей');
+   const review={...open,id:randomUUID(),text:'Проанализируй мои расходы'},accept={...open,id:randomUUID(),text:'Используй рассчитанный бюджет'};
+   for(const q of [open,review,accept])assert.equal((await a.post(task,q,a.self)).status,200);
+   const historical=await a.row(accept),edit={...open,id:randomUUID(),text};edits.push(edit);
+   if(edits.length===1){
+    const bad=await a.post(task,{...edit,id:randomUUID(),text:'Теперь на жизнь 50000 рублей или 2000 рублей'},a.self);
+    assert.ok([404,409].includes(bad.status));await a.restart();
+   }
+   const answer=await a.ask(edit,'planless');
+   assert.match(norm(answer.text),/По введённому плану/u);
+   if(free===null){assert.match(norm(answer.text),/Свободного ежемесячного остатка нет/u);assert.doesNotMatch(norm(answer.text),/доступно [0-9]/u);}
+   else assert.ok(norm(answer.text).includes('доступно '+free+',00 ₽'),answer.text);
+   assert.match(answer.text,/операции не изменены/u);
+   const child=await a.row(edit);assert.equal(child.expected.protectedLedgerView,'application_goal_budget_explicit_edit');
+   assert.equal(child.expected.checkpointHead,accept.id);assert.deepEqual(child.transactions,historical.transactions);assert.deepEqual(child.files,historical.files);
+   const forbidden=await a.post(task,edit,a.other);assert.ok([404,409].includes(forbidden.status));assert.doesNotMatch(JSON.stringify(forbidden.v),/доступно/u);
+   await a.restart();await a.live(edit,answer);assert.deepEqual(await a.ask(edit,'planless',true),answer);
+   assert.deepEqual(await a.row(accept),historical,'no historical assumption or dependencies rewritten');
+  }
+  await h.withdraw('tbank',h.records[0]!.month);
+  for(const edit of edits){await a.withheld(edit);assert.ok([404,409].includes((await a.post(task,edit,a.self)).status));}
+  assert.deepEqual((await sideEffects()).rows,before.rows);
+ }finally{await a.close();}
+});

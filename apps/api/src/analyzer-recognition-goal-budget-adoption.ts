@@ -6,6 +6,7 @@ import {acceptsGoalBudget} from '../../../packages/analyzer/src/next/goal-budget
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import type {CalculatorResult} from '../../../packages/analyzer/src/calculators.ts';
 import {factDisplay} from '../../../packages/analyzer/src/fact-display.ts';
+import {currentConfirmedGoalEdit} from './analyzer-recognition-goal-budget-editor.ts';
 import {isIssuedRecognitionExtractionSource,type RecognitionExtractionSource} from './analyzer-recognition-extraction-source.ts';
 import {recognitionGoalAdviceLivingAssumption,type GoalAdviceDraft} from './analyzer-recognition-goal-multi-draft.ts';
 import {recognitionNativeCalculator,recognitionNativeCalculatorVariant} from './analyzer-recognition-native-calculators.ts';
@@ -15,7 +16,7 @@ import {compileRecognitionPlan,type VerifiedRecognitionNode} from './analyzer-re
 import {executeRecognitionPlan} from './analyzer-recognition-execute.ts';
 import {recognitionDigest,recognitionWire,freezeRecognitionValue,type JsonObject} from './analyzer-recognition-wire.ts';
 import type {RecognitionGoalBudgetExecution} from './analyzer-recognition-goal-budget-execution.ts';
-import {recognitionApplicationGoalBudgetAdoptionView,recognitionUnifiedProtectedComparisonProfile,goalNetIncomeConfirmationWindowMs} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationGoalBudgetEditView,recognitionApplicationGoalBudgetAdoptionView,recognitionUnifiedProtectedComparisonProfile,goalNetIncomeConfirmationWindowMs} from './analyzer-recognition-read-contract.ts';
 import {recognitionHypotheticalClarificationScope} from './analyzer-recognition-calculator-binding.ts';
 export const potentialRecognitionGoalBudgetAdoption=(q:string)=>typeof q==='string'&&q.length<=200&&acceptsGoalBudget(q);
 export function recognitionGoalBudgetExplicitConfirmation(s:RecognitionExtractionSource){
@@ -40,6 +41,19 @@ export async function buildGoalBudgetAssumptionStage(s:RecognitionExtractionSour
  const adopted=freezeRecognitionValue({version:'cashneuro-goal-confirmed-planning-assumption/1',role:q.role,currency:q.currency,cadence:q.cadence,
   minor:q.minor,basis:'confirmed_historical_peak',sourceDigest:recognitionDigest(q),diagnosticDigest,confirmationFrame:s.frame,goalSubjectDigest:q.ownerSubjectDigest});
  const prefix='По введённому плану принят бюджет на жизнь '+factDisplay(q.minor,'money')+' в месяц. Списание, перевод и изменение фактических операций не выполнялись.';
+ const live=()=>recognitionGoalBudgetExplicitConfirmation(s)&&s.frame.basisDigest===recognitionDigest(basis);
+ return renderGoalScenario(s,basis,scenario,remaining,adopted,prefix,live,budget);
+}
+export function renderBoundGoalBudgetEdit(s:RecognitionExtractionSource,basis:JsonObject,bound:NonNullable<Awaited<ReturnType<typeof import('./analyzer-recognition-goal-budget-editor.ts').bindConfirmedGoalEditSource>>>,budget:RecognitionWorkBudget){
+ const live=()=>basis.protectedLedgerView===recognitionApplicationGoalBudgetEditView&&currentConfirmedGoalEdit(bound,s,basis)&&s.frame.basisDigest===recognitionDigest(basis)&&same(bound.frame,s.frame);
+ if(!live())return null;
+ const {edit}=bound,e=edit.fields['budget.monthlyExpenses'];
+ const prefix='По введённому плану условия цели пересчитаны.'+(edit.replacesConfirmedExpense&&e?.kind==='money'&&typeof e.minor==='string'?' Новый бюджет на жизнь: '+factDisplay(e.minor,'money')+' в месяц.':'')+' Фактические операции не изменены.';
+ return renderGoalScenario(s,basis,edit.scenario,edit.remaining,bound,prefix,live,budget);
+}
+async function renderGoalScenario<A extends Parameters<typeof recognitionDigest>[0]>(s:RecognitionExtractionSource,basis:JsonObject,
+ scenario:ReturnType<typeof recognitionGoalAdviceLivingAssumption>,remaining:readonly string[],adopted:A,prefix:string,live:()=>boolean,budget:RecognitionWorkBudget){
+ if(!live())return null;
  if(!scenario){
   if(!remaining.length)return null;
   return {text:prefix+' Для завершения расчёта уточните оставшиеся условия цели: '+remaining.join(', ')+'.',projection:{adopted,remaining},proof:{adopted,registryHash:recognitionWire.registryHash,planDigest:null}};
@@ -48,7 +62,6 @@ export async function buildGoalBudgetAssumptionStage(s:RecognitionExtractionSour
   projection:{adopted,scenario},proof:{adopted,registryHash:recognitionWire.registryHash,planDigest:null}};
  const cap=recognitionNativeCalculator(Object.hasOwn(scenario.parameters,'savings.months')?'savings_goal':'goal_term')!;
  const node:VerifiedRecognitionNode={id:'calculator',...cap.leaf,visible:true,variant:cap.variant,proof:'true',parameters:scenario.parameters,requestedOutputs:[recognitionResultKey]};
- const live=()=>recognitionGoalBudgetExplicitConfirmation(s)&&s.frame.basisDigest===recognitionDigest(basis);
  const {envelope}=await compileRecognitionPlan({...s.frame,basis,nodes:[node],bindings:[]},{current:async()=>live(),verifyBinding:async()=>false,
   verifyNode:async(n,d,f)=>live()&&same(n,node)&&recognitionNativeCalculatorVariant(d,n.variant)===cap&&f.sourceDigest===s.frame.sourceDigest&&
   f.basisDigest===s.frame.basisDigest&&f.requestId===s.frame.requestId&&f.registryHash===recognitionWire.registryHash},budget);

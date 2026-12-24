@@ -19,7 +19,7 @@ import type {RecognitionExpenseLoanWindowReceipt} from './analyzer-recognition-e
 import type {WireNormalization} from './analyzer-next-compact.ts';
 /** Fenced request ownership across short transactions. Network work never
  * holds a connection from the shared pool. */
-import {recognitionApplicationGoalBudgetAdoptionView,recognitionApplicationGoalBudgetView,recognitionLoanPairComparisonView} from './analyzer-recognition-read-contract.ts';
+import {recognitionApplicationGoalBudgetEditView,recognitionApplicationGoalBudgetAdoptionView,recognitionApplicationGoalBudgetView,recognitionLoanPairComparisonView} from './analyzer-recognition-read-contract.ts';
 import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Pool,PoolClient} from 'pg';
@@ -1614,7 +1614,14 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
     (await import('./analyzer-recognition-goal-budget-candidate-source.ts')).potentialRecognitionGoalBudgetCandidate(body.text));
    const requestedGoalAdoption=!!(applicationArchive&&deterministic&&transport?.writeGoalAdvice===true&&writesUnifiedLedgerComparisonViews&&
     (await import('./analyzer-recognition-goal-budget-adoption.ts')).potentialRecognitionGoalBudgetAdoption(body.text));
-   if(requestedGoalAdoption){
+   const requestedGoalEdit=!!(applicationArchive&&deterministic&&transport?.writeGoalAdvice===true&&writesUnifiedLedgerComparisonViews&&
+    previous?.expected.protectedLedgerView===recognitionApplicationGoalBudgetAdoptionView&&
+    (await import('./analyzer-recognition-goal-multi-draft.ts')).potentialRecognitionGoalAdviceEdit(body.text));
+   if(requestedGoalEdit){
+    const digest=previous&&reader!.currentGoalBudgetDigest(previous,true);
+    if(!previous||!digest||!sameClarificationBasis||!checkpoint||gap||wantsDraft)return fail('AI_STATE_CHANGED');
+    expected.protectedLedgerView=recognitionApplicationGoalBudgetEditView;expected.protectedComparisonProfile=recognitionUnifiedProtectedComparisonProfile;expected.goalBudgetParentDigest=digest;
+   }else if(requestedGoalAdoption){
     const digest=previous&&reader!.currentGoalBudgetDigest(previous);
     if(!previous||!digest||!sameClarificationBasis||!checkpoint||gap||wantsDraft)return fail('AI_STATE_CHANGED');
     expected.protectedLedgerView=recognitionApplicationGoalBudgetAdoptionView;expected.protectedComparisonProfile=recognitionUnifiedProtectedComparisonProfile;expected.goalBudgetParentDigest=digest;
@@ -1638,7 +1645,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    }
    const pendingFamily=previous&&freshClarificationParent(previous);
    let retainedScalarProbe:Awaited<ReturnType<typeof extractCalculatorAtAdmission>>|undefined;
-   if(!requestedGoalBudget&&!requestedGoalAdoption&&applicationArchive&&deterministic&&transport?.allowFreshCalculatorTopic===true&&!expected.goalAdviceVersion&&previous&&isClarificationCalculatorOwner(pendingFamily)){
+   if(!requestedGoalEdit&&!requestedGoalBudget&&!requestedGoalAdoption&&applicationArchive&&deterministic&&transport?.allowFreshCalculatorTopic===true&&!expected.goalAdviceVersion&&previous&&isClarificationCalculatorOwner(pendingFamily)){
     const marker=(await import('./analyzer-recognition-new-topic.ts')).potentialRecognitionNewTopic(body.text);
     // Without a discourse reset only a wholly authored C04 calculator from a different owner can take focus.
     expected.clarificationFreshCalculator=marker?clarificationFreshCalculatorVersion:clarificationCrossCalculatorVersion;
@@ -1928,7 +1935,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
    // The application also owns existing native calculator/clarification
    // families. A comparison can only arise from a complete, unambiguous
    // catalogue proof. A failed comparison never falls into a different engine.
-   if(!requestedGoalAdoption&&!requestedGoalBudget&&!wantsDraft&&writesUnifiedLedgerComparisonViews&&(!applicationArchive||previous?.expected.protectedLedgerView||
+   if(!requestedGoalEdit&&!requestedGoalAdoption&&!requestedGoalBudget&&!wantsDraft&&writesUnifiedLedgerComparisonViews&&(!applicationArchive||previous?.expected.protectedLedgerView||
     previous?.expected.protectedComparisonFreshTopic||!gap&&validUnifiedRecognitionOrdinaryExpected(expected))){
     if(gap||previous?.expected.protectedComparisonFreshTopic||!validUnifiedRecognitionOrdinaryExpected(expected))
      return fail('AI_STATE_CHANGED');
@@ -1971,7 +1978,7 @@ async function runNextStore(pool:Pool,userId:string,value:unknown,authority:Assi
      if(final.status!=='protected'||final.view!==selected.view||final.phase!=='source_matches_mode_stamp')return fail('AI_STATE_CHANGED');
     }
    }
-   const candidateView=requestedGoalAdoption?recognitionApplicationGoalBudgetAdoptionView:requestedGoalBudget?recognitionApplicationGoalBudgetView:writesUnifiedLedgerComparisonViews?selectedUnifiedView:
+   const candidateView=requestedGoalEdit?recognitionApplicationGoalBudgetEditView:requestedGoalAdoption?recognitionApplicationGoalBudgetAdoptionView:requestedGoalBudget?recognitionApplicationGoalBudgetView:writesUnifiedLedgerComparisonViews?selectedUnifiedView:
     writesExpenseEntityComparisonView?recognitionProtectedExpenseEntityComparisonView:
     writesCategoryComparisonView?recognitionProtectedCategoryComparisonView:
     writesCategoryComparisonHistoryView?(await import('./analyzer-recognition-exact-category-comparison-history-source.ts'))
