@@ -340,6 +340,13 @@ export async function isCurrentCausalSourceUnion(db:PoolClient,result:VerifiedCa
 }
 /** Only the freshly issued matching goal profile on its authenticated
  * transaction may retrieve the aggregate. Serialized copies are inert. */
+/** Lifetime predicate only; no disclosure or finance read. Used after the
+ * sources of a just-reconstructed predecessor have been retired. Exact DB
+ * transaction and active archive are independently rechecked by the caller. */
+export function goalBudgetUnionMatchesTransaction(db:PoolClient,tx:unknown,result:VerifiedCausalSourceUnion){
+ const v=issued.get(result);
+ return !!v&&goalObservations.has(result)&&v.db===db&&v.transaction===tx&&recognitionApplicationArchiveDatabase(v.binding,v.archive)===v.database;
+}
 export async function currentCausalGoalBudgetObservation(db:PoolClient,result:VerifiedCausalSourceUnion,candidate:GoalBudgetCandidateSource,plan:SealedRecognitionPlan,basis:JsonObject){
  const record=goalObservations.get(result);if(!record||record.candidate!==candidate||
   !(await import('./analyzer-recognition-goal-budget-candidate-source.ts')).recognitionGoalBudgetCandidateSourceCurrent(candidate,basis)||

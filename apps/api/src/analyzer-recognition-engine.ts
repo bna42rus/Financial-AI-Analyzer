@@ -1,4 +1,5 @@
 import {marketProfileRuntimes} from './analyzer-recognition-market-marker.ts';
+import {isSpendableScenarioTitle} from './analyzer-recognition-spendable-basis.ts';
 import {applicationOperationListProfile} from './analyzer-recognition-read-contract.ts';
 import {CostError} from '../../../packages/analyzer/src/cost.ts';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
@@ -1192,7 +1193,7 @@ async function executeTurn(context: NextRecognitionPublicationContext, runtime: 
                 bindRecognitionCalculatorWithSavingsHorizon(issuedSource,frame.basis,budget,offerDepositFrequencyGuide):
                 bindRecognitionCalculatorOrClarification(issuedSource,frame.basis,budget,offerDepositFrequencyGuide);
               const net=context.permitsGoalNetIncomeWriter&&calc.status==='unresolved'&&
-                issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='budget.monthlyIncome')?
+                (issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='budget.monthlyIncome')||isSpendableScenarioTitle(issuedSource.evidence.text))?
                 proveGoalNetIncomeGap(issuedSource,frame.basis,budget):null;
               const goalRate=!net&&context.permitsGoalRateWriter&&calc.status==='unresolved'&&issuedSource.evidence.lexical.some(x=>x.kind==='parameter'&&x.key==='savings.annualRate')?
                 proveGoalRateGap(issuedSource,frame.basis,budget):null;

@@ -83,6 +83,7 @@ export function readSignedRecognitionStagingPermit(payload:string,signature:stri
  }catch{return denied();}
 }
 export type StagingRecognitionReleasePin=Readonly<{version:typeof recognitionStagingReleaseVersion;binding:string}>;
+const releaseBinding=(p:Permit,payload:string)=>recognitionDigest({version:p.version,permitDigest:createHash('sha256').update(payload).digest('hex'),provider:p.providerBinding,archive:p.archiveBinding});
 const currentPins=new WeakMap<StagingRecognitionReleasePin,Readonly<{permit:Permit;pool:Pool;provider:AssistantProvider;archive:OperatorStatementArchive;now:()=>number;current:()=>boolean;operatorKey:KeyObject}>>();
 /** Bind only the original live-shaped provider (not test or accepted override),
  * approved statement registry and current release identity. The runtime hash
@@ -104,7 +105,7 @@ export function pinRecognitionStagingRelease(input:Readonly<{payload:string;sign
    p.owners.every(o=>provider.allowed(o.email)&&operatorStatementArchiveAllowsOwner(archive,o.id));}catch{return false;}
  };
  if(!live())return denied();
- const binding=recognitionDigest({version:p.version,permitDigest:createHash('sha256').update(input.payload).digest('hex'),provider:p.providerBinding,archive:p.archiveBinding});
+ const binding=releaseBinding(p,input.payload);
  const pin=Object.freeze({version:p.version,binding});currentPins.set(pin,Object.freeze({permit:p,pool,provider,archive,now,current:live,operatorKey:input.operatorPublicKey}));return pin;
 }
 export function recognitionStagingReleasePinCurrent(pin:StagingRecognitionReleasePin,pool:Pool,provider:AssistantProvider,archive:OperatorStatementArchive){
@@ -129,6 +130,40 @@ export function readStagingLedgerApproval(pin:StagingRecognitionReleasePin,paylo
    x.scope!=='exact_closed_ledger_total'||!stamp(x.notBefore)||!stamp(x.expiresAt)||Date.parse(x.notBefore)<Date.parse(r.permit.notBefore)||
    Date.parse(x.expiresAt)>Date.parse(r.permit.expiresAt)||Date.parse(x.notBefore)>r.now()||Date.parse(x.expiresAt)<=r.now())return null;
   return createHash('sha256').update(payload).digest('hex');
+ }catch{return null;}
+}
+export const stagingReceiptCompatibilityVersion='cashneuro-recognition-staging-receipt-compatibility/1' as const;
+export type StagingReceiptCompatibilityEvidence=Readonly<{payload:string;signature:string;previousPermit:string;previousSignature:string}>;
+/** Explicit signed compatibility is read-only and binds both complete release
+ * artifacts via exact signed permit digests. Expired prior permits are
+ * verified historically, never activated. Same DB instance/owner/archive and
+ * contract pins are mandatory; current independently authorized release lives. */
+export function readStagingReceiptCompatibility(pin:StagingRecognitionReleasePin,e:StagingReceiptCompatibilityEvidence,owner:string,currentLedgerApproval?:string){
+ try{
+  const r=currentPins.get(pin),currentOwner=r?.permit.owners.find(o=>o.id===owner);
+  if(!r||!currentOwner||!r.current()||typeof e.payload!=='string'||Buffer.byteLength(e.payload)>2048||
+   !sha(e.signature,128)||!verify(null,Buffer.from(e.payload,'utf8'),r.operatorKey,Buffer.from(e.signature,'hex'))||
+   typeof e.previousPermit!=='string'||Buffer.byteLength(e.previousPermit)>maxPermitBytes)return null;
+  const oldRaw=JSON.parse(e.previousPermit);if(!stamp(oldRaw?.notBefore)||Date.parse(oldRaw.notBefore)>r.now())return null;
+  const prior=readSignedRecognitionStagingPermit(e.previousPermit,e.previousSignature,r.operatorKey,Date.parse(oldRaw.notBefore));
+  const oldBinding=releaseBinding(prior,e.previousPermit);
+  if(oldBinding===pin.binding||!same(prior.pins,r.permit.pins)||!same(prior.databaseIdentity,r.permit.databaseIdentity)||
+   prior.archiveBinding!==r.permit.archiveBinding||prior.apiOrigin!==r.permit.apiOrigin||prior.webOrigin!==r.permit.webOrigin||
+   !prior.owners.some(o=>same(o,currentOwner)))return null;
+  const raw:unknown=JSON.parse(e.payload);if(JSON.stringify(raw)!==e.payload)return null;
+  const x=fields(raw,['version','oldReleaseBinding','newReleaseBinding','archiveBinding','ownerId','scope','oldApprovalDigest','newApprovalDigest','notBefore','expiresAt','policy']);
+  if(x.version!==stagingReceiptCompatibilityVersion||x.oldReleaseBinding!==oldBinding||x.newReleaseBinding!==pin.binding||
+   x.ownerId!==owner||x.archiveBinding!==r.permit.archiveBinding||x.policy!=='current_completed_exact_read_only'||
+   !stamp(x.notBefore)||!stamp(x.expiresAt)||Date.parse(x.notBefore)<Date.parse(r.permit.notBefore)||Date.parse(x.expiresAt)>Date.parse(r.permit.expiresAt)||
+   Date.parse(x.notBefore)>r.now()||Date.parse(x.expiresAt)<=r.now())return null;
+  const common={releaseBinding:oldBinding,archiveProfile:prior.archiveBinding,ownerId:owner};
+  if(x.scope==='cashneuro-recognition-staging-attested-ledger/1'){
+   if(!sha(x.oldApprovalDigest)||!currentLedgerApproval||x.newApprovalDigest!==currentLedgerApproval)return null;
+   return Object.freeze({...common,deterministicRecognition:x.scope,approvalDigest:x.oldApprovalDigest});
+  }
+  if((x.scope!=='cashneuro-recognition-staging-native-hypothesis/1'&&x.scope!=='cashneuro-recognition-staging-hypothesis-dialogue/1')||
+   x.oldApprovalDigest!==null||x.newApprovalDigest!==null)return null;
+  return Object.freeze({...common,deterministicRecognition:x.scope});
  }catch{return null;}
 }
 export function retireRecognitionStagingRelease(pin:StagingRecognitionReleasePin){currentPins.delete(pin);}

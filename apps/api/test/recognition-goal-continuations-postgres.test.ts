@@ -504,3 +504,36 @@ test('elapsed N28 interrupted claim retires only on the exact authenticated retr
  const facts=(await h.pg.owner.query('SELECT (SELECT count(*)::int FROM finance.analyzer_message WHERE (user_id,id)=($1,$2)) answers,(SELECT count(*)::int FROM finance.analyzer_task_cancel WHERE (user_id,request_id)=($1,$2)) tombstones',[user,req.id])).rows[0];
  assert.deepEqual(facts,{answers:0,tombstones:1});assert.equal(await noCost(),0);
 });
+
+test('dated net-income question reopens only the exact monthly hypothetical for a registered household scenario',{timeout:140_000},async t=>{
+ const {h,user,send,task,count,noCost,fresh,restart}=await fixture(t,39768);
+ const cases=[
+  ['Сценарий снижения дохода: начальная сумма 1000 рублей; ежемесячные доходы 10000 рублей; ежемесячные расходы 8000 рублей; снижение дохода 20%; срок 3 месяцев.','income_stress','10000','100000'],
+  ['Доступность покупки: цена покупки 50000 рублей; доступная сумма 10000 рублей; ежемесячный доход 25000 рублей; ежемесячные расходы 15000 рублей; резерв 5000 рублей; срок 4 месяца.','affordability','25000','0'],
+ ] as const;
+ const completed=[];
+ for(const [text,kind,amount,ending] of cases){
+  const first=await fresh(text),opened=await task(first);
+  assert.equal(opened.status,200,JSON.stringify(opened.value));assert.equal(opened.value.answer.notice?.code,'ANALYZER_GOAL_NET_INCOME_REQUIRED',JSON.stringify(opened.value));
+  assert.equal(opened.value.answer.calculation,undefined);assert.equal(opened.value.result.planDigest,null);
+  const rec=(await h.pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE (user_id,request_id)=($1,$2)',[user,first.id])).rows[0].receipt;
+  const gap=rec.result.staged.outcomes[0].pendingClarification;assert.equal(gap.version,'cashneuro-recognition-spendable-income-basis/2');assert.equal(gap.owner,kind);
+  assert.equal(gap.unknown.minor,String(BigInt(amount)*100n));assert.equal(gap.draft.parameters['budget.monthlyIncome'],undefined);assert.deepEqual(rec.calls,[]);
+  for(const text of ['Да','Доход на руки: 17 рублей в месяц','Доход до налогов: '+amount+' рублей в месяц','Доход на руки: '+amount+' рублей в год']){
+   const bad={...first,text,id:randomUUID()};assert.equal((await task(bad)).status,409,text);assert.equal(await count(bad.id),0);}
+  const second={...first,id:randomUUID(),text:'Доход на руки: '+amount+' рублей в месяц'};
+  assert.equal((await task(second,h.foreignCookie)).status,403);const got=await task(second);
+  assert.equal(got.status,200,JSON.stringify(got.value));assert.equal(got.value.answer.calculation?.kind,kind,JSON.stringify(got.value));
+  assert.equal(got.value.result.understandingCalls,0);assert.equal(got.value.answer.calculation.input.monthlyIncomeRubles,amount);
+  assert.equal(got.value.answer.calculation.metrics.find((m:{metricId:string})=>m.metricId==='ending')?.value,ending);
+  completed.push({first,second,answer:got.value.answer});
+ }
+ await restart();
+ for(const {first,second,answer} of completed){
+  const cold=await task(second);assert.equal(cold.status,200,JSON.stringify(cold.value));assert.equal(cold.value.result.replayed,true);assert.deepEqual(cold.value.answer,answer);
+  const state=await send('/finance/analyzer-state',{chatId:first.chatId,search:''});
+  assert.equal(state.status,200);assert.deepEqual(state.value.chats.find((c:{id:string})=>c.id===first.chatId).messages.find((m:{id:string})=>m.id===second.id).answer,answer);
+  assert.equal((await task({...second,id:randomUUID()})).status,409,'consumed confirmations do not start a second calculation');
+ }
+ assert.equal(await noCost(),0);
+});

@@ -1,3 +1,4 @@
+import {collectSpendableIncomeGap,validSpendableGap,type SpendableGap} from './analyzer-recognition-spendable-basis.ts';
 import {proveRecognitionRelatedFinancialTerms} from './analyzer-recognition-related-financial-terms.ts';
 import {proveRecognitionDirectFinancialTerms} from './analyzer-recognition-direct-financial-terms.ts';
 import {proveRecognitionStatedDepositContract} from './analyzer-recognition-stated-deposit-contract.ts';
@@ -15,7 +16,7 @@ import type {RecognitionProjection} from './analyzer-recognition-catalogue.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {proveRecognitionAllocationSource} from './analyzer-recognition-allocation-source.ts';
 import {proveRecognitionHypotheticalTaxSource} from './analyzer-recognition-tax-by-rules-source.ts';
-import { clarificationFreshCalculatorVersion,clarificationCrossCalculatorVersion,isClarificationCalculatorOwner,goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeConfirmationWindowMs,goalNetIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
+import { clarificationFreshCalculatorVersion,clarificationCrossCalculatorVersion,isClarificationCalculatorOwner,goalRateClarificationVersion,goalRateClarificationNotice,goalNetIncomeConfirmationWindowMs,goalNetIncomeClarificationVersion,spendableIncomeClarificationVersion,goalNetIncomeClarificationNotice,loanRateCadenceClarificationNotice, loanRateCadenceClarificationVersion, pgRevision, recognitionHasUnfilteredLedgerScope, savingsHorizonClarificationNotice, savingsHorizonClarificationVersion } from './analyzer-recognition-read-contract.ts';
 import { calculatorRateBasisPoints, calculatorRublesMinor, parseCalculatorInput } from '../../../packages/analyzer/src/calculators.ts';
 import {cashBufferLexical} from '../../../packages/analyzer/src/cash-buffer-lexical.ts';
 import { savingsGoalLexical } from '../../../packages/analyzer/src/savings-goal-lexical.ts';
@@ -117,6 +118,8 @@ const savingsHorizonGaps=new WeakMap<RecognitionSavingsHorizonClarification,Reco
 export function recognitionCalculatorClarificationPrompt(gap:RecognitionPendingCalculatorClarification) {
   if(gap.version===goalRateClarificationVersion)return {code:goalRateClarificationNotice,
     text:`За какой период указана ставка ${gap.rate.value.replace('.',',')}%? Если она годовая, напишите: «Ставка накоплений: ${gap.rate.value.replace('.',',')}% годовых». Без периода я не могу рассчитать цель.`};
+  if(gap.version===spendableIncomeClarificationVersion)return {code:goalNetIncomeClarificationNotice,
+    text:'Указанный ежемесячный доход уже после вычета налогов? Если да, подтвердите: «Доход на руки: … рублей в месяц». Если это сумма до налогов, я не буду считать её доступной для расходов.'};
   if(gap.version===goalNetIncomeClarificationVersion)return {code:goalNetIncomeClarificationNotice,
     text:'Указанный ежемесячный доход — на руки или до вычета налогов? Если сумма на руки, повторите её с подписью «Доход на руки» и единицей «рублей в месяц». Сумму до налогов я не считаю доступной для накоплений.'};
   if(gap.version===loanRateCadenceClarificationVersion)return {code:loanRateCadenceClarificationNotice,
@@ -1871,7 +1874,7 @@ export function bindRecognitionCalculatorWithSavingsHorizon(source:RecognitionEx
 export function isIssuedRecognitionPendingCalculatorClarification(gap:RecognitionPendingCalculatorClarification,source:RecognitionExtractionSource){
   if(gap.version===loanRateCadenceClarificationVersion)return isRecognitionLoanRateCadenceSourceProof(gap,source);
   if(gap.version===goalRateClarificationVersion)return goalRateGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source);
-  if(gap.version===goalNetIncomeClarificationVersion)return netGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source);
+  if((gap.version===goalNetIncomeClarificationVersion||gap.version===spendableIncomeClarificationVersion))return netGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source);
   return gap.version===savingsHorizonClarificationVersion?savingsHorizonGaps.get(gap)===source&&isIssuedRecognitionExtractionSource(source):
     isIssuedRecognitionCalculatorClarification(gap,source);
 }
@@ -2306,8 +2309,8 @@ function proposeLiteralCompletion(gap:RecognitionPendingCalculatorClarification,
       role:key,unit:literal.sourceUnit,polarity:'positive',scope:'hypothetical',normalized:literal.normalizedValue};
     const obligations:Obligation[]=[{id:'calculator:'+key+':role',atom:localAtom,...literal.spans.label},
       {id:'calculator:'+key+':value',atom:localAtom,...literal.spans.value}];
-    if(gap.version===goalNetIncomeClarificationVersion&&netQualifier)obligations.push({id:'calculator:'+key+':net',atom:localAtom,...netQualifier});
-    if(gap.version===goalRateClarificationVersion||gap.version===savingsHorizonClarificationVersion||gap.version===loanRateCadenceClarificationVersion||gap.version===goalNetIncomeClarificationVersion)
+    if((gap.version===goalNetIncomeClarificationVersion||gap.version===spendableIncomeClarificationVersion)&&netQualifier)obligations.push({id:'calculator:'+key+':net',atom:localAtom,...netQualifier});
+    if(gap.version===goalRateClarificationVersion||gap.version===savingsHorizonClarificationVersion||gap.version===loanRateCadenceClarificationVersion||(gap.version===goalNetIncomeClarificationVersion||gap.version===spendableIncomeClarificationVersion))
       obligations.push({id:'calculator:'+key+':unit',atom:localAtom,...literal.spans.unit});
     const planNode:VerifiedRecognitionNode={id:'calculator',...meta.leaf,visible:true,variant:'registered',proof:'true',parameters};
     const coverage=compareRecognitionCoverage({original:text,obligations,
@@ -2365,7 +2368,7 @@ export const recognitionGoalNetIncomeScope=(basis:JsonObject,replies:boolean)=>{
    !(replies&&(k==='clarificationProtocol'||k==='clarificationTargetDigest'))))return null;
  return recognitionHypotheticalClarificationScope(basis);
 };
-export type GoalNetIncomeGap=RecognitionGoalBudgetIncomeDraftSource&Readonly<{version:typeof goalNetIncomeClarificationVersion;
+export type GoalNetIncomeGap=SpendableGap|RecognitionGoalBudgetIncomeDraftSource&Readonly<{version:typeof goalNetIncomeClarificationVersion;
  owner:'goal_budget_gap';executionKey:string;variant:'registered';path:readonly ['budget.monthlyIncome'];unit:'money_per_month'}>;
 const netGaps=new WeakMap<GoalNetIncomeGap,RecognitionExtractionSource>();
 /** N28: the only unknown is NET basis. Cadence, RUB, number and all other
@@ -2375,7 +2378,7 @@ export function proveGoalNetIncomeGap(source:RecognitionExtractionSource,basis:J
  if(!isIssuedRecognitionExtractionSource(source)||basis.certificate!==recognitionDigest(null)||basis.checkpointHead!==null||basis.checkpointMac!==null||
   basis.clarificationTargetDigest!==undefined||basis.clarificationProtocol!==undefined||!recognitionGoalNetIncomeScope(basis,false))return null;
  const draft=proveRecognitionGoalBudgetIncomeDraftSource(source,basis,budget);
- if(!draft)return null;
+ if(!draft){if(source.frame.basisDigest!==recognitionDigest(basis))return null;const gap=collectSpendableIncomeGap(source,budget);if(gap)netGaps.set(gap,source);return gap;}
  const gap=freezeRecognitionValue({...draft,version:goalNetIncomeClarificationVersion,owner:'goal_budget_gap' as const,
   executionKey:owners.get(goalBudget)!.key,variant:'registered' as const,path:[budgetIncome] as const,unit:'money_per_month' as const} satisfies GoalNetIncomeGap);
  netGaps.set(gap,source);return gap;
@@ -2383,6 +2386,7 @@ export function proveGoalNetIncomeGap(source:RecognitionExtractionSource,basis:J
 /** Authenticated receipts are still checked against the exact original C04
  * source by the reader. Shape alone must never authorize a money field. */
 export function matchesGoalNetIncomeGap(raw:unknown,budget:RecognitionWorkBudget,originalLength:number):raw is GoalNetIncomeGap{
+ if(validSpendableGap(raw,budget,originalLength))return true;
  const meta=owners.get(goalBudget)!;
  if(!jsonRecord(raw)||!exactKeys(raw,['version','owner','executionKey','variant','path','unit','frame','draft','obligations','unknown','disjointCommitments','descriptorDigest'])||
   raw.version!==goalNetIncomeClarificationVersion||raw.owner!==goalBudget||raw.executionKey!==meta.key||raw.variant!==meta.variant||raw.unit!=='money_per_month'||
@@ -2411,7 +2415,7 @@ export function proposeGoalNetIncomeCompletion(gap:GoalNetIncomeGap,originalLeng
  if(!prior||!current||current.asOf<prior.asOf||Date.parse(current.asOf)-Date.parse(prior.asOf)>=goalNetIncomeConfirmationWindowMs||!isDeepStrictEqual(prior.stable,current.stable)||basis.certificate!==recognitionDigest(null)||
   !isIssuedRecognitionExtractionSource(source)||gap.frame.requestId===source.frame.requestId||source.frame.basisDigest!==recognitionDigest(basis)||
   gap.frame.basisDigest!==recognitionDigest(originalBasis)||basis.checkpointHead!==gap.frame.requestId||basis.clarificationTargetDigest!==recognitionDigest(gap)||
-  basis.clarificationProtocol!==goalNetIncomeClarificationVersion||!hash(basis.checkpointMac)||!matchesGoalNetIncomeGap(gap,budget,originalLength))return bad;
+  basis.clarificationProtocol!==gap.version||!hash(basis.checkpointMac)||!matchesGoalNetIncomeGap(gap,budget,originalLength))return bad;
  const l=proveRecognitionGoalBudgetNetIncomeLiteral(source,budget);
  if(!l||l.minor!==gap.unknown.minor)return bad;
  return proposeLiteralCompletion(gap,source,{sourceUnit:l.unit,normalizedValue:l.minor,spans:l.spans},budget,l.spans.net);

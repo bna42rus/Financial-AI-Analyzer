@@ -15,7 +15,7 @@ import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/anal
 import {analyzerCycle} from './analyzer.ts';
 import {applicationSemanticPurpose,applicationSemanticResource} from './analyzer-recognition-application-semantic-runtime.ts';
 import {isRecognitionDeterministicRuntime,type RecognitionDeterministicRuntime} from './analyzer-recognition-deterministic-runtime.ts';
-import {isRecognitionStagingApplicationRuntime,readRecognitionStagingLedger,stagingLedgerRecognitionVersion} from './analyzer-recognition-staging-application-runtime.ts';
+import {isRecognitionStagingApplicationRuntime,readRecognitionStagingLedger,stagingLedgerRecognitionVersion,readRecognitionStagingCompatibleReceipt,requireRecognitionStagingApplicationAccess,type RecognitionStagingApplicationRuntime} from './analyzer-recognition-staging-application-runtime.ts';
 import {bindRecognitionStagingNativeHypothesis,recognitionStagingNativeBinding,stagingNativeRecognitionVersion,stagingDialogueRecognitionVersion,stageDialogueProtocol,bindRecognitionStagingDialogueGap,bindRecognitionStagingLedgerTotal} from './analyzer-recognition-staging-native.ts';
 import {nextPublicationSessionGuard} from './analyzer-next-session-latch.ts';
 import {isRecognitionCheckpoint,pgRevision,type Expected} from './analyzer-recognition-read-contract.ts';
@@ -45,6 +45,41 @@ function readBody(x:unknown):Body|null{
    !Number.isSafeInteger(obj.globalRevision)||obj.globalRevision<0||typeof obj.text!=='string'||obj.text.length>16384)return null;
  return obj;
 }
+/** Current-only re-opening of a completed signed noncommercial receipt after
+ * an explicit compatible release renewal. No claim, execution, write, model,
+ * old head mutation or compatibility fallback for a fresh request. */
+async function readCompatibleStageReplay(db:PoolClient,pool:Pool,ownerId:string,q:Body,runtime:RecognitionStagingApplicationRuntime,
+ key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,oldBinding:unknown):Promise<NextRecognitionPublicationReply|null>{
+ const grant=readRecognitionStagingCompatibleReceipt(runtime,pool,ownerId,oldBinding);
+ if(!grant||!await recognitionHasNoCommercialRows(db,ownerId,q.id))return null;
+ await requireRecognitionStagingApplicationAccess(db,runtime,pool,ownerId,authorize);
+ const workspace=await lockExistingFinanceWorkspace(db,ownerId);
+ if(!workspace||workspace.generation!==q.generation)return null;
+ const row=(await db.query(`SELECT c.erasure_revision::text AS "erasureRevision",s.epoch::text AS "accessRevision",p.timezone,
+  g.revision AS "globalRevision",g.snapshot,g.invalidated,a.conversation
+  FROM finance.analyzer_chat c JOIN identity.security_state s USING(user_id)
+  JOIN finance.assistant_profile p USING(user_id) JOIN finance.analyzer_globals g USING(user_id)
+  JOIN finance.assistant_conversation a ON (a.user_id,a.chat_id,a.chat_epoch,a.generation)=(c.user_id,c.id,c.epoch,g.generation)
+  JOIN finance.analyzer_task_request t ON (t.user_id,t.chat_id,t.chat_epoch,t.generation)=(a.user_id,a.chat_id,a.chat_epoch,a.generation)
+  WHERE c.user_id=$1 AND c.id=$2 AND c.epoch=$3 AND g.generation=$4 AND t.id=$5 AND t.state='completed'
+  AND t.execution_token IS NULL AND t.execution_until IS NULL
+  AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel x WHERE (x.user_id,x.request_id)=(t.user_id,t.id))
+  FOR SHARE OF c,s,p,g,a,t`,[ownerId,q.chatId,q.chatEpoch,q.generation,q.id])).rows[0];
+ if(!row||row.invalidated!==false||Number(row.globalRevision)!==q.globalRevision||!isRecognitionCheckpoint(row.conversation)||row.conversation.head!==q.id)return null;
+ const reader=recognitionPublicationReader({ownerId,chatId:q.chatId,chatEpoch:q.chatEpoch,generation:q.generation},key,grant.archive,
+  undefined,undefined,true,false,false,undefined,undefined,false,grant.binding);
+ const prior=await reader.readPublicationHead(db,row.conversation);
+ if(!prior||prior.stored.reply.answer.mode!=='deterministic'||prior.stored.reply.result.status!=='ok'||prior.stored.reply.result.understandingCalls!==0||
+   !prior.currentPeriodComparisonPolicy||!prior.currentLedgerWindowPolicy||prior.expected.globalRevision!==q.globalRevision||
+   prior.expected.dataRevision!==workspace.revision||prior.expected.erasureRevision!==row.erasureRevision||
+   prior.expected.accessRevision!==row.accessRevision||prior.expected.timezone!==row.timezone||!same(prior.inputGlobal,row.snapshot))return null;
+ const cycle=await analyzerCycle(db,ownerId);
+ if(!cycle||cycle.startExact!==prior.recordedBasis.periodStart||cycle.anchorExact!==prior.recordedBasis.anchorAt)return null;
+ await reader.guardGlobal(db,prior.expected,prior.inputGlobal);
+ await requireRecognitionStagingApplicationAccess(db,runtime,pool,ownerId,authorize);
+ if(!readRecognitionStagingCompatibleReceipt(runtime,pool,ownerId,oldBinding))return null;
+ return {...prior.stored.reply,result:{...prior.stored.reply.result,understandingCalls:0,replayed:true}};
+}
 export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:unknown,runtime:StatedApplicationRuntime,
  key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>):Promise<NextRecognitionPublicationReply|null>{
  const localRuntime=isRecognitionDeterministicRuntime(runtime,pool)?runtime:undefined;
@@ -68,8 +103,13 @@ export async function tryApplicationSemanticTask(pool:Pool,ownerId:string,value:
     const dialogue=old.request?.binding?.deterministicRecognition===stagingDialogueRecognitionVersion;
     const ledger=old.request?.binding?.deterministicRecognition===stagingLedgerRecognitionVersion;
     if(stageRuntime&&(ledger||dialogue||old.request?.binding?.deterministicRecognition===stagingNativeRecognitionVersion)){
-     if(!same(q,old.request?.body)||!same(old.request.binding,ledger?readRecognitionStagingLedger(stageRuntime,pool,ownerId)?.binding:recognitionStagingNativeBinding(stageRuntime,pool,ownerId,dialogue))||
-      !await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
+     if(!same(q,old.request?.body)||!await recognitionHasNoCommercialRows(db,ownerId,q.id))throw new HttpError(409,'AI_REQUEST_CHANGED');
+     if(!same(old.request.binding,ledger?readRecognitionStagingLedger(stageRuntime,pool,ownerId)?.binding:recognitionStagingNativeBinding(stageRuntime,pool,ownerId,dialogue))){
+      if(old.state!=='completed'||old.leaseActive)throw new HttpError(409,'AI_REQUEST_CHANGED');
+      const opened=await readCompatibleStageReplay(db,pool,ownerId,q,stageRuntime,key,authorize,old.request.binding);
+      if(!opened)throw new HttpError(409,'AI_REQUEST_CHANGED');
+      await terminal(db);await db.query('COMMIT');return {kind:'replay',reply:opened} as const;
+     }
      if(old.state!=='completed'&&old.leaseActive)throw new HttpError(409,'AI_REQUEST_IN_PROGRESS');
      await terminal(db);await db.query('COMMIT');return {kind:'stage_native',dialogue,ledger} as const;
     }

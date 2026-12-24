@@ -10,7 +10,7 @@ import {assistantRuntimeManifest} from './analyzer-assistant-manifest.ts';
 import {hasCustomerAnalyzerEntitlement} from './analyzer-access.ts';
 import {nextPublicationSessionGuard} from './analyzer-next-session-latch.ts';
 import {type StagingRecognitionReleasePin,recognitionStagingReleasePinCurrent,readRecognitionStagingReleaseOwner,
- verifyRecognitionStagingDatabase,readStagingLedgerApproval} from './analyzer-recognition-staging-release.ts';
+ verifyRecognitionStagingDatabase,readStagingLedgerApproval,readStagingReceiptCompatibility,type StagingReceiptCompatibilityEvidence} from './analyzer-recognition-staging-release.ts';
 import {type OperatorStatementArchive,operatorStatementArchiveBinding,isOperatorStatementArchiveReleaseCandidate} from './analyzer-statement-source-archive.ts';
 import {type AssistantProvider} from './analyzer-assistant-provider.ts';
 import {matchesStagingStatementSourceConfig} from './analyzer-recognition-staging-source-manifest.ts';
@@ -148,8 +148,27 @@ export function readRecognitionStagingLedger(runtime:RecognitionStagingApplicati
  if(!s||s.ownerId!==ownerId||!grant||readStagingLedgerApproval(s.pin,grant.payload,grant.signature,ownerId)!==grant.binding.approvalDigest)return null;
  return Object.freeze({archive:s.archive,binding:grant.binding});
 }
+type ReceiptCompatibility=NonNullable<ReturnType<typeof readStagingReceiptCompatibility>>;
+const receiptCompatibility=new WeakMap<RecognitionStagingApplicationRuntime,Readonly<StagingReceiptCompatibilityEvidence>[]>();
+export function installRecognitionStagingReceiptCompatibility(runtime:RecognitionStagingApplicationRuntime,pool:Pool,ownerId:string,evidence:StagingReceiptCompatibilityEvidence){
+ const s=owned(runtime,pool),activeLedger=readRecognitionStagingLedger(runtime,pool,ownerId);
+ const copy=Object.freeze({payload:evidence.payload,signature:evidence.signature,previousPermit:evidence.previousPermit,previousSignature:evidence.previousSignature});
+ const prior=s&&s.ownerId===ownerId&&readStagingReceiptCompatibility(s.pin,copy,ownerId,activeLedger?.binding.approvalDigest);
+ const installed=receiptCompatibility.get(runtime)??[];
+ if(!prior||installed.length>=3||installed.some(e=>same(readStagingReceiptCompatibility(s!.pin,e,ownerId,activeLedger?.binding.approvalDigest),prior)))throw deny();
+ receiptCompatibility.set(runtime,[...installed,copy]);
+}
+export function readRecognitionStagingCompatibleReceipt(runtime:RecognitionStagingApplicationRuntime,pool:Pool,ownerId:string,oldBinding:unknown){
+ const s=owned(runtime,pool),ledger=readRecognitionStagingLedger(runtime,pool,ownerId);
+ if(!s||s.ownerId!==ownerId)return null;
+ for(const e of receiptCompatibility.get(runtime)??[]){
+  const p=readStagingReceiptCompatibility(s.pin,e,ownerId,ledger?.binding.approvalDigest);
+  if(p&&same(p,oldBinding))return Object.freeze({binding:p as ReceiptCompatibility,archive:p.deterministicRecognition===stagingLedgerRecognitionVersion?ledger?.archive:undefined});
+ }
+ return null;
+}
 export function retireRecognitionStagingApplicationRuntime(runtime:RecognitionStagingApplicationRuntime){
- const s=active.get(runtime);if(!s)return;ledgerApprovals.delete(runtime);active.delete(runtime);if(poolRuntime.get(runtime.pool)===runtime)poolRuntime.delete(runtime.pool);s.stop();
+ const s=active.get(runtime);if(!s)return;ledgerApprovals.delete(runtime);receiptCompatibility.delete(runtime);active.delete(runtime);if(poolRuntime.get(runtime.pool)===runtime)poolRuntime.delete(runtime.pool);s.stop();
  // The composition root separately retires the shared release/archive and
  // destroys KMS credentials on shutdown; no reusing the same nominal pin.
 }

@@ -24,7 +24,7 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
-    def test_existing_release_shortcut_requires_two_exact_source_catalogs(self):
+    def test_existing_release_shortcut_requires_all_four_exact_catalogs(self):
         realdb=Path(__file__).resolve().parent.parent/'packages/database'
         origin='https://test.cashneuro.ru'
         sha='a'*40
@@ -38,12 +38,16 @@ class UpdateTests(unittest.TestCase):
             shutil.copyfile(realdb/'src'/path.name,path)
             rows=json.loads(path.read_text())['schemas']
             for row in rows:shutil.copyfile(realdb/'migrations'/row['migration'],mig/row['migration'])
+            for name in ('analyzer-semantic-outer-schema.json','recognition-structured-preview-schema.json'):
+                payload=realdb/'src'/name;shutil.copyfile(payload,src/name)
+                migration=json.loads(payload.read_text())['migration'];shutil.copyfile(realdb/'migrations'/migration,mig/migration)
             healthy={'status':'ok','profile':'finance','assistant':'cashneuro-assistant-workflow/7','analyzerNext':'all-staging'}
-            complete='\n'.join(r['expectedFingerprint'] for r in rows)
+            complete='\n'.join([r['expectedFingerprint'] for r in rows]+['t']*4)
             # Old health/build checks deliberately remain positive in each
             # branch. Only exact catalog readiness may admit the shortcut.
             for response,expected,count in [
                 (['t',complete],True,2),
+                (['t',complete[:-1]+'f'],False,2),
                 (['t',rows[0]['expectedFingerprint']],False,2),
                 (['t',rows[0]['expectedFingerprint']+'\n'+'f'*64],False,2),
                 (['f'],False,1)
@@ -431,7 +435,7 @@ class UpdateTests(unittest.TestCase):
         # and the receipt helper are substituted; snapshots, config/dropin
         # replacements, Caddy selection and release copies use real files.
         from contextlib import ExitStack, redirect_stdout
-        for mode in ['paused','blocked','renewed','preserved','all','restarted']:
+        for mode in ['paused','blocked','renewed','preserved','all','restarted','schema_drift']:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
                 root=Path(directory);base=root/'staging';current=base/'backend-releases'/('a'*40);source=root/'build';release=base/'backend-releases'/('b'*40)
                 current.mkdir(parents=True);(source/'apps/web/dist').mkdir(parents=True);(source/'apps/api').mkdir(parents=True);(root/'backups').mkdir()
@@ -444,7 +448,7 @@ class UpdateTests(unittest.TestCase):
                 for schema in (realdb/'src').glob('*-schema.json'):
                     shutil.copyfile(schema,dbsrc/schema.name)
                 source_checks=json.loads((dbsrc/'statement-source-schema.json').read_text())['schemas']
-                for entry in source_checks:
+                for entry in [*source_checks,*(json.loads((dbsrc/name).read_text()) for name in ['analyzer-semantic-outer-schema.json','recognition-structured-preview-schema.json'])]:
                     shutil.copyfile(realdb/'migrations'/entry['migration'],migrations/entry['migration'])
                 allowance=(Path(__file__).resolve().parent.parent/'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()
                 (migrations/'0041_legacy_analyzer_allowance.sql').write_text(allowance)
@@ -518,6 +522,10 @@ class UpdateTests(unittest.TestCase):
                         self.assertTrue(any('pg_dump' in args for args in calls))
                         self.assertEqual(caddy.read_text(),old_caddy)
                         return ''
+                    if query.startswith('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;'):
+                        self.assertFalse(release.exists())
+                        self.assertEqual(caddy.read_text(),old_caddy)
+                        return '\n'.join([e['expectedFingerprint'] for e in source_checks]+['t','t','t','f' if mode=='schema_drift' else 't'])
                     for entry in source_checks:
                         if query.startswith('BEGIN READ ONLY;') and '\n'.join(entry['fingerprintSql']).rstrip(';') in query:
                             return entry['expectedFingerprint']
@@ -539,6 +547,13 @@ class UpdateTests(unittest.TestCase):
                     return io.BytesIO(json.dumps(value).encode())
                 stack.enter_context(patch.object(m.m.urllib.request,'urlopen',side_effect=health_response))
                 output=io.StringIO()
+                if mode=='schema_drift':
+                    with redirect_stdout(output),self.assertRaisesRegex(m.m.InstallationError,'STATEMENT_SOURCE_SCHEMA_UNVERIFIED'):
+                        m.install(source,'b'*40,keep_ai_paused=True)
+                    self.assertFalse(release.exists());self.assertEqual(caddy.read_text(),old_caddy)
+                    self.assertEqual(json.loads(cfg.read_text()),old)
+                    self.assertNotIn('BEGIN;\n'+allowance+'\nCOMMIT;',sql_calls)
+                    continue
                 with redirect_stdout(output):m.install(source,'b'*40,evidence='synthetic-archive' if mode in ('blocked','renewed') else None,tested_sha='b'*64 if mode in ('blocked','renewed') else None,keep_ai_paused=mode=='paused',resume_ai=mode in ('blocked','renewed'),preserve_active_ai=mode in ('preserved','all','restarted'),analyzer_next_all=mode in ('all','restarted'),restart_monthly_ai_150=mode=='restarted')
                 result=json.loads(output.getvalue().splitlines()[-1]);self.assertEqual(result['status'],'UPDATED');self.assertEqual(result['paidCalls'],0)
                 self.assertEqual(calls.count(backup_command), 1)

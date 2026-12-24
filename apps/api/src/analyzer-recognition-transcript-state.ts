@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import type {RecognitionExpenseLoanFixture} from './analyzer-recognition-expense-loan-fixture.ts';
 import type {Pool,PoolClient} from 'pg';
 import {recognitionWorkBudget,RecognitionWorkLimit} from '../../../packages/analyzer/src/next/recognition-budget.ts';
@@ -11,7 +12,7 @@ import {isRecognitionApplicationRuntime,readRecognitionApplicationArchive,recogn
 
 const transcriptVersion='cashneuro-recognition-transcript/1';
 type Workspace=Readonly<{generation:string;revision:string}>;
-type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean;applicationOperationList:boolean;applicationSemantic:boolean;applicationStated:boolean;statedMarker:string|null;stagingNative:boolean;stagingDialogue:boolean;stagingLedger:boolean;proposalPreview:boolean};
+type Marker={id:string;recognized:boolean;current:boolean;comparisonProtocol:boolean;applicationOperationList:boolean;applicationSemantic:boolean;applicationStated:boolean;statedMarker:string|null;stagingNative:boolean;stagingDialogue:boolean;stagingLedger:boolean;requestBinding:unknown;proposalPreview:boolean};
 type RecognitionDisplay=Readonly<{
  version:typeof transcriptVersion;kind:'current_verified'|'historical_read_only'|'historical_unavailable';generation:string;observedRevision:string;
  presentation?:'deposit_explanation_text';
@@ -56,7 +57,7 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   (mr.request->'recognition'->>'applicationStated') AS "statedMarker",
   COALESCE(mr.request->'binding'->>'deterministicRecognition'='cashneuro-recognition-staging-native-hypothesis/1',false) AS "stagingNative",
   COALESCE(mr.request->'binding'->>'deterministicRecognition'='cashneuro-recognition-staging-hypothesis-dialogue/1',false) AS "stagingDialogue",
-  COALESCE(mr.request->'binding'->>'deterministicRecognition'='cashneuro-recognition-staging-attested-ledger/1',false) AS "stagingLedger",
+  COALESCE(mr.request->'binding'->>'deterministicRecognition'='cashneuro-recognition-staging-attested-ledger/1',false) AS "stagingLedger",mr.request->'binding' AS "requestBinding",
   COALESCE(mr.expected ? 'proposalPreview',false) AS "proposalPreview",
   COALESCE(mr.expected ?| ARRAY['protectedLedgerView','protectedComparisonProfile','protectedComparisonFreshTopic'],false) AS "comparisonProtocol",
   COALESCE(mr.state='completed' AND mr.chat_id=m.chat_id AND mr.chat_epoch::text=$3 AND mr.generation::text=$4 AND
@@ -94,11 +95,14 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
   const stagedApp=stage&&stagingApplication&&stage.isRecognitionStagingApplicationRuntime(stagingApplication.runtime,stagingApplication.pool)?stagingApplication:undefined;
   const nativeHead=marker?.stagingNative===true||marker?.stagingDialogue===true||marker?.stagingLedger===true;
   const stageLedger=marker?.stagingLedger&&stagedApp&&stage?stage.readRecognitionStagingLedger(stagedApp.runtime,stagedApp.pool,userId):null;
-  const stageNativeBinding=marker?.stagingLedger?(stageLedger?stageLedger.binding:null):nativeHead&&stagedApp?(await import('./analyzer-recognition-staging-native.ts')).recognitionStagingNativeBinding(stagedApp.runtime,stagedApp.pool,userId,marker?.stagingDialogue===true):null;
+  const currentStageBinding=marker?.stagingLedger?(stageLedger?stageLedger.binding:null):nativeHead&&stagedApp?(await import('./analyzer-recognition-staging-native.ts')).recognitionStagingNativeBinding(stagedApp.runtime,stagedApp.pool,userId,marker?.stagingDialogue===true):null;
+  const migrated=nativeHead&&stagedApp&&stage&&!isDeepStrictEqual(marker?.requestBinding,currentStageBinding)?
+   stage.readRecognitionStagingCompatibleReceipt(stagedApp.runtime,stagedApp.pool,userId,marker?.requestBinding):null;
+  const stageNativeBinding=migrated?migrated.binding:currentStageBinding;
   const statedApp=app??stagedApp;
   const statedApi=statedHead&&statedApp&&await import('./analyzer-recognition-stated-application.ts');
   const stated=statedApi&&statedApp&&statedApi.statedResourceForMarker(statedApp.runtime,statedApp.pool,userId,statedMarker);
-  const reader=recognitionPublicationReader(scope,key,archive??(stageLedger?stageLedger.archive:undefined)??recognitionCalendarTrust(provider),expenseFixture,amountFixture,
+  const reader=recognitionPublicationReader(scope,key,archive??(migrated?.archive??(stageLedger?stageLedger.archive:undefined))??recognitionCalendarTrust(provider),expenseFixture,amountFixture,
    stated?false:deterministic||!!stageNativeBinding,deterministic||syntheticViews?.readSyntheticLoanTerms===true,deterministic,undefined,undefined,deterministic,
    app?recognitionDeterministicRequestBinding(app.runtime):stageNativeBinding??activeDeterministicBinding,readSyntheticOnly,readSyntheticOnly,readSyntheticOnly,
    usesComparison||readSyntheticOnly&&syntheticViews?.readProtectedLedgerViews===true,false,false,false,false,usesComparison,stated||undefined);
@@ -114,7 +118,8 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
     if(stagedApp&&stage&&!app){const authorize=withNextPublicationSession(async()=>{},userId,stagedApp.sessionId);
      return async(c:PoolClient)=>{
       await stage.requireRecognitionStagingApplicationAccess(c,stagedApp.runtime,stagedApp.pool,userId,authorize);
-      if(marker?.stagingLedger&&!stage.readRecognitionStagingLedger(stagedApp.runtime,stagedApp.pool,userId))throw new HttpError(409,'AI_STATE_CHANGED');
+      if(marker?.stagingLedger&&!stage.readRecognitionStagingLedger(stagedApp.runtime,stagedApp.pool,userId)||
+       migrated&&!stage.readRecognitionStagingCompatibleReceipt(stagedApp.runtime,stagedApp.pool,userId,marker?.requestBinding))throw new HttpError(409,'AI_STATE_CHANGED');
      };}
     if(!app?.sessionId)return undefined;
     return nextPublicationSessionGuard(withNextPublicationSession(c=>requireDeterministicRecognitionAccess(c,app.runtime,app.pool,userId),userId,app.sessionId),userId);
@@ -132,7 +137,8 @@ export async function projectRecognitionTranscript<T extends AnalyzerState>(
     if(opened){view=opened.reply.answer;viewId=head.conversation.head;}
    }
    const verified=modelHead?null:await reader.readPublicationHead(db,head.conversation);
-   if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy){
+   if(verified?.currentPeriodComparisonPolicy&&verified.currentLedgerWindowPolicy&&(!migrated||
+    verified.stored.reply.answer.mode==='deterministic'&&verified.stored.reply.result.status==='ok'&&verified.stored.reply.result.understandingCalls===0)){
     const row=recognitionRows.get(head.conversation.head)!;
     if(row.current){
      if(app||stagedApp){

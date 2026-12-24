@@ -25,7 +25,7 @@ const roles=['savings.target','savings.initialCapital','goal.purchasePrice','bud
 type Role=typeof roles[number];
 type MoneyRole=Exclude<Role,'savings.months'|'savings.annualRate'>;
 type Stamp=Readonly<{frame:Frame;role:Span;value:Span;unit?:Span;scale?:Span;qualifiers?:readonly Span[]}>;
-type Money=Readonly<{kind:'money';magnitude:string;currency:'RUB'|'unknown';minor?:string;cadence:'once'|'month'|'unknown';incomeBasis?:'net'|'gross'|'unknown';stamp:Stamp;cadenceInheritedFrom?:Stamp}>;
+type Money=Readonly<{kind:'money';magnitude:string;currency:'RUB'|'unknown';minor?:string;cadence:'once'|'month'|'unknown';incomeBasis?:'net'|'gross'|'unknown';stamp:Stamp;cadenceInheritedFrom?:Stamp;cadenceFromAcceptedBudget?:Readonly<{version:'cashneuro-confirmed-expense-cadence/1';receiptDigest:string}>}>;
 type Months=Readonly<{kind:'duration';months:string;stamp:Stamp}>;
 type Rate=Readonly<{kind:'rate';value:string;period:'year'|'unknown'|'zero_invariant';stamp:Stamp}>;
 type Field=Money|Months|Rate;
@@ -274,6 +274,14 @@ export function proposeRecognitionGoalAdviceEdit(draft:GoalAdviceDraft,source:So
   !same(prior.scope.stable,next.stable)||next.asOf<prior.scope.asOf||basis.clarificationProtocol!==recognitionGoalMultiEditVersion||
   basis.clarificationTargetDigest!==recognitionDigest(draft)||basis.checkpointHead!==draft.frame.requestId||
   !isRecognitionCheckpoint({version:recognitionCheckpointVersion,head:basis.checkpointHead,mac:basis.checkpointMac}))return null;
+ const patch=goalEditLiteralPatch(draft,source,budget);if(!patch)return null;
+ return finalize(source.frame,{...draft.fields,...patch},draft.turns+1,draft.purpose,draft.purchasePurpose,{source,scope:next,lineage:[...prior.lineage,source]});
+}
+/** Literal projection only: no route, C09, C10 or reference authority. Both
+ * the old standalone editor and the new confirmed-goal bridge call this one
+ * grammar; the optional receipt can establish MONTH cadence only, never
+ * amount, currency, rate, goal, or an authored numeric span. */
+function goalEditLiteralPatch(draft:GoalAdviceDraft,source:Source,budget:Budget,acceptedReceiptDigest?:string){
  try{
   if(!safe(source,budget))return null;
   const ranges=clauses(source,budget);if(!ranges)return null;
@@ -292,7 +300,8 @@ export function proposeRecognitionGoalAdviceEdit(draft:GoalAdviceDraft,source:So
    const assigned=assignment(source,desc.role,rhs,label,desc.monthly===true,desc.net===true,budget);
    if(!assigned)return null;
    const [key,authored]=assigned,old=draft.fields[key];
-   if(!editRoles.includes(key)||patch[key]||old&&!marker&&!packetEdit||!old&&key!=='savings.months'&&key!=='savings.annualRate')return null;
+   const confirmedLiving=key==='budget.monthlyExpenses'&&!!acceptedReceiptDigest&&!old;
+   if(!editRoles.includes(key)||patch[key]||(old||confirmedLiving)&&!marker&&!packetEdit||!old&&!confirmedLiving&&key!=='savings.months'&&key!=='savings.annualRate')return null;
    let changed=authored;
    if(authored.kind==='money'){
     if(key==='budget.monthlyIncomeNet'&&authored.incomeBasis!=='net')return null;
@@ -300,13 +309,31 @@ export function proposeRecognitionGoalAdviceEdit(draft:GoalAdviceDraft,source:So
     // stream. An omitted cadence may retain that exact field's explicit
     // cadence and original source stamp, never another fact's currency/rate.
     if(authored.cadence==='unknown'&&old?.kind==='money'&&old.cadence==='month')
-     changed={...authored,cadence:'month',cadenceInheritedFrom:old.cadenceInheritedFrom??old.stamp};
+     changed=old.cadenceFromAcceptedBudget?{...authored,cadence:'month',cadenceFromAcceptedBudget:old.cadenceFromAcceptedBudget}:
+      {...authored,cadence:'month',cadenceInheritedFrom:old.cadenceInheritedFrom??old.stamp};
+    else if(authored.cadence==='unknown'&&confirmedLiving&&acceptedReceiptDigest)
+     changed={...authored,cadence:'month',cadenceFromAcceptedBudget:{version:'cashneuro-confirmed-expense-cadence/1',receiptDigest:acceptedReceiptDigest}};
    }
    patch[key]=changed;
   }
   if(!Object.keys(patch).length||!ownsCatalogShadows(source,patch,budget))return null;
-  return finalize(source.frame,{...draft.fields,...patch},draft.turns+1,draft.purpose,draft.purchasePurpose,{source,scope:next,lineage:[...prior.lineage,source]});
+  return freezeRecognitionValue(patch);
  }catch(error){if(error instanceof RecognitionWorkLimit||error instanceof TypeError)return null;throw error;}
+}
+/** Inert analysis of a possible edit, even with synthetic arguments. It
+ * deliberately does not mint a GoalAdviceDraft. Only the authenticated C10
+ * bridge can establish that this immediately preceding confirmation exists. */
+export function inspectConfirmedGoalEditLiterals(draft:GoalAdviceDraft,source:Source,receiptDigest:string,assumedMinor:string,budget:Budget){
+ const prior=issued.get(draft);
+ if(!prior||!prior.lineage.every(isIssuedRecognitionExtractionSource)||!isIssuedRecognitionExtractionSource(source)||
+  prior.lineage.some(old=>old.frame.requestId===source.frame.requestId)||draft.turns+3>8||! /^(?:[a-f0-9]{64})$/u.test(receiptDigest)||
+  ! /^(?:[1-9]\d{0,30})$/u.test(assumedMinor)||draft.fields['budget.monthlyExpenses'])return null;
+ const patch=goalEditLiteralPatch(draft,source,budget,receiptDigest);if(!patch)return null;
+ const fields={...draft.fields,...patch},replaced=Object.hasOwn(patch,'budget.monthlyExpenses'),absent=missing(fields);if(!absent)return null;
+ const remaining=absent.filter(f=>replaced||f!=='budget.monthlyExpenses');
+ const scenario=remaining.length?null:scenarioForGoalFields({fields,missing:absent},budget,replaced?undefined:assumedMinor);if(!remaining.length&&!scenario)return null;
+ return freezeRecognitionValue({fieldPatch:patch,fields,replacesConfirmedExpense:replaced,remaining,scenario,
+  monthlyExpenseBasis:replaced?'authored_replacement':'unchanged_confirmed_assumption'});
 }
 export const isIssuedRecognitionGoalAdviceDraft=(draft:GoalAdviceDraft,source:Source)=>{const a=issued.get(draft);return a?.source===source&&a.lineage.every(isIssuedRecognitionExtractionSource);};
 /** Only an independently reopened current signed goal may become the subject
@@ -353,8 +380,11 @@ export function recognitionGoalAdviceLivingAssumption(draft:GoalAdviceDraft,mino
 }
 function scenarioForLiving(draft:GoalAdviceDraft,budget:Budget,assumedLiving?:string){
  const state=issued.get(draft);
- if(!state||!state.lineage.every(isIssuedRecognitionExtractionSource)||
-  (assumedLiving===undefined?!!draft.missing.length:draft.missing.some(f=>f!=='budget.monthlyExpenses')))return null;
+ if(!state||!state.lineage.every(isIssuedRecognitionExtractionSource))return null;
+ return scenarioForGoalFields(draft,budget,assumedLiving);
+}
+function scenarioForGoalFields(draft:Pick<GoalAdviceDraft,'fields'|'missing'>,budget:Budget,assumedLiving?:string){
+ if(assumedLiving===undefined?!!draft.missing.length:draft.missing.some(f=>f!=='budget.monthlyExpenses'))return null;
  const exact=(role:Role)=>{const fact=draft.fields[role];return fact?.kind==='money'&&fact.currency==='RUB'&&typeof fact.minor==='string'?BigInt(fact.minor):null;};
  const target=exact('savings.target'),initial=exact('savings.initialCapital'),net=exact('budget.monthlyIncomeNet'),living=assumedLiving===undefined?exact('budget.monthlyExpenses'):BigInt(assumedLiving);
  const netFact=draft.fields['budget.monthlyIncomeNet'],livingFact=draft.fields['budget.monthlyExpenses'];

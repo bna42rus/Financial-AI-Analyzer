@@ -84,6 +84,25 @@ export type PreparedProtectedLedgerView=Readonly<{receipt:ProtectedLedgerViewRec
 // Only fresh in-process diagnostic preparation can produce this evidence.
 // A saved read-model object, including its correctly shaped digest, cannot.
 const verifiedGoalBudgets=new WeakMap<PreparedProtectedLedgerView,RecognitionGoalBudgetExecution>();
+type AcceptedPlanningValue=Readonly<{acceptedDigest:string;goalSubjectDigest:string;reviewDigest:string;monthlyExpenseMinor:string}>;
+const verifiedAcceptedGoalBudgets=new WeakMap<PreparedProtectedLedgerView,Readonly<{value:AcceptedPlanningValue;observation:RecognitionGoalBudgetExecution;db:PoolClient;application:ApplicationSource}>>();
+/** In-process evidence handed out only for a freshly revalidated confirmation
+ * on the identical owner-bound transaction AND its actual active chat head.
+ * A copied result, previous transaction, or historical sibling has no grant. */
+export async function currentVerifiedAcceptedGoalBudget(db:PoolClient,v:PreparedProtectedLedgerView,basis:JsonObject,pin:RecognitionCheckpoint){
+ const live=verifiedAcceptedGoalBudgets.get(v);
+ if(!live||live.db!==db||pin.head!==v.receipt.frame.requestId||!isRecognitionCheckpoint(pin)||typeof basis.ownerId!=='string'||
+  !await recognitionProtectedLedgerDatabaseCurrent(db,basis.ownerId,live.application))return null;
+ const row=(await db.query<{tx:string}>(`SELECT pg_current_xact_id()::text AS tx FROM finance.assistant_conversation a
+  JOIN finance.workspace w ON (w.user_id,w.generation)=(a.user_id,a.generation) JOIN finance.analyzer_chat c ON (c.user_id,c.id,c.epoch)=(a.user_id,a.chat_id,a.chat_epoch)
+  JOIN identity.security_state s ON s.user_id=a.user_id JOIN finance.assistant_profile p ON p.user_id=a.user_id
+  JOIN finance.analyzer_task_request t ON t.user_id=a.user_id AND (t.chat_id,t.chat_epoch,t.generation)=(a.chat_id,a.chat_epoch,a.generation)
+  WHERE a.user_id=$1 AND a.user_id=current_setting('app.user_id',true) AND a.chat_id=$2 AND a.chat_epoch=$3 AND a.generation=$4 AND a.conversation=$5::jsonb
+   AND w.revision::text=$6 AND s.epoch::text=$7 AND c.erasure_revision::text=$8 AND p.timezone=$9 AND t.id=$10 AND t.state='completed'
+   AND t.execution_token IS NULL AND t.execution_until IS NULL AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_cancel z WHERE (z.user_id,z.request_id)=(t.user_id,t.id))
+   FOR SHARE OF a,w,c,s,p,t`,[basis.ownerId,basis.chatId,basis.chatEpoch,basis.generation,JSON.stringify(pin),basis.dataRevision,basis.accessRevision,basis.erasureRevision,basis.timezone,pin.head])).rows[0];
+ return row?.tx&&(await import('./analyzer-recognition-goal-budget-execution.ts')).goalBudgetObservationMatchesTransaction(db,row.tx,live.observation)?live.value:null;
+}
 export type ProtectedLedgerTotalOrigin=Readonly<{selector:RecognitionLedgerOutputChoiceSelector;windowDigest:string;sum:string;count:number}>;
 const plain=(o:unknown):o is Record<string,unknown>=>!!o&&typeof o==='object'&&Object.getPrototypeOf(o)===Object.prototype;
 const fields=(o:unknown,keys:readonly string[]):o is Record<string,unknown>=>plain(o)&&Reflect.ownKeys(o).length===keys.length&&
@@ -293,7 +312,13 @@ export async function prepareProtectedLedgerView(db:PoolClient,view:RecognitionP
   if(!proof.recognitionGoalBudgetApprovalScope(basis,parent.recordedBasis,digest))return null;
   const adopted=await proof.buildGoalBudgetAssumptionStage(source,basis,goalDraft,diagnosis,digest,budget);
   if(!adopted)return null;
-  return finish(adopted.text,adopted.projection,adopted.proof,review.transactions,review.statementFiles);
+  const result=finish(adopted.text,adopted.projection,adopted.proof,review.transactions,review.statementFiles);
+  if(result){
+   const value=freezeRecognitionValue({acceptedDigest:recognitionDigest(adopted.proof.adopted),goalSubjectDigest:diagnosis.proposal.ownerSubjectDigest,
+    reviewDigest:digest,monthlyExpenseMinor:diagnosis.proposal.minor});
+   verifiedAcceptedGoalBudgets.set(result,{value,db,observation:diagnosis,application});
+  }
+  return result;
  }
  if(goalDraft||review)return null;
  if(view===recognitionApplicationCausalUnionView){

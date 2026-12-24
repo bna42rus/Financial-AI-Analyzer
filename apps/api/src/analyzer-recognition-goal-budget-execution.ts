@@ -6,12 +6,16 @@ import type {PoolClient} from 'pg';
 import type {RecognitionWorkBudget} from '../../../packages/analyzer/src/next/recognition-budget.ts';
 import {compileRecognitionPlan,recognitionStepDescriptor} from './analyzer-recognition-plan.ts';
 import {executeRecognitionPlan,type RecognitionPlanPorts} from './analyzer-recognition-execute.ts';
-import {causalSourceRootPins,causalSourceUnionMatchesNativeProducers,currentCausalGoalBudgetObservation,verifyCausalSourceUnion,isCurrentCausalSourceUnion,collectCausalRootRecipes} from './analyzer-recognition-causal-source-union.ts';
+import {goalBudgetUnionMatchesTransaction,type VerifiedCausalSourceUnion,causalSourceRootPins,causalSourceUnionMatchesNativeProducers,currentCausalGoalBudgetObservation,verifyCausalSourceUnion,isCurrentCausalSourceUnion,collectCausalRootRecipes} from './analyzer-recognition-causal-source-union.ts';
 import {recognitionGoalBudgetCandidateSourceCurrent,recognitionGoalBudgetCandidateSubject,type GoalBudgetCandidateSource} from './analyzer-recognition-goal-budget-candidate-source.ts';
 import {recognitionExecutionKey} from './analyzer-recognition-catalogue.ts';
 import type {OperatorStatementArchive} from './analyzer-statement-source-archive.ts';
 import {freezeRecognitionValue,recognitionDigest,type JsonObject} from './analyzer-recognition-wire.ts';
 type Receipt=Awaited<ReturnType<RecognitionPlanPorts['invoke']>>;
+const historicalUnions=new WeakMap<object,VerifiedCausalSourceUnion>();
+export function goalBudgetObservationMatchesTransaction(db:PoolClient,tx:unknown,result:object){
+ const union=historicalUnions.get(result);return !!union&&goalBudgetUnionMatchesTransaction(db,tx,union);
+}
 const total='report.total';
 const ledgerKey=recognitionExecutionKey({action:'compute',subject:'report',operation:'sum'});
 const refused=():never=>{throw new TypeError('GOAL_BUDGET_C09_UNPROVED');};
@@ -61,8 +65,9 @@ export async function executeRecognitionGoalBudgetCandidate(db:PoolClient,basis:
  const proposal=mayOffer?{version:'cashneuro-recognition-goal-monthly-expense-candidate/1',role:'budget.monthlyExpenses',currency:'RUB',cadence:'month',minor:observation.maximumOutflowMinor,
   basis:'maximum_observed_monthly_outflow',ownerSubjectDigest:g.subjectDigest,sourceDigest:recognitionDigest(union.evidence),rootFactDigest:recognitionDigest(all),
   observationDigest:recognitionDigest(observation),requiresExplicitOwnerConfirmation:true}:null;
- return freezeRecognitionValue({profile:'cashneuro-recognition-goal-budget-diagnostic-execution/1',observation,proposal,
+ const result=freezeRecognitionValue({profile:'cashneuro-recognition-goal-budget-diagnostic-execution/1',observation,proposal,
   sourceUnion:union.evidence,rootFactDigest:recognitionDigest(all),transactions:union.transactions,statementFiles:union.statementFiles});
+ historicalUnions.set(result,union);return result;
 }
 export type RecognitionGoalBudgetExecution=NonNullable<Awaited<ReturnType<typeof executeRecognitionGoalBudgetCandidate>>>;
 export function renderRecognitionGoalBudgetCandidate(result:RecognitionGoalBudgetExecution){

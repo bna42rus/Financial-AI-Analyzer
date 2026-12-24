@@ -25,8 +25,8 @@ import {prepareFinance,financeView} from '../src/finance.ts';
 import {financeProfile} from '../src/finance-profile.ts';
 import type {Config} from '../src/types.ts';
 import {openOperatorStatementArchive,operatorStatementArchiveBinding,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
-import {stagingLedgerApprovalVersion,recognitionStagingReleaseVersion,releaseContractPins,pinRecognitionStagingRelease,retireRecognitionStagingRelease} from '../src/analyzer-recognition-staging-release.ts';
-import {installRecognitionStagingLedgerApproval,issueRecognitionStagingApplicationRuntime,retireRecognitionStagingApplicationRuntime} from '../src/analyzer-recognition-staging-application-runtime.ts';
+import {stagingReceiptCompatibilityVersion,stagingLedgerApprovalVersion,recognitionStagingReleaseVersion,releaseContractPins,pinRecognitionStagingRelease,retireRecognitionStagingRelease} from '../src/analyzer-recognition-staging-release.ts';
+import {installRecognitionStagingReceiptCompatibility,installRecognitionStagingLedgerApproval,issueRecognitionStagingApplicationRuntime,retireRecognitionStagingApplicationRuntime} from '../src/analyzer-recognition-staging-application-runtime.ts';
 import {installStagingStatedCalculatorAuthorities} from '../src/analyzer-recognition-stated-application.ts';
 import {nativeSharedMonthlyAiCostVersion} from '../src/analyzer-native-shared-monthly-cost.ts';
 import {recognitionContract} from '../src/analyzer-recognition-dispatch.ts';
@@ -101,11 +101,14 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
  const cert={contract:recognitionContract,primaryProfileId:'staged-fixture-financial',revision:'staged-fixture/1',provider:'cloud' as const,endpoint:completionEndpoints.cloud,model,counterId:'certified-local-fixture',templateHash:'b'.repeat(64),deploymentScope:'staging',pathMaxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,maxRequestBytes:recognitionWire.bytePolicy.semanticMaxRequestBytes,contextLimit:131072,outputLimit:1200,p95Ms:1000,timeoutMs:10000,features:[],price:cost.price};
  const permit={version:recognitionStagingReleaseVersion,realm,database:'finance_staging',apiOrigin,webOrigin:origin,release:artifact,databaseIdentity:{...db,connectionPort},providerBinding:recognitionDigest(provider.binding as any),modelMetadataSha256,archiveBinding:operatorStatementArchiveBinding(archive),pins:releaseContractPins,certificate:cert,counter:{method:'certified_utf8_upper_local/1',maxTokensPerByte:1,fixedTokens:64,evidenceSha256:'e'.repeat(64)},cost,owners:[owner],permitId:'stage-fixture-only-1',notBefore:freshAt,expiresAt:until,modelPolicy:'one_certified_interpretation',sourcePolicy:'independent_signed_archive_only',ownerCostPolicy:nativeSharedMonthlyAiCostVersion,fallback:'deny_unproved'};
  const keys=generateKeyPairSync('ed25519'),payload=JSON.stringify(permit),signature=sign(null,Buffer.from(payload),keys.privateKey).toString('hex');
- const issuePin=()=>pinRecognitionStagingRelease({payload,signature,operatorPublicKey:keys.publicKey,artifact,database:'finance_staging',apiOrigin,webOrigin:origin,pool:stagePool,provider,archive});
+ const issuePin=(renewed=false)=>{
+  const p=renewed?JSON.stringify({...permit,permitId:'stage-fixture-renewal-2'}):payload,s=renewed?sign(null,Buffer.from(p),keys.privateKey).toString('hex'):signature;
+  return pinRecognitionStagingRelease({payload:p,signature:s,operatorPublicKey:keys.publicKey,artifact,database:'finance_staging',apiOrigin,webOrigin:origin,pool:stagePool,provider,archive});
+ };
  const config:Config={profile:'finance',environment:'staging',pool:stagePool,origin,baseURL:apiOrigin,assistantProvider:provider,authSecret:randomBytes(40).toString('hex'),wrappingKey:kms.bytes,kmsKey:kms};
  await assert.rejects(createServer(config),/ANALYZER_RECOGNITION_STAGING_ACTIVATION_BLOCKED/);
  let ledgerEnabled=false;
- async function start(){const pin=issuePin(),runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,owner.id);installStagingStatedCalculatorAuthorities(runtime,stagePool,owner.id);
+ async function start(renewed=false){const pin=issuePin(renewed),runtime=await issueRecognitionStagingApplicationRuntime(config,pin,provider,archive,owner.id);installStagingStatedCalculatorAuthorities(runtime,stagePool,owner.id);
   const grant={version:stagingLedgerApprovalVersion,releaseBinding:pin.binding,archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,scope:'exact_closed_ledger_total',notBefore:freshAt,expiresAt:until};
   const approve=()=>{
    const p=JSON.stringify(grant),valid=sign(null,Buffer.from(p),keys.privateKey).toString('hex');
@@ -119,7 +122,20 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
    }
    installRecognitionStagingLedgerApproval(runtime,stagePool,owner.id,p,valid);ledgerEnabled=true;};
   if(ledgerEnabled)approve();
-  const server=await createServer(config,undefined,undefined,runtime);return {server,approve,close:async()=>{try{await server.close();}finally{retireRecognitionStagingApplicationRuntime(runtime);retireRecognitionStagingRelease(pin);}}};}
+  const migrate=(prior:{releaseBinding:string;deterministicRecognition:string;approvalDigest?:string})=>{
+   const approval={version:stagingReceiptCompatibilityVersion,oldReleaseBinding:prior.releaseBinding,newReleaseBinding:pin.binding,
+    archiveBinding:operatorStatementArchiveBinding(archive),ownerId:owner.id,scope:prior.deterministicRecognition,
+    oldApprovalDigest:prior.approvalDigest??null,newApprovalDigest:prior.approvalDigest?createHash('sha256').update(JSON.stringify(grant)).digest('hex'):null,
+    notBefore:freshAt,expiresAt:until,policy:'current_completed_exact_read_only'};
+   const install=(x:object,oldPayload=payload,oldSignature=signature)=>{
+    const text=JSON.stringify(x);installRecognitionStagingReceiptCompatibility(runtime,stagePool,owner.id,
+     {payload:text,signature:sign(null,Buffer.from(text),keys.privateKey).toString('hex'),previousPermit:oldPayload,previousSignature:oldSignature});};
+   for(const invalid of [{...approval,ownerId:foreign.id},{...approval,newReleaseBinding:'0'.repeat(64)},{...approval,archiveBinding:'0'.repeat(64)},
+    {...approval,expiresAt:freshAt},{...approval,scope:'all_ledger'}])assert.throws(()=>install(invalid));
+   assert.throws(()=>install(approval,payload,'0'.repeat(128)));
+   install(approval);
+  };
+  const server=await createServer(config,undefined,undefined,runtime);return {server,approve,migrate,close:async()=>{try{await server.close();}finally{retireRecognitionStagingApplicationRuntime(runtime);retireRecognitionStagingRelease(pin);}}};}
  let h=await start();try{
   async function post(url:string,payload:object,cookie='',headers:Record<string,string>={}){const r=await h.server.fastify.inject({method:'POST',url,payload,headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{}),...headers}});return {s:r.statusCode,v:r.json(),cookie:r.cookies.map(c=>c.name+'='+c.value).join('; ')};}
   const login=await post('/auth/sign-in/email',{email:owner.email,password}),other=await post('/auth/sign-in/email',{email:foreign.email,password});assert.equal(login.s,200,JSON.stringify(login.v));assert.equal(other.s,200,JSON.stringify(other.v));
@@ -172,8 +188,6 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
   const coldLedger=await go(exactLedger);assert.equal(coldLedger.s,200,JSON.stringify(coldLedger.v));assert.equal(coldLedger.v.result.replayed,true);assert.equal(coldLedger.v.answer.analysis.value,'120001');
   const currentLedger=()=>post('/finance/analyzer-state',{chatId:exactLedger.chatId,search:''},cookie);
   assert.equal((await currentLedger()).v.chats.find((c:any)=>c.id===exactLedger.chatId).messages.find((m:any)=>m.id===exactLedger.id).recognitionDisplay.kind,'current_verified');
-  assert.equal((await pg.owner.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[owner.id,january.emptyFile])).rowCount,1);
-  assert.equal((await go(exactLedger)).s,409);assert.doesNotMatch(JSON.stringify((await currentLedger()).v),/current_verified|120001/u);
   for(const {ask,next,kind} of pending){
    const state=()=>post('/finance/analyzer-state',{chatId:ask.chatId,search:''},cookie);
    const s=await state();assert.equal(s.s,200,JSON.stringify(s.v));assert.equal(s.v.chats.find((c:any)=>c.id===ask.chatId).messages.find((m:any)=>m.id===ask.id).recognitionDisplay.kind,'current_verified');
@@ -194,6 +208,25 @@ test('staged attested ledger, typed native dialogue and private-local pair via s
   const replay=await go(one);assert.equal(replay.s,200,JSON.stringify(replay.v));assert.equal(replay.v.result.replayed,true);assert.equal(replay.v.result.understandingCalls,0);assert.deepEqual(await ledger(one),prior);assert.equal(calls,2);
   const state=await post('/finance/analyzer-state',{chatId:one.chatId,search:''},cookie);assert.equal(state.s,200,JSON.stringify(state.v));assert.equal(state.v.chats.find((x:any)=>x.id===one.chatId).messages.find((m:any)=>m.id===one.id).recognitionDisplay.kind,'current_verified');
   unknown=true;const u=await fresh(terms),miss=await go(u);assert.equal(miss.s,409,JSON.stringify(miss.v));assert.equal(miss.v.code,'ASSISTANT_DELIVERY_UNKNOWN');assert.equal(calls,3);const hold=await ledger(u);assert.equal(hold[0].cs,'unknown');assert.equal(hold[0].units,0);assert.equal((await go(u)).v.code,'ASSISTANT_DELIVERY_UNKNOWN');assert.deepEqual(await ledger(u),hold);assert.equal(calls,3);
+  const oldQuestion=await fresh(typed[0]!.question);assert.equal((await go(oldQuestion)).v.answer.mode,'clarification');
+  const persisted=async(q:Turn)=>(await pg.owner.query(`SELECT t.request,t.expected,t.reply,r.receipt FROM finance.analyzer_task_request t JOIN finance.assistant_run r ON (t.user_id,t.id)=(r.user_id,r.request_id) WHERE t.user_id=$1 AND t.id=$2`,[owner.id,q.id])).rows[0];
+  const beforeNative=await persisted(local),beforeLedger=await persisted(exactLedger),beforeDialogue=await persisted(pending[0]!.next);
+  await h.close();h=await start(true);
+  for(const q of [local,exactLedger,pending[0]!.next])assert.equal((await go(q)).s,409);
+  assert.doesNotMatch(JSON.stringify((await currentLedger()).v),/current_verified|120001/u);
+  h.migrate(beforeNative.request.binding);h.migrate(beforeLedger.request.binding);h.migrate(beforeDialogue.request.binding);
+  for(const q of [local,exactLedger,pending[0]!.next]){
+   const migrated=await go(q);assert.equal(migrated.s,200,JSON.stringify(migrated.v));assert.equal(migrated.v.result.replayed,true);assert.equal(migrated.v.result.understandingCalls,0);assert.deepEqual(await ledger(q),[]);
+   const reopened=await post('/finance/analyzer-state',{chatId:q.chatId,search:''},cookie);assert.equal(reopened.v.chats.find((c:any)=>c.id===q.chatId).messages.find((m:any)=>m.id===q.id).recognitionDisplay.kind,'current_verified');
+  }
+  assert.deepEqual(await persisted(local),beforeNative);assert.deepEqual(await persisted(exactLedger),beforeLedger);assert.deepEqual(await persisted(pending[0]!.next),beforeDialogue);
+  assert.equal((await go(oldQuestion)).s,409,'no reopening old pending C06 under compatibility');
+  const oldAnswer={...oldQuestion,id:randomUUID(),text:typed[0]!.right};assert.equal((await go(oldAnswer)).s,409);
+  assert.equal((await pg.owner.query('SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2',[owner.id,oldAnswer.id])).rowCount,0);
+  assert.equal((await go({...local,text:local.text+'!'})).s,409);
+  assert.equal((await go(one)).s,409,'model cost authority may not borrow native receipt migration');
+  assert.equal((await pg.owner.query('DELETE FROM finance.statement_source_attestation WHERE user_id=$1 AND file_id=$2',[owner.id,january.emptyFile])).rowCount,1);
+  assert.equal((await go(exactLedger)).s,409);assert.doesNotMatch(JSON.stringify((await currentLedger()).v),/current_verified|120001/u);
   const revoked=await fresh(typed[0]!.question);assert.equal((await go(revoked)).v.answer.mode,'clarification');
   await pg.owner.query('DELETE FROM commerce.manual_grant WHERE id=$1',[owner.id+'-grant']);
   const deniedReply={...revoked,id:randomUUID(),text:typed[0]!.right};assert.equal((await go(deniedReply)).s,403);assert.deepEqual(await ledger(deniedReply),[]);assert.equal(calls,3);

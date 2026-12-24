@@ -66,10 +66,24 @@ class CatalogContract(unittest.TestCase):
         self.assertEqual([sql(r['absent']) for r in rows],['t','t'])
         ensure(ROOT,sql,ValueError)
         self.calls.clear()
+        # A healthy source catalog alone must not qualify the shortcut.
+        with self.assertRaises((ValueError,subprocess.CalledProcessError)):
+            GATE['require_verified'](ROOT,sql,ValueError)
+        for tag in ['0078','0079']:
+            sql(next((ROOT/'packages/database/migrations').glob(tag+'*.sql')).read_text())
+        self.calls.clear()
         GATE['require_verified'](ROOT,sql,ValueError)
         ensure(ROOT,sql,ValueError)
         self.assertFalse(any('CREATE TABLE' in v for v in self.calls))
         self.assertEqual(sql("SELECT (SELECT count(*) FROM finance.statement_source_attestation)=0 AND (SELECT count(*) FROM finance.statement_source_operation_grant)=0 AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('statement_source_writer','statement_source_verifier')))"),'t')
+        for table,field,name in [('finance.action','recognition_preview_request_id','recognition_preview_exact_marker'),
+                                 ('finance.analyzer_task_request','semantic_outer_claim','semantic_outer_claim_format')]:
+            original=sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='"+name+"'")
+            sql(f'ALTER TABLE {table} DROP CONSTRAINT {name}, ADD CONSTRAINT {name} CHECK ({field} IS NULL OR {field} IS NOT NULL)')
+            with self.assertRaisesRegex(ValueError,'UNVERIFIED'):
+                GATE['require_verified'](ROOT,sql,ValueError)
+            sql(f'ALTER TABLE {table} DROP CONSTRAINT {name}, ADD CONSTRAINT {name} '+original)
+            GATE['require_verified'](ROOT,sql,ValueError)
         # An authorized maintenance schema revision must not silently pass as
         # this exact candidate. Installer refuses to mutate the changed state.
         sql('ALTER TABLE finance.statement_source_operation_grant ADD COLUMN synthetic_drift boolean;')

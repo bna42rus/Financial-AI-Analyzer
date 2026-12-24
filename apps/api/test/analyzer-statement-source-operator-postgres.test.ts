@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import {createHmac,randomBytes,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Pool,type PoolClient} from 'pg';
 import {postgresFixture} from './postgres.ts';
@@ -10,6 +10,7 @@ import {seedTwoSyntheticSameBankAccounts} from './recognition-operator-statement
 import {openOperatorStatementArchive,retireOperatorStatementArchive} from '../src/analyzer-statement-source-archive.ts';
 import {readExactRecognitionCalendarWindow,readRecognitionCalendarSnapshots,verifiesRecognitionLedgerWindows} from '../src/analyzer-recognition-ledger-window.ts';
 import {statementCalendarReceiptVersion,statementSourceRowsDigest} from '../src/analyzer-statement-calendar-proof.ts';
+import {readStatementSourceRetirements,type StatementSourceRetirement} from '../../../scripts/recognition-recovery/private-statement-source-preopen.mjs';
 import {canonicalFinancial} from '../../../packages/analyzer/src/next/financial-equality.ts';
 
 test('independent source operator one-use exact grant, physical source admission, CAS withdrawal and scoped erasure (synthetic only)',async()=>{
@@ -109,18 +110,34 @@ test('independent source operator one-use exact grant, physical source admission
   await assert.rejects(apply(verifier,id,'enroll',nonempty),noGrant);assert.equal(await current(),null,'a single file cannot prove complete two-account scope');
   const duplicate=await approve('enroll',nonempty);await assert.rejects(apply(verifier,duplicate,'enroll',nonempty),noGrant);assert.equal(await countGrant(duplicate),1);await abandon(duplicate);
   for(const r of [empty,...b.records])assert.equal((await apply(verifier,await approve('enroll',r),'enroll',r)).rows[0]!.applied,true);
+  // Ordinary synthetic row observations only. This does not open a
+  // restore cluster, exercise the private inspector, or certify an issuer.
+  const retiredReceipt:StatementSourceRetirement={kind:'source_receipt_retired',ownerId:owner,generation:empty.generation,
+   fileId:empty.file_id,receiptDigest:createHash('sha256').update(empty.receipt_mac,'utf8').digest('hex')};
+  const retiredFile:StatementSourceRetirement={kind:'source_file_retired',ownerId:owner,generation:empty.generation,fileId:empty.file_id};
+  const observeRetirement=(events:readonly StatementSourceRetirement[])=>readStatementSourceRetirements(pg.owner,events);
+  assert.deepEqual(await observeRetirement([]),{grantsRetired:true,receiptsRetired:true});
+  assert.deepEqual(await observeRetirement([retiredReceipt]),{grantsRetired:true,receiptsRetired:false});
+  assert.deepEqual(await observeRetirement([retiredFile]),{grantsRetired:true,receiptsRetired:false});
+  assert.deepEqual(await observeRetirement([{...retiredReceipt,receiptDigest:'0'.repeat(64)}]),{grantsRetired:true,receiptsRetired:true});
+  assert.deepEqual(await observeRetirement([{...retiredFile,ownerId:other}]),{grantsRetired:true,receiptsRetired:true});
   const exact=await current();assert(exact);assert.deepEqual(exact.manifest.fileIds,a.m.files);
   const replay=()=>within(owner,db=>verifiesRecognitionLedgerWindows(db,a.basis,[a.range],[exact.manifest],archive));assert(await replay());
   const stale={...empty,verification_digest:'9'.repeat(64)},staleId=await approve('withdraw',stale);
   await assert.rejects(apply(verifier,staleId,'withdraw',stale),noGrant);assert.equal(await countGrant(staleId),1);await abandon(staleId);assert(await replay());
   const withdraw=await approve('withdraw',empty);
+  assert.deepEqual(await observeRetirement([]),{grantsRetired:false,receiptsRetired:true});
   await within(owner,async db=>{
    assert(await verifiesRecognitionLedgerWindows(db,a.basis,[a.range],[exact.manifest],archive));
    await assert.rejects(apply(verifier,withdraw,'withdraw',empty),e=>e instanceof Error&&'code' in e&&e.code==='55P03');
   });
   assert.equal(await countGrant(withdraw),1);assert.equal((await apply(verifier,withdraw,'withdraw',empty)).rows[0]!.applied,true);
   assert(!await replay());assert.equal(await current(),null);
+  assert.deepEqual(await observeRetirement([retiredReceipt,retiredFile]),{grantsRetired:true,receiptsRetired:true});
   assert.equal((await apply(verifier,await approve('enroll',empty),'enroll',empty)).rows[0]!.applied,true);
+  // A restored exact old receipt would fail the retirement predicate;
+  // the existing sibling/current owner scope does not disappear.
+  assert.deepEqual(await observeRetirement([retiredReceipt]),{grantsRetired:true,receiptsRetired:false});
   // Scoped row erasure while the containing ingestion file remains: exact
   // independent proof and pending operation are both physically retired.
   const pending=await approve('withdraw',nonempty);await within(owner,async db=>{

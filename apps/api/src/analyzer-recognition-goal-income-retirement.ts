@@ -4,14 +4,14 @@
  * reply proof and holds the chat, workspace and exact pending-row locks. */
 import {recognitionPendingLockedScope,recognitionFixedClaimTrigger} from './analyzer-recognition-pending-locks.ts';
 import type {PoolClient} from 'pg';
-import {recognitionGoalAdvicePublicationVersion,recognitionGoalAdviceEditPublicationVersion,isGoalAdvicePublicationVersion,validGoalAdviceExpected,isGoalConfirmationProtocol,goalRateClarificationVersion,goalNetIncomeClarificationVersion,goalNetIncomeConfirmationWindowMs,nextStoreVersion} from './analyzer-recognition-read-contract.ts';
+import {recognitionGoalAdvicePublicationVersion,recognitionGoalAdviceEditPublicationVersion,isGoalAdvicePublicationVersion,validGoalAdviceExpected,isGoalConfirmationProtocol,goalRateClarificationVersion,goalNetIncomeClarificationVersion,spendableIncomeClarificationVersion,goalNetIncomeConfirmationWindowMs,nextStoreVersion} from './analyzer-recognition-read-contract.ts';
 import type {Expected} from './analyzer-recognition-read-contract.ts';
 import {recognitionCheckpointVersion} from './analyzer-recognition-read-contract.ts';
 import type {RecognitionCheckpoint} from './analyzer-recognition-read-contract.ts';
 import type {JsonObject} from './analyzer-recognition-wire.ts';
 type Scope=Readonly<{ownerId:string;chatId:string;chatEpoch:string;generation:string}>;
 type Input={id:string;request:unknown;expected:unknown;storedInput:unknown;source:RecognitionCheckpoint;sourceBasis:JsonObject;digest:string;fingerprint:string};
-export async function retireExpiredNetClaimLocked(db:PoolClient,scope:Scope,input:Input&{protocol?:typeof goalRateClarificationVersion|typeof goalNetIncomeClarificationVersion}){
+export async function retireExpiredNetClaimLocked(db:PoolClient,scope:Scope,input:Input&{protocol?:typeof spendableIncomeClarificationVersion|typeof goalRateClarificationVersion|typeof goalNetIncomeClarificationVersion}){
  const protocol=input.protocol??goalNetIncomeClarificationVersion;
  if(!isGoalConfirmationProtocol(protocol))return false;
  return retireExpiredLocalQuestionClaimLocked(db,scope,input,protocol,'clarificationProtocol','clarificationTargetDigest');

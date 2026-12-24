@@ -64,12 +64,14 @@ export const loanRateCadenceClarificationVersion='cashneuro-recognition-scalar-c
 export const loanRateCadenceClarificationNotice='ANALYZER_LOAN_RATE_CADENCE_REQUIRED';
 export const goalRateClarificationVersion='cashneuro-recognition-savings-rate-period/1';
 export const goalRateClarificationNotice='ANALYZER_SAVINGS_RATE_PERIOD_REQUIRED';
+export const spendableIncomeClarificationVersion='cashneuro-recognition-spendable-income-basis/2' as const;
 export const goalNetIncomeClarificationVersion='cashneuro-recognition-goal-income-basis/1';
 // Applies to a new confirmation only, not subsequent replay of a completed result.
 export const goalNetIncomeConfirmationWindowMs=15*60*1000;
 export const goalNetIncomeClarificationNotice='ANALYZER_GOAL_NET_INCOME_REQUIRED';
-export const isGoalConfirmationProtocol=(v:unknown):v is typeof goalNetIncomeClarificationVersion|typeof goalRateClarificationVersion=>v===goalNetIncomeClarificationVersion||v===goalRateClarificationVersion;
-export type StrictCalculatorProtocol=typeof goalRateClarificationVersion|typeof goalNetIncomeClarificationVersion|typeof savingsHorizonClarificationVersion|typeof loanRateCadenceClarificationVersion;
+export const isNetIncomeConfirmationProtocol=(v:unknown):v is typeof goalNetIncomeClarificationVersion|typeof spendableIncomeClarificationVersion=>v===goalNetIncomeClarificationVersion||v===spendableIncomeClarificationVersion;
+export const isGoalConfirmationProtocol=(v:unknown):v is typeof goalNetIncomeClarificationVersion|typeof spendableIncomeClarificationVersion|typeof goalRateClarificationVersion=>isNetIncomeConfirmationProtocol(v)||v===goalRateClarificationVersion;
+export type StrictCalculatorProtocol=typeof spendableIncomeClarificationVersion|typeof goalRateClarificationVersion|typeof goalNetIncomeClarificationVersion|typeof savingsHorizonClarificationVersion|typeof loanRateCadenceClarificationVersion;
 export const isStrictCalculatorProtocol=(v:unknown):v is StrictCalculatorProtocol=>
  v===savingsHorizonClarificationVersion||v===loanRateCadenceClarificationVersion||isGoalConfirmationProtocol(v);
 export type CashInspectionMode='cash_shortage_days'|'cash_minimum_opening';
