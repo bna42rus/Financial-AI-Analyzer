@@ -14,6 +14,7 @@ const port=39765,A='Вклад: сумма 2300 рублей; ставка 12% �
 const da={action:'compute',subject:'deposit',operation:'deposit_projection',parameters:{'deposit.principal':'230000','deposit.annualRate':'12','deposit.months':'6','deposit.capitalization':false}};
 const mb={action:'compute',subject:'savings',operation:'goal_contribution',parameters:{'savings.target':'5000000','savings.initialCapital':'200000','savings.annualRate':'0','savings.months':'6'}};
 const reserveTerms='размер подушки: траты в месяц: 1250,50 рублей в месяц; месяцев резерва: 3 месяца; свободные средства: 1000 рублей',reserveQ=reserveTerms+'. Что получится?';
+const reserveLabelledQ=reserveQ.replace('1250,50 рублей в месяц','1250,50 рублей');
 const reserveRow={action:'compute',subject:'reserve',operation:'reserve',parameters:{'budget.monthlyExpenses':'125050','budget.reserveMonths':'3','budget.available':'100000'}};
 for(const lane of ['success','unknown','rejected','v2'] as const)test('ordinary single-dispatch Plan/10 and registered C10 for two independent financial branches: '+lane,{timeout:160000},async t=>{
  const h=await setupAppComparisonBooks(t,port,'semantic_budget'),{pg,config,generation,owner}=h;
@@ -30,7 +31,7 @@ for(const lane of ['success','unknown','rejected','v2'] as const)test('ordinary 
   if(expanded)installRegisteredStatedPairAuthority(config,rt,provider,owner.id,async wire=>{
    const payload=JSON.parse(JSON.parse(wire).messages[1].content);v2Seen.push(payload.original);assert.deepEqual(payload.context,[]);
    for(const secret of ['2847',owner.id,generation,...h.records.flatMap(r=>[r.seed.fileId,r.seed.accountId,...r.txs])])assert.ok(!wire.includes(secret));
-   return JSON.stringify({tasks:payload.original===reserveQ+cut+A?[reserveRow,da]:payload.original===reserveQ?[reserveRow]:[]});
+   return JSON.stringify({tasks:payload.original===reserveQ+cut+A?[reserveRow,da]:payload.original===reserveQ||payload.original===reserveLabelledQ?[reserveRow]:[]});
   });
   const s=await createServer(config,undefined,rt);try{await s.fastify.listen({host:'127.0.0.1',port});}catch(e){await s.close();retireRecognitionDeterministicRuntime(rt);throw e;}
   return async()=>{try{await s.close();}finally{retireRecognitionDeterministicRuntime(rt);}};
@@ -54,12 +55,26 @@ for(const lane of ['success','unknown','rejected','v2'] as const)test('ordinary 
    assert.equal(report[0].calculation.metrics.find((m:{metricId:string})=>m.metricId==='target').value,'375150');assert.equal(report[1].calculation.endingMinor,'243800');
    const mixed=await fresh(N+cut+reserveQ),y=await go(mixed);assert.equal(y.s,200,JSON.stringify({result:y.v,seen,v2Seen}));assert.deepEqual(v2Seen,[reserveQ+cut+A,reserveQ]);
    assert.deepEqual(y.v.answer.report.sections[1].calculation,report[0].calculation);assert.deepEqual(seen,[]);const rows=await spend(mixed);assert.equal(rows.length,1);assert.equal(rows[0].units,1);
-   const bad=await fresh(reserveQ.replace('1250,50 рублей в месяц','1250,50 рублей')+cut+N),no=await go(bad);
-   assert.notEqual(no.v.result?.status,'ok');assert.equal(no.v.result?.understandingCalls??0,0);assert.deepEqual(await spend(bad),[]);assert.equal(v2Seen.length,2);
+   // The monthly cadence is explicit in the registered role label even
+   // without a redundant suffix on the amount; require the same publication.
+   const labelled=await fresh(reserveLabelledQ+cut+N),labelledResult=await go(labelled);
+   assert.equal(labelledResult.s,200,JSON.stringify(labelledResult.v));assert.equal(labelledResult.v.result.understandingCalls,1);
+   assert.deepEqual(labelledResult.v.answer.report.sections[0].calculation,report[0].calculation);
+   assert.equal(labelledResult.v.answer.report.sections[1].calculation.metrics.find((m:{metricId:string})=>m.metricId==='share')?.value,'42705');
+   const labelledSpend=await spend(labelled);assert.equal(labelledSpend.length,1);assert.deepEqual([labelledSpend[0].cs,labelledSpend[0].units,labelledSpend[0].actual],['settled',1,'11840000000']);
+   assert.deepEqual(v2Seen,[reserveQ+cut+A,reserveQ,reserveLabelledQ]);
+   // Missing cadence in both places or a contradictory annual unit must
+   // still stop before an assistant reservation, provider callback or publication.
+   for(const malformed of [reserveLabelledQ.replace('траты в месяц:','траты:'),reserveQ.replace('1250,50 рублей в месяц','1250,50 рублей в год')]){
+    const bad=await fresh(malformed+cut+N),no=await go(bad);
+    assert.notEqual(no.v.result?.status,'ok');assert.equal(no.v.result?.understandingCalls??0,0);assert.deepEqual(await spend(bad),[]);assert.equal(v2Seen.length,3);
+   }
    await close();close=await start(true,false);assert.notEqual((await state(mixed))?.recognitionDisplay.kind,'current_verified');assert.notEqual((await go(mixed)).s,200);
    await close();close=await start(true,true);const again=await go(mixed);assert.equal(again.s,200);assert.equal(again.v.result.replayed,true);assert.equal(again.v.result.understandingCalls,0);
    assert.equal((await state(mixed)).recognitionDisplay.kind,'current_verified');assert.deepEqual(again.v.answer,y.v.answer);assert.deepEqual(await spend(mixed),rows);
-   assert.equal(v2Seen.length,2);assert.equal(seen.length,0);return;
+   const labelReplay=await go(labelled);assert.equal(labelReplay.s,200);assert.equal(labelReplay.v.result.replayed,true);assert.equal(labelReplay.v.result.understandingCalls,0);
+   assert.deepEqual(labelReplay.v.answer,labelledResult.v.answer);assert.deepEqual(await spend(labelled),labelledSpend);
+   assert.equal(v2Seen.length,3);assert.equal(seen.length,0);return;
   }
   const compound=await fresh(A+cut+B),x=await go(compound);
   assert.deepEqual(seen,[A+cut+B],JSON.stringify(x.v));
